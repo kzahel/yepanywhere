@@ -474,9 +474,39 @@ function isAppShellRoute(url, scopeUrl) {
   return false;
 }
 
-function isHostPickerRoute(url, scopeUrl) {
+function isLoginRoute(url, scopeUrl) {
   const relPath = relativeScopePath(url, scopeUrl);
-  return relPath !== null && relPath.toLowerCase() === "/login";
+  if (relPath === null) return false;
+  const lower = relPath.toLowerCase();
+  return lower === "/login" || lower.startsWith("/login/");
+}
+
+function isNonAppDocumentPath(relPath) {
+  const lower = relPath.toLowerCase();
+  return (
+    lower === "/design" ||
+    lower === "/design.html" ||
+    lower === "/play" ||
+    lower === "/play.html" ||
+    lower === "/api" ||
+    lower.startsWith("/api/") ||
+    lower === "/public-api" ||
+    lower.startsWith("/public-api/") ||
+    lower === "/assets" ||
+    lower.startsWith("/assets/") ||
+    lower === `/${STREAMED_DOWNLOAD_PATH}` ||
+    lower.startsWith(`/${STREAMED_DOWNLOAD_PATH}/`)
+  );
+}
+
+function isBoundedHtmlRoute(url, scopeUrl, isExplicitReload) {
+  const relPath = relativeScopePath(url, scopeUrl);
+  if (relPath === null || isNonAppDocumentPath(relPath)) return false;
+  if (isAppShellRoute(url, scopeUrl) || isLoginRoute(url, scopeUrl)) {
+    return true;
+  }
+  if (isExplicitReload) return true;
+  return relPath.startsWith("/share/") || relPath.startsWith("/remote/share/");
 }
 
 function shellCacheNameForScope(scopeUrl) {
@@ -575,13 +605,48 @@ function buildPreservedHtmlHeaders(sourceHeaders, extra = {}) {
   return headers;
 }
 
-function isCacheableShellResponse(response, scopeUrl) {
+const WORKER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+let nextNavigationSeq = 0;
+
+function monotonicNow() {
+  if (
+    typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+  ) {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+const scopeCacheQueues = new Map();
+
+function enqueueScopeCacheOp(scopeUrl, operation) {
+  const queueKey = shellCacheNameForScope(scopeUrl);
+  const previous = scopeCacheQueues.get(queueKey) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation);
+  const settled = next
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      if (scopeCacheQueues.get(queueKey) === settled) {
+        scopeCacheQueues.delete(queueKey);
+      }
+    });
+  scopeCacheQueues.set(queueKey, settled);
+  return next;
+}
+
+function isBoundedHtmlNavigationResponse(response, scopeUrl, isExplicitReload) {
   if (response?.status !== 200 || response.redirected) return false;
   if (response.url) {
     try {
       const finalUrl = new URL(response.url);
       if (finalUrl.origin !== scopeUrl.origin) return false;
-      if (!isAppShellRoute(finalUrl, scopeUrl)) return false;
+      if (!isBoundedHtmlRoute(finalUrl, scopeUrl, isExplicitReload)) {
+        return false;
+      }
     } catch {
       return false;
     }
@@ -594,11 +659,37 @@ function isCacheableShellResponse(response, scopeUrl) {
     response.headers?.get?.("content-disposition") || ""
   ).toLowerCase();
   if (disposition.includes("attachment")) return false;
+  return true;
+}
+
+function isCacheableShellResponse(response, scopeUrl) {
+  if (!isBoundedHtmlNavigationResponse(response, scopeUrl, false)) return false;
+  if (response.url) {
+    try {
+      const finalUrl = new URL(response.url);
+      if (!isAppShellRoute(finalUrl, scopeUrl)) return false;
+    } catch {
+      return false;
+    }
+  }
   const cacheControl = (
     response.headers?.get?.("cache-control") || ""
   ).toLowerCase();
   if (cacheControl.includes("private")) return false;
   return true;
+}
+
+function isCachedShellEntryFresh(cached, nowMs) {
+  const cachedAtRaw = cached?.headers?.get?.("x-ya-shell-cached-at");
+  const buildId = cached?.headers?.get?.("x-ya-shell-build");
+  const cachedAt = cachedAtRaw ? Number.parseInt(cachedAtRaw, 10) : Number.NaN;
+  const age = nowMs - cachedAt;
+  return Boolean(
+    buildId &&
+      Number.isFinite(cachedAt) &&
+      age >= 0 &&
+      age <= NAV_SHELL_MAX_AGE_MS,
+  );
 }
 
 async function readResponseTextBounded(response, maxBytes, signal) {
@@ -655,36 +746,91 @@ async function cacheVerifiedAppShellHtml(
   sourceHeaders,
   scopeUrl,
   startedAt,
+  navSeq,
 ) {
   if (typeof caches === "undefined" || typeof Response === "undefined") return;
   const buildId = extractHeadAppShellBuildId(html);
   if (!buildId) return;
 
-  try {
-    const cache = await caches.open(shellCacheNameForScope(scopeUrl));
-    const key = shellCacheKey(scopeUrl);
-    const existing = await cache.match(key);
-    const existingStartedAtRaw = existing?.headers?.get?.(
-      "x-ya-shell-started-at",
-    );
-    const existingStartedAt = existingStartedAtRaw
-      ? Number.parseInt(existingStartedAtRaw, 10)
-      : Number.NaN;
-    // Never allow a late-finishing older navigation to overwrite a newer shell.
-    if (Number.isFinite(existingStartedAt) && existingStartedAt > startedAt) {
-      return;
-    }
+  await enqueueScopeCacheOp(scopeUrl, async () => {
+    try {
+      const cache = await caches.open(shellCacheNameForScope(scopeUrl));
+      const key = shellCacheKey(scopeUrl);
+      const existing = await cache.match(key);
+      const existingWorkerId = existing?.headers?.get?.("x-ya-shell-worker-id");
+      const existingSeqRaw = existing?.headers?.get?.("x-ya-shell-nav-seq");
+      const existingSeq = existingSeqRaw
+        ? Number.parseInt(existingSeqRaw, 10)
+        : Number.NaN;
+      const existingStartedAtRaw = existing?.headers?.get?.(
+        "x-ya-shell-started-at",
+      );
+      const existingStartedAt = existingStartedAtRaw
+        ? Number.parseInt(existingStartedAtRaw, 10)
+        : Number.NaN;
+      // Never allow a late-finishing older navigation to overwrite a newer shell.
+      // Within the live worker instance, order strictly by monotonic navSeq so
+      // same-millisecond ties and backward wall-clock steps remain deterministic.
+      if (
+        existingWorkerId === WORKER_INSTANCE_ID &&
+        Number.isFinite(existingSeq)
+      ) {
+        if (existingSeq >= navSeq) {
+          return;
+        }
+      } else if (
+        Number.isFinite(existingStartedAt) &&
+        existingStartedAt > startedAt
+      ) {
+        return;
+      }
 
-    const headers = buildPreservedHtmlHeaders(sourceHeaders, {
-      "Cache-Control": "no-store",
-      "X-YA-Shell-Cached-At": String(Date.now()),
-      "X-YA-Shell-Started-At": String(startedAt),
-      "X-YA-Shell-Build": buildId,
-    });
-    await cache.put(key, new Response(html, { status: 200, headers }));
-  } catch {
-    // Cache storage or quota failure must fail open without breaking navigation.
-  }
+      const headers = buildPreservedHtmlHeaders(sourceHeaders, {
+        "Cache-Control": "no-store",
+        "X-YA-Shell-Cached-At": String(Date.now()),
+        "X-YA-Shell-Started-At": String(startedAt),
+        "X-YA-Shell-Worker-Id": WORKER_INSTANCE_ID,
+        "X-YA-Shell-Nav-Seq": String(navSeq),
+        "X-YA-Shell-Build": buildId,
+      });
+      await cache.put(key, new Response(html, { status: 200, headers }));
+    } catch {
+      // Cache storage or quota failure must fail open without breaking navigation.
+    }
+  });
+}
+
+async function deleteExpiredAppShellIfUnchanged(
+  scopeUrl,
+  expectedCachedAtRaw,
+  expectedBuildId,
+  expectedWorkerId,
+  expectedNavSeqRaw,
+) {
+  if (typeof caches === "undefined") return;
+  await enqueueScopeCacheOp(scopeUrl, async () => {
+    try {
+      const cache = await caches.open(shellCacheNameForScope(scopeUrl));
+      const key = shellCacheKey(scopeUrl);
+      const current = await cache.match(key);
+      if (!current) return;
+      if (isCachedShellEntryFresh(current, Date.now())) return;
+      const currentCachedAtRaw = current.headers?.get?.("x-ya-shell-cached-at");
+      const currentBuildId = current.headers?.get?.("x-ya-shell-build");
+      const currentWorkerId = current.headers?.get?.("x-ya-shell-worker-id");
+      const currentNavSeqRaw = current.headers?.get?.("x-ya-shell-nav-seq");
+      if (
+        currentCachedAtRaw === expectedCachedAtRaw &&
+        currentBuildId === expectedBuildId &&
+        currentWorkerId === expectedWorkerId &&
+        currentNavSeqRaw === expectedNavSeqRaw
+      ) {
+        await cache.delete(key);
+      }
+    } catch {
+      // Ignore cache cleanup errors.
+    }
+  });
 }
 
 async function matchFreshAppShellBounded(event, scopeUrl, timeoutMs) {
@@ -696,19 +842,20 @@ async function matchFreshAppShellBounded(event, scopeUrl, timeoutMs) {
       const key = shellCacheKey(scopeUrl);
       const cached = await cache.match(key);
       if (!cached) return null;
-      const cachedAtRaw = cached.headers?.get?.("x-ya-shell-cached-at");
-      const buildId = cached.headers?.get?.("x-ya-shell-build");
-      const cachedAt = cachedAtRaw
-        ? Number.parseInt(cachedAtRaw, 10)
-        : Number.NaN;
-      const age = Date.now() - cachedAt;
-      if (
-        !buildId ||
-        !Number.isFinite(cachedAt) ||
-        age < 0 ||
-        age > NAV_SHELL_MAX_AGE_MS
-      ) {
-        const cleanup = cache.delete(key).catch(() => undefined);
+      if (!isCachedShellEntryFresh(cached, Date.now())) {
+        const expectedCachedAtRaw = cached.headers?.get?.(
+          "x-ya-shell-cached-at",
+        );
+        const expectedBuildId = cached.headers?.get?.("x-ya-shell-build");
+        const expectedWorkerId = cached.headers?.get?.("x-ya-shell-worker-id");
+        const expectedNavSeqRaw = cached.headers?.get?.("x-ya-shell-nav-seq");
+        const cleanup = deleteExpiredAppShellIfUnchanged(
+          scopeUrl,
+          expectedCachedAtRaw,
+          expectedBuildId,
+          expectedWorkerId,
+          expectedNavSeqRaw,
+        );
         if (typeof event.waitUntil === "function") event.waitUntil(cleanup);
         return null;
       }
@@ -739,6 +886,8 @@ async function fetchNavigationAttempt(
   cacheMode,
   budgetMs,
   scopeUrl,
+  shouldBoundHtmlBody,
+  isExplicitReload,
   eligibleForShell,
 ) {
   const timeoutMs = Math.max(1, budgetMs);
@@ -764,11 +913,15 @@ async function fetchNavigationAttempt(
       ? { cache: cacheMode, signal: controller.signal }
       : { cache: cacheMode };
     const response = await Promise.race([fetch(request, init), timeoutPromise]);
-    if (!eligibleForShell || !isCacheableShellResponse(response, scopeUrl)) {
+    if (
+      !shouldBoundHtmlBody ||
+      !isBoundedHtmlNavigationResponse(response, scopeUrl, isExplicitReload)
+    ) {
       return { response, html: null, sourceHeaders: null, timedOut: false };
     }
-    // Bound the small entry HTML body read under the same monotonic deadline so
-    // a headers-then-stalled-body response still falls back within budget.
+    // Bound the small entry HTML body read under the same monotonic deadline on
+    // both ordinary SPA navigations and forced reloads (/login/*, __ya_reload)
+    // so a headers-then-stalled-body response still falls back within budget.
     const html = await Promise.race([
       readResponseTextBounded(
         response,
@@ -777,6 +930,8 @@ async function fetchNavigationAttempt(
       ),
       timeoutPromise,
     ]);
+    const cacheable =
+      eligibleForShell && isCacheableShellResponse(response, scopeUrl);
     const preservedHeaders = buildPreservedHtmlHeaders(response.headers);
     return {
       response: new Response(html, {
@@ -784,8 +939,8 @@ async function fetchNavigationAttempt(
         statusText: response.statusText,
         headers: preservedHeaders,
       }),
-      html,
-      sourceHeaders: response.headers,
+      html: cacheable ? html : null,
+      sourceHeaders: cacheable ? response.headers : null,
       timedOut: false,
     };
   } catch (error) {
@@ -807,6 +962,7 @@ function scheduleShellCacheWrite(
   sourceHeaders,
   scopeUrl,
   startedAt,
+  navSeq,
 ) {
   if (!html || !sourceHeaders) return;
   const writePromise = cacheVerifiedAppShellHtml(
@@ -814,6 +970,7 @@ function scheduleShellCacheWrite(
     sourceHeaders,
     scopeUrl,
     startedAt,
+    navSeq,
   );
   if (typeof event.waitUntil === "function") {
     event.waitUntil(writePromise);
@@ -823,20 +980,29 @@ function scheduleShellCacheWrite(
 }
 
 async function handleNavigationFetch(event, url, scopeUrl) {
-  const isHostPicker = isHostPickerRoute(url, scopeUrl);
+  const isAppRoute = isAppShellRoute(url, scopeUrl);
+  const isLogin = isLoginRoute(url, scopeUrl);
   const isExplicitReload = url.searchParams.has(FRONTEND_RELOAD_QUERY_PARAM);
-  const isForcedReload = isHostPicker || isExplicitReload;
+  const isForcedReload = isLogin || isExplicitReload;
   const cacheMode = isForcedReload ? "reload" : "no-cache";
-  const eligibleForShell = !isForcedReload && isAppShellRoute(url, scopeUrl);
+  const eligibleForShell = !isForcedReload && isAppRoute;
+  const shouldBoundHtmlBody = isBoundedHtmlRoute(
+    url,
+    scopeUrl,
+    isExplicitReload,
+  );
 
-  const startedAt = Date.now();
-  const deadline = startedAt + NAVIGATION_TIMEOUT_MS;
+  const navSeq = ++nextNavigationSeq;
+  const startedAtWallMs = Date.now();
+  const deadlineMonoMs = monotonicNow() + NAVIGATION_TIMEOUT_MS;
 
   const attempt = await fetchNavigationAttempt(
     event.request,
     cacheMode,
-    deadline - Date.now(),
+    deadlineMonoMs - monotonicNow(),
     scopeUrl,
+    shouldBoundHtmlBody,
+    isExplicitReload,
     eligibleForShell,
   );
   if (attempt.response) {
@@ -846,7 +1012,8 @@ async function handleNavigationFetch(event, url, scopeUrl) {
         attempt.html,
         attempt.sourceHeaders,
         scopeUrl,
-        startedAt,
+        startedAtWallMs,
+        navSeq,
       );
     }
     return attempt.response;
@@ -864,15 +1031,17 @@ async function handleNavigationFetch(event, url, scopeUrl) {
     if (cached) return cached;
   }
 
-  // On a fast network reset with budget remaining, make one bounded retry.
+  // On a fast network reset with monotonic budget remaining, make one bounded retry.
   if (!attempt.timedOut) {
-    const remaining = deadline - Date.now();
+    const remaining = deadlineMonoMs - monotonicNow();
     if (remaining >= MIN_RETRY_BUDGET_MS) {
       const retry = await fetchNavigationAttempt(
         event.request,
         cacheMode,
         remaining,
         scopeUrl,
+        shouldBoundHtmlBody,
+        isExplicitReload,
         eligibleForShell,
       );
       if (retry.response) {
@@ -882,7 +1051,8 @@ async function handleNavigationFetch(event, url, scopeUrl) {
             retry.html,
             retry.sourceHeaders,
             scopeUrl,
-            startedAt,
+            startedAtWallMs,
+            navSeq,
           );
         }
         return retry.response;

@@ -66,6 +66,7 @@ function loadServiceWorker(
     ) => Promise<Response>;
     cachesApi?: unknown;
     preloadDisable?: () => Promise<void>;
+    performanceNow?: () => number;
   } = {},
 ) {
   const scope = options.scope ?? "https://example.test/";
@@ -125,6 +126,9 @@ function loadServiceWorker(
       warn: vi.fn(),
     },
     fetch: fetchMock,
+    performance: options.performanceNow
+      ? { now: options.performanceNow }
+      : performance,
     self: workerGlobal,
     setTimeout,
   });
@@ -165,6 +169,7 @@ async function dispatchNavigate(
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("service worker frontend reload and navigation resilience", () => {
@@ -468,5 +473,361 @@ describe("service worker frontend reload and navigation resilience", () => {
     await vi.advanceTimersByTimeAsync(4000);
     const hangingResult = await hangingPending;
     expect(hangingResult.response?.status).toBe(503);
+  });
+
+  it("bounds stalled HTML bodies on forced reloads (__ya_reload and /login) without caching them", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T12:00:00.000Z"));
+    const worker = loadServiceWorker();
+
+    const makeStalledHtml = (_req: unknown, init?: { signal?: AbortSignal }) =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              init?.signal?.addEventListener("abort", () => {
+                try {
+                  controller.error(new Error("aborted"));
+                } catch {
+                  // already closed
+                }
+              });
+            },
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          },
+        ),
+      );
+
+    worker.fetch.mockImplementationOnce(makeStalledHtml);
+    const reloadPending = dispatchNavigate(
+      worker,
+      "https://example.test/-/relay/macbook/inbox?__ya_reload=1700000000000",
+    );
+    await vi.advanceTimersByTimeAsync(3600);
+    const reloadResult = await reloadPending;
+    expect(reloadResult.response?.status).toBe(503);
+
+    worker.fetch.mockImplementationOnce(makeStalledHtml);
+    const loginPending = dispatchNavigate(worker, "https://example.test/login");
+    await vi.advanceTimersByTimeAsync(3600);
+    const loginResult = await loginPending;
+    expect(loginResult.response?.status).toBe(503);
+
+    worker.fetch.mockImplementationOnce(makeStalledHtml);
+    const loginRelayPending = dispatchNavigate(
+      worker,
+      "https://example.test/login/relay?__ya_reload=1700000000001",
+    );
+    await vi.advanceTimersByTimeAsync(3600);
+    const loginRelayResult = await loginRelayPending;
+    expect(loginRelayResult.response?.status).toBe(503);
+
+    worker.fetch.mockImplementationOnce(makeStalledHtml);
+    const loginDirectPending = dispatchNavigate(
+      worker,
+      "https://example.test/login/direct",
+    );
+    await vi.advanceTimersByTimeAsync(3600);
+    const loginDirectResult = await loginDirectPending;
+    expect(loginDirectResult.response?.status).toBe(503);
+    expect(worker.fetch).toHaveBeenLastCalledWith(
+      loginDirectResult.request,
+      expect.objectContaining({ cache: "reload" }),
+    );
+
+    // None of the forced reloads or login routes may ever write to the shell cache.
+    expect(
+      worker.mockCaches.stores.get("ya-nav-shell-v1:/")?.entries.size ?? 0,
+    ).toBe(0);
+  });
+
+  it("keeps retry budget bounded by monotonic time even when wall clock steps backward", async () => {
+    vi.useFakeTimers();
+    let wallOffsetMs = 0;
+    let monoMs = 1000;
+    const baseNow = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => baseNow() + wallOffsetMs);
+
+    let call = 0;
+    const worker = loadServiceWorker({
+      performanceNow: () => monoMs,
+      fetchImpl: (_req, init) => {
+        call += 1;
+        if (call === 1) {
+          return new Promise((_resolve, reject) => {
+            setTimeout(() => {
+              // Advance monotonic clock by 3100ms (leaving 400ms < MIN_RETRY_BUDGET_MS)
+              // while wall clock Date.now() steps backward by 60 seconds.
+              monoMs += 3100;
+              wallOffsetMs = -60_000;
+              reject(new Error("connection reset"));
+            }, 3100);
+          });
+        }
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("aborted")),
+          );
+        });
+      },
+    });
+
+    const pending = dispatchNavigate(
+      worker,
+      "https://example.test/inbox?__ya_reload=1",
+    );
+    await vi.advanceTimersByTimeAsync(3600);
+    const result = await pending;
+
+    expect(result.response?.status).toBe(503);
+    // Because 3100ms elapsed monotonically (leaving 400ms < 500ms), no second
+    // attempt may start despite Date.now() stepping backward by 60s.
+    expect(worker.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("serializes concurrent shell cache writes and prevents expired cleanup from deleting a fresher shell", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T12:00:00.000Z"));
+
+    const entries = new Map<string, Response>();
+    let firstMatchEnteredResolve!: () => void;
+    const firstMatchEntered = new Promise<void>((resolve) => {
+      firstMatchEnteredResolve = resolve;
+    });
+    let releaseFirstMatch!: () => void;
+    const firstMatchGate = new Promise<void>((resolve) => {
+      releaseFirstMatch = resolve;
+    });
+    let matchCount = 0;
+    const store = {
+      entries,
+      match: vi.fn(async (key: string) => {
+        matchCount += 1;
+        if (matchCount === 1) {
+          firstMatchEnteredResolve();
+          await firstMatchGate;
+        }
+        return entries.get(key)?.clone();
+      }),
+      put: vi.fn(async (key: string, value: Response) => {
+        entries.set(key, value.clone());
+      }),
+      delete: vi.fn(async (key: string) => entries.delete(key)),
+    };
+    const cachesApi = {
+      open: vi.fn(async () => store),
+      keys: vi.fn(async () => ["ya-nav-shell-v1:/"]),
+      delete: vi.fn(async () => true),
+    };
+
+    let fetchCount = 0;
+    const worker = loadServiceWorker({
+      cachesApi,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return new Response(RECOVERY_SHELL_HTML, {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+        return new Response(RECOVERY_SHELL_V2_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+    });
+
+    // Older nav starts at t=0 and pauses inside its cache.match().
+    const olderPending = dispatchNavigate(worker, "https://example.test/inbox");
+    await firstMatchEntered;
+
+    // Newer nav starts at t=1000ms and queues its cache write behind the first.
+    vi.setSystemTime(new Date("2026-11-28T12:00:01.000Z"));
+    const newerPending = dispatchNavigate(
+      worker,
+      "https://example.test/projects",
+    );
+
+    releaseFirstMatch();
+    await Promise.all([olderPending, newerPending]);
+
+    expect(
+      entries.get("https://example.test/")?.headers.get("x-ya-shell-build"),
+    ).toBe("fedcba9876543210");
+
+    // Now test expired cleanup vs concurrent fresh write: jump past 24h expiry,
+    // pause the queued cleanup right before it enters store.match(), write a
+    // fresh shell in the meantime, then let cleanup run and verify it skips delete.
+    vi.setSystemTime(new Date("2026-11-30T12:00:00.000Z"));
+    let cleanupMatchEnteredResolve!: () => void;
+    const cleanupMatchEntered = new Promise<void>((resolve) => {
+      cleanupMatchEnteredResolve = resolve;
+    });
+    let releaseCleanupMatch!: () => void;
+    const cleanupMatchGate = new Promise<void>((resolve) => {
+      releaseCleanupMatch = resolve;
+    });
+    let phase2MatchCount = 0;
+    store.match.mockImplementation(async (key: string) => {
+      phase2MatchCount += 1;
+      // 1st match: matchFreshAppShellBounded reads the expired entry.
+      if (phase2MatchCount === 1) {
+        return entries.get(key)?.clone();
+      }
+      // 2nd match: deleteExpiredAppShellIfUnchanged re-reads inside queue;
+      // pause it, inject a newer fresh entry directly (simulating a fresh
+      // write completing before cleanup runs), then resume cleanup.
+      if (phase2MatchCount === 2) {
+        cleanupMatchEnteredResolve();
+        await cleanupMatchGate;
+      }
+      return entries.get(key)?.clone();
+    });
+
+    worker.fetch.mockRejectedValueOnce(new Error("offline"));
+    worker.fetch.mockRejectedValueOnce(new Error("offline"));
+    const expiredNav = dispatchNavigate(worker, "https://example.test/inbox");
+    await cleanupMatchEntered;
+
+    // Simulate a fresh shell written at current time before cleanup checks.
+    entries.set(
+      "https://example.test/",
+      new Response(RECOVERY_SHELL_HTML, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-YA-Shell-Cached-At": String(Date.now()),
+          "X-YA-Shell-Started-At": String(Date.now()),
+          "X-YA-Shell-Build": "abcdef0123456789",
+        },
+      }),
+    );
+
+    releaseCleanupMatch();
+    await expiredNav;
+
+    // Fresh shell must survive — expired cleanup must NOT delete it!
+    expect(entries.has("https://example.test/")).toBe(true);
+    expect(
+      entries.get("https://example.test/")?.headers.get("x-ya-shell-build"),
+    ).toBe("abcdef0123456789");
+  });
+
+  it("orders overlapping writes by in-worker sequence on same-ms ties and wall-clock rollbacks", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T12:00:00.000Z"));
+
+    // Case 1: same-millisecond start time; newer nav finishes first, older finishes second.
+    let releaseOlderTie!: () => void;
+    const olderTieGate = new Promise<void>((resolve) => {
+      releaseOlderTie = resolve;
+    });
+    let call = 0;
+    const tieWorker = loadServiceWorker({
+      fetchImpl: async () => {
+        call += 1;
+        if (call === 1) {
+          await olderTieGate;
+          return new Response(RECOVERY_SHELL_HTML, {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+        return new Response(RECOVERY_SHELL_V2_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+    });
+
+    const olderTieNav = dispatchNavigate(
+      tieWorker,
+      "https://example.test/inbox",
+    );
+    const newerTieNav = dispatchNavigate(
+      tieWorker,
+      "https://example.test/projects",
+    );
+    await newerTieNav;
+    releaseOlderTie();
+    await olderTieNav;
+    expect(
+      tieWorker.mockCaches.stores
+        .get("ya-nav-shell-v1:/")
+        ?.entries.get("https://example.test/")
+        ?.headers.get("x-ya-shell-build"),
+    ).toBe("fedcba9876543210");
+
+    // Case 2: wall clock steps backward between older and newer nav (both orders).
+    let releaseOlderRollback!: () => void;
+    const olderRollbackGate = new Promise<void>((resolve) => {
+      releaseOlderRollback = resolve;
+    });
+    let rollbackCall = 0;
+    const rollbackWorker = loadServiceWorker({
+      fetchImpl: async () => {
+        rollbackCall += 1;
+        if (rollbackCall === 1) {
+          await olderRollbackGate;
+          return new Response(RECOVERY_SHELL_HTML, {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+        return new Response(RECOVERY_SHELL_V2_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+    });
+
+    // Older starts at 12:00:00, then wall clock jumps back 60s before newer starts.
+    const olderRbNav = dispatchNavigate(
+      rollbackWorker,
+      "https://example.test/inbox",
+    );
+    vi.setSystemTime(new Date("2026-11-28T11:59:00.000Z"));
+    const newerRbNav = dispatchNavigate(
+      rollbackWorker,
+      "https://example.test/projects",
+    );
+    await newerRbNav;
+    releaseOlderRollback();
+    await olderRbNav;
+    expect(
+      rollbackWorker.mockCaches.stores
+        .get("ya-nav-shell-v1:/")
+        ?.entries.get("https://example.test/")
+        ?.headers.get("x-ya-shell-build"),
+    ).toBe("fedcba9876543210");
+
+    // And when older finishes FIRST and newer finishes SECOND after a clock rollback,
+    // newer (higher navSeq, earlier wall clock) must still overwrite older!
+    vi.setSystemTime(new Date("2026-11-28T12:05:00.000Z"));
+    const rollbackWorker2 = loadServiceWorker({
+      fetchImpl: async (req) => {
+        const pathname = new URL((req as { url: string }).url).pathname;
+        return new Response(
+          pathname === "/inbox" ? RECOVERY_SHELL_HTML : RECOVERY_SHELL_V2_HTML,
+          {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          },
+        );
+      },
+    });
+    await dispatchNavigate(rollbackWorker2, "https://example.test/inbox");
+    vi.setSystemTime(new Date("2026-11-28T12:04:00.000Z"));
+    await dispatchNavigate(rollbackWorker2, "https://example.test/projects");
+    expect(
+      rollbackWorker2.mockCaches.stores
+        .get("ya-nav-shell-v1:/")
+        ?.entries.get("https://example.test/")
+        ?.headers.get("x-ya-shell-build"),
+    ).toBe("fedcba9876543210");
   });
 });
