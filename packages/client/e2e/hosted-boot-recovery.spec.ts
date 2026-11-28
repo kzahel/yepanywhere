@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, getRemotePreviewPort, test } from "./fixtures.js";
 
 test.use({ draftSessionIds: [] });
@@ -408,5 +410,120 @@ test.describe("hosted boot shell and stale-entrypoint recovery", () => {
     }));
     expect(state.search).toBe("?__ya_share=share123");
     expect(state.historyState).toMatchObject({ preservedFromBoot: "ok" });
+  });
+});
+
+test.describe("service worker navigation resilience", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("serves verified cached SPA shell within timeout when real SW navigation stalls and excludes /design", async ({
+    page,
+  }) => {
+    const upstreamOrigin = remoteBaseUrl();
+    let stallNewSession = false;
+    let stalledNetworkHits = 0;
+    const pendingRes: Array<() => void> = [];
+
+    // Lightweight reverse proxy to the built remote preview so Chromium's real
+    // Service Worker and navigationPreload hit a controllable HTTP socket.
+    const proxy = createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (stallNewSession && reqUrl.pathname === "/new-session") {
+        stalledNetworkHits += 1;
+        let finished = false;
+        const close = () => {
+          if (finished) return;
+          finished = true;
+          try {
+            res.destroy();
+          } catch {
+            // already closed
+          }
+        };
+        pendingRes.push(close);
+        req.on("close", close);
+        return;
+      }
+      void fetch(`${upstreamOrigin}${reqUrl.pathname}${reqUrl.search}`, {
+        method: req.method,
+        redirect: "manual",
+      })
+        .then(async (upstream) => {
+          const headers: Record<string, string> = {};
+          upstream.headers.forEach((value, key) => {
+            if (key.toLowerCase() === "content-encoding") return;
+            headers[key] = value;
+          });
+          const body = Buffer.from(await upstream.arrayBuffer());
+          headers["content-length"] = String(body.byteLength);
+          res.writeHead(upstream.status, headers);
+          res.end(body);
+        })
+        .catch(() => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+    });
+
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyOrigin = `http://localhost:${(proxy.address() as AddressInfo).port}`;
+
+    try {
+      // 1. Register sw.js on our proxy origin and wait until it controls the page.
+      await page.goto(`${proxyOrigin}/new-session`, { waitUntil: "load" });
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const reg = await navigator.serviceWorker.ready;
+            return Boolean(reg.active && navigator.serviceWorker.controller);
+          }),
+        )
+        .toBe(true);
+
+      // 2. Visit /design.html while controlled — must NOT enter the scope shell cache.
+      await page.goto(`${proxyOrigin}/design.html`, { waitUntil: "load" });
+      expect(
+        await page.evaluate(async () => {
+          const cache = await caches.open("ya-nav-shell-v1:/");
+          return (await cache.keys()).length;
+        }),
+      ).toBe(0);
+
+      // 3. Visit /inbox while controlled so sw.js caches the verified SPA shell.
+      await page.goto(`${proxyOrigin}/inbox`, { waitUntil: "load" });
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const cache = await caches.open("ya-nav-shell-v1:/");
+            return (await cache.keys()).length;
+          }),
+        )
+        .toBe(1);
+
+      // 4. Stall /new-session at the real HTTP socket; sw.js must time out at
+      // ~3.5s, serve the cached SPA shell with X-YA-Shell-Fallback=cache, and
+      // mount cleanly well within the 5s ceiling.
+      stallNewSession = true;
+      const start = Date.now();
+      const response = await page.goto(`${proxyOrigin}/new-session`, {
+        waitUntil: "domcontentloaded",
+      });
+      const elapsedMs = Date.now() - start;
+
+      expect(stalledNetworkHits).toBeGreaterThanOrEqual(1);
+      expect(response?.headers()["x-ya-shell-fallback"]).toBe("cache");
+      expect(elapsedMs).toBeGreaterThanOrEqual(3000);
+      expect(elapsedMs).toBeLessThan(5500);
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            document.documentElement.getAttribute("data-ya-boot"),
+          ),
+        )
+        .toBe("mounted");
+    } finally {
+      for (const close of pendingRes) close();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
   });
 });
