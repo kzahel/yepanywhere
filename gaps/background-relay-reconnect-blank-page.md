@@ -57,3 +57,14 @@ manual reload, so this gap remains open for a trace captured before recovery.
 
 Found 2026-08-26 while diagnosing a blank hosted session after manual server
 reload.
+
+## 2026-11-28 mobile tab-return note
+
+Stale hosted entrypoints, missing-asset SPA fallbacks, render-blocking entry
+CSS, and unbounded service-worker navigation stalls on killed/restored mobile
+tabs were fixed under [plan 200](../docs/tactical/200-hosted-boot-recovery-and-asset-delivery.md)
+and verified on Android 36 emulator Chrome 133. Any remaining blank screen on a
+still-resident live Pixel 9 Chrome 157 tab that did not undergo a renderer
+reload belongs under this open gap pending a pre-reload DevTools trace
+capturing `performance.getEntriesByType("navigation")[0]` and compositor/DOM
+state.

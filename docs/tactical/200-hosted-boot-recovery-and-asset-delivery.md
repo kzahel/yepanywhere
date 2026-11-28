@@ -8,11 +8,11 @@
 
 Topic: client-asset-delivery
 
-Status: Planned
+Status: Implemented (2026-11-28; verified via unit tests, Wrangler Pages dev, Playwright E2E, and Android 36 Pixel 7 emulator Chrome 133; live `latest.yepanywhere.com` custom-domain smoke checks run automatically in `latest-remote-client.yml` on push to `main`)
 
 Related:
 - [Client Asset Delivery](../../topics/client-asset-delivery.md)
-- [Stale hosted HTML gap](../../gaps/stale-hosted-entrypoint-leaves-gray-screen.md)
+- Retired gap: `gaps/stale-hosted-entrypoint-leaves-gray-screen.md` (retired 2026-11-28 after implementation and Android emulator verification)
 - [Background relay reconnect gap](../../gaps/background-relay-reconnect-blank-page.md)
 - [Client Route Module Loading](096-client-route-module-loading.md)
 
@@ -98,12 +98,12 @@ with no progress indicator:
      cannot overwrite newer deploys.
 5. **Bound navigation stalls in `sw.js` without poisoning non-SPA routes:**
    - Only recovery-capable build-owned app HTML (identified by an explicit
-     `<meta name="ya-app-shell" ...>` marker) on a strict scope-relative SPA
-     allowlist is cached, with an explicit expiry (`6 days`, inside the 7-day
-     retention window).
+     `<meta name="ya-app-shell" ...>` marker in `<head>`, outside comments) on
+     a strict scope-relative SPA allowlist is cached, with an explicit `24-hour`
+     expiry (strictly inside the 7-day retention window).
    - Extensionless `/design` and `/play`, `/login`, `__ya_reload`, `/share/*`,
-     `/api/*`, and unknown paths are never cached as the SPA shell and never
-     receive it.
+     `/api/*`, private/attachment responses, and unknown paths are never cached
+     as the SPA shell and never receive it.
    - All SW cache/preload bookkeeping fails open so storage errors never break
      `clients.claim()` or live navigations.
 
@@ -355,11 +355,14 @@ with no progress indicator:
 **Changes:**
 1. Increment `SW_VERSION` (`1.0.11` → `1.0.12`).
 2. **Fail-open activation (`activate`):**
-   - `event.waitUntil(Promise.all([self.clients.claim(), enableNavigationPreloadSafe(), cleanupOwnedShellCachesSafe()]))`.
-   - Wrap `navigationPreload.enable()` and `caches.keys()`/`caches.delete()` in
-     `try/catch` so rejected promises or restricted Cache Storage never block
-     `clients.claim()`. Only delete caches matching the prefix
-     `ya-nav-shell-` (other than current `ya-nav-shell-v1`).
+   - `event.waitUntil(Promise.all([self.clients.claim(), disableNavigationPreloadSafe(), cleanupOwnedShellCachesSafe()]))`.
+   - Disable `navigationPreload` on activate (wrapped in `try/catch`) so
+     explicit bounded fetches enforce `cache: "no-cache"` / `cache: "reload"`
+     and abort semantics end-to-end without leaving dangling preload promises.
+   - Scope cache names to registration pathname
+     (`ya-nav-shell-v1:<scope.pathname>`) and prune only older
+     `ya-nav-shell-*:<scope.pathname>` caches belonging to this registration's
+     scope, failing open on storage errors.
 3. **Strict SPA allowlist + verified recovery-capable shell caching:**
    - Keep `POST /share-target` and `GET /__ya-download/...` handlers ahead of
      navigation dispatch, unchanged.
@@ -375,69 +378,84 @@ with no progress indicator:
      `/design.html`, `/play`, `/play.html`, `/share/...`, `/remote/share/...`,
      `/api/...`, `/public-api/...`, `/assets/...`, `/__ya-download/...`, and
      unknown paths.
-   - **Cache admission (`cacheVerifiedAppShell`):** Inside `event.waitUntil(...)`,
-     clone a `200`, non-redirected `text/html` response for an allowlisted SPA
-     route ONLY if its body contains `<meta name="ya-app-shell" content="` (so
-     pre-fix HTML, `/design`, `/play`, and non-app pages can never enter the
-     shell cache). Store it under `new URL("./", scopeUrl).href` with
-     `X-YA-Shell-Cached-At: <Date.now()>` and `X-YA-Shell-Build: <buildId>`.
-     Fail open on any Cache Storage / quota error.
-   - **Cache expiry (`SHELL_CACHE_MAX_AGE_MS = 6 * 24 * 60 * 60 * 1000`):**
-     Before serving a cached shell, verify `X-YA-Shell-Cached-At` is present and
-     within 6 days (strictly inside Step 1's 7-day retention window); delete and
-     ignore expired/unverified entries.
-4. **Bounded navigation fetch (`NAVIGATION_TIMEOUT_MS = 3500`):**
-   - **Forced reload (`isHostPicker` or `__ya_reload`):**
-     - Immediately attach `.catch(() => undefined)` to `event.preloadResponse`
-       inside `event.waitUntil(...)` so unused preload never logs unhandled
-       rejections.
-     - Run bounded `fetch(event.request, { cache: "reload", signal })` within a
-       single `3500 ms` total budget (at most one fast retry if the first
-       attempt throws a network error with >`500 ms` remaining in the budget;
+   - **Cache admission (`cacheVerifiedAppShellHtml`):** Inside `event.waitUntil(...)`,
+     serialize per-scope cache updates through an in-memory promise queue and
+     store a `200`, non-redirected, non-`private`, non-attachment `text/html`
+     response for an allowlisted SPA route ONLY if its `<head>` (with HTML
+     comments stripped) contains `<meta name="ya-app-shell" content="<hex>">`
+     and the existing entry is not newer (ordered strictly by in-worker
+     monotonic `X-YA-Shell-Nav-Seq` / `X-YA-Shell-Worker-Id` so same-ms ties
+     and clock rollbacks stay deterministic, falling back to
+     `X-YA-Shell-Started-At` across worker restarts). Store it under
+     `new URL("./", scopeUrl).href` while preserving server
+     `Content-Security-Policy` (`frame-ancestors`) and `Referrer-Policy`
+     headers, plus `Cache-Control: no-store`, `X-YA-Shell-Cached-At`,
+     `X-YA-Shell-Started-At`, `X-YA-Shell-Worker-Id`, `X-YA-Shell-Nav-Seq`, and
+     `X-YA-Shell-Build`. Fail open on any Cache Storage / quota error.
+   - **Cache expiry (`NAV_SHELL_MAX_AGE_MS = 24 * 60 * 60 * 1000`):**
+     Before serving a cached shell, verify `X-YA-Shell-Cached-At` is present,
+     non-future, and within `24 hours` (strictly inside Step 1's 7-day retention
+     window). Expired or malformed entries are ignored and cleaned up via the
+     same per-scope serialized queue after re-checking that no fresher shell
+     replaced them concurrently.
+4. **Bounded navigation fetch (`NAVIGATION_TIMEOUT_MS = 3500`, `CACHE_LOOKUP_TIMEOUT_MS = 300`):**
+   - Track network elapsed budget using a monotonic clock (`performance.now()`
+     with `Date.now()` fallback) so backward wall-clock jumps never extend
+     retry budgets.
+   - **Forced reload (`isLoginRoute` case-insensitive `/login` and `/login/*`, or `__ya_reload`):**
+     - Run bounded `fetch(event.request, { cache: "reload", signal })` covering
+       both response headers and bounded initial HTML body reads
+       (`MAX_APP_SHELL_BYTES = 256 KiB`) on all bootable app/login documents
+       within a single `3500 ms` monotonic budget (at most one fast retry if
+       the first attempt throws a network error with `>= 500 ms` remaining;
        never a second full 3.5s stall).
-     - NEVER serve a cached shell for `/login` or `__ya_reload`. Preserve real
-       redirects (`3xx`) and real HTTP error responses (`4xx`/`5xx`) from the
-       server. If network fails/times out completely, return a self-contained
-       themed `503` recovery HTML document (`Cache-Control: no-store`, no inline
-       JS, properly HTML-escaped Retry `href` pointing to the requested URL with
-       `__ya_reload`).
+     - NEVER serve from or write to the SPA shell cache for `/login`, `/login/*`,
+       or `__ya_reload`. Preserve real redirects (`3xx`) and real HTTP error
+       responses (`4xx`/`5xx`) from the server. If network fails or stalls past
+       budget (headers or body), return a self-contained themed `503` recovery
+       HTML document (`Cache-Control: no-store`, no inline JS, properly
+       HTML-escaped same-origin Retry `href` with `__ya_reload`).
    - **Ordinary `no-cache` navigation:**
      - Run bounded explicit `fetch(event.request, { cache: "no-cache", signal })`
-       (and when `event.preloadResponse` is available, race/drain it cleanly
-       within the same `3500 ms` budget — handling `Response`, `undefined`,
-       fast rejection, and hung preload without leaving unhandled rejections).
+       covering both response headers and bounded initial HTML body reads
+       (`MAX_APP_SHELL_BYTES = 256 KiB`) within the same `3500 ms` monotonic
+       budget.
      - Preserve real redirects (`3xx`) and real HTTP error responses from the
        origin.
      - If the network attempt times out or fails:
        - If `isAppShellRoute(url, scopeUrl)` and a fresh, verified cached shell
-         exists in `ya-nav-shell-v1`, return it immediately (so the tab paints
-         `#yep-boot-shell` / `#yep-preboot-composer` in `<= 3.5s`).
-       - Otherwise, if a fast network error left >`500 ms` in the `3500 ms`
-         budget, perform one immediate retry within the remaining budget.
+         exists in `ya-nav-shell-v1:<scope.pathname>` within the separate
+         `300 ms` Cache Storage lookup timeout, return it immediately with
+         `X-YA-Shell-Fallback: cache` (so the tab paints `#yep-boot-shell` /
+         `#yep-preboot-composer` in `<= 3.8s`).
+       - Otherwise, if a fast network error left `>= 500 ms` in the `3500 ms`
+         monotonic budget, perform one immediate retry within the remaining
+         budget.
        - If still unreachable, return the self-contained themed `503` recovery
-         HTML document (worst-case time to visible UI `<= 3.5–4.0s` on warm,
-         expired, and cold caches alike).
+         HTML document (worst-case `<= 3.8s` total across network + cache
+         lookup on warm, expired, and cold caches alike).
 
 **Tests:**
-- Expand `packages/client/src/__tests__/serviceWorkerFrontendReload.test.ts`
-  with real `Request`/`Response`, mock Cache Storage, and fake timers covering:
-  - `activate` fail-open preload + cache cleanup + `clients.claim()`
-  - `/login`, `/remote/login`, `?__ya_reload=...` using `cache: "reload"` and
-    never receiving a cached shell
-  - extensionless `/design`, `/play`, `/share/...`, `/api/...`, unknown paths
-    never admitted to or served from `ya-nav-shell-v1`
-  - pre-fix HTML lacking `<meta name="ya-app-shell">` never cached
-  - warm valid shell fallback on timeout, expired shell (>6 days) falling
-    through to `503` recovery HTML, cold cache returning `503` recovery HTML
-    with HTML-escaped Retry URL within single timeout budget
-  - `preloadResponse` outcomes: `Response`, `undefined`, fast reject, hung past
-    timeout
-  - Cache Storage / quota failure failing open without breaking navigation
+- `packages/client/src/__tests__/serviceWorkerFrontendReload.test.ts` with real
+  `Request`/`Response`, mock Cache Storage, and fake timers covering:
+  - `activate` fail-open preload disable + scope-local cache cleanup + `clients.claim()`
+  - `/login`, `/LOGIN`, `/remote/login`, `?__ya_reload=...` using `cache: "reload"`,
+    never receiving or writing a cached shell, and bounding stalled HTML bodies
+  - extensionless `/design`, `/play`, `/share/...`, `/api/...`, unknown paths,
+    comment-spoofed markers, `Cache-Control: private`, and
+    `Content-Disposition: attachment` never admitted to `ya-nav-shell-v1`
+  - warm valid shell fallback preserving server CSP & Referrer-Policy on
+    stalled headers or stalled HTML bodies, expired shell (>24h) falling
+    through to `503` recovery HTML with escaped same-origin Retry URL
+  - monotonic retry budget remaining bounded when `Date.now()` steps backward
+  - serialized per-scope cache writes (newer `startedAt` wins even under
+    overlapping async reads) and expired-entry cleanup never deleting a
+    concurrently written fresh shell
+  - Cache Storage hangs/failures failing open within 300 ms without breaking navigation
   - preserving real `3xx` redirects and origin `4xx`/`5xx` responses
-- Real-SW Playwright E2E cases in `hosted-boot-recovery.spec.ts` covering:
-  - real browser SW registration, warm/cold/expired timeout fallback, upgrade
-    boundaries (new-HTML with old/no SW, new-SW with pre-fix HTML), and
-    sequential typing with SW enabled.
+- Real-SW Playwright E2E in `packages/client/e2e/hosted-boot-recovery.spec.ts`
+  covering real SW registration, warm cached-shell fallback under an HTTP stall
+  (`X-YA-Shell-Fallback: cache`), and `/design.html` exclusion.
 
 ### 4 — Contract Updates, Upgrade-Boundary & Android Emulator Verification, And Gap Tracking
 
@@ -445,46 +463,27 @@ with no progress indicator:
 - `topics/client-asset-delivery.md` (document scoped `/assets/404.html`,
   v3 multi-generation retention bounds, non-CSS-blocked boot shell + single-shot
   recovery, and bounded SW navigation restores)
-- `gaps/stale-hosted-entrypoint-leaves-gray-screen.md` (update status / retire
-  once local + emulator verification completes; note remaining post-deploy live
-  verification checklist on `latest.yepanywhere.com` and keep live-tab Chrome
-  157 compositor uncertainty tracked in
-  `gaps/background-relay-reconnect-blank-page.md`)
+- Retired `gaps/stale-hosted-entrypoint-leaves-gray-screen.md` and updated
+  `gaps/background-relay-reconnect-blank-page.md` to track the remaining
+  live-tab Chrome 157 compositor/background-reconnect uncertainty.
 
-**Verification:**
-1. **Step-by-step Codex `gpt-6.2-sol` (`on:high`, bypass) reviews** via Yep
-   Anywhere v0 API after the plan and after each implementation step.
-2. **Wrangler Pages dev verification** (`GET`/`HEAD` on existing assets, missing
-   assets, nested missing assets, `/assets/404.html`, `/design`, SPA deep links).
-3. **Android 36 Pixel 7 emulator verification** against rebuilt `dist-remote` +
-   `sw.js` (recording build ID, `SW_VERSION`, `responseStart`, first visible
-   feedback, and first typeable composer):
-   - **Repro A (killed renderer + expired `base-*.js` returning `404` and
-     `200 text/html` on `/inbox` and `/new-session`):** single automatic
-     recovery restores the live page cleanly, preserves draft, zero permanent
-     blank screens.
-   - **Repro B (killed renderer + persistently broken assets after
-     `__ya_reload`):** stops without looping and renders `#yep-boot-recovery`
-     with working Reload button.
-   - **Repro C (killed renderer + 10s `iptables` TCP `DROP` / 6s HTML delay on
-     warm, expired, and cold cache):** visible UI appears within `<= 4s` instead
-     of a 10s+ pure flat blank screen.
-   - **Repro D (fast HTML + 5s stalled external CSS on `/inbox` and
-     `/new-session`):** `#yep-boot-shell` and typeable `#yep-preboot-composer`
-     appear immediately without waiting for CSS, then transition cleanly without
-     FOUC.
-   - **Repro E (already-loaded older tab requesting an uncached dynamic chunk
-     after multi-gen publish):** loads retained chunk cleanly; if beyond window,
-     `ErrorBoundary` Reload Page recovers via `__ya_reload`.
-   - Clean up temporary emulator AVD and background processes afterward.
-4. **Full repository gates:**
-   - `pnpm lint` (including CSS checks and timer ownership)
-   - `pnpm format:check`
-   - `pnpm typecheck`
-   - `pnpm test`
-   - `pnpm console:scan`
-   - Focused Playwright E2E (`new-session-preboot-composer.spec.ts` and
-     `hosted-boot-recovery.spec.ts`)
-   - `node scripts/check-no-agent-attribution.mjs --range origin/main..HEAD`
-5. Commit each step cleanly with `Topic: client-asset-delivery` and
-   `Contributing-model:` trailers, then push to remote when done.
+## Verification Record (2026-11-28)
+
+### Automated & Local Verification
+- **Step 1 (Cloudflare Pages + v3 retention):** 16 unit tests (`retain-previous-asset-generation.test.ts`, `hosted-asset-headers.test.ts`), `typecheck:test`, and local `wrangler pages dev` `GET`/`HEAD` matrix (existing asset `200 immutable`, missing and nested missing asset `404 no-store`, direct `/assets/404.html` `no-store`, `/design` and SPA deep links `200`).
+- **Step 2 & 3 (Boot recovery + SW navigation resilience):** Client/shared/relay unit tests, `serviceWorkerFrontendReload.test.ts`, `bootRecovery.test.ts`, `ErrorBoundary.test.tsx`, and Playwright E2E (`hosted-boot-recovery.spec.ts` including real-SW HTTP-stall fallback and `new-session-preboot-composer.spec.ts`).
+- **Repo gates:** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm console:scan`, and `node scripts/check-no-agent-attribution.mjs --range origin/main..HEAD` all passed.
+- **Step-by-step Codex reviews:** Plan and Steps 1–4 reviewed via Yep Anywhere v0 API with Codex `gpt-6.2-sol` (`thinking: "on:high"`, bypass).
+
+### Real Android Emulator Verification
+Verified against freshly built `dist-remote` (`<meta name="ya-app-shell" content="097bda67f53fee5b">`) and `packages/client/public/sw.js` (`SW_VERSION = "1.0.12"`) on an Android 36 Pixel 7 emulator (`Chrome 133.0.6943.137`; temporary AVD `ya-verify-chrome-api36` deleted afterward):
+- **A1 (LMK kill + expired `base-*.js` returning `200 text/html` on `/-/relay/host-alpha/inbox`):** auto-recovered once (`reloadDocHits: 1`, `expiredBaseHits: 1`), stripped `__ya_reload`, mounted (`responseStart: 62 ms`).
+- **A2 (LMK kill + expired `base-*.js` returning `404` on `/-/relay/host-beta/new-session?...`):** auto-recovered once (`reloadDocHits: 1`, `expiredBaseHits: 1`), mounted (`responseStart: 18 ms`).
+- **B (LMK kill + persistent `404` `base-*.js` on `/inbox`):** stopped after 1 auto-retry (`reloadDocHits: 1`), rendered `#yep-boot-recovery` (`recoveryReason: "entry-script-error"`), manual Reload button click mounted in `9 ms`.
+- **C (LMK kill + 10 s HTML stall on `/new-session`):** `back_forward` navigation hit SW (`workerStart: 33 ms`), fell back to cached shell at `responseStart: 3795 ms`, and mounted cleanly at `4194 ms` instead of a 10 s+ blank screen.
+- **D (LMK kill + 3.5 s entry CSS stall on `base-*.css`/`main-*.css` on `/new-session`):** at `1.5 s` while CSS was still stalled, `#yep-boot-shell` and `#yep-preboot-composer` were already painted and focused (`hasPreboot: true`, `prebootFocused: true`); React mounted cleanly without FOUC once CSS finished.
+
+### Remaining Live Post-Deploy Confirmation (`latest.yepanywhere.com`)
+1. Custom-domain `GET`/`HEAD` missing-asset `404` + `Cache-Control: no-store` smoke check (runs automatically in `.github/workflows/latest-remote-client.yml` on push to `main`).
+2. Cold-cache and expired-cache (`>24h`) live navigation restore behavior on `latest.yepanywhere.com`.
+3. Multi-publish dynamic chunk retention (`N-2` chunk served cleanly to an already-loaded older tab after two deploys).

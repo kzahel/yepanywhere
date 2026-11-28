@@ -6,9 +6,11 @@
 
 Topic: client-asset-delivery
 
-Status: Immutable recognition and hosted one-generation retention are
-implemented. API response compression is implemented; production static
-encoding, validators, and direct-server generation retention are not.
+Status: Immutable recognition, scoped Cloudflare Pages `/assets/404.html`,
+hosted multi-generation retention (`schemaVersion: 3`), non-CSS-blocked HTML
+boot recovery, and bounded service-worker navigation restores are implemented.
+API response compression is implemented; production static encoding,
+validators, and direct-server generation retention are not.
 
 ## Current demonstrated behavior
 
@@ -56,20 +58,76 @@ compatibility shim.
 
 The personal Pages publish path keeps earlier content-addressed assets instead
 of deleting them, so its old entrypoints retain the chunks they name. The latest
-hosted deployment reads the currently deployed `asset-generation.json`, copies
-every previous runtime asset absent from the new build, and publishes a
-manifest containing only the new generation. Version 2 manifest entries bind
-each path to its byte size, SHA-256 digest, and media type; all three are checked
-before a fetched prior asset is written. The legacy path-only manifest remains a
-transition input but requires the fetched asset's path-derived media type, so a
-200 HTML fallback still fails.
+hosted deployment resolves its immutable predecessor deployment through the
+Cloudflare Pages API, verifies no production deployment is in progress, and
+publishes `asset-generation.json` (`schemaVersion: 3`) containing the current
+generation plus newest-first deduplicated `retainedGenerations`. Version 2 and
+3 manifest entries bind each path to its byte size, SHA-256 digest, and
+path-derived media type; all three are checked before a fetched prior asset is
+staged, and conflicting metadata at any reused immutable path across the entire
+live manifest fails closed before pruning. The immediately preceding generation
+(`N-1`) is mandatory within hard deployment-file (15,000 including source maps),
+manifest-asset (5,000), single-asset (24 MiB), and retained-byte (128 MiB)
+limits; older generations (`N-2` … `N-20`) are retained atomically newest-first
+within a 7-day age window and the same caps. Downloads are staged outside the
+build directory under an exclusive pre-inventory marker so partial or concurrent
+runs cannot corrupt a build output. Legacy version 1 and 2 manifests remain
+accepted transition inputs (verifying still-served v1 overlaps against current
+bytes). The deployment also emits a scoped `assets/404.html` (while keeping root
+`404.html` absent so SPA routes retain `/index.html` fallback) and detaches
+immutable caching on `/assets/404.html` and `/assets/404` in `public/_headers`,
+so missing `/assets/*` paths return HTTP `404` with `Cache-Control: no-store`
+instead of a `200 text/html` immutable SPA fallback.
 
 A missing manifest or the legacy HTML SPA fallback is accepted only when the
 operator explicitly sets the one-time `ASSET_RETENTION_BOOTSTRAP=true` publish
 variable. That flag fails if a valid prior manifest already exists and must be
 removed after bootstrap. Without it, missing, malformed, non-JSON, mismatched,
-or unavailable prior metadata/assets fail the deployment. This does not
-complete direct/LAN static-server generation retention or static encoding.
+or unavailable prior metadata/assets fail the deployment. Production promotions
+are serialized with `cancel-in-progress: false`, newest-verified-SHA selection,
+immutable predecessor confirmation before upload, Wrangler `deployment_id`
+canonical promotion verification, and live `GET`/`HEAD` missing-asset `404` +
+`no-store` smoke checks. This does not complete direct/LAN static-server
+generation retention or static encoding.
+
+Production `index.html` and `remote.html` builds (never `design.html` or
+`play.html`, and never `vite dev`) emit `<meta name="ya-app-shell">`,
+`<meta name="ya-app-css-count">`, non-render-blocking entry stylesheets
+(`preload` + `media="print"` promoted on genuine `load` events, with React
+waiting for entry stylesheets before mounting to prevent FOUC), an inline
+delayed-fade `#yep-boot-shell` and `<noscript>` notice inside `#root`, and a
+CSP-hashed `<head>`-first inline watchdog (`preboot/boot-recovery.js`) ahead of
+external assets. On entry module or entry stylesheet failure, or a 10-second
+visible boot timeout before React commits (`BootCommitNotifier`), the watchdog
+performs at most one state-preserving `__ya_reload` recovery (preserving URL,
+query, hash, and preboot composer state), defers React adoption during active
+IME composition, and never navigates away or removes `#yep-preboot-composer`
+while the user is typing or composing (offering an inline Reload button beside
+the field instead). `__ya_reload` is stripped once before `BrowserRouter`
+mounts while preserving `history.state` and `__ya_share`, and `ErrorBoundary`'s
+Reload Page button also routes through `__ya_reload`.
+
+`public/sw.js` (`SW_VERSION` `1.0.12`) bounds same-origin `GET` navigations
+under a single 3.5-second monotonic (`performance.now()`) network deadline
+covering both response headers and bounded initial HTML body reads on ordinary
+SPA navigations, login routes (`/login`, `/login/*`), and explicit forced
+reloads (`__ya_reload`), disabling `navigationPreload` on activate so explicit
+`cache: "no-cache"` and `cache: "reload"` overrides are enforced end-to-end. It
+caches only head-verified `<meta name="ya-app-shell">` HTML for a strict
+scope-relative SPA allowlist (excluding `/design`, `/play`, `/login`,
+`/login/*`, `/share/*`, `/api/*`, private/attachment responses, forced reloads,
+and pre-fix HTML), preserves server `Content-Security-Policy`
+(`frame-ancestors`) and `Referrer-Policy` headers on fallback, serializes
+per-scope shell cache updates with a strictly increasing in-worker navigation
+sequence (`x-ya-shell-nav-seq`, falling back to `x-ya-shell-started-at` across
+worker restarts) so late older responses cannot overwrite newer shells even on
+same-millisecond ties or wall-clock rollbacks and expired-entry cleanup never
+deletes a concurrently written fresh shell, bounds Cache Storage lookups to a
+separate 300 ms timeout after the network deadline (worst-case 3.8 s total
+before synthetic `503`), scopes cache names and cleanup to registration scope,
+expires cached shells after 24 hours, and falls back to a self-contained `503`
+recovery page with an escaped same-origin Retry link whenever no fresh shell is
+eligible or available.
 
 For an initial New Session URL, both browser entrypoints resolve the app,
 layout and page component wrappers before mounting React. The hosted entry
