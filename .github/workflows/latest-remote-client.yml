@@ -8,6 +8,7 @@ on:
       - completed
 
 permissions:
+  actions: read
   contents: read
   deployments: write
 
@@ -17,10 +18,14 @@ env:
 
 jobs:
   deploy:
-    # Skipped PR/manual CI completions must not cancel a real push deploy.
+    # Serialize production promotions so an active Wrangler publish is never
+    # cancelled mid-upload. When a newer CI run finishes while a publish is in
+    # flight, target-SHA selection below picks the newest successful main CI
+    # commit even if an older CI run replaces the single pending queue slot.
     concurrency:
       group: latest-remote-client
-      cancel-in-progress: true
+      cancel-in-progress: false
+    timeout-minutes: 15
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -46,41 +51,197 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout CI head
+      - name: Checkout main history
         if: steps.cloudflare-config.outputs.enabled == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: main
+          fetch-depth: 0
+
+      - name: Select newest verified target and pin immutable Pages predecessor
+        id: plan
+        if: steps.cloudflare-config.outputs.enabled == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
+          ASSET_RETENTION_BOOTSTRAP: ${{ vars.ASSET_RETENTION_BOOTSTRAP }}
+        run: |
+          node - <<'NODE' >> "$GITHUB_OUTPUT"
+          const { execFileSync } = require("node:child_process");
+
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+          const projectName = process.env.CLOUDFLARE_PAGES_PROJECT_NAME;
+          const repo = process.env.GITHUB_REPOSITORY;
+          const ghToken = process.env.GITHUB_TOKEN;
+          const triggerSha = process.env.TRIGGER_SHA;
+          const bootstrap = process.env.ASSET_RETENTION_BOOTSTRAP === "true";
+
+          async function fetchJson(url, headers = {}) {
+            const res = await fetch(url, {
+              cache: "no-store",
+              headers,
+              signal: AbortSignal.timeout(30_000),
+            });
+            const text = await res.text();
+            if (text.length > 5 * 1024 * 1024) {
+              throw new Error(`Response from ${url} exceeded 5 MiB limit`);
+            }
+            if (!res.ok) {
+              throw new Error(`Request to ${url} failed: ${res.status} ${text.slice(0, 300)}`);
+            }
+            return JSON.parse(text);
+          }
+
+          function isAncestor(maybeOlder, maybeNewer) {
+            if (!maybeOlder || !maybeNewer) return false;
+            if (maybeOlder.toLowerCase() === maybeNewer.toLowerCase()) return false;
+            try {
+              execFileSync("git", ["cat-file", "-e", `${maybeOlder}^{commit}`], { stdio: "ignore" });
+              execFileSync("git", ["cat-file", "-e", `${maybeNewer}^{commit}`], { stdio: "ignore" });
+              execFileSync("git", ["merge-base", "--is-ancestor", maybeOlder, maybeNewer], { stdio: "ignore" });
+              return true;
+            } catch {
+              return false;
+            }
+          }
+
+          function isTerminalProductionDeployment(deployment) {
+            const stageName = deployment?.latest_stage?.name;
+            const stageStatus = deployment?.latest_stage?.status;
+            if (stageStatus === "failure" || stageStatus === "canceled" || stageStatus === "skipped") {
+              return true;
+            }
+            return stageName === "deploy" && stageStatus === "success";
+          }
+
+          async function waitForNoActiveProductionDeploy() {
+            const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`;
+            const cfHeaders = { Authorization: `Bearer ${apiToken}` };
+            const deadline = Date.now() + 180_000;
+            for (;;) {
+              const list = await fetchJson(`${base}/deployments?env=production&per_page=10`, cfHeaders);
+              const unfinished = (list.result || []).find((d) => !isTerminalProductionDeployment(d));
+              if (!unfinished) break;
+              if (Date.now() > deadline) {
+                throw new Error(
+                  `Timed out waiting for unfinished Pages deployment ${unfinished.id} (${unfinished.latest_stage?.name}:${unfinished.latest_stage?.status})`,
+                );
+              }
+              await new Promise((r) => setTimeout(r, 3000));
+            }
+            const project = await fetchJson(base, cfHeaders);
+            return project.result?.canonical_deployment || null;
+          }
+
+          async function selectTargetSha() {
+            const runs = await fetchJson(
+              `https://api.github.com/repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=15`,
+              {
+                Authorization: `Bearer ${ghToken}`,
+                Accept: "application/vnd.github+json",
+                "User-Agent": "yepanywhere-deploy",
+              },
+            );
+            let bestSha = triggerSha;
+            for (const run of runs.workflow_runs || []) {
+              const sha = run.head_sha;
+              if (sha && isAncestor(bestSha, sha)) {
+                bestSha = sha;
+              }
+            }
+            return bestSha;
+          }
+
+          (async () => {
+            const targetSha = await selectTargetSha();
+            const canonical = await waitForNoActiveProductionDeploy();
+
+            if (!canonical) {
+              if (!bootstrap) {
+                throw new Error("No canonical Cloudflare Pages deployment exists; set ASSET_RETENTION_BOOTSTRAP=true only for first rollout");
+              }
+              console.log("skip_deploy=false");
+              console.log("run_smoke=true");
+              console.log(`target_sha=${targetSha}`);
+              console.log("predecessor_id=none");
+              console.log(`predecessor_origin=${process.env.PREVIOUS_DEPLOYMENT_ORIGIN}`);
+              return;
+            }
+
+            const liveSha = canonical.deployment_trigger?.metadata?.commit_hash || "";
+            if (liveSha && liveSha.toLowerCase() === targetSha.toLowerCase()) {
+              console.error(`::notice::Production already serves ${targetSha} (${canonical.id}); skipping upload and re-running live smoke check.`);
+              console.log("skip_deploy=true");
+              console.log("run_smoke=true");
+              console.log(`target_sha=${targetSha}`);
+              console.log(`predecessor_id=${canonical.id}`);
+              console.log(`predecessor_origin=${canonical.url}`);
+              return;
+            }
+            if (liveSha && isAncestor(targetSha, liveSha)) {
+              console.error(`::notice::Skipping superseded deploy of ${targetSha}; production already serves descendant ${liveSha} (${canonical.id}).`);
+              console.log("skip_deploy=true");
+              console.log("run_smoke=false");
+              console.log(`target_sha=${targetSha}`);
+              console.log(`predecessor_id=${canonical.id}`);
+              console.log(`predecessor_origin=${canonical.url}`);
+              return;
+            }
+
+            const predecessorOrigin = canonical.url
+              ? new URL("/", canonical.url).toString()
+              : process.env.PREVIOUS_DEPLOYMENT_ORIGIN;
+            console.log("skip_deploy=false");
+            console.log("run_smoke=true");
+            console.log(`target_sha=${targetSha}`);
+            console.log(`predecessor_id=${canonical.id}`);
+            console.log(`predecessor_origin=${predecessorOrigin}`);
+          })().catch((err) => {
+            console.error(err instanceof Error ? err.message : err);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Checkout selected target SHA
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
+        run: git checkout --detach "${{ steps.plan.outputs.target_sha }}"
 
       - name: Install pnpm
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Setup Node.js
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
 
       - name: Install dependencies
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Build shared package
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         run: pnpm --filter @yep-anywhere/shared build
 
       - name: Build remote client
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         run: |
           pnpm --filter @yep-anywhere/client exec tsc
           pnpm --filter @yep-anywhere/client exec vite build --config vite.config.remote.ts --base /
 
       - name: Prepare Cloudflare Pages output
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         env:
           ASSET_RETENTION_BOOTSTRAP: ${{ vars.ASSET_RETENTION_BOOTSTRAP }}
+          TARGET_SHA: ${{ steps.plan.outputs.target_sha }}
+          PREDECESSOR_ORIGIN: ${{ steps.plan.outputs.predecessor_origin }}
         run: |
           cp packages/client/dist-remote/remote.html packages/client/dist-remote/index.html
           rm -f packages/client/dist-remote/404.html
@@ -90,27 +251,186 @@ jobs:
           fi
           node packages/client/scripts/retain-previous-asset-generation.mjs \
             --dist packages/client/dist-remote \
-            --previous-origin "$PREVIOUS_DEPLOYMENT_ORIGIN" \
+            --previous-origin "$PREDECESSOR_ORIGIN" \
+            --commit-sha "$TARGET_SHA" \
             "${bootstrap_args[@]}"
           test -f packages/client/dist-remote/index.html
           test -f packages/client/dist-remote/design.html
           test -f packages/client/dist-remote/_headers
           test -f packages/client/dist-remote/asset-generation.json
+          test -f packages/client/dist-remote/assets/404.html
+          test ! -e packages/client/dist-remote/404.html
 
       - name: Install Wrangler
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         run: npm ci --prefix sharing-worker
 
-      - name: Deploy to Cloudflare Pages
-        if: steps.cloudflare-config.outputs.enabled == 'true'
+      - name: Verify Pages predecessor unchanged and idle before upload
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EXPECTED_PREDECESSOR_ID: ${{ steps.plan.outputs.predecessor_id }}
         run: |
-          sharing-worker/node_modules/.bin/wrangler pages deploy packages/client/dist-remote \
+          node - <<'NODE'
+          function isTerminalProductionDeployment(deployment) {
+            const stageName = deployment?.latest_stage?.name;
+            const stageStatus = deployment?.latest_stage?.status;
+            if (stageStatus === "failure" || stageStatus === "canceled" || stageStatus === "skipped") {
+              return true;
+            }
+            return stageName === "deploy" && stageStatus === "success";
+          }
+
+          (async () => {
+            const base = `https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/pages/projects/${process.env.CLOUDFLARE_PAGES_PROJECT_NAME}`;
+            const headers = { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` };
+            const [projectRes, listRes] = await Promise.all([
+              fetch(base, { cache: "no-store", headers, signal: AbortSignal.timeout(30_000) }),
+              fetch(`${base}/deployments?env=production&per_page=10`, { cache: "no-store", headers, signal: AbortSignal.timeout(30_000) }),
+            ]);
+            if (!projectRes.ok || !listRes.ok) {
+              throw new Error(`Pages pre-upload check failed: project=${projectRes.status} list=${listRes.status}`);
+            }
+            const project = await projectRes.json();
+            const list = await listRes.json();
+            const unfinished = (list.result || []).find((d) => !isTerminalProductionDeployment(d));
+            if (unfinished) {
+              throw new Error(
+                `An unfinished production deployment (${unfinished.id}, ${unfinished.latest_stage?.name}:${unfinished.latest_stage?.status}) started during build`,
+              );
+            }
+            const currentId = project.result?.canonical_deployment?.id || "none";
+            if (currentId !== process.env.EXPECTED_PREDECESSOR_ID) {
+              throw new Error(`Production Pages deployment changed during build (expected ${process.env.EXPECTED_PREDECESSOR_ID}, got ${currentId})`);
+            }
+          })().catch((err) => {
+            console.error(err instanceof Error ? err.message : err);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Deploy to Cloudflare Pages and confirm canonical promotion
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.skip_deploy != 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
+          TARGET_SHA: ${{ steps.plan.outputs.target_sha }}
+        run: |
+          wrangler_out="$(mktemp)"
+          WRANGLER_OUTPUT_FILE_PATH="$wrangler_out" \
+            sharing-worker/node_modules/.bin/wrangler pages deploy packages/client/dist-remote \
             --project-name "$CLOUDFLARE_PAGES_PROJECT_NAME" \
             --branch main \
-            --commit-hash "$HEAD_SHA" \
+            --commit-hash "$TARGET_SHA" \
             --commit-dirty=false
+
+          WRANGLER_OUT="$wrangler_out" node - <<'NODE'
+          const { readFileSync } = require("node:fs");
+
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+          const projectName = process.env.CLOUDFLARE_PAGES_PROJECT_NAME;
+          const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`;
+          const headers = { Authorization: `Bearer ${apiToken}` };
+
+          async function fetchJson(url) {
+            const res = await fetch(url, {
+              cache: "no-store",
+              headers,
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!res.ok) throw new Error(`Pages API ${url} failed: ${res.status}`);
+            return res.json();
+          }
+
+          (async () => {
+            const lines = readFileSync(process.env.WRANGLER_OUT, "utf8")
+              .split(/\r?\n/u)
+              .filter(Boolean)
+              .map((line) => JSON.parse(line));
+            const deployEvent = lines.find(
+              (entry) =>
+                (entry.type === "pages-deploy-detailed" || entry.type === "pages-deploy") &&
+                typeof entry.deployment_id === "string" &&
+                entry.deployment_id.length > 0,
+            );
+            if (!deployEvent) {
+              throw new Error("Wrangler did not emit a structured pages-deploy deployment_id");
+            }
+            const deploymentId = deployEvent.deployment_id;
+            const deadline = Date.now() + 180_000;
+            let promoted = false;
+
+            while (Date.now() < deadline) {
+              const [depData, projData] = await Promise.all([
+                fetchJson(`${base}/deployments/${deploymentId}`),
+                fetchJson(base),
+              ]);
+              const stageName = depData.result?.latest_stage?.name;
+              const stageStatus = depData.result?.latest_stage?.status;
+              if (stageStatus === "failure" || stageStatus === "canceled") {
+                throw new Error(`Pages deployment ${deploymentId} ended in ${stageName}:${stageStatus}`);
+              }
+              const canonicalId = projData.result?.canonical_deployment?.id;
+              if (stageName === "deploy" && stageStatus === "success" && canonicalId === deploymentId) {
+                promoted = true;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 3000));
+            }
+            if (!promoted) {
+              throw new Error(`Timed out confirming canonical promotion of Pages deployment ${deploymentId}`);
+            }
+            console.log(`Confirmed canonical Pages promotion for deployment ${deploymentId}.`);
+          })().catch((err) => {
+            console.error(err instanceof Error ? err.message : err);
+            process.exit(1);
+          });
+          NODE
+          rm -f "$wrangler_out"
+
+      - name: Smoke-check live custom domain
+        if: steps.cloudflare-config.outputs.enabled == 'true' && steps.plan.outputs.run_smoke == 'true'
+        env:
+          TARGET_SHA: ${{ steps.plan.outputs.target_sha }}
+        run: |
+          node - <<'NODE'
+          (async () => {
+            const origin = process.env.PREVIOUS_DEPLOYMENT_ORIGIN;
+            const targetSha = process.env.TARGET_SHA.toLowerCase();
+            for (const method of ["GET", "HEAD"]) {
+              const missing = await fetch(new URL(`assets/deploy-smoke-${Date.now()}-${method}.js`, origin), {
+                method,
+                cache: "no-store",
+                signal: AbortSignal.timeout(30_000),
+              });
+              const directives = (missing.headers.get("cache-control") || "")
+                .split(",")
+                .map((d) => d.trim().toLowerCase())
+                .filter(Boolean);
+              if (missing.status !== 404 || !directives.includes("no-store") || directives.includes("immutable")) {
+                throw new Error(
+                  `Smoke check ${method} missing asset failed: status=${missing.status} cache-control=${missing.headers.get("cache-control") || "none"}`,
+                );
+              }
+            }
+            const manifestRes = await fetch(new URL("asset-generation.json", origin), {
+              cache: "no-store",
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (manifestRes.status !== 200) {
+              throw new Error(`Smoke check manifest failed: ${manifestRes.status}`);
+            }
+            const manifest = await manifestRes.json();
+            if ((manifest.commitSha || "").toLowerCase() !== targetSha) {
+              throw new Error(`Live manifest commitSha mismatch: expected ${targetSha}, got ${manifest.commitSha}`);
+            }
+            console.log(`Live custom-domain smoke check passed for ${targetSha}.`);
+          })().catch((err) => {
+            console.error(err instanceof Error ? err.message : err);
+            process.exit(1);
+          });
+          NODE

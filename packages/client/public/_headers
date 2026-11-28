@@ -1,6 +1,14 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+/assets/404.html
+  ! Cache-Control
+  Cache-Control: no-store
+
+/assets/404
+  ! Cache-Control
+  Cache-Control: no-store
+
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 
