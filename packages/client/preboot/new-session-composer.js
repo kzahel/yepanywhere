@@ -8,7 +8,7 @@
 // small: every byte here delays first paint of every page.
 import { restorePrebootComposer } from "../src/lib/prebootComposer";
 
-(() => {
+function mountPrebootComposer() {
   if (!/(?:^|\/)new-session\/?$/.test(location.pathname)) return;
   // A prefill arrives with the app; typing ahead of it has no field to go to.
   if (/[?&]prefillToken=/.test(location.search)) return;
@@ -124,10 +124,32 @@ import { restorePrebootComposer } from "../src/lib/prebootComposer";
   // in the tab's session storage, where prebootComposer.ts also stashes it.
   restorePrebootComposer(textarea, !import.meta.env.VITE_IS_REMOTE_CLIENT);
 
+  // Report genuine user edits and IME composition to boot-recovery.js so
+  // automatic reload never interrupts active typing (autofocus alone does not
+  // count as typing).
+  textarea.addEventListener("input", () => {
+    window.__yaBoot?.noteComposerActivity({ edited: true });
+  });
+  textarea.addEventListener("compositionstart", () => {
+    window.__yaBoot?.noteComposerActivity({ composing: true, edited: true });
+  });
+  textarea.addEventListener("compositionend", () => {
+    window.__yaBoot?.noteComposerActivity({ composing: false, edited: true });
+  });
+
   column.append(textarea, status);
   overlay.append(column);
   document.head.append(style);
   document.body.append(overlay);
   textarea.focus();
   textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-})();
+}
+
+try {
+  mountPrebootComposer();
+} finally {
+  // Explicit parser checkpoint after #root and any preboot composer overlay
+  // exist in the DOM, so early <head> CSS errors render immediately without
+  // waiting on DOMContentLoaded / deferred modules or racing behind overlay.
+  window.__yaBoot?.onBodyReady?.();
+}

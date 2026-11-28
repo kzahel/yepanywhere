@@ -26,6 +26,7 @@ const STRICT_MODE = false;
 const Wrapper = STRICT_MODE ? StrictMode : Fragment;
 
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BootCommitNotifier } from "./components/BootCommitNotifier";
 import { PrebootComposerRetirement } from "./components/PrebootComposerRetirement";
 import { RouteModule, routeModule } from "./components/RouteModule";
 import { ConfirmDialogHost } from "./components/ui/ConfirmDialog";
@@ -40,6 +41,13 @@ import { initializeTheme } from "./hooks/useTheme";
 import { initializeTooltipAppearance } from "./hooks/useTooltipAppearance";
 import { initializeUnicodeProseMath } from "./lib/unicodeProseMath";
 import { I18nProvider } from "./i18n";
+import {
+  cleanupReloadQueryParamBeforeRouter,
+  isAppCssLoadError,
+  reportBootError,
+  waitForAppCss,
+  waitForComposerIdle,
+} from "./lib/bootRecovery";
 import {
   getInitialRemoteRouteModuleKeys,
   type RemoteRouteModuleKey,
@@ -458,6 +466,7 @@ const app = (
   <Wrapper>
     <TooltipLayer />
     <BrowserRouter basename={basename}>
+      <BootCommitNotifier />
       <PrebootComposerRetirement />
       {ExtensionAppBridge && (
         <Suspense fallback={null}>
@@ -541,6 +550,26 @@ const app = (
     </BrowserRouter>
   </Wrapper>
 );
-const renderApp = () => createRoot(rootElement).render(app);
-if (initialModules) void initialModules.then(renderApp, renderApp);
-else renderApp();
+const renderApp = () => {
+  cleanupReloadQueryParamBeforeRouter();
+  try {
+    createRoot(rootElement).render(app);
+  } catch (error) {
+    reportBootError("entry-runtime-error");
+    throw error;
+  }
+};
+const appCssReady = waitForAppCss();
+const startRender = () =>
+  void appCssReady.then(
+    () => waitForComposerIdle().then(renderApp),
+    (error) => {
+      if (isAppCssLoadError(error)) {
+        reportBootError("css-error");
+        return;
+      }
+      void waitForComposerIdle().then(renderApp);
+    },
+  );
+if (initialModules) void initialModules.then(startRender, startRender);
+else startRender();

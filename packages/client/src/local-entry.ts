@@ -1,3 +1,4 @@
+import { reportBootError } from "./lib/bootRecovery";
 import { primeLocalRoute } from "./lib/localRouteBootstrap";
 
 // This entry belongs only to the same-origin local client. Remote entrypoints
@@ -16,4 +17,7 @@ if (!wrongDevPort && (initialNewSession || initialSettings)) {
   );
 }
 
-void import("./main");
+void import("./main").catch((error) => {
+  if (reportBootError("entry-script-error")) return;
+  throw error;
+});

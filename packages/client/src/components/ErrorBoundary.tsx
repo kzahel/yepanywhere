@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import enMessages from "../i18n/en.json";
 import { activityBus } from "../lib/activityBus";
 import { writeClipboardText } from "../lib/clipboard";
+import { buildFrontendReloadUrl } from "../lib/frontendReload";
 import { retirePrebootComposer } from "../lib/prebootComposer";
 import { UI_KEYS } from "../lib/storageKeys";
 
@@ -239,6 +240,17 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   handleReload = () => {
+    try {
+      const parsed = new URL(window.location.href);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        window.location.replace(
+          buildFrontendReloadUrl(parsed, String(Date.now())),
+        );
+        return;
+      }
+    } catch {
+      // Fall back to plain reload below.
+    }
     window.location.reload();
   };
 

@@ -22,10 +22,7 @@ import {
   subscribeDevStatus,
   subscribeRestartSafety,
 } from "../lib/devReloadStatusStore";
-import {
-  buildFrontendReloadUrl,
-  getFrontendReloadCleanupUrl,
-} from "../lib/frontendReload";
+import { buildFrontendReloadUrl } from "../lib/frontendReload";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 export {
@@ -234,16 +231,6 @@ export function useReloadNotifications() {
       showReloadIfNotDismissed("backend");
     }
   }, [safeRestartStatus, showReloadIfNotDismissed]);
-
-  // Clean the cache-busting reload param back out after the fresh document loads
-  // so copied/shared URLs do not retain reload-only query state.
-  useEffect(() => {
-    const cleanupUrl = getFrontendReloadCleanupUrl(window.location.href);
-    if (!cleanupUrl) {
-      return;
-    }
-    window.history.replaceState(window.history.state, "", cleanupUrl);
-  }, []);
 
   // What is left on the bus for this consumer is banner policy: the data these
   // events also carry is applied once per source by the store.

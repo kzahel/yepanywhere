@@ -11,6 +11,7 @@ import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
 import { designDataPlugin } from "./design/vite-plugin-design-data";
 import { warningFreeBuildLogger } from "./vite-build-policy";
+import { bootRecoveryPlugin } from "./vite-plugin-boot-recovery";
 import { cspPlugin, shouldInlineClientAsset } from "./vite-plugin-csp";
 import { prebootComposerPlugin } from "./vite-plugin-preboot-composer";
 
@@ -82,6 +83,7 @@ export default defineConfig(({ command }) => ({
     serveRemoteHtml(),
     react(),
     prebootComposerPlugin(),
+    bootRecoveryPlugin(),
     cspPlugin({ isRemote: true }),
     designDataPlugin(resolve(__dirname, "src")),
   ],

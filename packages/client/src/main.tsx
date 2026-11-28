@@ -12,11 +12,19 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { BootCommitNotifier } from "./components/BootCommitNotifier";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PrebootComposerRetirement } from "./components/PrebootComposerRetirement";
 import { RouteModule, routeModule } from "./components/RouteModule";
 import { ConfirmDialogHost } from "./components/ui/ConfirmDialog";
 import { TooltipLayer } from "./components/ui/TooltipLayer";
+import {
+  cleanupReloadQueryParamBeforeRouter,
+  isAppCssLoadError,
+  reportBootError,
+  waitForAppCss,
+  waitForComposerIdle,
+} from "./lib/bootRecovery";
 import { initializeFontSize } from "./hooks/useFontSize";
 import { initializeSidebarSpacing } from "./hooks/useSidebarSpacing";
 import { initializeContentMaxWidth } from "./hooks/useContentMaxWidth";
@@ -312,6 +320,7 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
       <ErrorBoundary>
         <TooltipLayer />
         <BrowserRouter basename={basename}>
+          <BootCommitNotifier />
           <PrebootComposerRetirement />
           <I18nProvider>
             <ConfirmDialogHost />
@@ -451,7 +460,27 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
   );
   // The inline composer holds input while code loads. Mounting ready route
   // components avoids React's minimum fallback display delay on a fresh tab.
-  const renderApp = () => createRoot(rootElement).render(app);
-  if (initialModules) void initialModules.then(renderApp, renderApp);
-  else renderApp();
+  const renderApp = () => {
+    cleanupReloadQueryParamBeforeRouter();
+    try {
+      createRoot(rootElement).render(app);
+    } catch (error) {
+      reportBootError("entry-runtime-error");
+      throw error;
+    }
+  };
+  const appCssReady = waitForAppCss();
+  const startRender = () =>
+    void appCssReady.then(
+      () => waitForComposerIdle().then(renderApp),
+      (error) => {
+        if (isAppCssLoadError(error)) {
+          reportBootError("css-error");
+          return;
+        }
+        void waitForComposerIdle().then(renderApp);
+      },
+    );
+  if (initialModules) void initialModules.then(startRender, startRender);
+  else startRender();
 }

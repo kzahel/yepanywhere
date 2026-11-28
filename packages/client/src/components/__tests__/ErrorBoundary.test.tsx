@@ -152,4 +152,37 @@ describe("ErrorBoundary", () => {
       expect.stringContaining("[ErrorBoundary] Fatal client render error"),
     );
   });
+
+  it("reloads through a cache-busting __ya_reload URL", () => {
+    const replaceSpy = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        href: "https://latest.yepanywhere.com/-/relay/macbook/inbox?tab=1#top",
+        replace: replaceSpy,
+        reload: vi.fn(),
+      },
+    });
+    try {
+      render(
+        <ErrorBoundary>
+          <ThrowingSessionView />
+        </ErrorBoundary>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Reload Page" }));
+      expect(replaceSpy).toHaveBeenCalledOnce();
+      const targetUrl = new URL(String(replaceSpy.mock.calls[0]?.[0]));
+      expect(targetUrl.pathname).toBe("/-/relay/macbook/inbox");
+      expect(targetUrl.searchParams.get("tab")).toBe("1");
+      expect(targetUrl.searchParams.get("__ya_reload")).toMatch(/^\d+$/);
+      expect(targetUrl.hash).toBe("#top");
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
 });

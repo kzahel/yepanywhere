@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { designDataPlugin } from "./design/vite-plugin-design-data";
 import { warningFreeBuildLogger } from "./vite-build-policy";
+import { bootRecoveryPlugin } from "./vite-plugin-boot-recovery";
 import { cspPlugin, shouldInlineClientAsset } from "./vite-plugin-csp";
 import { prebootComposerPlugin } from "./vite-plugin-preboot-composer";
 import { newSessionPreloadPlugin } from "./vite-plugin-new-session-preload";
@@ -78,6 +79,7 @@ export default defineConfig(({ command }) => ({
     // Typeable /new-session before the app loads; must precede the CSP hash.
     prebootComposerPlugin(),
     newSessionPreloadPlugin(),
+    bootRecoveryPlugin(),
     // Content Security Policy (stricter in production, permissive in dev for HMR)
     cspPlugin({ isRemote: false }),
     // Census data for the separate design playground (design.html).
