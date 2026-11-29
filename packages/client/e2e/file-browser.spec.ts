@@ -91,6 +91,15 @@ test.describe("File browser", () => {
       },
     ];
 
+    const linkPage = new URL("/__e2e__/download-link", baseURL);
+    await page.route(linkPage.href, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><a id="active-file">Open active file</a>',
+      }),
+    );
+    await page.goto(linkPage.href);
+
     for (const { filename, url } of activeDocuments) {
       const response = await request.get(url);
       expect(response.ok()).toBe(true);
@@ -99,13 +108,15 @@ test.describe("File browser", () => {
         "script-src 'none'",
       );
 
-      await page.goto(baseURL);
-      await page.setContent(
-        `<a id="active-file" href="${baseURL}${url}">Open active file</a>`,
+      const link = page.locator("#active-file");
+      await link.evaluate(
+        (element, href) => element.setAttribute("href", href),
+        url,
       );
-      const downloadPromise = page.waitForEvent("download");
-      await page.locator("#active-file").click();
-      const download = await downloadPromise;
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        link.click(),
+      ]);
       expect(download.suggestedFilename()).toBe(filename);
       await expect(page).not.toHaveTitle("EXECUTED");
     }

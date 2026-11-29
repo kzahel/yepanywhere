@@ -3,7 +3,19 @@
  * and the React client entrypoints.
  */
 
-import { getFrontendReloadCleanupUrl } from "./frontendReload";
+import {
+  FRONTEND_RELOAD_QUERY_PARAM,
+  getFrontendReloadCleanupUrl,
+} from "./frontendReload";
+
+let bootReloadToken: string | null | undefined;
+
+export function getBootReloadToken(): string | null {
+  if (bootReloadToken !== undefined) return bootReloadToken;
+  return new URLSearchParams(window.location.search).get(
+    FRONTEND_RELOAD_QUERY_PARAM,
+  );
+}
 
 export interface YaBootGlobal {
   onBodyReady: () => void;
@@ -58,6 +70,8 @@ export function isAppCssLoadError(error: unknown): boolean {
  * parse time until React commits, so stripping here cannot cause a reload loop.
  */
 export function cleanupReloadQueryParamBeforeRouter(): void {
+  // Lazy routes can restore their reload intent after the URL is cleaned.
+  bootReloadToken = getBootReloadToken();
   const cleanupUrl = getFrontendReloadCleanupUrl(window.location.href);
   if (!cleanupUrl) return;
   window.history.replaceState(window.history.state, "", cleanupUrl);

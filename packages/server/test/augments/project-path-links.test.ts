@@ -6,6 +6,7 @@ import {
   mkdir,
   lstat,
   readdir,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -1142,9 +1143,8 @@ describe("project path index", () => {
     expect(index.knownFile("runs/old.json")).toBe(true);
     const revBefore = index.sourceRevision();
 
-    // Replace `runs` with a fresh directory inode without delivering a `runs`
-    // rename event; only a sibling change forces a parent relist.
-    await rm(join(repo, "runs"), { recursive: true });
+    // Keep the old inode allocated so the filesystem cannot reuse it.
+    await rename(join(repo, "runs"), join(repo, "old-runs"));
     await mkdir(join(repo, "runs"));
     await writeFile(join(repo, "sibling.txt"), "x\n");
     io.emitEvent(".", "sibling.txt");

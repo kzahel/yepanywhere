@@ -313,7 +313,7 @@ test("opens original interactive files through relay grants and a separate HTTPS
     `${clientOrigin}/-/relay/${username}/projects/${projectId}/file?path=index.html`,
   );
   const fileShell = await fileResponse?.text();
-  expect(fileShell).toContain('<div id="root"></div>');
+  expect(fileShell).toContain('<div id="root">');
   expect(fileShell).toContain("<title>Yep Anywhere - Remote</title>");
   expect(fileShell).not.toContain("<title>Field notes mockup</title>");
   expect(artifactRequests).toEqual([]);

@@ -1,4 +1,5 @@
 import { asClientSummarySourceKey } from "./clientSummaryStore";
+import { getBootReloadToken } from "./bootRecovery";
 import { executeBrowserDebugCode } from "./browserDebugEval";
 import {
   getBrowserDebugPerformanceSummary,
@@ -6,10 +7,7 @@ import {
   type BrowserDebugPerformanceSummary,
 } from "./browserDebugPerformance";
 import { ExclusiveBrowserPageLock } from "./exclusiveBrowserPageLock";
-import {
-  buildFrontendReloadUrl,
-  FRONTEND_RELOAD_QUERY_PARAM,
-} from "./frontendReload";
+import { buildFrontendReloadUrl } from "./frontendReload";
 import { browserTabId } from "./browserTab";
 import { getSourceRuntimeRegistry } from "./sourceRuntime";
 
@@ -90,15 +88,12 @@ function consumeBrowserDebugReloadIntent(
     const intent = JSON.parse(
       rawIntent,
     ) as Partial<StoredBrowserDebugReloadIntent>;
-    const reloadToken = new URL(window.location.href).searchParams.get(
-      FRONTEND_RELOAD_QUERY_PARAM,
-    );
     return (
       intent.version === 1 &&
       intent.leaseId === persistedLease.leaseId &&
       typeof intent.reloadToken === "string" &&
       intent.reloadToken.length > 0 &&
-      intent.reloadToken === reloadToken
+      intent.reloadToken === getBootReloadToken()
     );
   } catch {
     return false;

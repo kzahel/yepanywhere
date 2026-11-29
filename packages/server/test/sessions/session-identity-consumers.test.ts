@@ -454,7 +454,10 @@ it.each([false, true])(
       releaseWarm();
       stop();
       const acquisition = vi.spyOn(ConversationAcquisition.prototype, "read");
-      const catalog = vi.spyOn(RetainedSessionCollections.prototype, "read");
+      const catalog = vi.spyOn(
+        RetainedSessionCollections.prototype,
+        "readNativeRows",
+      );
       const frames: string[] = [];
       release = app.conversationSubscriptions.subscribe(
         { sessionId: publicId, maxMessages: 20, anchorMessageId: null },
@@ -470,7 +473,8 @@ it.each([false, true])(
       );
       expect(frames.join("")).not.toContain("must not read ambient collision");
       expect(acquisition).not.toHaveBeenCalled();
-      if (!bound) expect(catalog).not.toHaveBeenCalled();
+      if (bound) expect(catalog).toHaveBeenCalledExactlyOnceWith([nativeId]);
+      else expect(catalog).not.toHaveBeenCalled();
     } finally {
       release();
       app?.stopNotifications();
@@ -598,11 +602,11 @@ it.each(["stored", "wrong-project", "wrong-path", "legacy-no-scope"])(
               : row;
       const events = new EventBus();
       const acquisition = vi.spyOn(ConversationAcquisition.prototype, "read");
-      const original = RetainedSessionCollections.prototype.read;
-      vi.spyOn(RetainedSessionCollections.prototype, "read").mockImplementation(
-        async function (this: RetainedSessionCollections) {
-          return { ...(await original.call(this)), rows: [publishedRow] };
-        },
+      vi.spyOn(
+        RetainedSessionCollections.prototype,
+        "readNativeRows",
+      ).mockImplementation(async (ids) =>
+        ids.includes(nativeId) ? [publishedRow] : [],
       );
       app = createApp({
         provider: new ScriptedClaudeProvider(),
@@ -681,12 +685,8 @@ it("cancels a late legacy catalogue publication before identity adoption after s
   let app: ReturnType<typeof createApp> | undefined;
   let storage: DiscoverySqliteService | undefined;
   let release = () => {};
-  let publish!: (
-    value: Awaited<ReturnType<RetainedSessionCollections["read"]>>,
-  ) => void;
-  const pending = new Promise<
-    Awaited<ReturnType<RetainedSessionCollections["read"]>>
-  >((resolve) => {
+  let publish!: (rows: readonly SessionCatalogRow[]) => void;
+  const pending = new Promise<readonly SessionCatalogRow[]>((resolve) => {
     publish = resolve;
   });
   try {
@@ -716,7 +716,7 @@ it("cancels a late legacy catalogue publication before identity adoption after s
     await metadata.initialize();
     const adoption = vi.spyOn(metadata.identities, "adoptDiscoveredBatch");
     const read = vi
-      .spyOn(RetainedSessionCollections.prototype, "read")
+      .spyOn(RetainedSessionCollections.prototype, "readNativeRows")
       .mockReturnValue(pending);
     const acquisition = vi.spyOn(ConversationAcquisition.prototype, "read");
     app = createApp({
@@ -731,7 +731,9 @@ it("cancels a late legacy catalogue publication before identity adoption after s
       "delayed",
       { send: () => {}, close: () => {} },
     );
-    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(read).toHaveBeenCalledExactlyOnceWith([nativeId]),
+    );
     release();
     app.stopNotifications();
     await app.disposeSessionReaders();
@@ -751,17 +753,9 @@ it("cancels a late legacy catalogue publication before identity adoption after s
       fidelity: "head",
       location: { kind: "file", path: filePath },
     };
-    // Only rows are consumed after this await; the lifetime must reject before
-    // touching the already-closed profile or allocating native acquisition.
-    publish({
-      rows: [row],
-      catalog: {
-        catalogEpoch: "controlled-late-publication",
-        catalogGeneration: 1,
-        complete: true,
-        refreshing: false,
-      },
-    });
+    // The lifetime must reject before touching the closed profile or acquiring
+    // the native transcript.
+    publish([row]);
     await pending;
     await Promise.resolve();
     expect(adoption).not.toHaveBeenCalled();

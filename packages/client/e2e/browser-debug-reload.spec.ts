@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import type { Page, TestInfo } from "@playwright/test";
 import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
@@ -212,6 +213,7 @@ for (const viewport of [
       name: /Disable full JavaScript debugging/,
     });
     await expect(resumedControl).toBeVisible();
+    await expect(page).toHaveURL(`${baseURL}${originalSessionPath}`);
     expect(
       (await resumedControl.getAttribute("aria-label"))?.split("\n")[0],
     ).toBe(expiryBeforeReload);
@@ -222,6 +224,7 @@ for (const viewport of [
       }),
     ).toBeDisabled({ timeout: 25_000 });
     await page.keyboard.press("Escape");
+    await recordUiCapture(page, `${viewport.name}-debug-resumed`, viewport);
     await resumedControl.click();
     await expect(inactiveControl).toBeVisible();
   });
