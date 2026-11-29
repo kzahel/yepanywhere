@@ -6,6 +6,7 @@ import {
 import { mkdirSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import type { GlobalSessionsResponse } from "../src/api/client.js";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
@@ -155,15 +156,14 @@ function saveSession(
 }
 
 /**
- * Wait until the server catalog lists freshly saved sessions. Tests that
- * derive fixture rows from a saved seed pass the real response through while
- * the seed is missing, and a worker shared with many earlier specs can take
- * well past the default expect timeout to discover a new transcript.
+ * Return the server catalog once it lists the saved sessions. A shared
+ * worker can take longer than the default expect timeout to discover them.
  */
 async function awaitCatalogSessions(
   baseURL: string | undefined,
   ids: string[],
 ) {
+  let catalog: GlobalSessionsResponse | undefined;
   await expect
     .poll(
       async () => {
@@ -172,9 +172,8 @@ async function awaitCatalogSessions(
           { headers: { "X-Yep-Anywhere": "true" } },
         );
         if (!response.ok) return [];
-        const data = (await response.json()) as {
-          sessions: Array<{ id: string }>;
-        };
+        const data = (await response.json()) as GlobalSessionsResponse;
+        catalog = data;
         return ids.filter((id) =>
           data.sessions.some((session) => session.id === id),
         );
@@ -182,6 +181,8 @@ async function awaitCatalogSessions(
       { timeout: 30_000 },
     )
     .toEqual(ids);
+  if (!catalog) throw new Error("Missing session catalog");
+  return catalog;
 }
 
 test("All Sessions keeps every typed character with a large title catalog", async ({
@@ -608,13 +609,31 @@ for (const viewport of [
       `coverage-error-${viewport.name}`,
       "A transcript with a malformed record",
     );
-    await awaitCatalogSessions(baseURL, [
-      `coverage-valid-${viewport.name}`,
+    const validSessionId = `coverage-valid-${viewport.name}`;
+    const catalog = await awaitCatalogSessions(baseURL, [
+      validSessionId,
       `coverage-error-${viewport.name}`,
     ]);
+    const seed = catalog.sessions.find(
+      (session) => session.id === validSessionId,
+    );
+    if (!seed) throw new Error(`Missing session fixture ${validSessionId}`);
+    const catalogWithUnsupportedProvider = {
+      ...catalog,
+      sessions: [
+        ...catalog.sessions,
+        {
+          ...seed,
+          id: "unsupported-grok",
+          provider: "grok",
+          title: "quasarneedle — available through title search",
+          fullTitle: "quasarneedle — available through title search",
+        },
+      ],
+    };
     const requested = new Set<string>();
     await readCollectionsOverRest(page);
-    await routeWithDrain(page, /\/api\/sessions\?/, async (route) => {
+    await page.route(/\/api\/sessions\?/, (route) => {
       // The sidebar's starred feed uses this endpoint too. It has no seed
       // session and does not need the injected unsupported-provider row.
       if (
@@ -622,28 +641,7 @@ for (const viewport of [
       ) {
         return route.continue();
       }
-      const response = await route.fetch();
-      const data = await response.json();
-      const seed = data.sessions?.find(
-        (s: { id: string }) => s.id === `coverage-valid-${viewport.name}`,
-      );
-      if (!seed) return route.fulfill({ response });
-      await route.fulfill({
-        response,
-        json: {
-          ...data,
-          sessions: [
-            ...data.sessions,
-            {
-              ...seed,
-              id: "unsupported-grok",
-              provider: "grok",
-              title: "quasarneedle — available through title search",
-              fullTitle: "quasarneedle — available through title search",
-            },
-          ],
-        },
-      });
+      return route.fulfill({ json: catalogWithUnsupportedProvider });
     });
     await routeWithDrain(
       page,
