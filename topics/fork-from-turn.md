@@ -45,14 +45,12 @@ window the trim dot controls).
   turn. Creation preserves unrelated parsed transcripts and does not trigger
   a whole-store rescan merely to locate the new child. This guarantee covers
   the legacy `/clone` endpoint as well as `/fork`.
-- The session-header overflow menu exposes **Clone** only when the connected
-  server advertises `session-fork-turn-intents` and the selected provider
-  advertises `supportsForkSession`. Codex and Codex OSS additionally require
-  `codex-paginated-rollout-lineage`. When only that Codex capability is absent,
+- The session-header overflow menu exposes **Clone** only when the selected
+  provider advertises `supportsForkSession`. Codex and Codex OSS additionally
+  require `codex-paginated-rollout-lineage`. When that Codex capability is absent,
   header Clone and inline Fork remain visible but disabled with server-update
-  guidance, and the client makes no fork request. Providers without a real
-  fork primitive and servers without the unified intent contract retain the
-  older hidden-surface fallback.
+  guidance, and the client makes no fork request. The action stays hidden for
+  providers without a fork primitive.
 - Repeated forks of one source session are numbered so they can be told apart
   in a session list: the first is `Fork: <source>`, the next `Fork 2: <source>`,
   and so on. The ordinal comes from `SessionMetadataService.nextForkOrdinal`,
@@ -121,9 +119,9 @@ window the trim dot controls).
   nothing stored. A stash no tab ever claims stops being offered an hour
   after it was written, and is deleted the next time any tab stashes or
   consumes a handoff.
-- Older servers without `session-fork-turn-intents` expose none of this unified
-  surface and receive no fork request. The server continues to parse legacy
-  empty and `{ upToMessageId }` bodies for older clients.
+- Current clients use the unified intent contract on the v0.8.0 server
+  baseline. The server continues to parse legacy empty and
+  `{ upToMessageId }` bodies for older clients.
 - The lineage response fields are additive and self-gating. A new client
   recognizes an older server's `/btw` aside only from its generated `/btw`
   title, never from a bare `parentSessionId`; an old client receiving new

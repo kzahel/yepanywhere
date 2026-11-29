@@ -47,7 +47,6 @@ const {
   mockUpdateSetting: vi.fn(),
   mockUpdateSettings: vi.fn(),
   publicShareState: {
-    managementSupported: false,
     status: null as null | { totalValidLinks: number },
   },
   remoteConnectionState: {
@@ -112,9 +111,6 @@ vi.mock("../../../hooks/useVersion", () => ({
     version: {
       capabilities: [
         ...(hostAwakeState.supported ? ["host-awake-control"] : []),
-        ...(publicShareState.managementSupported
-          ? ["public-share-management"]
-          : []),
       ],
     },
   }),
@@ -146,7 +142,6 @@ describe("RemoteAccessSettings host identity", () => {
     hostAwakeState.supported = false;
     hostAwakeState.status = null;
     hostAwakeState.error = null;
-    publicShareState.managementSupported = false;
     publicShareState.status = null;
     remoteConnectionState.value = null;
     mockHostAwakeRefetch.mockResolvedValue(undefined);
@@ -377,30 +372,7 @@ describe("RemoteAccessSettings host identity", () => {
     );
   });
 
-  it("gates the public-share manager on the server capability", () => {
-    const view = render(<RemoteAccessSettings />);
-    expect(
-      screen.queryByRole("button", { name: "advancedPublicShareManageButton" }),
-    ).toBeNull();
-
-    publicShareState.managementSupported = true;
-    view.rerender(<RemoteAccessSettings />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "advancedPublicShareManageButton" }),
-    );
-    expect(screen.getByText("publicShareManager")).toBeTruthy();
-
-    publicShareState.managementSupported = false;
-    view.rerender(<RemoteAccessSettings />);
-    expect(screen.queryByText("publicShareManager")).toBeNull();
-
-    publicShareState.managementSupported = true;
-    view.rerender(<RemoteAccessSettings />);
-    expect(screen.queryByText("publicShareManager")).toBeNull();
-  });
-
   it("confirms destructive disable with the valid-link count", async () => {
-    publicShareState.managementSupported = true;
     publicShareState.status = { totalValidLinks: 3 };
     hookState.settings = {
       ...hookState.settings,

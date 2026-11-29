@@ -132,7 +132,7 @@ resume:
 ## Restart provider
 
 The full session's options menu offers **Restart provider** beside Terminate
-when YA owns a process and the server supports `sidebar-session-resume`.
+when YA owns a process.
 It stops current provider work, waits for verified termination, then reactivates
 the same saved session without a user message or launch-setting overrides.
 The page reloads after activation so provider transcript reads include turns
@@ -153,10 +153,8 @@ new provider attachment. Late writes still require another refresh/restart.
 The menu measures its rendered size, stays within the viewport, and scrolls
 when its actions exceed the available height.
 
-This composes existing verified-abort and message-less-reactivation routes.
-Both are supported by the optional-feature corpus `v0.8.1` (2026-09-05) and
-`v0.8.0` (2026-08-31). Older servers without `sidebar-session-resume` omit the
-action; no capability meaning or server wire contract is expanded.
+This composes verified-abort and message-less-reactivation routes available
+since v0.8.0.
 
 ## Direct-message resume readiness
 

@@ -9,10 +9,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-  SYNTHETIC_DONE_COMMAND_CAPABILITY,
-} from "@yep-anywhere/shared";
-import {
   PROJECT_QUEUE_CAPABILITY,
   PROJECT_QUEUE_NEW_SESSION_SHORTCUT_SETTING_CAPABILITY,
 } from "@yep-anywhere/shared";
@@ -232,17 +228,7 @@ describe("ToolbarSettings", () => {
     cleanup();
   });
 
-  it("hides browser debugging unless the server contract is present", () => {
-    render(<ToolbarSettings />);
-
-    expect(screen.queryByText("Remote Browser Debugging")).toBe(null);
-  });
-
   it("offers browser debugging hidden with normal toolbar priorities", () => {
-    state.version = {
-      capabilities: [REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY],
-    };
-
     render(<ToolbarSettings />);
 
     const row = screen
@@ -299,10 +285,7 @@ describe("ToolbarSettings", () => {
     expect(slider.getAttribute("max")).toBe("1");
   });
 
-  it("shows synthetic done only with capability and gives it an Off notch", () => {
-    state.version = {
-      capabilities: [SYNTHETIC_DONE_COMMAND_CAPABILITY],
-    };
+  it("gives Synthetic Done an Off notch", () => {
     render(<ToolbarSettings />);
 
     const row = screen
@@ -324,9 +307,9 @@ describe("ToolbarSettings", () => {
   it("shows a presence slider for every control row", () => {
     render(<ToolbarSettings />);
 
-    // 17 control-presence sliders plus Conversation View history, waveform
+    // 19 control-presence sliders plus Conversation View history, waveform
     // button-background opacity, and question reminder duration.
-    expect(screen.getAllByRole("slider")).toHaveLength(20);
+    expect(screen.getAllByRole("slider")).toHaveLength(22);
     expect(
       screen
         .getByRole("slider", { name: "Transcript Search visibility" })

@@ -107,12 +107,7 @@ export function usePublicMarkdownCopy(
       const copied = writeClipboardText(result.markdown);
       void copied.then((ok) => {
         if (!mounted.current || metadata.current.runtime !== runtime) return;
-        const mayCreate =
-          publicShare === null &&
-          serverHasCapability(
-            version,
-            SERVER_CAPABILITIES.publicFileShares.name,
-          );
+        const mayCreate = publicShare === null;
         toast?.showToast(
           t(ok ? "publicMarkdownCopied" : "publicMarkdownCopyFailed", {
             count: result.unresolved.length,
@@ -168,7 +163,7 @@ export function usePublicMarkdownCopy(
           .finally(() => starts.current.delete(startKey));
       }
     },
-    [prepare, publicShare, runtime, supported, t, toast, version],
+    [prepare, publicShare, runtime, supported, t, toast],
   );
   const available = useCallback(
     (selected: SelectionActionSnapshot) =>

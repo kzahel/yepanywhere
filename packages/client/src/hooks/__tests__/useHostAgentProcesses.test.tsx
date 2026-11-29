@@ -14,15 +14,8 @@ const mocks = vi.hoisted(() => {
     settings: {
       hostProcessObservabilityEnabled: true as boolean | undefined,
     },
-    version: {
-      capabilities: ["host-agent-process-observability"],
-    },
   };
 });
-
-vi.mock("../useVersion", () => ({
-  useVersion: () => ({ version: mocks.version }),
-}));
 
 vi.mock("../useServerSettings", () => ({
   useServerSettings: () => ({ settings: mocks.settings }),
@@ -59,7 +52,6 @@ describe("useHostAgentProcesses", () => {
       sampledAt: "2026-07-28T12:00:00.000Z",
       observations: [],
     });
-    mocks.version.capabilities = ["host-agent-process-observability"];
     mocks.settings.hostProcessObservabilityEnabled = true;
     mocks.remoteClient = false;
     mocks.remoteConnection = null;
@@ -98,15 +90,6 @@ describe("useHostAgentProcesses", () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
 
     hook.unmount();
-  });
-
-  it("makes no request without the capability", async () => {
-    mocks.version.capabilities = [];
-
-    renderHook(() => useHostAgentProcesses());
-    await settle();
-
-    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
   it("makes no request after the server setting is disabled", async () => {

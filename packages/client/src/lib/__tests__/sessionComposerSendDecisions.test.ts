@@ -23,9 +23,6 @@ const context = (
   manualCompactSupported: true,
   queuedCompactionSupported: true,
   syntheticDoneEnabled: true,
-  syntheticDoneSupported: true,
-  syntheticArchiveSupported: true,
-  syntheticTerminateSupported: true,
   fileViewCommandSupported: true,
   btwAsidesSupported: true,
   turnEffortSupported: true,
@@ -247,18 +244,12 @@ describe("resolveComposerSubmission", () => {
   });
 });
 
-const oldServer = { current: "0.7.1", capabilities: [] };
-const currentServer = { current: "99.0.0" };
-
 describe("planSend", () => {
   const base = {
     metadata: undefined,
     processState: "idle",
     goalActive: false,
-    preserveComposer: false,
     localControlRequested: false,
-    version: currentServer,
-    attachmentCount: 0,
   };
 
   it("sends a plain message as it is", () => {
@@ -275,8 +266,6 @@ describe("planSend", () => {
         planSend({
           ...base,
           processState,
-          version: oldServer,
-          attachmentCount: 1,
           prepared: { outgoingText: "", turnEffort: "fast" },
         }),
       ).toEqual({ kind: "queue-instead" });
@@ -321,24 +310,6 @@ describe("planSend", () => {
       }),
     ).toMatchObject({ localControl: true });
   });
-
-  it("refuses an attachment-only message to an old server unless preserving the composer", () => {
-    const attachmentOnly = {
-      ...base,
-      version: oldServer,
-      attachmentCount: 1,
-      prepared: { outgoingText: "" },
-    };
-    expect(planSend(attachmentOnly)).toEqual({
-      kind: "refuse-attachment-only",
-    });
-    expect(
-      planSend({ ...attachmentOnly, preserveComposer: true }),
-    ).toMatchObject({ kind: "send" });
-    expect(
-      planSend({ ...attachmentOnly, version: currentServer }),
-    ).toMatchObject({ kind: "send" });
-  });
 });
 
 describe("planQueue", () => {
@@ -347,8 +318,6 @@ describe("planQueue", () => {
       planQueue({
         prepared: { outgoingText: "tidy", turnEffort: "fast" },
         metadata: { composition: {}, deliveryIntent: "steer", steerNow: true },
-        version: currentServer,
-        attachmentCount: 0,
       }),
     ).toEqual({
       kind: "queue",
@@ -359,17 +328,6 @@ describe("planQueue", () => {
         steerNow: undefined,
       },
     });
-  });
-
-  it("refuses an attachment-only message to an old server", () => {
-    expect(
-      planQueue({
-        prepared: { outgoingText: "" },
-        metadata: undefined,
-        version: oldServer,
-        attachmentCount: 1,
-      }),
-    ).toEqual({ kind: "refuse-attachment-only" });
   });
 });
 
@@ -559,7 +517,6 @@ describe("Project Queue decisions", () => {
       sessionModel: undefined,
       defaultModel: () => "saved-model",
       version: { current: "99.0.0" },
-      attachmentCount: 0,
       ...overrides,
     });
 
@@ -615,28 +572,6 @@ describe("Project Queue decisions", () => {
     expect(
       plan({ ...now, version: { current: "0.11.0", capabilities: [] } }),
     ).toMatchObject({ startsNow: true, canonicalCreation: false });
-  });
-
-  it("refuses an attachment-only message to this session on an old server", () => {
-    const attachmentOnly = {
-      prepared: { outgoingText: "" },
-      attachmentCount: 1,
-      version: { current: "0.7.1", capabilities: [] },
-    };
-    expect(
-      plan({ ...attachmentOnly, targetType: "existing-session" }),
-    ).toMatchObject({ refuseAttachmentOnly: true });
-    // New sessions stage their files, so the old-server limit does not apply.
-    expect(
-      plan({ ...attachmentOnly, targetType: "new-session" }),
-    ).toMatchObject({ refuseAttachmentOnly: false });
-    expect(
-      plan({
-        ...attachmentOnly,
-        targetType: "existing-session",
-        version: { current: "99.0.0" },
-      }),
-    ).toMatchObject({ refuseAttachmentOnly: false });
   });
 
   it("merges turn effort as deferred delivery", () => {

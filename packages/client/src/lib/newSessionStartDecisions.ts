@@ -15,7 +15,6 @@ import {
 } from "@yep-anywhere/shared";
 import type { SessionOptions } from "../api/client";
 import type { MessageKey } from "../i18n";
-import { requiresAttachmentOnlyServerUpdate } from "./attachmentSubmission";
 import {
   getEffortLevelOptions,
   getThinkingModeOptions,
@@ -48,8 +47,7 @@ export type NewSessionStartPlan =
       toastKey:
         | "routerLaunchUnsupported"
         | "turnEffortUnavailable"
-        | "turnEffortNeedsMessage"
-        | "attachmentOnlyRequiresServerUpdate";
+        | "turnEffortNeedsMessage";
     }
   /** Not ready to start; a memo start throws `composerMemoCannotStart`. */
   | { kind: "silent"; throwCannotStart: boolean }
@@ -75,7 +73,6 @@ export function planNewSessionStart(input: {
   /** Files counted for content (the ref the start reads). */
   submissionFileCount: number;
   /** Files counted for the attachment-only refusal (the render's state). */
-  pendingFileCount: number;
   speechPrefix: string | null;
   propagateFailure: boolean;
   routedSourceKey: string | null;
@@ -144,15 +141,6 @@ export function planNewSessionStart(input: {
       return { kind: "refuse", toastKey: "turnEffortNeedsMessage" };
     }
     text = command.argument;
-  }
-  if (
-    requiresAttachmentOnlyServerUpdate({
-      version: input.version,
-      text: finalMessage,
-      attachmentCount: input.pendingFileCount,
-    })
-  ) {
-    return { kind: "refuse", toastKey: "attachmentOnlyRequiresServerUpdate" };
   }
   return {
     kind: "proceed",

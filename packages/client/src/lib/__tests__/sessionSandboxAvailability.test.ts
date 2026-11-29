@@ -11,7 +11,7 @@ import {
 } from "../sessionSandboxAvailability";
 
 describe("serverHasAvailableSessionSandbox", () => {
-  it("requires the status contract, usable capability, and available state", () => {
+  it("requires the usable capability and available state", () => {
     expect(
       serverHasAvailableSessionSandbox({
         capabilities: [
@@ -42,10 +42,7 @@ describe("serverHasAvailableSessionSandbox", () => {
       },
     },
     {
-      capabilities: [
-        SESSION_SANDBOXING_CAPABILITY,
-        SESSION_SANDBOXING_STATUS_CAPABILITY,
-      ],
+      capabilities: [SESSION_SANDBOXING_STATUS_CAPABILITY],
       sessionSandboxing: {
         state: "available" as const,
         platform: "linux",
@@ -141,14 +138,6 @@ describe("describeUnavailableSessionSandbox", () => {
         t,
       ),
     ).toBeNull();
-    expect(
-      describeUnavailableSessionSandbox(
-        {
-          capabilities: [],
-          sessionSandboxing: { state: "probe-failed", platform: "linux" },
-        },
-        t,
-      ),
-    ).toBeNull();
+    expect(describeUnavailableSessionSandbox(linux(undefined), t)).toBeNull();
   });
 });

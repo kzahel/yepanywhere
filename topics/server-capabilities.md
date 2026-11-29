@@ -232,6 +232,26 @@ distinct provider IDs, and replay suppression uses persisted identity.
 Codex OSS, Pi, OpenCode and Claude retain their independently required scoped
 reconciliation. Neither provider formats nor durable user data are migrated.
 
+## November 2026 fixed-version retirement
+
+The 15 gates that expired on 2026-11-29 first shipped in v0.8.0. Their
+capability definitions are present in all nine stable releases from v0.8.0
+through v0.11.0, including v0.10.2 and v0.11.0, the latest two in the release
+inventory. Current clients use the v0.8.0 contracts for host process
+observability, sandbox status and network settings, direct subscription
+usage, public-share management and selective freezing, public file shares,
+browser debugging, conditional session catalogue reads, attachment-only
+messages, provider restart, the three synthetic session commands, and
+unified Fork and Clone.
+
+Public-share eligibility still depends on the acting principal and server
+policy. Sandbox controls require the runtime capability and an available
+backend. Browser debugging and Synthetic Done retain their opt-ins. Routed
+usage and Codex fork lineage retain their independent capabilities. Servers
+continue advertising the existing capability IDs for older clients.
+Operators on a release before v0.8.0 should update or use the client bundled
+with that release.
+
 ## Capability lifecycle classes
 
 Lifecycle is independent of version implication. A permanent capability can

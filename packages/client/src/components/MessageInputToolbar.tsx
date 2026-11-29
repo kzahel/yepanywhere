@@ -28,7 +28,6 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   DEFAULT_PROJECT_QUEUE_CTRL_ENTER_ENABLED,
-  REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
   VOICE_INPUT_CAPABILITY,
   hasServerCapabilityAdvertisement,
   serverHasCapability,
@@ -2921,10 +2920,6 @@ export function MessageInputToolbar({
   const { relayTransport, relayedServerSpeechAvailable } =
     useSpeechSourceRuntime();
 
-  const supportsBrowserDebug = serverHasCapability(
-    versionInfo,
-    REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-  );
   const { providers } = useProviders();
   const {
     visibility: toolbarVisibility,
@@ -3608,7 +3603,7 @@ export function MessageInputToolbar({
         onToggle: () => setConversationViewEnabled(!conversationViewEnabled),
       }}
       browserDebugControl={
-        supportsBrowserDebug && sessionId
+        sessionId
           ? {
               active: browserDebugActive,
               connected: browserDebugLease.connected,

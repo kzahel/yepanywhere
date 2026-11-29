@@ -145,21 +145,12 @@ buttons when horizontal space is available. At phone width, the filter block
 uses the full modal width above the inventory so labels and actions remain
 distinct rather than overlapping.
 
-Global management is optional newer-server functionality gated by the
-permanent `public-share-management` capability. Without it, a current client
-keeps the existing per-session popup and destructive Settings toggle, hides
-the two manager entries, and sends no inventory or opaque-id revocation
-request. The detailed storage, migration, API, and verification sequence lives
-in [Public Share Persistence](public-share-persistence.md); its temporary
-implementation ledger was deleted after the contract was implemented and
-verified.
-
-Selective freeze is separately gated by the permanent indexed
-`public-share-management-freeze` capability because already-deployed source
-servers can advertise the original management capability without its batch
-freeze route. Without the new capability, the manager retains inventory, copy,
-and revoke controls, hides per-link and bulk freeze, and sends no selective
-freeze request.
+The v0.8.0 server baseline includes global management and selective live-link
+freezing. The manager exposes inventory, copy, revocation, per-link freeze,
+and bulk freeze to the authorized operator. Servers advertise
+`public-share-management` and `public-share-management-freeze` for older
+clients. The storage, migration, API, and verification sequence lives in
+[Public Share Persistence](public-share-persistence.md).
 
 Valid links do not expire because a viewer disconnects or because a snapshot
 is old. Automatic or selectable expiry is a separate product policy with
@@ -345,12 +336,10 @@ link to the play page, which resolves it as the share's walk does and opens
 that file through the same share — an HTML file in play, anything else in the
 share's file viewer. The share still decides whether the root links to it.
 
-The File Viewer creation action is visible only for the ordinary live working
-file when Public Read-Only Share can currently create links and the server has
-the permanent `public-file-shares` capability. It is absent from diffs,
-historical projections, and public views. A client without the capability makes
-no file-share management request. Under the same two conditions, the
-authenticated project-file link context menu offers **Copy public URL** beside
+The File Viewer creation action is visible for the live working file when
+Public Read-Only Share can create links. It is absent from diffs, historical
+projections, and public views. The authenticated project-file link context
+menu offers **Copy public URL** under the same creation policy, beside
 **Copy viewer link**: it copies the file's existing live grant URL, or mints
 one first when none exists. It is a separate entry because the bearer link is
 read-only and never reaches Edit. An absolute path is filed under the

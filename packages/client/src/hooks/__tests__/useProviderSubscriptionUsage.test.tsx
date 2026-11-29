@@ -48,7 +48,6 @@ describe("useProviderSubscriptionUsage", () => {
   });
 
   it("never reads or refreshes the direct account from a routed session", async () => {
-    state.capabilities = ["provider-subscription-usage"];
     const { result } = renderHook(() => useProviderSubscriptionUsage("codex"), {
       wrapper: ({ children }) => (
         <RoutedSessionContext value={{ accountId: "pinned" }}>
@@ -61,13 +60,6 @@ describe("useProviderSubscriptionUsage", () => {
     });
     expect(mockGetUsage).not.toHaveBeenCalled();
     expect(result.current.usage).toBeNull();
-  });
-
-  it("makes no request until the server advertises the capability", async () => {
-    const { result } = renderHook(() => useProviderSubscriptionUsage("claude"));
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(mockGetUsage).not.toHaveBeenCalled();
   });
 
   it("reads the pinned router account, preserves allowance units and refreshes only that account", async () => {
@@ -114,7 +106,6 @@ describe("useProviderSubscriptionUsage", () => {
   });
 
   it("defers supplementary acquisition but never delays explicit refresh", async () => {
-    state.capabilities = ["provider-subscription-usage"];
     const routeSlot = acquireClientQueryBootstrapSlot(
       state.sourceKey as ClientSummarySourceKey,
       "route",
@@ -141,7 +132,6 @@ describe("useProviderSubscriptionUsage", () => {
   });
 
   it("loads and explicitly refreshes source-keyed usage", async () => {
-    state.capabilities = ["provider-subscription-usage"];
     mockGetUsage.mockResolvedValue({
       usage: {
         provider: "claude",

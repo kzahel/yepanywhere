@@ -4,7 +4,6 @@ import {
   buildYaClientPublicShareBaseUrl,
   DEFAULT_HOST_AWAKE_BATTERY_FLOOR_PERCENT,
   DEFAULT_YA_CLIENT_BASE_URL,
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
   SERVER_CAPABILITIES,
   type HostAwakeStatus,
   type HostIdentity,
@@ -349,17 +348,8 @@ export function RemoteAccessSettings() {
   const remoteConnection = useOptionalRemoteConnection();
   const { version } = useVersion();
 
-  const publicShareManagementSupported = serverHasCapability(
-    version,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
   const [showPublicShareManagement, setShowPublicShareManagement] =
     useState(false);
-  useEffect(() => {
-    if (!publicShareManagementSupported) {
-      setShowPublicShareManagement(false);
-    }
-  }, [publicShareManagementSupported]);
   const {
     status: hostAwakeStatus,
     isLoading: hostAwakeStatusLoading,
@@ -431,7 +421,6 @@ export function RemoteAccessSettings() {
   const updatePublicSharesEnabled = async (enabled: boolean) => {
     if (
       !enabled &&
-      publicShareManagementSupported &&
       !(await confirmDialog({
         title: t("advancedPublicShareDisableConfirmTitle"),
         message:
@@ -516,27 +505,25 @@ export function RemoteAccessSettings() {
 
       {/* Limited users live in Settings → Users, beside the list they govern. */}
 
-      {publicShareManagementSupported && (
-        <SettingsItem
-          id="manage-public-shares"
-          label={t("advancedPublicShareManageTitle")}
-          description={t("advancedPublicShareManageDescription")}
-          keywords={[
-            "public share",
-            "broadcast",
-            "link",
-            "manage",
-            "revoke",
-            "viewer",
-          ]}
-        >
-          <Button onClick={() => setShowPublicShareManagement(true)}>
-            {t("advancedPublicShareManageButton")}
-          </Button>
-        </SettingsItem>
-      )}
+      <SettingsItem
+        id="manage-public-shares"
+        label={t("advancedPublicShareManageTitle")}
+        description={t("advancedPublicShareManageDescription")}
+        keywords={[
+          "public share",
+          "broadcast",
+          "link",
+          "manage",
+          "revoke",
+          "viewer",
+        ]}
+      >
+        <Button onClick={() => setShowPublicShareManagement(true)}>
+          {t("advancedPublicShareManageButton")}
+        </Button>
+      </SettingsItem>
 
-      {showPublicShareManagement && publicShareManagementSupported && (
+      {showPublicShareManagement && (
         <PublicShareManagerModal
           creationReady={false}
           onClose={() => setShowPublicShareManagement(false)}

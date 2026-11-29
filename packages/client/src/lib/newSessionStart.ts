@@ -359,9 +359,6 @@ export async function startNewSession(
   const plan = planNewSessionStart({
     finalMessage,
     submissionFileCount,
-    // Read now, not from the render that built this start: the audio memo
-    // uploads and then starts (docs/tactical/188, item 23).
-    pendingFileCount: submissionFileCount,
     speechPrefix: resolveDeliverySpeechPrefix({
       configuredPrefix: speechMessagePrefix,
       speechTriggered,

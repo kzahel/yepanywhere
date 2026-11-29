@@ -1,13 +1,11 @@
 import {
   CODEX_PAGINATED_ROLLOUT_LINEAGE_CAPABILITY,
-  SESSION_FORK_TURN_INTENTS_CAPABILITY,
   type ServerCapabilitySource,
   serverHasCapability,
 } from "@yep-anywhere/shared";
 
 export type SessionForkUnavailableReason =
   | "provider-unsupported"
-  | "server-missing-fork-intents"
   | "server-missing-codex-lineage";
 
 export type SessionForkAvailability =
@@ -30,9 +28,6 @@ export function getUnifiedSessionForkAvailability(
 ): SessionForkAvailability {
   if (providerSupportsFork !== true) {
     return { available: false, reason: "provider-unsupported" };
-  }
-  if (!serverHasCapability(version, SESSION_FORK_TURN_INTENTS_CAPABILITY)) {
-    return { available: false, reason: "server-missing-fork-intents" };
   }
   if (
     isCodexProvider(provider) &&

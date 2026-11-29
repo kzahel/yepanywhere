@@ -245,9 +245,7 @@ export interface GlobalSessionsRequest {
 
 /**
  * A read that offers a generation this client already holds rows for, from a
- * prior response to this same query. Only send it behind
- * `progressive-session-catalog`; an older server ignores the parameter and
- * walks anyway, which is correct but pointless.
+ * prior response to this same query.
  */
 export interface ConditionalGlobalSessionsRequest
   extends GlobalSessionsRequest {

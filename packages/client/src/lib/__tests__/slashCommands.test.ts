@@ -105,9 +105,6 @@ describe("slashCommands", () => {
         text,
         routesToFocusedAside: false,
         syntheticDoneEnabled: true,
-        syntheticDoneSupported: true,
-        syntheticArchiveSupported: true,
-        syntheticTerminateSupported: true,
         hasAttachments: false,
         ...overrides,
       });
@@ -126,16 +123,6 @@ describe("slashCommands", () => {
       kind: "session-boundary",
       command: "archive",
     });
-    expect(resolve("/archive", { syntheticArchiveSupported: false })).toEqual({
-      kind: "session-boundary",
-      command: "done",
-    });
-    expect(
-      resolve("/archive", {
-        syntheticArchiveSupported: false,
-        syntheticDoneSupported: false,
-      }),
-    ).toEqual({ kind: "provider" });
     expect(resolve("/archive later")).toMatchObject({
       kind: "blocked",
       command: "archive",
@@ -149,9 +136,6 @@ describe("slashCommands", () => {
       kind: "session-boundary",
       command: "terminate",
     });
-    expect(
-      resolve("/terminate", { syntheticTerminateSupported: false }),
-    ).toEqual({ kind: "provider" });
     expect(resolve("/terminate", { syntheticDoneEnabled: false })).toEqual({
       kind: "provider",
     });
@@ -172,9 +156,6 @@ describe("slashCommands", () => {
         text,
         routesToFocusedAside: true,
         syntheticDoneEnabled: true,
-        syntheticDoneSupported: true,
-        syntheticArchiveSupported: true,
-        syntheticTerminateSupported: true,
         hasAttachments: false,
       });
 

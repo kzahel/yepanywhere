@@ -14,7 +14,6 @@ import {
   requiresHandoffAfterClaudeResumeError,
 } from "../api/refusal";
 import type { MessageSubmissionMetadata } from "../types/messageSubmission";
-import { requiresAttachmentOnlyServerUpdate } from "./attachmentSubmission";
 import { buildCorrectionText } from "./correctionText";
 import { providerSupportsLocalSessionSandbox } from "./providerCapabilities";
 import {
@@ -64,9 +63,6 @@ export interface ComposerSubmissionContext {
   manualCompactSupported: boolean;
   queuedCompactionSupported: boolean;
   syntheticDoneEnabled: boolean;
-  syntheticDoneSupported: boolean;
-  syntheticArchiveSupported: boolean;
-  syntheticTerminateSupported: boolean;
   fileViewCommandSupported: boolean;
   btwAsidesSupported: boolean;
   turnEffortSupported: boolean;
@@ -190,9 +186,6 @@ export function resolveComposerSubmission(
       text,
       routesToFocusedAside: false,
       syntheticDoneEnabled: context.syntheticDoneEnabled,
-      syntheticDoneSupported: context.syntheticDoneSupported,
-      syntheticArchiveSupported: context.syntheticArchiveSupported,
-      syntheticTerminateSupported: context.syntheticTerminateSupported,
       hasAttachments,
     });
     if (sessionOperation.kind === "blocked") {
@@ -300,8 +293,6 @@ export function mergeTurnEffortMetadata(
 export type SendPlan =
   /** A turn-effort turn while busy goes to the deferred queue instead. */
   | { kind: "queue-instead" }
-  /** An attachment-only message to an old server: toast, keep nothing. */
-  | { kind: "refuse-attachment-only" }
   | {
       kind: "send";
       metadata: MessageSubmissionMetadata | undefined;
@@ -315,19 +306,13 @@ export function planSend({
   metadata,
   processState,
   goalActive,
-  preserveComposer,
   localControlRequested,
-  version,
-  attachmentCount,
 }: {
   prepared: PreparedComposerSubmission;
   metadata: MessageSubmissionMetadata | undefined;
   processState: string;
   goalActive: boolean;
-  preserveComposer: boolean;
   localControlRequested: boolean;
-  version: ServerCapabilitySource | null | undefined;
-  attachmentCount: number;
 }): SendPlan {
   if (
     prepared.turnEffort &&
@@ -341,47 +326,25 @@ export function planSend({
   const localControl =
     localControlRequested ||
     (goalActive && /^\/goal(?:\s|$)/i.test(prepared.outgoingText));
-  if (
-    !preserveComposer &&
-    requiresAttachmentOnlyServerUpdate({
-      version,
-      text: prepared.outgoingText,
-      attachmentCount,
-    })
-  ) {
-    return { kind: "refuse-attachment-only" };
-  }
   return { kind: "send", metadata: sendMetadata, localControl };
 }
 
-export type QueuePlan =
-  | { kind: "refuse-attachment-only" }
-  | { kind: "queue"; metadata: MessageSubmissionMetadata | undefined };
+export type QueuePlan = {
+  kind: "queue";
+  metadata: MessageSubmissionMetadata | undefined;
+};
 
 /** What `handleQueue` does with a prepared submission before any effect. */
 export function planQueue({
   prepared,
   metadata,
-  version,
-  attachmentCount,
 }: {
   prepared: PreparedComposerSubmission;
   metadata: MessageSubmissionMetadata | undefined;
-  version: ServerCapabilitySource | null | undefined;
-  attachmentCount: number;
 }): QueuePlan {
   const queueMetadata = prepared.turnEffort
     ? mergeTurnEffortMetadata(metadata, prepared.turnEffort, "deferred")
     : metadata;
-  if (
-    requiresAttachmentOnlyServerUpdate({
-      version,
-      text: prepared.outgoingText,
-      attachmentCount,
-    })
-  ) {
-    return { kind: "refuse-attachment-only" };
-  }
   return { kind: "queue", metadata: queueMetadata };
 }
 
@@ -600,7 +563,6 @@ export function planProjectQueue<Provider>({
   sessionModel,
   defaultModel,
   version,
-  attachmentCount,
 }: {
   prepared: PreparedComposerSubmission;
   metadata: MessageSubmissionMetadata | undefined;
@@ -612,7 +574,6 @@ export function planProjectQueue<Provider>({
   /** The saved default model, read only when it is needed. */
   defaultModel: () => string | undefined;
   version: ServerCapabilitySource | null | undefined;
-  attachmentCount: number;
 }) {
   // A new session chosen from the options may go to another project or
   // provider. This session's settings still apply where they can: its
@@ -638,15 +599,6 @@ export function planProjectQueue<Provider>({
     keepsProvider,
     newSessionModel,
     startsNow,
-    // As in send and queue: an attachment-only message to this session needs
-    // a server that accepts one. New sessions stage their files instead.
-    refuseAttachmentOnly:
-      targetType === "existing-session" &&
-      requiresAttachmentOnlyServerUpdate({
-        version,
-        text: prepared.outgoingText,
-        attachmentCount,
-      }),
     canonicalCreation:
       startsNow &&
       serverHasCapability(

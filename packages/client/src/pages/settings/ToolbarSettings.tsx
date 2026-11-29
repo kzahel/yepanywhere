@@ -7,8 +7,6 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   PATIENT_TOPIC_SHIFT_CAPABILITY,
-  REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-  SYNTHETIC_DONE_COMMAND_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useCallback, useMemo, useState } from "react";
@@ -262,14 +260,6 @@ export function ToolbarSettings() {
     setWaveformButtonBackgroundOpacityPercent,
   } = useWaveformButtonBackgroundOpacity();
 
-  const supportsBrowserDebug = serverHasCapability(
-    version,
-    REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-  );
-  const supportsSyntheticDone = serverHasCapability(
-    version,
-    SYNTHETIC_DONE_COMMAND_CAPABILITY,
-  );
   const supportsTopicShift = serverHasCapability(
     version,
     PATIENT_TOPIC_SHIFT_CAPABILITY,
@@ -383,26 +373,18 @@ export function ToolbarSettings() {
       t("appearanceToolbarConversationViewDescription"),
       "left",
     ),
-    ...(supportsBrowserDebug
-      ? [
-          controlMeta(
-            "browserDebug",
-            t("appearanceToolbarBrowserDebugTitle"),
-            t("appearanceToolbarBrowserDebugDescription"),
-            "left",
-          ),
-        ]
-      : []),
-    ...(supportsSyntheticDone
-      ? [
-          controlMeta(
-            "syntheticDone",
-            t("appearanceToolbarSyntheticDoneTitle"),
-            t("appearanceToolbarSyntheticDoneDescription"),
-            "left",
-          ),
-        ]
-      : []),
+    controlMeta(
+      "browserDebug",
+      t("appearanceToolbarBrowserDebugTitle"),
+      t("appearanceToolbarBrowserDebugDescription"),
+      "left",
+    ),
+    controlMeta(
+      "syntheticDone",
+      t("appearanceToolbarSyntheticDoneTitle"),
+      t("appearanceToolbarSyntheticDoneDescription"),
+      "left",
+    ),
     controlMeta(
       "microphone",
       t("appearanceToolbarMicrophoneTitle"),

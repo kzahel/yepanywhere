@@ -1,7 +1,5 @@
 import {
   SESSION_SANDBOXING_CAPABILITY,
-  SESSION_SANDBOXING_STATUS_CAPABILITY,
-  SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY,
   type SessionSandboxAvailability,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -21,9 +19,7 @@ export function serverHasAvailableSessionSandbox(
   source: SessionSandboxAvailabilitySource | null | undefined,
 ): boolean {
   return (
-    serverHasCapability(source, SESSION_SANDBOXING_STATUS_CAPABILITY) &&
     serverHasCapability(source, SESSION_SANDBOXING_CAPABILITY) &&
-    serverHasCapability(source, SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY) &&
     source?.sessionSandboxing?.state === "available"
   );
 }
@@ -38,9 +34,6 @@ export function describeUnavailableSessionSandbox(
   source: SessionSandboxAvailabilitySource | null | undefined,
   t: TranslationFn,
 ): string | null {
-  if (!serverHasCapability(source, SESSION_SANDBOXING_STATUS_CAPABILITY)) {
-    return null;
-  }
   const availability = source?.sessionSandboxing;
   if (!availability) return null;
   if (availability.blocker?.kind === "missing-packages") {

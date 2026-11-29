@@ -34,7 +34,6 @@ const start = (input: Partial<StartInput> = {}) =>
   planNewSessionStart({
     finalMessage: "hello",
     submissionFileCount: 0,
-    pendingFileCount: 0,
     speechPrefix: null,
     propagateFailure: false,
     routedSourceKey: null,
@@ -103,9 +102,11 @@ describe("planNewSessionStart", () => {
       text: "",
       hasCommand: false,
     });
-    expect(
-      start({ finalMessage: "", submissionFileCount: 1, pendingFileCount: 1 }),
-    ).toEqual({ kind: "proceed", text: "", hasCommand: false });
+    expect(start({ finalMessage: "", submissionFileCount: 1 })).toEqual({
+      kind: "proceed",
+      text: "",
+      hasCommand: false,
+    });
   });
 
   it("prefixes speech only when there is content, including attachments alone", () => {
@@ -117,7 +118,6 @@ describe("planNewSessionStart", () => {
         finalMessage: "",
         speechPrefix: "ASR:",
         submissionFileCount: 1,
-        pendingFileCount: 1,
       }),
     ).toMatchObject({ text: "ASR:" });
     expect(
@@ -155,32 +155,6 @@ describe("planNewSessionStart", () => {
       text: "/compact now",
       hasCommand: true,
     });
-  });
-
-  it("refuses an attachment-only start on an old server by the rendered file count", () => {
-    const old = { version: { capabilities: ["turn-effort-modifiers"] } };
-    // It reads the typed text, not the text with its speech prefix.
-    expect(
-      start({
-        ...old,
-        finalMessage: "",
-        speechPrefix: "ASR:",
-        submissionFileCount: 1,
-        pendingFileCount: 1,
-      }),
-    ).toEqual({
-      kind: "refuse",
-      toastKey: "attachmentOnlyRequiresServerUpdate",
-    });
-    // The refusal counts the render's files, the content check the ref's.
-    expect(
-      start({
-        ...old,
-        finalMessage: "",
-        submissionFileCount: 1,
-        pendingFileCount: 0,
-      }),
-    ).toMatchObject({ kind: "proceed" });
   });
 });
 

@@ -871,10 +871,8 @@ clock advances on any bus event not proven unable to change a rendered row.
 The conditional read only helps a client that already holds a generation, so
 the collection walk is also single-flighted by `(query, generation)` through
 `SourceVersionedSingleFlight`. That covers the cold herd — twenty tabs
-reconnecting at once, none holding a token — and it is what keeps the ungated
-fallback a performance floor rather than a penalty: a client without
-`progressive-session-catalog` cannot send a token, so its repeat reads land on
-the retained walk instead of running their own.
+reconnecting at once, none holding a token. Older clients that send no token
+also share the retained walk.
 
 `GET /api/inbox` shares that clock for its own walk, which is the same
 enumeration over every project. It has no conditional read — that would need

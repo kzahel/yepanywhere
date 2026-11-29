@@ -118,17 +118,11 @@ export function resolveComposerSessionOperation({
   text,
   routesToFocusedAside,
   syntheticDoneEnabled,
-  syntheticDoneSupported,
-  syntheticArchiveSupported,
-  syntheticTerminateSupported,
   hasAttachments,
 }: {
   text: string;
   routesToFocusedAside: boolean;
   syntheticDoneEnabled: boolean;
-  syntheticDoneSupported: boolean;
-  syntheticArchiveSupported: boolean;
-  syntheticTerminateSupported: boolean;
   hasAttachments: boolean;
 }): ComposerSessionOperation {
   const parsed = parseComposerSlashCommand(text);
@@ -165,13 +159,7 @@ export function resolveComposerSessionOperation({
         message: "Use /archive by itself without attachments.",
       };
     }
-    if (syntheticArchiveSupported) {
-      return { kind: "session-boundary", command: "archive" };
-    }
-    if (syntheticDoneSupported) {
-      return { kind: "session-boundary", command: "done" };
-    }
-    return { kind: "provider" };
+    return { kind: "session-boundary", command: "archive" };
   }
 
   if (parsed.command === "terminate") {
@@ -190,7 +178,7 @@ export function resolveComposerSessionOperation({
         message: "Use /terminate by itself without attachments.",
       };
     }
-    return syntheticDoneEnabled && syntheticTerminateSupported
+    return syntheticDoneEnabled
       ? { kind: "session-boundary", command: "terminate" }
       : { kind: "provider" };
   }
@@ -232,15 +220,12 @@ export function resolveComposerDoneTarget({
     text,
     routesToFocusedAside,
     syntheticDoneEnabled,
-    syntheticDoneSupported: syntheticDoneEnabled,
-    syntheticArchiveSupported: false,
-    syntheticTerminateSupported: false,
     hasAttachments,
   });
   if (operation.kind === "focused-aside") {
     return "focused-aside";
   }
-  if (operation.kind === "session-boundary") {
+  if (operation.kind === "session-boundary" && operation.command === "done") {
     return "synthetic-session";
   }
   return "provider";

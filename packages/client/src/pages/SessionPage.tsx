@@ -45,10 +45,6 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   SESSION_CONVERSATION_CONTEXT_CAPABILITY,
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  SYNTHETIC_ARCHIVE_COMMAND_CAPABILITY,
-  SYNTHETIC_DONE_COMMAND_CAPABILITY,
-  SYNTHETIC_TERMINATE_COMMAND_CAPABILITY,
   type FileViewLineTarget,
   type FileViewSearchResult,
   getCanonicalInvocationToken,
@@ -440,18 +436,6 @@ function SessionPageContent({
 
   const { presence: toolbarPresence } = useSessionToolbarPresence();
   const syntheticDoneEnabled = toolbarPresence.syntheticDone !== "off";
-  const supportsSyntheticDone = serverHasCapability(
-    versionInfo,
-    SYNTHETIC_DONE_COMMAND_CAPABILITY,
-  );
-  const supportsSyntheticArchive = serverHasCapability(
-    versionInfo,
-    SYNTHETIC_ARCHIVE_COMMAND_CAPABILITY,
-  );
-  const supportsSyntheticTerminate = serverHasCapability(
-    versionInfo,
-    SYNTHETIC_TERMINATE_COMMAND_CAPABILITY,
-  );
 
   const supportsProjectSettings =
     serverHasCapability(versionInfo, SERVER_CAPABILITIES.projectService) ||
@@ -1159,8 +1143,7 @@ function SessionPageContent({
               (command !== "done" ||
                 mainComposerForAside ||
                 syntheticDoneEnabled) &&
-              (command !== "terminate" ||
-                (syntheticDoneEnabled && supportsSyntheticTerminate)),
+              (command !== "terminate" || syntheticDoneEnabled),
           ).map(createClientSlashCommand)
         : [];
     if (supportsRewind) {
@@ -1217,7 +1200,6 @@ function SessionPageContent({
     supportsFileViewCommand,
     supportsManualCompact,
     supportsRewind,
-    supportsSyntheticTerminate,
     supportsTurnEffort,
     syntheticDoneEnabled,
     t,
@@ -1611,10 +1593,7 @@ function SessionPageContent({
     useState(false);
   const [showRecapModal, setShowRecapModal] = useState(false);
   const canCreatePublicShares = publicShareGlobalStatus?.canCreate ?? false;
-  const publicShareManagementAvailable = serverHasCapability(
-    versionInfo,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
+  const publicShareManagementAvailable = canUseBearerGrants;
   const publicShareActionAvailable =
     publicShareManagementAvailable || canCreatePublicShares;
   const [pendingElsewhereDismissedToolId, setPendingElsewhereDismissedToolId] =
@@ -1791,9 +1770,6 @@ function SessionPageContent({
       ownsCreationView,
       setCreationRecovery,
       syntheticDoneEnabled,
-      supportsSyntheticDone,
-      supportsSyntheticArchive,
-      supportsSyntheticTerminate,
       navigate,
       session,
       status,
@@ -2174,9 +2150,6 @@ function SessionPageContent({
         text,
         routesToFocusedAside: true,
         syntheticDoneEnabled,
-        syntheticDoneSupported: supportsSyntheticDone,
-        syntheticArchiveSupported: supportsSyntheticArchive,
-        syntheticTerminateSupported: supportsSyntheticTerminate,
         hasAttachments: false,
       });
       if (sessionOperation.kind === "focused-aside" && closeFocusedBtwAside()) {
@@ -2203,9 +2176,6 @@ function SessionPageContent({
       runBtwAsideTurn,
       setAsideDraft,
       showToast,
-      supportsSyntheticArchive,
-      supportsSyntheticDone,
-      supportsSyntheticTerminate,
       syntheticDoneEnabled,
     ],
   );
@@ -2373,9 +2343,6 @@ function SessionPageContent({
           text: argument ? `/done ${argument}` : "/done",
           routesToFocusedAside: false,
           syntheticDoneEnabled,
-          syntheticDoneSupported: supportsSyntheticDone,
-          syntheticArchiveSupported: supportsSyntheticArchive,
-          syntheticTerminateSupported: supportsSyntheticTerminate,
           hasAttachments:
             attachmentsRef.current.length > 0 ||
             pendingUploadsRef.current.size > 0,
@@ -2402,9 +2369,6 @@ function SessionPageContent({
       handleSyntheticSessionBoundary,
       startBtwAside,
       supportsManualCompact,
-      supportsSyntheticArchive,
-      supportsSyntheticDone,
-      supportsSyntheticTerminate,
       syntheticDoneEnabled,
     ],
   );

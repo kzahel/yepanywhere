@@ -294,27 +294,14 @@ interface HostAgentProcessObservation {
 }
 ```
 
-This is exposed through the authenticated
-`GET /api/host-agent-processes` route, guarded by a permanent
-`host-agent-process-observability` server capability. Keep
-`GET /api/processes` authoritative and unchanged for Supervisor state and
-control. The client joins an owned observation through
-`supervisorProcessId`; it does not reinterpret external observations as
-`ProcessInfo`.
-
-This separation avoids three compatibility failures:
-
-- an older client never receives an external row with controls intended for a
-  YA-owned `ProcessInfo`;
-- a new client makes no unsupported request to an older server; and
-- metric refresh does not repeatedly invoke the existing process route's
-  session-summary enrichment.
-
-The implementation audit covered stable releases `v0.7.0` (2026-07-25) and
-`v0.6.2` (2026-07-11), neither of which exposes this route or capability.
-Without the new capability, the client hides host metrics and External
-entirely, retains current Agents, and makes no host-process request. Existing
-capability meanings and older capable behavior remain unchanged.
+The authenticated `GET /api/host-agent-processes` route serves metrics
+independently of the session-summary enrichment on `GET /api/processes`.
+Current clients read it on the v0.8.0 server baseline when the observation
+setting allows it. Server responses report backend support. The server
+advertises `host-agent-process-observability` for older clients.
+`GET /api/processes` remains authoritative for Supervisor state and
+controls. The client joins an owned observation through `supervisorProcessId`
+and treats external observations as a separate list.
 
 ### Native PID correlation and permanent YA ids
 

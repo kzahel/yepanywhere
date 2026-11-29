@@ -85,12 +85,6 @@ afterEach(() => {
   cleanup();
 });
 
-it("hides Copy public URL from servers without public file shares", () => {
-  state.version = version([]);
-  openMenu();
-  expect(screen.queryByText("Copy public URL")).toBeNull();
-});
-
 it("hides Copy public URL when public shares cannot be created", () => {
   state.shareStatus = { canCreate: false };
   openMenu();

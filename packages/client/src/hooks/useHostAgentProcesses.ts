@@ -1,15 +1,12 @@
-import {
-  HOST_AGENT_PROCESS_OBSERVABILITY_CAPABILITY,
-  serverHasCapability,
-  type HostAgentProcessObservation,
-  type HostAgentProcessesResponse,
+import type {
+  HostAgentProcessObservation,
+  HostAgentProcessesResponse,
 } from "@yep-anywhere/shared";
 import { useEffect, useState } from "react";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { isRemoteClient } from "../lib/connection";
 import { useServerSettings } from "./useServerSettings";
-import { useVersion } from "./useVersion";
 
 const HOST_PROCESS_POLL_MS = 5_000;
 
@@ -23,23 +20,16 @@ export interface UseHostAgentProcessesResult {
 
 /**
  * Poll host process facts only while the Agents page owns this hook and the
- * document is visible. The permanent capability gate prevents any request to
- * older servers.
+ * document is visible and the server setting allows it.
  */
 export function useHostAgentProcesses(): UseHostAgentProcessesResult {
-  const { version } = useVersion();
   const { settings } = useServerSettings();
   const runtime = useCurrentSourceRuntime();
   const remoteConnection = useOptionalRemoteConnection();
   const ready =
     !isRemoteClient() ||
     (remoteConnection !== null && remoteConnection.connection !== null);
-  const capabilityPresent = serverHasCapability(
-    version,
-    HOST_AGENT_PROCESS_OBSERVABILITY_CAPABILITY,
-  );
-  const enabled =
-    capabilityPresent && (settings?.hostProcessObservabilityEnabled ?? true);
+  const enabled = settings?.hostProcessObservabilityEnabled ?? true;
   const [observations, setObservations] = useState<
     readonly HostAgentProcessObservation[]
   >([]);

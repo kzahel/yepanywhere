@@ -170,15 +170,9 @@ the session-creation attempt's optional `failureDetail`. Both session detail
 and list projections preserve it; a new retry starts without the prior detail.
 Older servers simply retain the generic refusal copy.
 
-`provider-subscription-usage` is a permanent server capability covering
-`GET /api/providers/:name/subscription-usage`. A client must observe the
-capability before making the request. Without it, the client makes no
-unsupported request, shows no subscription-usage badges or detail, and
-preserves the passive context tooltip plus compact-threshold interaction.
-
-The implementation was reviewed against stable releases `v0.7.0` and
-`v0.6.2`, neither of which has the capability or route. This narrow optional
-feature does not raise `remoteCompatibilityLevel`.
+The current client reads direct subscription usage through
+`GET /api/providers/:name/subscription-usage` on the v0.8.0 server baseline.
+The server still advertises `provider-subscription-usage` for older clients.
 
 ## Provider boundaries
 

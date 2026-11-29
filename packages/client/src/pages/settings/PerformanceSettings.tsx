@@ -1,8 +1,4 @@
 import rowsStyles from "./SettingsRows.module.css";
-import {
-  HOST_AGENT_PROCESS_OBSERVABILITY_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Banner } from "../../components/ui/Banner";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
@@ -27,7 +23,6 @@ import {
   MAX_SEARCH_CONCURRENCY,
   useSearchConcurrency,
 } from "../../hooks/useSearchConcurrency";
-import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
@@ -77,17 +72,12 @@ export function PerformanceSettings() {
   } = useSessionPerformanceSettings();
   const { stableToolPreviewRendering, setStableToolPreviewRendering } =
     useStableToolPreviewRendering();
-  const { version } = useVersion();
   const {
     settings: serverSettings,
     isLoading: serverSettingsLoading,
     error: serverSettingsError,
     updateSetting: updateServerSetting,
   } = useServerSettings();
-  const hostProcessObservabilitySupported = serverHasCapability(
-    version,
-    HOST_AGENT_PROCESS_OBSERVABILITY_CAPABILITY,
-  );
   const hostProcessObservabilityEnabled =
     serverSettings?.hostProcessObservabilityEnabled ?? true;
   const [savingHostProcessObservability, setSavingHostProcessObservability] =
@@ -290,9 +280,8 @@ export function PerformanceSettings() {
       );
       setStableToolPreviewRendering(snapshot.stableToolPreviewRendering);
       if (
-        hostProcessObservabilitySupported &&
         snapshot.hostProcessObservabilityEnabled !==
-          hostProcessObservabilityEnabled
+        hostProcessObservabilityEnabled
       ) {
         void setHostProcessObservability(
           snapshot.hostProcessObservabilityEnabled,
@@ -312,7 +301,6 @@ export function PerformanceSettings() {
       setSessionTranscriptCacheTtlHours,
       setStableToolPreviewRendering,
       hostProcessObservabilityEnabled,
-      hostProcessObservabilitySupported,
       setHostProcessObservability,
     ],
   );
@@ -505,27 +493,25 @@ export function PerformanceSettings() {
             aria-label={t("appearanceStableToolPreviewTitle")}
           />
         </SettingsItem>
-        {hostProcessObservabilitySupported && (
-          <SettingsItem
-            label={t("performanceHostProcessObservabilityTitle")}
-            description={t("performanceHostProcessObservabilityDescription")}
-            keywords={["Agents", "CPU", "memory", "external processes"]}
-            after={
-              serverSettingsError ? (
-                <Banner tone="error">{serverSettingsError}</Banner>
-              ) : null
+        <SettingsItem
+          label={t("performanceHostProcessObservabilityTitle")}
+          description={t("performanceHostProcessObservabilityDescription")}
+          keywords={["Agents", "CPU", "memory", "external processes"]}
+          after={
+            serverSettingsError ? (
+              <Banner tone="error">{serverSettingsError}</Banner>
+            ) : null
+          }
+        >
+          <Switch
+            checked={hostProcessObservabilityEnabled}
+            disabled={serverSettingsLoading || savingHostProcessObservability}
+            onCheckedChange={(checked) =>
+              void setHostProcessObservability(checked)
             }
-          >
-            <Switch
-              checked={hostProcessObservabilityEnabled}
-              disabled={serverSettingsLoading || savingHostProcessObservability}
-              onCheckedChange={(checked) =>
-                void setHostProcessObservability(checked)
-              }
-              aria-label={t("performanceHostProcessObservabilityTitle")}
-            />
-          </SettingsItem>
-        )}
+            aria-label={t("performanceHostProcessObservabilityTitle")}
+          />
+        </SettingsItem>
       </div>
     </SettingsSection>
   );

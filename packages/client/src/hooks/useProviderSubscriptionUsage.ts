@@ -1,5 +1,4 @@
 import {
-  PROVIDER_SUBSCRIPTION_USAGE_CAPABILITY,
   SERVER_CAPABILITIES,
   serverHasCapability,
   type ProviderName,
@@ -149,12 +148,9 @@ export function useProviderSubscriptionUsage(
   const { version } = useVersion();
   const routed = useContext(RoutedSessionContext);
   const accountId = routed?.accountId;
-  const supported = serverHasCapability(
-    version,
-    routed
-      ? SERVER_CAPABILITIES.agentAuthRouterPools
-      : PROVIDER_SUBSCRIPTION_USAGE_CAPABILITY,
-  );
+  const supported =
+    !routed ||
+    serverHasCapability(version, SERVER_CAPABILITIES.agentAuthRouterPools);
   const normalizedProvider = provider ?? null;
   const usageKey =
     normalizedProvider && accountId

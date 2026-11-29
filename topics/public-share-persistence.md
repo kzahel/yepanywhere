@@ -560,16 +560,16 @@ grant. Creation verifies the current root is readable before committing bearer
 authority. Global disable and revoke-all span both grant stores, while session
 filters, freezes, and revision collection remain session-only.
 
-Selective live-link freezing is independently gated by the permanent indexed
-`public-share-management-freeze` capability. Its authenticated batch route
+Selective live-link freezing is available on the v0.8.0 server baseline.
+The server advertises `public-share-management-freeze` for older clients.
+Its authenticated batch route
 requires an explicit confirmation marker and an exact non-empty opaque
 `shareIds` set. It ignores missing or already-frozen grants, groups the remaining
 live grants by source session, and publishes one complete current capture per
 source group before retargeting only those grants. Processing stays bounded to
 one source capture at a time; a later source failure can therefore follow
 earlier committed groups, reports the converted count in the error response,
-and causes the manager to refresh inventory. A client without the capability
-keeps inventory, copy, and revocation unchanged and makes no freeze request.
+and causes the manager to refresh inventory.
 
 ## Related contracts
 

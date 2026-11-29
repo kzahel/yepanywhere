@@ -150,14 +150,11 @@ The permanent `session-sandbox-network-firewall` capability owns:
 - persisted session metadata and derivative inheritance; and
 - `sandboxEnforcement.networkFirewall` in launch/process responses.
 
-The optional-feature release corpus is `v0.7.0` (2026-07-25) and `v0.6.2`
-(2026-07-11). Both lack session sandboxing and the firewall field. A current
-client requires the new capability together with the existing dynamic
-`session-sandboxing` capability and available host status before showing any
-sandbox controls. Without it the client hides the controls and sends neither
-sandbox field. Existing clients omit the new field; a corrected server applies
-the secure project-write default described above. Existing capability meanings
-and older capable behavior are otherwise unchanged.
+The firewall field is part of the v0.8.0 server baseline. Current clients
+show the sandbox controls only when the dynamic `session-sandboxing`
+capability and available host status are both present. If an older client
+omits the network field, the server applies the project-write default
+described above.
 
 The host availability probe covers Bubblewrap, `unshare`, `slirp4netns`, and
 the route utility plus a real namespace/egress setup. A partial installation is

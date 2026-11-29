@@ -2,7 +2,6 @@ import globalStyles from "./GlobalSessionsPage.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
 import {
   ALL_PROVIDERS,
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   serverHasCapability,
@@ -60,6 +59,7 @@ import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProcesses } from "../hooks/useProcesses";
 import { useProviders } from "../hooks/useProviders";
+import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useServerSettings } from "../hooks/useServerSettings";
@@ -145,10 +145,7 @@ function SessionSearchPage() {
     version,
     SESSION_CREATION_PROVENANCE_CAPABILITY,
   );
-  const publicShareManagementAvailable = serverHasCapability(
-    version,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
+  const publicShareManagementAvailable = useCanUseBearerGrants();
   const { status: publicShareStatus } = usePublicShareStatus({
     poll: settings?.publicSharesEnabled ?? false,
   });

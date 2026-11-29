@@ -4,7 +4,6 @@ import {
   projectDisplayName,
   DEVICE_BRIDGE_CAPABILITY,
   DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
   type ProjectQueueItemSummary,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -300,10 +299,6 @@ export function Sidebar({
 
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
 
-  const publicShareManagementAvailable = serverHasCapability(
-    versionInfo,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
   const supportsDeviceBridgeNav =
     serverHasCapability(versionInfo, DEVICE_BRIDGE_CAPABILITY) ||
     serverHasCapability(versionInfo, DEVICE_BRIDGE_DOWNLOAD_CAPABILITY);
@@ -961,7 +956,7 @@ export function Sidebar({
         hasDraft={drafts.has(session.id)}
         hasProjectQueue={hasProjectQueue}
         publicShareCreationReady={publicShareCreationReady}
-        publicShareManagementAvailable={publicShareManagementAvailable}
+        publicShareManagementAvailable={principalResolved && !isLimitedUser}
       />
     );
   };

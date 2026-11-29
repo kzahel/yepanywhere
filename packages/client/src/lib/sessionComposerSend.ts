@@ -111,9 +111,6 @@ export interface SessionComposerSendDeps {
     } | null>
   >;
   syntheticDoneEnabled: boolean;
-  supportsSyntheticDone: boolean;
-  supportsSyntheticArchive: boolean;
-  supportsSyntheticTerminate: boolean;
   navigate: NavigateFunction;
   session: SessionState["session"];
   status: SessionState["status"];
@@ -200,9 +197,6 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     ownsCreationView,
     setCreationRecovery,
     syntheticDoneEnabled,
-    supportsSyntheticDone,
-    supportsSyntheticArchive,
-    supportsSyntheticTerminate,
     navigate,
     session,
     status,
@@ -262,9 +256,6 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
         SERVER_CAPABILITIES.queuedSessionCompaction,
       ),
       syntheticDoneEnabled,
-      syntheticDoneSupported: supportsSyntheticDone,
-      syntheticArchiveSupported: supportsSyntheticArchive,
-      syntheticTerminateSupported: supportsSyntheticTerminate,
       fileViewCommandSupported: supportsFileViewCommand,
       btwAsidesSupported: supportsBtwAsides,
       turnEffortSupported: supportsTurnEffort,
@@ -326,17 +317,10 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       metadata,
       processState,
       goalActive: goalDetails?.goalStatus !== undefined,
-      preserveComposer,
       localControlRequested: options.localControl === true,
-      version: versionInfo,
-      attachmentCount: attachmentsRef.current.length,
     });
     if (plan.kind === "queue-instead") {
       return handleQueue(text, metadata);
-    }
-    if (plan.kind === "refuse-attachment-only") {
-      showToast(t("attachmentOnlyRequiresServerUpdate"), "error");
-      return false;
     }
     metadata = plan.metadata;
     const { outgoingText, slashCommand } = prepared;
@@ -690,13 +674,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     const plan = planQueue({
       prepared,
       metadata,
-      version: versionInfo,
-      attachmentCount: attachmentsRef.current.length,
     });
-    if (plan.kind === "refuse-attachment-only") {
-      showToast(t("attachmentOnlyRequiresServerUpdate"), "error");
-      return false;
-    }
     metadata = plan.metadata;
     const { outgoingText, slashCommand } = prepared;
     const thinking = prepared.thinking ?? getImplicitComposerThinking();
@@ -940,12 +918,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       sessionModel: session?.model,
       defaultModel: getModelSetting,
       version: versionInfo,
-      attachmentCount: attachmentsRef.current.length,
     });
-    if (plan.refuseAttachmentOnly) {
-      showToast(t("attachmentOnlyRequiresServerUpdate"), "error");
-      return;
-    }
     metadata = plan.metadata;
     const { outgoingText, slashCommand } = prepared;
     const thinking = prepared.thinking ?? getImplicitComposerThinking();

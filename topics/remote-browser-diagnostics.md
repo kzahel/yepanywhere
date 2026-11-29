@@ -19,11 +19,10 @@ The feature is deliberately absent by default. A capable client exposes
 **Remote Browser Debugging** under the session-toolbar appearance settings. Its
 setting uses the toolbar's normal **Hidden** and narrowing-priority values,
 defaults to **Hidden**, and is stored in that browser rather than sent to the
-server. Any non-hidden priority displays the inactive control and governs when
-it moves into the toolbar overflow strip; changing priority never activates a
-lease. A client connected to a server without
-`remote-browser-diagnostics-v1` shows neither the setting nor the toolbar
-control and makes no diagnostics request.
+server. Any non-hidden priority displays the inactive control and governs
+when it moves into the toolbar overflow strip. A priority change never
+activates a lease. The capability `remote-browser-diagnostics-v1` remains
+available to older clients.
 
 When shown, an inactive session bottom bar displays a bug glyph. Clicking it:
 

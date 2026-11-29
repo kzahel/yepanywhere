@@ -3,13 +3,8 @@ import type {
   PublicSessionShareMode,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import {
-  PUBLIC_SHARE_MANAGEMENT_FREEZE_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { writeClipboardTextLater } from "../lib/clipboard";
@@ -45,7 +40,6 @@ interface PublicShareManagerModalProps {
   anchorRect?: ModalAnchorRect | null;
   creationIdentity?: PublicShareCreationIdentity;
   creationReady: boolean;
-  selectiveFreezeAvailable?: boolean;
   onClose: () => void;
 }
 
@@ -98,24 +92,13 @@ function formatShareBytes(bytes: number | undefined): string | null {
 
 export function PublicShareManagerModal(props: PublicShareManagerModalProps) {
   const sourceKey = useClientSummarySourceKey();
-  const version = useRetainedVersionInfo(sourceKey);
-  const selectiveFreezeAvailable =
-    props.selectiveFreezeAvailable ??
-    serverHasCapability(version, PUBLIC_SHARE_MANAGEMENT_FREEZE_CAPABILITY);
-  return (
-    <SourcePublicShareManagerModal
-      key={sourceKey}
-      {...props}
-      selectiveFreezeAvailable={selectiveFreezeAvailable}
-    />
-  );
+  return <SourcePublicShareManagerModal key={sourceKey} {...props} />;
 }
 
 function SourcePublicShareManagerModal({
   anchorRect,
   creationIdentity,
   creationReady,
-  selectiveFreezeAvailable = false,
   onClose,
 }: PublicShareManagerModalProps) {
   const { t } = useI18n();
@@ -771,11 +754,7 @@ function SourcePublicShareManagerModal({
                 <div
                   className={`${styles.filterRow} ${
                     creationControlsVisible ? "" : styles.filterRowNoCreate
-                  } ${
-                    modeOption === "live" && selectiveFreezeAvailable
-                      ? styles.filterRowWithFreeze
-                      : ""
-                  }`}
+                  } ${modeOption === "live" ? styles.filterRowWithFreeze : ""}`}
                   key={modeOption}
                 >
                   <Button
@@ -805,7 +784,7 @@ function SourcePublicShareManagerModal({
                       <PublicSharePlusIcon />
                     </IconButton>
                   )}
-                  {modeOption === "live" && selectiveFreezeAvailable && (
+                  {modeOption === "live" && (
                     <IconButton
                       label={freezeLabel}
                       variant="secondary"
@@ -920,7 +899,7 @@ function SourcePublicShareManagerModal({
                       onClick: () => void copyManagedShare(item),
                     }}
                     freezeAction={
-                      item.mode === "live" && selectiveFreezeAvailable
+                      item.mode === "live"
                         ? {
                             label: t("publicShareManagementFreezeOne"),
                             disabled: mutationsDisabled,

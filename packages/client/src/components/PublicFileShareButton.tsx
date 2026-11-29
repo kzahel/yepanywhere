@@ -1,13 +1,8 @@
-import {
-  PUBLIC_FILE_SHARES_CAPABILITY,
-  serverHasCapability,
-  type UrlProjectId,
-} from "@yep-anywhere/shared";
+import type { UrlProjectId } from "@yep-anywhere/shared";
 import { useRef } from "react";
 import { api } from "../api/client";
 import { useFileVhostService } from "../hooks/useFileVhostService";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
-import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { publicSharePlayUrlFromFileShareUrl } from "../lib/publicSharePlay";
 import { IconButton } from "./ui/Button";
@@ -27,7 +22,6 @@ export function PublicFileShareButton({
   filePath: string;
 }) {
   const { t } = useI18n();
-  const { version } = useVersion();
   const { status } = usePublicShareStatus();
   const fileVhost = useFileVhostService(projectId);
   // Looked up when the pointer arrives, so the middle click that follows can
@@ -36,11 +30,7 @@ export function PublicFileShareButton({
     promise: Promise<string | null>;
     url?: string | null;
   } | null>(null);
-  if (
-    !fileVhost &&
-    (status?.canCreate !== true ||
-      !serverHasCapability(version, PUBLIC_FILE_SHARES_CAPABILITY))
-  ) {
+  if (!fileVhost && status?.canCreate !== true) {
     return null;
   }
 

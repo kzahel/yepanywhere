@@ -165,21 +165,12 @@ actionable error; it never falls back to `none`.
 
 The sandbox setting, launch field, and effective-status fields use the
 permanent, dynamically advertised `session-sandboxing` server capability,
-introduced in 0.7.1. The additive network selection uses the permanent,
-version-implied `session-sandbox-network-firewall` capability. A current client
-requires both plus the status capability and an available result before it
-shows either control. Without the complete set, it hides both controls, sends
-neither field, and retains existing launch behavior. Existing clients omit the
-network field; a new server defaults it on only when their requested sandbox
-level is `project-write`.
-
-The separate permanent `session-sandboxing-status` capability gates the
-structured `version.sessionSandboxing` preflight result. A client requires
-both capabilities plus an `available` result before rendering or sending the
-control. This deliberately hides the feature against intermediate development
-servers that advertised only protocol understanding on unsupported hosts.
-Missing status support has the same no-field fallback as a missing sandbox
-capability.
+introduced in 0.7.1. Current clients require that runtime capability and an
+`available` result in the structured `version.sessionSandboxing` preflight
+before showing the controls or sending either launch field. Servers advertise
+`session-sandboxing-status` and `session-sandbox-network-firewall` for older
+clients. When an older client omits the network field, the server defaults it
+on only for a requested sandbox level of `project-write`.
 
 Preflight is advisory and cached briefly for routine version reads; it has no
 background polling loop. A fresh version request rechecks it. The probe covers

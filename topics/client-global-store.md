@@ -156,9 +156,9 @@ temporarily replacing it with the first page. Windows beyond the server's
 500-row page limit refresh through bounded cursor pages before publication.
 
 **Landed instance: the session-collection generation.** `GET /api/sessions`
-carries one, and `useGlobalSessionsFeed` replays it as `knownGeneration` behind
-`progressive-session-catalog` to be told `unchanged` instead of re-reading rows
-it holds. That clock is the *list's*, not the catalog's — it advances on
+carries one, and `useGlobalSessionsFeed` replays it as `knownGeneration`
+to skip transferring cached rows when the server reports `unchanged`.
+The list's clock advances on
 anything that can change a rendered row, including metadata, unread state, and
 ownership, which the catalog's row-oriented generation does not cover. Do not
 conflate the two or persist one under the other's key.

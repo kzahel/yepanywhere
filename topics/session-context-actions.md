@@ -143,9 +143,9 @@ read-and-rollback path. Pi writes a new Pi-format JSONL file containing the
 retained branch. ACP providers (gemini-acp, grok-acp) and opencode hold session
 state provider-side with no exposed branch surface.
 
-The client requires both provider `supportsForkSession` and server capability
-`session-fork-turn-intents`. Without either, it hides the complete unified
-Clone/direct-Fork surface and sends no request. The server resolves real human
+The client offers unified Clone and direct Fork when the provider advertises
+`supportsForkSession`. Codex providers also require the lineage contract in
+[Fork from turn](fork-from-turn.md). The server resolves real human
 turns; user-role tool results and injected/synthetic rows are not boundaries.
 Successful Clone/Fork/helper copies expose their source through
 `forkedFromSessionId`. `parentSessionId` is reserved for the interactive Mother
@@ -359,8 +359,8 @@ Because the user has declared the session finished, every durable boundary also
 stops that session from blocking Project Queue promotion for its project. See
 [project-queue](project-queue.md) § Project Idle Predicate.
 
-The `/done` feature is server-capability gated (`synthetic-done-command`) and
-defaults to `off`, preserving provider-owned `/done` skills. `hidden` enables
+The `/done` feature defaults to `off`, preserving provider-owned `/done`
+skills. `hidden` enables
 typed local `/done` without a toolbar button; the ordinary narrowing tiers
 enable the command and show the circle-check button. `/done` follows its
 composer: an aside-routed composer closes that aside, while the Mother composer
@@ -369,24 +369,11 @@ setting Off, Mother passes `/done` through to the provider. Choosing `/done`
 from the slash-command menu routes exactly as submitting it does; with no
 focused aside it marks the session done rather than reporting a missing aside.
 
-`/archive` has its own permanent `synthetic-archive-command` capability and
-route because older done-capable servers cannot atomically archive with the
-boundary. When that capability is absent but `synthetic-done-command` is
-present, the client immediately canonicalizes exact typed `/archive` to the
-ordinary `/done` operation: the queued chip and durable row both read `/done`,
-and no archive request is made. When neither capability is present, the
-existing provider-command fallback remains. Stable `v0.7.0` and `v0.6.2` lack
-the archive capability and route. The source-ahead `v0.7.1` done/archive
-contracts now include verified process termination; no stable release
-advertised either capability.
-
-`/terminate` has its own permanent `synthetic-terminate-command` capability and
-route. It shares Synthetic Done's default-off activation setting: with that
-setting Off, the client hides it from suggestions and passes typed text to the
-provider. When the capability is absent, the same provider-command fallback
-makes no unsupported request. It never degrades to `/archive` or `/done`,
-because those operations do not set the durable explicit-kill resume exemption.
-Stable `v0.7.0` and `v0.6.2` lack this capability and route.
+`/archive` atomically archives the session with the boundary. `/terminate`
+sets the durable explicit-kill resume exemption and shares Synthetic Done's
+default-off activation setting. When it is Off, the client hides
+`/terminate` from suggestions and passes typed text to the provider.
+Current clients use the three command routes on the v0.8.0 server baseline.
 
 A source-ahead server with the original immediate done route may omit the
 additive `queued` and `deferredMessages` response fields; the client treats both

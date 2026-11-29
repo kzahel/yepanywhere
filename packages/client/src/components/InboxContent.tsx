@@ -2,7 +2,6 @@ import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "./CollectionLayout.module.css";
 import listStyles from "./SessionListLayout.module.css";
 import {
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   type ProjectQueueItemStatus,
   type ProjectQueueItemSummary,
@@ -26,6 +25,7 @@ import {
   useInboxCreationFilter,
 } from "../hooks/useInboxCreationFilter";
 import { useProjectQueues } from "../hooks/useProjectQueues";
+import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useServerSettings } from "../hooks/useServerSettings";
@@ -531,10 +531,7 @@ export function InboxContent({
   );
   const createdVia = creationProvenanceAvailable ? savedCreatedVia : "all";
 
-  const publicShareManagementAvailable = serverHasCapability(
-    version,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
+  const publicShareManagementAvailable = useCanUseBearerGrants();
   const sourceReviewInboxEnabled =
     serverSettings?.sourceReviewSubmissionsEnabled ?? false;
   const [reviewInbox, setReviewInbox] = useState<ReviewInboxItem[]>([]);

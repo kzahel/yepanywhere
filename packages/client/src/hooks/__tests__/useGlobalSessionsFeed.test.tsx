@@ -720,11 +720,9 @@ describe("useGlobalSessionsFeed conditional reads", () => {
     expect(lastRequest()).toMatchObject({ knownGeneration: 8 });
   });
 
-  it("sends no generation to a server without the capability", async () => {
+  it("sends no generation if the response had none", async () => {
     mocks.getGlobalSessions.mockResolvedValue(
-      // An ungated server does not report one, but a client that ignored the
-      // gate would happily replay whatever it was handed.
-      globalSessionsResponse(["session-a"], { generation: 7 }),
+      globalSessionsResponse(["session-a"]),
     );
 
     const feed = renderHook(() => useFeedWithRecords());

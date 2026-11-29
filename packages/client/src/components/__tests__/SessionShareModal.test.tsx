@@ -815,34 +815,6 @@ describe("SessionShareModal", () => {
     expect(await screen.findByText("No matching public links.")).toBeTruthy();
   });
 
-  it("hides selective freeze controls without the indexed capability", async () => {
-    vi.mocked(api.getPublicShares).mockResolvedValue({
-      items: [managedItem("live-link", "Live link", "live")],
-      nextCursor: null,
-      totalCount: 1,
-    });
-    render(
-      <I18nProvider>
-        <SessionShareModal
-          initialView="manage"
-          managementAvailable
-          managementFreezeAvailable={false}
-          onClose={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-
-    await screen.findByText("Live link");
-    expect(
-      screen.queryByRole("button", { name: "Freeze at current state" }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", {
-        name: "Review all Live share links in All projects for freezing",
-      }),
-    ).toBeNull();
-  });
-
   it("confirms a live link freeze without offering it on frozen rows", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(api.getPublicShares).mockResolvedValue({
@@ -858,7 +830,6 @@ describe("SessionShareModal", () => {
         <SessionShareModal
           initialView="manage"
           managementAvailable
-          managementFreezeAvailable
           onClose={vi.fn()}
         />
       </I18nProvider>,
@@ -907,7 +878,6 @@ describe("SessionShareModal", () => {
           sessionId="session-1"
           initialView="manage"
           managementAvailable
-          managementFreezeAvailable
           onClose={vi.fn()}
         />
       </I18nProvider>,

@@ -7,11 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import {
-  PROGRESSIVE_SESSION_CATALOG_CAPABILITY,
-  SERVER_CAPABILITIES,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
+import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import {
   api,
   isUnchangedGlobalSessionsResponse,
@@ -208,8 +204,6 @@ function acceptedGenerationKey(
 }
 
 export interface ConditionalReadInputs {
-  /** Whether the connected server advertises `progressive-session-catalog`. */
-  supported: boolean;
   /** The generation this client last accepted rows for on this query. */
   accepted?: number;
   /** False when no retained collection state exists for the query at all. */
@@ -225,7 +219,7 @@ export interface ConditionalReadInputs {
 /**
  * The generation to offer with a read, or `undefined` to ask for rows.
  *
- * Three things must hold, and the middle one is the easy one to forget: an
+ * A retained collection and its accepted generation are required. An
  * `unchanged` answer says the collection did not change, not that this client
  * holds as much of it as it is now asking for. A consumer that widened its
  * window past the retained rows needs those rows, and the server cannot tell
@@ -234,7 +228,7 @@ export interface ConditionalReadInputs {
 export function knownGenerationToSend(
   inputs: ConditionalReadInputs,
 ): number | undefined {
-  if (!inputs.supported || inputs.accepted === undefined || !inputs.retained) {
+  if (inputs.accepted === undefined || !inputs.retained) {
     return undefined;
   }
   if (inputs.retainedRows < inputs.requestedRows && inputs.hasMore) {
@@ -360,20 +354,12 @@ export function useGlobalSessionsFeed(
   const projectsRef = useRef<ProjectOption[]>([]);
   projectsRef.current = auxiliary.projects;
   const requestSequenceRef = useRef(0);
-  // A ref, not a dependency: the capability resolves once, and letting it
-  // change `fetch`'s identity would re-run the mount effect and buy a second
-  // acquisition of the thing this gate exists to avoid acquiring twice.
-  const conditionalReadsRef = useRef(false);
   const retainedVersion = useRetainedVersionInfo(sourceKey);
   // SIDEBAR_SESSION_CURSOR_FALLBACK: old servers accept timestamps only.
   const tieCursorsRef = useRef(false);
   tieCursorsRef.current = serverHasCapability(
     retainedVersion,
     SERVER_CAPABILITIES.sidebarSessionSnapshot,
-  );
-  conditionalReadsRef.current = serverHasCapability(
-    retainedVersion,
-    PROGRESSIVE_SESSION_CATALOG_CAPABILITY,
   );
 
   useEffect(() => {
@@ -408,7 +394,6 @@ export function useGlobalSessionsFeed(
   const knownGenerationForRequest = useCallback((): number | undefined => {
     const state = queryStateRef.current;
     return knownGenerationToSend({
-      supported: conditionalReadsRef.current,
       accepted: acceptedGenerations.get(
         acceptedGenerationKey(sourceKeyRef.current, queryKey),
       ),

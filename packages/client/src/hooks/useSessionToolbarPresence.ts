@@ -5,8 +5,6 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   PATIENT_TOPIC_SHIFT_CAPABILITY,
-  REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-  SYNTHETIC_DONE_COMMAND_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -368,20 +366,8 @@ export function useSessionToolbarPresence() {
   const effectivePresence = useMemo<SessionToolbarPresence>(
     () => ({
       ...presence,
-      syntheticDone: serverHasCapability(
-        version,
-        SYNTHETIC_DONE_COMMAND_CAPABILITY,
-      )
-        ? presence.syntheticDone
-        : "off",
       topicShift: serverHasCapability(version, PATIENT_TOPIC_SHIFT_CAPABILITY)
         ? presence.topicShift
-        : "hidden",
-      browserDebug: serverHasCapability(
-        version,
-        REMOTE_BROWSER_DIAGNOSTICS_CAPABILITY,
-      )
-        ? presence.browserDebug
         : "hidden",
     }),
     [presence, version],
