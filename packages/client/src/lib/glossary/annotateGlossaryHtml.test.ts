@@ -123,4 +123,54 @@ describe("annotateGlossaryHtml", () => {
     expect(terms[0]?.textContent).toBe("YA");
     expect(template.content.textContent).toBe("YA Ya ya");
   });
+
+  it("annotates backticked codenames inside inline code but keeps fenced code and plain terms excluded", () => {
+    const codeArtifact = compileGlossaryArtifact(
+      [
+        {
+          termMarkdown: "future-training-compatible, `ftc`",
+          definitionMarkdown: "FTC program.",
+          glossaryDirectory: "",
+          glossaryOrder: 0,
+          rowOrder: 0,
+        },
+        {
+          termMarkdown: "`nc`",
+          definitionMarkdown: "Non-redistributable subset.",
+          glossaryDirectory: "",
+          glossaryOrder: 0,
+          rowOrder: 1,
+        },
+        {
+          termMarkdown: "pilots",
+          definitionMarkdown: "Pilot runs.",
+          glossaryDirectory: "",
+          glossaryOrder: 0,
+          rowOrder: 2,
+        },
+      ],
+      "source-codenames",
+    );
+    if (!codeArtifact.ok) throw new Error(codeArtifact.diagnostic.message);
+
+    const source =
+      "<p>Runs <code>ftc-nc-pilots-stack-v1</code> and <code>encoding</code>.</p>" +
+      "<pre><code>ftc-nc-pilots-stack-v1</code></pre>";
+    const result = annotateGlossaryHtml(source, codeArtifact.artifact);
+    const template = document.createElement("template");
+    template.innerHTML = result.html;
+    const inlineTerms = Array.from(
+      template.content.querySelectorAll("p code [data-glossary-term]"),
+    ).map((el) => el.textContent);
+    const fencedTerms = template.content.querySelectorAll(
+      "pre [data-glossary-term]",
+    );
+
+    expect(result.changed).toBe(true);
+    expect(inlineTerms).toEqual(["ftc", "nc"]);
+    expect(fencedTerms).toHaveLength(0);
+    expect(template.content.textContent).toBe(
+      "Runs ftc-nc-pilots-stack-v1 and encoding.ftc-nc-pilots-stack-v1",
+    );
+  });
 });

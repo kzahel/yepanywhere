@@ -1,6 +1,7 @@
 import type { ParsedGlossaryTable } from "./types.js";
 
 interface VisiblePiece {
+  code: boolean;
   required: boolean;
   text: string;
 }
@@ -50,13 +51,14 @@ function appendPiece(
   pieces: VisiblePiece[],
   text: string,
   required: boolean,
+  code = false,
 ): void {
   if (!text) return;
   const previous = pieces.at(-1);
-  if (previous?.required === required) {
+  if (previous?.required === required && previous.code === code) {
     previous.text += text;
   } else {
-    pieces.push({ required, text });
+    pieces.push({ code, required, text });
   }
 }
 
@@ -196,7 +198,7 @@ function parseGlossaryInlineRange(
         ) {
           content = content.slice(1, -1);
         }
-        appendPiece(pieces, content, required);
+        appendPiece(pieces, content, required, true);
         index = close + length;
         continue;
       }
@@ -271,7 +273,12 @@ function parseGlossaryInlineRange(
         );
         hasBold ||= nested.hasBold;
         for (const piece of nested.pieces) {
-          appendPiece(pieces, piece.text, required || piece.required);
+          appendPiece(
+            pieces,
+            piece.text,
+            required || piece.required,
+            piece.code,
+          );
         }
         let next = labelEnd + 1;
         if (markdown[next] === "(") {
@@ -310,6 +317,7 @@ function parseGlossaryInlineRange(
 
 export function parseGlossaryInline(markdown: string): {
   hasBold: boolean;
+  isCodeOnly: boolean;
   pieces: VisiblePiece[];
 } {
   const pieces: VisiblePiece[] = [];
@@ -320,7 +328,10 @@ export function parseGlossaryInline(markdown: string): {
     false,
     pieces,
   );
-  return { hasBold, pieces };
+  const isCodeOnly =
+    pieces.some((piece) => piece.code && piece.text.trim().length > 0) &&
+    pieces.every((piece) => piece.code || piece.text.trim().length === 0);
+  return { hasBold, isCodeOnly, pieces };
 }
 
 export function flattenGlossaryInlineMarkdown(markdown: string): string {

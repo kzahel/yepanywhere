@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { open, realpath, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -33,6 +34,26 @@ const MAX_DIAGNOSTICS = 16;
 const MAX_PARSED_FILES = 512;
 const MAX_COMPILED_GRAPHS = 128;
 const STABLE_READ_ATTEMPTS = 3;
+const MAX_DISCOVERY_DIRS = 8_192;
+const DISCOVERY_SKIP_DIRS = new Set([
+  ".cache",
+  ".git",
+  ".hg",
+  ".local-checkouts",
+  ".next",
+  ".pytest_cache",
+  ".svn",
+  ".tox",
+  ".venv",
+  "__pycache__",
+  "build",
+  "dist",
+  "dist-remote",
+  "node_modules",
+  "target",
+  "vendor",
+  "venv",
+]);
 
 export type GlossaryResolutionResult = GlossaryArtifactResponse;
 
@@ -91,6 +112,10 @@ interface ClosureResult {
 }
 
 interface GlossaryIndexIo {
+  discoverProjectGlossaries(
+    projectRoot: string,
+    maxFiles: number,
+  ): Promise<string[]>;
   getPathIndex(projectPath: string): Promise<ProjectPathIndex>;
   readFileBounded(path: string, maxBytes: number): Promise<Buffer | null>;
   realpath(path: string): Promise<string>;
@@ -241,6 +266,55 @@ async function readPathBounded(
   }
 }
 
+async function discoverProjectGlossaries(
+  projectRoot: string,
+  maxFiles: number,
+): Promise<string[]> {
+  const found: string[] = [];
+  const queue: string[] = [""];
+  let visitedDirs = 0;
+
+  while (
+    queue.length > 0 &&
+    found.length < maxFiles &&
+    visitedDirs < MAX_DISCOVERY_DIRS
+  ) {
+    const relDir = queue.shift();
+    if (relDir === undefined) break;
+    visitedDirs += 1;
+    const absDir = relDir ? resolve(projectRoot, relDir) : projectRoot;
+    let entries: Dirent[];
+    try {
+      entries = await readdir(absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const subdirs: string[] = [];
+    for (const entry of entries) {
+      if (
+        entry.name === "GLOSSARY.md" &&
+        (entry.isFile() || entry.isSymbolicLink())
+      ) {
+        found.push(relDir ? `${relDir}/GLOSSARY.md` : "GLOSSARY.md");
+        if (found.length >= maxFiles) break;
+        continue;
+      }
+      if (entry.isDirectory() && !DISCOVERY_SKIP_DIRS.has(entry.name)) {
+        subdirs.push(relDir ? `${relDir}/${entry.name}` : entry.name);
+      }
+    }
+    subdirs.sort((left, right) => left.localeCompare(right));
+    queue.push(...subdirs);
+  }
+
+  found.sort((left, right) => {
+    if (left === "GLOSSARY.md") return -1;
+    if (right === "GLOSSARY.md") return 1;
+    return left.localeCompare(right);
+  });
+  return found;
+}
+
 export class GlossaryIndexService {
   private readonly compile: typeof compileGlossaryArtifact;
   private readonly limits: GlossaryLimits;
@@ -276,6 +350,8 @@ export class GlossaryIndexService {
       options.maxParsedFiles ?? MAX_PARSED_FILES,
     );
     this.io = {
+      discoverProjectGlossaries:
+        options.io?.discoverProjectGlossaries ?? discoverProjectGlossaries,
       getPathIndex: options.io?.getPathIndex ?? getProjectPathIndex,
       readFileBounded: options.io?.readFileBounded ?? readPathBounded,
       realpath: options.io?.realpath ?? ((path) => realpath(path)),
@@ -346,9 +422,12 @@ export class GlossaryIndexService {
         this.parsedFiles.delete(glossaryPath);
       }
     }
-    for (const governingPath of this.compiledGraphs.keys()) {
-      if (isContained(projectRoot, governingPath)) {
-        this.compiledGraphs.delete(governingPath);
+    for (const cacheKey of this.compiledGraphs.keys()) {
+      if (
+        cacheKey.startsWith(`${projectRoot}\0`) ||
+        isContained(projectRoot, cacheKey)
+      ) {
+        this.compiledGraphs.delete(cacheKey);
       }
     }
     const requestPrefix = `${projectRoot}\0`;
@@ -423,12 +502,29 @@ export class GlossaryIndexService {
     sourcePath: string | null,
     pathIndex: ProjectPathIndex,
   ): Promise<GlossaryResolutionResult> {
-    const candidates = governingCandidates(sourcePath);
-    this.observePaths(canonicalProject, candidates);
-    const existing = await pathIndex.findExisting(candidates);
-    const governingRelative = candidates.find((candidate) =>
-      existing.has(candidate),
-    );
+    let governingRelative: string | undefined;
+    let additionalRoots: string[] = [];
+    if (sourcePath === null) {
+      const discovered = await this.io.discoverProjectGlossaries(
+        canonicalProject,
+        this.limits.maxIncludedFiles,
+      );
+      this.observePaths(
+        canonicalProject,
+        discovered.includes("GLOSSARY.md")
+          ? discovered
+          : ["GLOSSARY.md", ...discovered],
+      );
+      governingRelative = discovered[0];
+      additionalRoots = discovered.slice(1);
+    } else {
+      const candidates = governingCandidates(sourcePath);
+      this.observePaths(canonicalProject, candidates);
+      const existing = await pathIndex.findExisting(candidates);
+      governingRelative = candidates.find((candidate) =>
+        existing.has(candidate),
+      );
+    }
     if (!governingRelative) {
       return { reason: "no-governing-glossary", status: "none" };
     }
@@ -474,12 +570,17 @@ export class GlossaryIndexService {
       canonicalProject,
       pathIndex,
       governing,
+      additionalRoots,
     );
-    const cached = this.compiledGraphs.get(governing.canonicalPath);
+    const cacheKey =
+      sourcePath === null
+        ? `${canonicalProject}\0__project_all__`
+        : governing.canonicalPath;
+    const cached = this.compiledGraphs.get(cacheKey);
     if (cached?.dependencyVersion === closure.dependencyVersion) {
       touchBoundedMap(
         this.compiledGraphs,
-        governing.canonicalPath,
+        cacheKey,
         cached,
         this.maxCompiledGraphs,
       );
@@ -522,7 +623,7 @@ export class GlossaryIndexService {
     }
     touchBoundedMap(
       this.compiledGraphs,
-      governing.canonicalPath,
+      cacheKey,
       { dependencyVersion: closure.dependencyVersion, result },
       this.maxCompiledGraphs,
     );
@@ -533,6 +634,7 @@ export class GlossaryIndexService {
     projectRoot: string,
     pathIndex: ProjectPathIndex,
     governing: GlossarySnapshot,
+    additionalRoots: readonly string[] = [],
   ): Promise<ClosureResult> {
     const dependencies: GlossaryDependencyIdentity[] = [];
     const diagnostics: GlossaryResolutionDiagnostic[] = [];
@@ -615,6 +717,25 @@ export class GlossaryIndexService {
     };
 
     await visit(governing, 0);
+    for (const rootRelative of additionalRoots) {
+      if (fatal) break;
+      const rootRead = await this.readSnapshot(
+        projectRoot,
+        resolve(projectRoot, rootRelative),
+        Math.max(0, this.limits.maxGlossaryBytes - totalBytes),
+      );
+      if (!rootRead) continue;
+      if (rootRead.status === "too-large") {
+        fatal = makeDiagnostic(
+          "total-byte-limit",
+          rootRead.projectRelativePath,
+          `Glossary graph exceeds ${this.limits.maxGlossaryBytes} bytes`,
+        );
+        addDiagnostic(fatal);
+        break;
+      }
+      await visit(rootRead.snapshot, 0);
+    }
     const dependencyVersion = createHash("sha256")
       .update(
         dependencies

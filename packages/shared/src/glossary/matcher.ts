@@ -2,7 +2,11 @@ import {
   normalizeGlossaryCaseText,
   normalizeGlossarySource,
 } from "./normalization.js";
-import type { GlossaryArtifact, GlossaryMatch } from "./types.js";
+import type {
+  GlossaryArtifact,
+  GlossaryMatch,
+  GlossaryMatchOptions,
+} from "./types.js";
 
 interface Candidate extends GlossaryMatch {
   alternativeOrder: number;
@@ -16,6 +20,19 @@ function isBoundary(char: string | undefined): boolean {
   return (
     char === undefined ||
     (!/[-\u2010\u2011]/u.test(char) && /[\p{White_Space}\p{P}]/u.test(char))
+  );
+}
+
+function isCodeSubwordEdge(
+  adjacent: string | undefined,
+  edge: string | undefined,
+): boolean {
+  if (adjacent === undefined) return true;
+  if (/[\p{White_Space}\p{P}\p{S}]/u.test(adjacent)) return true;
+  if (edge === undefined) return false;
+  return (
+    (/\p{L}/u.test(adjacent) && /\p{N}/u.test(edge)) ||
+    (/\p{N}/u.test(adjacent) && /\p{L}/u.test(edge))
   );
 }
 
@@ -88,10 +105,12 @@ function compareCandidatePrecedence(left: Candidate, right: Candidate): number {
 export function matchGlossaryText(
   text: string,
   artifact: GlossaryArtifact,
+  options?: GlossaryMatchOptions,
 ): GlossaryMatch[] {
   if (!text || artifact.nodes.length === 0 || artifact.terminals.length === 0) {
     return [];
   }
+  const mode = options?.mode ?? "prose";
   const normalized = normalizeGlossarySource(text);
   const candidates: Candidate[] = [];
   const caseFormSets = new Map<number, Set<string>>();
@@ -113,12 +132,21 @@ export function matchGlossaryText(
     for (const terminalIndex of artifact.nodes[state]?.outputs ?? []) {
       const terminal = artifact.terminals[terminalIndex];
       if (!terminal) continue;
+      if (mode === "code" && !terminal.codeSubword) continue;
       const normalizedStart = index - terminal.codePointLength + 1;
       if (normalizedStart < 0) continue;
-      if (
-        !isBoundary(normalized.chars[normalizedStart - 1]) ||
-        !isBoundary(normalized.chars[index + 1])
-      ) {
+      const validBoundaries = terminal.codeSubword
+        ? isCodeSubwordEdge(
+            normalized.chars[normalizedStart - 1],
+            normalized.chars[normalizedStart],
+          ) &&
+          isCodeSubwordEdge(
+            normalized.chars[index + 1],
+            normalized.chars[index],
+          )
+        : isBoundary(normalized.chars[normalizedStart - 1]) &&
+          isBoundary(normalized.chars[index + 1]);
+      if (!validBoundaries) {
         continue;
       }
       const start = normalized.starts[normalizedStart];

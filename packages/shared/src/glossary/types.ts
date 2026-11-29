@@ -60,6 +60,8 @@ export interface GlossaryArtifactTerminal {
   /** Empty means case-insensitive; absent is a legacy v1 terminal. */
   caseSensitiveForms?: string[];
   codePointLength: number;
+  /** True when authored as a backticked codename alternative; matches inside inline code and at punctuation or letter–digit boundaries. */
+  codeSubword?: boolean;
   definitionText: string;
   normalizedForm: string;
   requiredBoldCodePoints: number;
@@ -67,6 +69,11 @@ export interface GlossaryArtifactTerminal {
   rowOrder: number;
   alternativeOrder: number;
   contributions: GlossaryDefinitionContribution[];
+}
+
+export interface GlossaryMatchOptions {
+  /** "prose" matches ordinary text; "code" matches only backticked codename terminals inside inline code spans. */
+  mode?: "prose" | "code";
 }
 
 export interface GlossaryArtifactNode {

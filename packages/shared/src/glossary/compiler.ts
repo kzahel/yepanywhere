@@ -27,6 +27,7 @@ interface PhraseToken {
 interface ExpandedPhrase {
   canonicalLabel: string;
   caseSensitiveForms: string[];
+  codeSubword: boolean;
   form: string;
   requiredBoldCodePoints: number;
 }
@@ -39,6 +40,7 @@ interface WorkingTerminal {
     rowOrder: number;
   }>;
   caseSensitiveForms: Set<string> | null;
+  codeSubword: boolean;
   contributions: GlossaryDefinitionContribution[];
   normalizedForm: string;
 }
@@ -69,6 +71,7 @@ function phraseTokens(
 ): {
   hasBold: boolean;
   hasBoldHyphen: boolean;
+  isCodeOnly: boolean;
   requiredBoldCodePoints: number;
   tokens: PhraseToken[];
 } {
@@ -113,6 +116,7 @@ function phraseTokens(
     hasBoldHyphen: inline.pieces.some(
       (piece) => piece.required && piece.text.includes("-"),
     ),
+    isCodeOnly: inline.isCodeOnly,
     requiredBoldCodePoints,
     tokens,
   };
@@ -176,6 +180,7 @@ function expandPhrase(
       forms.set(form, {
         canonicalLabel,
         caseSensitiveForms,
+        codeSubword: parsedVariant.isCodeOnly,
         form,
         requiredBoldCodePoints: parsedVariant.hasBold
           ? parsedVariant.requiredBoldCodePoints
@@ -337,15 +342,19 @@ export function compileGlossaryArtifact(
               phrase.caseSensitiveForms.length === 0
                 ? null
                 : new Set(phrase.caseSensitiveForms),
+            codeSubword: phrase.codeSubword,
             contributions: [],
             normalizedForm: phrase.form,
           };
           working.set(phrase.form, terminal);
-        } else if (phrase.caseSensitiveForms.length === 0) {
-          terminal.caseSensitiveForms = null;
-        } else if (terminal.caseSensitiveForms) {
-          for (const caseForm of phrase.caseSensitiveForms) {
-            terminal.caseSensitiveForms.add(caseForm);
+        } else {
+          terminal.codeSubword ||= phrase.codeSubword;
+          if (phrase.caseSensitiveForms.length === 0) {
+            terminal.caseSensitiveForms = null;
+          } else if (terminal.caseSensitiveForms) {
+            for (const caseForm of phrase.caseSensitiveForms) {
+              terminal.caseSensitiveForms.add(caseForm);
+            }
           }
         }
         terminal.alternatives.push({
@@ -397,6 +406,7 @@ export function compileGlossaryArtifact(
         ? [...terminal.caseSensitiveForms].sort()
         : [],
       codePointLength: Array.from(terminal.normalizedForm).length,
+      ...(terminal.codeSubword ? { codeSubword: true } : {}),
       contributions: terminal.contributions,
       definitionText: formatDefinitionText(terminal.contributions),
       glossaryOrder: precedence.glossaryOrder,

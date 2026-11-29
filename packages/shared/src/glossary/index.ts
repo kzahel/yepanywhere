@@ -24,6 +24,7 @@ export {
   type GlossaryDefinitionContribution,
   type GlossaryLimits,
   type GlossaryMatch,
+  type GlossaryMatchOptions,
   type GlossaryPathChangedEvent,
   type GlossaryPathChangeType,
   type GlossaryPathsSnapshotEvent,

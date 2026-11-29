@@ -4,7 +4,6 @@ import styles from "../../components/GlossaryTerm.module.css";
 const EXCLUDED_SELECTOR = [
   "a",
   "button",
-  "code",
   "input",
   "kbd",
   "pre",
@@ -62,6 +61,7 @@ interface TextSegment {
 }
 
 interface TextRun {
+  mode: "prose" | "code";
   segments: TextSegment[];
   text: string;
 }
@@ -75,16 +75,21 @@ function collectTextRuns(root: DocumentFragment): TextRun[] {
   const runs: TextRun[] = [];
   let segments: TextSegment[] = [];
   let text = "";
+  let currentMode: "prose" | "code" = "prose";
 
   const flush = () => {
-    if (text) runs.push({ segments, text });
+    if (text) runs.push({ mode: currentMode, segments, text });
     segments = [];
     text = "";
   };
 
-  const visit = (node: Node) => {
+  const visit = (node: Node, mode: "prose" | "code") => {
     if (node instanceof Text) {
       if (!node.data) return;
+      if (mode !== currentMode) {
+        flush();
+        currentMode = mode;
+      }
       const start = text.length;
       text += node.data;
       segments.push({ start, end: text.length, node });
@@ -95,13 +100,21 @@ function collectTextRuns(root: DocumentFragment): TextRun[] {
       flush();
       return;
     }
+    if (node.tagName === "CODE") {
+      flush();
+      currentMode = "code";
+      for (const child of node.childNodes) visit(child, "code");
+      flush();
+      currentMode = mode;
+      return;
+    }
     const boundary = BLOCK_ELEMENTS.has(node.tagName) || node.tagName === "BR";
     if (boundary) flush();
-    for (const child of node.childNodes) visit(child);
+    for (const child of node.childNodes) visit(child, mode);
     if (boundary) flush();
   };
 
-  for (const child of root.childNodes) visit(child);
+  for (const child of root.childNodes) visit(child, "prose");
   flush();
   return runs;
 }
@@ -149,7 +162,7 @@ export function annotateGlossaryHtml(
   let changed = false;
 
   for (const run of runs) {
-    const matches = matchGlossaryText(run.text, artifact);
+    const matches = matchGlossaryText(run.text, artifact, { mode: run.mode });
     for (let index = matches.length - 1; index >= 0; index -= 1) {
       const match = matches[index];
       if (!match) continue;

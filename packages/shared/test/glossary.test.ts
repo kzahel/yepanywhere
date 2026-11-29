@@ -529,4 +529,36 @@ describe("compiled glossary matching", () => {
     expect(artifact.terminals).toHaveLength(1_998);
     expect(elapsedMs).toBeLessThan(1_000);
   });
+
+  it("matches backticked codename alternatives at punctuation and letter-digit boundaries", () => {
+    const artifact = compile([
+      row("directional SAM, `dir-sam`", "Directional SAM.", { rowOrder: 0 }),
+      row("`ftc`", "Future-training-compatible.", { rowOrder: 1 }),
+      row("`nc`", "Non-commercial / non-redistributable.", { rowOrder: 2 }),
+      row("`technique`", "Named technique.", { rowOrder: 3 }),
+      row("pilots", "Ordinary prose word.", { rowOrder: 4 }),
+    ]);
+
+    const codeMatches = matchGlossaryText(
+      "ftc-nc-pilots-dir-sam-v1 run-technique2 encoding",
+      artifact,
+      { mode: "code" },
+    ).map((match) =>
+      "ftc-nc-pilots-dir-sam-v1 run-technique2 encoding".slice(
+        match.start,
+        match.end,
+      ),
+    );
+    expect(codeMatches).toEqual(["ftc", "nc", "dir-sam", "technique"]);
+
+    // Ordinary unbackticked prose words stay prose-only, while backticked
+    // codenames still match inside hyphenated/digit-bounded identifiers.
+    const proseMatches = matchGlossaryText(
+      "pilots encoding run-technique2",
+      artifact,
+    ).map((match) =>
+      "pilots encoding run-technique2".slice(match.start, match.end),
+    );
+    expect(proseMatches).toEqual(["pilots", "technique"]);
+  });
 });

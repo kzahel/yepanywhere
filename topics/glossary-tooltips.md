@@ -7,7 +7,8 @@
 
 Topic: glossary-tooltips
 
-See also: [relay head-of-line blocking](../docs/project/relay-head-of-line-blocking.md).
+See also: [relay head-of-line blocking](../docs/project/relay-head-of-line-blocking.md),
+[project-wide/session-scoped glossaries and codename subword tooltips sketch](../gaps/sketches/glossary-session-scope-and-codenames.md).
 
 Status: Implemented 2026-08-04. The shared grammar, resolver, capability-gated
 delivery, tab-local cache,
@@ -68,12 +69,13 @@ render. Parent and sibling glossaries do not participate merely because of
 their placement; the governing glossary opts into their entries by referring
 to them.
 
-Project-affiliated prose without a source-file path uses the project-root
-`GLOSSARY.md`. A selected Source Control file resolves from its displayed
-target path. A file outside the selected project but opened from an
-authenticated session has no meaningful nested project scope, so it uses that
-session project's root glossary and explicit include graph as project-
-affiliated prose. A `GLOSSARY.md` never annotates itself.
+Project-affiliated prose without a source-file path (assistant chat turns,
+plain user turns, and external files opened from an authenticated session)
+discovers and merges all in-project `GLOSSARY.md` files within the aggregate
+file/byte budgets, ordering the project-root `GLOSSARY.md` first (when present)
+followed by subprogram glossaries in path order and their transitive includes.
+A selected Source Control file resolves from its displayed target path. A
+`GLOSSARY.md` never annotates itself.
 
 Any project-local path mentioned in a parsed `GLOSSARY.md` whose basename is
 `GLOSSARY.md` is an include edge. Includes are transitive. For each mention,
@@ -214,10 +216,15 @@ whitespace remain part of the literal match, allowing a declared multi-token
 phrase to span them in one pass.
 
 Matching follows contiguous visible prose and may cross ordinary inline
-formatting boundaries. Links, inline and fenced code, raw HTML, generated
+formatting boundaries. Links, fenced code (`<pre>`), raw HTML, generated
 KaTeX, controls, and content that already owns a tooltip are exclusion
-boundaries. YA never nests a glossary interaction inside an existing link or
-tooltip.
+boundaries. Inline `` `code` `` spans outside `<pre>` match only terminals
+authored as backticked codename alternatives (e.g. `` directional SAM, `dir-sam` ``,
+`` `ftc` ``); those codename terminals match at token edges, punctuation
+(`-`, `_`, `/`, `.`, `:`), and letter–digit transitions (e.g. `technique` in
+`run-technique2`, `ftc` and `nc` in `ftc-nc-pilots-stack-v1`), while ordinary
+unbackticked glossary terms remain prose-only. YA never nests a glossary
+interaction inside an existing link or tooltip.
 
 Overlapping matches use one deterministic precedence rule:
 

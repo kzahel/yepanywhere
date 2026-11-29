@@ -414,4 +414,56 @@ describe("glossary process cache", () => {
     await expect(aliased).resolves.toMatchObject({ status: "ready" });
     expect(read).toHaveBeenCalledTimes(1);
   });
+
+  it("loads all project glossaries for assistant prose without manual root includes", async () => {
+    const project = await createProject();
+    await writeProjectFile(
+      project,
+      "GLOSSARY.md",
+      glossary([["root term", "Root definition."]]),
+    );
+    await writeProjectFile(
+      project,
+      "research/asr/GLOSSARY.md",
+      glossary([["`ftc`", "Future-training-compatible."]]),
+    );
+    await writeProjectFile(project, "docs/note.md", "# Note\n");
+    const service = new GlossaryIndexService();
+
+    const chatResult = await service.resolve(project);
+    expect(chatResult.status).toBe("ready");
+    if (chatResult.status !== "ready") return;
+    expect(chatResult.dependencies.map((d) => d.path)).toEqual([
+      "GLOSSARY.md",
+      "research/asr/GLOSSARY.md",
+    ]);
+    expect(chatResult.artifact.terminals.map((t) => t.normalizedForm)).toEqual([
+      "ftc",
+      "root term",
+    ]);
+
+    // File-scoped resolution still follows nearest-ancestor + explicit includes.
+    const fileResult = await service.resolve(project, "docs/note.md");
+    expect(fileResult.status).toBe("ready");
+    if (fileResult.status !== "ready") return;
+    expect(fileResult.dependencies.map((d) => d.path)).toEqual(["GLOSSARY.md"]);
+  });
+
+  it("loads subprogram glossaries for assistant prose even without a root GLOSSARY.md", async () => {
+    const project = await createProject();
+    await writeProjectFile(
+      project,
+      "research/asr/GLOSSARY.md",
+      glossary([["`dir-sam`", "Directional SAM."]]),
+    );
+    const service = new GlossaryIndexService();
+
+    const chatResult = await service.resolve(project);
+    expect(chatResult.status).toBe("ready");
+    if (chatResult.status !== "ready") return;
+    expect(chatResult.governingPath).toBe("research/asr/GLOSSARY.md");
+    expect(chatResult.dependencies.map((d) => d.path)).toEqual([
+      "research/asr/GLOSSARY.md",
+    ]);
+  });
 });
