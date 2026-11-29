@@ -417,8 +417,15 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       expect(childParentId).toBe(sessionId);
       expect(forks).toBe(forksBeforeMove);
       expect(childResumes).toBe(resumesBeforeMove);
-      await composer.fill("Can I ask another question?");
-      if (native) await composer.press("Enter");
+      const asideComposer = page.getByPlaceholder("/btw follow-up", {
+        exact: true,
+      });
+      // Both viewports use the same child ID and can restore its prior draft.
+      await asideComposer.fill("");
+      const followup = "Can I ask another question?";
+      await asideComposer.pressSequentially(followup);
+      await expect(asideComposer).toHaveValue(followup);
+      if (native) await asideComposer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")

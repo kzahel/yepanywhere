@@ -98,7 +98,20 @@ describe("WindowsHostAwakeBackend", () => {
   it.skipIf(process.platform !== "win32")(
     "executes the real Windows PowerShell probe",
     async () => {
-      const snapshot = await new WindowsHostAwakeBackend().probe();
+      const startedAt = performance.now();
+      const probe = new WindowsHostAwakeBackend().probe();
+      const child = spawnProcess.mock.results.at(-1)?.value;
+      let stderr = "";
+      child?.stderr?.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString()).slice(-4096);
+      });
+      const snapshot = await probe.catch((error: unknown) => {
+        const elapsedMs = Math.round(performance.now() - startedAt);
+        throw new Error(
+          `Windows power probe failed after ${elapsedMs} ms. PowerShell stderr: ${stderr.trim() || "(empty)"}`,
+          { cause: error },
+        );
+      });
 
       expect([true, false, "unknown"]).toContain(snapshot.hasInternalBattery);
       expect(["battery", "external", "unknown"]).toContain(
