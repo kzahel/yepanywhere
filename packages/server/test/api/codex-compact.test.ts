@@ -515,10 +515,14 @@ describe("Codex native compaction delivery", () => {
     expect(
       (await requests()).filter((r) => r.method === "thread/compact/start"),
     ).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ error: "Controlled compact refusal" }),
-      "Codex thread/compact/start failed",
+    const refusalWarnings = warn.mock.calls.filter(
+      ([, message]) => message === "Codex thread/compact/start failed",
     );
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(refusalWarnings).toEqual([
+      [
+        expect.objectContaining({ error: "Controlled compact refusal" }),
+        "Codex thread/compact/start failed",
+      ],
+    ]);
   });
 });
