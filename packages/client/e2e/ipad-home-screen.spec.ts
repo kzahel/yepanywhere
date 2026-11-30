@@ -34,6 +34,8 @@ const headers = {
 };
 
 test.describe("iPad Home Screen", () => {
+  // Include WebKit page creation in the test's budget before the body runs.
+  test.describe.configure({ timeout: 60_000 });
   let previousLimitedUsersEnabled = false;
 
   test.beforeEach(async ({ baseURL, relayWsURL, request }) => {
@@ -75,7 +77,6 @@ test.describe("iPad Home Screen", () => {
     remoteClientURL,
     relayWsURL,
   }) => {
-    test.setTimeout(60_000);
     await page.goto(remoteClientURL);
 
     // What Add to Home Screen reads: the icon and a standalone manifest.
