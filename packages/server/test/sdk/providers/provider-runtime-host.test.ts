@@ -89,6 +89,10 @@ const expectedProviderHostIdentity = createProviderHostSourceIdentity({
 const nativeHostSupported =
   process.platform === "linux" || process.platform === "darwin";
 const runtimeTmpDir = process.platform === "darwin" ? "/tmp" : tmpdir();
+// Inventory runs the native identity probe, which is bounded at 3 s on macOS.
+// Intel CI job 141809011326 exhausted the 1 s default. Use the system test's
+// inventory budget, established after the same failure in run 36820386055.
+const INVENTORY_TIMEOUT_MS = 4_000;
 
 describe("resolveProviderRuntimeWorkerPath", () => {
   it("uses an explicit absolute worker path for harness-controlled runtimes", () => {
@@ -902,6 +906,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
             protocolVersion: connection.descriptor.hostProtocolVersion,
           },
           { op: "inventory" },
+          INVENTORY_TIMEOUT_MS,
         ),
       ).resolves.toHaveLength(1);
       const conflict = await collectProviderHostStream(connection, {
@@ -1174,6 +1179,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           protocolVersion: replacementConnection.descriptor.hostProtocolVersion,
         },
         { op: "inventory" },
+        INVENTORY_TIMEOUT_MS,
       )) as Array<{
         providerSessionId: string;
         yaSessionId: string;
