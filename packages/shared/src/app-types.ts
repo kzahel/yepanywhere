@@ -62,6 +62,7 @@ export interface AppContentBlock {
   id?: string;
   name?: string;
   input?: unknown;
+  _completedWithoutResult?: true;
   /** YA-derived presentation semantics; recomputed rather than persisted. */
   _displayActions?: ToolDisplayAction[];
   /** The MCP App view this tool call's tool declared. */

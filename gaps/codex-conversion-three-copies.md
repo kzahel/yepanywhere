@@ -23,9 +23,6 @@ checked against the code on 2026-11-08:
   uses `<item>-result` ids that match the durable backfill row.
 - Codex OSS file-change results have no `declined` branch: a declined change
   reads "File changes failed". The live path says "File changes declined".
-- A live `web_search` tool_use keeps only `{ query }`. The durable path also
-  copies `action` into the input, so a live row and its durable replacement
-  differ.
 - `codeModeTurnId` is stamped only on the tool-call context of durable
   `exec` calls (`normalization.ts`, `convertCodexCustomToolCallPayload`).
   This may be deliberate, since only the durable reader joins code-mode

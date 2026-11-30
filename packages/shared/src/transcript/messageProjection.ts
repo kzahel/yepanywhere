@@ -840,16 +840,18 @@ function processMessage(
         if (existingIndex !== undefined) {
           const existingItem = items[existingIndex];
           if (existingItem?.type === "tool_call") {
-            items[existingIndex] = updateToolCallSnapshot(
-              existingItem,
-              msg,
-              block.input,
-              block._displayActions,
-              block._mcpApp,
-            );
-            if (existingItem.status === "pending") {
-              pendingToolCalls.set(block.id, existingIndex);
-            }
+            items[existingIndex] =
+              existingItem.status === "complete" &&
+              !block._completedWithoutResult
+                ? appendSourceMessage(existingItem, msg)
+                : updateToolCallSnapshot(
+                    existingItem,
+                    msg,
+                    block.input,
+                    block._displayActions,
+                    block._mcpApp,
+                    block._completedWithoutResult === true,
+                  );
           }
           continue;
         }
@@ -869,7 +871,11 @@ function processMessage(
             : {}),
           ...(block._mcpApp ? { mcpApp: block._mcpApp } : {}),
           toolResult: undefined,
-          status: isOrphaned ? "incomplete" : "pending",
+          status: block._completedWithoutResult
+            ? "complete"
+            : isOrphaned
+              ? "incomplete"
+              : "pending",
           sourceMessages: [msg],
           isSubagent: msg.isSubagent,
         };
@@ -915,12 +921,14 @@ function updateToolCallSnapshot(
   toolInput: unknown,
   displayActions: ToolCallItem["displayActions"],
   mcpApp: ToolCallItem["mcpApp"],
+  completedWithoutResult: boolean,
 ): ToolCallItem {
   const withSource = appendSourceMessage(item, message);
   return {
     ...withSource,
     toolInput,
     displayActions,
+    status: completedWithoutResult ? "complete" : item.status,
     ...(mcpApp ? { mcpApp } : {}),
   };
 }

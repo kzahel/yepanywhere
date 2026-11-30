@@ -323,6 +323,7 @@ export const CodexWebSearchCallPayloadSchema = z
     type: z.literal("web_search_call"),
     call_id: z.string().optional(),
     id: z.string().optional(),
+    status: z.string().optional(),
     name: z.string().optional(),
     query: z.string().optional(),
     arguments: z.string().optional(),

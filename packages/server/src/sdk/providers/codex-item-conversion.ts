@@ -22,6 +22,7 @@ import {
   normalizeCodexToolOutputWithContext,
 } from "../../codex/normalization.js";
 import { formatCodexSubagentActivity } from "../../codex/subagentActivity.js";
+import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
 import type { SDKMessage, TimestampedSDKMessage } from "../types.js";
 import type { ThreadItem as CodexThreadItem } from "./codex-protocol/index.js";
@@ -125,7 +126,7 @@ export type NormalizedThreadItem =
       namespace?: string | null;
       output: unknown;
     }
-  | { id: string; type: "web_search"; query: string }
+  | { id: string; type: "web_search"; query: string; action: unknown }
   | {
       id: string;
       type: "todo_list";
@@ -315,6 +316,7 @@ export function normalizeThreadItem(
         id,
         type: "web_search",
         query: getOptionalString(itemRecord.query) ?? "",
+        action: itemRecord.action,
       };
     }
 
@@ -923,14 +925,7 @@ export function convertItemToSDKMessages(
           uuid,
           message: {
             role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: item.id,
-                name: "WebSearch",
-                input: { query: item.query },
-              },
-            ],
+            content: [codexWebSearchBlock(item, isComplete)],
           },
         } as SDKMessage,
         observedAt,

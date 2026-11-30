@@ -50,6 +50,7 @@ import {
   codexCompactionOutputHasCheckpoint,
 } from "../codex/compaction-output.js";
 import { formatCodexSubagentActivity } from "../codex/subagentActivity.js";
+import { codexWebSearchBlock } from "../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
 import { normalizeGeminiTool } from "../sdk/providers/gemini-tools.js";
 import {
@@ -1541,31 +1542,21 @@ function convertCodexWebSearchCallPayload(
   const toolName = canonicalizeCodexToolName(rawToolName);
 
   const parsedArguments = parseCodexToolArguments(payload.arguments);
-  let input: Record<string, unknown>;
-
-  if (isRecord(payload.input)) {
-    input = { ...payload.input };
-  } else if (isRecord(parsedArguments)) {
-    input = { ...parsedArguments };
-  } else {
-    input = {};
-  }
-
-  if (typeof payload.query === "string" && typeof input.query !== "string") {
-    input.query = payload.query;
-  }
-
-  if (payload.action !== undefined && input.action === undefined) {
-    input.action = payload.action;
-  }
-
-  const content: ContentBlock[] = [
-    {
-      type: "tool_use",
-      id: callId,
-      name: toolName,
-      input,
-    },
+  const input = isRecord(payload.input)
+    ? payload.input
+    : isRecord(parsedArguments)
+      ? parsedArguments
+      : undefined;
+  const content = [
+    codexWebSearchBlock(
+      {
+        id: callId,
+        name: toolName,
+        action: input?.action ?? payload.action,
+        query: input?.query ?? payload.query,
+      },
+      payload.status === "completed",
+    ),
   ];
 
   return {

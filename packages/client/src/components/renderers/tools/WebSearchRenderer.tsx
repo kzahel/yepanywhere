@@ -4,6 +4,7 @@ import { defineTool } from "./defineTool";
 import { useEffect, useState } from "react";
 import type { ZodError } from "zod";
 import { useSchemaValidationContext } from "../../../contexts/SchemaValidationContext";
+import { useI18n } from "../../../i18n";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import { SchemaWarning } from "../../SchemaWarning";
 import { Badge } from "../../ui/Badge";
@@ -12,12 +13,48 @@ import type { WebSearchInput, WebSearchResult } from "./types";
 /**
  * WebSearch tool use - shows search query
  */
+function webSearchDetails(input: WebSearchInput): string[] {
+  if ("query" in input) return [input.query];
+  const action = input.action;
+  switch (action.type) {
+    case "search":
+      return [...new Set([...(action.queries ?? []), action.query])].filter(
+        (value): value is string => !!value?.trim(),
+      );
+    case "open_page":
+      return action.url ? [action.url] : [];
+    case "find_in_page":
+      return [action.pattern, action.url].filter(
+        (value): value is string => !!value,
+      );
+    case "other":
+      return [];
+  }
+}
+
+const actionLabel = {
+  search: "webSearch.search",
+  open_page: "webSearch.openPage",
+  find_in_page: "webSearch.findInPage",
+  other: "webSearch.action",
+} as const;
+
 function WebSearchToolUse({ input }: { input: WebSearchInput }) {
+  const { t } = useI18n();
   return (
     <div className={styles.websearchToolUse} data-websearch-tool-use>
-      <span className={styles.websearchQuery} data-websearch-query>
-        {input.query}
-      </span>
+      {"action" in input && (
+        <strong>{t(actionLabel[input.action.type])}</strong>
+      )}
+      {webSearchDetails(input).map((value, index) => (
+        <span
+          key={`${index}:${value}`}
+          className={styles.websearchQuery}
+          data-websearch-query
+        >
+          {value}
+        </span>
+      ))}
     </div>
   );
 }
@@ -133,7 +170,7 @@ export const webSearchRenderer = defineTool(toolDisplayContracts.WebSearch, {
   },
 
   getUseSummary(input) {
-    return input.query;
+    return webSearchDetails(input).join(" · ");
   },
 
   getResultSummary(result) {

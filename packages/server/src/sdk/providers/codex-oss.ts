@@ -44,6 +44,7 @@ import {
   normalizeCodexCommandExecutionOutput,
   normalizeCodexToolInvocation,
 } from "../../codex/normalization.js";
+import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { getLogger } from "../../logging/logger.js";
 import {
   CODEX_INSTALLATION_FAMILY,
@@ -178,6 +179,7 @@ interface CodexWebSearch {
   id: string;
   type: "web_search";
   query: string;
+  action?: unknown;
 }
 
 interface CodexTodoList {
@@ -1526,14 +1528,7 @@ export class CodexOSSProvider implements AgentProvider {
             uuid,
             message: {
               role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: item.id,
-                  name: "WebSearch",
-                  input: { query: item.query },
-                },
-              ],
+              content: [codexWebSearchBlock(item, isComplete)],
             },
           } as SDKMessage,
         ];

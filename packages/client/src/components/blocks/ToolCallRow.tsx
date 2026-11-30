@@ -1474,9 +1474,7 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
           />
           {noOutputBashResult && isBashTool ? (
             <BashNoOutputExpanded command={headerCommand} />
-          ) : status === "pending" ||
-            status === "aborted" ||
-            status === "incomplete" ? (
+          ) : status !== "error" && (status !== "complete" || !toolResult) ? (
             <ToolUseExpanded prepared={prepared} context={renderContext} />
           ) : (
             <ToolResultExpanded

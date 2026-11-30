@@ -1,13 +1,14 @@
 .websearchToolUse {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 
 .websearchQuery {
   font-family: "SF Mono", Monaco, monospace;
   font-size: var(--font-size-lg);
   color: var(--link-color);
+  overflow-wrap: anywhere;
 }
 
 .websearchResult {

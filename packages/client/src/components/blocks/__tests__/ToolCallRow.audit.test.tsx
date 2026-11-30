@@ -71,6 +71,43 @@ function expectRich(container: HTMLElement) {
   expect(container.querySelector('[data-tool-display="raw"]')).toBeNull();
 }
 
+it.each([
+  [
+    { type: "search", query: "first", queries: ["first", "second"] },
+    "Search",
+    ["first", "second"],
+  ],
+  [
+    { type: "open_page", url: "https://example.com" },
+    "Open page",
+    ["https://example.com"],
+  ],
+  [
+    { type: "find_in_page", pattern: "target", url: "https://example.com" },
+    "Find in page",
+    ["target", "https://example.com"],
+  ],
+  [{ type: "other" }, "Web action", []],
+])(
+  "shows a completed web action without a result (%j)",
+  (action, label, details) => {
+    const { container } = mount({
+      toolName: "WebSearch",
+      toolInput: { action },
+      status: "complete",
+    });
+    expectRich(container);
+    expect(screen.getByText(label)).toBeDefined();
+    expect(
+      Array.from(
+        container.querySelectorAll("[data-websearch-query]"),
+        (node) => node.textContent,
+      ),
+    ).toEqual(details);
+    expect(screen.queryByText(/no results/i)).toBeNull();
+  },
+);
+
 describe("tactical 126 observed display regressions", () => {
   // Sanitized witnesses, independent of the registry's schema-generated matrix.
   it("retains input-side Codex hunks with an acknowledgement array", () => {

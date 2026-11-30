@@ -76,6 +76,14 @@ No later migration step is authorized by this checkpoint. A human must first
 identify a real second consumer and choose the bounded input, minimum projection
 contract, package/runtime target, and compatibility policy.
 
+### Codex hosted web actions
+
+A Codex web action explicitly reported as completed is complete in the
+transcript even when the provider saved no separate result. Live and reloaded
+rows show the same recorded queries, opened URL, or find pattern and URL. If
+Codex saved no action details, the expanded row shows a generic web action.
+A missing result payload does not claim the search returned no results.
+
 ## Current Consumer Sequence (2026-09-12)
 
 The [Simple Client API](simple-client-api.md) is the selected next application

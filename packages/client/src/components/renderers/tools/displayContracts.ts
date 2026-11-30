@@ -349,7 +349,25 @@ export const TaskDisplayFailureSchema = z.union([
     totalToolUseCount: 0,
   })),
 ]);
-export const WebSearchDisplayInputSchema = z.object({ query: string });
+export const WebSearchDisplayInputSchema = z.union([
+  z.object({
+    action: z.discriminatedUnion("type", [
+      z.object({
+        type: z.literal("search"),
+        query: string.nullish(),
+        queries: z.array(string).nullish(),
+      }),
+      z.object({ type: z.literal("open_page"), url: string.nullish() }),
+      z.object({
+        type: z.literal("find_in_page"),
+        url: string.nullish(),
+        pattern: string.nullish(),
+      }),
+      z.object({ type: z.literal("other") }),
+    ]),
+  }),
+  z.object({ query: string }),
+]);
 export const WebSearchDisplayResultSchema = z.object({
   query: string,
   results: z.array(
