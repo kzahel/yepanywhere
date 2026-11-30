@@ -331,9 +331,13 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible();
+  // Progressive hydration can keep mounted transcript rows hidden. Typing
+  // should work with the populated transcript even before it is revealed.
   await expect(
-    page.getByText("Conversation turn 159", { exact: true }),
-  ).toBeVisible();
+    page
+      .locator("[data-message-list]")
+      .getByText("Conversation turn 159", { exact: true }),
+  ).toBeAttached();
   await expect.poll(() => reportFailure !== undefined).toBe(true);
   await composer.focus();
   await composer.pressSequentially("re");
