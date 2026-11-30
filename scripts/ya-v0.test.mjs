@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  EXIT_BLOCKED_ON_REQUEST,
+  EXIT_OBSERVER_TIMEOUT,
+  EXIT_SUCCESS,
+  EXIT_TRANSPORT_FAILURE,
+  resolveConnection,
+} from "./ya-v0.mjs";
+
+const scriptPath = fileURLToPath(new URL("./ya-v0.mjs", import.meta.url));
+
+function runCliProc(args, { env = {}, input } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      env: { PATH: process.env.PATH, ACLI_QUIET: "1", ...env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const out = [];
+    const err = [];
+    child.stdout.on("data", (c) => out.push(c));
+    child.stderr.on("data", (c) => err.push(c));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      resolve({
+        status,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8"),
+      });
+    });
+    if (input !== undefined) {
+      child.stdin.write(input);
+    }
+    child.stdin.end();
+  });
+}
+
+function parseJsonl(stdout) {
+  return stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+function createMockServer(handler) {
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      const body = rawBody ? JSON.parse(rawBody) : null;
+      const url = new URL(req.url, "http://localhost");
+      handler({ req, res, url, body });
+    });
+  });
+  return server;
+}
+
+test("resolveConnection enforces strict env precedence and fails closed", () => {
+  assert.throws(
+    () => resolveConnection({}, {}),
+    (err) => err.exitCode === EXIT_TRANSPORT_FAILURE,
+  );
+  const unixConn = resolveConnection(
+    {},
+    {
+      AGENT_YA_V0_SOCKET: "/tmp/ya.sock",
+      AGENT_YA_V0_TOKEN: "tok-1",
+      AGENT_SERVER_URL: "http://127.0.0.1:3400",
+    },
+  );
+  assert.equal(unixConn.transport, "unix");
+  assert.equal(unixConn.socketPath, "/tmp/ya.sock");
+  assert.equal(unixConn.token, "tok-1");
+  assert.equal(unixConn.customHeader, false);
+
+  const serverConn = resolveConnection(
+    {},
+    { AGENT_SERVER_URL: "http://127.0.0.1:3400/", AGENT_SERVER_TOKEN: "srv" },
+  );
+  assert.equal(serverConn.transport, "http");
+  assert.equal(serverConn.baseUrl, "http://127.0.0.1:3400");
+  assert.equal(serverConn.token, "srv");
+  assert.equal(serverConn.customHeader, true);
+});
+
+test("symlinked invocation prints acli: 1 help footer", () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ya-v0-link-"));
+  try {
+    const link = path.join(tmpDir, "ya-v0");
+    symlinkSync(scriptPath, link);
+    const res = spawnSync(process.execPath, [link, "--help"], {
+      encoding: "utf8",
+    });
+    assert.equal(res.status, EXIT_SUCCESS);
+    const lines = res.stdout.trim().split("\n");
+    assert.equal(lines.at(-1), "acli: 1");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ya-v0-sock-"));
+  const sockPath = path.join(tmpDir, "v0.sock");
+  let receiptPolls = 0;
+  let followPolls = 0;
+  let capturedCreate = null;
+
+  const server = createMockServer(({ req, res, url, body }) => {
+    assert.equal(req.headers.authorization, "Bearer secret-tok");
+    res.setHeader("Content-Type", "application/json");
+
+    if (req.method === "GET" && url.pathname === "/v0/servers/self/projects") {
+      res.end(
+        JSON.stringify({
+          items: [{ id: "proj-1", path: "/work/repo" }],
+          nextCursor: null,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/v0/servers/self/sessions") {
+      capturedCreate = { body, key: req.headers["idempotency-key"] };
+      res.statusCode = 202;
+      res.end(
+        JSON.stringify({
+          id: "rcpt-1",
+          requestId: req.headers["idempotency-key"],
+          kind: "createSession",
+          state: "dispatching",
+          projectId: body.projectId,
+          sessionId: null,
+          delivery: "unknown",
+          completion: "unknown",
+        }),
+      );
+      return;
+    }
+    if (
+      req.method === "GET" &&
+      url.pathname === "/v0/servers/self/receipts/rcpt-1/follow"
+    ) {
+      const w = Number(url.searchParams.get("waitMs"));
+      assert.ok(
+        Number.isInteger(w) && w >= 0 && w <= 4000,
+        `invalid waitMs: ${w}`,
+      );
+      receiptPolls++;
+      res.end(
+        JSON.stringify({
+          cursor: `r${receiptPolls}`,
+          changed: true,
+          receipt: {
+            id: "rcpt-1",
+            kind: "createSession",
+            state: "accepted",
+            projectId: "proj-1",
+            sessionId: "sess-42",
+            delivery: "consumed",
+            completion: "unknown",
+          },
+        }),
+      );
+      return;
+    }
+    if (
+      req.method === "GET" &&
+      url.pathname === "/v0/servers/self/sessions/sess-42/conversation/follow"
+    ) {
+      followPolls++;
+      if (followPolls === 1) {
+        res.statusCode = 409;
+        res.end(
+          JSON.stringify({
+            error: { code: "session_not_ready", message: "Launching" },
+          }),
+        );
+        return;
+      }
+      if (followPolls === 2) {
+        res.end(
+          JSON.stringify({
+            cursor: `c1.${"a".repeat(64)}`,
+            changed: true,
+            reset: false,
+            conversation: {
+              sessionId: "sess-42",
+              revision: "a".repeat(64),
+              activity: "working",
+              messages: [],
+              pendingRequests: [],
+            },
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          cursor: `c1.${"b".repeat(64)}`,
+          changed: true,
+          reset: false,
+          conversation: {
+            sessionId: "sess-42",
+            revision: "b".repeat(64),
+            activity: "idle",
+            messages: [
+              {
+                id: "m-2",
+                role: "agent",
+                state: "complete",
+                truncated: false,
+                content: [
+                  {
+                    kind: "text",
+                    format: "markdown",
+                    text: "Done implementing.",
+                  },
+                ],
+              },
+            ],
+            pendingRequests: [],
+          },
+        }),
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { code: "not_found", message: "nope" } }));
+  });
+
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  try {
+    const res = await runCliProc(
+      [
+        "new",
+        "--provider",
+        "codex",
+        "--cwd",
+        "/work/repo/sub",
+        "--model",
+        "gpt-6.2-astra",
+        "--thinking",
+        "high",
+        "--permission-mode",
+        "bypassPermissions",
+        "--routing",
+        "direct",
+        "--api-client",
+        "neon-subagent",
+        "--boot-none",
+        "--wait-timeout",
+        "10",
+      ],
+      {
+        env: { AGENT_YA_V0_SOCKET: sockPath, AGENT_YA_V0_TOKEN: "secret-tok" },
+        input: "Implement X",
+      },
+    );
+    assert.equal(res.status, EXIT_SUCCESS, res.stderr);
+    assert.equal(capturedCreate.body.projectId, "proj-1");
+    assert.equal(capturedCreate.body.model, "gpt-6.2-astra");
+    assert.equal(capturedCreate.body.apiClient, "neon-subagent");
+    assert.deepEqual(capturedCreate.body.bootInstructions, { text: "" });
+    assert.ok(capturedCreate.key && capturedCreate.key.length >= 8);
+
+    const records = parseJsonl(res.stdout);
+    const accepted = records.find((r) => r.type === "accepted");
+    const terminal = records.find((r) => r.type === "terminal");
+    assert.equal(accepted.sessionId, "sess-42");
+    assert.equal(terminal.outcome, "completed");
+    assert.equal(terminal.text, "Done implementing.");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("follow exits 14 on pending request and 13 on observer timeout", async () => {
+  const server = createMockServer(({ res, url }) => {
+    res.setHeader("Content-Type", "application/json");
+    if (
+      url.pathname === "/v0/servers/self/sessions/sess-wait/conversation/follow"
+    ) {
+      res.end(
+        JSON.stringify({
+          cursor: `c1.${"c".repeat(64)}`,
+          changed: true,
+          reset: false,
+          conversation: {
+            sessionId: "sess-wait",
+            revision: "c".repeat(64),
+            activity: "waiting",
+            messages: [],
+            pendingRequests: [
+              { id: "req-9", kind: "question", canAnswer: false },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+    if (url.pathname === "/v0/servers/self/sessions/sess-wait/requests") {
+      res.end(
+        JSON.stringify({
+          items: [
+            {
+              id: "req-9",
+              kind: "question",
+              description: "Which option?",
+              canRespond: false,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (
+      url.pathname === "/v0/servers/self/sessions/sess-slow/conversation/follow"
+    ) {
+      setTimeout(() => {
+        res.end(
+          JSON.stringify({
+            cursor: `c1.${"d".repeat(64)}`,
+            changed: false,
+            reset: false,
+            conversation: {
+              sessionId: "sess-slow",
+              revision: "d".repeat(64),
+              activity: "working",
+              messages: [],
+              pendingRequests: [],
+            },
+          }),
+        );
+      }, 150);
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { code: "not_found", message: "nope" } }));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const blocked = await runCliProc(
+      ["follow", "sess-wait", "--timeout", "5"],
+      {
+        env: { AGENT_SERVER_URL: baseUrl },
+      },
+    );
+    assert.equal(blocked.status, EXIT_BLOCKED_ON_REQUEST, blocked.stderr);
+    const blockedRecs = parseJsonl(blocked.stdout);
+    const blk = blockedRecs.find((r) => r.type === "blocked");
+    assert.equal(blk.requests[0].id, "req-9");
+    assert.equal(blk.requests[0].canRespond, false);
+
+    const timedOut = await runCliProc(
+      ["follow", "sess-slow", "--timeout", "0.2"],
+      {
+        env: { AGENT_SERVER_URL: baseUrl },
+      },
+    );
+    assert.equal(timedOut.status, EXIT_OBSERVER_TIMEOUT, timedOut.stderr);
+    const outRecs = parseJsonl(timedOut.stdout);
+    const exp = outRecs.find((r) => r.type === "waitExpired");
+    assert.deepEqual(exp.resume.command.slice(0, 3), [
+      "ya-v0",
+      "follow",
+      "sess-slow",
+    ]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
