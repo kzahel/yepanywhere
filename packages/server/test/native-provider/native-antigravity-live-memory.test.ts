@@ -175,17 +175,25 @@ describe.skipIf(!providers.includes("antigravity"))(
             metadata: { deliveryIntent: "steer" },
           }),
         ).toBe(true);
-        request.finish("STEER_FIRST_DONE");
+        // ACP can deliver both replies in one live text block. Delimit
+        // the markers in the scripted text so they survive coalescing.
+        request.finish("STEER_FIRST_DONE ");
         (await f.model.next()).finish("STEER_SECOND_DONE");
         await f.output("STEER_SECOND_DONE");
         await f.idle();
         // Live, the steer splits the first reply where it was sent; once the
         // turn has moved to the log, the steer follows the whole reply.
-        const joined = (rows: string[]) => rows.join(" ").replace(/\s+/g, " ");
-        expect([
-          "STEER_FIRST STEER_PART STEER_SECOND STEER_FIRST_DONE STEER_SECOND_DONE",
-          "STEER_FIRST STEER_PART STEER_FIRST_DONE STEER_SECOND STEER_SECOND_DONE",
-        ]).toContain(joined(prose(await s.whole()).slice(turnOne.length)));
+        const steered = prose(await s.whole())
+          .slice(turnOne.length)
+          .join(" ")
+          .replace(/\s+/g, " ");
+        expect(
+          [
+            "STEER_FIRST STEER_PART STEER_SECOND STEER_FIRST_DONE STEER_SECOND_DONE",
+            "STEER_FIRST STEER_PART STEER_FIRST_DONE STEER_SECOND STEER_SECOND_DONE",
+          ],
+          `Observed steered transcript: ${steered}`,
+        ).toContain(steered);
 
         // A queued compaction verified by its checkpoint, a turn stopped
         // while its reply streams, then two more turns.
