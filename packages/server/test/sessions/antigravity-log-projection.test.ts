@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   AntigravityLogProjection,
   antigravityLogLines,
+  normalizeAntigravityLogToolCall,
   parseAntigravityLogRecord,
   projectAntigravityLog,
   type AntigravityLogRecord,
@@ -230,7 +231,7 @@ describe("Antigravity log projection", () => {
         "step-0 user HELLO",
         "step-1:thinking thinking THINK",
         "step-1:text assistant TEXT",
-        "step-1:tool-0:call call read_file",
+        "step-1:tool-0:call call Read",
         "step-1:tool-1:call call run_command",
         "step-1:tool-0:result result RESULT_2",
         "step-1:tool-1:result result error RESULT_3",
@@ -360,9 +361,9 @@ describe("Antigravity log projection", () => {
         planner(4, { content: "AFTER" }),
       ],
       expected: [
-        "step-0:tool-0:call call read_file",
-        "step-0:tool-1:call call read_file (interrupted)",
-        "step-0:tool-2:call call read_file",
+        "step-0:tool-0:call call Read",
+        "step-0:tool-1:call call Read (interrupted)",
+        "step-0:tool-2:call call Read",
         "step-0:tool-0:result result RESULT_1",
         "step-0:tool-2:result result RESULT_3",
         "step-4:text assistant AFTER",
@@ -424,7 +425,7 @@ describe("Antigravity log projection", () => {
     const live = await project(records, { ownerLive: true });
     const stopped = await project(records);
     expect(live.status === "known" && shown(live.messages)).toEqual([
-      "step-0:tool-0:call call read_file",
+      "step-0:tool-0:call call Read",
       "step-0:tool-1:call call run_command",
       "step-0:tool-0:result result RESULT_1",
     ]);
@@ -585,5 +586,70 @@ describe("Antigravity log projection", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("normalizes agy JSON-quoted tool args to canonical YA tool display contracts", () => {
+    expect(
+      normalizeAntigravityLogToolCall("read_file", {
+        Path: '"/work/foo.ts"',
+        StartLine: "10",
+        EndLine: "25",
+      }),
+    ).toEqual({
+      name: "Read",
+      input: { file_path: "/work/foo.ts", offset: 10, limit: 16 },
+    });
+
+    expect(
+      normalizeAntigravityLogToolCall("run_command", {
+        CommandLine: '"pnpm test"',
+        toolSummary: '"Run unit tests"',
+        WaitMsBeforeAsync: "5000",
+      }),
+    ).toEqual({
+      name: "Bash",
+      input: { command: "pnpm test", description: "Run unit tests" },
+    });
+
+    expect(
+      normalizeAntigravityLogToolCall("edit_file", {
+        Path: '"/work/foo.ts"',
+        Target: '"old"',
+        Replacement: '"new"',
+      }),
+    ).toEqual({
+      name: "Edit",
+      input: {
+        file_path: "/work/foo.ts",
+        old_string: "old",
+        new_string: "new",
+      },
+    });
+
+    expect(
+      normalizeAntigravityLogToolCall("write_file", {
+        Path: '"/work/bar.ts"',
+        Content: '"export const x = 1;"',
+      }),
+    ).toEqual({
+      name: "Write",
+      input: { file_path: "/work/bar.ts", content: "export const x = 1;" },
+    });
+
+    expect(
+      normalizeAntigravityLogToolCall("invoke_subagent", {
+        Role: '"Codebase Researcher"',
+        TypeName: '"self"',
+        Prompt: '"Inspect module"',
+      }),
+    ).toEqual({
+      name: "spawn_agent",
+      input: {
+        description: "Codebase Researcher",
+        subagent_type: "self",
+        role: "self",
+        prompt: "Inspect module",
+      },
+    });
   });
 });

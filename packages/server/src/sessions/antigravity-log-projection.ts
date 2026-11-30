@@ -1,5 +1,9 @@
 import type { Message } from "../supervisor/types.js";
-import { normalizeInvokeSubagentInput } from "./antigravity-subagent-links.js";
+import {
+  extractAntigravityInboxContent,
+  normalizeInvokeSubagentInput,
+  summarizeFirstLine,
+} from "./antigravity-subagent-links.js";
 
 /**
  * Projects `agy`'s brain log (`transcript_full.jsonl`) into the normalized
@@ -879,7 +883,10 @@ export class AntigravityLogProjection {
             record.step,
             index,
           );
-          const subagent = call.name === "invoke_subagent";
+          const normalized = normalizeAntigravityLogToolCall(
+            call.name,
+            call.args,
+          );
           this.group?.calls?.push(
             this.push({
               type: "assistant",
@@ -890,10 +897,8 @@ export class AntigravityLogProjection {
                   {
                     type: "tool_use",
                     id: toolId,
-                    name: subagent ? "spawn_agent" : call.name,
-                    input: subagent
-                      ? normalizeInvokeSubagentInput(call.args)
-                      : call.args,
+                    name: normalized.name,
+                    input: normalized.input,
                   },
                 ],
               }),
@@ -915,21 +920,26 @@ export class AntigravityLogProjection {
         }
         return;
       }
-      case "SYSTEM_MESSAGE":
+      case "SYSTEM_MESSAGE": {
         // Reminders `agy` adds to the model's context are not shown, as the
         // live view and other providers' injected instructions are not. An
         // inbox delivery, such as a task's wake, explains the reply after it.
         if (!record.oversized && !record.content.startsWith(INBOX_MESSAGE))
           return;
+        const preview = summarizeFirstLine(
+          extractAntigravityInboxContent(record.content),
+          120,
+        );
         this.push({
           type: "system",
           subtype: "informational",
           uuid: id(),
           timestamp,
-          content: "System message",
+          content: preview ?? "System message",
           details: [record.content],
         });
         return;
+      }
       case "CHECKPOINT":
         this.push({
           type: "system",
@@ -952,6 +962,153 @@ export class AntigravityLogProjection {
         return;
     }
   }
+}
+
+function decodeAntigravityArgValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+    trimmed === "true" ||
+    trimmed === "false" ||
+    trimmed === "null" ||
+    /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function decodeAntigravityArgs(
+  rawArgs: Record<string, unknown>,
+): Record<string, unknown> {
+  const decoded: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawArgs)) {
+    decoded[key] = decodeAntigravityArgValue(value);
+  }
+  return decoded;
+}
+
+function asNonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? value
+    : undefined;
+}
+
+function asPositiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+export function normalizeAntigravityLogToolCall(
+  name: string,
+  rawArgs: Record<string, unknown>,
+): { name: string; input: Record<string, unknown> } {
+  const args = decodeAntigravityArgs(rawArgs);
+  if (name === "invoke_subagent") {
+    return { name: "spawn_agent", input: normalizeInvokeSubagentInput(args) };
+  }
+  if (name === "read_file") {
+    const filePath = asNonEmpty(args.Path);
+    if (filePath) {
+      const startLine = asPositiveInt(args.StartLine);
+      const endLine = asPositiveInt(args.EndLine);
+      const limit =
+        startLine !== undefined && endLine !== undefined && endLine >= startLine
+          ? endLine - startLine + 1
+          : undefined;
+      return {
+        name: "Read",
+        input: {
+          file_path: filePath,
+          ...(startLine !== undefined ? { offset: startLine } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+      };
+    }
+  }
+  if (name === "run_command") {
+    const command = asNonEmpty(args.CommandLine);
+    if (command) {
+      const description = asNonEmpty(args.toolSummary);
+      return {
+        name: "Bash",
+        input: {
+          command,
+          ...(description ? { description } : {}),
+        },
+      };
+    }
+  }
+  if (name === "edit_file") {
+    const filePath = asNonEmpty(args.Path);
+    if (filePath && typeof args.Target === "string") {
+      return {
+        name: "Edit",
+        input: {
+          file_path: filePath,
+          old_string: args.Target,
+          new_string:
+            typeof args.Replacement === "string" ? args.Replacement : "",
+        },
+      };
+    }
+  }
+  if (name === "write_file") {
+    const filePath = asNonEmpty(args.Path);
+    if (filePath && typeof args.Content === "string") {
+      return {
+        name: "Write",
+        input: {
+          file_path: filePath,
+          content: args.Content,
+        },
+      };
+    }
+  }
+  if (name === "search_web") {
+    const query = asNonEmpty(args.query);
+    if (query) {
+      return { name: "WebSearch", input: { query } };
+    }
+  }
+  if (name === "send_message") {
+    const recipient = asNonEmpty(args.Recipient);
+    const message = asNonEmpty(args.Message);
+    if (recipient && message) {
+      return { name: "SendMessage", input: { to: recipient, message } };
+    }
+  }
+  if (name === "update_steps" && Array.isArray(args.steps)) {
+    const todos = args.steps
+      .filter(
+        (s): s is { title: string; status?: string } =>
+          !!s &&
+          typeof s === "object" &&
+          typeof (s as { title?: unknown }).title === "string",
+      )
+      .map((s) => ({
+        content: s.title,
+        activeForm: s.title,
+        status:
+          s.status === "done"
+            ? "completed"
+            : s.status === "in_progress"
+              ? "in_progress"
+              : "pending",
+      }));
+    if (todos.length > 0) {
+      return { name: "TodoWrite", input: { todos } };
+    }
+  }
+  return { name, input: args };
 }
 
 /**

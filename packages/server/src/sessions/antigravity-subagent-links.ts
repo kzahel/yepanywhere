@@ -29,6 +29,87 @@ export interface AntigravitySubagentLaunch {
   pairedWithInvokeSubagent: boolean;
 }
 
+export function extractAntigravityInboxContent(
+  text: string,
+): string | undefined {
+  if (!text.startsWith("[Message] ")) return undefined;
+  const idx = text.indexOf(" content=");
+  if (idx < 0) return undefined;
+  const body = text.slice(idx + " content=".length).trim();
+  return body.length > 0 ? body : undefined;
+}
+
+export function summarizeFirstLine(
+  text: string | undefined,
+  maxChars = 80,
+): string | undefined {
+  if (!text) return undefined;
+  const line = text
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (!line) return undefined;
+  return line.length > maxChars ? `${line.slice(0, maxChars - 3)}...` : line;
+}
+
+/**
+ * Read a bounded head slice (4 KiB) of a child's own `transcript.jsonl` to
+ * recover a concise prompt summary when `conversation_summaries.db` has no
+ * title and the parent's launch record has aged past the tail read budget.
+ */
+export async function readAntigravityChildPromptSummary(
+  storageScope: string,
+  childId: string,
+): Promise<string | undefined> {
+  const opened = await openPhysicalBrainTranscript(storageScope, childId);
+  if (opened.status !== "ok") return undefined;
+  try {
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await opened.handle.read(buf, 0, buf.length, 0);
+    if (bytesRead <= 0) return undefined;
+    const head = buf.subarray(0, bytesRead).toString("utf8");
+    const nl = head.indexOf("\n");
+    const firstLine = nl >= 0 ? head.slice(0, nl) : head;
+    let content: string | undefined;
+    try {
+      const parsed = JSON.parse(firstLine) as { content?: unknown };
+      if (typeof parsed.content === "string") content = parsed.content;
+    } catch {
+      // Line 0 exceeded 4 KiB; extract the partial "content":"..." prefix.
+      const match = /"content":"((?:[^"\\]|\\.)*)/.exec(firstLine);
+      if (match?.[1]) {
+        try {
+          content = JSON.parse(`"${match[1]}"`) as string;
+        } catch {
+          content = match[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+        }
+      }
+    }
+    if (!content) return undefined;
+    const sysOpen = "<SYSTEM_MESSAGE>\n";
+    const sysIdx = content.indexOf(sysOpen);
+    if (sysIdx >= 0) {
+      const inner = content
+        .slice(sysIdx + sysOpen.length)
+        .replace(/\n<\/SYSTEM_MESSAGE>$/, "");
+      const body = extractAntigravityInboxContent(inner) ?? inner;
+      return summarizeFirstLine(body);
+    }
+    const reqOpen = "<USER_REQUEST>\n";
+    const reqIdx = content.indexOf(reqOpen);
+    if (reqIdx >= 0) {
+      const rest = content.slice(reqIdx + reqOpen.length);
+      const endIdx = rest.indexOf("\n</USER_REQUEST>");
+      return summarizeFirstLine(endIdx >= 0 ? rest.slice(0, endIdx) : rest);
+    }
+    return summarizeFirstLine(content);
+  } catch {
+    return undefined;
+  } finally {
+    await opened.handle.close().catch(() => {});
+  }
+}
+
 export function isAntigravityInvokeSubagent(
   update: Pick<AntigravityUpdate, "name" | "title">,
 ): boolean {

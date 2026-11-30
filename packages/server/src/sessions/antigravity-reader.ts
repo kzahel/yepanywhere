@@ -798,7 +798,13 @@ export class AntigravitySessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{
+    messages: Message[];
+    status: string;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null> {
     if (
       this.closed ||
       !parentSessionId ||
@@ -821,7 +827,13 @@ export class AntigravitySessionReader implements ISessionReader {
   private async readAgentSession(
     agentId: string,
     parentSessionId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{
+    messages: Message[];
+    status: string;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null> {
     const scope = await realpath(this.directory).catch(() => null);
     if (
       !scope ||
@@ -857,16 +869,70 @@ export class AntigravitySessionReader implements ISessionReader {
       { kind: "latest", compactions: 2 },
       live,
     );
+    const launchParentId = childRow.parentConversationId ?? parentSessionId;
+    let launchMeta:
+      | { role?: string; typeName?: string; prompt?: string }
+      | undefined;
+    if (!childRow.title || !childRow.agentName) {
+      const launches = await readAntigravitySubagentLaunches(
+        scope,
+        launchParentId,
+      ).catch(() => []);
+      launchMeta = launches.find((l) => l.childId === agentId);
+    }
     // Final synchronous lineage verification immediately before returning
     // (zero awaits before return).
     const finalRow = authorize();
     if (!finalRow) return null;
+    const summarizeFirstLine = (
+      text: string | undefined,
+    ): string | undefined => {
+      if (!text) return undefined;
+      const line = text
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.length > 0);
+      if (!line) return undefined;
+      return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+    };
+    const firstPromptText = (() => {
+      if (window.status !== "known") return undefined;
+      for (const m of window.messages) {
+        if (m.type === "user" && typeof m.message?.content === "string") {
+          return m.message.content;
+        }
+        if (
+          m.type === "system" &&
+          m.subtype === "informational" &&
+          typeof m.content === "string" &&
+          m.content !== "System message"
+        ) {
+          return m.content;
+        }
+      }
+      return undefined;
+    })();
+    const description =
+      launchMeta?.role ||
+      finalRow.title?.trim() ||
+      summarizeFirstLine(launchMeta?.prompt) ||
+      summarizeFirstLine(firstPromptText);
+    const agentType = finalRow.agentName || launchMeta?.typeName;
+    const spawnDepth =
+      finalRow.nestingDepth !== undefined && finalRow.nestingDepth > 0
+        ? finalRow.nestingDepth
+        : undefined;
+    const meta = {
+      ...(agentType ? { agentType } : {}),
+      ...(description ? { description } : {}),
+      ...(spawnDepth !== undefined ? { spawnDepth } : {}),
+    };
     if (window.status === "known")
-      return { messages: window.messages, status: status(finalRow) };
+      return { messages: window.messages, status: status(finalRow), ...meta };
     // A running child's log may not be written yet; a settled one with no
     // log that `agy` counts no steps for was never prompted.
     if (window.status === "missing" && (live || finalRow.stepCount === 0))
-      return { messages: [], status: status(finalRow) };
+      return { messages: [], status: status(finalRow), ...meta };
     return {
       messages: [
         antigravityHistoryNotice(
@@ -876,6 +942,7 @@ export class AntigravitySessionReader implements ISessionReader {
         ),
       ],
       status: status(finalRow),
+      ...meta,
     };
   }
 

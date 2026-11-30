@@ -13,6 +13,10 @@ import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.j
 import type { FileChangeEvent } from "../watcher/EventBus.js";
 import { ANTIGRAVITY_SESSION_ID } from "./antigravity-metadata.js";
 import {
+  readAntigravityChildPromptSummary,
+  readAntigravitySubagentLaunches,
+} from "./antigravity-subagent-links.js";
+import {
   ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS,
   AntigravitySummariesReader,
   normalizeAntigravitySummaryRow,
@@ -686,8 +690,51 @@ export class AntigravityChildSourceOwner {
     }
     check();
 
+    const launchTitles = new Map<string, string>();
+    const parentsMissingTitles = new Set<string>();
+    for (const row of validChildren) {
+      if (!row.title && row.parent) parentsMissingTitles.add(row.parent);
+    }
+    for (const launchParentId of parentsMissingTitles) {
+      check();
+      const launches = await readAntigravitySubagentLaunches(
+        parent.storageScope,
+        launchParentId,
+      ).catch(() => []);
+      for (const launch of launches) {
+        const candidate = cleanTitle(
+          launch.role ||
+            launch.prompt
+              ?.split("\n")
+              .map((l) => l.trim())
+              .find((l) => l.length > 0),
+        );
+        if (candidate && !launchTitles.has(launch.childId)) {
+          launchTitles.set(launch.childId, candidate);
+        }
+      }
+    }
+    const stillMissingTitles = validChildren.filter(
+      (row) => !row.title && !launchTitles.has(row.id),
+    );
+    for (let i = 0; i < stillMissingTitles.length; i += STAT_BATCH_SIZE) {
+      check();
+      const batch = stillMissingTitles.slice(i, i + STAT_BATCH_SIZE);
+      const summaries = await Promise.all(
+        batch.map((row) =>
+          readAntigravityChildPromptSummary(parent.storageScope, row.id),
+        ),
+      );
+      batch.forEach((row, index) => {
+        const candidate = cleanTitle(summaries[index]);
+        if (candidate) launchTitles.set(row.id, candidate);
+      });
+    }
+    check();
+
     const children: ObservedProviderChild[] = [];
     for (const row of validChildren) {
+      const effectiveTitle = row.title || launchTitles.get(row.id);
       const updatedAtMs = Math.max(
         row.lastModifiedMs ?? 0,
         fileMtimes.get(row.id) ?? 0,
@@ -708,7 +755,7 @@ export class AntigravityChildSourceOwner {
         id: row.id,
         parentSessionId: row.parent!,
         updatedAt,
-        ...(row.title ? { title: row.title } : {}),
+        ...(effectiveTitle ? { title: effectiveTitle } : {}),
         ...(row.agentName ? { agentType: row.agentName } : {}),
         ...(row.nestingDepth !== undefined && row.nestingDepth > 0
           ? { spawnDepth: row.nestingDepth }
@@ -718,11 +765,11 @@ export class AntigravityChildSourceOwner {
         native,
         parent: nativeParent,
         summary,
-        metadataAvailable: !!row.title || !!row.agentName,
+        metadataAvailable: !!effectiveTitle || !!row.agentName,
         version: hash([
           row.id,
           row.parent,
-          row.title,
+          effectiveTitle,
           row.agentName,
           row.nestingDepth,
         ]),
