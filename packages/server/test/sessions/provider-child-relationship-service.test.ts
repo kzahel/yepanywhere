@@ -803,13 +803,13 @@ it("batches selected parents across scopes while preserving empty, withheld, ali
     serverId: "local",
     native: native(id),
   });
-  const publish = (
+  const seed = (
     parent: RelationshipResource,
     facts: RelationshipFact[] = [],
     state: "complete" | "partial" = "complete",
   ) => {
     expect(
-      store.publish({
+      store.publishWithinTransaction({
         observation: {
           producer: "provider-child-snapshot-v1",
           sourceKey: relationshipResourceKey(parent),
@@ -827,8 +827,10 @@ it("batches selected parents across scopes while preserving empty, withheld, ali
     native: native(`parent-${i}`),
     sessionId: `public-${i}`,
   }));
-  for (let i = 0; i < 249; i++)
-    publish(resource(`parent-${i}`), [], i === 248 ? "partial" : "complete");
+  database.transaction(() => {
+    for (let i = 0; i < 249; i++)
+      seed(resource(`parent-${i}`), [], i === 248 ? "partial" : "complete");
+  });
   // Initialize the service's SQL owner before counting hot-path reads.
   expect(f.service.accepted(parents[0]!.native, "first")).toEqual([]);
   tracking = true;
@@ -853,10 +855,6 @@ it("batches selected parents across scopes while preserving empty, withheld, ali
       },
     }),
   );
-  publish(resource("prolific"), facts);
-  publish(resource("competing"), [
-    { ...facts[0]!, source: resource("competing") },
-  ]);
   const otherScope: RelationshipResource = {
     kind: "native",
     serverId: "local",
@@ -866,7 +864,13 @@ it("batches selected parents across scopes while preserving empty, withheld, ali
       parseNativeSessionId("prolific"),
     ),
   };
-  publish(otherScope);
+  database.transaction(() => {
+    seed(resource("prolific"), facts);
+    seed(resource("competing"), [
+      { ...facts[0]!, source: resource("competing") },
+    ]);
+    seed(otherScope);
+  });
   const selected = f.service.acceptedMany([
     { native: native("prolific"), sessionId: "public-parent" },
     { native: native("prolific"), sessionId: "public-alias" },
@@ -889,37 +893,40 @@ it("batches selected parents across scopes while preserving empty, withheld, ali
   expect(f.service.accepted(native("competing"), "competing")).toBeUndefined();
   // Trust filtering follows the first20 ordered active rows, never moves ahead
   // of the evidence bound. A later provider observation cannot rescue a withheld edge.
-  for (const parentId of ["withheld-evidence", "mixed-evidence"]) {
-    const parent = resource(parentId);
-    publish(parent);
-    const fact: RelationshipFact = {
-      type: "provider_child",
-      source: parent,
-      target: resource(`${parentId}-child`),
-      recordKey: "one",
-      trust: "provider-observed",
-    };
-    for (let i = 0; i < 21; i++)
-      store.record(
-        {
-          producer: i === 20 ? "z-provider" : `a-${String(i).padStart(2, "0")}`,
-          sourceKey: parentId,
-          sourceVersion: "v1",
-          extractorVersion: 1,
-          observedAt: new Date(1_800_000_000_000 + i * 1000).toISOString(),
-        },
-        [
+  database.transaction(() => {
+    for (const parentId of ["withheld-evidence", "mixed-evidence"]) {
+      const parent = resource(parentId);
+      seed(parent);
+      const fact: RelationshipFact = {
+        type: "provider_child",
+        source: parent,
+        target: resource(`${parentId}-child`),
+        recordKey: "one",
+        trust: "provider-observed",
+      };
+      for (let i = 0; i < 21; i++)
+        store.recordWithinTransaction(
           {
-            ...fact,
-            trust:
-              i === 20 || (parentId === "mixed-evidence" && i % 2 === 0)
-                ? "provider-observed"
-                : "peer-attested",
-            metadata: { title: `accepted-${i}` },
+            producer:
+              i === 20 ? "z-provider" : `a-${String(i).padStart(2, "0")}`,
+            sourceKey: parentId,
+            sourceVersion: "v1",
+            extractorVersion: 1,
+            observedAt: new Date(1_800_000_000_000 + i * 1000).toISOString(),
           },
-        ],
-      );
-  }
+          [
+            {
+              ...fact,
+              trust:
+                i === 20 || (parentId === "mixed-evidence" && i % 2 === 0)
+                  ? "provider-observed"
+                  : "peer-attested",
+              metadata: { title: `accepted-${i}` },
+            },
+          ],
+        );
+    }
+  });
   const bounded = f.service.acceptedMany(
     ["withheld-evidence", "mixed-evidence"].map((sessionId) => ({
       sessionId,

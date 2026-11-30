@@ -258,7 +258,9 @@ it("withholds an OpenCode row whose bound project link changed and rechecks it",
   const reopened = new RetainedSessionCollections({
     dataDir: dir,
     database: openTestDiscoveryDatabase(dir),
-    adapters: async () => [],
+    // This reader has no discovery sources. A complete empty scan would
+    // erase the fixture rows that both readers share.
+    adapters: async () => ({ adapters: [], replaceAll: false }),
   });
   owned.push(reopened);
   const restored = await readRetainedSessionItems(reopened, deps);
@@ -266,6 +268,7 @@ it("withholds an OpenCode row whose bound project link changed and rechecks it",
     healthy.sessionId,
   ]);
   expect(restored.catalog.complete).toBe(false);
+  await reopened.refresh();
   const routeCatalog = issueRouteCatalog(collection, metadata);
   expect(await routeCatalog(id)).toEqual([]);
   const issues = issueCatalogSource(collection, metadata);

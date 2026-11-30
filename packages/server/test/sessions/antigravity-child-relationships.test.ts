@@ -979,8 +979,14 @@ describe("Antigravity durable child relationships", () => {
     expect(f.errors).toEqual([]);
   });
 
-  it("coalesces DB/WAL events across 128 sources with 2 children each, avoids commits on activity-only changes, and detects reparenting", async () => {
+  // Hosted run 46404386350 exhausted 5 s and reported 5.2 s for this case.
+  it("coalesces DB/WAL events across 128 sources with 2 children each, avoids commits on activity-only changes, and detects reparenting", {
+    timeout: 15_000,
+  }, async () => {
     const f = await createFixture();
+    // The profile is disposable. Its flushes need not compete with the
+    // native WAL reads while the test acquires all 128 relationship sources.
+    f.profile.getDatabase().exec("PRAGMA synchronous=OFF");
     f.insertRow(CHILD_ID, {
       title: "Initial child 1",
       lastModifiedTime: "2026-11-21 17:01:00+00:00",
