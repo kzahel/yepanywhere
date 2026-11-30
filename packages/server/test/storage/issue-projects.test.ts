@@ -12,11 +12,14 @@ import { IssueStore } from "../../src/services/issues/IssueStore.js";
 import { storedRows } from "./sqlite-rows.js";
 
 const databases: SqliteDatabase[] = [];
-function fixture() {
+function fixture(version?: number) {
   const db = loadSqliteDriver()!.open(":memory:");
   databases.push(db);
   db.exec("PRAGMA foreign_keys=ON");
-  migrateDiscoveryDatabase(db);
+  migrateDiscoveryDatabase(
+    db,
+    version === undefined ? undefined : discoveryMigrationPrefix(version),
+  );
   const settings: IssueSettings = {
     enabled: true,
     scope: "viewed",
@@ -45,7 +48,9 @@ it("requires known prefixes by default, learns from absolute URLs, and resolves 
   expect(
     storedRows(store.database, "SELECT * FROM session_issue_links"),
   ).toEqual([]);
-  capture("https://tomfit.atlassian.net/browse/TF-3996?token=hidden#details");
+  capture(
+    "https://tomfit.atlassian.net/jira/browse/TF-3996?token=hidden#details",
+  );
   settle();
   expect(store.knownJiraProjects()).toEqual([
     { prefix: "TF", site: "https://tomfit.atlassian.net" },
@@ -62,6 +67,37 @@ it("requires known prefixes by default, learns from absolute URLs, and resolves 
   expect(new IssueStore(store.database).knownJiraProjects()).toEqual(
     store.knownJiraProjects(),
   );
+});
+
+it("repairs legacy Jira Cloud aliases and relinks saved bare keys after upgrade", () => {
+  const { db, store, settings, capture, settle } = fixture(42);
+  db.exec(`INSERT INTO jira_project_sites VALUES
+    ('TF','https://tomfit.atlassian.net','p',1),
+    ('TF','https://tomfit.atlassian.net/jira','p',2),
+    ('TF','https://tomfit.atlassian.net/jira','alias-only',3),
+    ('TF','https://second.atlassian.net','other',4),
+    ('LOCAL','https://jira.example.test/jira','p',5)`);
+  settings.aggressiveMatching = true;
+  capture("TF-5130", "p", "both-variants");
+  capture("TF-5131", "alias-only");
+  capture("TF-5132", "ambiguous");
+  settle();
+  expect(store.list("TF-5130")[0]?.url).toBeNull();
+
+  migrateDiscoveryDatabase(db);
+  settle();
+  expect(store.knownJiraProjects()).toEqual([
+    { prefix: "LOCAL", site: "https://jira.example.test/jira" },
+    { prefix: "TF", site: "https://second.atlassian.net" },
+    { prefix: "TF", site: "https://tomfit.atlassian.net" },
+  ]);
+  expect(store.list("TF-5130").map(({ url }) => url)).toEqual([
+    "https://tomfit.atlassian.net/browse/TF-5130",
+  ]);
+  expect(store.list("TF-5131")[0]?.url).toBe(
+    "https://tomfit.atlassian.net/browse/TF-5131",
+  );
+  expect(store.list("TF-5132")[0]?.url).toBeNull();
 });
 
 it("applies aggressive matching and exclusions retroactively without erasing evidence", () => {

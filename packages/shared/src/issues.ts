@@ -268,6 +268,13 @@ export interface IssueUrlReference {
   kind: "issue" | "pr";
 }
 
+export function canonicalJiraCloudBrowseUrl(url: string): string {
+  return url.replace(
+    /^(https:\/\/[a-z0-9-]+\.atlassian\.net)\/jira\/browse\//,
+    "$1/browse/",
+  );
+}
+
 /** Canonical form of a GitHub issue/PR or Jira browse URL, or null. */
 export function issueUrl(value: string): IssueUrlReference | null {
   if (value.length > 4096) return null;

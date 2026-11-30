@@ -40,6 +40,11 @@
       "import": "./dist/jsonl.js",
       "types": "./dist/jsonl.d.ts"
     },
+    "./issues": {
+      "source": "./src/issues.ts",
+      "import": "./dist/issues.js",
+      "types": "./dist/issues.d.ts"
+    },
     "./transcript/*": {
       "source": "./src/transcript/*.ts",
       "import": "./dist/transcript/*.js",

@@ -1,4 +1,7 @@
-import type { IssueItem } from "@yep-anywhere/shared";
+import {
+  canonicalJiraCloudBrowseUrl,
+  type IssueItem,
+} from "@yep-anywhere/shared/issues";
 
 export interface IssueMentionLinks {
   destinations: ReadonlyMap<string, string>;
@@ -10,14 +13,18 @@ export function createIssueMentionLinks(
   items: readonly Pick<IssueItem, "key" | "url" | "provider">[],
 ): IssueMentionLinks | null {
   const candidates = new Map<string, string | null>();
-  const add = (key: string, url: string | null) => {
+  const add = (key: string, url: string) => {
     candidates.set(
       key,
       candidates.has(key) && candidates.get(key) !== url ? null : url,
     );
   };
   for (const item of items) {
-    const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
+    if (!item.url || !/^https?:\/\//i.test(item.url)) continue;
+    const url =
+      item.provider === "jira"
+        ? canonicalJiraCloudBrowseUrl(item.url)
+        : item.url;
     add(item.key, url);
     if (item.provider === "github") {
       const match = item.key.match(/^[^/]+\/([^#]+)(#[1-9]\d*)$/);

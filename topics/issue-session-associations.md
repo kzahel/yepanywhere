@@ -32,7 +32,8 @@ its bounded discovery rechecks update already displayed mentions without reload,
 including on phones where the header control is in the session menu. The same
 latest-reference page (up to 100 items) supplies both surfaces.
 
-Unknown destinations and ambiguous keys remain plain text. GitHub shorthand
+Keys without a destination and keys with conflicting destinations remain plain
+text. An unresolved entry does not override a known destination. GitHub shorthand
 (`repo#42` or `#42`) links only when it has one destination in that page.
 Existing links, project-file links, and rendered Markdown code/math remain
 intact. Links open a separate tab and change presentation only: original prompt,
@@ -202,8 +203,13 @@ association can go unnoticed until the session is reopened or extended.
 A supported absolute Jira browse URL in persisted user/assistant message text
 teaches its ticket prefix and canonical site/context path automatically, without
 an external request. For example, `https://tomfit.atlassian.net/browse/TF-3996`
-teaches `TF → https://tomfit.atlassian.net`. Query strings, fragments and URL
-credentials never enter a mapping. Tool-call commands/arguments, tool output,
+teaches `TF → https://tomfit.atlassian.net`. For HTTPS Jira Cloud hosts directly
+under `atlassian.net`, `/jira/browse/<key>` and `/browse/<key>` teach the same
+site and resolve inline mentions to `/browse/<key>`. Upgrading repairs previously
+learned aliases and reconciles bare-key evidence without rescanning transcripts
+or changing explicit associations. Self-hosted Jira context paths remain
+distinct. Query strings, fragments and URL credentials never enter a mapping.
+Tool-call commands/arguments, tool output,
 reasoning, and setup remain excluded. Command-only tool evidence is deferred.
 
 Mappings persist in `jira_project_sites`, independently of the originating

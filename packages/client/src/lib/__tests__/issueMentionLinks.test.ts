@@ -58,4 +58,30 @@ describe("issue mention links", () => {
       [...template.content.querySelectorAll("a")].map((a) => a.textContent),
     ).toEqual(["one/repo#42", "two/repo#42"]);
   });
+
+  it("treats Jira Cloud aliases as one known destination even with unresolved rows", () => {
+    const root = { ...jira, url: "https://test.atlassian.net/browse/AIP-2823" };
+    const alias = {
+      ...root,
+      url: "https://test.atlassian.net/jira/browse/AIP-2823",
+    };
+    const unresolved = { ...root, url: null };
+    for (const rows of [
+      [alias, unresolved],
+      [unresolved, root, alias],
+      [root, alias, unresolved],
+    ]) {
+      expect(createIssueMentionLinks(rows)?.destinations.get(root.key)).toBe(
+        root.url,
+      );
+    }
+    expect(
+      createIssueMentionLinks([
+        root,
+        { ...root, url: jira.url },
+        alias,
+        unresolved,
+      ]),
+    ).toBeNull();
+  });
 });

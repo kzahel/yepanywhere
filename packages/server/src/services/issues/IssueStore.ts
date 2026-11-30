@@ -22,6 +22,7 @@ import {
   type IssueSettings,
   type IssueTrackerStatus,
 } from "@yep-anywhere/shared";
+import { canonicalJiraCloudBrowseUrl } from "@yep-anywhere/shared/issues";
 export type { IssueItem, IssueEvidence } from "@yep-anywhere/shared";
 export interface IssueSource {
   sourceVersion?: string;
@@ -571,7 +572,10 @@ export class IssueStore {
     const ref = issueUrl(url);
     if (ref?.provider !== "jira" || !ref.url) return;
     const prefix = ref.key.split("-")[0]!;
-    const site = ref.url.slice(0, -`/browse/${ref.key}`.length);
+    const site = canonicalJiraCloudBrowseUrl(ref.url).slice(
+      0,
+      -`/browse/${ref.key}`.length,
+    );
     if (
       this.rows(
         "SELECT 1 FROM jira_project_sites WHERE prefix=? AND site=? AND project_id=?",

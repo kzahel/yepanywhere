@@ -86,13 +86,13 @@ test("automatically discovers Jira and GitHub references from viewed and recent 
   };
   await write(
     "issues-view-one",
-    "Working on https://jira.example.test/browse/AUTOTEST-123. [Repair cancellation handling](https://github.com/example/engine/pull/42).",
+    "Working on https://test.atlassian.net/browse/AUTOTEST-123. [Repair cancellation handling](https://github.com/example/engine/pull/42).",
   );
   await write(
     "issues-view-two",
     "Another conversation about AUTOTEST-123.",
     0,
-    "I will investigate AUTOTEST-123 and preserve `AUTOTEST-123` as code.",
+    "See [the follow-up](https://test.atlassian.net/jira/browse/AUTOTEST-456). I will investigate AUTOTEST-123 and preserve `AUTOTEST-123` as code.",
   );
   await write(
     "issues-unopened",
@@ -144,12 +144,12 @@ test("automatically discovers Jira and GitHub references from viewed and recent 
         for (const mention of await mentions.all()) {
           await expect(mention).toHaveAttribute(
             "href",
-            "https://jira.example.test/browse/AUTOTEST-123",
+            "https://test.atlassian.net/browse/AUTOTEST-123",
           );
           await expect(mention).toHaveAttribute("target", "_blank");
         }
         for (const [name, size] of [
-          ["issue-mentions-desktop", { width: 1200, height: 600 }],
+          ["issue-mentions-desktop", { width: 1000, height: 600 }],
           ["issue-mentions-phone", { width: 375, height: 812 }],
         ] as const) {
           await page.setViewportSize(size);
@@ -255,7 +255,7 @@ test("automatically discovers Jira and GitHub references from viewed and recent 
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "AUTOTEST-123 ↗" }),
-    ).toHaveAttribute("href", "https://jira.example.test/browse/AUTOTEST-123");
+    ).toHaveAttribute("href", "https://test.atlassian.net/browse/AUTOTEST-123");
     await page
       .getByRole("button", { name: "Actions for AUTOTEST-123" })
       .click();
