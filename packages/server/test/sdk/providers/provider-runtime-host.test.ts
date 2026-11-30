@@ -839,6 +839,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   });
 
+  // CI 46409696063 reported 5.06 s for startup, two launches and teardown.
   it("launches and exchanges a bounded turn without Hono", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-turn-"),
@@ -980,7 +981,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
-  });
+  }, 15_000);
 
   // CI 45484393274 exhausted 5 s around host startup, replay, and teardown.
   it("detaches after acceptance and resumes one turn from a record cursor", async () => {
