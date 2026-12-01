@@ -67,6 +67,13 @@ re-resolved unrelated CSS and Babel packages, while the scoped override moves
 only the parser and its own dependencies. Drop it once storage resolves 5.12+
 on its own.
 
+The 2026-12-01 CI audit repair resolves the workspace's 7.x `cross-spawn`
+edges to 7.1.0 for the
+[Windows batch-file advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+ESLint, the MCP SDK, and `foreground-child` already accept 7.1.0. The two
+Pi test packages pin 7.0.6. Remove the override once those pins are patched
+and the workspace audit passes with the resolved versions.
+
 The 2026-09-29 audit refresh moves `fast-uri` to 3.1.7 and the MCP SDK's
 `express-rate-limit -> ip-address` edge to 10.7.2 (within its `^10.2.0`
 range). This resolves GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g,

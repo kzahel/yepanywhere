@@ -237,6 +237,9 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   page,
   baseURL,
 }) => {
+  // CI 46606940659 took over 6 seconds to mount the sign-in route
+  // after the click. Budget for the route and the subsequent sign-in flow.
+  test.setTimeout(30_000);
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
   );
@@ -361,6 +364,9 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await expect(signIn).toBeVisible();
   await recordUiCapture(page, "codex-hardware-key-action-phone");
   await signIn.click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to Codex" }),
+  ).toBeVisible({ timeout: 15_000 });
   const signInAgain = page.getByRole("button", {
     name: "Start device sign-in",
   });

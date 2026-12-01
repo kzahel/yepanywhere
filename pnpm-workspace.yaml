@@ -19,6 +19,7 @@ supportedArchitectures:
 # ("Dependency Security Maintenance").
 overrides:
   "bn.js": "5.2.5"
+  "cross-spawn@7": "7.1.0"
   "fast-uri": "3.1.9"
   "postcss": "^8.5.23"
   "jsdom>ws": "^8.21.3"
