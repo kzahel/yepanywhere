@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
+  editLatestMessage,
   json,
   openSessionPage,
   sessionId,
@@ -73,11 +74,6 @@ const previewLoads = (page: Page) =>
     )
     .toBe(true);
 
-const editLatest = (page: Page) =>
-  page
-    .getByRole("button", { name: "Edit latest message" })
-    .click({ force: true });
-
 const correcting = (page: Page) => page.getByText("Correcting latest message");
 
 const validatePath = /\/api\/attachments\/staging\/drafts\/[^/]+\/validate$/;
@@ -92,14 +88,14 @@ test("a correction sets the draft and its attachment aside, and Cancel brings bo
   await expect(chip(page, "pin-aside.png")).toBeVisible();
   await previewLoads(page);
 
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(session.composer).toHaveValue("Previous message");
   await expect(correcting(page)).toBeVisible();
   await expect(chip(page, "pin-aside.png")).toHaveCount(0);
 
   // A second correction keeps the first set-aside draft.
   await session.composer.fill("Previous message, half corrected");
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(session.composer).toHaveValue("Previous message");
 
   await page.getByRole("button", { name: "Cancel correction" }).click();
@@ -117,7 +113,7 @@ test("a second correction discards the composer's attachment and revokes its pre
   const session = await openSessionPage(page, baseURL, { owner: "self" });
   await attach(page, "pin-aside.png");
   await expect(chip(page, "pin-aside.png")).toBeVisible();
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(correcting(page)).toBeVisible();
 
   await attach(page, "pin-discarded.png");
@@ -125,7 +121,7 @@ test("a second correction discards the composer's attachment and revokes its pre
   await previewLoads(page);
   const discarded = await chipPreviewUrl(page);
 
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(chip(page, "pin-discarded.png")).toHaveCount(0);
   await expect.poll(() => urlLoads(page, discarded)).toBe(false);
 
@@ -144,7 +140,7 @@ test("a correction that is sent forgets the draft it set aside", async ({
     json(route, 200, { queued: true, serverTimestamp: Date.now() }),
   );
   await session.composer.pressSequentially("Draft before the edit");
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(session.composer).toHaveValue("Previous message");
   await session.composer.fill("Previous message, corrected");
   await session.composer.press("Enter");
@@ -155,7 +151,7 @@ test("a correction that is sent forgets the draft it set aside", async ({
   await expect(session.composer).toHaveValue("");
 
   // Had the first draft been kept, Cancel would bring it back here.
-  await editLatest(page);
+  await editLatestMessage(page);
   await expect(session.composer).toHaveValue("Previous message");
   await page.getByRole("button", { name: "Cancel correction" }).click();
   await expect(correcting(page)).toHaveCount(0);

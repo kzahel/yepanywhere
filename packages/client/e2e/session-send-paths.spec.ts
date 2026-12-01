@@ -5,6 +5,7 @@ import {
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { editLatestMessage } from "./support/session-page-harness.js";
 
 /**
  * Pins what the session page's send paths do today on their less common
@@ -553,9 +554,7 @@ test("a correction is framed on send, and an unchanged one is refused", async ({
         json(route, 200, { queued: true, serverTimestamp: Date.now() }),
     },
   });
-  await page
-    .getByRole("button", { name: "Edit latest message" })
-    .click({ force: true });
+  await editLatestMessage(page);
   await expect(session.composer).toHaveValue("Previous message");
 
   await session.composer.press("Enter");
@@ -584,9 +583,7 @@ test("a turn-effort command while correcting goes unframed", async ({
         json(route, 200, { queued: true, serverTimestamp: Date.now() }),
     },
   });
-  await page
-    .getByRole("button", { name: "Edit latest message" })
-    .click({ force: true });
+  await editLatestMessage(page);
   await expect(page.getByText("Correcting latest message")).toBeVisible();
 
   await session.composer.fill("/fast tidy the imports");
@@ -607,9 +604,7 @@ test("a command the page runs itself ends correction mode", async ({
     processState: "idle",
     respond: {},
   });
-  await page
-    .getByRole("button", { name: "Edit latest message" })
-    .click({ force: true });
+  await editLatestMessage(page);
   await expect(page.getByText("Correcting latest message")).toBeVisible();
 
   await session.composer.fill("/model");

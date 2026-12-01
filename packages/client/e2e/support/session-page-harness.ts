@@ -18,6 +18,15 @@ export const projectId = Buffer.from(
 ).toString("base64url");
 export const sessionId = "mock-session-001";
 
+export async function editLatestMessage(page: Page) {
+  const edit = page.getByRole("button", { name: "Edit latest message" });
+  const prompt = page
+    .locator("[data-user-prompt-container]")
+    .filter({ has: edit });
+  await prompt.hover();
+  await edit.click();
+}
+
 const turnTime = (minute: number) =>
   new Date(Date.UTC(2026, 0, 2, 10, minute)).toISOString();
 
