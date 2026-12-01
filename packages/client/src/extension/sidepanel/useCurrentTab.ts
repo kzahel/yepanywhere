@@ -49,8 +49,12 @@ export function useCurrentTab(): CurrentTab {
       if (disposed) return;
       windowId = tab?.windowId;
       activeTabId = tab?.id;
+      // A click grants the page it was made on. Slack and GitHub change pages
+      // without a load, so consent ends when the address moves on.
       const fromClick =
-        clicked?.tabId !== undefined && clicked.tabId === tab?.id;
+        clicked?.tabId !== undefined &&
+        clicked.tabId === tab?.id &&
+        (!tab?.url || tab.url === clicked.url);
       const url =
         tab?.url ??
         (fromClick ? clicked?.url : undefined) ??

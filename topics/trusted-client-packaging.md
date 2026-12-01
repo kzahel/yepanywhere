@@ -238,7 +238,14 @@ cannot inject into or debug its pages, and its storage belongs to it alone.
   and the live state of an issue's sessions. The panel reloads when its
   inputs change, on Refresh, when it becomes visible, and every 30 seconds
   while visible; a new page clears only the page context, so the groups
-  stay on screen while they reload. Each group collapses
+  stay on screen while they reload. A "Look up a link" field takes a pasted
+  issue, PR, Jira or Slack link and looks it up at once (typed text on
+  Enter), in place of the tab until "Back to this tab"; that explicit lookup
+  ignores the allowlist. On a Slack web client page
+  (`app.slack.com/client/<team>/<channel>`), whose address never names the
+  open thread, the panel lists that channel's threads that sessions mention,
+  matched by channel ID, and a selected thread shows its sessions. Each
+  group collapses
   from its heading, and collapsed groups stay collapsed across panel opens
   (extension-origin `localStorage`). The top of the panel always has a
   "+ New session" button, which opens the default host's new-session page
@@ -253,9 +260,12 @@ cannot inject into or debug its pages, and its storage belongs to it alone.
   shows no sidebar, and Ctrl/⌘-click opens an ordinary app page instead.
   A session page is looked up whenever its address is readable, regardless
   of the issue allowlist. A toolbar click makes the clicked page readable
-  once (`activeTab`);
+  once (`activeTab`) and authorizes looking up that address only, ending
+  when the tab moves to another address even without a page load;
   automatic lookup and the per-tab badge count need granted site access and
-  respect the optional repository/project allowlist. Opening a session
+  respect the optional allowlist of repositories, Jira projects and Slack
+  channels (`slack:<channel>`, `slack:*`), and wait for the saved settings
+  before sending anything. Opening a session
   navigates the existing YA tab in place, or opens one.
 - **Opening the app.** The side panel header has an "Open Yep Anywhere"
   button, and the toolbar button's right-click menu has "Open Yep

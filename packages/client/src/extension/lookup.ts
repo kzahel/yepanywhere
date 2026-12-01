@@ -12,6 +12,7 @@ import {
   type IssueUrlReference,
   type ProviderName,
   type SessionProviderPhase,
+  type SlackChannelPage,
 } from "@yep-anywhere/shared";
 import type { InboxItem, InboxResponse } from "../api/client";
 import { createIssuesApi } from "../api/issuesClient";
@@ -234,6 +235,106 @@ export async function lookupIssue(
     sessions: answers
       .flatMap((answer): PanelSession[] => answer.sessions)
       .sort(bySessionPriority),
+  };
+}
+
+export interface SlackChannelLookup {
+  channel: SlackChannelPage;
+  hosts: HostAnswer[];
+  /** Threads of the channel that sessions mention, most recent activity first. */
+  threads: IssueItem[];
+}
+
+const CHANNEL_THREAD_LIMIT = 50;
+/** Pages read per host; servers before the channel filter also match quotes. */
+const CHANNEL_PAGE_LIMIT = 4;
+
+/**
+ * Threads of a Slack channel that sessions on any active host mention. The
+ * web client's address names only the channel, so this lists its threads; a
+ * thread is matched by channel ID alone, since that address has the team ID
+ * where a thread's identity has the workspace host.
+ */
+export async function lookupSlackChannel(
+  channel: SlackChannelPage,
+  hosts: SavedHost[],
+  options: {
+    includeDismissed?: boolean;
+    credentials?: SavedHostCredentials;
+  } = {},
+): Promise<SlackChannelLookup> {
+  const prefix = `${channel.channel}/`;
+  const answers = await Promise.all(
+    hosts.map(async (host) => {
+      try {
+        const items = await withHost(
+          host,
+          async (connection) => {
+            const found: IssueItem[] = [];
+            let offset: number | null = 0;
+            for (
+              let page = 0;
+              offset !== null &&
+              page < CHANNEL_PAGE_LIMIT &&
+              found.length < CHANNEL_THREAD_LIMIT;
+              page++
+            ) {
+              const params: URLSearchParams = new URLSearchParams({
+                q: prefix,
+                sort: "activity",
+                limit: String(CHANNEL_THREAD_LIMIT),
+                offset: String(offset),
+              });
+              if (options.includeDismissed) params.set("dismissed", "1");
+              const result: IssueSearchResult =
+                await connection.fetch<IssueSearchResult>(`/issues?${params}`);
+              found.push(
+                ...result.items.filter(
+                  (item) =>
+                    item.provider === "slack" && item.key.startsWith(prefix),
+                ),
+              );
+              offset = result.nextOffset;
+            }
+            return found;
+          },
+          options.credentials ?? documentSavedHostCredentials,
+        );
+        return { answer: { host, status: "ok" as const }, items };
+      } catch (error) {
+        return { answer: answerFor(host, error), items: [] };
+      }
+    }),
+  );
+  // Hosts that index the same thread show it once, with their sessions summed.
+  const threads = new Map<string, IssueItem>();
+  for (const item of answers.flatMap((answer) => answer.items)) {
+    const seen = threads.get(item.id);
+    threads.set(
+      item.id,
+      seen
+        ? {
+            ...seen,
+            title: seen.title ?? item.title,
+            sessionCount: seen.sessionCount + item.sessionCount,
+            lastSessionActivityAt:
+              (seen.lastSessionActivityAt ?? "") >
+              (item.lastSessionActivityAt ?? "")
+                ? seen.lastSessionActivityAt
+                : item.lastSessionActivityAt,
+          }
+        : item,
+    );
+  }
+  const activity = (item: IssueItem) =>
+    item.lastSessionActivityAt ?? item.lastMentionAt ?? "";
+  return {
+    channel,
+    hosts: answers.map((answer) => answer.answer),
+    threads: [...threads.values()]
+      .filter((item) => item.sessionCount > 0)
+      .sort((a, b) => activity(b).localeCompare(activity(a)))
+      .slice(0, CHANNEL_THREAD_LIMIT),
   };
 }
 

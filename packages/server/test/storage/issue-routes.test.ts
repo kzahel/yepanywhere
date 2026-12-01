@@ -676,6 +676,8 @@ it("looks up one item exactly by any URL a browser shows for it", async () => {
           "https://github.com/o/r/issues/12",
           "https://github.com/o/r/pull/123",
           "https://tomfit.atlassian.net/browse/TF-7",
+          "https://acme.slack.com/archives/C0CKCMMEU69/p1795757632725849",
+          "https://acme.slack.com/archives/C0CKCMMEU691/p1795757632725849",
         ].join(" "),
         timestamp: "2026-10-13T00:00:00Z",
       },
@@ -701,6 +703,27 @@ it("looks up one item exactly by any URL a browser shows for it", async () => {
         ),
       ),
     ).toEqual(["TF-7"]);
+    // Slack's web client names a channel; searching it finds that channel's
+    // threads, not those of a longer channel ID nor items quoting its links.
+    store.title(
+      "github:github.com:o/r:123",
+      "Follow up on https://acme.slack.com/archives/C0CKCMMEU69/p1795757632725849",
+    );
+    const channel = "https://app.slack.com/client/T0CAVTZ936Y/C0CKCMMEU69";
+    expect(
+      keys(
+        await (
+          await app.request(`/issues?q=${encodeURIComponent(channel)}`)
+        ).json(),
+      ),
+    ).toEqual(["C0CKCMMEU69/1795757632.725849"]);
+    expect(
+      keys(await (await app.request("/issues?q=C0CKCMMEU69%2F")).json()),
+    ).toEqual(["C0CKCMMEU69/1795757632.725849"]);
+    // Any other search still finds the quoting item.
+    expect(
+      keys(await (await app.request("/issues?q=C0CKCMMEU69")).json()),
+    ).toContain("o/r#123");
     // A page that names no tracker item matches nothing, not the q search.
     const none = await lookup("https://example.com/", "o/r");
     expect(none.items).toEqual([]);

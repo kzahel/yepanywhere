@@ -19,9 +19,9 @@ export interface ExtensionSettings {
   /** Look up issue pages on granted sites as tabs navigate. */
   automaticLookup: boolean;
   /**
-   * Repository (`owner/repo`, `owner/*`) and Jira project (`TF`) patterns a
-   * page must match before its URL is sent to a host. Empty sends any issue
-   * page on a granted site.
+   * Repository (`owner/repo`, `owner/*`), Jira project (`TF`) and Slack
+   * (`slack:<channel>`, `slack:*`) patterns a page must match before its URL
+   * is sent to a host. Empty sends any issue page on a granted site.
    */
   lookupAllowlist: string[];
   includeDismissed: boolean;
@@ -142,14 +142,26 @@ export function subscribeExtensionSettings(
 
 /**
  * Whether an issue page may be sent to a host under the allowlist. GitHub
- * keys are `owner/repo#n`; Jira keys are `PROJECT-n`.
+ * keys are `owner/repo#n`; Jira keys are `PROJECT-n`. Slack keys are
+ * `<channel>/<thread ts>` for a thread or the channel ID for a channel page;
+ * Slack entries are `slack:*` (any channel) or `slack:<channel>`; a bare
+ * `slack` stays a Jira project key.
  */
-export function allowlistPermits(allowlist: string[], key: string): boolean {
+export function allowlistPermits(
+  allowlist: string[],
+  reference: { provider: string; key: string },
+): boolean {
   const patterns = allowlist
     .map((line) => line.trim().toLowerCase())
     .filter(Boolean);
   if (patterns.length === 0) return true;
-  const lower = key.toLowerCase();
+  const lower = reference.key.toLowerCase();
+  if (reference.provider === "slack") {
+    const channel = lower.split("/")[0]!;
+    return patterns.some(
+      (pattern) => pattern === "slack:*" || pattern === `slack:${channel}`,
+    );
+  }
   const repository = lower.includes("#") ? lower.split("#")[0]! : null;
   const project = repository === null ? lower.split("-")[0]! : null;
   return patterns.some((pattern) => {

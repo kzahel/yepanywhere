@@ -1,6 +1,6 @@
 # 201 — Slack thread references in Issues & PRs
 
-Status: steps 1–4 landed (2026-12-01); deferred items open.
+Status: steps 1–5 landed (2026-12-01); deferred items open.
 
 ## Problem
 
@@ -72,6 +72,44 @@ section. Selecting a thread does not request a tracker content refresh.
 
 Update the topic's user contract and extraction rules, and the roadmap row.
 
+### 5 — extension: pasted links and Slack channel tabs
+
+Observed 2026-12-01 in Chrome with Slack in the browser: an archives link
+lands on a "Launching TomFit… Redirecting" page that tries the desktop app;
+its browser fallback (`/messages/<channel>/p<ts>?thread_ts=`) ends at
+`https://app.slack.com/client/<team>/<channel>` with the thread pane open.
+Opening a thread from its "N replies" button leaves the URL on the channel
+too. The tab's address therefore names the channel, never the thread; the
+thread ID appears only in the page's markup.
+
+- The side panel has a "Look up a link" field. A pasted issue, PR, Jira or
+  Slack link (or a Slack channel page) is looked up at once; typed text is
+  looked up on Enter. It replaces the tab as the panel's subject until "Back
+  to this tab". An explicit paste is not gated by the allowlist.
+- On `app.slack.com/client/<team>/<channel>` the panel lists the channel's
+  threads that sessions mention, most recent session activity first, by
+  searching `<channel>/` on each active host and merging by identity.
+  Matching uses the channel ID alone, since the client URL carries the team ID
+  where a thread's identity carries the workspace host. Selecting a thread
+  shows its sessions. Untitled threads are named by their start time.
+- The Issues search treats a pasted channel page, or `<channel>/`, as a
+  search for that channel's threads only, filtered before the page limit, so
+  items quoting the channel's links cannot crowd them out. Against an older
+  server, which also matches those quotes, the extension reads up to four
+  pages.
+- The lookup allowlist accepts `slack:<channel>` and `slack:*`. A bare
+  `slack` remains a Jira project key.
+- The panel sends nothing until the saved settings load. Before, it looked up
+  the tab under the default empty allowlist and with every saved host
+  active, including after a toolbar click.
+- A toolbar click authorizes the address it was made on. Slack and GitHub
+  change pages without a load, so the consent ends when the address changes;
+  "Look up this page" likewise answers only for the page it was pressed on.
+  The badge path rechecks the settings just before it sends.
+
+No new permission, page script or route. Reading the open thread from the
+page, a live thread badge and a link context menu stay deferred.
+
 ## Compatibility
 
 No route, field or capability changes. `provider` and `kind` are already
@@ -90,10 +128,11 @@ experimental, default-off Issues & PRs setting.
   an older binary resuming a tagged cursor would replay that source twice. A
   backfill needs an explicit, resumable, bounded operation, and must not queue
   tracker confirmations for references it redelivers.
-- Extension automatic lookup of Slack links. A nonempty lookup allowlist
-  accepts only Jira and GitHub key patterns, so Slack threads are manual-only
-  there.
+- The open thread in a Slack web client tab. Its address names only the
+  channel, so naming the thread needs a read of the page (`scripting` on a
+  granted site, on demand) or a page script that follows the thread pane.
 - Tool calls and tool output as evidence (agent-started threads).
-- Slack `app.slack.com/client/...` URLs and mrkdwn `<url|label>` forms.
+- Slack mrkdwn `<url|label>` forms, and `app.slack.com/client/...` URLs in
+  transcripts (the extension reads them only as channel pages).
 - Extension link context menu for Slack links (tactical 151, deferred).
 - A separate header-menu section for threads.

@@ -190,6 +190,18 @@
 .siteAccess [aria-expanded="true"] .chevron {
   transform: rotate(90deg);
 }
+.paste {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.paste > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pasteSubmit {
+  flex-shrink: 0;
+}
 .hint {
   margin: 0;
   color: var(--text-muted);

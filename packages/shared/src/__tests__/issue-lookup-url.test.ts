@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueLookupUrl } from "../issues.js";
+import { issueLookupUrl, slackChannelPage } from "../issues.js";
 
 describe("issueLookupUrl", () => {
   it("names the item a browser tab shows", () => {
@@ -59,6 +59,23 @@ describe("issueLookupUrl", () => {
     expect(
       issueLookupUrl("https://git.slack.com/team/app/pull/7")?.provider,
     ).toBe("github");
+  });
+
+  it("names the channel Slack's web client shows", () => {
+    expect(
+      slackChannelPage("https://app.slack.com/client/T0CAVTZ936Y/C0CKCMMEU69"),
+    ).toEqual({ team: "T0CAVTZ936Y", channel: "C0CKCMMEU69" });
+    expect(
+      slackChannelPage("https://app.slack.com/client/T1/D0CBKNXBCN6/details")
+        ?.channel,
+    ).toBe("D0CBKNXBCN6");
+    for (const url of [
+      "https://app.slack.com/client/T0CAVTZ936Y",
+      "https://app.slack.com/client/T1/unreads",
+      "http://app.slack.com/client/T1/C1",
+      "https://acme.slack.com/archives/C1/p1795757632725849",
+    ])
+      expect(slackChannelPage(url), url).toBeNull();
   });
 
   it("rejects pages that name no item", () => {

@@ -935,6 +935,8 @@ export class IssueStore {
       sessionActivity?: readonly { sessionId: string; updatedAt: string }[];
       /** Canonical identity: match exactly this item, ignoring `query`. */
       identity?: string;
+      /** Keep only this Slack channel's threads, before LIMIT. */
+      slackChannel?: string;
     } = {},
   ): IssueItem[] {
     // Only these fixed clauses enter SQL. Sort the complete filtered aggregate
@@ -985,6 +987,7 @@ export class IssueStore {
       -- A reference the tracker says does not exist is hidden like a dismissed
       -- one; an exact lookup still finds it.
       AND (?<>'' OR ?=1 OR content.state='available' OR confirm_state IS NOT 'rejected')
+      AND (?='' OR (items.provider='slack' AND ref_key LIKE ? ESCAPE '\\'))
       ORDER BY ${order},ref_key,context,id LIMIT ? OFFSET ?`,
       JSON.stringify(
         (options.sessionActivity ?? []).map(({ sessionId, updatedAt }) => ({
@@ -1006,6 +1009,8 @@ export class IssueStore {
       escaped(query),
       options.identity ?? "",
       dismissed ? 1 : 0,
+      options.slackChannel ?? "",
+      `${(options.slackChannel ?? "").replace(/[\\%_]/g, "\\$&")}/%`,
       limit,
       offset,
     );

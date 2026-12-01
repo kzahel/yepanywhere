@@ -369,6 +369,33 @@ export function issueUrl(value: string): IssueUrlReference | null {
   return null;
 }
 
+/** A Slack channel a browser tab shows, named by its channel ID. */
+export interface SlackChannelPage {
+  team: string;
+  channel: string;
+}
+
+/**
+ * The channel Slack's web client shows, from
+ * `https://app.slack.com/client/<team>/<channel>`. The client keeps the URL on
+ * the channel while a thread pane is open, so this never names a thread.
+ * Lookup only: channel pages are not references.
+ */
+export function slackChannelPage(value: string): SlackChannelPage | null {
+  if (value.length > 4096) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.host !== "app.slack.com") return null;
+  const path = url.pathname.match(
+    /^\/client\/([A-Z0-9]+)\/([CGD][A-Z0-9]+)(?:\/.*)?$/,
+  );
+  return path ? { team: path[1]!, channel: path[2]! } : null;
+}
+
 /**
  * The item a browser tab is showing. Beyond {@link issueUrl}, a Jira board,
  * backlog or search page names its open issue in `selectedIssue`. Lookup only:

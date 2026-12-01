@@ -463,7 +463,9 @@ recognized on `github.*` hosts; `/pull/N` URLs also identify PRs on other hosts.
 A Slack link is `https://<workspace>.slack.com/archives/<channel>/p<ts>`
 (Enterprise Grid: `<workspace>.enterprise.slack.com`), optionally with a
 valid `thread_ts`; other Slack URL shapes, including `app.slack.com` client
-paths, are not references. Its item is the thread: `thread_ts` when present,
+paths, are not references. A client path names a channel, and searching it
+lists that channel's threads (keys starting `<channel>/`); the browser
+extension uses this for Slack tabs. Its item is the thread: `thread_ts` when present,
 otherwise the linked message itself. Identity is
 `slack:<host>:<channel>:<thread ts>`, key `<channel>/<thread ts>`, provider
 `slack`, kind `thread`, and the URL is the root message's link. A mention of

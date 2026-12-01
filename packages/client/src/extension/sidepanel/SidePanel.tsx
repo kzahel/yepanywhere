@@ -3,14 +3,22 @@ import {
   issueLookupUrl,
   type IssueItem,
   type IssueUrlReference,
+  slackChannelPage,
 } from "@yep-anywhere/shared";
-import { type MouseEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { ProviderBadge } from "../../components/ProviderBadge";
 import { SessionProviderPhasePill } from "../../components/SessionProviderPhase";
 import { NotificationBadge } from "../../components/StatusBadge";
 import { ThinkingIndicator } from "../../components/ThinkingIndicator";
 import { Badge } from "../../components/ui/Badge";
 import { Button, ButtonBase, IconButton } from "../../components/ui/Button";
+import { Field, TextInput } from "../../components/ui/Field";
 import { useI18n } from "../../i18n";
 import { formatBriefAge } from "../../lib/sessionAge";
 import { loadSavedHosts, type SavedHost } from "../../lib/hostStorage";
@@ -35,9 +43,11 @@ import {
   loadAttention,
   lookupIssue,
   lookupSessionIssues,
+  lookupSlackChannel,
   type PanelSession,
   type SessionIssues,
   type SessionRoute,
+  type SlackChannelLookup,
   sessionPageRoute,
   sessionPath,
 } from "../lookup";
@@ -71,15 +81,21 @@ const GROUP_KEYS: readonly GroupKey[] = [
 type PageContext =
   | { kind: "idle" }
   | { kind: "lookup"; lookup: IssueLookup }
+  | { kind: "channel"; channel: SlackChannelLookup }
   | { kind: "session"; issues: SessionIssues };
 
-function useExtensionSettings(): ExtensionSettings {
-  const [settings, setSettings] = useState(DEFAULT_EXTENSION_SETTINGS);
+/**
+ * The saved settings, and whether they have loaded. Until they have, the
+ * defaults stand in for display only: automatic lookup waits for the saved
+ * allowlist rather than sending a page under the empty default.
+ */
+function useExtensionSettings(): [ExtensionSettings, boolean] {
+  const [settings, setSettings] = useState<ExtensionSettings | null>(null);
   useEffect(() => {
     void loadExtensionSettings().then(setSettings);
     return subscribeExtensionSettings(setSettings);
   }, []);
-  return settings;
+  return [settings ?? DEFAULT_EXTENSION_SETTINGS, settings !== null];
 }
 
 /** Saved hosts in this extension origin's localStorage, kept current. */
@@ -264,15 +280,44 @@ function SessionIssueList({
   );
 }
 
-function IssueRow({ item, onOpen }: { item: IssueItem; onOpen: () => void }) {
+/** When a Slack thread started, from its root timestamp. */
+function slackThreadStart(item: IssueItem): Date | null {
+  if (item.provider !== "slack") return null;
+  const seconds = Number(item.key.split("/")[1]);
+  return Number.isFinite(seconds) ? new Date(seconds * 1000) : null;
+}
+
+function IssueRow({
+  item,
+  onOpen,
+  actionLabel,
+}: {
+  item: IssueItem;
+  onOpen: () => void;
+  actionLabel?: string;
+}) {
   const { t } = useI18n();
-  const title = item.title ?? item.confirmation?.title;
+  const started = slackThreadStart(item);
+  // An untitled Slack thread is named by when it started.
+  const title =
+    item.title ??
+    item.confirmation?.title ??
+    (started
+      ? t("extensionPanelSlackThreadFrom", {
+          date: started.toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        })
+      : null);
   return (
     <li>
       <SelectableCard
         size="compact"
         className={styles.row}
-        aria-label={t("extensionPanelOpenIssue", { key: item.key })}
+        aria-label={
+          actionLabel ?? t("extensionPanelOpenIssue", { key: item.key })
+        }
         disabled={!item.url}
         onClick={onOpen}
       >
@@ -390,6 +435,154 @@ function SessionContext({
   );
 }
 
+/**
+ * A link typed or pasted into the panel, looked up instead of the tab. Typing
+ * only edits the field; the lookup starts on Enter or a paste.
+ */
+function PasteLookup({ onLookUp }: { onLookUp: (url: string) => void }) {
+  const { t } = useI18n();
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const submit = (text: string) => {
+    const url = text.trim();
+    if (!url) return;
+    if (issueLookupUrl(url) || slackChannelPage(url)) {
+      setValue("");
+      setInvalid(false);
+      onLookUp(url);
+    } else setInvalid(true);
+  };
+  return (
+    <form
+      className={styles.paste}
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        submit(value);
+      }}
+    >
+      <Field
+        label={t("extensionPanelPasteLabel")}
+        error={invalid ? t("extensionPanelPasteUnrecognized") : undefined}
+      >
+        <TextInput
+          size="small"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("extensionPanelPastePlaceholder")}
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value);
+            if (invalid) setInvalid(false);
+          }}
+          onPaste={(event) => {
+            // A link pasted over the whole field is looked up at once; a
+            // paste into part of the text only edits it.
+            const pasted = event.clipboardData.getData("text");
+            const field = event.currentTarget;
+            const replacesAll =
+              field.selectionStart === 0 &&
+              field.selectionEnd === field.value.length;
+            if (!pasted.trim() || !replacesAll) return;
+            event.preventDefault();
+            setValue(pasted);
+            submit(pasted);
+          }}
+        />
+      </Field>
+      <Button type="submit" className={styles.pasteSubmit}>
+        {t("extensionPanelPasteSubmit")}
+      </Button>
+    </form>
+  );
+}
+
+/** Threads of the Slack channel in the tab that sessions mention. */
+function ChannelContext({
+  channel,
+  lookup,
+  wanted,
+  pending,
+  loading,
+  onLookUp,
+  onShowThread,
+}: {
+  channel: string;
+  lookup: SlackChannelLookup | null;
+  wanted: boolean;
+  /** Settings have not loaded, so whether to look up is not yet known. */
+  pending: boolean;
+  loading: boolean;
+  onLookUp: () => void;
+  onShowThread: (item: IssueItem) => void;
+}) {
+  const { t } = useI18n();
+  const answered = lookup?.hosts.some((answer) => answer.status === "ok");
+  return (
+    <>
+      <section
+        className={styles.context}
+        aria-label={t("extensionPanelSlackChannel", { channel })}
+      >
+        <div className={styles.contextKey}>
+          <IssueTypeBadge
+            item={{
+              id: channel,
+              key: channel,
+              title: null,
+              url: null,
+              provider: "slack",
+              kind: "thread",
+              sessionCount: 0,
+              unresolved: false,
+            }}
+          />
+          <span>{channel}</span>
+        </div>
+        <p>
+          {!wanted
+            ? pending
+              ? ""
+              : t("extensionPanelLookupOff")
+            : loading && !lookup
+              ? t("extensionPanelLookingUp")
+              : !lookup || !answered
+                ? ""
+                : lookup.threads.length === 0
+                  ? t("extensionPanelChannelNoThreads")
+                  : lookup.threads.length === 1
+                    ? t("extensionPanelChannelThreadsOne")
+                    : t("extensionPanelChannelThreads", {
+                        count: lookup.threads.length,
+                      })}
+        </p>
+      </section>
+      {!wanted && !pending && (
+        <Button variant="primary" onClick={onLookUp}>
+          {t("extensionPanelLookUp")}
+        </Button>
+      )}
+      {lookup && lookup.threads.length > 0 && (
+        <ul
+          className={styles.list}
+          aria-label={t("extensionPanelChannelThreadList", { channel })}
+        >
+          {lookup.threads.map((item) => (
+            <IssueRow
+              key={item.id}
+              item={item}
+              actionLabel={t("extensionPanelShowThreadSessions", {
+                key: item.key,
+              })}
+              onOpen={() => onShowThread(item)}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function issueBadgeItem(reference: IssueUrlReference): IssueItem {
   return {
     id: reference.identity,
@@ -425,7 +618,7 @@ async function guessProject(
 
 export function SidePanel() {
   const { t } = useI18n();
-  const settings = useExtensionSettings();
+  const [settings, settingsLoaded] = useExtensionSettings();
   const savedHosts = useSavedHosts();
   const hosts = activeHosts(savedHosts, settings);
   const hostKey = hosts
@@ -433,20 +626,32 @@ export function SidePanel() {
     .join(",");
   const tab = useCurrentTab();
   const [manualUrl, setManualUrl] = useState<string>();
+  // A pasted link, or a channel thread picked from the list, replaces the
+  // tab as what the panel looks up until the user returns to the tab.
+  const [chosenUrl, setChosenUrl] = useState<string>();
   const [page, setPage] = useState<PageContext>({ kind: "idle" });
   const [groups, setGroups] = useState<AttentionView | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
 
-  const reference = tab.url ? issueLookupUrl(tab.url) : null;
-  const route = tab.url ? sessionPageRoute(tab.url) : null;
-  const lookupWanted =
-    !!reference &&
-    !!tab.url &&
-    (tab.clicked ||
-      manualUrl === tab.url ||
-      (settings.automaticLookup &&
-        allowlistPermits(settings.lookupAllowlist, reference.key)));
+  const subject = chosenUrl ?? tab.url;
+  const reference = subject ? issueLookupUrl(subject) : null;
+  const channel =
+    !reference && subject ? (slackChannelPage(subject)?.channel ?? null) : null;
+  const route = !chosenUrl && tab.url ? sessionPageRoute(tab.url) : null;
+  // What the user asked for explicitly is looked up regardless of settings.
+  const explicit =
+    !!chosenUrl || (!!tab.url && (tab.clicked || manualUrl === tab.url));
+  const automatic = (pageReference: { provider: string; key: string }) =>
+    settingsLoaded &&
+    settings.automaticLookup &&
+    allowlistPermits(settings.lookupAllowlist, pageReference);
+  const lookupWanted = !!reference && (explicit || automatic(reference));
+  const channelWanted =
+    !!channel && (explicit || automatic({ provider: "slack", key: channel }));
+  // Until settings load, neither the allowlist nor the active hosts are
+  // known, so nothing is sent.
+  const lookupPending = !settingsLoaded;
   // The groups follow the page context on every page; "recent" only narrows
   // which of them show, so it needs no reload.
   const showGroups = settings.panelFallback !== "none";
@@ -456,8 +661,8 @@ export function SidePanel() {
   // every render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshCount is the on-demand trigger and hostKey identifies hosts.
   useEffect(() => {
-    if (hosts.length === 0) return;
-    const url = tab.url;
+    if (hosts.length === 0 || !settingsLoaded) return;
+    const url = subject;
     let cancelled = false;
     let inFlight = false;
     let rechecks = 0;
@@ -483,6 +688,13 @@ export function SidePanel() {
           inboxes,
         });
         if (!cancelled && lookup) setPage({ kind: "lookup", lookup });
+      } else if (channelWanted && url) {
+        const channelPage = slackChannelPage(url);
+        if (!channelPage) return;
+        const found = await lookupSlackChannel(channelPage, hosts, {
+          includeDismissed: settings.includeDismissed,
+        });
+        if (!cancelled) setPage({ kind: "channel", channel: found });
       } else if (!cancelled) setPage({ kind: "idle" });
     };
     const load = async () => {
@@ -522,9 +734,11 @@ export function SidePanel() {
       clearTimeout(followUp);
     };
   }, [
+    settingsLoaded,
     hostKey,
-    tab.url,
+    subject,
     lookupWanted,
+    channelWanted,
     settings.includeDismissed,
     showGroups,
     refreshCount,
@@ -542,6 +756,12 @@ export function SidePanel() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the URL is the trigger, not an input.
   useEffect(() => {
     setPage({ kind: "idle" });
+  }, [subject]);
+
+  // "Look up this page" answers for the page it was pressed on only.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the URL is the trigger, not an input.
+  useEffect(() => {
+    setManualUrl(undefined);
   }, [tab.url]);
 
   const open = useCallback(
@@ -602,9 +822,10 @@ export function SidePanel() {
   const showHost = hosts.length > 1;
   const lookup = page.kind === "lookup" ? page.lookup : null;
   const session = page.kind === "session" ? page.issues : null;
+  const channelLookup = page.kind === "channel" ? page.channel : null;
   const attention = showGroups ? groups : null;
   const answers = [
-    ...(lookup?.hosts ?? session?.hosts ?? []),
+    ...(lookup?.hosts ?? session?.hosts ?? channelLookup?.hosts ?? []),
     ...(attention?.hosts ?? []),
   ];
   const sessionAnswered = !!session?.host && session.hosts[0]?.status === "ok";
@@ -744,6 +965,14 @@ export function SidePanel() {
               </section>
             )}
 
+            <PasteLookup onLookUp={setChosenUrl} />
+
+            {chosenUrl && (
+              <Button onClick={() => setChosenUrl(undefined)}>
+                {t("extensionPanelBackToTab")}
+              </Button>
+            )}
+
             {reference && (
               <section className={styles.context} aria-label={reference.key}>
                 <div className={styles.contextKey}>
@@ -758,7 +987,9 @@ export function SidePanel() {
                   )}
                 <p>
                   {!lookupWanted
-                    ? t("extensionPanelLookupOff")
+                    ? lookupPending
+                      ? ""
+                      : t("extensionPanelLookupOff")
                     : loading && !lookup
                       ? t("extensionPanelLookingUp")
                       : !lookup
@@ -780,7 +1011,21 @@ export function SidePanel() {
               </section>
             )}
 
-            {reference && !lookupWanted && (
+            {channel && (
+              <ChannelContext
+                channel={channel}
+                lookup={channelLookup}
+                wanted={channelWanted}
+                pending={lookupPending}
+                loading={loading}
+                onLookUp={() => setManualUrl(tab.url)}
+                onShowThread={(item) => {
+                  if (item.url) setChosenUrl(item.url);
+                }}
+              />
+            )}
+
+            {reference && !lookupWanted && !lookupPending && (
               <Button variant="primary" onClick={() => setManualUrl(tab.url)}>
                 {t("extensionPanelLookUp")}
               </Button>
@@ -828,7 +1073,7 @@ export function SidePanel() {
               />
             )}
 
-            {tab.url && !reference && !route && (
+            {tab.url && !reference && !channel && !route && (
               <p className={styles.hint}>{t("extensionPanelNoIssue")}</p>
             )}
 

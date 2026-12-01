@@ -19,6 +19,7 @@ import {
   DEFAULT_ISSUE_STATUS_COMMENT_TTL_SECONDS,
   ISSUE_CONTENT_TTL_SECONDS,
   ISSUE_STATUS_COMMENT_TTL_SECONDS,
+  slackChannelPage,
 } from "@yep-anywhere/shared";
 
 /** Rejects a confirmation block rather than storing a half-configured one. */
@@ -55,6 +56,18 @@ function blocklist(value: unknown): string[] | undefined | null {
   return [
     ...new Set((value as string[]).map((name) => name.toUpperCase())),
   ].sort();
+}
+
+/**
+ * The Slack channel whose threads a search asks for: a Slack web client page,
+ * or `<channel>/`, the key prefix the extension sends. Such a search lists
+ * only that channel's threads, so other items that quote one of its links
+ * cannot crowd them out of a page.
+ */
+function slackChannelSearch(query: string): string | undefined {
+  return (
+    slackChannelPage(query)?.channel ?? query.match(/^([CGD][A-Z0-9]+)\/$/)?.[1]
+  );
 }
 
 export function createIssueRoutes(
@@ -251,8 +264,9 @@ export function createIssueRoutes(
     )
       return c.json({ error: "Invalid search or pagination" }, 400);
     const sessionId = c.req.query("sessionId") ?? "";
+    const slackChannel = slackChannelSearch(query);
     const listed = indexer.store.list(
-      issueUrl(query)?.url ?? query,
+      issueUrl(query)?.url ?? (slackChannel ? `${slackChannel}/` : query),
       c.req.query("projectId") ?? "",
       sessionId,
       c.req.query("dismissed") === "1",
@@ -263,6 +277,7 @@ export function createIssueRoutes(
         sessionActivity:
           sort === "key" ? [] : await sessionCatalog(sessionId || undefined),
         identity: ref,
+        slackChannel,
       },
     );
     const { items, refreshing } = statuses?.annotate(listed) ?? {

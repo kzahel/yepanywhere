@@ -229,26 +229,35 @@ async function cachedCount(
   return count;
 }
 
+/** Whether the current settings let this page be sent automatically. */
+function automaticLookupPermits(reference: {
+  provider: string;
+  key: string;
+}): boolean {
+  return (
+    settings.automaticLookup &&
+    settings.badge !== "off" &&
+    allowlistPermits(settings.lookupAllowlist, reference)
+  );
+}
+
 async function lookUpTab(tabId: number, url: string | undefined) {
   await settingsReady;
   const reference = url ? issueLookupUrl(url) : null;
-  if (
-    !url ||
-    !reference ||
-    !settings.automaticLookup ||
-    settings.badge === "off" ||
-    !allowlistPermits(settings.lookupAllowlist, reference.key)
-  ) {
+  if (!url || !reference || !automaticLookupPermits(reference)) {
     await setBadge(tabId, "");
     return;
   }
   const hosts = activeHosts(await loadMirroredHosts(), settings);
   if (hosts.length === 0) return;
   const count = await cachedCount(reference.identity, () =>
-    countIssueSessions(url, hosts, {
-      includeDismissed: settings.includeDismissed,
-      credentials: mirroredHostCredentials,
-    }),
+    // Settings can change while hosts load; check again before sending.
+    automaticLookupPermits(reference)
+      ? countIssueSessions(url, hosts, {
+          includeDismissed: settings.includeDismissed,
+          credentials: mirroredHostCredentials,
+        })
+      : Promise.resolve(null),
   );
   // The tab may have moved on while the hosts answered.
   const current = await chrome.tabs.get(tabId).catch(() => null);
