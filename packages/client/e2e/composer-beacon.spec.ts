@@ -120,12 +120,13 @@ test("composer beacon acknowledges real sends and leaves typing and title option
       "Transcript turn 159. Keep the composer responsive while this history is mounted.",
       { exact: true },
     );
-    await expect(transcriptText).toBeVisible({ timeout: 15_000 });
-    await expect(transcript.locator("[data-message-list]")).not.toHaveAttribute(
-      "aria-busy",
-      "true",
-      { timeout: 15_000 },
-    );
+    const waitForTranscript = async () => {
+      await expect(transcriptText).toBeVisible({ timeout: 15_000 });
+      await expect(
+        transcript.locator("[data-message-list]"),
+      ).not.toHaveAttribute("aria-busy", "true", { timeout: 15_000 });
+    };
+    await waitForTranscript();
     // Run 45484393274 reached the 5 s action limit after transcript hydration.
     await composer.fill("mid draft", { timeout: 15_000 });
     await composer.evaluate((element) =>
@@ -251,8 +252,10 @@ test("composer beacon acknowledges real sends and leaves typing and title option
     await expect(setting).not.toBeChecked();
     await page.goto(`${origin}/projects/${projectId}/sessions/beacon-session`);
     await expect(composer).toBeVisible({ timeout: 30_000 });
-    await composer.focus();
+    await waitForTranscript();
+    await expect(composer).not.toBeFocused();
     await page.keyboard.press("Control+Alt+Shift+F8");
+    await expect(composer).not.toBeFocused();
     await expect(page).not.toHaveTitle(/\[YA1/);
     expect(errors).toEqual([]);
   } finally {
