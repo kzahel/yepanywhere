@@ -211,9 +211,20 @@ test("uploads join begun drafts and typing holds the countdown without losing ke
     .poll(() => api.store.read("", slot).snapshot.payload.attachments.length)
     .toBe(0);
 
+  const beginDraft = async (text: string) => {
+    await expect(input).toHaveValue("");
+    await input.pressSequentially(text, { delay: 20 });
+    // Uploading into an unsaved draft would arm the auto-send countdown.
+    await expect
+      .poll(() => api.store.read("", slot).snapshot.payload.fields.text, {
+        timeout: 10_000,
+      })
+      .toBe(text);
+  };
+
   // Keep change-index replies stale: Send must still collect a received file
   // whose preview hasn't made it through background reconciliation yet.
-  await input.pressSequentially("Another pair", { delay: 20 });
+  await beginDraft("Another pair");
   const visible = await upload();
   await expect(page.getByText("screenshot.txt", { exact: true })).toHaveCount(
     1,
@@ -235,7 +246,7 @@ test("uploads join begun drafts and typing holds the countdown without losing ke
     .poll(() => api.store.read("", slot).snapshot.payload.attachments.length)
     .toBe(0);
   await page.unroute("**/api/drafts/index**");
-  await input.pressSequentially("Keep only the new capture", { delay: 20 });
+  await beginDraft("Keep only the new capture");
   await upload();
   await expect(page.getByText("screenshot.txt", { exact: true })).toHaveCount(
     1,
@@ -255,5 +266,6 @@ test("uploads join begun drafts and typing holds the countdown without losing ke
   await expect
     .poll(() => api.store.read("", slot).snapshot.payload.attachments.length)
     .toBe(0);
+  expect(sends).toBe(0);
   expect(errors).toEqual([]);
 });
