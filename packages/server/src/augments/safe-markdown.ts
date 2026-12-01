@@ -21,6 +21,7 @@ import MarkdownIt, {
 import sanitizeHtml from "sanitize-html";
 import type { CitationRenderOptions } from "./citation-sources.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
+import { decodeMarkdownDestinationPath } from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
@@ -924,15 +925,9 @@ function siteRelativeReference(href: string): string | null {
  */
 function resolveLocalMarkdownHref(
   href: string,
-  options: { parentSegments?: boolean } = {},
+  options: { parentSegments?: boolean; fileUrls?: boolean } = {},
 ): LocalPathReference | null {
-  const normalizedHref = href.trim();
-  let trimmed = normalizedHref;
-  try {
-    trimmed = decodeURIComponent(normalizedHref);
-  } catch {
-    // Preserve malformed percent sequences as literal path characters.
-  }
+  const trimmed = decodeMarkdownDestinationPath(href, options.fileUrls);
   if (!trimmed) {
     return null;
   }
@@ -1366,12 +1361,18 @@ function renderLinkOpen(
   const token = tokens[index];
   if (!token) return "";
   const href = String(token.attrGet("href") ?? "");
-  const titleValue = token.attrGet("title");
-  const title = titleValue === null ? undefined : String(titleValue);
+  const title = token.attrGet("title")?.toString();
+  const projectOptions = activeRenderOptions.projectFileLinks;
   const siteHref = documentFragmentHref(href) ?? siteRelativeReference(href);
   const localPath =
     siteHref === null
-      ? resolveLocalMarkdownHref(href, { parentSegments: true })
+      ? resolveLocalMarkdownHref(href, {
+          parentSegments: true,
+          fileUrls:
+            !!projectOptions &&
+            !projectOptions.publicShare &&
+            activeRenderOptions.localFileBasePath === undefined,
+        })
       : null;
   let open = "";
   let close = "";
@@ -1383,7 +1384,6 @@ function renderLinkOpen(
       open = parts.open;
       close = parts.close;
     } else {
-      const projectOptions = activeRenderOptions.projectFileLinks;
       const projectTarget = projectOptions
         ? resolveProjectFileCodeReference(
             formatLocalPathReference(localPath),
