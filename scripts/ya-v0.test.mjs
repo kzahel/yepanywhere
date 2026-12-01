@@ -79,7 +79,7 @@ test("resolveConnection enforces strict env precedence and fails closed", () => 
   );
   assert.equal(unixConn.transport, "unix");
   assert.equal(unixConn.socketPath, "/tmp/ya.sock");
-  assert.equal(unixConn.token, "tok-1");
+  assert.equal(unixConn.authorization, "Bearer tok-1");
   assert.equal(unixConn.customHeader, false);
 
   const serverConn = resolveConnection(
@@ -88,7 +88,7 @@ test("resolveConnection enforces strict env precedence and fails closed", () => 
   );
   assert.equal(serverConn.transport, "http");
   assert.equal(serverConn.baseUrl, "http://127.0.0.1:3400");
-  assert.equal(serverConn.token, "srv");
+  assert.equal(serverConn.authorization, "Bearer srv");
   assert.equal(serverConn.customHeader, true);
 });
 
@@ -116,6 +116,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
   let capturedCreate = null;
 
   const server = createMockServer(({ req, res, url, body }) => {
+    assert.equal(req.headers.host, "127.0.0.1");
     assert.equal(req.headers.authorization, "Bearer secret-tok");
     res.setHeader("Content-Type", "application/json");
 
@@ -261,7 +262,10 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
         "10",
       ],
       {
-        env: { AGENT_YA_V0_SOCKET: sockPath, AGENT_YA_V0_TOKEN: "secret-tok" },
+        env: {
+          AGENT_YA_V0_SOCKET: sockPath,
+          AGENT_YA_V0_AUTHORIZATION: "Bearer secret-tok",
+        },
         input: "Implement X",
       },
     );

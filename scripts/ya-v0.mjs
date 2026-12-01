@@ -39,19 +39,28 @@ export class CliError extends Error {
 }
 
 export function resolveConnection(flags, env = process.env) {
-  const socketPath =
-    flags.socket?.trim() || env.AGENT_YA_V0_SOCKET?.trim() || "";
-  const explicitUrl = flags.url?.trim() || "";
-  const v0Url = env.AGENT_YA_V0_URL?.trim() || "";
+  const explicitSocket = flags.socket?.trim();
+  const launchSocket = env.AGENT_YA_V0_SOCKET?.trim();
+  const socketPath = explicitSocket || launchSocket;
+  const explicitUrl = flags.url?.trim().replace(/\/+$/, "");
+  const v0Url = env.AGENT_YA_V0_URL?.trim().replace(/\/+$/, "");
   const serverUrl = env.AGENT_SERVER_URL?.trim() || "";
   const explicitToken = flags.token?.trim() || "";
+  const launchAuthorization = env.AGENT_YA_V0_AUTHORIZATION?.trim() || "";
+  const launchToken = env.AGENT_YA_V0_TOKEN?.trim() || "";
+  const serverToken = env.AGENT_SERVER_TOKEN?.trim() || "";
+  const bearer = (token) => (token ? `Bearer ${token}` : "");
+  const explicitAuthorization = bearer(explicitToken);
 
-  if (flags.socket?.trim()) {
+  if (explicitSocket || (!explicitUrl && socketPath)) {
     return {
       transport: "unix",
       socketPath,
-      baseUrl: "http://localhost",
-      token: explicitToken || env.AGENT_YA_V0_TOKEN?.trim() || "",
+      baseUrl: "http://127.0.0.1",
+      authorization:
+        explicitAuthorization ||
+        (socketPath === launchSocket ? launchAuthorization : "") ||
+        bearer(launchToken),
       customHeader: false,
     };
   }
@@ -59,30 +68,21 @@ export function resolveConnection(flags, env = process.env) {
     return {
       transport: "http",
       socketPath: "",
-      baseUrl: explicitUrl.replace(/\/+$/, ""),
-      token:
-        explicitToken ||
-        env.AGENT_YA_V0_TOKEN?.trim() ||
-        env.AGENT_SERVER_TOKEN?.trim() ||
-        "",
+      baseUrl: explicitUrl,
+      authorization:
+        explicitAuthorization ||
+        (!launchSocket && explicitUrl === v0Url ? launchAuthorization : "") ||
+        bearer(launchToken || serverToken),
       customHeader: true,
-    };
-  }
-  if (socketPath) {
-    return {
-      transport: "unix",
-      socketPath,
-      baseUrl: "http://localhost",
-      token: explicitToken || env.AGENT_YA_V0_TOKEN?.trim() || "",
-      customHeader: false,
     };
   }
   if (v0Url) {
     return {
       transport: "http",
       socketPath: "",
-      baseUrl: v0Url.replace(/\/+$/, ""),
-      token: explicitToken || env.AGENT_YA_V0_TOKEN?.trim() || "",
+      baseUrl: v0Url,
+      authorization:
+        explicitAuthorization || launchAuthorization || bearer(launchToken),
       customHeader: false,
     };
   }
@@ -91,7 +91,7 @@ export function resolveConnection(flags, env = process.env) {
       transport: "http",
       socketPath: "",
       baseUrl: serverUrl.replace(/\/+$/, ""),
-      token: explicitToken || env.AGENT_SERVER_TOKEN?.trim() || "",
+      authorization: explicitAuthorization || bearer(serverToken),
       customHeader: true,
     };
   }
@@ -121,7 +121,7 @@ export function requestJson(
   const reqHeaders = {
     Accept: "application/json",
     ...(conn.customHeader ? { "X-Yep-Anywhere": "true" } : {}),
-    ...(conn.token ? { Authorization: `Bearer ${conn.token}` } : {}),
+    ...(conn.authorization ? { Authorization: conn.authorization } : {}),
     ...(payload !== null
       ? {
           "Content-Type": "application/json",
@@ -140,7 +140,7 @@ export function requestJson(
         socketPath: conn.socketPath,
         path: fullPath,
         method,
-        headers: reqHeaders,
+        headers: { Host: new URL(conn.baseUrl).host, ...reqHeaders },
         timeout: timeoutMs,
       };
     } else {
