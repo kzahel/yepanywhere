@@ -85,3 +85,15 @@ these runs did not record dispatch, input or frame attribution. The probe now
 records those phases and checks focus on each acknowledgement. Its shared-CI
 ceiling is 500 ms (3.8 times the observed maximum), with 100 ms target-miss
 annotations and the 100 ms controlled-host gate.
+
+On December 1, Local Access at phone width retained all 28 hostname prefixes
+but recorded 236.5 ms on the sixth key after releasing an independent settings
+save. The previous two phone runs measured 33.0 and 29.9 ms. Desktop maxima
+were 33.4, 34.8 and 30.2 ms. See
+[46606940659](https://github.com/kzahel/yepanywhere/actions/runs/46606940659),
+[46610761677](https://github.com/kzahel/yepanywhere/actions/runs/46610761677),
+and [46613280366](https://github.com/kzahel/yepanywhere/actions/runs/46613280366/job/142523691473).
+The phone hostname window uses the 500 ms shared-CI ceiling (2.1 times the
+observed maximum) and retains the 100 ms controlled-host gate. Both hostname
+windows now record timing phases, focus, and every measured target miss.
+The trace establishes when the stall occurred. Its cause remains open.

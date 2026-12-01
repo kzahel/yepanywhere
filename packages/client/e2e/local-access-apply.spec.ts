@@ -1,6 +1,11 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, TestInfo } from "@playwright/test";
 import type { NetworkBindingState } from "../src/api/networkBindingClient.js";
 import { expect, test } from "./fixtures.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+  typingAckTargetMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 // The browser owns layout, form submission and actual sequential input. HTTP
@@ -12,7 +17,7 @@ for (const viewport of [
   test(`Local Access scopes pending changes and retains typing at ${viewport.name}`, async ({
     page,
     baseURL,
-  }) => {
+  }, testInfo) => {
     let binding: NetworkBindingState = {
       localhost: { port: 3400, overriddenByCli: false },
       network: {
@@ -118,8 +123,16 @@ for (const viewport of [
         name: "Allowed Hostnames",
         exact: true,
       });
-      await typeAndMeasure(hosts, "devbox.example,other.example", (index) => {
-        if (index === 5) release();
+      await typeAndMeasure(hosts, "devbox.example,other.example", {
+        beforeKey: (index) => {
+          if (index === 5) release();
+        },
+        diagnostics: {
+          testInfo,
+          name: `local-access-hostnames-${viewport.name}`,
+          limitMs:
+            viewport.name === "phone" ? typingAckLimitMs : typingAckTargetMs,
+        },
       });
       await expect(apply).toBeVisible();
       await expect(
@@ -197,16 +210,26 @@ for (const viewport of [
   });
 }
 
+type TypingSample = { ms: number; value: string; focused: boolean };
+type MeasuredInput = HTMLInputElement & { samples: TypingSample[] };
+
 async function typeAndMeasure(
   field: Locator,
   text: string,
-  between: (index: number) => void = () => {},
+  {
+    beforeKey,
+    diagnostics,
+  }: {
+    beforeKey?: (index: number) => void;
+    diagnostics?: { testInfo: TestInfo; name: string; limitMs: number };
+  } = {},
 ) {
   await field.focus();
+  const record = diagnostics
+    ? await startTypingDiagnostics(field, { limitMs: diagnostics.limitMs })
+    : undefined;
   await field.evaluate((element) => {
-    const input = element as HTMLInputElement & {
-      samples: { ms: number; value: string }[];
-    };
+    const input = element as MeasuredInput;
     input.samples = [];
     input.addEventListener("keydown", (event) => {
       const start = event.timeStamp;
@@ -219,6 +242,7 @@ async function typeAndMeasure(
               input.samples.push({
                 ms: performance.now() - start,
                 value: input.value === expected ? input.value : "lost",
+                focused: input.ownerDocument.activeElement === input,
               });
             }),
           );
@@ -228,34 +252,31 @@ async function typeAndMeasure(
     });
   });
   for (let index = 0; index < text.length; index++) {
-    between(index);
+    beforeKey?.(index);
     await field.page().keyboard.type(text[index] ?? "");
     await expect
       .poll(() =>
-        field.evaluate(
-          (element) =>
-            (element as HTMLInputElement & { samples: unknown[] }).samples
-              .length,
-        ),
+        field.evaluate((element) => (element as MeasuredInput).samples.length),
       )
       .toBe(index + 1);
   }
   const samples = await field.evaluate(
-    (element) =>
-      (
-        element as HTMLInputElement & {
-          samples: { ms: number; value: string }[];
-        }
-      ).samples,
+    (element) => (element as MeasuredInput).samples,
   );
+  const maxMs = Math.max(...samples.map((sample) => sample.ms));
+  if (diagnostics && record)
+    await record(diagnostics.testInfo, diagnostics.name, samples, maxMs);
   expect(samples.map((sample) => sample.value)).toEqual(
     [...text].map((_, index) => text.slice(0, index + 1)),
   );
-  console.log(
-    `Local Access ${text.length} keys: maximum acknowledgement ${Math.max(...samples.map((sample) => sample.ms)).toFixed(1)} ms`,
-  );
   expect(
-    Math.max(...samples.map((sample) => sample.ms)),
+    samples.every((sample) => sample.focused),
     JSON.stringify(samples),
-  ).toBeLessThan(100);
+  ).toBe(true);
+  console.log(
+    `Local Access ${text.length} keys: maximum acknowledgement ${maxMs.toFixed(1)} ms`,
+  );
+  expect(maxMs, JSON.stringify(samples)).toBeLessThan(
+    diagnostics?.limitMs ?? typingAckTargetMs,
+  );
 }
