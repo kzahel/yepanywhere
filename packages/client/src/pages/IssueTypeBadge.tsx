@@ -7,14 +7,17 @@ export function IssueTypeBadge({ item }: { item: IssueItem }) {
   const { t } = useI18n();
   const jira = item.provider === "jira";
   const pr = item.provider === "github" && item.kind === "pr";
+  const slack = item.provider === "slack";
   const issue = item.kind === "issue";
   const typeColor = jira
     ? "#1d4ed8"
     : pr
       ? "#7e22ce"
-      : issue
-        ? "#0f766e"
-        : undefined;
+      : slack
+        ? "#611f69"
+        : issue
+          ? "#0f766e"
+          : undefined;
   const icon = (
     <svg
       width="12"
@@ -34,6 +37,8 @@ export function IssueTypeBadge({ item }: { item: IssueItem }) {
           <circle cx="12" cy="13" r="1.5" />
           <path d="M4 4.5v7M9 2h1a2 2 0 0 1 2 2v7.5M9 2l2-2M9 2l2 2" />
         </>
+      ) : slack ? (
+        <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
       ) : (
         <>
           <circle cx="8" cy="8" r="6" />
@@ -52,9 +57,11 @@ export function IssueTypeBadge({ item }: { item: IssueItem }) {
         ? "Jira"
         : pr
           ? t("issuesTypePr")
-          : item.provider === "github"
-            ? t(issue ? "issuesTypeGithubIssue" : "issuesTypeGithubReference")
-            : item.provider}
+          : slack
+            ? t("issuesTypeSlackThread")
+            : item.provider === "github"
+              ? t(issue ? "issuesTypeGithubIssue" : "issuesTypeGithubReference")
+              : item.provider}
     </Badge>
   );
 }

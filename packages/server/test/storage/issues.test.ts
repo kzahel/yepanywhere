@@ -202,6 +202,50 @@ describe("durable issue evidence", () => {
       item,
     ]);
   });
+  it("tracks a Slack thread from any of its message links without asking a tracker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ya-issues-"));
+    dirs.push(dir);
+    const service = new DiscoverySqliteService({ dataDir: dir });
+    services.push(service);
+    const database = service.getDatabase();
+    const store = new IssueStore(database, () => ({
+      enabled: true,
+      scope: "viewed",
+      recentDays: 7,
+      confirmation: { enabled: true, jiraSite: "", jiraEmail: "" },
+    }));
+    const root =
+      "https://acme.slack.com/archives/C0CKCMMEU69/p1795757632725849";
+    const reply =
+      "https://acme.slack.com/archives/C0CKCMMEU69/p1795773552435189?thread_ts=1795757632.725849&cid=C0CKCMMEU69";
+    store.capture(
+      { sessionId: "started", projectId: "a" },
+      { id: "m", text: `Posted the wording question: ${root}` },
+    );
+    store.capture(
+      { sessionId: "follow-up", projectId: "b" },
+      { id: "m", text: `${reply}\nadvise` },
+    );
+    const identity = "slack:acme.slack.com:C0CKCMMEU69:1795757632.725849";
+    const [item] = store.list("", "", "", false, 50, 0, { identity });
+    expect(item).toMatchObject({
+      id: identity,
+      key: "C0CKCMMEU69/1795757632.725849",
+      url: root,
+      provider: "slack",
+      kind: "thread",
+      sessionCount: 2,
+    });
+    // A pasted timestamp searches, and the mention keeps the reply it named.
+    expect(store.list("1795757632.725849")).toHaveLength(1);
+    expect(store.evidence(identity).map((e) => e.value)).toContain(
+      "https://acme.slack.com/archives/C0CKCMMEU69/p1795773552435189?thread_ts=1795757632.725849",
+    );
+    expect(storedRows(database, "SELECT * FROM issue_confirmations")).toEqual(
+      [],
+    );
+    expect(store.contentCandidates()).toEqual([]);
+  });
   it("deduplicates redelivery while retaining repeats and dismissal", () => {
     const { store } = fixture();
     const source = { sessionId: "one", projectId: "project" };

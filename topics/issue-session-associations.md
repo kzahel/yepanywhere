@@ -32,6 +32,14 @@ its bounded discovery rechecks update already displayed mentions without reload,
 including on phones where the header control is in the session menu. The same
 latest-reference page (up to 100 items) supplies both surfaces.
 
+Slack message links are also references. Each names its thread, so the
+thread's root link, any reply's link (which carries `thread_ts`) and a pasted
+`<seconds>.<micros>` thread timestamp all find the same item and the sessions
+that mentioned it. A thread has no tracker: YA never asks Slack about it,
+fetches no content and checks no status, and its title comes only from a
+descriptive Markdown label or a manual override. Threads carry a Slack badge
+and appear in the session header's **Issues** section.
+
 Keys without a destination and keys with conflicting destinations remain plain
 text. An unresolved entry does not override a known destination. GitHub shorthand
 (`repo#42` or `#42`) links only when it has one destination in that page.
@@ -160,6 +168,10 @@ saved under the earlier rules are read through the same test; a manual title
 is shown as chosen. Discovery
 itself makes no tracker request and changes no external issue; the only
 outbound requests come from the opt-in confirmation step below.
+
+Extraction rules apply forward. A background job does not re-read text it
+already indexed when the rules change, so a Slack link in a session indexed
+before Slack recognition is found only once that window is viewed again.
 
 Coverage distinguishes viewed windows, queued/indexing, indexed, partial,
 unsupported, failed and outside-scope jobs. Counts describe acquired sources,
@@ -436,7 +448,8 @@ path, and the issue index consumes both. Nothing under `sessions/` imports
 `services/issues`, so a change to this feature cannot alter a session read.
 
 `services/issues/extract.ts` recognizes Jira browse URLs and uppercase Jira keys,
-GitHub issue/PR URLs, and repository-qualified `owner/repo#123` references.
+GitHub issue/PR URLs, Slack message links, and repository-qualified
+`owner/repo#123` references.
 A bare `#123` needs explicit issue/PR wording and exactly one GitHub repository
 URL in the same bounded text window. Arbitrary bare numbers are ignored.
 Nothing inside a fenced code block (``` or ~~~, to its closing line or the end
@@ -446,6 +459,16 @@ are found over the whole message, so a chunk read from inside a long block
 knows it is in one. Inline code and indented blocks are still read. Generic
 Jira deployments may have context paths. GitHub Enterprise issue paths are
 recognized on `github.*` hosts; `/pull/N` URLs also identify PRs on other hosts.
+
+A Slack link is `https://<workspace>.slack.com/archives/<channel>/p<ts>`
+(Enterprise Grid: `<workspace>.enterprise.slack.com`), optionally with a
+valid `thread_ts`; other Slack URL shapes, including `app.slack.com` client
+paths, are not references. Its item is the thread: `thread_ts` when present,
+otherwise the linked message itself. Identity is
+`slack:<host>:<channel>:<thread ts>`, key `<channel>/<thread ts>`, provider
+`slack`, kind `thread`, and the URL is the root message's link. A mention of
+a reply keeps that reply's link (with `thread_ts`, without other query
+parameters) as its observed value.
 
 Canonical identities include the host and Jira context path or GitHub repository.
 GitHub issue and PR URLs for the same repository/number share identity; discovering

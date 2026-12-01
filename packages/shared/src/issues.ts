@@ -264,8 +264,44 @@ export interface IssueUrlReference {
   /** Equal to the server's `IssueItem.id` for a resolved item. */
   identity: string;
   url: string;
-  provider: "jira" | "github";
-  kind: "issue" | "pr";
+  provider: "jira" | "github" | "slack";
+  kind: "issue" | "pr" | "thread";
+  /**
+   * Slack: the linked message, when it is a reply rather than the thread's
+   * root. `url` names the thread.
+   */
+  messageUrl?: string;
+}
+
+/**
+ * A Slack message link names its thread: `thread_ts` for a reply, otherwise
+ * the message's own timestamp, since a root message's link names its thread.
+ */
+function slackThreadUrl(url: URL): IssueUrlReference | null {
+  const host = url.hostname.toLowerCase();
+  if (!/^[a-z0-9-]+(?:\.enterprise)?\.slack\.com$/.test(host) || url.port)
+    return null;
+  const path = url.pathname.match(
+    /^\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})\/?$/,
+  );
+  if (!path) return null;
+  const channel = path[1]!;
+  const message = `${path[2]}.${path[3]}`;
+  const threadParam = url.searchParams.get("thread_ts");
+  if (threadParam !== null && !/^\d{10}\.\d{6}$/.test(threadParam)) return null;
+  const thread = threadParam ?? message;
+  const link = (ts: string) =>
+    `https://${host}/archives/${channel}/p${ts.replace(".", "")}`;
+  return {
+    key: `${channel}/${thread}`,
+    identity: `slack:${host}:${channel}:${thread}`,
+    url: link(thread),
+    provider: "slack",
+    kind: "thread",
+    ...(thread === message
+      ? {}
+      : { messageUrl: `${link(message)}?thread_ts=${thread}` }),
+  };
 }
 
 export function canonicalJiraCloudBrowseUrl(url: string): string {
@@ -275,7 +311,7 @@ export function canonicalJiraCloudBrowseUrl(url: string): string {
   );
 }
 
-/** Canonical form of a GitHub issue/PR or Jira browse URL, or null. */
+/** Canonical form of a GitHub issue/PR, Jira browse or Slack message URL, or null. */
 export function issueUrl(value: string): IssueUrlReference | null {
   if (value.length > 4096) return null;
   let url: URL;
@@ -291,6 +327,10 @@ export function issueUrl(value: string): IssueUrlReference | null {
   )
     return null;
   const host = url.host.toLowerCase();
+  const slack = url.hostname.toLowerCase().endsWith(".slack.com")
+    ? slackThreadUrl(url)
+    : null;
+  if (slack) return slack;
   const github = url.pathname.match(
     /^\/([^/]+)\/([^/]+)\/(issues|pull)\/([1-9]\d*)(?:\/.*)?$/,
   );

@@ -232,6 +232,7 @@ function menuSections(items: IssueItem[]) {
 const KIND_LABELS = {
   issue: "issuesKind_issue",
   pr: "issuesKind_pr",
+  thread: "issuesKind_thread",
   unknown: "issuesKind_unknown",
 } as const;
 

@@ -8,15 +8,17 @@ import { issueUrl } from "@yep-anywhere/shared";
  * apart from rows a later reader would produce from the same text. Bump it when
  * a change here would give a different answer for text already captured.
  */
-export const EXTRACTOR_VERSION = 3;
+export const EXTRACTOR_VERSION = 4;
 
 export interface IssueReference {
   key: string;
   identity: string | null;
   url: string | null;
-  provider: "jira" | "github";
-  kind: "issue" | "pr" | "unknown";
+  provider: "jira" | "github" | "slack";
+  kind: "issue" | "pr" | "thread" | "unknown";
   title: string | null;
+  /** Slack: the linked reply, kept as the mention's observed value. */
+  messageUrl?: string;
   contextual?: boolean;
   start: number;
   end: number;

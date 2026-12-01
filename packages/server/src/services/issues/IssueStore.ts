@@ -178,7 +178,8 @@ export class IssueStore {
 
   contentCandidates(after = "", id = "") {
     return this.rows(
-      "SELECT id,url,provider,ref_key FROM external_issues WHERE id>? AND (?='' OR id=?) ORDER BY id LIMIT 50",
+      // Only trackers have content to fetch; a Slack thread is never requested.
+      "SELECT id,url,provider,ref_key FROM external_issues WHERE id>? AND (?='' OR id=?) AND provider IN ('jira','github') ORDER BY id LIMIT 50",
       after,
       id,
       id,
@@ -768,8 +769,10 @@ export class IssueStore {
           // confirmation is on, so turning it on never asks about a backlog.
           // OR IGNORE is the whole retry policy: a reference that already has
           // a verdict, even an unreachable one, is never asked about again.
+          // A Slack thread has no tracker to ask.
           if (
             settings.confirmation?.enabled &&
+            ref.provider !== "slack" &&
             (identity ||
               ref.provider === "github" ||
               (!(settings.jiraKeyBlocklist ?? DEFAULT_JIRA_KEY_BLOCKLIST).some(
@@ -839,7 +842,7 @@ export class IssueStore {
                   : "ticket-key",
             ref.contextual
               ? message.text.slice(ref.start, ref.end)
-              : (ref.url ?? ref.key),
+              : (ref.messageUrl ?? ref.url ?? ref.key),
             manualNote !== undefined
               ? manualNote
               : issueExcerpt(
@@ -965,7 +968,7 @@ export class IssueStore {
       UNION ALL
       SELECT NULL,ref_key,NULL,NULL,provider,'unknown',COUNT(DISTINCT session_id),current_project,MAX(activity),MAX(julianday(source_time)),0 FROM observations WHERE link_id IS NULL GROUP BY current_project,provider,ref_key
     ), numbered AS (
-      SELECT *,CASE WHEN provider='github' THEN instr(ref_key,'#')+1 ELSE instr(ref_key,'-')+1 END AS number_start FROM items
+      SELECT *,CASE WHEN provider='github' THEN instr(ref_key,'#')+1 WHEN provider='slack' THEN instr(ref_key,'/')+1 ELSE instr(ref_key,'-')+1 END AS number_start FROM items
     ), confirmed_titles AS MATERIALIZED (
       -- Search joins one saved subject per key instead of rescanning confirmations per item.
       SELECT provider AS confirmation_provider,ref_key AS confirmation_key,title AS confirm_title,

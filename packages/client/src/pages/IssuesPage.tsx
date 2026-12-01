@@ -197,7 +197,8 @@ function IssueBrowser() {
     // until the new answer arrives, so an expanded row keeps the mentions it
     // has already loaded.
     if (item.id !== selected?.id) setDetail(undefined);
-    if (result?.contentRefresh && !item.unresolved)
+    // A Slack thread has no tracker content to refresh.
+    if (result?.contentRefresh && !item.unresolved && item.provider !== "slack")
       void action("/issues/refresh", "POST", { force: true, id: item.id });
   };
   const supportsContent = result?.contentRefresh !== undefined;
