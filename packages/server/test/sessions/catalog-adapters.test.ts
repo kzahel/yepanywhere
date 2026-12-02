@@ -3,6 +3,7 @@ import {
   mkdir,
   realpath,
   rm,
+  stat,
   symlink,
   utimes,
   writeFile,
@@ -455,6 +456,31 @@ describe("AntigravitySessionCatalogAdapter", () => {
     await writeFile(join(directory, `${id}.db-wal`), "new native activity");
     const next = await collect(adapter);
     expect(next.rows[0]?.sourceVersion).not.toBe(first.rows[0]?.sourceVersion);
+  });
+
+  it("dates a row by its database's birth and agy's last user input", async () => {
+    // Without either the sidebar has no chronology for the row and files
+    // it after all older work.
+    const store = join(root, "agy", "antigravity-cli");
+    await writeAntigravitySummaries(store, [
+      {
+        id,
+        cwd: "/work/agy-only",
+        lastUserInputTime: "2026-12-02 03:16:53.614498031+00:00",
+      },
+    ]);
+    const directory = join(store, "conversations");
+    await writeFile(join(directory, `${id}.db`), "opaque native bytes");
+    const [row] = (
+      await collect(
+        new AntigravitySessionCatalogAdapter({ sessionsDir: directory }),
+      )
+    ).rows;
+    expect(row?.lastHumanTurnAt).toBe("2026-12-02T03:16:53.614Z");
+    const born = (await stat(join(directory, `${id}.db`))).birthtimeMs;
+    expect(row?.createdAt).toBe(
+      born > 0 ? new Date(born).toISOString() : undefined,
+    );
   });
 
   it("lists a project's accepted rows without a native process or another inventory", async () => {

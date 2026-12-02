@@ -96,6 +96,7 @@ export async function readAntigravityMetadata(
       nestingDepth,
       status,
       stepCount,
+      lastUserInputMs,
     } = summary;
     if (!isAbsolutePath(cwd))
       throw new Error("Antigravity session has no absolute project path");
@@ -123,6 +124,10 @@ export async function readAntigravityMetadata(
       stepCount,
       path: dbPath,
       info,
+      // `agy` records no creation time; its database appears with the
+      // conversation. A filesystem without birth times reports 0.
+      createdAtMs: info.birthtimeMs > 0 ? info.birthtimeMs : undefined,
+      lastUserInputMs,
       updatedAtMs: Math.max(
         info.mtimeMs,
         walInfo?.mtimeMs ?? 0,
