@@ -950,6 +950,15 @@ version. Record the baseline and candidate results separately.
   after it, idle teardown and a resume afterwards. A changed outcome is
   evidence to investigate during an upgrade.
 
+On 2026-12-02 on Linux x64, after YA adopted the held-wake turn of `agy`
+1.5.15+ ([supported runtime](antigravity.md#supported-runtime)), the
+selection with the app and gap-repro scenarios ran 77 passing cases, 3
+skipped and 1 failure with both the 1.5.21 pin and the 1.5.13 floor as a
+candidate. The failure is the
+[log projection gap](../gaps/antigravity-linux-log-projection-tool-rows-differ.md),
+which predates the change. Before the change, 1.5.21 failed ten further
+wake, queue and reload cases.
+
 On 2026-11-22, the 29 selected cases passed on macOS arm64 with the 1.5.13 pin
 and the 1.5.14 candidate. The focused rerun with an independent ACP load also
 passed on both versions. Specifying the wrong candidate version was refused
