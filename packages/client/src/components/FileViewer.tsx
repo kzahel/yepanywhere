@@ -86,11 +86,9 @@ import {
 } from "../lib/sessionFileComments";
 import {
   getAbsoluteFilePath,
-  getProjectRelativePath,
+  getProjectRelativeFilePath,
   getPathBasename,
-  isAbsoluteLikePath,
   makeDisplayPath,
-  normalizePathSeparators,
   stripTrailingPathSeparators,
 } from "../lib/text";
 import { GitDiffBody } from "../pages/GitStatusDiffPreview";
@@ -719,12 +717,10 @@ export const FileViewer = memo(function FileViewer({
   );
   const sourceStyle = getSourceViewStyle(sourceDensity);
   const projectPath = useMemo(() => getProjectPath(projectId), [projectId]);
-  const projectRelativeCopyPath = useMemo(() => {
-    if (!isAbsoluteLikePath(filePath)) {
-      return normalizePathSeparators(filePath).replace(/^\.\/+/, "");
-    }
-    return getProjectRelativePath(filePath, projectPath);
-  }, [filePath, projectPath]);
+  const projectRelativeCopyPath = useMemo(
+    () => getProjectRelativeFilePath(filePath, projectPath),
+    [filePath, projectPath],
+  );
   const viewerCommentPath = projectRelativeCopyPath ?? filePath;
   const quoteableSourceContext = useMemo(
     () => ({

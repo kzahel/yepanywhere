@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PRINCIPAL_VARIABLE,
   type Principal,
@@ -29,6 +29,7 @@ const limited: Principal = {
 describe("session-scoped local files", () => {
   const roots: string[] = [];
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await Promise.all(
       roots.splice(0).map((root) => rm(root, { recursive: true })),
     );
@@ -67,7 +68,7 @@ describe("session-scoped local files", () => {
       allowedPaths: () => [outside, projectPath],
       includeProjects: () => false,
     });
-    return { projectPath, outside, scope };
+    return { root, projectPath, outside, scope };
   }
 
   function app(
@@ -146,6 +147,21 @@ describe("session-scoped local files", () => {
       "/api/sessions/plain/local-file?path=/tmp/note.txt",
     );
     expect(response.status).not.toBe(200);
+  });
+
+  it("keeps home-relative reads inside the limited user's session scope", async () => {
+    const { root, scope } = await fixture();
+    vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
+    const door = "/api/sessions/plain/local-file?path=";
+    const asLimited = app(scope, limited);
+    const project = await asLimited.request(`${door}~/project/readme.txt`);
+    expect(project.status).toBe(200);
+    expect(await project.text()).toBe("project\n");
+    const outside = `${door}~/outside/secret.txt`;
+    expect((await asLimited.request(outside)).status).toBe(403);
+    const asOwner = await app(scope, undefined).request(outside);
+    expect(asOwner.status).toBe(200);
+    expect(await asOwner.text()).toBe("host\n");
   });
 
   it("refuses a limited user a session with no project", async () => {

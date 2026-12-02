@@ -13,8 +13,8 @@ import {
   resolve,
   sep,
 } from "node:path";
-import { homedir } from "node:os";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
+import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
 import {
   escapeHtml,
   renderLocalFileLink,
@@ -53,14 +53,9 @@ function mayCostAbsoluteLookup(token: string): boolean {
   return (
     token.length >= MIN_ABSOLUTE_PATH_LENGTH &&
     ((token.startsWith("/") && !token.startsWith("//")) ||
-      token.startsWith("~/") ||
+      isHomeRelativePath(token) ||
       /^[A-Za-z]:[\\/]/.test(token))
   );
-}
-
-/** The file an absolute token names: `~/` is this server's home, not the browser's. */
-function absoluteTokenTarget(token: string): string {
-  return token.startsWith("~/") ? join(homedir(), token.slice(2)) : token;
 }
 
 interface AbsoluteFileTarget {
@@ -77,14 +72,12 @@ interface AbsoluteFileTarget {
  * citation of the path before it; the token is never cut anywhere else.
  */
 function absoluteTokenTargets(token: string): AbsoluteFileTarget[] {
-  const targets: AbsoluteFileTarget[] = [
-    { filePath: absoluteTokenTarget(token) },
-  ];
+  const targets: AbsoluteFileTarget[] = [{ filePath: expandHomePath(token) }];
   const cited = splitTrailingCitedPosition(token);
   if (cited && mayCostAbsoluteLookup(cited.path)) {
     const { lineNumber, columnNumber } = cited.position;
     targets.push({
-      filePath: absoluteTokenTarget(cited.path),
+      filePath: expandHomePath(cited.path),
       lineNumber,
       ...(columnNumber !== undefined ? { columnNumber } : {}),
     });
@@ -136,7 +129,7 @@ function mayCostLookup(token: string): boolean {
   // Only project-relative paths are ever linked, so a leading separator rules
   // the token out outright — which is also what a URL's `//host/path` becomes
   // once the tokenizer drops the scheme at its colon. `~/` is home-relative.
-  if (token.startsWith("/") || token.startsWith("~/")) return false;
+  if (token.startsWith("/") || isHomeRelativePath(token)) return false;
   if (token.includes("/") || token.includes("\\") || token.startsWith(".")) {
     return true;
   }

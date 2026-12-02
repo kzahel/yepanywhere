@@ -95,7 +95,7 @@ const RELATIVE_PATH_TOKEN = /[^\s"'`<>&,:;()[\]{}=|]+/g;
  * `~/…` counts: it names one file under the server's home directory, which the
  * server expands; it is never a project-relative path.
  */
-const ABSOLUTE_PATH_TOKEN = /(?:^|\s)((?:\/(?!\/)|~\/|[A-Za-z]:[\\/])\S+)/g;
+const ABSOLUTE_PATH_TOKEN = /(?:^|\s)((?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/])\S+)/g;
 
 /** Sentence punctuation is not part of a project-relative path. */
 const TRAILING_NOISE = /[.!?]+$/;
@@ -145,7 +145,7 @@ export function findProjectPathTokens(text: string): ProjectPathToken[] {
     if (
       token &&
       !token.startsWith("/") &&
-      !token.startsWith("~/") &&
+      !/^~[\\/]/.test(token) &&
       !overlapsAbsolute
     ) {
       tokens.push({ end, kind: "relative", start, text: token });

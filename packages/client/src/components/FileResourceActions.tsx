@@ -177,7 +177,7 @@ export function useStartNewSessionWithPrefillAction() {
   );
 }
 
-const HOST_PATH = /^(?:\/(?!\/)|~\/|[A-Za-z]:[\\/])/;
+const HOST_PATH = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/])/;
 
 /**
  * Start a session about a file in the project that owns it. A host path may

@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { type Context, Hono } from "hono";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   createLocalResourcePathPolicy,
   LOCAL_MEDIA_CONTENT_TYPES,
@@ -49,14 +50,15 @@ export function createLocalImageHandler(deps: LocalImageDeps) {
       return c.json({ error: "Missing path parameter" }, 400);
     }
 
-    if (!pathPolicy.isAbsolutePath(requestedPath)) {
+    const expandedPath = expandHomePath(requestedPath);
+    if (!pathPolicy.isAbsolutePath(expandedPath)) {
       return c.json({ error: "Path must be absolute" }, 400);
     }
     const scoped = deps.scope?.(c, requestedPath);
     if (scoped && "status" in scoped) {
       return c.json({ error: scoped.error }, scoped.status);
     }
-    const filePath = scoped?.hostPath ?? requestedPath;
+    const filePath = scoped?.hostPath ?? expandedPath;
     const requestPolicy = scoped
       ? createLocalResourcePathPolicy({ ...deps, ...scoped })
       : pathPolicy;

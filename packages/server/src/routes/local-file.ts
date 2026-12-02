@@ -4,6 +4,7 @@ import { parseLineColumn } from "@yep-anywhere/shared";
 import { type Context, Hono } from "hono";
 import { renderMarkdownFilePreview } from "../augments/markdown-file-preview.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   createLocalResourcePathPolicy,
   LOCAL_FILE_CONTENT_TYPES,
@@ -441,14 +442,15 @@ export function createLocalFileHandler(deps: LocalFileDeps) {
       parsePositiveInteger(c.req.query("line")),
       parsePositiveInteger(c.req.query("column")),
     );
-    if (!pathPolicy.isAbsolutePath(requested.filePath)) {
+    const expandedPath = expandHomePath(requested.filePath);
+    if (!pathPolicy.isAbsolutePath(expandedPath)) {
       return c.json({ error: "Path must be absolute" }, 400);
     }
     const scoped = deps.scope?.(c, requested.filePath);
     if (scoped && "status" in scoped) {
       return c.json({ error: scoped.error }, scoped.status);
     }
-    const filePath = scoped?.hostPath ?? requested.filePath;
+    const filePath = scoped?.hostPath ?? expandedPath;
     const requestPolicy = scoped
       ? createLocalResourcePathPolicy({ ...deps, ...scoped })
       : pathPolicy;
@@ -481,6 +483,7 @@ export function createLocalFileHandler(deps: LocalFileDeps) {
           markdown,
           {
             localFileBasePath: dirname(resolvedPath),
+            localHomePaths: true,
             inlineLocalImages: true,
             quartoMarkdown: extname(resolvedPath).toLowerCase() === ".qmd",
           },

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FileContentResponse } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../setup/create-app.js";
 import { canonicalizeProjectPath } from "../../src/projects/paths.js";
 import {
@@ -375,6 +375,101 @@ describe("Files API", () => {
       expect(json.embeddedMedia?.["docs/assets/diagram.svg"]).toEqual(
         json.embeddedMedia?.[diagramPath],
       );
+    });
+
+    it("opens home-relative links and media through the same allowed folders", async () => {
+      const home = join(testDir, "home");
+      const allowed = join(home, "allowed");
+      const report = join(allowed, "report with spaces.md");
+      const diagram = join(allowed, "diagram.svg");
+      await mkdir(allowed, { recursive: true });
+      await mkdir(join(projectPath, "docs", "~", "allowed"), {
+        recursive: true,
+      });
+      await writeFile(report, "# Actual report\n\nUnique report content");
+      await writeFile(diagram, "<svg><title>Home diagram</title></svg>");
+      await writeFile(join(home, "private.md"), "Outside the allowed folder");
+      await writeFile(
+        join(projectPath, "docs", "~", "allowed", "report with spaces.md"),
+        "# Different report",
+      );
+      await writeFile(
+        join(projectPath, "docs", "home-links.md"),
+        "[Report](~/allowed/report%20with%20spaces.md:3:2)\n\n" +
+          "![Diagram](~/allowed/diagram.svg)",
+      );
+      vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", home);
+      initFileAccess({
+        uploadsDir: join(testDir, "uploads"),
+        homeDir: home,
+        tempPaths: [],
+        envPaths: [allowed],
+      });
+
+      try {
+        const { app } = createApp({
+          provider: mockSdk,
+          projectsDir: join(testDir, "sessions"),
+        });
+        const projectFiles = `/api/projects/${projectId}/files`;
+        const sessionFiles = "/api/sessions/sess-existing";
+        const doc = await app.request(
+          `${projectFiles}?path=docs/home-links.md&highlight=true`,
+        );
+        expect(doc.status).toBe(200);
+        const { renderedMarkdownHtml } =
+          (await doc.json()) as FileContentResponse;
+        expect(renderedMarkdownHtml).toContain(
+          `path=${encodeURIComponent(report)}&amp;render=1&amp;line=3&amp;column=2`,
+        );
+        expect(renderedMarkdownHtml).toContain(
+          `path=${encodeURIComponent(diagram)}`,
+        );
+
+        const alias = encodeURIComponent("~/allowed/report with spaces.md");
+        const project = await app.request(`${projectFiles}?path=${alias}`);
+        expect(project.status).toBe(200);
+        const { rawUrl, content } =
+          (await project.json()) as FileContentResponse;
+        expect(content).toContain("Unique report content");
+        expect(await (await app.request(rawUrl)).text()).toBe(content);
+        const repeatedSlash = encodeURIComponent(
+          "~//allowed/report with spaces.md",
+        );
+        const raw = await app.request(
+          `${projectFiles}/raw?path=${repeatedSlash}`,
+        );
+        expect(await raw.text()).toBe(content);
+
+        for (const prefix of ["/api", sessionFiles]) {
+          const local = await app.request(`${prefix}/local-file?path=${alias}`);
+          expect(local.status).toBe(200);
+          expect(await local.text()).toBe(content);
+          const media = await app.request(
+            `${prefix}/local-image?path=${encodeURIComponent("~/allowed/diagram.svg")}`,
+          );
+          expect(media.status).toBe(200);
+          expect(await media.text()).toContain("<title>Home diagram</title>");
+          expect(
+            (await app.request(`${prefix}/local-file?path=~/private.md`))
+              .status,
+          ).toBe(403);
+        }
+
+        const denied = await app.request(`${projectFiles}?path=~/private.md`);
+        expect(denied.status).toBe(400);
+        expect(await denied.json()).toEqual({
+          error: "Path is outside allowed folders",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        initFileAccess({
+          uploadsDir: join(testDir, "uploads"),
+          homeDir: home,
+          tempPaths: [],
+          envPaths: null,
+        });
+      }
     });
 
     it("renders Quarto includes as contained project FileViewer links", async () => {
@@ -772,7 +867,7 @@ describe("Files API", () => {
 
       expect(res.status).toBe(400);
       const json = (await res.json()) as { error: string };
-      expect(json.error).toBe("Invalid file path");
+      expect(json.error).toBe("Path is outside allowed folders");
     });
 
     it("serves an app-data project attachment path", async () => {
@@ -1084,7 +1179,7 @@ describe("Files API", () => {
 
       expect(res.status).toBe(400);
       const json = (await res.json()) as { error: string };
-      expect(json.error).toBe("Invalid file path");
+      expect(json.error).toBe("Path is outside allowed folders");
     });
 
     it("returns 400 for path traversal attempt", async () => {

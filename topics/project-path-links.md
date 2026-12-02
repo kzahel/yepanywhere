@@ -360,6 +360,13 @@ degrades to plain content rather than failing the view.
 
 ## Turn text
 
+Authenticated Markdown links such as `[report](~/reports/summary.md:12)`
+use the same server home as bare paths. The label and line reference are
+preserved. Markdown document previews recognize the home prefix before
+resolving document-relative links and images. An explicit `./~/...` has a
+literal `~` directory component. Public-share Markdown keeps home-relative
+destinations inert, and Quarto includes cannot use the home alias.
+
 In assistant replies in an authenticated session, a hostless POSIX link such as
 `file:///tmp/report.html` opens as the corresponding server path through the
 existing file viewer and its file-access checks. The renderer decodes the path

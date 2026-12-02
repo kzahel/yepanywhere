@@ -8,9 +8,8 @@ import { writeClipboardText } from "../lib/clipboard";
 import { writeClipboardImageLater } from "../lib/imageActions";
 import {
   getAbsoluteFilePath,
-  getProjectRelativePath,
+  getProjectRelativeFilePath,
   isAbsoluteLikePath,
-  normalizePathSeparators,
 } from "../lib/text";
 import { ResourceContextMenu } from "./FileResourceActions";
 
@@ -62,9 +61,10 @@ export function getImagePathCoordinates({
     };
   }
 
-  const projectRelativePath = isAbsoluteLikePath(trimmedPath)
-    ? getProjectRelativePath(trimmedPath, projectPath)
-    : normalizePathSeparators(trimmedPath).replace(/^\.\/+/, "");
+  const projectRelativePath = getProjectRelativeFilePath(
+    trimmedPath,
+    projectPath,
+  );
   const absolutePath = exposeAbsolutePath
     ? getAbsoluteFilePath(trimmedPath, projectPath)
     : null;

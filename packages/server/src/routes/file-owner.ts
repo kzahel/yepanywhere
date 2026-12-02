@@ -1,11 +1,11 @@
 import type { FileOwnerProject, FileOwnerResponse } from "@yep-anywhere/shared";
 import { realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { Hono } from "hono";
 import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
 import type { Project } from "../supervisor/types.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   createLocalResourcePathPolicy,
   isPathInsideDirectory,
@@ -115,10 +115,7 @@ export function createFileOwnerRoutes(deps: FileOwnerRoutesDeps) {
     }
     const requested = c.req.query("path");
     if (!requested) return c.json({ error: "path is required" }, 400);
-    // `~/` is this server's home, the same expansion link discovery uses.
-    const written = requested.startsWith("~/")
-      ? join(homedir(), requested.slice(2))
-      : requested;
+    const written = expandHomePath(requested);
     const allowed = await pathPolicy.resolveAllowedFilePath(written);
     if (!allowed.ok) return c.json({ error: allowed.error }, allowed.status);
     const response: FileOwnerResponse = {

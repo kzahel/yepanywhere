@@ -924,6 +924,13 @@ Serving routes:
 | `/api/projects/:id/sessions/:sid/media/:mediaId` | Authenticated session-scoped opaque tool-result handle | `routes/tool-result-media.ts` |
 | `/public-api/shares/:secret/files/raw` | Share-scoped, capability-gated by secret | `routes/public-shares.ts` |
 
+The authenticated project, local-file and local-media routes resolve a
+leading `~/` against the server account's home, including on the
+session-scoped local routes. The resulting path has the same file-access
+checks as its absolute spelling. The project viewer reports
+“Path is outside allowed folders” for host paths refused by the allow-set.
+Copying a link that still carries `~/` copies that spelling as a file path.
+
 **The file-access allow-set** is one effective list enforced by **both** doors
 (media routes and the project-files route), shared via
 `routes/local-resource-policy.ts` (drive-letter/symlink-safe). It is the union

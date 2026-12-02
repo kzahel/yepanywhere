@@ -53,7 +53,7 @@ export function getAbsoluteFilePath(
   if (isAbsoluteLikePath(filePath)) {
     return filePath;
   }
-  if (!projectPath) {
+  if (!projectPath || isHomeRelativePath(filePath)) {
     return null;
   }
   return `${stripTrailingPathSeparators(projectPath)}/${normalizePathSeparators(
@@ -63,6 +63,22 @@ export function getAbsoluteFilePath(
 
 function normalizeRelativeDisplayPath(path: string): string {
   return normalizePathSeparators(path).replace(/^\.\/+/, "");
+}
+
+export function isHomeRelativePath(path: string): boolean {
+  return path === "~" || /^~[\\/]/.test(path);
+}
+
+export function getProjectRelativeFilePath(
+  filePath: string,
+  projectPath: string | null | undefined,
+): string | null {
+  if (isHomeRelativePath(filePath)) return null;
+  if (isAbsoluteLikePath(filePath)) {
+    return getProjectRelativePath(filePath, projectPath);
+  }
+  const relativePath = normalizeRelativeDisplayPath(filePath);
+  return isHomeRelativePath(relativePath) ? `./${relativePath}` : relativePath;
 }
 
 /**
@@ -97,7 +113,8 @@ export function getProjectRelativePath(
     return null;
   }
 
-  return file.slice(prefix.length);
+  const relativePath = file.slice(prefix.length);
+  return isHomeRelativePath(relativePath) ? `./${relativePath}` : relativePath;
 }
 
 export function getPathBasename(filePath: string): string {

@@ -90,6 +90,7 @@ function markdownCacheKey(
   return JSON.stringify([
     markdown,
     options?.localFileBasePath ?? null,
+    options?.localHomePaths ?? false,
     options?.inlineLocalImages ?? false,
     options?.quartoMarkdown ?? false,
     options?.siteRelativeReferences ?? false,

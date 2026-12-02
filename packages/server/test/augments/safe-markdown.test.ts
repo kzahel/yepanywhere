@@ -1,5 +1,7 @@
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   isLocalFilePath,
@@ -794,6 +796,52 @@ describe("renderSafeMarkdown — local file links", () => {
     );
     expect(html).toContain('title="/workspace/project/docs/peer.md"');
     expect(html).toContain('data-ya-path="/workspace/project/docs/peer.md"');
+  });
+
+  it("uses the server home for explicit chat links and keeps share links inert", () => {
+    const markdown = "[Report][report]\n\n[report]: %7E/notes/my%20report.md:7";
+    const projectFileLinks = {
+      projectId: "fixture",
+      projectPath: join(homedir(), "unrelated-project"),
+      resolveAbsoluteFilePaths: async () => new Set<string>(),
+    };
+    const rendered = renderSafeMarkdown(markdown, { projectFileLinks });
+    const file = encodeURIComponent(join(homedir(), "notes", "my report.md"));
+    expect(rendered).toContain(
+      `href="/api/local-file?path=${file}&amp;render=1&amp;line=7"`,
+    );
+    expect(
+      renderSafeMarkdown(markdown, {
+        projectFileLinks: { ...projectFileLinks, publicShare: true },
+      }),
+    ).toBe("<p>Report</p>");
+  });
+
+  it("uses project viewer URLs for both spellings of a home-relative project file", () => {
+    const projectPath = join(homedir(), "example");
+    const absolute = join(projectPath, "report.md").replaceAll("\\", "/");
+    const html = renderSafeMarkdown(
+      `[Home](~/example/report.md:7)\n\n[Absolute](<${absolute}:7>)\n\n[Literal](./~/report.md)\n\n[Directory](~/docs.v1/)\n\n[Extensionless](~/notes)`,
+      {
+        localFileBasePath: projectPath,
+        projectFileLinks: {
+          projectId: "fixture",
+          projectPath,
+          fileExists: () => true,
+          resolveAbsoluteFilePaths: async () => new Set<string>(),
+        },
+      },
+    );
+    expect(
+      html.match(
+        /href="\/projects\/fixture\/file\?path=report\.md&amp;line=7"/g,
+      ),
+    ).toHaveLength(2);
+    expect(html).toContain(
+      'href="/projects/fixture/file?path=.%2F%7E%2Freport.md"',
+    );
+    expect(html).toContain("<p>Directory</p>");
+    expect(html).toContain("<p>Extensionless</p>");
   });
 
   it("preserves line hints on relative local file links", () => {
