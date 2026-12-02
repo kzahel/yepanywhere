@@ -1140,6 +1140,12 @@ describe("Antigravity native process boundary", () => {
         )?.message?.content as string;
         expect(fromLive.session?.title).toBe(firstPrompt.slice(0, 120));
         expect((await get()).session?.title).toBe(firstPrompt.slice(0, 120));
+        // Once agy names the conversation, its title replaces the prompt
+        // in the detail as it does in the list.
+        await writeAntigravitySummaries(store, [
+          { id: nativeId, cwd: directory, title: "Native agy title" },
+        ]);
+        expect((await get()).session?.title).toBe("Native agy title");
         // An older page from a live row ends at the boundary.
         const older = await get(
           `?beforeMessageId=${encodeURIComponent(live[0]!)}`,

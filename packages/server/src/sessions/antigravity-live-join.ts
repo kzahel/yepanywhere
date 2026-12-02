@@ -320,14 +320,17 @@ export function antigravityJoinedSession(
     ...(known?.messages ?? []),
     ...(live ?? []),
   ];
-  // The conversation's first prompt, from the log: a resumed owner's own
-  // prompt never titles it. A log that holds nothing yet (a new session's)
-  // leaves it to the owner's first prompt, kept even once evicted.
-  const title =
-    known?.firstPrompt ??
-    (known && !known.omittedPrefix && !known.messages.length && !read.earlier
-      ? (read.firstPrompt ?? firstUserText(live ?? []))
-      : undefined);
+  // `agy`'s own title from its summaries index wins, as in the session
+  // list. Without one, the conversation's first prompt, from the log: a
+  // resumed owner's own prompt never titles it. A log that holds nothing
+  // yet (a new session's) leaves it to the owner's first prompt, kept even
+  // once evicted.
+  const title = summary.fullTitle
+    ? undefined
+    : (known?.firstPrompt ??
+      (known && !known.omittedPrefix && !known.messages.length && !read.earlier
+        ? (read.firstPrompt ?? firstUserText(live ?? []))
+        : undefined));
   if (title !== undefined) {
     summary.title = title.slice(0, 120);
     summary.fullTitle = title;
