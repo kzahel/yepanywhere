@@ -395,9 +395,15 @@ provider-capability meanings.
 
 ## Open Questions
 
+The [evidence companion](resume-compaction.evidence.md) (2026-12-02)
+records Claude Code's documented idle compaction and the undocumented
+cold-resume dialogs found in its 2.1.332 code. It bears on the first two
+questions below.
+
 - Does Claude TUI use only the documented slash command path, or does it
   have an additional internal resume-from-summary affordance? YA should not
-  depend on an undocumented answer.
+  depend on an undocumented answer. Claude Code 2.1.332 has one, gated by
+  server flags; see the evidence companion.
 - Which signal should trigger the prompt: elapsed inactivity, transcript
   token count, provider resume failure, or a combination? The first rollout
   should prefer explicit user choice over fragile prediction.
