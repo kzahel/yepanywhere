@@ -70,6 +70,11 @@ refused. A missing value, a null or absent `initialize` result, a malformed
 version, or one that merely contains a version, is refused rather than
 assumed current.
 
+From 1.5.15, `agy` holds a prompt turn open across background wakes, which
+YA's detached-wake handling does not yet model. 1.5.21 is not qualified:
+its wake, queue and reload scenarios fail
+([gap](../gaps/antigravity-1-5-15-prompt-turn-held-across-wakes.md)).
+
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or
 reaches the 30-second initialize timeout), YA runs `agy --version` once. That
