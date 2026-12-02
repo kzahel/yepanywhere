@@ -4,9 +4,14 @@ import { describe, expect, it } from "vitest";
 import { captureLeaderStartTime } from "../../../client/e2e/support/process-lifecycle.js";
 import { appBarrier } from "../native-provider/app-fixture.js";
 import type { Exchange } from "../native-provider/model-server.js";
+import { antigravityHeldWakes } from "../native-provider/runtimes.js";
 import { nativeAppTestFixture } from "./fixture.js";
 
 type App = Awaited<ReturnType<typeof nativeAppTestFixture>>;
+// From agy 1.5.15 the prompt stays open through its wakes, so detached work
+// keeps the session in its turn instead of in the background.
+const heldWakes = antigravityHeldWakes();
+const afterReply = heldWakes ? "in-turn" : "background";
 // The existing Antigravity native app cases use the same wrapper setup.
 const caseBudget = { timeout: 30_000 };
 
@@ -28,7 +33,7 @@ async function holdWake(app: App, sessionId: string, waiting: Exchange) {
   waiting.finish("AGY_GAP_WAITING");
   await expect
     .poll(async () => (await ownedSession(app, sessionId)).state)
-    .toBe("background");
+    .toBe(afterReply);
   const wake = await app.model.next();
   expect(JSON.stringify(wake.body)).toContain("AGY_GAP_WAKE");
   return wake;
@@ -87,19 +92,19 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
         waiting.finish("AGY_GAP_WAITING");
         await expect
           .poll(async () => (await ownedSession(app, session.sessionId)).state)
-          .toBe("background");
+          .toBe(afterReply);
         expect((await app.api(metadataPath)).processState).toBe("in-turn");
 
         const wake = await app.model.next();
         expect(JSON.stringify(wake.body)).toContain("AGY_GAP_WAKE");
         expect((await ownedSession(app, session.sessionId)).state).toBe(
-          "background",
+          afterReply,
         );
         const live = await app.connect(session.sessionId);
         wake.partial("AGY_GAP_DETACHED_PARTIAL");
         await live.wait("AGY_GAP_DETACHED_PARTIAL");
         expect((await ownedSession(app, session.sessionId)).state).toBe(
-          "background",
+          afterReply,
         );
         const snapshot = await app.connect(session.sessionId);
         await snapshot.wait('"derivedStatus":"verified-progressing"');
@@ -117,7 +122,7 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
         snapshot.ws.close();
         await closed;
         expect((await ownedSession(app, session.sessionId)).state).toBe(
-          "background",
+          afterReply,
         );
 
         // Finishing without additional text takes the native completion path.
@@ -180,18 +185,24 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
           deferred: true,
           messageMetadata: { deliveryIntent: "deferred" },
         });
+        const expectOrdinary = async () => {
+          const ordinary = await app.model.next();
+          expect(JSON.stringify(ordinary.body)).toContain(
+            "AGY_GAP_ORDINARY_NEXT",
+          );
+          expect(JSON.stringify(ordinary.body)).not.toContain(
+            "AGY_GAP_PATIENT_NEXT",
+          );
+          return ordinary;
+        };
         parent.finish("AGY_GAP_PARENT_FOREGROUND_DONE");
-        const ordinary = await app.model.next();
-        expect(JSON.stringify(ordinary.body)).toContain(
-          "AGY_GAP_ORDINARY_NEXT",
-        );
-        expect(JSON.stringify(ordinary.body)).not.toContain(
-          "AGY_GAP_PATIENT_NEXT",
-        );
-        ordinary.finish("AGY_GAP_ORDINARY_DONE");
+        // The turn ends when the foreground reply does, or, held, after the
+        // child's wake.
+        if (!heldWakes)
+          (await expectOrdinary()).finish("AGY_GAP_ORDINARY_DONE");
         await expect
           .poll(async () => (await ownedSession(app, sessionId)).state)
-          .toBe("background");
+          .toBe(afterReply);
 
         const live = await app.connect(sessionId);
         child.finish("AGY_GAP_PATIENT_CHILD_DONE");
@@ -200,7 +211,12 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
           "AGY_GAP_PATIENT_CHILD_DONE",
         );
         expect(JSON.stringify(wake.body)).not.toContain("AGY_GAP_PATIENT_NEXT");
-        wake.partial("AGY_GAP_PATIENT_WAKE_DONE");
+        let last = wake;
+        if (heldWakes) {
+          wake.finish("AGY_GAP_PATIENT_WAKE_DONE");
+          last = await expectOrdinary();
+          last.partial("AGY_GAP_ORDINARY_DONE");
+        } else wake.partial("AGY_GAP_PATIENT_WAKE_DONE");
         await live.wait('"derivedStatus":"verified-progressing"');
         const afterWake = live.events.length;
         const next = app.model.next().then((request) => ({
@@ -208,7 +224,7 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
           at: Date.now(),
         }));
         void next.catch(() => {});
-        wake.finish("");
+        last.finish("");
         await live.wait('"derivedStatus":"verified-idle"', afterWake);
         const idle = live.events.slice(afterWake).find((event) => {
           const data = event.data as { liveness?: { derivedStatus?: string } };

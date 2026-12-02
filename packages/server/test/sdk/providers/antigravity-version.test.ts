@@ -4,12 +4,26 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   antigravityCliVersionRefusal,
+  antigravityHoldsWakeTurn,
   antigravityVersionRefusal,
   readAgyVersion,
 } from "../../../src/sdk/providers/antigravity-version.js";
 
 const refusal = (installed: string) =>
   `Antigravity requires agy 1.5.13 or later; the installed runtime ${installed}. Run \`agy update\`, or install the agy CLI.`;
+
+describe("Antigravity held wakes", () => {
+  it.each([
+    ["1.5.14", false],
+    ["1.5.15-rc.1", false],
+    ["1.5.15", true],
+    ["1.5.21", true],
+    ["1.6.0", true],
+    ["next", false],
+  ])("%s holds a prompt through its wakes: %s", (version, held) => {
+    expect(antigravityHoldsWakeTurn(version)).toBe(held);
+  });
+});
 
 describe("Antigravity version floor", () => {
   it.each([

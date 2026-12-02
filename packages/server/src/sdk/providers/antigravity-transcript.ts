@@ -47,6 +47,11 @@ export class AntigravityTranscript {
     return { timestamp: new Date().toISOString() };
   }
 
+  /** Whether a text or thinking block is open, still published as streaming. */
+  get streaming(): boolean {
+    return this.text !== undefined;
+  }
+
   /** Commits the open text block: the same id without `_isStreaming`. */
   close(): SDKMessage | undefined {
     const text = this.text;

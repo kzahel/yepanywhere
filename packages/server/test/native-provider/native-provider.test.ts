@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { providers } from "./selection.js";
 import { readOwnedFile } from "./actions.js";
 import { nativeFixture } from "./fixture.js";
+import { antigravityHeldWakes } from "./runtimes.js";
 
 const fixtures: Awaited<ReturnType<typeof nativeFixture>>[] = [];
 afterEach(async (context) => {
@@ -192,7 +193,9 @@ describe.each(providers)("real native provider: %s", (provider) => {
       const acknowledgement = await f.model.next();
       acknowledgement.finish("OWNED_SCHEDULE_WAITING");
       await f.output("OWNED_SCHEDULE_WAITING");
-      await f.idle();
+      // A held wake runs inside the prompt's turn; otherwise it follows it.
+      if (antigravityHeldWakes()) expect(f.proc.state.type).toBe("in-turn");
+      else await f.idle();
       expect(f.proc.getProviderRetentionSnapshot()).toMatchObject({
         retained: true,
         backgroundWork: [{ kind: "cron", providerType: "schedule" }],
@@ -201,7 +204,7 @@ describe.each(providers)("real native provider: %s", (provider) => {
       expect(JSON.stringify(wake.body)).toContain("OWNED_SCHEDULE_WAKE");
       wake.finish("OWNED_SCHEDULE_DONE");
       await f.output("OWNED_SCHEDULE_DONE");
-      expect(f.proc.state.type).toBe("idle");
+      await f.idle();
       expect(f.proc.getProviderRetentionSnapshot().retained).toBe(false);
       await f.close();
       expect(f.model.failures).toEqual([]);

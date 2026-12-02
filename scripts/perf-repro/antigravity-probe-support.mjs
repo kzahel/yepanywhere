@@ -46,7 +46,7 @@ export function defaultAgy() {
     repo,
     "node_modules/.cache/ya-native-provider-tests",
     `${process.platform}-${process.arch}`,
-    "antigravity/1.5.13/agy",
+    "antigravity/1.5.21/agy",
   );
 }
 

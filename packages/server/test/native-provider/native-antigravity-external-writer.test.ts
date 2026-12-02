@@ -12,6 +12,7 @@ import { AntigravityRuntime } from "../../src/sdk/providers/antigravity-runtime.
 import { antigravitySessionWatcherSpec } from "../../src/sessions/antigravity-summaries.js";
 import { antigravityFocusedFile } from "../../src/sessions/antigravity-writer-evidence.js";
 import { ExternalSessionTracker } from "../../src/supervisor/ExternalSessionTracker.js";
+import { antigravityHeldWakes } from "./runtimes.js";
 import { createObservedSessionResolver } from "../../src/supervisor/observed-native-session.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { type BusEvent, EventBus } from "../../src/watcher/EventBus.js";
@@ -159,9 +160,11 @@ describe.skipIf(!providers.includes("antigravity"))(
       });
       (await f.model.next()).finish("WAKE_TURN_DONE");
       await f.output("WAKE_TURN_DONE");
-      await f.idle();
+      // Held (agy 1.5.15+), the wake lands inside the same turn.
+      if (!antigravityHeldWakes()) await f.idle();
       (await f.model.next()).finish("WAKE_REPLY");
       await f.output("WAKE_REPLY");
+      await f.idle();
       // A queued compaction verified by its checkpoint.
       expect(f.proc.queueMessage({ text: "BEFORE_COMPACT" }).success).toBe(
         true,

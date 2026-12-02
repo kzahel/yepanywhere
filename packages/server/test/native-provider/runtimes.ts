@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
+import { antigravityHoldsWakeTurn } from "../../src/sdk/providers/antigravity-version.js";
 import { resolveClaudeSdkNativeExecutable } from "../../src/sdk/providers/claude-executable.js";
 
 export const nativeProviders = [
@@ -29,7 +30,7 @@ const pinnedVersions: Record<NativeProvider, string> = {
   "claude-ollama": claudeVersion,
   codex: codexVersion,
   "codex-oss": codexVersion,
-  antigravity: "1.5.13",
+  antigravity: "1.5.21",
   pi: "1.6.0",
   opencode: "1.18.9",
   grok: "1.0.92",
@@ -45,6 +46,9 @@ export function expectedNativeVersion(provider: NativeProvider): string {
     );
   return candidateVersion;
 }
+/** Whether the selected `agy` keeps a prompt's turn open through its wakes. */
+export const antigravityHeldWakes = () =>
+  antigravityHoldsWakeTurn(expectedNativeVersion("antigravity"));
 export const isClaude = (provider: NativeProvider) =>
   provider.startsWith("claude");
 export const isCodex = (provider: NativeProvider) =>

@@ -179,7 +179,7 @@ The executable sources are deterministic test dependencies:
   The executable package is an explicit workspace so the full pnpm audit
   includes its dependency graph. Gemini CLI is no longer installed or tested;
   Antigravity owns the maintained Google CLI path.
-- Antigravity CLI 1.5.13 (`agy acp`) and Grok 1.0.92: official immutable artifacts in
+- Antigravity CLI 1.5.21 (`agy acp`) and Grok 1.0.92: official immutable artifacts in
   `test/native-provider/executables/artifacts.json`. The explicit installer
   verifies the published checksum before extracting into `node_modules/.cache/ya-native-provider-tests`.
   Runtime tests still check the executable version. No primary install is changed.
@@ -825,7 +825,7 @@ production adapters and readers in private standalone profiles.
 | Pi | Pinned 1.6.0 RPC; private models.json, Chat Completions. | Real RPC lifecycle and native JSONL reader. |
 | OpenCode | Pinned 1.18.9 server; private custom provider, Chat Completions. | Actual server tool execution and production SQLite/export reader. |
 | Grok ACP | Official 1.0.92; private TOML Responses endpoint. | Gentle interject; title, title refresh and dashboard requests explicitly recorded/scripted. Compatibility imports of other apps' rules/config are disabled in the owned fixture. |
-| Antigravity ACP | Official `agy` 1.5.13 as `agy acp`; private API-key settings, GenAI override. | Native view_file and actual ACP history load via production reader. |
+| Antigravity ACP | Official `agy` 1.5.21 as `agy acp`; private API-key settings, GenAI override. | Native view_file and actual ACP history load via production reader. |
 
 These scenarios do not qualify provider discovery/subscription authentication,
 OS sandbox policy or all native controls. No real account is supplied. Native

@@ -5,9 +5,15 @@ import {
   signalProcessTree,
 } from "../../utils/processTree.js";
 
-/** The oldest `agy` YA runs: the native test pin. Older runtimes are refused. */
+/** The oldest `agy` YA runs; older runtimes are refused. */
 export const ANTIGRAVITY_MIN_VERSION = "1.5.13";
-const MINIMUM = [1, 5, 13] as const;
+/**
+ * From this release a `session/prompt` answers only after the non-daemon
+ * background work it started (shell tasks, schedules, subagents) has
+ * finished, so its wakes run inside YA's turn rather than after it. The
+ * adapter needs no branch: its turn ends when the prompt answers.
+ */
+export const ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION = "1.5.15";
 // `agy` reports a bare semantic version, from ACP `initialize` and
 // `--version`. The pattern is the Semantic Versioning 2.0.0 grammar.
 const NUMBER = "0|[1-9]\\d*";
@@ -23,16 +29,29 @@ export class AntigravityVersionError extends Error {
   override name = "AntigravityVersionError";
 }
 
-/** Undefined when `raw` is not a whole semantic version. */
-function belowFloor(raw: string): boolean | undefined {
+/**
+ * Whether `raw` precedes the release `minimum` names; undefined when `raw`
+ * is not a whole semantic version.
+ */
+function below(raw: string, minimum: string): boolean | undefined {
   const match = VERSION.exec(raw);
   if (!match) return undefined;
-  for (let i = 0; i < MINIMUM.length; i++) {
+  const floor = minimum.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
     const actual = Number(match[i + 1]);
-    if (actual !== MINIMUM[i]) return actual < MINIMUM[i]!;
+    if (actual !== floor[i]) return actual < floor[i]!;
   }
   // A prerelease precedes the release it names.
   return match[4] !== undefined;
+}
+
+const belowFloor = (raw: string) => below(raw, ANTIGRAVITY_MIN_VERSION);
+
+/** Whether `agy` at `version` holds a prompt turn open across its wakes. */
+export function antigravityHoldsWakeTurn(version: string): boolean {
+  return (
+    below(version.trim(), ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION) === false
+  );
 }
 
 function quoted(raw: string): string {

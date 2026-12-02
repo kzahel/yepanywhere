@@ -161,6 +161,12 @@ const onLine = line => {
    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Waiting'}});
    return;
   }
+  // agy 1.5.15+: a schedule holds the prompt open, silent until its wake.
+  if(m.params.prompt[0].text === 'schedule-held') {
+   update({sessionUpdate:'tool_call',toolCallId:'schedule-1',name:'schedule',title:'Run schedule',status:'in_progress',rawInput:{DurationSeconds:600}});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Held reply'}});
+   return;
+  }
   if(m.params.prompt[0].text === 'wake') { wake = 'armed'; watchWake(); }
   // AGY_TEST_RECORD_ORDER: the reply's record before its last chunk, or
   // after the prompt's result, instead of between them.
@@ -663,6 +669,33 @@ describe("Antigravity native process boundary", () => {
         await session.abort();
       }
     },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "commits a reply that a held prompt leaves open while its schedule waits",
+    async () => {
+      const session = await new AntigravityProvider().startSession({
+        cwd: directory,
+        initialMessage: { text: "schedule-held" },
+      });
+      try {
+        const started = Date.now();
+        for await (const message of session.iterator) {
+          expect(message.type).not.toBe("result");
+          if (
+            message.type === "assistant" &&
+            message.message?.content === "Held reply" &&
+            !message._isStreaming
+          )
+            break;
+        }
+        // Committed by quiet, inside the turn: no result was sent.
+        expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+      } finally {
+        await session.abort();
+      }
+    },
+    8_000,
   );
 
   it.skipIf(process.platform === "win32")(

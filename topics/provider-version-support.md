@@ -63,10 +63,16 @@ contract; their topics own their specifics.
 
 ## Current Version Gates
 
-- **Antigravity floor.** `ANTIGRAVITY_MIN_VERSION` (1.5.13, the native test
-  pin) is checked against the version ACP `initialize` reports. Older and
-  unrecognizable versions are refused rather than adapted; the standalone
-  1.4.x runtime is no longer supported ([antigravity](antigravity.md#supported-runtime)).
+- **Antigravity floor.** `ANTIGRAVITY_MIN_VERSION` (1.5.13, the previous
+  native test pin) is checked against the version ACP `initialize` reports.
+  Older and unrecognizable versions are refused rather than adapted; the
+  standalone 1.4.x runtime is no longer supported ([antigravity](antigravity.md#supported-runtime)).
+- **Antigravity wakes inside the turn, ungated in the adapter.**
+  `ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION` (1.5.15) names the release from
+  which `agy` holds a prompt open through its wakes. YA ends its turn when
+  the prompt answers on every version, so both behaviors follow without a
+  branch. Only the native tests read the constant, to choose their
+  expectations.
 - **Pi turn boundary.** `PI_AGENT_SETTLED_MIN_VERSION` (0.80.4): newer Pi ends a
   YA turn on `agent_settled`, older Pi on `agent_end`. An unrecognized version
   string fails startup rather than guessing, because either guess can hang or

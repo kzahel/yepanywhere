@@ -60,8 +60,9 @@ not download, update or reconfigure the runtime.
 
 ### Supported runtime
 
-YA runs `agy` 1.5.13 or later, the [native test pin](native-provider-testing.md#checking-an-antigravity-upgrade-candidate)
-(`ANTIGRAVITY_MIN_VERSION`). The version comes from the `agentInfo.version`
+YA runs `agy` 1.5.13 or later (`ANTIGRAVITY_MIN_VERSION`), the previous
+[native test pin](native-provider-testing.md#checking-an-antigravity-upgrade-candidate).
+The version comes from the `agentInfo.version`
 that ACP `initialize` reports, so a runtime that answers costs no extra
 process. The whole value must be a valid Semantic Versioning 2.0.0 version:
 no leading zeros, and non-empty dot-separated prerelease and build
@@ -70,10 +71,23 @@ refused. A missing value, a null or absent `initialize` result, a malformed
 version, or one that merely contains a version, is refused rather than
 assumed current.
 
-From 1.5.15, `agy` holds a prompt turn open across background wakes, which
-YA's detached-wake handling does not yet model. 1.5.21 is not qualified:
-its wake, queue and reload scenarios fail
-([gap](../gaps/antigravity-1-5-15-prompt-turn-held-across-wakes.md)).
+From 1.5.15 (`ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION`), `agy` answers a
+`session/prompt` only after the non-daemon shell tasks, schedules and
+subagents it started have finished, so their wakes arrive inside the
+prompt's turn (agy changelog, 1.5.15). YA follows that boundary: the
+session stays `in-turn`, not `background`, until the last wake ends.
+Ordinary queued messages wait for it, patient ones for verified idle after
+it, and a steer still reaches the running turn (maintainer direction,
+2026-12-02). `agy` sends nothing between a reply and the next wake, so YA
+commits an open reply after 2 seconds of quiet while detached work runs,
+rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
+prompt answers at the reply, and wakes arrive in `background` as described
+under [vanilla execution](#vanilla-execution).
+
+The native test pin is 1.5.21, the current release on 2026-12-02, and the
+floor stays at 1.5.13. The scripted scenarios pass on Linux x64 with both
+versions, except the shared
+[log projection gap](../gaps/antigravity-linux-log-projection-tool-rows-differ.md).
 
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or
@@ -318,9 +332,10 @@ window while `agy` asynchronously flushes a freshly launched child row —
 checked at turn settlement, passive updates, and retention queries with no
 polling timer). Detached output appears
 in the same conversation, including replies to scheduled wakes and subagent
-completions. ACP does not guarantee a result notification for those replies. YA
-displays them as background output, with steering and verified turn completion
-available on submitted prompts.
+completions. Before 1.5.15, ACP does not guarantee a result notification for
+those replies, and YA displays them as background output, with steering and
+verified turn completion available on submitted prompts. From 1.5.15 they
+arrive inside the prompt's turn ([supported runtime](#supported-runtime)).
 
 The v0 API supports direct and AAR-routed model discovery (`selection?provider=antigravity&routing=aar|direct`), creation, conversation following,
 steering, background state, queued compaction and verified Stop using the

@@ -121,6 +121,14 @@ const PASSIVE_STATE_UPDATES = new Set([
   "session_info_update",
 ]);
 
+/**
+ * How long a reply may stay open while detached work runs before it is
+ * committed. From 1.5.15 `agy` holds the prompt open through its wakes and
+ * sends nothing between a reply and the next wake, which can be minutes
+ * away. A slower model pausing this long mid-reply shows as two live rows.
+ */
+const HELD_REPLY_QUIET_MS = 2_000;
+
 export class AntigravityProvider implements AgentProvider {
   readonly name = "antigravity" as const;
   readonly displayName = "Antigravity";
@@ -1399,7 +1407,20 @@ export class AntigravityProvider implements AgentProvider {
             yield updates.shift()!;
             continue;
           }
+          let quiet = false;
+          const quietTimer =
+            transcript.streaming && background.working
+              ? setTimeout(() => {
+                  quiet = true;
+                  changed();
+                }, HELD_REPLY_QUIET_MS)
+              : undefined;
           await waitForChange();
+          clearTimeout(quietTimer);
+          if (quiet && !updates.length) {
+            const reply = transcript.close();
+            if (reply) publish(reply, activeTurnModel);
+          }
         }
         foregroundUpdate = undefined;
         await subagents.drainPending();

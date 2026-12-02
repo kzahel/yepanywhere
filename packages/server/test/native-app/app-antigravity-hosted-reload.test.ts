@@ -8,6 +8,7 @@ import {
   appBarrier,
   type NativeWorker,
 } from "../native-provider/app-fixture.js";
+import { antigravityHeldWakes } from "../native-provider/runtimes.js";
 import { nativeAppTestFixture } from "./fixture.js";
 
 /**
@@ -428,8 +429,14 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
       parent.tool("schedule", { DurationSeconds: 3, Prompt: "AGY_HOST_WAKE" });
       const waiting = await app.model.next();
       waiting.finish("AGY_HOST_WAITING");
+      // Held (agy 1.5.15+), the wake runs inside this turn.
       await appBarrier(
-        async () => (await state(app, sessionId)) === "background",
+        async () =>
+          (await state(app, sessionId)) ===
+            (antigravityHeldWakes() ? "in-turn" : "background") &&
+          counts((await detail(app, projectId, sessionId)).messages, [
+            "AGY_HOST_WAITING",
+          ]).AGY_HOST_WAITING === 1,
         "detached schedule",
       );
       await withoutBackend(app, async () => {

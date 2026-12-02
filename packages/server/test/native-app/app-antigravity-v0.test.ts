@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, type TestContext } from "vitest";
 import { apiCommand } from "../support/api-command-request.js";
+import { antigravityHeldWakes } from "../native-provider/runtimes.js";
 import { nativeAppTestFixture } from "./fixture.js";
+
+/** The session state once a reply leaves detached work running. */
+const afterReply = antigravityHeldWakes() ? "in-turn" : "background";
 
 async function exerciseAntigravityV0(context: TestContext) {
   const app = await nativeAppTestFixture("antigravity", context, {
@@ -178,7 +182,12 @@ async function exerciseAntigravityV0(context: TestContext) {
   const waiting = await app.model.next();
   expect((await get(session)).state).toBe("in-turn");
   waiting.finish("V0_AGY_WAITING");
-  await expect.poll(async () => (await get(session)).state).toBe("background");
+  await expect
+    .poll(async () => JSON.stringify(await get(`${session}/conversation`)), {
+      timeout: 6000,
+    })
+    .toContain("V0_AGY_WAITING");
+  await expect.poll(async () => (await get(session)).state).toBe(afterReply);
   expect((await get(`${session}/conversation`)).activity).toBe("working");
   const wake = await app.model.next();
   expect(JSON.stringify(wake.body)).toContain("V0_AGY_WAKE");
@@ -300,8 +309,13 @@ async function exerciseAntigravitySubagent(context: TestContext) {
   // Parent finishes its foreground turn while the child is still running.
   parentAfterSpawn.finish("V0_AGY_PARENT_WAITING_FOR_CHILD");
   await expect
+    .poll(async () => JSON.stringify(await get(`${session}/conversation`)), {
+      timeout: 6000,
+    })
+    .toContain("V0_AGY_PARENT_WAITING_FOR_CHILD");
+  await expect
     .poll(async () => (await get(session)).state, { timeout: 6000 })
-    .toBe("background");
+    .toBe(afterReply);
   expect((await get(`${session}/conversation`)).activity).toBe("working");
 
   // Complete the child and let the parent process its passive wake.

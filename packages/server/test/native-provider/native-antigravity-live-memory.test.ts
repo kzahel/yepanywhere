@@ -16,6 +16,7 @@ import {
   projectAntigravityLog,
 } from "../../src/sessions/antigravity-log-projection.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
+import { antigravityHeldWakes } from "./runtimes.js";
 import type { Message } from "../../src/supervisor/types.js";
 import { nativeFixture } from "./fixture.js";
 import { providers } from "./selection.js";
@@ -305,7 +306,8 @@ describe.skipIf(!providers.includes("antigravity"))(
           });
           (await f.model.next()).finish("WAKE_TURN_DONE");
           await f.output("WAKE_TURN_DONE");
-          await f.idle();
+          // Held (agy 1.5.15+), the wake lands inside the same turn.
+          if (!antigravityHeldWakes()) await f.idle();
           const wake = await f.model.next();
           wake.partial("WAKE_HEAD ");
           await f.output("WAKE_HEAD");
