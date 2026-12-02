@@ -569,6 +569,9 @@ was added.
   Antigravity log does not hold it, and YA reads history only from that
   log." and the same second sentence.
 - **A stopped conversation.**
+  - Adjacent byte-identical copies of a tool result within the record size
+    limit show as one result. Conflicting copies at the same step still
+    make the page unreadable.
   - An unknown log: each page is validated on its own, so pages that do
     not read the bad record are served normally. The page that reads it
     is the row alone, with no older-page cursor, so paging back stops
@@ -576,8 +579,8 @@ was added.
     one, are not shown (the window reader has no partial result). When
     the bad record is inside the latest page, that is all the
     conversation shows, including turns an owner resumed over it took
-    once that owner stops. The only real `agy` cause, a second `agy`
-    writing the same conversation, puts the bad records near the end
+    once that owner stops. A second `agy` writing the same conversation
+    can put conflicting records near the end
     ([gap](../gaps/antigravity-unknown-log-hides-readable-prefix.md)).
   - No log, or no complete record: the row, unless the summaries index's
     `step_count` for the conversation is 0. `agy` 1.5.13 and 1.5.14 report

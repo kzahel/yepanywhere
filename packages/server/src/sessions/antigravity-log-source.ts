@@ -119,6 +119,14 @@ export class LogSource {
   readonly probe: TranscriptRangeRead = (_path, start, length) =>
     this.read(start, length);
 
+  async sameRecord(left: LogLine, right: LogLine): Promise<boolean> {
+    const length = lineLength(left);
+    if (length !== lineLength(right) || isOversized(left)) return false;
+    const a = left.body ?? (await this.read(left.start, length));
+    const b = right.body ?? (await this.read(right.start, length));
+    return a.equals(b);
+  }
+
   private hold(line: LogLine, body: Buffer): void {
     line.body = body;
     this.held += body.length;

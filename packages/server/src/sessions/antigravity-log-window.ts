@@ -247,10 +247,26 @@ class WindowRead {
    */
   private async project(
     projection: AntigravityLogProjection,
-    entries: Entry[],
+    lines: Entry[],
   ): Promise<void> {
     const heads: AntigravityLogHead[] = [];
-    for (const entry of entries) heads.push(await this.source.head(entry.line));
+    const entries: Entry[] = [];
+    for (const entry of lines) {
+      const head = await this.source.head(entry.line);
+      const previous = entries.at(-1);
+      if (
+        head.type === "GENERIC" &&
+        previous &&
+        heads.at(-1)?.step === head.step &&
+        (await this.source.sameRecord(previous.line, entry.line))
+      ) {
+        previous.show ||= entry.show;
+        this.source.release(entry.line);
+        continue;
+      }
+      entries.push(entry);
+      heads.push(head);
+    }
     const groupBytes: number[] = [];
     for (let index = 0; index < entries.length; ) {
       let last = index;

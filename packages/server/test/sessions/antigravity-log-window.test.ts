@@ -733,6 +733,37 @@ describe("Antigravity log windows", () => {
     expect(ids(window.messages)).toContain(resultId);
   });
 
+  it("shows an adjacent repeated tool result once and rejects conflicting copies", async () => {
+    const start = [
+      prompt(0),
+      reply(1, "", { tool_calls: [{ name: "run_command", args: {} }] }),
+    ];
+    const result = {
+      ...head(2, "GENERIC", "MODEL"),
+      status: "RUNNING",
+      content: "task A",
+    };
+    const end = reply(3, "LATE");
+    await put([...start, result, end]);
+    const expected = await whole();
+    await put([...start, result, result, end]);
+    expect((await known({ kind: "complete" })).messages).toEqual(expected);
+    expect((await known({ kind: "latest", compactions: 2 })).messages).toEqual(
+      expected,
+    );
+    const messageId = `${ID}:step-1:tool-0:result`;
+    const index = expected.findIndex((message) => message.uuid === messageId);
+    expect(index).toBeGreaterThan(0);
+    expect(
+      (await known({ kind: "before", messageId, compactions: 2 })).messages,
+    ).toEqual(expected.slice(0, index));
+    await put([...start, result, { ...result, content: "task B" }, end]);
+    expect(await read({ kind: "latest", compactions: 2 })).toMatchObject({
+      status: "unknown",
+      reason: "step_index 2 follows 2",
+    });
+  });
+
   it("reads an oversized record whose status is not followed by a comma or brace as unknown", async () => {
     await mkdir(join(logPath, ".."), { recursive: true });
     const oversized = (separator: string) =>
