@@ -47,7 +47,12 @@ export function useSidebarSessionOrder(
         Date.parse(record.lastHumanTurnAt ?? "") || 0,
         // Nothing has been written into it yet, or the provider does not report
         // it: fall back to when the session appeared.
-        Date.parse(record.createdAt ?? "") || 0,
+        Date.parse(record.createdAt ?? "") ||
+          // A row with no creation time either (an older server's
+          // Antigravity rows) would otherwise sort as 1970, after every
+          // loaded page: its last activity is the only chronology left.
+          (record.lastHumanTurnAt ? 0 : Date.parse(record.updatedAt ?? "")) ||
+          0,
       );
     const order = (rows: readonly SessionCollectionRecord[]) =>
       [...rows].sort((a, b) => time(b) - time(a) || a.id.localeCompare(b.id));
