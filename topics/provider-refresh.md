@@ -293,7 +293,26 @@ possible ([provider-version-support](provider-version-support.md)).
 Recheck, 2026-11-04: installed Codex is still `0.166.0`, npm `latest`, and
 `pnpm codex:protocol:check` reports no drift. Nothing to refresh.
 
-Current source refresh, 2026-11-20 (Codex 0.171.0):
+Current source refresh, 2026-12-02 (Codex 0.173.0):
+
+- The installed CLI already reports `0.173.0`, npm's latest stable
+  release. The reference checkout is `rust-v0.173.0` (`fcff6f6317`);
+  compatibility markers and the native test dependency advance from
+  `0.171.0`.
+- The regenerated subset adds three spend-limit `codexErrorInfo` variants
+  (API key, project, organization), optional Daybreak propagation
+  enrollment on `Thread` and `thread/start`, and documents that
+  `additionalContext` on `turn/start` and `turn/steer` replaces the
+  current set. YA sends no `additionalContext` and no Daybreak field.
+  The spend-limit variants now map to the `rate_limit` terminal reason
+  with `usageLimitExceeded`, instead of falling through to `unknown`.
+- The bundled `models-manager/models.json` lists the same 14 models with
+  the same context windows as 0.171.0. `model/list` adds a
+  `daybreakAvailability` field that YA does not read.
+- The Codex, Codex OSS and Claude native scenarios pass on Linux (14,
+  6 and 14 cases), with scripted model responses. No model turn ran.
+
+Previous source refresh, 2026-11-20 (Codex 0.171.0):
 
 - The pinned Rust source is `rust-v0.171.0` (`ccf9be8cc4`).
   Regenerated protocol types cover recovered-answer presentation,
@@ -1441,7 +1460,31 @@ Previous-model registry review:
 6. Use read-only catalog and lifecycle checks routinely. Do not spend tokens
    on live model turns without explicit approval.
 
-Current source refresh, 2026-11-26 (Claude Code 2.1.332 / SDK 0.3.332):
+Current source refresh, 2026-12-02 (Claude Code 2.1.334 / SDK 0.3.334):
+
+- The SDK advances from 0.3.332 and its bundled executable reports
+  2.1.334. No-turn SDK handshakes return identical model metadata (14
+  rows) and command names (56) before and after.
+- `mcpServersDelivery` now defaults to `'initialize'`: MCP servers travel
+  in the stdin initialize request instead of `--mcp-config`. YA passes
+  `mcpServers` only for a sandboxed session, as an empty map. That
+  launch now needs Claude Code 2.1.326 or newer. The bundled executable
+  qualifies, but an older one named by `CLAUDE_CODE_EXECUTABLE` fails at
+  startup instead of starting without MCP servers.
+- Other declaration changes YA does not consume: three startup-failure
+  reasons (`resume_target_not_found` and two Consumer Terms refusals),
+  split cache-write and long-prompt rates in managed `modelPricing`,
+  and an MCP status response type.
+- The `@anthropic-ai/sdk` peer, used only for the agent SDK's message
+  types, advances from 0.100.1 to 1.16.0. Version 1 makes
+  `BetaUsage.fallback_credit` required, so a test fixture gains it, and
+  two text-block filters in the OpenCode and Pi adapters stopped
+  narrowing; they now use `flatMap`.
+- The workspace type check, 1376 server provider/display/supervisor unit
+  tests and the Claude native scenarios (14) pass. No model turn ran.
+  Existing provider-host workers must restart to load the update.
+
+Previous source refresh, 2026-11-26 (Claude Code 2.1.332 / SDK 0.3.332):
 the SDK advances from 0.3.330, and its bundled executable reports
 2.1.332. No-turn SDK handshakes return identical model metadata (14 rows)
 and command names (55) before and after. The declaration delta adds no

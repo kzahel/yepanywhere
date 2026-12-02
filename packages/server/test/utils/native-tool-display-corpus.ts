@@ -830,6 +830,7 @@ export function claudeDisplayRecords(fixture: NativeDisplayCase) {
           ephemeral_5m_input_tokens: 0,
           ephemeral_1h_input_tokens: 0,
         },
+        fallback_credit: null,
         inference_geo: null,
         iterations: null,
         output_tokens_details: null,

@@ -1878,11 +1878,11 @@ export class OpenCodeProvider implements AgentProvider {
     if (Array.isArray(content)) {
       // Extract text from content blocks
       return content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            typeof block === "object" && block.type === "text",
+        .flatMap((block) =>
+          typeof block === "object" && block.type === "text"
+            ? [block.text]
+            : [],
         )
-        .map((block) => block.text)
         .join("\n");
     }
     return "";

@@ -591,6 +591,9 @@ function normalizeCodexTerminalReason(
       return "overloaded";
     case "usageLimitExceeded":
     case "sessionBudgetExceeded":
+    case "apiKeySpendLimitExceeded":
+    case "projectSpendLimitExceeded":
+    case "organizationSpendLimitExceeded":
     case "rateLimitExceeded":
     case "flexUnavailable":
       return "rate_limit";

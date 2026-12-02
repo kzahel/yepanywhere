@@ -30,8 +30,8 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.12.0",
-    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
-    "@anthropic-ai/sdk": "0.100.1",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
+    "@anthropic-ai/sdk": "1.16.0",
     "@hono/node-server": "^2.1.6",
     "@mdit/plugin-katex": "1.1.0",
     "@modelcontextprotocol/sdk": "1.32.1",

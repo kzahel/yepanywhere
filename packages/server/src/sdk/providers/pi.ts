@@ -1429,13 +1429,11 @@ export class PiProvider implements AgentProvider {
     if (typeof content === "string") return content;
     if (Array.isArray(content)) {
       return content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            typeof block === "object" &&
-            block !== null &&
-            (block as { type?: unknown }).type === "text",
+        .flatMap((block) =>
+          typeof block === "object" && block !== null && block.type === "text"
+            ? [block.text]
+            : [],
         )
-        .map((block) => block.text)
         .join("\n");
     }
     return "";
