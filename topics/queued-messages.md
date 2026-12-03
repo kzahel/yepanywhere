@@ -124,7 +124,11 @@ After compact reserves execution, later input is held in YA, including an
 ordinary Send; sending cannot restart the compacting provider. The composer keeps Queue
 available while compaction is running. A compact boundary alone is insufficient:
 YA waits for provider turn completion and a successful compact observation
-before releasing later work. A delayed dispatch reply also holds the reservation.
+before releasing later work. A provider whose compaction is one atomic command
+that no turn result follows (Antigravity) marks its boundary `compact_settled`,
+which is both. A delayed dispatch reply also holds the reservation. Hosted
+provider commands carry no worker RPC deadline, as in process; a worker
+disconnect still ends them.
 Pending commands can be cancelled. Dispatched commands cannot be edited,
 steered or cancelled as though provider execution were undone; Stop/Kill remains
 a verified process-stop action and never automatically replays compaction.

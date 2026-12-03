@@ -297,6 +297,42 @@ describe("queued compaction boundary", () => {
     expect(f.queue.drain()[0]?.text).toBe("NEXT");
   });
 
+  // The lost reply is the Provider Host's worker RPC giving up on a slow
+  // compaction that the provider then completes.
+  it.each([
+    ["an atomic native compaction", "antigravity", [{ compact_settled: true }]],
+    ["a turn-based native compaction", "codex", [{}, { type: "result" }]],
+  ] as const)(
+    "a lost reply to %s releases later work when it actually completes",
+    async (_label, provider, completion) => {
+      const f = fixture(true, {
+        provider,
+        runProviderCommandFn: async () => {
+          throw new Error("Provider worker runProviderCommand timed out");
+        },
+      });
+      f.p.deferMessage(compact());
+      f.p.deferMessage({ text: "NEXT", tempId: "next" });
+      await f.event({ type: "result" });
+      await waitFor(() =>
+        expect(f.p.getDeferredQueueSummary()[0]?.compactionGate?.state).toBe(
+          "failed",
+        ),
+      );
+      expect(f.p.cancelDeferredMessage("compact")).toBe(false);
+      expect(f.queue.depth).toBe(0);
+      for (const [index, message] of completion.entries())
+        await f.event(
+          index === 0
+            ? { type: "system", subtype: "compact_boundary", ...message }
+            : (message as SDKMessage),
+        );
+      await waitFor(() => expect(f.queue.depth).toBe(1));
+      expect(f.queue.drain()[0]?.text).toBe("NEXT");
+      expect(f.p.getDeferredQueueSummary()).toEqual([]);
+    },
+  );
+
   it("retrying errors do not poison a successful compaction", async () => {
     const f = fixture(true);
     f.p.deferMessage(compact());

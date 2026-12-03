@@ -23,6 +23,7 @@ type Detail = {
   pendingInputRequest?: { id: string; toolName: string } | null;
   ownership?: { owner?: string; processId?: string };
   transcriptComplete?: boolean;
+  deferredMessages?: Array<{ compactionGate?: { state: string } }>;
 };
 
 async function open(context: TestContext) {
@@ -330,6 +331,51 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
       ])
         expect(requested(app, marker), marker).toBe(1);
       expect(final.ownership?.owner).toBe("self");
+      expect(app.model.failures).toEqual([]);
+    });
+
+    // A large session's native summarization can outlast the bound the host
+    // puts on quick worker control calls (30 s); the hold here exceeds it.
+    it("completes a queued compaction slower than worker control calls, shows its reply live and sends the message behind it", {
+      timeout: 150_000,
+    }, async (context) => {
+      const app = await open(context);
+      const { sessionId, projectId } = await app.create("AGY_SLOW_START");
+      const first = await app.model.next();
+      const live = await app.connect(sessionId);
+      await send(app, sessionId, "/compact keep the markers", {
+        deferred: true,
+      });
+      await send(app, sessionId, "AGY_SLOW_AFTER_COMPACT", { deferred: true });
+      first.finish(`AGY_SLOW_START_DONE ${"Owned context. ".repeat(200)}`);
+      const summary = await app.model.next();
+      await new Promise((resolve) => setTimeout(resolve, 32_000));
+      const held = await detail(app, projectId, sessionId);
+      expect
+        .soft(held.deferredMessages?.[0]?.compactionGate?.state, "after 32 s")
+        .toBe("compacting");
+      summary.finish(
+        "<analysis>Keep the markers.</analysis><summary>AGY_SLOW_SUMMARY</summary>",
+      );
+      const continuation = await app.model.next();
+      continuation.finish("AGY_SLOW_COMPACTED");
+      await expect
+        .soft(live.wait("AGY_SLOW_COMPACTED"), "post-compaction reply live")
+        .resolves.toBeTruthy();
+      const after = await Promise.race([
+        app.model.next(),
+        new Promise<undefined>((resolve) => setTimeout(resolve, 15_000)),
+      ]);
+      expect(after, "message queued behind the compaction").toBeDefined();
+      expect(JSON.stringify(after!.body)).toContain("AGY_SLOW_AFTER_COMPACT");
+      expect(JSON.stringify(after!.body)).toContain("AGY_SLOW_SUMMARY");
+      after!.finish("AGY_SLOW_AFTER_DONE");
+      await idle(app, sessionId);
+      const final = await detail(app, projectId, sessionId);
+      expect(final.deferredMessages ?? []).toEqual([]);
+      expect(
+        counts(final.messages, ["AGY_SLOW_COMPACTED", "AGY_SLOW_AFTER_DONE"]),
+      ).toEqual({ AGY_SLOW_COMPACTED: 1, AGY_SLOW_AFTER_DONE: 1 });
       expect(app.model.failures).toEqual([]);
     });
 

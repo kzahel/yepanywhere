@@ -1050,7 +1050,7 @@ class HostedAgentSession {
     {
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
-      timeout: ReturnType<typeof setTimeout>;
+      timeout?: ReturnType<typeof setTimeout>;
     }
   >();
   private nextRpcId = 1;
@@ -1492,16 +1492,16 @@ class HostedAgentSession {
     )
       this.options.assertResumeAdmission?.();
     const id = this.nextRpcId++;
-    return new Promise<T>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pendingRpc.delete(id);
-        reject(new Error(`Provider worker ${method} timed out`));
-      }, WORKER_RPC_TIMEOUT_MS);
-      this.pendingRpc.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
-        timeout,
-      });
+    return new Promise<unknown>((resolve, reject) => {
+      // A compaction runs unbounded, as in process; disconnect rejects it.
+      const timeout =
+        method === "runProviderCommand"
+          ? undefined
+          : setTimeout(() => {
+              this.pendingRpc.delete(id);
+              reject(new Error(`Provider worker ${method} timed out`));
+            }, WORKER_RPC_TIMEOUT_MS);
+      this.pendingRpc.set(id, { resolve, reject, timeout });
       try {
         this.send({ type: "rpc", id, method, args });
       } catch (error) {
@@ -1509,7 +1509,7 @@ class HostedAgentSession {
         this.pendingRpc.delete(id);
         reject(error);
       }
-    });
+    }) as Promise<T>;
   }
 
   private resolveRpc(message: Record<string, unknown>): void {

@@ -1043,6 +1043,8 @@ export class AntigravityProvider implements AgentProvider {
           };
         compacting = true;
         sampler.unsettle();
+        // agy's reply after its checkpoint streams as passive output.
+        passiveTranscript = undefined;
         try {
           const result = await compactAntigravity(
             runtime,
@@ -1051,9 +1053,11 @@ export class AntigravityProvider implements AgentProvider {
             argument,
           );
           if (result.completion === "completed") {
+            // Settled: the command itself completes, no turn result follows.
             publish({
               type: "system",
               subtype: "compact_boundary",
+              compact_settled: true,
               uuid: randomUUID(),
               session_id: id,
             });
@@ -1115,9 +1119,10 @@ export class AntigravityProvider implements AgentProvider {
         background.observe(update, !!foregroundUpdate || compacting);
         if (foregroundUpdate) {
           foregroundUpdate(update);
-        } else if (!compacting) {
-          // A detached wake has no prompt result in ACP. Publish each received
-          // snapshot without inventing a foreground turn or completion.
+        } else {
+          // A detached wake, or agy's reply after a compaction checkpoint, has
+          // no prompt result in ACP. Publish each received snapshot without
+          // inventing a foreground turn or completion.
           // Detached work (a wake) writes the log: not another writer.
           if (!PASSIVE_STATE_UPDATES.has(update.sessionUpdate))
             sampler.unsettle();

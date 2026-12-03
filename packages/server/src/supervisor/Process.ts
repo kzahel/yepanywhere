@@ -106,6 +106,7 @@ import {
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
 import { providerInput } from "./provider-input.js";
+import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { PROCESS_REPLAY_BUCKET_MS } from "./replay-window.js";
 import type {
@@ -1252,6 +1253,7 @@ export class Process {
     boundary: boolean;
     ready: boolean;
     failed?: string;
+    uncertain?: boolean;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
@@ -6056,7 +6058,8 @@ export class Process {
         return;
       if (result.handled && result.error) {
         operation.dispatched = true;
-        if (!result.uncertain) operation.ready = true;
+        operation.ready = !result.uncertain;
+        operation.uncertain = result.uncertain;
         this.failQueuedCompaction(result.error);
         this.completeQueuedCompactionIfReady();
         if (!result.uncertain && !this.inputRejectionError())
@@ -6097,7 +6100,8 @@ export class Process {
     } catch (error) {
       if (this.queuedCompaction === operation) {
         operation.dispatched = true;
-        if (!operation.started) operation.ready = true;
+        operation.ready = !operation.started;
+        operation.uncertain = operation.started;
         this.failQueuedCompaction(
           error instanceof Error ? error.message : String(error),
         );
@@ -6126,29 +6130,17 @@ export class Process {
     const operation = this.queuedCompaction;
     if (!operation?.started || (operation.fallback && !operation.inputYielded))
       return;
-    if (
-      message.type === "system" &&
-      (message.subtype === "compact_boundary" ||
-        message.compact_result === "success")
-    )
-      operation.boundary = true;
-    if (
-      (message.type === "error" && message.codexWillRetry !== true) ||
-      message.is_error ||
-      message.compact_result === "failed"
-    ) {
-      this.failQueuedCompaction(
-        typeof message.compact_error === "string"
-          ? message.compact_error
-          : typeof message.error === "string"
-            ? message.error
-            : "Provider compaction failed",
-      );
+    const seen = observeQueuedCompactionMessage(operation, message);
+    if (seen.withdrawn) {
+      operation.entry.compact = { state: "compacting" };
+      this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
     }
-    if (message.type === "result") {
-      operation.ready = true;
-      this.completeQueuedCompactionIfReady();
-    }
+    if (seen.failure) this.failQueuedCompaction(seen.failure);
+    if (!operation.ready) return;
+    this.completeQueuedCompactionIfReady();
+    // No turn result follows a settled compaction to end the turn.
+    if (seen.settled && !this.queuedCompaction && !operation.failed)
+      if (!this.inputRejectionError()) void this.transitionToIdle();
   }
 
   private completeQueuedCompactionIfReady(): void {
