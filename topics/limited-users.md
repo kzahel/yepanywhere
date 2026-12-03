@@ -597,8 +597,12 @@ safe-restart, and Codex update routes.
 Client identity remains unresolved until the current server's settings confirm
 that limited users are disabled, or its `/users/me` response identifies the
 acting principal. Failed identity requests never confirm the superuser
-placeholder. Switching servers immediately invalidates the displayed identity;
-responses from a previous server or superseded refresh cannot restore it.
+placeholder. Unresolved identity revalidates on reconnect and refresh, and
+new-session submission resolves missing server capabilities and acting
+identity on demand so a reestablished connection does not remain stuck on the
+retired legacy creation path until reload. Switching servers immediately
+invalidates the displayed identity; responses from a previous server or
+superseded refresh cannot restore it.
 The placeholder is not a confirmed account for selecting browser snapshots.
 
 ### Browser defaults for limited users

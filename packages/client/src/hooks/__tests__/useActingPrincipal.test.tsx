@@ -1,8 +1,12 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActingPrincipal } from "@yep-anywhere/shared";
-import { useActingPrincipal } from "../useActingPrincipal";
+import {
+  resetActingPrincipalForTests,
+  useActingPrincipal,
+} from "../useActingPrincipal";
 import { resetServerSettingsForTests } from "../useServerSettings";
+import { activityBus } from "../../lib/activityBus";
 import { resetClientQueryControllerForTests } from "../../lib/clientQueryController";
 import { resetClientQueryBootstrapForTests } from "../../lib/clientQueryBootstrap";
 import {
@@ -45,6 +49,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  resetActingPrincipalForTests();
   resetServerSettingsForTests();
   resetClientQueryControllerForTests();
   resetClientQueryBootstrapForTests();
@@ -53,6 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetActingPrincipalForTests();
   resetServerSettingsForTests();
   resetClientQueryControllerForTests();
   resetClientQueryBootstrapForTests();
@@ -151,6 +157,34 @@ describe("acting principal identity boundary", () => {
     expect(result.current.resolved).toBe(true);
     expect(result.current.principal.username).toBe("alice");
     await act(async () => first.resolve({ ...alice, username: "old-user" }));
+    expect(result.current.principal.username).toBe("alice");
+  });
+
+  it("recovers unresolved identity after a reconnect event without remounting", async () => {
+    let online = false;
+    sourceFetch.mockImplementation(async (_source, path) => {
+      if (path === "/settings") {
+        return { settings: { limitedUsersEnabled: true } };
+      }
+      if (!online) throw new Error("Failed to fetch");
+      return alice;
+    });
+
+    const { result } = renderHook(useActingPrincipal);
+    await waitFor(() =>
+      expect(sourceFetch).toHaveBeenCalledWith("local", "/users/me"),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.resolved).toBe(false);
+
+    online = true;
+    act(() => {
+      activityBus.emitLocal("reconnect", undefined);
+    });
+
+    await waitFor(() => expect(result.current.resolved).toBe(true), {
+      timeout: 2000,
+    });
     expect(result.current.principal.username).toBe("alice");
   });
 });

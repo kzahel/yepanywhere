@@ -13,7 +13,12 @@ import type { useComposerSpeechState } from "../hooks/useComposerSpeechState";
 import type { ProjectAppTarget } from "../api/projectApp";
 import { rememberComposerPrompt } from "./composerHistory";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
-import { type SessionOptions, type UploadedFile, api } from "../api/client";
+import {
+  type SessionOptions,
+  type UploadedFile,
+  type VersionInfo,
+  api,
+} from "../api/client";
 import type { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import type { useToastContext } from "../contexts/ToastContext";
 import type { useDraftPersistence } from "../hooks/useDraftPersistence";
@@ -29,7 +34,15 @@ import {
 } from "./newSessionStartDecisions";
 import type { useI18n } from "../i18n";
 import { getUiCreationProvenance } from "./sessionCreationProvenance";
-import type { LaunchLock } from "./limitedLaunchLock";
+import { ensureActingPrincipal } from "./actingPrincipalQuery";
+import { asClientSummarySourceKey } from "./clientSummarySourceKey";
+import { ensureClientQuery } from "./clientQueryController";
+import {
+  applyVersionSnapshot,
+  getVersionSnapshot,
+  VERSION_QUERY_KEY,
+} from "./versionQuery";
+import { launchLockFor, type LaunchLock } from "./limitedLaunchLock";
 import type { SetComposerAttachments } from "../hooks/useComposerDraftAttachments";
 import {
   type ComposerAttachment,
@@ -349,10 +362,20 @@ export async function startNewSession(
   let submissionFiles = attachmentsRef.current;
   const submissionUploads = [...pendingUploadsRef.current.values()];
   const submissionFileCount = submissionFiles.length + submissionUploads.length;
-  const ownsForm = () =>
+  const sourceKey = asClientSummarySourceKey(clientSummarySourceKey);
+  const ownsSource = () =>
     creationViewOwner.current.active &&
-    creationViewOwner.current.sourceKey === clientSummarySourceKey &&
-    creationViewOwner.current.accountKey === principal.username;
+    creationViewOwner.current.sourceKey === clientSummarySourceKey;
+  let effectiveVersionInfo = versionInfo;
+  let effectivePrincipalUsername = principal.username;
+  let effectivePrincipalResolved = principalResolved;
+  let effectiveLaunchLock = launchLock;
+  let effectiveCanCreateDetached = canCreateDetached;
+  const ownsForm = () =>
+    ownsSource() &&
+    (creationViewOwner.current.accountKey === effectivePrincipalUsername ||
+      (!principalResolved &&
+        creationViewOwner.current.accountKey === principal.username));
   const unchangedSince = (files: readonly ComposerAttachment[]) =>
     pendingUploadsRef.current.size === 0 &&
     sameAttachmentIds(attachmentsRef.current, files);
@@ -407,19 +430,19 @@ export async function startNewSession(
   const actionAtMs = Date.now();
   const clientTimestamp = getServerClockTimestamp(actionAtMs);
 
-  const fullAdmission = serverHasCapability(
-    versionInfo,
-    SERVER_CAPABILITIES.sessionCreationAdmission.name,
-  );
   let stagedCreationRefs = submissionFiles
     .filter(isComposerStagedAttachment)
     .map(toPersistedStagedAttachmentRef);
-  const durableText =
+  const computeDurableText = (
+    version: VersionInfo | null,
+    resolvedPrincipal: boolean,
+    lock: LaunchLock,
+  ) =>
     !launch &&
-    principalResolved &&
-    supportsSessionCreation(versionInfo, {
+    resolvedPrincipal &&
+    supportsSessionCreation(version, {
       provider: selectedProvider,
-      limited: launchLock.limited,
+      limited: lock.limited,
       sandbox: effectiveSandboxLevel,
       machineControl: machineControlSelected,
       command: plan.hasCommand,
@@ -427,6 +450,15 @@ export async function startNewSession(
       stagedCount: stagedCreationRefs.length,
     }) &&
     (Boolean(trimmedMessage.trim()) || submissionFileCount > 0);
+  let fullAdmission = serverHasCapability(
+    effectiveVersionInfo,
+    SERVER_CAPABILITIES.sessionCreationAdmission.name,
+  );
+  let durableText = computeDurableText(
+    effectiveVersionInfo,
+    effectivePrincipalResolved,
+    effectiveLaunchLock,
+  );
   let capturedAttachmentState = JSON.stringify(
     draftControls.getAttachmentState(),
   );
@@ -446,9 +478,58 @@ export async function startNewSession(
     );
 
   try {
+    // If version or principal failed to load while the connection was down,
+    // resolve them on demand so a submit right after reconnect succeeds without
+    // falling through to the retired legacy creation adapter.
+    if (!launch && !effectiveVersionInfo) {
+      await ensureClientQuery<VersionInfo>({
+        sourceKey,
+        key: VERSION_QUERY_KEY,
+        fetcher: () => sourceTransport.fetch<VersionInfo>("/version"),
+        applySnapshot: applyVersionSnapshot,
+      });
+      if (!ownsSource()) return;
+      effectiveVersionInfo = getVersionSnapshot(sourceKey).version;
+    }
+    if (!launch && !effectivePrincipalResolved) {
+      const resolvedPrincipal = await ensureActingPrincipal(
+        sourceKey,
+        sourceTransport,
+      );
+      if (!ownsSource()) return;
+      effectivePrincipalUsername = resolvedPrincipal.username;
+      effectivePrincipalResolved = true;
+      effectiveLaunchLock = launchLockFor(resolvedPrincipal);
+      effectiveCanCreateDetached =
+        !effectiveLaunchLock.limited ||
+        (resolvedPrincipal.grants?.allowNoProjectSessions === true &&
+          serverHasCapability(
+            effectiveVersionInfo,
+            SERVER_CAPABILITIES.limitedUserNoProjectSessions.name,
+          ));
+    }
+    fullAdmission = serverHasCapability(
+      effectiveVersionInfo,
+      SERVER_CAPABILITIES.sessionCreationAdmission.name,
+    );
+    durableText = computeDurableText(
+      effectiveVersionInfo,
+      effectivePrincipalResolved,
+      effectiveLaunchLock,
+    );
+    if (durableText) {
+      if (!capturedSubmission) {
+        capturedSubmission = draftControls.captureSubmission?.();
+        capturedAttachmentState = JSON.stringify(
+          draftControls.getAttachmentState(),
+        );
+      }
+      setAcceptingText(true);
+    }
+
     let resolvedProjectId =
       await resolveProjectIdForSubmission(trimmedProjectInput);
-    if (!resolvedProjectId && !canCreateDetached) {
+    if (!resolvedProjectId && !effectiveCanCreateDetached) {
       throw new Error("Choose a project to start a session.");
     }
 
@@ -472,7 +553,7 @@ export async function startNewSession(
     // Display preference for thinking rows; sent for compatibility while the
     // server requests provider summaries independently.
     const showThinking = getShowThinkingSetting();
-    const creationProvenance = getUiCreationProvenance(versionInfo);
+    const creationProvenance = getUiCreationProvenance(effectiveVersionInfo);
     const sessionOptions = buildNewSessionStartOptions({
       creationProvenance,
       supportsInstalledMachineControl,
@@ -484,12 +565,12 @@ export async function startNewSession(
       selectedModel,
       routerCapable:
         serverHasCapability(
-          versionInfo,
+          effectiveVersionInfo,
           SERVER_CAPABILITIES.agentAuthRouter.name,
         ) &&
         (selectedProvider !== "antigravity" ||
           serverHasCapability(
-            versionInfo,
+            effectiveVersionInfo,
             SERVER_CAPABILITIES.agentAuthRouterAntigravity.name,
           )),
       routerAccountId,
@@ -507,7 +588,7 @@ export async function startNewSession(
       recapAfterSeconds,
       promptSuggestionMode: effectivePromptSuggestionMode,
       helperSideModel,
-      launchLock,
+      launchLock: effectiveLaunchLock,
     });
     logSessionUiTrace("new-session-submit", {
       projectId: resolvedProjectId ?? null,
@@ -570,15 +651,10 @@ export async function startNewSession(
           );
         }
       }
-      if (
-        !creationViewOwner.current.active ||
-        creationViewOwner.current.sourceKey !== clientSummarySourceKey ||
-        creationViewOwner.current.accountKey !== principal.username
-      )
-        return;
+      if (!ownsForm()) return;
       const receipt = await acceptSessionCreation(
         sourceTransport,
-        `ya-text-creation:${clientSummarySourceKey}:${principal.username}:${newSessionDraftKey}`,
+        `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,
         resolvedProjectId ?? undefined,
         trimmedMessage,
         sessionOptions,
@@ -589,12 +665,7 @@ export async function startNewSession(
         capturedAttachmentState,
         submissionFiles.map((file) => file.id),
       );
-      if (
-        !creationViewOwner.current.active ||
-        creationViewOwner.current.sourceKey !== clientSummarySourceKey ||
-        creationViewOwner.current.accountKey !== principal.username
-      )
-        return true;
+      if (!ownsForm()) return true;
       const unchangedFiles = unchangedSince(submissionFiles);
       const cleared = unchangedFiles
         ? (capturedSubmission?.confirm() ?? false)
@@ -613,7 +684,7 @@ export async function startNewSession(
               capturedAttachmentState))
       )
         settleSessionCreation(
-          `ya-text-creation:${clientSummarySourceKey}:${principal.username}:${newSessionDraftKey}`,
+          `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,
           receipt.requestId,
         );
       setIsStarting(false);
@@ -622,7 +693,7 @@ export async function startNewSession(
         setAcceptedCreation({
           ...receipt,
           sourceKey: clientSummarySourceKey,
-          accountKey: principal.username,
+          accountKey: effectivePrincipalUsername,
           background,
         });
         if (background) textareaRef.current?.focus();
@@ -642,7 +713,7 @@ export async function startNewSession(
     }
 
     const started = await createLegacySession({
-      version: versionInfo,
+      version: effectiveVersionInfo,
       api,
       projectId: resolvedProjectId ?? undefined,
       message: trimmedMessage,

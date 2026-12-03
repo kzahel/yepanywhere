@@ -1,25 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { ActingPrincipal } from "@yep-anywhere/shared";
+import {
+  ACTING_PRINCIPAL_QUERY_KEY,
+  applyActingPrincipalSnapshot,
+  EMPTY_ACTING_PRINCIPAL_SNAPSHOT,
+  fetchActingPrincipalQuery,
+  getActingPrincipalSnapshot,
+  SUPERUSER_PRINCIPAL,
+  subscribeActingPrincipalSnapshots,
+} from "../lib/actingPrincipalQuery";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
-import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import { invalidateClientQuery } from "../lib/clientQueryController";
+import { useRetainedClientQuery } from "./useRetainedClientQuery";
 import { useServerSettings } from "./useServerSettings";
 
-/**
- * Who this client is acting as: the superuser, or one limited user.
- *
- * Contract: topics/limited-users.md § Delivery v1. The server is the
- * authority; this hook only decides what to show. Settings must confirm that
- * the feature is off before the superuser placeholder is a resolved identity.
- */
-const SUPERUSER_PRINCIPAL: ActingPrincipal = {
-  superuser: true,
-  username: null,
-  switched: false,
-  locked: false,
-  enabled: false,
-  hasLimitedUsers: false,
-  logoutRedirect: "stay",
-};
+export { resetActingPrincipalQueryForTests as resetActingPrincipalForTests } from "../lib/actingPrincipalQuery";
+
+const ACTING_PRINCIPAL_REVALIDATE_EVENTS = ["refresh", "reconnect"] as const;
 
 export interface ActingPrincipalState {
   principal: ActingPrincipal;
@@ -44,48 +41,36 @@ export function useActingPrincipal(): ActingPrincipalState {
   const sourceKey = useClientSummarySourceKey();
   const { settings, isLoading: settingsLoading } = useServerSettings();
   const enabled = settings?.limitedUsersEnabled === true;
-  const generation = useRef(0);
-  const [state, setState] = useState<{
-    sourceKey: string;
-    enabled: boolean;
-    principal: ActingPrincipal | null;
-    loading: boolean;
-  } | null>(null);
+  const snapshot = useSyncExternalStore(
+    subscribeActingPrincipalSnapshots,
+    () => getActingPrincipalSnapshot(sourceKey),
+    () => EMPTY_ACTING_PRINCIPAL_SNAPSHOT,
+  );
+
+  const { loading: queryLoading, refetch } = useRetainedClientQuery({
+    sourceKey,
+    key: ACTING_PRINCIPAL_QUERY_KEY,
+    enabled,
+    hasData: snapshot.observedAt !== undefined,
+    revalidateOn: ACTING_PRINCIPAL_REVALIDATE_EVENTS,
+    fetcher: fetchActingPrincipalQuery,
+    applySnapshot: applyActingPrincipalSnapshot,
+  });
 
   const refresh = useCallback(async () => {
-    const requestGeneration = ++generation.current;
-    if (!enabled) {
-      setState(null);
-      return;
-    }
-    const transport =
-      getSourceRuntimeRegistry().getOrCreateSourceRuntime(sourceKey).transport;
-    setState({ sourceKey, enabled, principal: null, loading: true });
-    try {
-      const principal = await transport.fetch<ActingPrincipal>("/users/me");
-      if (generation.current === requestGeneration)
-        setState({ sourceKey, enabled, principal, loading: false });
-    } catch {
-      if (generation.current === requestGeneration)
-        setState({ sourceKey, enabled, principal: null, loading: false });
-    }
-  }, [enabled, sourceKey]);
+    if (!enabled) return;
+    invalidateClientQuery(sourceKey, ACTING_PRINCIPAL_QUERY_KEY);
+    await refetch({ force: true });
+  }, [enabled, refetch, sourceKey]);
 
-  useEffect(() => {
-    void refresh();
-    return () => {
-      generation.current += 1;
-    };
-  }, [refresh]);
-
-  const current =
-    state?.sourceKey === sourceKey && state.enabled === enabled ? state : null;
-  const principal = current?.principal ?? SUPERUSER_PRINCIPAL;
-  const loading = enabled && (current?.loading ?? true);
+  const principal = enabled
+    ? (snapshot.principal ?? SUPERUSER_PRINCIPAL)
+    : SUPERUSER_PRINCIPAL;
+  const loading = enabled && queryLoading;
   const resolved =
     settings !== null &&
     !settingsLoading &&
-    (!enabled || current?.principal != null);
+    (!enabled || snapshot.principal != null);
 
   return { principal, loading, resolved, refresh };
 }
