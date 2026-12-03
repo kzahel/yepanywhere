@@ -36,17 +36,17 @@ describe("AppearanceSettings", () => {
     invalidateLocalStorageValues();
   });
 
-  it("keeps project-app composing off independently of the right pane", () => {
-    localStorage.setItem(UI_KEYS.sessionRightPane, "true");
+  it("defaults project-app composing on independently of the right pane", () => {
+    localStorage.setItem(UI_KEYS.sessionRightPane, "false");
     renderAppearanceSettings();
     const toggle = screen.getByRole("switch", {
       name: "Show project app while composing",
     });
-    expect((toggle as HTMLInputElement).checked).toBe(false);
-    fireEvent.click(toggle);
-    expect(localStorage.getItem(UI_KEYS.projectAppComposing)).toBe("true");
+    expect((toggle as HTMLInputElement).checked).toBe(true);
     fireEvent.click(toggle);
     expect(localStorage.getItem(UI_KEYS.projectAppComposing)).toBe("false");
+    fireEvent.click(toggle);
+    expect(localStorage.getItem(UI_KEYS.projectAppComposing)).toBe("true");
   });
 
   it("keeps style and delay in one row and valid delay edits select themed", () => {

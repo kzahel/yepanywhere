@@ -7,7 +7,7 @@ import { UI_KEYS } from "./storageKeys";
 
 export const sessionRightPaneSetting = createLocalStorageBoolean(
   UI_KEYS.sessionRightPane,
-  false,
+  true,
 );
 
 /**

@@ -244,18 +244,17 @@ describe("NewSessionPage", () => {
     expect(NewSessionForm).not.toHaveBeenCalled();
   });
 
-  it("hides app composing by default even on a capable server", () => {
+  it("hides app composing when turned off even on a capable server", () => {
     versionState.capabilities = ["project-service"];
-    localStorage.setItem(UI_KEYS.sessionRightPane, "true");
+    localStorage.setItem(UI_KEYS.projectAppComposing, "false");
     renderPage("/new-session?projectId=project-1");
     expect(
       screen.queryByRole("button", { name: "projectAppLabel" }),
     ).toBeNull();
   });
 
-  it("offers App immediately without waiting for app discovery", () => {
+  it("offers App by default without waiting for app discovery", () => {
     versionState.capabilities = ["project-service"];
-    localStorage.setItem(UI_KEYS.projectAppComposing, "true");
     renderPage("/new-session?projectId=project-1");
     expect(
       screen.getByRole("button", { name: "projectAppLabel" }),

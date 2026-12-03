@@ -2,10 +2,10 @@ import { useSyncExternalStore } from "react";
 import { createLocalStorageBoolean } from "../lib/localStorageValue";
 import { UI_KEYS } from "../lib/storageKeys";
 
-/** Browser-local opt-in for the New Session project-app composing link. */
+/** Browser-local setting for the New Session project-app composing link. */
 export const projectAppComposingSetting = createLocalStorageBoolean(
   UI_KEYS.projectAppComposing,
-  false,
+  true,
 );
 
 export function useProjectAppComposing() {

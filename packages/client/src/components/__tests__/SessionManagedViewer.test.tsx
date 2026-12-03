@@ -272,6 +272,7 @@ describe("managed panel placement", () => {
   }
 
   it("covers the transcript with a modal while the right pane is off", () => {
+    sessionRightPaneSetting.set(false);
     const target = document.createElement("div");
     document.body.append(target);
     render(<PanelSession target={target} />);
@@ -372,30 +373,37 @@ describe("session App announcements", () => {
 
   it("lets a play activation inside a hosted viewer announce its App", () => {
     const onAnnounceApp = vi.fn();
-    render(
-      <I18nProvider>
-        <SessionViewerProvider
-          sessionId="session-1"
-          onAnnounceApp={onAnnounceApp}
-        >
-          <span />
-        </SessionViewerProvider>
-      </I18nProvider>,
-    );
-    act(() => {
-      presentSessionViewer({
-        id: "panel-1",
-        kind: "panel",
-        sessionId: "session-1",
-        label: "report.html",
-        title: "report.html",
-        content: <PlayingViewer />,
-        onClose: () => {},
+    const target = document.createElement("div");
+    document.body.append(target);
+    try {
+      render(
+        <I18nProvider>
+          <SessionViewerProvider
+            sessionId="session-1"
+            onAnnounceApp={onAnnounceApp}
+            rightPaneTarget={target}
+          >
+            <span />
+          </SessionViewerProvider>
+        </I18nProvider>,
+      );
+      act(() => {
+        presentSessionViewer({
+          id: "panel-1",
+          kind: "panel",
+          sessionId: "session-1",
+          label: "report.html",
+          title: "report.html",
+          content: <PlayingViewer />,
+          onClose: () => {},
+        });
       });
-    });
 
-    expect(screen.getByTestId("playing")).toBeTruthy();
-    expect(onAnnounceApp).toHaveBeenCalledWith(grantUrl, "report.html");
+      expect(screen.getByTestId("playing")).toBeTruthy();
+      expect(onAnnounceApp).toHaveBeenCalledWith(grantUrl, "report.html");
+    } finally {
+      target.remove();
+    }
   });
 
   it("parses no rendered HTML when no transcript link rewrite can apply", () => {

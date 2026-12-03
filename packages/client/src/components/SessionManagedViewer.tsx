@@ -265,11 +265,10 @@ export function SessionManagedViewerHost({
     controller?.kind === "panel" && controller.sessionId === sessionId
       ? controller
       : null;
+  const rightPaneHosted = sessionRightPaneEnabled && rightPaneTarget !== undefined;
   const panel = useClosingPaneContent(
     activePanel,
-    sessionRightPaneEnabled && (!controller || activePanel)
-      ? panelSlideDurationMs
-      : 0,
+    rightPaneHosted && (!controller || activePanel) ? panelSlideDurationMs : 0,
   );
   const activeFile =
     controller?.kind === "file" &&
@@ -279,9 +278,7 @@ export function SessionManagedViewerHost({
       : null;
   const file = useClosingPaneContent(
     activeFile,
-    sessionRightPaneEnabled && (!controller || activeFile)
-      ? panelSlideDurationMs
-      : 0,
+    rightPaneHosted && (!controller || activeFile) ? panelSlideDurationMs : 0,
   );
 
   useEffect(() => {
@@ -302,22 +299,22 @@ export function SessionManagedViewerHost({
   }, [sessionId]);
 
   if (file) {
+    const usesRightPane =
+      sessionViewerUsesRightPane(file) && rightPaneTarget !== undefined;
     const content = (
       <SessionViewerContext.Provider value={null}>
         <SessionFileViewerHostContext.Provider
           value={{
-            target: sessionViewerUsesRightPane(file)
-              ? (rightPaneTarget ?? null)
-              : null,
+            target: usesRightPane ? (rightPaneTarget ?? null) : null,
             inactive: inactive || file.minimized || controller?.id !== file.id,
-            docked: sessionViewerUsesRightPane(file) && rightPaneWide,
+            docked: usesRightPane && rightPaneWide,
           }}
         >
-          {file.renderContent(inactive, sessionViewerUsesRightPane(file))}
+          {file.renderContent(inactive, usesRightPane)}
         </SessionFileViewerHostContext.Provider>
       </SessionViewerContext.Provider>
     );
-    if (sessionViewerUsesRightPane(file)) {
+    if (usesRightPane) {
       if (!rightPaneTarget) return null;
       return createPortal(content, rightPaneTarget);
     }
@@ -332,7 +329,7 @@ export function SessionManagedViewerHost({
       />
     );
   if (!panel) return null;
-  if (sessionViewerUsesRightPane(panel)) {
+  if (sessionViewerUsesRightPane(panel) && rightPaneTarget !== undefined) {
     if (!rightPaneTarget) return null;
     return createPortal(
       <SessionPanelPane
