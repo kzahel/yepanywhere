@@ -240,6 +240,7 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   // CI 46606940659 took over 6 seconds to mount the sign-in route
   // after the click. Budget for the route and the subsequent sign-in flow.
   test.setTimeout(30_000);
+  const phoneViewport = { width: 375, height: 812 };
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
   );
@@ -329,7 +330,7 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     },
   );
 
-  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.setViewportSize(phoneViewport);
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
   await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
@@ -359,10 +360,13 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await expect(page.getByRole("alert")).toContainText(
     "Use a browser that can access your registered physical key",
   );
-  await recordUiCapture(page, "codex-hardware-key-action-desktop");
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expect(signIn).toBeVisible();
   await recordUiCapture(page, "codex-hardware-key-action-phone");
+  if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await recordUiCapture(page, "codex-hardware-key-action-desktop");
+    await page.setViewportSize(phoneViewport);
+  }
+  await expect(signIn).toBeInViewport({ ratio: 1 });
   await signIn.click();
   await expect(
     page.getByRole("heading", { name: "Sign in to Codex" }),
@@ -387,6 +391,8 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     page.getByRole("link", { name: "Browser sign-in for remote servers" }),
   ).toBeVisible();
   await recordUiCapture(page, "codex-hardware-key-sign-in-phone");
-  await page.setViewportSize({ width: 1000, height: 600 });
-  await recordUiCapture(page, "codex-hardware-key-sign-in-desktop");
+  if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await recordUiCapture(page, "codex-hardware-key-sign-in-desktop");
+  }
 });
