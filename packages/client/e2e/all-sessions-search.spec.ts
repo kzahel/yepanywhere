@@ -1072,8 +1072,11 @@ for (const viewport of [
     baseURL,
   }) => {
     test.setTimeout(60000);
-    saveSession(`search-${viewport.name}-alpha`, "alpha");
-    saveSession(`search-${viewport.name}-beta`, "beta");
+    const alpha = `search-${viewport.name}-alpha`;
+    const beta = `search-${viewport.name}-beta`;
+    saveSession(alpha, "alpha");
+    saveSession(beta, "beta");
+    await awaitCatalogSessions(baseURL, [alpha, beta]);
     await page.setViewportSize(viewport);
     const requests: string[] = [];
     page.on("request", (request) => {
