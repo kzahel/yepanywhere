@@ -14,6 +14,10 @@ import type {
   SessionIdentity,
 } from "./SessionIdentityStore.js";
 import { SessionIdentityConflict } from "./SessionIdentityStore.js";
+import {
+  claudeBindingLeft,
+  followClaudeRelocation,
+} from "./claude-relocation.js";
 import type { SessionCatalogRow } from "./catalog-types.js";
 
 /** Compact native rows name their actual store; absent scope is not ambient. */
@@ -29,7 +33,8 @@ export function nativeCatalogSessionRef(row: Readonly<SessionCatalogRow>) {
 
 /**
  * The public id each published row object is bound to, per identity store.
- * Bindings never change once written, so a bound row needs no second lookup.
+ * A binding's public id never changes (a followed Claude move changes only
+ * its folder), so a bound row needs no second lookup.
  */
 const boundSessionIds = new WeakMap<
   object,
@@ -76,9 +81,10 @@ export type ProjectedCatalogRow = Readonly<
 
 /**
  * Rows already bound to a consistent identity, per identity store and per
- * published row object. A binding is never changed or removed once written,
- * and the catalog reuses a row's object while the row is unchanged, so such a
- * row projects the same way for as long as its object lives. Rows without a
+ * published row object. A binding's public id, launch variant and saved
+ * project never change and it is never removed, and the catalog reuses a
+ * row's object while the row is unchanged, so such a row projects the same
+ * way for as long as its object lives. Rows without a
  * native scope, unbound rows (adopted ones are kept from their next read),
  * rows whose binding conflicts and rows reconciled through filesystem paths
  * are projected on every read.
@@ -135,6 +141,14 @@ export async function projectCatalogIdentityResult(
     cached = new WeakMap();
     boundProjections.set(identities, cached);
   }
+  // A followed Claude move leaves earlier projections of the old folder.
+  for (const row of nativeRows)
+    if (
+      row.catalogFamily === "claude" &&
+      row.nativeStorageScope &&
+      claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+    )
+      cached?.delete(row);
   const rows = nativeRows.map(
     (row): ProjectedCatalogRow =>
       cached?.get(row) ?? { ...row, nativeSessionId: row.sessionId },
@@ -193,6 +207,9 @@ export async function projectCatalogIdentityResult(
     };
     const candidates: DiscoveredSessionIdentity[] = [];
     const positions: number[] = [];
+    // Conflicting observations: followed as Claude moves, or withheld.
+    const relocations: Array<{ position: number; native: NativeSessionRef }> =
+      [];
     // After an await, a binding may have landed since the batch read; later
     // rows read their own, as each row did before batching.
     let yielded = false;
@@ -275,16 +292,37 @@ export async function projectCatalogIdentityResult(
         await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (signal?.aborted) return { rows: [], conflicts };
-    for (const [index, identity] of identities
-      .observeDiscoveredBatch(candidates)
-      .entries()) {
+    const observed = identities.observeDiscoveredBatch(candidates);
+    for (const [index, identity] of observed.entries()) {
       const position = positions[index]!;
-      if (identity instanceof SessionIdentityConflict) {
-        conflicts.push(nativeRows[position]!);
-        excluded.add(position);
-      } else if (identity) project(position, identity);
+      if (identity instanceof SessionIdentityConflict)
+        relocations.push({ position, native: candidates[index]!.native });
+      else if (identity) project(position, identity);
       else excluded.add(position);
     }
+    // A conflict is usually Claude having moved a bound transcript into a
+    // worktree's folder or back; only a verified move is followed.
+    for (const { position, native } of relocations) {
+      const row = nativeRows[position]!;
+      const moved = await followClaudeRelocation(row, native, identities);
+      if (signal?.aborted) return { rows: [], conflicts };
+      if (moved) project(position, moved);
+      else {
+        conflicts.push(row);
+        excluded.add(position);
+      }
+    }
+    // A row of the folder a move just left, projected earlier in this read.
+    if (relocations.length > 0)
+      for (const [position, row] of nativeRows.entries())
+        if (
+          row.catalogFamily === "claude" &&
+          row.nativeStorageScope &&
+          claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+        ) {
+          cached.delete(row);
+          excluded.add(position);
+        }
   }
   return { rows: rows.filter((_, index) => !excluded.has(index)), conflicts };
 }

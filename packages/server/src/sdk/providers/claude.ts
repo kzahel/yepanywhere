@@ -10,6 +10,7 @@ import {
 } from "./claude-delivery.js";
 import { fromUrlProjectId, parseNativeSessionId } from "@yep-anywhere/shared";
 import { assertClaudeCopyRoot } from "../../sessions/fork.js";
+import { assertSoleClaudeTranscript } from "../../sessions/claude-relocation.js";
 import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
 import { claudeRouterEnvironment } from "./router-transport.js";
@@ -1280,13 +1281,11 @@ export class ClaudeProvider implements AgentProvider {
       ) {
         env.CLAUDE_CODE_PROJECT_DIR_NAME = name;
       } else {
-        // Clearing an unusable selector is safe only when cwd addresses the
-        // same captured native directory. Never try a competing same-id file.
+        // Selector-free, Claude searches cwd's folder before others (where a
+        // worktree move leaves it): only a sole copy cannot resolve elsewhere.
         env.CLAUDE_CODE_PROJECT_DIR_NAME = undefined;
         if (claudeCwdProjectDirectory(nativeCwd) !== name)
-          throw new Error(
-            "Claude native source cannot be addressed by the native project selector or cwd",
-          );
+          await assertSoleClaudeTranscript(scope, source.native.id);
       }
     }
     return nativeCwd;

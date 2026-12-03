@@ -390,8 +390,10 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   Full, lightweight and retained collections project an existing binding back to
   its public id and launch variant. A bound row's projection is kept for as
   long as its published row object lives, per identity store, because a
-  binding is never changed or removed and an unchanged catalogue row keeps its
-  object; rows without a native scope, unbound or conflicting rows and
+  binding's public id, launch variant and saved project never change, it is
+  never removed, and an unchanged catalogue row keeps its object (only a
+  Claude binding's folder moves, see
+  [Claude transcript relocation](#claude-transcript-relocation)); rows without a native scope, unbound or conflicting rows and
   OpenCode-overridden rows are projected on every read (`projectCatalogIdentities`, plan 189 step 7). The native catalogue/index keys and physical
   file locations remain native. Merged readers report the actual native root;
   a private transcript is not adopted under its merged reader's ambient root.
@@ -415,7 +417,8 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
 - Read-side catalogue projection withholds conflicting native observations
   while continuing to publish healthy rows. The selected project, public id,
   native binding, metadata and transcript are never rewritten to settle a
-  conflict. An independently established managed/live session may still supply
+  conflict, except that a Claude binding follows a verified move of its own
+  transcript ([Claude transcript relocation](#claude-transcript-relocation)). An independently established managed/live session may still supply
   its canonical summary under its saved project. Strict adoption/startup
   operations continue to refuse conflicts. New discovery preflights a batch
   before writing: competing new claims for one public id are all withheld,
@@ -427,6 +430,9 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   `503 catalog_not_ready`, while independently proved resources remain readable.
   Native evidence stays private to the request or the lifecycle-owned derived
   source index; no raw paths, conflict identities or per-row logs enter warnings.
+  The server log records each withheld observation once
+  (`session_identity_observation_withheld`) with its native id, observed and
+  bound folders and the reason it was not followed.
   Unresolved rows are rechecked on normal reads without a new poller, including
   after checkpoint restoration. Repair or removal clears their uncertainty.
   Compatibility review uses the existing `complete`/`refreshError` fields in
@@ -597,7 +603,8 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   and validated native project-directory selector; they do not redirect auth
   configuration. Selector-free lookup is allowed only when the physical cwd's
   conventional native directory is the captured scope, including the pinned
-  runtime's long-path key. Relative account homes are proved from the physical
+  runtime's long-path key, or when the captured file is the only copy of the
+  session in its store. Relative account homes are proved from the physical
   original cwd used by the query; symlink spelling cannot approve another store.
   Unaddressable aliases fail before a model request;
   sources outside the configured launch store/private sandbox are refused. Codex helpers supply the exact rollout path and refuse unsupported
@@ -613,8 +620,9 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   require explicit recovery; cold continuation never replays the saved first
   input. Generation/deletion and binding checks run again before admission.
   Claude retains its configured account home and only uses a validated native
-  project selector or the exact conventional cwd address; unaddressable roots
-  refuse. Codex retains its configured native home, supplies the proven rollout
+  project selector, the exact conventional cwd address, or Claude's own id
+  search when the captured file is the store's only copy of the session;
+  other roots refuse. Codex retains its configured native home, supplies the proven rollout
   path, and refuses a peer without path support before thread resume. Its child
   environment and bridge keep the public id even after native thread init.
   Claude's prompt-cache callback also retains this native address.
@@ -643,6 +651,63 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
 - `initialPrompt` is useful recovery metadata. It is not proof that all launch
   settings and attachments were saved before dispatch, or that a provider
   received the prompt.
+
+## Claude transcript relocation
+
+Claude Code keeps one transcript per session, in the projects-store folder
+named after its working directory. Entering a worktree (`EnterWorktree` or
+`-w`) renames that file into the worktree's folder and leaving renames it back;
+each move appends a `relocated` record naming the new directory. The per-turn
+metadata block repeats the latest `relocated` record, and `worktree-state`
+names the worktree and its original directory. Observed with Claude Code
+2.1.332:
+
+- A `--resume <id>` without a project selector looks in the launch
+  directory's folder, then in the folders of the repository's worktrees. A
+  copy in the launch directory's folder wins even when it is stale.
+- From the main checkout, resume finds the file in a worktree's folder and
+  re-enters the worktree. If the worktree was deleted, Claude continues in the
+  launch directory, clears its worktree state and keeps appending to the file
+  in the worktree's folder.
+- A session launched with a project selector (`CLAUDE_CODE_PROJECT_DIR_NAME`,
+  honoured only with `CLAUDE_CONFIG_DIR`) keeps its transcript in that folder
+  when it enters or leaves a worktree.
+
+YA follows these moves:
+
+- **Listing.** A catalogue observation of a Claude native id already bound
+  in another folder of the same store is never adopted as a new session,
+  whatever the bound session's public id. The binding moves to the observed
+  folder only when the bound file is gone, the observed folder holds the
+  store's only copy as a regular file, and that session's own latest
+  `relocated` record names the folder's directory, which is exactly the saved
+  project (as selected or resolved) or a worktree whose `worktree-state`
+  record names the saved project as its original directory. The public id,
+  launch variant and saved project are unchanged, and the update applies only
+  to the exact previous binding; a concurrent reader finding the same move
+  made accepts it. Anything else stays withheld and logged. The move is
+  followed on the next catalogue read, so the session stays listed and
+  readable under its saved project without the incomplete-catalogue warning.
+  A running process keeps accepting input, and a retained hosted worker is
+  still claimed by its session after a server reload (a Provider Host started
+  before this change still requires the launch-time folder).
+- **Resume.** Without a selector (no `CLAUDE_CONFIG_DIR`), resuming from a
+  directory whose folder is not the bound folder proceeds only when the bound
+  file is the store's only copy of the session, counting folders reached
+  through links, and otherwise refuses before launch.
+- **Deleted worktree.** A stopped session whose recorded working folder is
+  gone, and which the transcript records as a worktree of its saved project,
+  resumes in the saved project, as Claude itself does; once that launch
+  succeeds, the stale working project is cleared. Any other missing working folder is refused with
+  `project-folder-missing`.
+
+Qualification: `test/native-app/app-claude-worktree.test.ts` drives the real
+CLI through the app (with `CLAUDE_CONFIG_DIR`);
+`test/sdk/providers/claude-worktree-resume.test.ts` resumes with the real CLI
+without a selector; `scripts/probe-claude-worktree-relocation.mjs` replays the
+moves on an isolated server in both store modes, and `--real-claude` repeats
+the CLI observations above. The Inbox warning still names no withheld session
+([gap](../gaps/inbox-warning-names-no-withheld-session.md)).
 
 ## Selected behavior
 

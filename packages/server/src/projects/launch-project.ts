@@ -60,7 +60,8 @@ export async function launchProject(
 
 /**
  * The refusal for continuing work whose folder is gone. A session never
- * moves to another folder by itself, and its saved history stays readable.
+ * moves to another folder by itself (a deleted Claude worktree is resolved to
+ * its saved project before this), and its saved history stays readable.
  */
 export async function missingProjectFolder(
   projectPath: string,

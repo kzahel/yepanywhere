@@ -2532,6 +2532,8 @@ export function createApp(options: AppOptions): AppResult {
         requestProjectId: toUrlProjectId(projectPath),
         preferredProvider: provider,
         metadata: options.sessionMetadataService?.getMetadata(sessionId),
+        // Reads history only; launches refuse a missing working folder first.
+        folderOptional: true,
         scanner,
         providerDeps: deps,
       });
@@ -3364,11 +3366,14 @@ export function createApp(options: AppOptions): AppResult {
           );
           const row = candidates.length === 1 ? candidates[0] : undefined;
           const originalPath = decodeProjectId(identity.projectId);
+          // A bound Claude transcript is the saved session whatever folder
+          // Claude ran in (a link, a worktree), as the catalogue projects it.
           if (
             !row ||
-            row.projectId !== identity.projectId ||
-            getProjectIdentityKey(row.projectPath) !==
-              getProjectIdentityKey(originalPath)
+            (row.catalogFamily !== "claude" &&
+              (row.projectId !== identity.projectId ||
+                getProjectIdentityKey(row.projectPath) !==
+                  getProjectIdentityKey(originalPath)))
           )
             return undefined;
           return {

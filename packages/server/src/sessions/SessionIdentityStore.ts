@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import {
   ALL_PROVIDERS,
   NATIVE_SESSION_FAMILIES,
@@ -156,13 +156,15 @@ function decode(row: IdentityRow | undefined): SessionIdentity | undefined {
 
 /** Profile-owned indexed identity lookup, with no per-session cache or timers. */
 export class SessionIdentityStore {
-  // Seven fixed statements and one prepared on first use, all released with
+  // Seven fixed statements and two prepared on first use, all released with
   // this owner or the database.
   private readonly byPublicId: SqliteStatement;
   private readonly byNativeRef: SqliteStatement;
   // Only viewer-path resolution reads it, so a server that never resolves one
   // does not hold it; the test statement ceiling counts every live statement.
   private byFamilyNativeId: SqliteStatement | undefined;
+  // Only a verified provider move uses it, which most servers never see.
+  private relocate: SqliteStatement | undefined;
   private readonly byNativeIds: SqliteStatement;
   private readonly insert: SqliteStatement;
   private readonly bind: SqliteStatement;
@@ -384,6 +386,19 @@ export class SessionIdentityStore {
       return bound;
     }
     if (!copied && this.isNativeNamespacePending(input.native)) return;
+    // Claude moves a session's only transcript between folders of its store
+    // (topics/session-identity.md#claude-transcript-relocation). A copy of a
+    // native id bound in another folder there is that session, whatever its
+    // public id, so only a verified move may claim it, never adoption.
+    if (
+      input.native.family === "claude" &&
+      this.lookupViewerNative("claude", input.native.id).some(
+        ({ native }) =>
+          native !== null &&
+          dirname(native.storageScope) === dirname(input.native.storageScope),
+      )
+    )
+      throw new SessionIdentityConflict();
     // Conversion is specific to legacy native discovery, never an I/O fallback.
     const sessionId = parseYaSessionId(input.native.id);
     if (this.resolveYa(sessionId)) throw new SessionIdentityConflict();
@@ -449,11 +464,48 @@ export class SessionIdentityStore {
     this.bind.run(native.family, native.storageScope, native.id, sessionId);
   }
 
+  /**
+   * Follow a provider's verified move of a bound transcript to another folder
+   * of the same native store. Public id, launch variant and saved project are
+   * kept; only the exact current binding moves, and never onto a folder
+   * another identity already claims. Undefined when either has changed;
+   * a move this session already made returns its identity.
+   */
+  relocateNative(
+    sessionId: YaSessionId,
+    from: NativeSessionRef,
+    to: NativeSessionRef,
+  ): SessionIdentity | undefined {
+    validateNative(from);
+    validateNative(to);
+    if (from.family !== to.family || from.id !== to.id)
+      throw new SessionIdentityConflict();
+    this.relocate ??= this.database.prepare(
+      "UPDATE session_identities SET native_scope = ? WHERE session_id = ? AND native_family = ? AND native_scope = ? AND native_id = ?",
+    );
+    const relocate = this.relocate;
+    return this.database.transaction(() => {
+      const claimed = this.lookupNative(to);
+      // Another reader may have followed the same move first.
+      if (claimed) return claimed.sessionId === sessionId ? claimed : undefined;
+      const { changes } = relocate.run(
+        to.storageScope,
+        sessionId,
+        from.family,
+        from.storageScope,
+        from.id,
+      );
+      return changes === 1 ? this.resolveYa(sessionId) : undefined;
+    });
+  }
+
   close(): void {
     this.byPublicId.finalize();
     this.byNativeRef.finalize();
     this.byFamilyNativeId?.finalize();
     this.byFamilyNativeId = undefined;
+    this.relocate?.finalize();
+    this.relocate = undefined;
     this.byNativeIds.finalize();
     this.insert.finalize();
     this.bind.finalize();

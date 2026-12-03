@@ -1,8 +1,21 @@
 import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  nativeSessionRef,
+  parseNativeSessionId,
+  parseYaSessionId,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { readRetainedSessionItems } from "../../src/routes/retained-session-collections.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
@@ -11,6 +24,8 @@ import {
   projectCatalogIdentityResult,
 } from "../../src/sessions/catalog-identity.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
+import { boundProcessIdentity } from "../../src/sessions/creation-process-identity.js";
+import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import {
   issueCatalogSource,
   issueRouteCatalog,
@@ -304,6 +319,262 @@ it("withholds an OpenCode row whose bound project link changed and rechecks it",
     new Set([sessionCatalogRowKey(native)]),
   );
   expect(issueRecovery.rows.map((row) => row.sessionId)).toContain(id);
+});
+
+// topics/session-identity.md: Claude renames a session's
+// only transcript into a worktree's folder and back, stamping `relocated`.
+it("follows Claude's verified worktree moves of a bound transcript and withholds anything else", async () => {
+  const dir = await realpath(
+    await mkdtemp(join(tmpdir(), "ya-claude-relocation-")),
+  );
+  dirs.push(dir);
+  const projects = join(dir, "projects");
+  const repo = join(dir, "repo");
+  const worktree = join(repo, ".claude", "worktrees", "wt");
+  const elsewhere = join(dir, "elsewhere");
+  const folder = (cwd: string) =>
+    join(projects, cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  await Promise.all(
+    [repo, worktree, elsewhere].map((cwd) =>
+      mkdir(folder(cwd), { recursive: true }),
+    ),
+  );
+  const metadata = createTestSessionMetadataService(dir);
+  await metadata.initialize();
+  const id = "66666666-6666-4666-8666-666666666666";
+  const file = (cwd: string) => join(folder(cwd), `${id}.jsonl`);
+  const worktreeState = {
+    originalCwd: repo,
+    worktreePath: worktree,
+    worktreeName: "wt",
+  };
+  const records = (cwd: string, extra: object[] = []) =>
+    `${[
+      { type: "user", sessionId: id, cwd, message: { content: "hi" } },
+      ...extra,
+    ]
+      .map((record) => JSON.stringify(record))
+      .join("\n")}\n`;
+  let version = 0;
+  const observed = (cwd: string) =>
+    row(id, cwd, {
+      storeKey: projects,
+      nativeStorageScope: folder(cwd),
+      sourceVersion: `v${++version}`,
+      location: { kind: "file", path: file(cwd) },
+    });
+  const boundScope = () =>
+    metadata.identities.lookupViewerNative("claude", id as never)[0]?.native
+      ?.storageScope;
+  await writeFile(file(repo), records(repo));
+  await projectCatalogIdentities([observed(repo)], metadata);
+  expect(boundScope()).toBe(folder(repo));
+  const ref = (cwd: string) =>
+    nativeSessionRef("claude", folder(cwd), parseNativeSessionId(id));
+  // A process resumed before the move keeps the session, not the folder.
+  const resumed = boundProcessIdentity(
+    metadata.identities,
+    parseYaSessionId(id),
+    ref(repo),
+    () => {},
+  );
+
+  // Entering the worktree moves the only copy; the session stays published
+  // under its saved project and its binding follows the file.
+  await rename(file(repo), file(worktree));
+  await writeFile(
+    file(worktree),
+    records(worktree, [
+      { type: "relocated", relocatedCwd: worktree, sessionId: id },
+      { type: "worktree-state", worktreeSession: worktreeState, sessionId: id },
+    ]),
+  );
+  const entered = await projectCatalogIdentityResult(
+    [observed(worktree)],
+    metadata,
+  );
+  expect(entered.conflicts).toEqual([]);
+  expect(entered.rows).toEqual([
+    expect.objectContaining({ sessionId: id, projectId: toUrlProjectId(repo) }),
+  ]);
+  expect(boundScope()).toBe(folder(worktree));
+  expect(() => resumed.assertInputAdmission()).not.toThrow();
+  // A reader that saw the same move later finds it already made.
+  expect(
+    metadata.identities.relocateNative(
+      parseYaSessionId(id),
+      ref(repo),
+      ref(worktree),
+    )?.native?.storageScope,
+  ).toBe(folder(worktree));
+  const collection = await seedRetainedCollection(dir, [observed(worktree)]);
+  owned.push(collection);
+  const listed = await readRetainedSessionItems(collection, {
+    sessionMetadataService: metadata,
+  });
+  expect(listed.sessions).toEqual([
+    expect.objectContaining({ id, projectId: toUrlProjectId(repo) }),
+  ]);
+  expect(listed.catalog.refreshError).toBeUndefined();
+
+  // Leaving it moves the file back, and the binding follows again.
+  await rename(file(worktree), file(repo));
+  await writeFile(
+    file(repo),
+    records(repo, [
+      { type: "worktree-state", worktreeSession: worktreeState, sessionId: id },
+      { type: "relocated", relocatedCwd: repo, sessionId: id },
+    ]),
+  );
+  const left = await projectCatalogIdentityResult([observed(repo)], metadata);
+  expect(left.rows.map((projected) => projected.sessionId)).toEqual([id]);
+  expect(boundScope()).toBe(folder(repo));
+
+  // While the bound file exists a same-id copy is a competing claim, not a
+  // move, whatever it records.
+  await writeFile(
+    file(worktree),
+    records(worktree, [
+      { type: "relocated", relocatedCwd: worktree, sessionId: id },
+      { type: "worktree-state", worktreeSession: worktreeState, sessionId: id },
+    ]),
+  );
+  const stale = await projectCatalogIdentityResult(
+    [observed(worktree)],
+    metadata,
+  );
+  expect(stale.rows).toEqual([]);
+  expect(stale.conflicts).toHaveLength(1);
+  expect(boundScope()).toBe(folder(repo));
+
+  // A sole copy in a folder unrelated to the saved project is not followed.
+  await rm(file(repo));
+  await rm(file(worktree));
+  await writeFile(
+    file(elsewhere),
+    records(elsewhere, [
+      { type: "relocated", relocatedCwd: elsewhere, sessionId: id },
+    ]),
+  );
+  expect(
+    (await projectCatalogIdentityResult([observed(elsewhere)], metadata))
+      .conflicts,
+  ).toHaveLength(1);
+
+  // Records another session wrote prove nothing about this one.
+  await rm(file(elsewhere));
+  const other = "77777777-7777-4777-8777-777777777777";
+  await writeFile(
+    file(worktree),
+    records(worktree, [
+      { type: "relocated", relocatedCwd: worktree, sessionId: other },
+      {
+        type: "worktree-state",
+        worktreeSession: worktreeState,
+        sessionId: other,
+      },
+    ]),
+  );
+  expect(
+    (await projectCatalogIdentityResult([observed(worktree)], metadata))
+      .conflicts,
+  ).toHaveLength(1);
+
+  // Two copies after the bound file is gone are ambiguous.
+  await writeFile(
+    file(worktree),
+    records(worktree, [
+      { type: "relocated", relocatedCwd: worktree, sessionId: id },
+      { type: "worktree-state", worktreeSession: worktreeState, sessionId: id },
+    ]),
+  );
+  await writeFile(file(elsewhere), records(elsewhere));
+  expect(
+    (await projectCatalogIdentityResult([observed(worktree)], metadata))
+      .conflicts,
+  ).toHaveLength(1);
+  expect(boundScope()).toBe(folder(repo));
+
+  // A move into another store is never the same session's process.
+  expect(() =>
+    boundProcessIdentity(
+      metadata.identities,
+      parseYaSessionId(id),
+      nativeSessionRef(
+        "claude",
+        join(dir, "other-store", "folder"),
+        parseNativeSessionId(id),
+      ),
+      () => {},
+    ).assertInputAdmission(),
+  ).toThrow("binding changed");
+});
+
+it("follows a moved fork whose public id differs from its native id instead of adopting it anew", async () => {
+  const dir = await realpath(
+    await mkdtemp(join(tmpdir(), "ya-claude-fork-relocation-")),
+  );
+  dirs.push(dir);
+  const projects = join(dir, "projects");
+  const repo = join(dir, "repo");
+  const worktree = join(repo, ".claude", "worktrees", "wt");
+  const folder = (cwd: string) =>
+    join(projects, cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  await Promise.all(
+    [repo, worktree].map((cwd) => mkdir(folder(cwd), { recursive: true })),
+  );
+  const database = openTestDiscoveryDatabase(dir);
+  const metadata = new SessionMetadataService({ dataDir: dir, database });
+  await metadata.initialize();
+  const publicId = parseYaSessionId("88888888-8888-4888-8888-888888888888");
+  const nativeId = parseNativeSessionId("99999999-9999-4999-8999-999999999999");
+  database.transaction(() => {
+    metadata.identities.allocateWithinTransaction({
+      sessionId: publicId,
+      projectId: toUrlProjectId(repo),
+      provider: "claude",
+      createdAt: "2026-12-03T00:00:00.000Z",
+    });
+    metadata.identities.bindWithinTransaction(
+      publicId,
+      nativeSessionRef("claude", folder(repo), nativeId),
+    );
+  });
+  await writeFile(
+    join(folder(worktree), `${nativeId}.jsonl`),
+    `${[
+      { type: "relocated", relocatedCwd: worktree, sessionId: nativeId },
+      {
+        type: "worktree-state",
+        worktreeSession: { originalCwd: repo, worktreePath: worktree },
+        sessionId: nativeId,
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join("\n")}\n`,
+  );
+  const moved = await projectCatalogIdentityResult(
+    [
+      row(nativeId, worktree, {
+        storeKey: projects,
+        nativeStorageScope: folder(worktree),
+        location: {
+          kind: "file",
+          path: join(folder(worktree), `${nativeId}.jsonl`),
+        },
+      }),
+    ],
+    metadata,
+  );
+  expect(moved.rows.map((projected) => projected.sessionId)).toEqual([
+    publicId,
+  ]);
+  expect(metadata.identities.resolveYa(publicId)?.native?.storageScope).toBe(
+    folder(worktree),
+  );
+  expect(
+    metadata.identities.resolveYa(parseYaSessionId(nativeId)),
+  ).toBeUndefined();
 });
 
 it("orders project options with equal names by id, not by row order", async () => {

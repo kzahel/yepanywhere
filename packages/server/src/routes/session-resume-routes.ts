@@ -73,7 +73,11 @@ import {
   applyLimitedResumePolicy,
 } from "../auth/limitedLaunchPolicy.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
-import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
+import {
+  continueAfterDeletedClaudeWorktree,
+  forgetDeletedClaudeWorktree,
+  resolveExistingSessionIdentity,
+} from "./session-existing-identity.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
 
 const REACTIVATE_SHOW_THINKING_OPTIONS: ReadonlySet<unknown> = new Set([
@@ -251,16 +255,18 @@ export function registerSessionResumeRoutes(
     const metadataProvider = deps.sessionMetadataService?.getProvider(
       sessionId,
     ) as ProviderName | undefined;
-    const identity = await resolveExistingSessionIdentity({
-      sessionId,
-      requestProjectId: projectId,
-      preferredProvider: body.provider,
-      requestFallbackProvider: requestProject.provider,
-      metadata: persistedMetadata,
-      folderOptional: true,
-      scanner: deps.scanner,
-      providerDeps: providerResolutionDeps(deps),
-    });
+    const identity = await continueAfterDeletedClaudeWorktree(
+      await resolveExistingSessionIdentity({
+        sessionId,
+        requestProjectId: projectId,
+        preferredProvider: body.provider,
+        requestFallbackProvider: requestProject.provider,
+        metadata: persistedMetadata,
+        folderOptional: true,
+        scanner: deps.scanner,
+        providerDeps: providerResolutionDeps(deps),
+      }),
+    );
     if (!identity) {
       return c.json({ error: "Session not found" }, 404);
     }
@@ -516,6 +522,11 @@ export function registerSessionResumeRoutes(
       );
     }
     const result = outcome.process;
+    await forgetDeletedClaudeWorktree(
+      identity,
+      sessionId,
+      deps.sessionMetadataService,
+    );
 
     return c.json({
       processId: result.id,
@@ -627,17 +638,19 @@ export function registerSessionResumeRoutes(
       const existingProcess = deps.supervisor.getProcessForSession?.(sessionId);
       const identity = existingProcess
         ? null
-        : await resolveExistingSessionIdentity({
-            sessionId,
-            requestProjectId: projectId,
-            preferredProvider: hasProvider
-              ? body.provider
-              : (metadata?.provider as ProviderName | undefined),
-            metadata,
-            folderOptional: true,
-            scanner: deps.scanner,
-            providerDeps: providerResolutionDeps(deps),
-          });
+        : await continueAfterDeletedClaudeWorktree(
+            await resolveExistingSessionIdentity({
+              sessionId,
+              requestProjectId: projectId,
+              preferredProvider: hasProvider
+                ? body.provider
+                : (metadata?.provider as ProviderName | undefined),
+              metadata,
+              folderOptional: true,
+              scanner: deps.scanner,
+              providerDeps: providerResolutionDeps(deps),
+            }),
+          );
       if (!existingProcess && !identity) {
         return c.json({ error: "Session not found" }, 404);
       }
@@ -829,6 +842,11 @@ export function registerSessionResumeRoutes(
       } finally {
         release?.();
       }
+      await forgetDeletedClaudeWorktree(
+        identity,
+        sessionId,
+        deps.sessionMetadataService,
+      );
 
       return c.json({
         processId: process.id,

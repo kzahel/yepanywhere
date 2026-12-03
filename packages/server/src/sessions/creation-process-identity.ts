@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import {
   nativeSessionRef,
   type NativeSessionRef,
@@ -78,7 +79,12 @@ export function creationProcessIdentity(
   };
 }
 
-/** A cold continuation validates its existing address; it never rebinds it. */
+/**
+ * A cold continuation validates its existing address; it never rebinds it.
+ * A Claude binding may follow the running process's own move of its
+ * transcript to another folder of the same store
+ * (topics/session-identity.md#claude-transcript-relocation).
+ */
 export function boundProcessIdentity(
   identities: SessionIdentityStore,
   sessionId: YaSessionId,
@@ -90,7 +96,9 @@ export function boundProcessIdentity(
     if (
       !current ||
       current.family !== native.family ||
-      current.storageScope !== native.storageScope ||
+      (current.storageScope !== native.storageScope &&
+        (native.family !== "claude" ||
+          dirname(current.storageScope) !== dirname(native.storageScope))) ||
       current.id !== native.id
     )
       throw new Error("Session native binding changed before continuation");

@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 
 // Shared by the loader-free host and TS worker. This is an existing native
 // binding, not authority to create a conversation or consume its first input.
@@ -57,11 +57,22 @@ export function parseBoundRuntimeIdentity(value) {
   });
 }
 
+/**
+ * The same session's worker. A Claude binding may have followed the worker's
+ * own move of its transcript to another folder of the same store
+ * (topics/session-identity.md#claude-transcript-relocation).
+ */
 export function sameBoundRuntimeIdentity(expected, received) {
   try {
+    const a = parseBoundRuntimeIdentity(expected);
+    const b = parseBoundRuntimeIdentity(received);
     return (
-      JSON.stringify(parseBoundRuntimeIdentity(expected)) ===
-      JSON.stringify(parseBoundRuntimeIdentity(received))
+      a.sessionId === b.sessionId &&
+      a.native.family === b.native.family &&
+      a.native.id === b.native.id &&
+      (a.native.storageScope === b.native.storageScope ||
+        (a.native.family === "claude" &&
+          dirname(a.native.storageScope) === dirname(b.native.storageScope)))
     );
   } catch {
     return false;

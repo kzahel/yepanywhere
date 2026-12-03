@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Reproduces gaps/claude-worktree-relocation-hides-session.md.
+// Qualifies topics/session-identity.md#claude-transcript-relocation.
 //
 // Claude Code renames a session's transcript into the project folder of the
-// directory it works in when the session enters or leaves a worktree. YA binds
-// the session to the folder it first saw and never follows the move. This
-// probe drives an isolated source server through that sequence with synthetic
-// transcripts and reports, after each step, where the file is, where YA's
-// binding points, whether the session is listed, and what resume answers.
+// directory it works in when the session enters or leaves a worktree. YA's
+// binding follows a verified move; before it did, every step from 2 on hid
+// the session or refused its resume. This probe drives an isolated source
+// server through that sequence with synthetic transcripts and reports, after
+// each step, where the file is, where YA's binding points, whether the
+// session is listed, and what resume answers. Every step should be listed
+// with a complete Inbox, and both resumes accepted.
 //
 //   node scripts/probe-claude-worktree-relocation.mjs [--store home|config-dir]
 //   node scripts/probe-claude-worktree-relocation.mjs --real-claude
@@ -14,7 +16,7 @@
 // --store home (default) isolates the Claude store with HOME, so YA launches
 // Claude without CLAUDE_CONFIG_DIR as the default install does. config-dir
 // sets CLAUDE_CONFIG_DIR, which lets YA name the transcript folder directly
-// and so skips the resume check that refuses in the default install.
+// instead of relying on Claude's id search.
 // --real-claude instead runs the bundled Claude Code CLI (Haiku, a few cents)
 // in scratch repositories against the operator's ~/.claude to observe the
 // native relocation and resume behaviour; it removes its project folders.

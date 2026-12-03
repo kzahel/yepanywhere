@@ -50,8 +50,11 @@ afterward.
   folder is gone is refused with HTTP 409 and
   `reason: "project-folder-missing"`. The message names the folder, says the
   history is still available and that restoring the folder allows continuing.
-  Nothing is started somewhere else. A session whose process is still running
-  keeps accepting input.
+  Nothing is started somewhere else, with one exception: a Claude session
+  whose working folder was a worktree its transcript records for the saved
+  project continues in the saved project, as Claude itself does
+  ([Claude transcript relocation](session-identity.md#claude-transcript-relocation)).
+  A session whose process is still running keeps accepting input.
 - **A Claude session keeps its saved project when its link changes.** A
   session saved under a link is listed under that saved project even after
   the link is retargeted or removed, and no "could not be matched" warning is
