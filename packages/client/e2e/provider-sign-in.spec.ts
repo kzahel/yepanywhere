@@ -367,7 +367,9 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     await page.setViewportSize(phoneViewport);
   }
   await expect(signIn).toBeInViewport({ ratio: 1 });
-  await signIn.click();
+  // CI runs 47067340185 and 47072113951 exhausted 5 seconds during
+  // actionability and pointer dispatch. Allow three times that lower bound.
+  await signIn.click({ timeout: 15_000 });
   await expect(
     page.getByRole("heading", { name: "Sign in to Codex" }),
   ).toBeVisible({ timeout: 15_000 });
