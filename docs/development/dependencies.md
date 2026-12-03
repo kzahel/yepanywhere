@@ -74,6 +74,18 @@ ESLint, the MCP SDK, and `foreground-child` already accept 7.1.0. The two
 Pi test packages pin 7.0.6. Remove the override once those pins are patched
 and the workspace audit passes with the resolved versions.
 
+The 2026-12-03 CI audit repair resolves `ws` to 8.23.1 in the workspace
+and in the sharing worker's Miniflare. Remove Miniflare's scoped `ws`
+override when its exact pin reaches 8.23.0 or newer. The push broker's
+`faye-websocket -> websocket-driver` and Storage's `fast-xml-parser` edges
+resolve to 0.8.3 and 5.12.1 within their parents' ranges.
+
+ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
+Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
+with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
+Pi override when its pin is patched and the glob override when GAX drops
+the cleanup dependency or that chain accepts a patched minimatch.
+
 The 2026-09-29 audit refresh moves `fast-uri` to 3.1.7 and the MCP SDK's
 `express-rate-limit -> ip-address` edge to 10.7.2 (within its `^10.2.0`
 range). This resolves GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g,
@@ -275,18 +287,11 @@ row means removing the ignore. Re-check when the listed trigger fires.
 
 | Advisory | Why unreachable | Revisit when |
 |---|---|---|
-| `minimatch` globparts amplification ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)) | Production audit reaches only push broker `firebase-admin -> firestore -> google-gax@5.0.8 -> rimraf@5 -> glob@10 -> minimatch@9`. The affected preprocessing requires attacker patterns and optimization level 2. The installed Google GAX published `build/` imports neither rimraf nor glob; rimraf is unused cleanup tooling carried as a production dependency. Push broker never invokes it or the glob CLI | GAX begins invoking that dependency at runtime, YA adds a glob/minimatch consumer, or the parent declares a compatible patched range (currently patch requires minimatch 11) |
-| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | Same unused GAX/rimraf chain. No production push-broker path starts this traversal, with an attacker pattern or otherwise. Patched glob 14 is outside rimraf 5's declared glob 10 range; a forced major replacement is unnecessary for build-only code | GAX/YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
+| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`. GAX's published build imports neither rimraf nor glob, and the push broker never invokes their CLIs. Patched glob 14 is outside rimraf 5's declared range | GAX or YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
 
 Anything not on this list is untriaged — treat a new advisory as actionable.
-
-The development graph also includes minimatch 10 through Pi. Its package
-manager calls minimatch with default options, without the affected optimization
-level 2. Revisit that assessment when upgrading Pi or changing its matching
-options. The first three exceptions currently account for four moderate
-findings because the audit metadata counts affected package versions.
 
 `ignoreGhsas` only quiets `pnpm audit`. GitHub's Dependabot alerts for the
 same advisories are dismissed per alert, as "vulnerable code not used", with

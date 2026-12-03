@@ -96,7 +96,7 @@
     "@biomejs/biome": "2.5.15",
     "@eslint/css": "^2.0.0",
     "esbuild": "0.27.2",
-    "eslint": "^10.12.0",
+    "eslint": "^10.15.0",
     "eslint-cssicorn": "0.1.0",
     "husky": "^9.1.7",
     "knip": "^6.49.0",

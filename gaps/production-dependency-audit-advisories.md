@@ -1,12 +1,11 @@
 # Dependency audit retains documented unreachable advisories
 
 CI now audits the complete pnpm workspace graph, including native provider test
-executables. Three advisory exceptions remain; the canonical table linked below
-owns their current paths and revisit triggers.
+executables. The canonical table linked below owns the current exceptions,
+their paths and revisit triggers.
 
-- moderate, `glob` and `minimatch`, GHSA-3g3m-2fjr-6pw4 and
-  GHSA-g3hv-75wg-m249. Production reaches unused GAX cleanup tooling;
-  Pi's development-only minimatch calls use default optimization options.
+- moderate, `glob`, GHSA-3g3m-2fjr-6pw4. Production reaches unused GAX
+  cleanup tooling.
 - moderate, transitive `uuid@9.0.1`, GHSA-w5hq-g745-h8pq. The affected API is
   caller-provided buffers for name-based UUID generation; YA does not call the
   transitive package directly.

@@ -22,9 +22,11 @@ overrides:
   "cross-spawn@7": "7.1.0"
   "fast-uri": "3.1.9"
   "postcss": "^8.5.23"
-  "jsdom>ws": "^8.21.3"
+  "jsdom>ws": "^8.23.0"
   "mermaid>katex": "^0.18.6"
-  "@google-cloud/storage>fast-xml-parser": "^5.12.0"
+  "@google-cloud/storage>fast-xml-parser": "^5.12.1"
+  "@earendil-works/pi-coding-agent>minimatch": "11.0.10"
+  "glob@10>minimatch": "11.0.10"
 
 onlyBuiltDependencies:
   - bcrypt
@@ -40,7 +42,6 @@ ignoredBuiltDependencies:
 auditConfig:
   ignoreGhsas:
     - GHSA-w5hq-g745-h8pq
-    - GHSA-g3hv-75wg-m249
     - GHSA-3g3m-2fjr-6pw4
     - GHSA-fc5q-39xc-vjpf
 
