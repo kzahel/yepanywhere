@@ -644,16 +644,16 @@ inconclusive and the census continues. An error on an unchanged source,
 such as a refused link, stops the census. For each
 conversation it projects the copy's log and replays the copy through `agy
 acp` `session/load` into YA's ACP normalization, observing for 500 ms after
-the load. It counts the replay's raw tool frames, recognizing a subagent's updates
-by the ID its call announced, then compares the projection and the replayed messages after removing the expected differences that
+the load. It counts replayed tool frames and associates subagent updates
+with the tool call ID. The comparison omits IDs and projection-only
+results, system messages, checkpoints, errors, timestamps and models. It
+joins consecutive inputs, text and thinking to match replay. The oracle
+uses ACP's native tool name and decoded arguments to compare the same
+display input as the log projection. Only subagent calls require a matching
+display name, since replay may supply only a title. The alignment allows
+25 million table cells after the equal prefix and suffix. It reports larger
+middles as "not compared" and identifies differences by class and step.
 [`antigravity-projection-compare.ts`](../packages/server/test/utils/antigravity-projection-compare.ts)
-lists: IDs, tool names (ACP titles), the projection's results, system
-messages, checkpoints, errors, timestamps and models, and replay's habit of
-joining consecutive user inputs (with nothing between) or the text or
-thinking of consecutive steps (with "\n\n") into one message. Its
-alignment has a work budget of 25 million table cells after the equal
-prefix and suffix; a larger middle is reported as "not compared". It
-reports classes and steps, not content.
 
 On 2026-11-22, with `agy` 1.5.13 and separately 1.5.14 replaying this
 host's store (12 logs, written by 1.5.13 and 1.5.14) on Node 24.22.1, no

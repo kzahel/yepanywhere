@@ -220,7 +220,13 @@ describe.skipIf(!providers.includes("antigravity"))(
         await runtime.close();
       }
       const compared = compareProjectionWithReplay(projected.messages, replay);
-      expect(compared.mismatches).toEqual([]);
+      expect(
+        compared.mismatches.map((mismatch) => ({
+          kind: mismatch.kind,
+          projection: compared.projection[mismatch.projection ?? -1],
+          replay: compared.replay[mismatch.replay ?? -1],
+        })),
+      ).toEqual([]);
       expect(compared.replay.map((item) => item.kind)).toEqual([
         "user",
         "thinking",
@@ -257,11 +263,19 @@ describe.skipIf(!providers.includes("antigravity"))(
           ? message.message.content.filter((block) => block.type === "tool_use")
           : [],
       );
-      expect(calls.map((call) => [call.name, call.id])).toEqual([
-        ["read_file", `${id}:step-1:tool-0`],
-        ["run_command", `${id}:step-3:tool-0`],
-        ["read_file", `${id}:step-3:tool-1`],
-        ["run_command", `${id}:step-8:tool-0`],
+      expect(calls.map((call) => [call.name, call.id, call.input])).toEqual([
+        ["Read", `${id}:step-1:tool-0`, { file_path: notes }],
+        [
+          "Bash",
+          `${id}:step-3:tool-0`,
+          { command: "echo PAIR_ONE_MARK", description: "pair one" },
+        ],
+        ["Read", `${id}:step-3:tool-1`, { file_path: notes, offset: 1 }],
+        [
+          "Bash",
+          `${id}:step-8:tool-0`,
+          { command: "sleep 1; echo BG_DONE_MARK", description: "background" },
+        ],
       ]);
       expect(calls.map((call) => results.get(String(call.id)))).toEqual([
         expect.stringContaining("OWNED_TOOL_CONTENT"),

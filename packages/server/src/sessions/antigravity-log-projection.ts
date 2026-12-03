@@ -1011,7 +1011,13 @@ export function normalizeAntigravityLogToolCall(
   name: string,
   rawArgs: Record<string, unknown>,
 ): { name: string; input: Record<string, unknown> } {
-  const args = decodeAntigravityArgs(rawArgs);
+  return normalizeAntigravityToolCall(name, decodeAntigravityArgs(rawArgs));
+}
+
+export function normalizeAntigravityToolCall(
+  name: string,
+  args: Record<string, unknown>,
+): { name: string; input: Record<string, unknown> } {
   if (name === "invoke_subagent") {
     return { name: "spawn_agent", input: normalizeInvokeSubagentInput(args) };
   }

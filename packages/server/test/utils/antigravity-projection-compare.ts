@@ -10,8 +10,8 @@ import type { Message } from "../../src/supervisor/types.js";
  *   call once, as a completed `tool_call`, and YA keeps no result from it),
  *   system messages, compaction checkpoints, errors, timestamps and models.
  * - Only in replay: the result YA synthesizes for a `spawn_agent` call.
- * - Tool names: replay uses ACP's title, the projection `agy`'s tool name.
- *   Only `spawn_agent` is compared by name.
+ * - Tool names: replay can fall back to ACP's title when a frame has no
+ *   native name. Only `spawn_agent` is compared by name.
  * - Runs: replay joins consecutive user inputs, or the text or thinking of
  *   consecutive steps, into one message when nothing it replays falls
  *   between them. User text is joined with nothing between; text and
@@ -24,7 +24,7 @@ import type { Message } from "../../src/supervisor/types.js";
  *   have none.
  *
  * Everything else, in order, must be equal: user text, assistant text,
- * thinking, and each call's input.
+ * thinking, and each call's normalized display input.
  */
 export interface ComparedItem {
   kind: "user" | "text" | "thinking" | "tool";
