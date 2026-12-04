@@ -913,12 +913,12 @@ AAR pool discovery, selection and launch routing for Antigravity without
 server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
 ([plan 196](../docs/tactical/196-antigravity-agent-auth-router.md)).
 
-- **AAR control plane.** AAR advertises `antigravity-control-v1` when it
-  supports Antigravity grants, pools, catalog reads
-  (`v1internal:fetchAvailableModels`) and quota reads
-  (`v1internal:retrieveUserQuotaSummary`). Older routers without
-  `antigravity-control-v1` return no Antigravity pools on discovery and fail
-  closed on routed Antigravity launches with an upgrade message.
+- **AAR control plane.** AAR advertises `antigravity-control-v1` for
+  Antigravity grants, pools, model catalogs and quota. Current AAR reads the
+  enrolled account's model choices through `agy acp` and quota through
+  `agy usage --json`. The latter requires `agy` 1.5.22 or newer on the
+  router host. Older routers without the capability return no Antigravity
+  pools on discovery and refuse routed launches with an upgrade message.
 - **Session-scoped loopback proxy.** `agy acp` cannot send a custom auth header
   and sends its own bearer token to Cloud Code and Google UserInfo. For each
   routed Antigravity session, YA prepares a private profile under

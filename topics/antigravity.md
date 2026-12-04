@@ -310,9 +310,10 @@ steering, background state, queued compaction and verified Stop using the
 existing authority and receipt contracts. Eligible bypass-permissions CLI
 launches receive their own private v0 connection when Agent API discovery is
 enabled. See [HTTP API v0](http-api-v0.md#local-agent-bootstrap).
-The shared subscription usage surface can show quota buckets from the CLI
-status line on supported hosts; a window with no usage yet shows no reset
-time (`agy` reports the Unix epoch for it). The context meter, which also
+The shared subscription usage surface reads direct Google-account quota with
+`agy usage --json` on macOS and Linux, available since `agy` 1.5.22. Older
+versions or unavailable readings yield no direct quota. A window with no use
+yet shows no reset time (`agy` reports the Unix epoch for it). The context meter, which also
 opens those quota windows, follows ACP `usage_update`: each changed `used`
 of `size` reaches clients as a `system`/`token_usage` frame, is retained on
 the live owner (and published across the Provider Host boundary) for session

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,29 +6,24 @@ import { createProvidersRoutes } from "../../../src/routes/providers.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
 
 const agy = `#!/usr/bin/env node
-const { spawn } = require('node:child_process');
 const { appendFileSync } = require('node:fs');
-if (!process.stdin.isTTY) process.exit(1);
+if (process.stdin.isTTY || process.argv.slice(2).join(' ') !== 'usage --json') process.exit(1);
+if (process.env.AGENT_YA_V0_AUTHORIZATION) process.exit(2);
 appendFileSync(process.env.AGY_TEST_RUNS, process.pid + '\\n');
-const settings = JSON.parse(process.argv[process.argv.indexOf('--settings') + 1]);
-const callback = spawn('/bin/sh', ['-c', settings.statusLine.command]);
-callback.stdin.end(JSON.stringify({
-  email: 'private@example.invalid',
-  quota: {
-    'gemini-5h': { remaining_fraction: 0, reset_time: '2026-11-21T21:00:27Z' },
-    '3p-weekly': { remaining_fraction: 0.75 },
-    'gemini-argon-wtu-weekly': { remaining_fraction: 0.5 },
-    'gemini-weekly': { remaining_fraction: 1, disabled: true },
-    'unrecognized-5h': { remaining_fraction: 0 },
-  },
+console.log(JSON.stringify({
+  status: 'SUCCESS',
+  command: { name: 'usage', data: { groups: [{ buckets: [
+    { id: 'gemini-5h', remaining_fraction: 0, reset_time: '2026-11-21T21:00:27Z' },
+    { id: '3p-weekly', remaining_fraction: 0.75, reset_time: '1970-01-01T00:00:00Z' },
+    { id: 'gemini-argon-wtu-weekly', remaining_fraction: 0.5 },
+    { id: 'gemini-weekly', remaining_fraction: 1, disabled: true },
+    { id: 'unrecognized-5h', remaining_fraction: 0 },
+  ] }] } },
 }));
 `;
 
-it.skipIf(
-  !["darwin", "linux"].includes(process.platform) ||
-    !existsSync("/usr/bin/script"),
-)(
-  "coalesces terminal probes and applies quota only to its model family",
+it.skipIf(!["darwin", "linux"].includes(process.platform))(
+  "coalesces official CLI usage reads and applies quota to its model family",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "ya-test-agy-usage-"));
     const executable = join(directory, "agy");
@@ -39,6 +33,7 @@ it.skipIf(
       await writeFile(executable, agy, { mode: 0o755 });
       vi.stubEnv("ANTIGRAVITY_ACP_PATH", executable);
       vi.stubEnv("AGY_TEST_RUNS", runs);
+      vi.stubEnv("AGENT_YA_V0_AUTHORIZATION", "test-private-credential");
       for (const key of [
         "CLOUD_CODE_URL",
         "AGY_LLM_GATEWAY_URL",

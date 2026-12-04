@@ -1,17 +1,13 @@
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type {
   ModelInfo,
   ProviderSubscriptionUsage,
   ProviderSubscriptionUsageWindow,
 } from "@yep-anywhere/shared";
-import { quoteShellWord } from "../../utils/posixShell.js";
-import {
-  processTreeSpawnOptions,
-  signalProcessTree,
-} from "../../utils/processTree.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 
 const QUOTA_FAMILIES = [
@@ -52,29 +48,59 @@ interface QuotaReading {
   fetchedAt: string;
 }
 
-const PROBE_TIMEOUT_MS = 8_000;
+const execFileAsync = promisify(execFile);
 
-// The CLI callback receives other session and account fields. Only recognized
-// quota buckets cross into the probe's private temporary directory.
-const REPORT_QUOTA = `
-const fs = require('node:fs');
-const [pidFile, quotaFile, bucketIds] = process.argv.slice(2);
-const status = JSON.parse(fs.readFileSync(0, 'utf8'));
-const quota = {};
-for (const id of JSON.parse(bucketIds)) {
-  const bucket = status.quota?.[id];
-  const fraction = bucket?.remaining_fraction;
-  if (bucket?.disabled || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) continue;
-  quota[id] = { remaining_fraction: fraction };
-  if (typeof bucket.reset_time === 'string' && bucket.reset_time.length <= 64) {
-    quota[id].reset_time = bucket.reset_time;
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+function parseUsage(stdout: string): QuotaReading | null {
+  const reply = asRecord(JSON.parse(stdout));
+  const command = asRecord(reply?.command);
+  const groups = asRecord(command?.data)?.groups;
+  if (
+    reply?.status !== "SUCCESS" ||
+    command?.name !== "usage" ||
+    !Array.isArray(groups)
+  ) {
+    return null;
   }
+
+  const quota: QuotaReading["quota"] = {};
+  const knownBuckets = new Set(BUCKETS.map(({ id }) => id));
+  for (const group of groups) {
+    const buckets = asRecord(group)?.buckets;
+    if (!Array.isArray(buckets)) continue;
+    for (const item of buckets) {
+      const bucket = asRecord(item);
+      const id = bucket?.id;
+      const fraction = bucket?.remaining_fraction;
+      if (
+        typeof id !== "string" ||
+        !knownBuckets.has(id) ||
+        quota[id] ||
+        bucket?.disabled === true ||
+        typeof fraction !== "number" ||
+        !Number.isFinite(fraction) ||
+        fraction < 0 ||
+        fraction > 1
+      )
+        continue;
+      quota[id] = {
+        remaining_fraction: fraction,
+        reset_time:
+          typeof bucket?.reset_time === "string" &&
+          bucket.reset_time.length <= 64
+            ? bucket.reset_time
+            : undefined,
+      };
+    }
+  }
+  return Object.keys(quota).length > 0
+    ? { quota, fetchedAt: new Date().toISOString() }
+    : null;
 }
-if (Object.keys(quota).length > 0) {
-  fs.writeFileSync(quotaFile, JSON.stringify({quota, fetchedAt: new Date().toISOString()}), {flag: 'wx'});
-  process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGINT');
-}
-`;
 
 export function canProbeAntigravityUsage(): boolean {
   return (
@@ -92,101 +118,20 @@ export async function probeAntigravityUsage(
 ): Promise<QuotaReading | null> {
   const directory = await mkdtemp(join(tmpdir(), "ya-agy-usage-"));
   try {
-    const pidFile = join(directory, "pid");
-    const quotaFile = join(directory, "quota.json");
-    const callbackPath = join(directory, "status-line.cjs");
-    await writeFile(callbackPath, REPORT_QUOTA);
-    const callback = [
-      process.execPath,
-      callbackPath,
-      pidFile,
-      quotaFile,
-      JSON.stringify(BUCKETS.map(({ id }) => id)),
-    ]
-      .map(quoteShellWord)
-      .join(" ");
-    const settings = JSON.stringify({
-      statusLine: {
-        type: "command",
-        command: `exec ${callback}`,
-        enabled: true,
-      },
-    });
-    // script creates a separate process group for the PTY foreground command.
-    // Save its leader before exec so a timeout can stop that group too.
-    const invocation = [
-      "/bin/sh",
-      "-c",
-      'printf "%s" "$$" > "$1" && shift && exec "$@"',
-      "agy-usage",
-      pidFile,
-      command,
-      "--settings",
-      settings,
-      "--log-file",
-      join(directory, "agy.log"),
-    ];
-    const macOS = process.platform === "darwin";
-    const args = macOS
-      ? ["-q", "/dev/null", ...invocation]
-      : [
-          "-q",
-          "-c",
-          `exec ${invocation.map(quoteShellWord).join(" ")}`,
-          "/dev/null",
-        ];
-    const child = spawn("script", args, {
-      ...processTreeSpawnOptions,
+    const { stdout } = await execFileAsync(command, ["usage", "--json"], {
       cwd: directory,
-      // BSD script rejects Node's socket-backed stdin. util-linux accepts the
-      // socket, which we leave open so it does not inject an EOF into the PTY.
-      stdio: [macOS ? "ignore" : "pipe", "ignore", "ignore"],
       env: {
         ...stripYaControlPlaneCredentials(process.env),
         AGY_CLI_DISABLE_AUTO_UPDATE: "1",
         BROWSER: "/usr/bin/false",
-        SHELL: "/bin/sh",
-        TERM: "xterm-256color",
       },
+      timeout: 8_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 256 * 1024,
     });
-    const closed = new Promise<true>((resolve) => {
-      child.once("error", () => undefined);
-      child.once("close", () => resolve(true));
-    });
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<false>((resolve) => {
-      timeout = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
-    });
-    const finished = await Promise.race([closed, deadline]);
-    clearTimeout(timeout);
-    if (!finished) {
-      const group = Number(await readFile(pidFile, "utf8").catch(() => ""));
-      if (
-        child.exitCode === null &&
-        child.signalCode === null &&
-        Number.isSafeInteger(group) &&
-        group > 1
-      ) {
-        try {
-          process.kill(-group, "SIGKILL");
-        } catch {
-          // The foreground command may have exited as the deadline fired.
-        }
-      }
-      const escalation = setTimeout(
-        () => signalProcessTree(child, "SIGKILL"),
-        500,
-      );
-      try {
-        await closed;
-      } finally {
-        clearTimeout(escalation);
-      }
-      return null;
-    }
-
-    const result = await readFile(quotaFile, "utf8").catch(() => undefined);
-    return result ? (JSON.parse(result) as QuotaReading) : null;
+    return parseUsage(stdout);
+  } catch {
+    return null;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
