@@ -62,6 +62,17 @@ const temp = mkdtempSync(join(tmpdir(), "ya-ext-accept-"));
 const children: ChildProcess[] = [];
 const log = (message: string) => console.error(`[acceptance] ${message}`);
 
+interface ComposerInputSample {
+  value: string;
+  elapsedMs: number;
+  retainedFocus: boolean;
+}
+
+const composerTypingTargetMs = 100;
+// Hosted CI 47326771932 exhausted the 100 ms Playwright wait. Budget the
+// controller round trip separately from the browser's key acknowledgement.
+const composerSampleWaitMs = 400;
+
 async function waitFor<T>(
   label: string,
   probe: () => Promise<T | undefined> | T | undefined,
@@ -439,6 +450,7 @@ Review restart persistence, provider-native resume and archive behavior on suppo
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
   const context = await chromium.launchPersistentContext(join(temp, "chrome"), {
     channel: "chromium",
+    chromiumSandbox: true,
     headless: !headed,
     ignoreDefaultArgs: ["--disable-extensions"],
     viewport: { width: storeAssets ? 1280 : 1000, height: 800 },
@@ -1133,26 +1145,6 @@ Review restart persistence, provider-native resume and archive behavior on suppo
       await expect(
         app.getByText(/Concurrent extension transcript update 99\./),
       ).toBeVisible({ timeout: 15_000 });
-      await composer.evaluate((element) => {
-        const measurements: number[] = [];
-        (
-          globalThis as unknown as { extensionInputLatency: number[] }
-        ).extensionInputLatency = measurements;
-        let pressedAt = 0;
-        element.addEventListener(
-          "keydown",
-          () => {
-            pressedAt = performance.now();
-          },
-          { capture: true },
-        );
-        element.addEventListener("input", () => {
-          const start = pressedAt;
-          requestAnimationFrame(() =>
-            measurements.push(performance.now() - start),
-          );
-        });
-      });
       const typingPanel = githubStatus ? await context.newPage() : undefined;
       if (typingPanel) {
         await typingPanel.goto(
@@ -1160,39 +1152,63 @@ Review restart persistence, provider-native resume and archive behavior on suppo
         );
         await app.bringToFront();
       }
+      await composer.focus();
+      const samples = await composer.evaluateHandle(
+        (field: HTMLTextAreaElement) => {
+          const measurements: ComposerInputSample[] = [];
+          field.addEventListener("keydown", (event) => {
+            if (event.key.length !== 1) return;
+            requestAnimationFrame(() => {
+              measurements.push({
+                value: field.value,
+                elapsedMs: performance.now() - event.timeStamp,
+                retainedFocus:
+                  field.isConnected && document.activeElement === field,
+              });
+            });
+          });
+          return measurements;
+        },
+      );
       let typed = "";
       let update = 100;
+      let maxLatency = 0;
       for (const character of "Review catalog identity and resume.") {
         appendFileSync(transcriptFile, `${updateRow(update++)}\n`);
         if (typingPanel && typed.length % 7 === 0) {
           await typingPanel.getByRole("button", { name: "Refresh" }).click();
           await app.bringToFront();
         }
-        await composer.press(character === " " ? "Space" : character);
+        await app.keyboard.press(character === " " ? "Space" : character);
         typed += character;
-        await expect(composer).toHaveValue(typed, { timeout: 100 });
-        await app.waitForFunction(
-          (count) =>
-            (globalThis as unknown as { extensionInputLatency: number[] })
-              .extensionInputLatency.length >= count,
-          typed.length,
-          { timeout: 100 },
+        const sampleHandle = await app.waitForFunction(
+          ({ samples, index }) => samples[index],
+          { samples, index: typed.length - 1 },
+          { timeout: composerSampleWaitMs },
         );
+        const sample = await sampleHandle.jsonValue();
+        await sampleHandle.dispose();
+        if (!sample)
+          throw new Error(`Missing composer sample for key ${typed.length}`);
+        expect(sample.value).toBe(typed);
+        expect(sample.retainedFocus).toBe(true);
+        expect(
+          sample.elapsedMs,
+          `composer acknowledgement at key ${typed.length}`,
+        ).toBeLessThanOrEqual(composerTypingTargetMs);
+        maxLatency = Math.max(maxLatency, sample.elapsedMs);
       }
       await expect(
         app.getByText(
           new RegExp(`Concurrent extension transcript update ${update - 1}\\.`),
         ),
       ).toBeVisible({ timeout: 15_000 });
-      const latency = await app.evaluate(
-        () =>
-          (globalThis as unknown as { extensionInputLatency: number[] })
-            .extensionInputLatency,
+      expect(await samples.evaluate((entries) => entries.length)).toBe(
+        typed.length,
       );
-      expect(latency).toHaveLength(typed.length);
-      expect(Math.max(...latency)).toBeLessThanOrEqual(100);
+      await samples.dispose();
       log(
-        `sequential composer input: ${typed.length} keys, ${Math.max(...latency).toFixed(1)} ms maximum, concurrent relay transcript updates`,
+        `sequential composer input: ${typed.length} keys, ${maxLatency.toFixed(1)} ms maximum, concurrent relay transcript updates`,
       );
     } finally {
       await composer.clear();
@@ -1324,6 +1340,7 @@ Review restart persistence, provider-native resume and archive behavior on suppo
         join(temp, "chrome"),
         {
           channel: "chromium",
+          chromiumSandbox: true,
           headless: true,
           viewport: { width: 1280, height: 800 },
           args: [

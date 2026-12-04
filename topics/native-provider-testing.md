@@ -488,6 +488,10 @@ through its actual native tool; those bytes must reach the next model request.
 A held streamed reply must reach the session WebSocket before model completion.
 After restarting the server with the same private profile, the original public
 session URL must return the input, reply and tool result without new inference.
+The port may appear before orderly queue recovery reopens request admission.
+The startup probe waits within its existing deadline for `/api/version` to
+return the validated response when it sees the `Server is restarting` 503.
+Any other HTTP error fails this check.
 
 The harness scrubs inherited authority, owns home/config/history/data/project
 roots and process groups, and joins identity-checked process-tree shutdown

@@ -188,6 +188,16 @@ async function launch(f: Profile) {
           const response = await fetch(`${baseUrl}/api/version`, {
             signal: AbortSignal.timeout(1000),
           });
+          if (response.status === 503) {
+            // The replacement can publish its port before queue recovery
+            // reopens request admission. Retry this response within the
+            // existing startup deadline and fail on any other 503 body.
+            assert.deepEqual(await response.json(), {
+              error: "Server is restarting",
+            });
+            await delay(50);
+            continue;
+          }
           assert.equal(response.status, 200);
           const version = await response.json();
           assert.equal(version.current, expectedVersion);
