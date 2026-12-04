@@ -13,6 +13,20 @@ Result meanings:
   action that was not available during the run.
 - **NOT RUN** — the check was outside the completed scope; the reason is noted.
 
+## 2026-12-04 — Stable 0.16.0
+
+The [tagged release](https://github.com/kzahel/yepanywhere/actions/runs/47355653011)
+builds from `326a593abfd8fc530ed36d3160d287b96c0ee072` with the patched cookie
+crate and the 0.15.1 bundled server. Stable 0.16.0 outranked the public
+Desktop Latest 0.15.9201 at the time of tagging.
+
+| Check | Result |
+| --- | --- |
+| General CI and platform preflight | PASS. All 26 [main CI jobs](https://github.com/kzahel/yepanywhere/actions/runs/47351695061) passed on the tagged source. The [platform preflight](https://github.com/kzahel/yepanywhere/actions/runs/47349116012) passed for both Mac architectures and Windows on `ef94bd501`, before the 0.15.1 server metadata and Chrome test cleanup. |
+| Tagged signed release | PASS. Apple Silicon and Windows passed. GitHub canceled the [first Intel job](https://github.com/kzahel/yepanywhere/actions/runs/47355653011/job/145119464564) and [retry](https://github.com/kzahel/yepanywhere/actions/runs/47355653011/attempts/2) before runner allocation. The [native Intel recovery](https://github.com/kzahel/yepanywhere/actions/runs/47370596756) used the same tag and retained the successful platform assets. The finalizer verified all three updater signatures and published [the complete release](https://github.com/kzahel/yepanywhere/releases/tag/desktop-v0.16.0). |
+| Public Stable updater feeds and installer routes | PASS. Apple Silicon, Intel Mac, and Windows offer the signed 0.16.0 update from Stable 0.14.1 and Latest 0.15.9201, then return HTTP 204 for 0.16.0. All three installer routes redirect to the matching release assets. |
+| Fresh native install and in-place upgrade | NOT RUN. The execution host is Linux and has no Mac or Windows testbed target. |
+
 ## 2026-11-24 — signed Stable 0.14.1 publication
 
 [Desktop Stable 0.14.1](https://github.com/kzahel/yepanywhere/releases/tag/desktop-v0.14.1)

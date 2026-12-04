@@ -140,6 +140,16 @@ On November 24 at 12:50 CET, Play Console accepted `71601` for review as a
 full Open testing rollout across the existing 177 countries and regions.
 Managed publishing is off. `57901` remains available while `71601` is in review.
 
+On December 4, [Android CI](https://github.com/kzahel/yepanywhere/actions/runs/47348530899)
+published `0.1.4-ci.635.1` / `73501` from `ab26692bf` to Internal testing.
+All 1,792 entries in the tested bundle match the signed upload. The hosted
+emulator passed direct and 100 MiB relay acceptance, with maximum typing
+acknowledgements of 173.9 ms and 135.5 ms under its separate budget. The
+[Open testing workflow](https://github.com/kzahel/yepanywhere/actions/runs/47357110970)
+submitted the same signed build to Play for review. Check Play for rollout
+availability. Physical-device input timing and installed upgrades still need
+verification for this build.
+
 An under-13 audience would require separate child-data and sharing readiness
 under [Play Families requirements](https://support.google.com/googleplay/android-developer/answer/9893335?hl=en).
 That expansion is not part of the selected 13+ beta.
@@ -197,6 +207,12 @@ gh workflow run ios-app-ci.yml --ref main -f testflight=true
 The workflow tests the Rust core, live routes, exhaustive web recovery model and bundled app on an owned iPhone simulator. A passing run archives the device Release with the same revision, bundled Firebase configuration and a unique build number. The protected `ios-testflight` job downloads that archive and uses Xcode automatic distribution signing with App Store Connect API authentication. It verifies the signed IPA’s production APNs entitlement, application identifier, build number and disabled debugging entitlement before upload. Pushes, pull requests and scheduled checks run verification only.
 
 On November 26, [CI run 45877362715](https://github.com/kzahel/yepanywhere/actions/runs/45877362715) delivered iOS **0.1.0 (167.1)** from `222763b88`. Apple processed the build and listed it in the Internal group with the existing account holder enrolled. The hosted simulator passed all 28 native tests and both UI tests. Its typing probe retained all 37 characters, peaked at 71 ms and observed 436 concurrent transcript updates. Installation and production notification delivery on a TestFlight phone remain open.
+
+On December 4, [CI run 47348536775](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
+delivered iOS **0.1.0 (179.1)** from `ab26692bf`. The signed IPA passed the
+production-entitlement checks. Apple processed the build and reported
+`IN_BETA_TESTING` in the Internal group. A physical TestFlight install and
+production push check remain open for this build.
 
 The GitHub environment is restricted to main. Configure `IOS_ASC_APP_ID` and `IOS_TEAM_ID` as environment variables, the matching `ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, and `ASC_API_KEY_P8_BASE64` as secrets, and `IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64` for the verified archive. Enable automatic distribution on the existing Internal group and add internal testers through App Store Connect.
 

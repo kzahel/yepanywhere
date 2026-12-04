@@ -224,6 +224,25 @@ Signed installers and Stable updater feeds are available for both Mac
 architectures and Windows. The [Desktop QA record](../testing/desktop-release-qa-log.md#2026-11-23--signed-stable-0140-publication)
 records the hosted runner retries and verification scope.
 
+The December 4 [full release](../development/full-release.md) shipped
+[npm 0.15.1](https://github.com/kzahel/yepanywhere/releases/tag/v0.15.1)
+and [website and remote client 1.18.0](https://github.com/kzahel/yepanywhere/actions/runs/47349603726).
+The release includes the recent Antigravity improvements. The public npm
+archive matches the installed-package acceptance artifact, and Hosted Latest
+served the newer qualified source. [Device Bridge 0.2.3](https://github.com/kzahel/yepanywhere/releases/tag/bridge-v0.2.3)
+published its checked binaries and device-server APK. Signed
+[Desktop Stable 0.16.0](https://github.com/kzahel/yepanywhere/releases/tag/desktop-v0.16.0)
+is public on both Mac architectures and Windows. The
+[Desktop QA log](../testing/desktop-release-qa-log.md#2026-12-04--stable-0160)
+records the native Intel recovery, public updater checks, and installed-upgrade limit.
+
+The [Chrome 0.1.7 update](https://github.com/kzahel/yepanywhere/releases/tag/extension-v0.1.7)
+was submitted to Google. [Android build 73501](https://github.com/kzahel/yepanywhere/actions/runs/47348530899)
+is published to Internal and [submitted to Open testing](https://github.com/kzahel/yepanywhere/actions/runs/47357110970).
+[iOS 0.1.0 (179.1)](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
+is in Internal TestFlight. Physical-device qualification for these mobile
+builds remains open.
+
 ## 1. Publish the desktop and mobile apps with continuous delivery
 
 The npm release workflow now requires clean installed-package acceptance before

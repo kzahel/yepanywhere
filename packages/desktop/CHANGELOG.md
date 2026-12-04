@@ -5,7 +5,7 @@
 ## [0.16.0] - 2026-12-04
 
 ### Changed
-- Bundle Yep Anywhere 0.15.0 with improved Antigravity titles, subagents,
+- Bundle Yep Anywhere 0.15.1 with improved Antigravity titles, subagents,
   native tool output, and queue handling. Direct account quota uses `agy usage`
   on macOS and Linux with `agy` 1.5.22 or newer.
 - Let users on the published 0.15.x Latest builds switch to Stable and update.
