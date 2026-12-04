@@ -14,6 +14,7 @@ import type { ResolvedSessionFile } from "../watcher/FocusedSessionWatchManager.
 import type { FileChangeEvent } from "../watcher/EventBus.js";
 import {
   ANTIGRAVITY_SESSION_ID,
+  isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import { openPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
@@ -97,7 +98,13 @@ export async function resolveAntigravityObservedWrite(
   const metadata = await readAntigravityMetadata(scope, evidence.id).catch(
     () => null,
   );
-  if (!metadata || metadata.isChild || signal.aborted) return null;
+  if (
+    !metadata ||
+    metadata.isChild ||
+    isAntigravityModelProbeCwd(metadata.cwd) ||
+    signal.aborted
+  )
+    return null;
   const projectId = toUrlProjectId(metadata.cwd);
   const identities = deps.sessionMetadataService?.identities;
   if (!identities)

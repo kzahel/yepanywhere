@@ -48,6 +48,7 @@ import {
 import { scanAgentExcerpt, toolExcerpt } from "./agent-excerpt.js";
 import {
   ANTIGRAVITY_SESSION_ID,
+  isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import {
@@ -151,6 +152,7 @@ export class AntigravitySessionReader implements ISessionReader {
     try {
       const metadata = await readAntigravityMetadata(this.directory, id);
       return metadata &&
+        !isAntigravityModelProbeCwd(metadata.cwd) &&
         (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
         ? metadata
         : null;

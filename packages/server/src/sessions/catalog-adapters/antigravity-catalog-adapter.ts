@@ -9,6 +9,7 @@ import {
 import {
   ANTIGRAVITY_METADATA_LIMIT,
   ANTIGRAVITY_SESSION_ID,
+  isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "../antigravity-metadata.js";
 import {
@@ -88,6 +89,7 @@ export class AntigravitySessionCatalogAdapter
           if (
             !metadata ||
             metadata.isChild ||
+            isAntigravityModelProbeCwd(metadata.cwd) ||
             !isWithinScanMode(context.mode, metadata.updatedAtMs)
           )
             return;

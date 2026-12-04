@@ -1,6 +1,7 @@
-import type { Stats } from "node:fs";
+import { realpathSync, type Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.js";
 import { isAbsolutePath } from "../projects/paths.js";
 import {
@@ -13,7 +14,25 @@ import { catalogFileVersion } from "./catalog-adapters/row.js";
 export const ANTIGRAVITY_SESSION_ID =
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const ANTIGRAVITY_METADATA_LIMIT = 2_000;
+export const ANTIGRAVITY_MODEL_PROBE_PREFIX = "ya-antigravity-models-";
 const MAX_SUMMARY_CACHE_PATHS = 16;
+
+/**
+ * `AntigravityProvider.readModels()` creates an ephemeral `session/new` in a
+ * `tmpdir()` scratch directory because `agy acp` binds auth to `app-data-dir`.
+ * Exclude those probes from discovery, external-write tracking, and reading.
+ */
+export function isAntigravityModelProbeCwd(cwd: string): boolean {
+  if (!basename(cwd).startsWith(ANTIGRAVITY_MODEL_PROBE_PREFIX)) return false;
+  const parent = resolve(dirname(cwd));
+  const tempRoot = resolve(tmpdir());
+  if (parent === tempRoot) return true;
+  try {
+    return realpathSync(parent) === realpathSync(tempRoot);
+  } catch {
+    return false;
+  }
+}
 
 // Bounded by MAX_SUMMARY_CACHE_PATHS (16); one parsed summary snapshot per
 // summaries database version, shared across catalog scans in the same process.

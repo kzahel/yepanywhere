@@ -1,10 +1,14 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { AntigravityLiveProjection } from "../../src/sdk/providers/antigravity-live-projection.js";
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
+import { ANTIGRAVITY_MODEL_PROBE_PREFIX } from "../../src/sessions/antigravity-metadata.js";
+import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
+import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { ExternalSessionTracker } from "../../src/supervisor/ExternalSessionTracker.js";
 import { createObservedSessionResolver } from "../../src/supervisor/observed-native-session.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
@@ -95,8 +99,10 @@ async function harness() {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
   return {
     tracker,
+    scanner,
     scope,
     store,
+    root,
     statuses,
     change,
     settle,
@@ -180,5 +186,51 @@ describe("an Antigravity conversation written by another program", () => {
       timestamp: new Date().toISOString(),
     });
     await vi.waitFor(() => expect(h.tracker.isExternal(ID)).toBe(true));
+  });
+
+  it("ignores ephemeral model-catalog probe sessions in catalog, watcher, and reader", async () => {
+    const h = await harness();
+    const probeId = "c0ffee00-0000-4000-8000-000000000702";
+    const nonTmpId = "c0ffee00-0000-4000-8000-000000000703";
+    const probeCwd = await mkdtemp(
+      join(tmpdir(), ANTIGRAVITY_MODEL_PROBE_PREFIX),
+    );
+    cleanups.push(() => rm(probeCwd, { recursive: true, force: true }));
+    const nonTmpCwd = join(h.root, `${ANTIGRAVITY_MODEL_PROBE_PREFIX}user-dir`);
+    await mkdir(nonTmpCwd, { recursive: true });
+    await writeAntigravitySummaries(h.store, [
+      { id: ID, cwd: join(h.root, "project") },
+      { id: probeId, cwd: probeCwd },
+      { id: nonTmpId, cwd: nonTmpCwd },
+    ]);
+    await writeFile(join(h.scope, `${probeId}.db`), "database");
+    await writeFile(join(h.scope, `${nonTmpId}.db`), "database");
+
+    h.change(`${probeId}.db`, { size: 4096 });
+    await h.settle();
+    expect(h.tracker.isExternal(probeId)).toBe(false);
+    expect(h.scanner.getOrCreateProject).not.toHaveBeenCalled();
+
+    const scan = await new AntigravitySessionCatalogAdapter({
+      sessionsDir: h.scope,
+    }).scan({
+      catalogEpoch: "test",
+      targetGeneration: 0,
+      mode: { kind: "complete" },
+      signal: new AbortController().signal,
+    });
+    expect(scan.rows.map((row) => row.sessionId).sort()).toEqual([
+      ID,
+      nonTmpId,
+    ]);
+
+    const probeReader = new AntigravitySessionReader({
+      projectPath: probeCwd,
+      sessionsDir: h.scope,
+    });
+    expect(
+      await probeReader.getSessionSummary(probeId, toUrlProjectId(probeCwd)),
+    ).toBeNull();
+    probeReader.close();
   });
 });
