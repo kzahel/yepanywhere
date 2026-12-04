@@ -27,3 +27,13 @@ The first full-suite CI run with the shared setup passed all 14 cases in both
 modes without retries ([run 36325789955](https://github.com/kzahel/yepanywhere/actions/runs/36325789955)).
 One run does not establish that the historical load-dependent timeout is gone;
 keep this gap open while collecting a comparable CI window.
+
+## Follow-up 2026-12-04
+
+[Hosted shard 3](https://github.com/kzahel/yepanywhere/actions/runs/47326649567/job/145019397477)
+exhausted the top-level hook's inherited 15-second budget during shared
+three-host startup. The browser case never started. The hook now has 45
+seconds, three times that measured lower bound. It reports server startup,
+remote-access configuration and relay registration separately. Browser
+case limits and relay assertions stay in their existing scopes. Collect a
+comparable hosted window before closing this finding.

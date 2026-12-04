@@ -51,6 +51,7 @@ export async function startMultiHostRelayHarness(
   const sessionId = "multi-host-shared-session";
   const password = `multi-host-${runId}-password`;
 
+  const startedAt = performance.now();
   const starts = await Promise.allSettled(
     PROFILE_NAMES.map((profile) =>
       startYaServerProcess({
@@ -82,6 +83,10 @@ export async function startMultiHostRelayHarness(
     }
     throw failedStart.reason;
   }
+  const serversReadyAt = performance.now();
+  console.log(
+    `[E2E] Multi-host relay servers ready in ${Math.round(serversReadyAt - startedAt)} ms`,
+  );
 
   const hosts = startedServers.map((server, index) => {
     const profile = PROFILE_NAMES[index];
@@ -107,10 +112,14 @@ export async function startMultiHostRelayHarness(
         }),
       ),
     );
+    const configuredAt = performance.now();
     await Promise.all(
       hosts.map((host) =>
         waitForRelayStatus(host.server.baseUrl, "waiting", 15_000),
       ),
+    );
+    console.log(
+      `[E2E] Multi-host relay configured in ${Math.round(configuredAt - serversReadyAt)} ms and registered in ${Math.round(performance.now() - configuredAt)} ms`,
     );
   } catch (error) {
     try {

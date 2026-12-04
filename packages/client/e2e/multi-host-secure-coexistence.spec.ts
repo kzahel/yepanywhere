@@ -305,12 +305,18 @@ async function runSingleSourceDisposal(
 
 let harness: MultiHostRelayHarness | null = null;
 
-test.beforeAll(async ({ relayWsURL }) => {
-  harness = await startMultiHostRelayHarness({
-    relayUrl: relayWsURL,
-    testRoot: e2ePaths.tempDir,
-  });
-});
+test.beforeAll(
+  "start the shared multi-host relay",
+  async ({ relayWsURL }, info) => {
+    // Hosted shard 3 (47326649567) spent the full 15 s in fixture startup.
+    // Budget this three-server setup independently of the browser cases.
+    info.setTimeout(45_000);
+    harness = await startMultiHostRelayHarness({
+      relayUrl: relayWsURL,
+      testRoot: e2ePaths.tempDir,
+    });
+  },
+);
 
 test.afterAll(async () => {
   await harness?.stop();
