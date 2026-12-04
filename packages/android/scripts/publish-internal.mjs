@@ -2,9 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-
-const application = "applications/com.yepanywhere.mobile";
-const api = "https://androidpublisher.googleapis.com";
+import { createPlayRequest } from "./play-request.mjs";
 
 export async function publishInternal({
   token,
@@ -14,7 +12,7 @@ export async function publishInternal({
   releaseNotes,
   request = fetch,
 }) {
-  if (!token) throw new Error("PLAY_ACCESS_TOKEN is required");
+  const call = createPlayRequest(token, request);
   if (
     !Number.isSafeInteger(versionCode) ||
     versionCode <= 1002 ||
@@ -26,28 +24,6 @@ export async function publishInternal({
     throw new Error("Invalid source commit");
   const sha256 = createHash("sha256").update(bundle).digest("hex");
   const releaseName = `ci ${sourceCommit}`;
-  async function call(method, path, body, upload = false) {
-    const response = await request(
-      `${api}${upload ? "/upload" : ""}/androidpublisher/v3/${application}/edits${path}`,
-      {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": upload
-            ? "application/octet-stream"
-            : "application/json",
-        },
-        body:
-          body === undefined ? undefined : upload ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(upload ? 180000 : 30000),
-      },
-    );
-    if (!response.ok) {
-      // Do not dump headers, credentials or arbitrary server response content.
-      throw new Error(`Play API ${method} ${path}: HTTP ${response.status}`);
-    }
-    return response.status === 204 ? undefined : response.json();
-  }
   const edit = await call("POST", "", {});
   const editPath = `/${encodeURIComponent(edit.id)}`;
   let committed = false;

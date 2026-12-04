@@ -303,6 +303,22 @@ nightly cadence; newer runs on the same ref cancel obsolete verification work.
 Explicit releases run separately and are not cancelled by subsequent pushes.
 No release tag or trusted-publishing permission change is required.
 
+To send the same build to Open testing, first obtain `receipt.json` from
+`android-play-release-<attempt>`. Dispatch the same workflow on main with
+`publish_internal` off and the three fields populated from that receipt:
+
+```sh
+gh-personal workflow run android-app-ci.yml --ref main \
+  -f open_testing_version_code="$(jq -r .versionCode receipt.json)" \
+  -f open_testing_source_sha="$(jq -r .sourceCommit receipt.json)" \
+  -f open_testing_bundle_sha256="$(jq -r .sha256 receipt.json)"
+```
+
+The `android-open-testing-receipt-<attempt>` artifact records the submission.
+Check Play Console's Publishing overview for review or availability. If the
+Play API rejects submission and requests a console action, check that overview
+before resuming the same release there.
+
 One-time setup and acceptance procedure:
 
 1. Create a dedicated Google service account with no general project roles.

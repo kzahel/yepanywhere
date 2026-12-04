@@ -42,6 +42,15 @@ on:
         description: 'Publish to Play internal testing after verification (main only)'
         type: boolean
         default: false
+      open_testing_version_code:
+        description: 'Promote an existing internal build to Open testing (Play version code)'
+        type: string
+      open_testing_source_sha:
+        description: 'Source commit from the Play internal publication receipt'
+        type: string
+      open_testing_bundle_sha256:
+        description: 'Signed bundle SHA-256 from the Play internal publication receipt'
+        type: string
 
 permissions:
   contents: read
@@ -52,12 +61,13 @@ env:
 concurrency:
   # Verification runs coalesce; explicit releases use a separate group so a
   # later push cannot cancel the selected release or interrupt its Play edit.
-  group: android-app-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.publish_internal && 'publish' || 'verify' }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_internal) }}
+  group: android-app-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && (inputs.publish_internal || inputs.open_testing_version_code != '') && 'publish' || 'verify' }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.publish_internal || inputs.open_testing_version_code != '')) }}
 
 jobs:
   verify-android-app:
     name: Build, lint, and inspect
+    if: github.event_name != 'workflow_dispatch' || inputs.open_testing_version_code == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -95,8 +105,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
 
-      - name: Test internal publication policy
-        run: node --test packages/android/scripts/publish-internal.test.mjs
+      - name: Test Play testing release policies
+        run: node --test packages/android/scripts/publish-internal.test.mjs packages/android/scripts/promote-open.test.mjs
 
       - name: Test the web native-host adapter
         run: >-
@@ -336,3 +346,48 @@ jobs:
           path: |
             play-candidate/yepanywhere-upload.aab
             play-candidate/receipt.json
+
+  promote-open:
+    name: Submit the internal build to Play Open testing
+    if: >-
+      github.repository == 'kzahel/yepanywhere' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      !inputs.publish_internal &&
+      inputs.open_testing_version_code != '' &&
+      vars.ANDROID_PLAY_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: android-internal
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: node --test packages/android/scripts/promote-open.test.mjs
+      - name: Authenticate to Google Play without a service-account key
+        id: google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.ANDROID_PLAY_WIF_PROVIDER }}
+          service_account: ${{ vars.ANDROID_PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Promote the exact internal bundle
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          PLAY_VERSION_CODE: ${{ inputs.open_testing_version_code }}
+          PLAY_SOURCE_SHA: ${{ inputs.open_testing_source_sha }}
+          PLAY_BUNDLE_SHA256: ${{ inputs.open_testing_bundle_sha256 }}
+        run: node packages/android/scripts/promote-open.mjs
+      - name: Retain the Open testing submission receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-open-testing-receipt-${{ github.run_attempt }}
+          path: open-testing-receipt.json
+          if-no-files-found: error

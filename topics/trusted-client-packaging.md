@@ -130,6 +130,15 @@ a new push cannot interrupt the selected release or its Play edit. Only the
 latest pending release is retained. Failed builds leave the preceding available
 internal release in place.
 
+Open testing promotion is a separate manual main dispatch. It requires the
+exact version code, source SHA and signed bundle hash from the internal
+publication receipt. Play must report that bundle on the existing completed
+internal release. The job uses the existing testing-only publisher to validate
+and commit the release to Open testing (`beta`) for review. It refuses newer
+or incomplete Open testing releases and recognizes a committed replay. The
+receipt confirms Play accepted the edit. Google still controls review and
+tester availability.
+
 Setup and activation state are in [mobile store preparation](../docs/distribution/mobile/README.md#android-ci-internal-delivery).
 The trusted delivery path is enabled and verified: its first successful hosted
 publication produced code 56401, with its signed bundle and receipt retained
