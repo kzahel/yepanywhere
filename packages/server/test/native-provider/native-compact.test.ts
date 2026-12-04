@@ -188,9 +188,13 @@ describe.each(
       expect(JSON.stringify(nativeContinuation.body)).toContain(
         "NATIVE_COMPACTION_SUMMARY",
       );
-      expect(f.proc.getDeferredQueueSummary()).toHaveLength(3);
+      // agy answers the instructions as a turn; its checkpoint settles it.
+      expect(await f.commandResult).toEqual({ handled: false });
       nativeContinuation.finish("NATIVE_COMPACTION_DONE");
-      expect(await f.commandResult).toMatchObject({ completion: "completed" });
+      await f.message(
+        (message) =>
+          message.type === "system" && message.subtype === "compact_boundary",
+      );
     }
     if (provider === "pi") {
       expect(await f.commandResult).toMatchObject({ handled: true });

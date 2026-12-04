@@ -283,12 +283,24 @@ keeps the turn open until all submitted prompts settle. The composer
 lists native commands as the runtime advertises them, including `/plan`.
 
 When the current session advertises `/compact`, YA supports manual and queued
-compaction with optional focus instructions. The queue advances only after
-the native command returns and a new completed checkpoint appears in the
-native transcript. A missing checkpoint fails the command. An unreadable
-outcome stays unconfirmed. Both hold later input under the existing
+compaction with optional focus instructions. A bare `/compact` is a command:
+the queue advances only after the native command returns and a new completed
+checkpoint appears in the native transcript. A missing checkpoint fails the
+command. An unreadable outcome stays unconfirmed. Both hold later input under
+the existing
 [queued compaction rules](../docs/tactical/173-queued-compact-delivery.md).
-The live session shows a compaction boundary for a verified command, and
+
+`agy` answers instructions: after its checkpoint, in the same native prompt,
+the model receives only the new summary, which lists `/compact <instructions>`
+as the latest request, and works on it as a task (on 2026-12-04, 46 minutes of
+tool calls). YA therefore sends `/compact <instructions>` as an ordinary turn.
+The compaction completes, with its boundary, as soon as the new checkpoint is
+in the log; the rest is that turn, stoppable and steerable, and later input
+waits for its end. A turn that never checkpoints fails a queued compaction at
+its result. v0 reports this as `compaction.continuesWithInstructions` and
+requires `afterCompaction:"continue"` for instructions
+([HTTP API v0](http-api-v0.md#attributed-queued-input-and-consumption)).
+The live session shows a compaction boundary for a verified compaction, and
 cold history shows every checkpoint in the log.
 
 Known active root-session shell commands, schedules, and `invoke_subagent`

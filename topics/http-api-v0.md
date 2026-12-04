@@ -8,8 +8,10 @@ Revision `2026-11-13.1` adds target help/schema, opaque peer operations,
 header-based retry keys and requests/respond/cancel/stop under
 [plan 192](../docs/tactical/192-v0-session-control-and-peer-contracts.md).
 Revision `2026-11-27.1` adds project-scoped uploads and reusable attachment
-IDs for native creation and prompt input. The API remains alpha and
-deliberately unstable.
+IDs for native creation and prompt input. Revision `2026-12-04.1` adds
+`afterCompaction` to compact input and `continuesWithInstructions` to provider
+compaction descriptors; omitting it now refuses Antigravity compaction with
+instructions. The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -572,7 +574,7 @@ Check the target's `uploadAttachment` capability before sending a chunk.
 
 `POST /v0/servers/{serverId}/sessions/{sessionId}/inputs` (`createInput`)
 accepts strict JSON `{type:"prompt",text,attachmentIds?,delivery?}` or
-`{type:"compact",instructions?,delivery?}` and an `Idempotency-Key` header.
+`{type:"compact",instructions?,afterCompaction?,delivery?}` and an `Idempotency-Key` header.
 It uses the same explicit management opt-in, trusted origin and process-lifetime
 scoped retry rules as creation. `text` is at most 100,000 characters and may
 be empty with an attachment. The submitted text keeps its existing command
@@ -605,13 +607,26 @@ native input queue is not exposed (no `direct` delivery):
   compaction succeeds; a failure holds it until the compaction is cancelled.
   A session that cannot queue compaction returns
   `409 compaction_unsupported` before any receipt exists. Provider descriptors
-  report `compaction: {supported, honorsInstructions}`.
-- A follow-up after compaction is simply a second queued input. Self-compaction
-  is compact, then the continuation prompt, then ending the turn.
+  report `compaction: {supported, honorsInstructions, continuesWithInstructions}`.
+- `afterCompaction` (`stop` by default, or `continue`) states what the harness
+  does once compacted, because harnesses differ. Claude and Codex stop.
+  Antigravity (`continuesWithInstructions: true`) answers instructions as its
+  next request in the same native prompt, for as long as the model works, and
+  stops only without instructions. A request whose `afterCompaction` the
+  harness cannot honour returns `409 compaction_continuation_unsupported`
+  before any receipt exists, naming what to send instead, so instructions on
+  Antigravity need `afterCompaction:"continue"`. A continuing compaction
+  reports `compacted` when the native checkpoint lands, then runs as an
+  ordinary turn (`in-turn`, stoppable, steerable) that later deferred input
+  waits behind.
+- Self-compaction then ends the turn. Where compaction stops, queue the
+  compact, then the continuation prompt. Where it continues, queue one compact
+  whose instructions are the continuation, with `afterCompaction:"continue"`,
+  and no separate prompt, which would repeat finished work.
 
 The receipt id is also the input's queue id (`tempId`), so receipt, list entry
 and cancellation share one id. A `202` receipt's `state=accepted` means YA queue
-admission. `input` reports `{type, delivery, status, compaction?}`: `status` is
+admission. `input` reports `{type, delivery, status, compaction?, afterCompaction?}`: `status` is
 `queued`, `released` (handed to the provider), `cancelled` (removed before
 delivery) or `paused` (left the live queue without delivery evidence, for
 example across a restart, with `delivery=uncertain`). `delivery=consumed`

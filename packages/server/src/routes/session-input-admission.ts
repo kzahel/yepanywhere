@@ -13,6 +13,34 @@ export interface InputAdmissionRefusal {
   message: string;
 }
 
+/**
+ * Whether the harness answers compaction instructions with a model turn
+ * after compacting. `agy` does: the instructions become the request its
+ * post-checkpoint turn works on. Claude and Codex stop after compacting.
+ */
+export function compactionContinuesWithInstructions(provider: string) {
+  return provider === "antigravity";
+}
+
+/**
+ * Refuses a compaction whose requested `afterCompaction` the harness cannot honour,
+ * naming what to send instead.
+ */
+export function compactionContinuationRefusal(
+  provider: string,
+  instructions: string | undefined,
+  afterCompaction: "stop" | "continue",
+): string | undefined {
+  const continues =
+    !!instructions && compactionContinuesWithInstructions(provider);
+  if ((afterCompaction === "continue") === continues) return undefined;
+  if (continues)
+    return 'Antigravity acts on compaction instructions as its next request after compacting. Send afterCompaction:"continue" with the continuation in instructions and queue no separate continuation prompt, or omit instructions to compact and stop.';
+  if (compactionContinuesWithInstructions(provider))
+    return 'Antigravity continues after compaction only on instructions: send the continuation as instructions with afterCompaction:"continue".';
+  return `${provider} stops after compaction. Send afterCompaction:"stop" and queue the continuation as a separate prompt after this compaction.`;
+}
+
 /** Marks the message as an explicit queued compaction, or explains why not. */
 export async function prepareQueuedCompaction(
   process: Process,

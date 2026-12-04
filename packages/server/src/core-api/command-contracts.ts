@@ -186,7 +186,13 @@ const compactInput = z
       .refine((value) => value.trim().length > 0)
       .optional()
       .describe(
-        "Optional focus instructions. Claude and Antigravity receive them after /compact; Codex's native compaction ignores them.",
+        "Optional focus instructions. Claude and Antigravity receive them after /compact; Codex's native compaction ignores them. Antigravity also acts on them as its next request once compacted (see afterCompaction).",
+      ),
+    afterCompaction: z
+      .enum(["stop", "continue"])
+      .default("stop")
+      .describe(
+        'What the harness does once compacted. stop: the session goes idle and later queued input follows. continue: the harness answers the instructions as a request in the same turn, which the receipt reports compacted as soon as the compaction lands, then runs as an ordinary turn that later input waits behind. Only harnesses whose providers descriptor reports compaction.continuesWithInstructions continue, and only with instructions; any other combination returns 409 compaction_continuation_unsupported, naming what to send. Antigravity with instructions therefore needs afterCompaction:"continue": put the continuation in instructions and queue no separate continuation prompt.',
       ),
     delivery: z
       .enum(["deferred", "patient"])
@@ -227,6 +233,12 @@ export const inputProgressSchema = z.object({
     .enum(["pending", "compacting", "compacted", "failed", "unconfirmed"])
     .optional()
     .describe("Compact inputs only."),
+  afterCompaction: z
+    .enum(["stop", "continue"])
+    .optional()
+    .describe(
+      "Compact inputs only: the requested behavior after compaction. With continue, a model turn on the instructions follows compacted.",
+    ),
 });
 export type InputProgress = z.infer<typeof inputProgressSchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequest>;

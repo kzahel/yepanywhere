@@ -118,7 +118,12 @@ describe.skipIf(!providers.includes("antigravity"))(
         "<analysis>a</analysis><summary>COMPACTION_SUMMARY_MARK</summary>",
       );
       (await f.model.next()).finish("COMPACTION_CONTINUE");
-      expect(await f.commandResult).toMatchObject({ completion: "completed" });
+      // agy answers the instructions as a turn; its checkpoint settles it.
+      expect(await f.commandResult).toEqual({ handled: false });
+      await f.message(
+        (message) =>
+          message.type === "system" && message.subtype === "compact_boundary",
+      );
       await f.idle();
 
       expect(f.proc.queueMessage({ text: "LAST_TURN" }).success).toBe(true);

@@ -31,7 +31,7 @@ import {
   followSchema,
 } from "./conversation.js";
 
-export const API_REVISION = "2026-11-27.1";
+export const API_REVISION = "2026-12-04.1";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -150,6 +150,12 @@ export const providerSchema = z.object({
     .object({
       supported: z.boolean(),
       honorsInstructions: z.boolean(),
+      continuesWithInstructions: z
+        .boolean()
+        .optional()
+        .describe(
+          'True when the harness answers compaction instructions with a model turn after compacting (Antigravity): createInput type=compact with instructions then needs afterCompaction:"continue". False harnesses stop after compacting. Absent from older targets.',
+        ),
     })
     .optional()
     .describe(
@@ -574,7 +580,7 @@ export const operationDocumentation: Record<
   createInput: {
     summary: "Queue a prompt or compaction on an active session",
     description:
-      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,delivery?}. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (verified idle plus a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. An idle session receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. To compact yourself and continue, queue a deferred compact, then queue the continuation prompt, then end your turn; it starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running, with no automatic resume, model/mode change or restart. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
+      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,afterCompaction?,delivery?}. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (verified idle plus a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. An idle session receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. Compact afterCompaction (default stop) states what follows compaction. To compact yourself and continue where providers reports compaction.continuesWithInstructions (Antigravity), queue one deferred compact whose instructions are the continuation, with afterCompaction:"continue", and no separate prompt; elsewhere queue a deferred compact, then the continuation prompt. Then end your turn; compaction starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported; an afterCompaction the harness cannot honour returns 409 compaction_continuation_unsupported naming what to send. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running, with no automatic resume, model/mode change or restart. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
     example: "/v0/servers/{serverId}/sessions/{sessionId}/inputs",
   },
   inputs: {
@@ -648,7 +654,7 @@ export const errorDescriptions = {
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
   404: "Unknown resource/server, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
+  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
   500: "internal_error: unexpected read failure; private exception details are not returned.",
   503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
 };
@@ -723,7 +729,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} for effective settings and routing. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
     "",
-    'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at your turn end even while your background tasks run. GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
+    'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
     "",
     "## Errors and observation",
     "",

@@ -6138,9 +6138,11 @@ export class Process {
     if (seen.failure) this.failQueuedCompaction(seen.failure);
     if (!operation.ready) return;
     this.completeQueuedCompactionIfReady();
-    // No turn result follows a settled compaction to end the turn.
-    if (seen.settled && !this.queuedCompaction && !operation.failed)
-      if (!this.inputRejectionError()) void this.transitionToIdle();
+    // A settled command has no turn result to end the turn; a turn that
+    // compacted and then continues (agy with instructions) ends with its own.
+    if (seen.settled && !this.queuedCompaction && !operation.fallback)
+      if (!operation.failed && !this.inputRejectionError())
+        void this.transitionToIdle();
   }
 
   private completeQueuedCompactionIfReady(): void {

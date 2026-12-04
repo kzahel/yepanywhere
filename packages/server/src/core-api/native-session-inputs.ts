@@ -8,6 +8,7 @@ import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import {
+  compactionContinuationRefusal,
   deferSessionInput,
   prepareQueuedCompaction,
 } from "../routes/session-input-admission.js";
@@ -257,6 +258,17 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
       const refusal = await prepareQueuedCompaction(process, probe, "");
       if (refusal)
         throw new CoreApiError(refusal.code, refusal.message, refusal.status);
+      const continuation = compactionContinuationRefusal(
+        process.provider,
+        request.instructions,
+        request.afterCompaction,
+      );
+      if (continuation)
+        throw new CoreApiError(
+          "compaction_continuation_unsupported",
+          continuation,
+          409,
+        );
     },
 
     async admit(
@@ -332,7 +344,10 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
           delivery: request.delivery,
           status: "queued",
           ...(request.type === "compact"
-            ? { compaction: "pending" as const }
+            ? {
+                compaction: "pending" as const,
+                afterCompaction: request.afterCompaction,
+              }
             : {}),
         },
       });
@@ -345,6 +360,21 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
       );
       try {
         if (request.type === "compact") {
+          const continuation = compactionContinuationRefusal(
+            process.provider,
+            request.instructions,
+            request.afterCompaction,
+          );
+          if (continuation) {
+            observer.release();
+            return {
+              accepted: false,
+              failure: {
+                code: "compaction_continuation_unsupported",
+                message: continuation,
+              },
+            };
+          }
           const compactionRefusal = await prepareQueuedCompaction(
             process,
             message,

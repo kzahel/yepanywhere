@@ -125,8 +125,12 @@ ordinary Send; sending cannot restart the compacting provider. The composer keep
 available while compaction is running. A compact boundary alone is insufficient:
 YA waits for provider turn completion and a successful compact observation
 before releasing later work. A provider whose compaction is one atomic command
-that no turn result follows (Antigravity) marks its boundary `compact_settled`,
-which is both. A delayed dispatch reply also holds the reservation. Hosted
+that no turn result follows (Antigravity without instructions) marks its
+boundary `compact_settled`, which is both. Antigravity with instructions
+compacts and then answers them in the same turn; its settled boundary at the
+native checkpoint releases the compaction, while the turn stays in progress
+and later work waits for its result as after any turn. A delayed dispatch
+reply also holds the reservation. Hosted
 provider commands carry no worker RPC deadline, as in process; a worker
 disconnect still ends them.
 Pending commands can be cancelled. Dispatched commands cannot be edited,

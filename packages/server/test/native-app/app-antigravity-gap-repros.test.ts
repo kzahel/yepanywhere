@@ -1,9 +1,8 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { captureLeaderStartTime } from "../../../client/e2e/support/process-lifecycle.js";
 import { appBarrier } from "../native-provider/app-fixture.js";
-import { apiCommand } from "../support/api-command-request.js";
 import type { Exchange } from "../native-provider/model-server.js";
 import { nativeAppTestFixture } from "./fixture.js";
 
@@ -412,130 +411,5 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
         await expectReloadInterruption(app, before, sessionId, held);
       },
     );
-
-    // Incident 2026-12-04 (blockfun session 6e248012): an agent queued a
-    // deferred v0 compact whose instructions said to proceed with the next
-    // slice, plus a "Compaction complete. Proceed" prompt, as v0 help
-    // recommends. agy wrote its CHECKPOINT at once, then ran its
-    // post-checkpoint turn as a 46-minute agentic turn inside the same
-    // `/compact` prompt. YA kept that whole turn as "compacting": the gate
-    // went unconfirmed after 180 s, the receipt stayed pending, and the
-    // queued prompt arrived stale after the work was done. Earlier coverage
-    // only ever answered the continuation with one immediate text reply.
-    it("treats agy's long post-checkpoint turn as compacting until it ends", {
-      timeout: 300_000,
-    }, async (context) => {
-      const app = await nativeAppTestFixture("antigravity", context, {
-        agentApiManagement: true,
-      });
-      await app.ready();
-      const base = `${app.baseUrl}/v0/servers/self`;
-      const get = async (path: string) => {
-        const response = await fetch(base + path, {
-          signal: AbortSignal.timeout(5000),
-        });
-        expect(response.status, await response.clone().text()).toBe(200);
-        return response.json();
-      };
-      const post = async (path: string, body: object) => {
-        const request = apiCommand({
-          ...body,
-          requestId: crypto.randomUUID(),
-        });
-        const response = await fetch(base + path, {
-          ...request,
-          method: "POST",
-          headers: { ...request.headers, "X-Yep-Anywhere": "true" },
-          signal: AbortSignal.timeout(5000),
-        });
-        expect(response.status, await response.clone().text()).toBe(202);
-        return response.json();
-      };
-      const gate = async (projectId: string, sessionId: string) =>
-        (
-          (await app.api(`/projects/${projectId}/sessions/${sessionId}`)) as {
-            deferredMessages?: Array<{
-              compactionGate?: { state: string; reason?: string };
-            }>;
-          }
-        ).deferredMessages?.[0]?.compactionGate;
-      const checkpoints = async () => {
-        const names = await readdir(app.root, { recursive: true });
-        let count = 0;
-        for (const name of names)
-          if (name.endsWith(join("logs", "transcript.jsonl")))
-            for (const line of (
-              await readFile(join(app.root, name), "utf8")
-            ).split("\n"))
-              if (line.includes('"type":"CHECKPOINT"')) count++;
-        return count;
-      };
-
-      const { sessionId, projectId } = await app.create("AGY_LONG_START");
-      const session = `/sessions/${sessionId}`;
-      const first = await app.model.next();
-      // The agent queues its own compaction and continuation, then ends.
-      const compact = await post(`${session}/inputs`, {
-        type: "compact",
-        instructions: "Preserve AGY_LONG_FACTS. Proceed directly into slice 3.",
-      });
-      const followup = await post(`${session}/inputs`, {
-        type: "prompt",
-        text: "AGY_LONG_PROCEED compaction complete, proceed into slice 3",
-      });
-      first.finish("AGY_LONG_QUEUED ending turn so compaction runs");
-
-      const summary = await app.model.next();
-      expect(JSON.stringify(summary.body)).toContain("AGY_LONG_FACTS");
-      summary.finish("<summary>AGY_LONG_SUMMARY next: slice 3</summary>");
-
-      // agy's post-checkpoint turn: a real model acts on the instructions.
-      const continuation = await app.model.next();
-      const continuationBody = JSON.stringify(continuation.body);
-      console.info(
-        "continuation carries instructions:",
-        continuationBody.includes("Proceed directly into slice 3"),
-        "carries summary:",
-        continuationBody.includes("AGY_LONG_SUMMARY"),
-      );
-      continuation.tool("run_command", {
-        CommandLine: "echo AGY_LONG_SLICE3_STEP",
-        WaitMsBeforeAsync: 5000,
-        toolSummary: "Slice 3 work",
-      });
-      const working = await app.model.next();
-      expect(JSON.stringify(working.body)).toContain("AGY_LONG_SLICE3_STEP");
-
-      // The checkpoint is on disk; only agy's ordinary work remains.
-      expect(await checkpoints()).toBe(1);
-      expect
-        .soft(
-          (await get(`/receipts/${compact.id}`)).completion,
-          "compaction receipt once the checkpoint is written",
-        )
-        .toBe("compacted");
-      expect
-        .soft((await get(session)).state, "session state during slice 3")
-        .not.toBe("compacting");
-
-      // The incident's visible symptom: the queued compaction turns
-      // "unconfirmed after 180s" while agy works on.
-      await new Promise((resolve) => setTimeout(resolve, 185_000));
-      expect
-        .soft(
-          await gate(projectId, sessionId),
-          "queued compaction gate 185 s after its checkpoint",
-        )
-        .toBeUndefined();
-
-      working.finish("AGY_LONG_SLICE3_DONE");
-      const stale = await app.model.next();
-      expect(JSON.stringify(stale.body)).toContain("AGY_LONG_PROCEED");
-      stale.finish("AGY_LONG_ALREADY_DONE");
-      await expect
-        .poll(async () => (await get(`/receipts/${followup.id}`)).delivery)
-        .toBe("consumed");
-      expect(app.model.failures).toEqual([]);
-    });
   },
 );

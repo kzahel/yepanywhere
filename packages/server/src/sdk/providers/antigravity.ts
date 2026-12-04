@@ -79,7 +79,7 @@ import {
   normalizeAntigravityUsage,
   probeAntigravityUsage,
 } from "./antigravity-usage.js";
-import { compactAntigravity } from "./antigravity-compaction.js";
+import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
 import { AntigravityModeControl } from "./antigravity-permission-mode.js";
 import { AntigravitySubagentTracker } from "./antigravity-subagent-tracker.js";
@@ -1041,12 +1041,14 @@ export class AntigravityProvider implements AgentProvider {
             handled: true,
             error: "This Antigravity session does not advertise compaction",
           };
+        // agy answers instructions after its checkpoint: run it as a turn.
+        if (argument) return { handled: false };
         compacting = true;
         sampler.unsettle();
         // agy's reply after its checkpoint streams as passive output.
         passiveTranscript = undefined;
         try {
-          const result = await compactAntigravity(
+          const result = await compaction.compactAntigravity(
             runtime,
             namespace.storageScope,
             id,
@@ -1219,6 +1221,7 @@ export class AntigravityProvider implements AgentProvider {
           continue;
         }
         const transcript = new AntigravityTranscript(id, `${id}:${uuid}`);
+        const checkpoint = compaction.watchCheckpoint(text, namespace, id);
         let activePromptScope: AntigravityTurnScope | undefined;
         let activePromptCallIds = new Set<string>();
         const turnPromptScopes: AntigravityTurnScope[] = [];
@@ -1264,6 +1267,7 @@ export class AntigravityProvider implements AgentProvider {
           }
           const emitted = transcript.accept(update);
           for (const converted of emitted) publish(converted, activeTurnModel);
+          checkpoint?.observe(publish);
           if (
             update.toolCallId &&
             transcript.getSubagentCall(update.toolCallId) &&
@@ -1429,6 +1433,7 @@ export class AntigravityProvider implements AgentProvider {
         }
         await subagents.drainPending();
         subagents.releasePromptScopes(turnPromptScopes);
+        await checkpoint?.settle(publish);
         while (updates.length) yield updates.shift()!;
         background.foregroundSettled(failure ? undefined : promptStartedAt);
         subagents.reconcile({ inTurn: false });

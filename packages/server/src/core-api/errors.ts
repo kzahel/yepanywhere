@@ -32,6 +32,7 @@ const statuses = {
   relationships_unavailable: 503,
   anchor_unavailable: 404,
   compaction_unsupported: 409,
+  compaction_continuation_unsupported: 409,
   input_not_pending: 409,
   input_not_cancellable: 409,
 } as const;

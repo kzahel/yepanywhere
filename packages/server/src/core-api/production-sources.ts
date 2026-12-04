@@ -18,6 +18,7 @@ import type { AgentProvider } from "../sdk/providers/types.js";
 import type { ApiSession } from "./contracts.js";
 import type { CoreApiSources } from "./service.js";
 import { apiSessionState } from "./owned-sessions.js";
+import { compactionContinuesWithInstructions } from "../routes/session-input-admission.js";
 import { isClaudeProviderName, isYaSessionId } from "@yep-anywhere/shared";
 
 export function productionApiSources(deps: {
@@ -314,6 +315,9 @@ export function productionApiSources(deps: {
             isClaudeProviderName(p.name),
           honorsInstructions:
             p.name === "antigravity" || isClaudeProviderName(p.name),
+          continuesWithInstructions: compactionContinuesWithInstructions(
+            p.name,
+          ),
         },
       }));
     },

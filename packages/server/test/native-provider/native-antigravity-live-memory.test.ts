@@ -218,9 +218,12 @@ describe.skipIf(!providers.includes("antigravity"))(
           "<analysis>a</analysis><summary>LIVE_MEMORY_SUMMARY</summary>",
         );
         (await f.model.next()).finish("COMPACT_CONTINUE");
-        expect(await f.commandResult).toMatchObject({
-          completion: "completed",
-        });
+        // agy answers the instructions as a turn; its checkpoint settles it.
+        expect(await f.commandResult).toEqual({ handled: false });
+        await f.message(
+          (message) =>
+            message.type === "system" && message.subtype === "compact_boundary",
+        );
         await f.idle();
         // One boundary for the compaction, live or from the log.
         expect(
