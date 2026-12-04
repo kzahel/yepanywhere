@@ -41,6 +41,12 @@ transient runner-level DMG assembly failures. The retry is bounded: a second
 failure remains a failed job and reports whether an app bundle existed without
 the required DMG.
 
+When macOS arm64 runner capacity prevents the Intel build from starting, a
+manual Stable recovery can build Intel on the native macOS 26 Intel runner.
+It checks out the existing Stable tag and requires a matching draft release.
+The same app, signing, updater and finalizer checks apply. The finalizer
+publishes only after verifying the complete signed asset set.
+
 When the bundled server contains Mach-O native modules or shared libraries,
 signed macOS packaging signs each `.node` and `.dylib` binary with the release
 identity and a secure timestamp before Tauri assembles and notarizes the app.
