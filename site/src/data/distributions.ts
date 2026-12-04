@@ -87,7 +87,8 @@ export const distributions = [
     name: "Android and iOS apps",
     platform: "Android and iOS",
     status: "beta",
-    summary: "Android is in Google Play testing. iOS is in internal TestFlight.",
+    summary:
+      "Android is in Google Play testing. iOS is in internal TestFlight.",
     docsPath: "/docs/remote-access",
     sourceRefs: ["packages/android/package.json", "topics/android-fcm-push.md"],
   },

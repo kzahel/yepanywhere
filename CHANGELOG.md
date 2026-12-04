@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-04
+## [0.15.1] - 2026-12-04
 
 ### Added
 - See Slack mentions along with GitHub and Jira references in Issues & PRs.

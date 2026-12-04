@@ -34,6 +34,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { InstallService } from "../../server/src/services/InstallService.ts";
+import {
+  captureLeaderStartTime,
+  terminateChildProcess,
+} from "../e2e/support/process-lifecycle";
 import { emitCapturePreview, writeCapturePreview } from "./artifact-capture";
 
 const githubStatus = process.argv.includes("--github-status");
@@ -59,7 +63,13 @@ if (!existsSync(join(dist, "manifest.json")))
   throw new Error("Build the extension first (build:extension)");
 
 const temp = mkdtempSync(join(tmpdir(), "ya-ext-accept-"));
-const children: ChildProcess[] = [];
+interface AcceptanceProcess {
+  child: ChildProcess;
+  label: string;
+  leaderStartTime: Promise<string | undefined>;
+}
+
+const children = new Set<AcceptanceProcess>();
 const log = (message: string) => console.error(`[acceptance] ${message}`);
 
 interface ComposerInputSample {
@@ -108,18 +118,21 @@ function start(label: string, cwd: string, args: string[], env: object) {
   child.on("exit", (code) => {
     if (code) log(`${label} exited ${code}:\n${output}`);
   });
-  children.push(child);
-  return child;
+  const ownedProcess = {
+    child,
+    label,
+    leaderStartTime: child.pid
+      ? captureLeaderStartTime(child.pid)
+      : Promise.resolve(undefined),
+  };
+  children.add(ownedProcess);
+  return ownedProcess;
 }
 
-function stopAll() {
-  for (const child of children) {
-    try {
-      if (child.pid) process.kill(-child.pid, "SIGTERM");
-    } catch {
-      /* already gone */
-    }
-  }
+async function stop(ownedProcess: AcceptanceProcess) {
+  const { child, label, leaderStartTime } = ownedProcess;
+  await terminateChildProcess(child, label, await leaderStartTime);
+  children.delete(ownedProcess);
 }
 
 // A page server standing in for GitHub: any /owner/repo/pull/N path is a PR
@@ -401,10 +414,7 @@ Review restart persistence, provider-native resume and archive behavior on suppo
       return result.items?.[0]?.trackerStatus?.mergedAt || undefined;
     });
     const beforeRestart = readFileSync(statusRequests, "utf8");
-    await new Promise<void>((done) => {
-      serverProcess.once("exit", () => done());
-      process.kill(-serverProcess.pid!, "SIGTERM");
-    });
+    await stop(serverProcess);
     serverProcess = start(
       "server-restarted",
       join(repoRoot, "packages/server"),
@@ -1417,7 +1427,7 @@ Review restart persistence, provider-native resume and archive behavior on suppo
     await context.close();
   }
 } finally {
-  stopAll();
   pages.close();
+  await Promise.all(Array.from(children, stop));
   rmSync(temp, { recursive: true, force: true });
 }
