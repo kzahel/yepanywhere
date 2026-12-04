@@ -224,7 +224,7 @@ Signed installers and Stable updater feeds are available for both Mac
 architectures and Windows. The [Desktop QA record](../testing/desktop-release-qa-log.md#2026-11-23--signed-stable-0140-publication)
 records the hosted runner retries and verification scope.
 
-The December 4 [full release](../development/full-release.md) shipped
+The December 4 [full release](../testing/full-release-2026-12-04.md) shipped
 [npm 0.15.1](https://github.com/kzahel/yepanywhere/releases/tag/v0.15.1)
 and [website and remote client 1.18.0](https://github.com/kzahel/yepanywhere/actions/runs/47349603726).
 The release includes the recent Antigravity improvements. The public npm
