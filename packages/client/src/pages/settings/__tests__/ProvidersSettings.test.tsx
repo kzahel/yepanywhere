@@ -16,7 +16,6 @@ import {
   CLAUDE_GATEWAY_SERVICES_CAPABILITY,
   CLAUDE_GATEWAY_DISABLE_PLAN_MODE_CAPABILITY,
   CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
-  CODEX_PLAN_TOOL_SETTING_CAPABILITY,
   CODEX_REASONING_SUMMARY_SETTING_CAPABILITY,
   IDLE_REAP_HOURS_SETTING_CAPABILITY,
   RELOAD_SAFE_CODEX_RUNTIME_CAPABILITY,
@@ -277,14 +276,7 @@ describe("ProvidersSettings additional models", () => {
     ).toBe("concise");
   });
 
-  it("hides the Codex plan-tool setting from older servers", () => {
-    render(<ProvidersSettings />);
-
-    expect(screen.queryByText("providersCodexPlanToolTitle")).toBeNull();
-  });
-
   it("inherits the Codex plan-tool fallback and saves exact overrides", async () => {
-    versionState.capabilities = [CODEX_PLAN_TOOL_SETTING_CAPABILITY];
     render(<ProvidersSettings />);
     const select = screen.getByLabelText(
       "providersCodexPlanToolAria",

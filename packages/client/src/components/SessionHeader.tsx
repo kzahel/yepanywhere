@@ -75,7 +75,6 @@ export interface SessionHeaderProps {
   effectiveModelConfig: SessionModelConfig | null;
   effectiveProvider: ProviderName | undefined;
   forkAfterDisabled: boolean;
-  forkUnavailableMessage: string | undefined;
   generatedRetitle: ReturnType<
     typeof useSessionTitleEditing
   >["generatedRetitle"];
@@ -259,7 +258,6 @@ export function SessionHeader({
   effectiveModelConfig,
   effectiveProvider,
   forkAfterDisabled,
-  forkUnavailableMessage,
   generatedRetitle,
   generatedTitleEnabled,
   goalDetails,
@@ -921,7 +919,6 @@ export function SessionHeader({
                   : undefined
               }
               onClone={supportsForkFromTurn ? cloneSession : undefined}
-              cloneUnavailableMessage={forkUnavailableMessage}
               cloneDisabled={forkAfterDisabled}
               onConfigureProjectSettings={
                 supportsProjectSettings

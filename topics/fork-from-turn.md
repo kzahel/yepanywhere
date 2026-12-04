@@ -46,11 +46,10 @@ window the trim dot controls).
   a whole-store rescan merely to locate the new child. This guarantee covers
   the legacy `/clone` endpoint as well as `/fork`.
 - The session-header overflow menu exposes **Clone** only when the selected
-  provider advertises `supportsForkSession`. Codex and Codex OSS additionally
-  require `codex-paginated-rollout-lineage`. When that Codex capability is absent,
-  header Clone and inline Fork remain visible but disabled with server-update
-  guidance, and the client makes no fork request. The action stays hidden for
-  providers without a fork primitive.
+  provider advertises `supportsForkSession`. Current clients use the Codex
+  reference-backed history contract from v0.8.1 for Clone and Fork. Operators
+  with v0.8.0 or earlier should update before using Codex Clone or Fork with a
+  current client. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)
 - Repeated forks of one source session are numbered so they can be told apart
   in a session list: the first is `Fork: <source>`, the next `Fork 2: <source>`,
   and so on. The ordinal comes from `SessionMetadataService.nextForkOrdinal`,

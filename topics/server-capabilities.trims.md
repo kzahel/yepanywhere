@@ -340,19 +340,17 @@ compatibility-floor review approves removal.
 
 `codex-plan-tool-setting` owns the optional `codexPlanToolMode` field on the
 existing settings read and write routes. Stable releases `v0.8.0` and `v0.7.0`
-lack the field and permanent ID 53. Without the capability, clients hide the
-Codex plan-tool control and make no unsupported settings write. It is
-version-implied from `0.8.1`; existing settings and capability meanings are
-unchanged.
+lack the field and permanent ID 53. Before the December 2026 retirement,
+clients hid the Codex plan-tool control when the capability was absent. It is
+version-implied from `0.8.1`.
 
 `codex-paginated-rollout-lineage` owns complete logical reads of Codex
 rollouts whose `session_meta.history_base` references a frozen prefix in
 another rollout. Stable releases `v0.8.0` and `v0.7.0` can issue the existing
 native fork request but cannot list, summarize, or load the resulting
-reference-backed child; they lack permanent ID 54. Without this capability, a
-current client keeps Codex Clone and per-turn Fork visible but disabled with
-server-update guidance and makes no fork request. Other providers retain the
-existing `session-fork-turn-intents` gate. The capability owns no new route:
+reference-backed child; they lack permanent ID 54. Before the December 2026
+retirement, clients disabled Codex Clone and per-turn Fork with server-update
+guidance when the capability was absent. The capability owns no new route:
 it strengthens the existing session list/detail and fork-route product as a
 single contract, is version-implied from `0.8.1`, and does not broaden any
 older capability meaning.
@@ -362,9 +360,9 @@ route's ability to atomically combine retained queue-owned staged references
 with newly uploaded draft references, including individual removal. The
 ordinary optional-feature corpus is `v0.8.0` (2026-08-31) and `v0.7.0`
 (2026-07-25); both have Project Queue updates and staging but lack this mixed
-ownership update semantic and permanent ID 55. Without the capability, the
-projects-page editor remains text-only, preserves its original attachment
-fields, and starts no attachment upload or mutation request. It is
+ownership update semantic and permanent ID 55. Before the December 2026
+retirement, the projects-page editor was text-only when the capability was
+absent and preserved the original attachment fields. It is
 version-implied from `0.8.1`; no route or request-field shape changes.
 
 The additive top-level `transcriptSnapshotUpdatedAt` field on existing session

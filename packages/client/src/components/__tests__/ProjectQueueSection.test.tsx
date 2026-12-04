@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
 
 import type {
   ProjectQueueDispatchState,
@@ -117,7 +118,6 @@ function renderSection(
   projectStatusesByProject: Record<string, ProjectQueueProjectStatus> = {},
   projects: Project[] = [project, otherProject],
   mutatingRecoveredQueueId: string | null = null,
-  attachmentEditingEnabled = false,
 ) {
   render(
     <I18nProvider>
@@ -135,7 +135,6 @@ function renderSection(
           dispatchState={dispatchState}
           projectStatusesByProject={projectStatusesByProject}
           highlightedItemId={highlightedItemId}
-          attachmentEditingEnabled={attachmentEditingEnabled}
           onPauseDispatch={handlers.onPauseDispatch}
           onResumeDispatch={handlers.onResumeDispatch}
           onPromoteNow={handlers.onPromoteNow}
@@ -595,13 +594,15 @@ describe("ProjectQueueSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(handlers.onUpdateItem).toHaveBeenCalledWith("project-1", "4", {
-        text: "Edited queued work",
-      }),
+      expect(handlers.onUpdateItem).toHaveBeenCalledWith(
+        "project-1",
+        "4",
+        expect.objectContaining({ text: "Edited queued work" }),
+      ),
     );
   });
 
-  it("pastes and removes attachments in the capability-gated editor", async () => {
+  it("pastes and removes attachments in the queue editor", async () => {
     const existingRef = {
       id: "existing-ref",
       batchId: "batch-a",
@@ -612,29 +613,19 @@ describe("ProjectQueueSection", () => {
       createdAt: "2026-06-27T00:00:00.000Z",
       updatedAt: "2026-06-27T00:00:00.000Z",
     };
-    const handlers = renderSection(
-      [
-        makeItem("attachments", "queued", {
-          message: {
-            text: "Queued image work",
-            stagedAttachments: {
-              batchId: "batch-a",
-              refs: [existingRef],
-              updatedAt: "2026-06-27T00:00:00.000Z",
-            },
+    const handlers = renderSection([
+      makeItem("attachments", "queued", {
+        message: {
+          text: "Queued image work",
+          stagedAttachments: {
+            batchId: "batch-a",
+            refs: [existingRef],
+            updatedAt: "2026-06-27T00:00:00.000Z",
           },
-          attachmentCount: 1,
-        }),
-      ],
-      undefined,
-      undefined,
-      { status: "running" },
-      [],
-      {},
-      [project, otherProject],
-      null,
-      true,
-    );
+        },
+        attachmentCount: 1,
+      }),
+    ]);
     attachmentMocks.uploadStagedAttachment.mockImplementation(
       async (file: File, { batchId }: { batchId: string }) => ({
         id: "pasted-ref",
@@ -679,60 +670,6 @@ describe("ProjectQueueSection", () => {
         }),
       );
       expect(attachmentMocks.fetch).not.toHaveBeenCalled();
-    });
-  });
-
-  it("keeps attachment mutations disabled without the capability", async () => {
-    const handlers = renderSection([
-      makeItem("legacy", "queued", {
-        message: {
-          text: "Legacy edit",
-          stagedAttachments: {
-            batchId: "batch-a",
-            refs: [
-              {
-                id: "existing-ref",
-                batchId: "batch-a",
-                originalName: "existing.png",
-                name: "existing.png",
-                size: 8,
-                mimeType: "image/png",
-                createdAt: "2026-06-27T00:00:00.000Z",
-                updatedAt: "2026-06-27T00:00:00.000Z",
-              },
-            ],
-            updatedAt: "2026-06-27T00:00:00.000Z",
-          },
-        },
-        attachmentCount: 1,
-      }),
-    ]);
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.paste(screen.getByLabelText("Project Queue message"), {
-      clipboardData: {
-        items: [
-          {
-            kind: "file",
-            getAsFile: () =>
-              new File(["image"], "ignored.png", { type: "image/png" }),
-          },
-        ],
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(attachmentMocks.uploadStagedAttachment).not.toHaveBeenCalled();
-      expect(handlers.onUpdateItem).toHaveBeenCalledWith(
-        "project-1",
-        "legacy",
-        expect.objectContaining({
-          stagedAttachments: expect.objectContaining({
-            refs: [expect.objectContaining({ id: "existing-ref" })],
-          }),
-        }),
-      );
     });
   });
 

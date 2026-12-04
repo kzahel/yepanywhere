@@ -17,7 +17,6 @@ import {
   SERVER_CAPABILITIES,
   CLAUDE_GATEWAY_SERVICES_CAPABILITY,
   CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
-  CODEX_PLAN_TOOL_SETTING_CAPABILITY,
   CODEX_REASONING_SUMMARIES,
   DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_IDLE_REAP_HOURS,
@@ -827,10 +826,6 @@ export function ProvidersSettings() {
   const { settings, updateSetting } = useServerSettings();
   const { version } = useVersion();
 
-  const supportsCodexPlanToolSetting = serverHasCapability(
-    version,
-    CODEX_PLAN_TOOL_SETTING_CAPABILITY,
-  );
   const supportsCodexCyberAccessProgram = serverHasCapability(
     version,
     CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
@@ -1260,7 +1255,7 @@ export function ProvidersSettings() {
                 updateSetting={updateSetting}
               />
             )}
-            {provider.id === "codex" && supportsCodexPlanToolSetting && (
+            {provider.id === "codex" && (
               <CodexPlanToolSetting
                 value={settings?.codexPlanToolMode ?? undefined}
                 updateSetting={updateSetting}

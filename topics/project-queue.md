@@ -721,11 +721,11 @@ references, since those would come from the editor's store; such a save is
 refused with a reason, and the editor's draft stays theirs until discarded or
 expired.
 
-When the server advertises `project-queue-attachment-editing`, the projects
-page's in-place editor accepts clipboard file items through the normal staged
-attachment pipeline. Save may retain or remove existing attachments and add
-newly uploaded ones in one atomic item update. Discard preserves attachments
-already owned by the queued item and requests deletion of newly staged draft
-attachments; failed cleanup falls back to the staging expiry. An upload or save
-failure keeps the editor open. Without the capability, the editor remains
-text-only and sends the original attachment fields unchanged.
+The projects page's in-place editor accepts clipboard file items through the
+normal staged attachment pipeline. Save may retain or remove existing
+attachments and add newly uploaded ones in one atomic item update. Discard
+preserves attachments already owned by the queued item and requests deletion
+of newly staged draft attachments. Failed cleanup falls back to the staging
+expiry. An upload or save failure keeps the editor open. Current clients use
+the attachment editing contract from v0.8.1.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)

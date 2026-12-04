@@ -247,10 +247,22 @@ unified Fork and Clone.
 Public-share eligibility still depends on the acting principal and server
 policy. Sandbox controls require the runtime capability and an available
 backend. Browser debugging and Synthetic Done retain their opt-ins. Routed
-usage and Codex fork lineage retain their independent capabilities. Servers
-continue advertising the existing capability IDs for older clients.
+usage retains its own gate, and Codex fork lineage kept its gate until the
+December expiry. Servers continue advertising the existing capability IDs
+for older clients.
 Operators on a release before v0.8.0 should update or use the client bundled
 with that release.
+
+## December 2026 fixed-version retirement
+
+Project Queue attachment edits, the Codex plan-tool setting, and Codex
+reference-backed fork lineage shipped in v0.8.1 and reached their 90-day
+deadline on 2026-12-04. Current clients use those contracts directly. The
+Projects page uses the attachment editor, the Codex settings show the
+plan-tool control, and Clone and Fork follow the provider's fork support.
+Servers retain IDs 53–55 for older clients. v0.8.0 and earlier require an
+update to use these features with a current client. Operators staying on those
+releases should use the client bundled with their server.
 
 ## Capability lifecycle classes
 

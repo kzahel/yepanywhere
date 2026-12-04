@@ -12,8 +12,6 @@ interface ForkTurnMenuProps {
   onForkAfter?: () => void;
   onForkAfterSummary?: () => void;
   afterDisabled?: boolean;
-  /** Keep the fork affordance visible while explaining a server upgrade gate. */
-  unavailableMessage?: string;
 }
 
 export function ForkTurnMenu({
@@ -22,7 +20,6 @@ export function ForkTurnMenu({
   onForkAfter,
   onForkAfterSummary,
   afterDisabled = false,
-  unavailableMessage,
 }: ForkTurnMenuProps) {
   const { t } = useI18n();
   const rewind = useSessionRewind();
@@ -33,11 +30,11 @@ export function ForkTurnMenu({
   // exist only where the session can be rewound in place, which the context
   // signals by supplying handlers.
   const onClearAfter =
-    messageId && rewind.onClearAfter && !unavailableMessage
+    messageId && rewind.onClearAfter
       ? () => rewind.onClearAfter?.(messageId)
       : undefined;
   const onClearReplacing =
-    messageId && rewind.onClearReplacing && !unavailableMessage
+    messageId && rewind.onClearReplacing
       ? () => rewind.onClearReplacing?.(messageId)
       : undefined;
 
@@ -46,7 +43,7 @@ export function ForkTurnMenu({
       ? t("forkTurnMenuLabelIndexed", { index: String(turnIndex) })
       : t("forkTurnMenuLabel");
 
-  const forkGroup = !unavailableMessage && (onForkBefore || onForkAfter);
+  const forkGroup = onForkBefore || onForkAfter;
   return (
     <div className={styles.wrapper}>
       <IconButton
@@ -56,7 +53,7 @@ export function ForkTurnMenu({
         className={promptStyles.userPromptAction}
         data-user-prompt-action
         label={triggerLabel}
-        title={unavailableMessage ?? triggerLabel}
+        title={triggerLabel}
       >
         <svg
           width="14"
@@ -83,13 +80,10 @@ export function ForkTurnMenu({
         placement="bottom-end"
         aria-label={triggerLabel}
       >
-        {unavailableMessage ? (
-          <MenuItem disabled>{unavailableMessage}</MenuItem>
-        ) : null}
-        {!unavailableMessage && onForkBefore && (
+        {onForkBefore && (
           <MenuItem onSelect={onForkBefore}>{t("forkTurnBefore")}</MenuItem>
         )}
-        {!unavailableMessage && onForkAfter && (
+        {onForkAfter && (
           <MenuItem
             disabled={afterDisabled}
             tooltip={afterDisabled ? t("forkTurnAfterDisabled") : undefined}
@@ -98,7 +92,7 @@ export function ForkTurnMenu({
             {t("forkTurnAfter")}
           </MenuItem>
         )}
-        {!unavailableMessage && onForkAfterSummary && (
+        {onForkAfterSummary && (
           <>
             {forkGroup ? <MenuSeparator /> : null}
             <MenuItem

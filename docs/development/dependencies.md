@@ -80,6 +80,11 @@ override when its exact pin reaches 8.23.0 or newer. The push broker's
 `faye-websocket -> websocket-driver` and Storage's `fast-xml-parser` edges
 resolve to 0.8.3 and 5.12.1 within their parents' ranges.
 
+The 2026-12-04 CI audit repair resolves Mermaid's DOMPurify dependency to
+3.5.1 within Mermaid's declared range. This fixes
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+and [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
+
 ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
 Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
 with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the

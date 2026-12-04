@@ -9,13 +9,7 @@ import {
   type ProjectQueueSessionBlockerReason,
   parseProjectQueueBlocker,
 } from "@yep-anywhere/shared";
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type MessageKey, useI18n } from "../i18n";
 import type { Project } from "../types";
@@ -25,7 +19,6 @@ import styles from "./ProjectQueueSection.module.css";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
-import { Textarea } from "./ui/Field";
 import { projectQueueRouterLabel } from "../lib/projectQueueRouterLabel";
 
 type Translate = ReturnType<typeof useI18n>["t"];
@@ -62,7 +55,6 @@ interface ProjectQueueSectionProps {
   projectStatusesByProject?: Record<string, ProjectQueueProjectStatus>;
   highlightedItemId?: string | null;
   basePath?: string;
-  attachmentEditingEnabled?: boolean;
   onPauseDispatch: () => void;
   onResumeDispatch: () => void;
   onPromoteNow: (
@@ -511,7 +503,6 @@ export function ProjectQueueSection({
   projectStatusesByProject = {},
   highlightedItemId,
   basePath = "",
-  attachmentEditingEnabled = false,
   onPauseDispatch,
   onResumeDispatch,
   onPromoteNow,
@@ -524,7 +515,6 @@ export function ProjectQueueSection({
 }: ProjectQueueSectionProps) {
   const { t } = useI18n();
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editText, setEditText] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const highlightedItemRef = useRef<HTMLLIElement | null>(null);
   const projectById = new Map(projects.map((project) => [project.id, project]));
@@ -548,7 +538,6 @@ export function ProjectQueueSection({
     if (!editingItemId) return;
     if (items.some((item) => item.id === editingItemId)) return;
     setEditingItemId(null);
-    setEditText("");
   }, [editingItemId, items]);
 
   useEffect(() => {
@@ -748,27 +737,6 @@ export function ProjectQueueSection({
                     projectStatus?.state !== "dispatching";
                   const canMoveToTop =
                     canEdit && !isFirstMovableProjectQueueItem(item, items);
-                  const canSaveEdit =
-                    !isMutating &&
-                    (editText.trim().length > 0 ||
-                      (item.message.attachments?.length ?? 0) > 0 ||
-                      (item.message.stagedAttachments?.refs.length ?? 0) > 0);
-                  const handleEditSubmit = async (
-                    event: FormEvent<HTMLFormElement>,
-                  ) => {
-                    event.preventDefault();
-                    if (!canSaveEdit) return;
-                    try {
-                      await onUpdateItem(item.projectId, item.id, {
-                        ...item.message,
-                        text: editText,
-                      });
-                      setEditingItemId(null);
-                      setEditText("");
-                    } catch {
-                      // The queue hook exposes the mutation error in this section.
-                    }
-                  };
                   return (
                     <li
                       key={item.id}
@@ -819,53 +787,15 @@ export function ProjectQueueSection({
                             {formatRelativeTime(item.createdAt, t)}
                           </span>
                         </div>
-                        {isEditing && attachmentEditingEnabled ? (
+                        {isEditing ? (
                           <ProjectQueueAttachmentEditor
                             item={item}
                             disabled={isMutating}
                             onSave={(message) =>
                               onUpdateItem(item.projectId, item.id, message)
                             }
-                            onDiscard={() => {
-                              setEditingItemId(null);
-                              setEditText("");
-                            }}
+                            onDiscard={() => setEditingItemId(null)}
                           />
-                        ) : isEditing ? (
-                          <form
-                            className={styles.itemEdit}
-                            onSubmit={handleEditSubmit}
-                          >
-                            <Textarea
-                              value={editText}
-                              onChange={(event) =>
-                                setEditText(event.target.value)
-                              }
-                              aria-label={t("projectQueueEditMessageLabel")}
-                              disabled={isMutating}
-                              rows={3}
-                            />
-                            <div className={styles.itemEditActions}>
-                              <Button
-                                variant="primary"
-                                size="small"
-                                type="submit"
-                                disabled={!canSaveEdit}
-                              >
-                                {t("projectQueueSave")}
-                              </Button>
-                              <Button
-                                size="small"
-                                disabled={isMutating}
-                                onClick={() => {
-                                  setEditingItemId(null);
-                                  setEditText("");
-                                }}
-                              >
-                                {t("projectQueueDiscard")}
-                              </Button>
-                            </div>
-                          </form>
                         ) : (
                           <div className={styles.itemPreview}>
                             {item.messagePreview ||
@@ -943,10 +873,7 @@ export function ProjectQueueSection({
                           {canEdit && editingItemId === null && (
                             <Button
                               size="small"
-                              onClick={() => {
-                                setEditingItemId(item.id);
-                                setEditText(item.message.text);
-                              }}
+                              onClick={() => setEditingItemId(item.id)}
                               disabled={isMutating}
                             >
                               {t("projectQueueEdit")}

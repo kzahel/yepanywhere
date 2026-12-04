@@ -4,7 +4,6 @@ import {
   projectDisplayName,
   PROJECT_CAPTIONS_CAPABILITY,
   PROJECT_NAMES_CAPABILITY,
-  PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
   type ProjectQueueMessage,
   serverHasCapability,
   SERVER_CAPABILITIES,
@@ -47,10 +46,6 @@ export function ProjectsPage() {
   const { projects, loading, error, refetch } = useProjects();
   const { version } = useVersion();
 
-  const supportsProjectQueueAttachmentEditing = serverHasCapability(
-    version,
-    PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
-  );
   const supportsProjectSettings =
     serverHasCapability(version, SERVER_CAPABILITIES.projectService) ||
     serverHasCapability(version, SERVER_CAPABILITIES.projectAccessSharing);
@@ -504,7 +499,6 @@ export function ProjectsPage() {
               projectStatusesByProject={projectQueues.projectStatusesByProject}
               highlightedItemId={highlightedQueueItemId}
               basePath={basePath}
-              attachmentEditingEnabled={supportsProjectQueueAttachmentEditing}
               onPauseDispatch={handlePauseProjectQueue}
               onResumeDispatch={handleResumeProjectQueue}
               onPromoteNow={handlePromoteProjectQueueItem}

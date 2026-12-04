@@ -50,7 +50,6 @@ export interface SessionMenuProps {
   /** Create a cold provider-native clone of the latest completed transcript. */
   onClone?: () => void | Promise<void>;
   /** Why Clone is visible but unavailable on this server. */
-  cloneUnavailableMessage?: string;
   /** Clone waits for the current provider response to complete. */
   cloneDisabled?: boolean;
   /** Called to request compaction in the current session */
@@ -123,7 +122,6 @@ export function SessionMenu({
   onCopyPrompt,
   onOpenNewTab,
   onClone,
-  cloneUnavailableMessage,
   cloneDisabled = false,
   onCompact,
   compactDisabled = false,
@@ -514,7 +512,7 @@ export function SessionMenu({
             {t("sessionMenuOpenNewTab")}
           </MenuItem>
         )}
-        {(onClone || cloneUnavailableMessage) && (
+        {onClone && (
           <MenuItem
             icon={
               <svg
@@ -531,19 +529,10 @@ export function SessionMenu({
               </svg>
             }
             onSelect={handleClone}
-            disabled={Boolean(
-              cloneUnavailableMessage || cloneDisabled || isCloning,
-            )}
-            tooltip={
-              cloneUnavailableMessage ??
-              (cloneDisabled ? t("sessionMenuCloneDisabled") : undefined)
-            }
+            disabled={cloneDisabled || isCloning}
+            tooltip={cloneDisabled ? t("sessionMenuCloneDisabled") : undefined}
           >
-            {isCloning
-              ? t("sessionMenuCloning")
-              : cloneUnavailableMessage
-                ? t("sessionMenuCloneUpdateRequired")
-                : t("sessionMenuClone")}
+            {isCloning ? t("sessionMenuCloning") : t("sessionMenuClone")}
           </MenuItem>
         )}
         {onGenerateTitle && (
