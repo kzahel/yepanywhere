@@ -28,10 +28,9 @@ see [Providers](/docs/providers#use-your-subscription-plan) for details.
 | [npm install](/docs/install-npm) | Linux, servers, terminals, and full configuration control | Available |
 | Source checkout | Contributors and anyone who wants to fork, customize, or follow `main` | Available, development-oriented |
 
-There is no published Android or iOS app yet. Android is in development and iOS
-is planned afterward. The complete client works in a mobile browser and does
-not require an app-store install. See
-[why the browser is the supported mobile experience](/docs/remote-access#why-no-native-mobile-app-yet).
+The complete client works in a mobile browser. For the Android beta and iOS
+internal TestFlight status, see
+[mobile companion apps](/docs/remote-access#mobile-companion-apps).
 
 ## Open Yep Anywhere
 

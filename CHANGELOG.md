@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
+
+### Added
+- See Slack mentions along with GitHub and Jira references in Issues & PRs.
+
+### Changed
+- Prefer native Antigravity session and subagent titles, and show more of the
+  native tool output. Read Google account quota from `agy usage` on macOS and
+  Linux with `agy` 1.5.22 or newer.
+- Use the supported server contracts for queued attachments, the Codex
+  plan-tool setting, and Codex Clone and Fork. When using these features with
+  a current client, update servers older than 0.8.1 or use their bundled client.
+
+### Fixed
+- Keep queued input moving when a hosted Antigravity compaction is slow.
+- Follow Claude transcripts when Claude moves them into or out of a worktree.
+- Open home-relative file links and authenticated local file URLs consistently.
+- Recover remote views after a stalled or stale app shell loads.
+- Update the DOMPurify dependency used to render Mermaid diagrams.
+
 ## [0.14.1] - 2026-11-27
 
 ### Added

@@ -57,7 +57,6 @@ credentials or session contents.
 
 ## Mobile app status
 
-The Android app is in development and iOS is planned afterward. Neither app is
-published or part of the desktop download, and no public APK or store listing
-is currently offered. Use the [mobile browser connection](/docs/remote-access)
-today.
+The Android companion is in Google Play testing and the iOS companion is in
+internal TestFlight. See [mobile companion apps](/docs/remote-access#mobile-companion-apps)
+for access options, including the full browser client.

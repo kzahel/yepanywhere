@@ -120,11 +120,9 @@ you issue associations and learned speech vocabulary until you move it. Point
 YEP_DATA_DIR=/scratch/$USER/.yep-anywhere yepanywhere
 ```
 
-The complete phone and tablet experience is the responsive browser client. A
-native app should add more than an app-store wrapper, so Android is in
-development around reliable background notifications, deep links, trusted
-packaging, and a multi-server inbox, with iOS planned afterward. Neither is
-published. Follow the
+The responsive browser client supports the full phone and tablet workflow.
+Android is available through Google Play testing, and iOS is in internal
+TestFlight testing. See the
 [getting-started guide](https://yepanywhere.com/docs/getting-started) for the
 current platform choices.
 

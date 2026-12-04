@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.1.7] - 2026-12-04
+
+- Look up related sessions by Slack conversation or thread in the side panel.
+- Refresh the bundled client with Antigravity context usage, account quota,
+  and improved subagent and tool display on supporting servers.
+- Improve app shell recovery and file links, and update the diagram sanitizer.
+
 ## [0.1.6] - 2026-11-25
 
 - Refresh the bundled client with Antigravity model, thinking and account

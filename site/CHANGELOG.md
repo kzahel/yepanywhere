@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [site-v1.18.0] - 2026-12-04
+
+### Added
+- Show Antigravity session context usage and account quota windows on
+  supporting servers. Link to mobile companion testing information.
+
+### Fixed
+- Recover the remote client after an app shell stalls or a cached entry can
+  no longer load its assets.
+- Open home-relative file links and authenticated local file URLs consistently.
+- Update the DOMPurify dependency used to render Mermaid diagrams.
+
 ## [site-v1.17.0] - 2026-11-23
 
 ### Added

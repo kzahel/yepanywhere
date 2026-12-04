@@ -76,19 +76,19 @@ authentication, updates, origin restrictions, logs, and abuse controls.
 The public [relay design](https://github.com/kzahel/yepanywhere/blob/main/docs/project/relay-design.md)
 documents the protocol and deployment components for self-hosting.
 
-## Why no native mobile app yet?
+<span id="why-no-native-mobile-app-yet"></span>
 
-The responsive browser client already supports the complete Yep Anywhere
-workflow on phones and tablets, including approvals, diffs, uploads, voice
-input, notifications, session history, and new sessions. Shipping a native app
-that only wraps this interface would add another installation and release path
-without adding enough user value.
+## Mobile companion apps
 
-The Android app is in development as a real companion, with iOS planned
-afterward. More reliable background notifications, deep links, trusted packaged
-client code, and a multi-server inbox are the intended native advantages.
-Neither app is published. Use the browser client today; no public APK or
-app-store listing is available.
+The responsive browser client supports the full workflow on phones and
+tablets, including approvals, diffs, uploads, voice input, notifications,
+session history, and new sessions.
+
+Try the Android companion through
+[Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile).
+The iOS companion is available to enrolled internal TestFlight testers.
+Both companions bundle the browser interface and provide native sign-in,
+saved hosts and optional push notifications.
 
 ## Connection troubleshooting
 

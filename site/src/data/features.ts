@@ -131,7 +131,7 @@ export const features = [
     status: "stable",
     docsPath: "/docs/notifications-and-voice",
     availability:
-      "Browser Web Push; native Android delivery is in development, with iOS planned later.",
+      "Browser Web Push, with native push available to Android beta and internal iOS testers.",
     sourceRefs: ["topics/notifications.md"],
   },
   {
