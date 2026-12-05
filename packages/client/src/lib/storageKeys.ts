@@ -47,6 +47,7 @@ export const UI_KEYS = {
   projectAppAutoReload: "yep-anywhere-project-app-auto-reload",
   searchConcurrency: "yep-anywhere-search-concurrency",
   pdfjsRenderer: "yep-anywhere-pdfjs-renderer-enabled",
+  duckDbPreview: "yep-anywhere-duckdb-preview",
   unicodeProseMath: "yep-anywhere-unicode-prose-math",
   transcriptMarginNavigation: "yep-anywhere-transcript-margin-navigation",
   escapeInterruptDisabled: "yep-anywhere-escape-interrupt-disabled",

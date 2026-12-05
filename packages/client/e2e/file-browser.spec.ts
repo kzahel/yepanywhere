@@ -30,7 +30,8 @@ test.describe("File browser", () => {
       "-c",
       `
       CREATE SCHEMA inventory;
-      CREATE TABLE main.orders(order_id BIGINT, customer_id BIGINT);
+      CREATE TABLE main.orders(order_id BIGINT, city VARCHAR, units INTEGER);
+      INSERT INTO main.orders VALUES (1042,'Portland',18),(1043,'Seattle',32),(1044,'Oakland',12),(1045,'Seattle',7),(1046,'Portland',24);
       CREATE TABLE inventory.orders(order_id BIGINT, ${Array.from({ length: 12 }, (_, i) => `metric_${i} INTEGER`).join(", ")}, warehouse_code VARCHAR);
       INSERT INTO inventory.orders(order_id, warehouse_code) SELECT i, CASE WHEN i=9 THEN 'North_9%' ELSE 'South' END FROM range(10) x(i);
       ${tables.join("\n")}
@@ -40,7 +41,17 @@ test.describe("File browser", () => {
     const search = page.getByRole("searchbox", {
       name: "Search tables and columns",
     });
-    await expect(page.getByText("62 of 62 tables")).toBeVisible();
+    await expect(page.getByText("62 tables", { exact: true })).toBeVisible();
+    const list = page
+      .getByRole("button", { name: "inventory.orders", exact: true })
+      .locator("..");
+    const entries = list.getByRole("button");
+    await expect(entries).toHaveCount(62);
+    await expect(entries.nth(0)).toHaveAccessibleName("inventory.orders");
+    await expect(entries.nth(1)).toHaveAccessibleName("main.orders");
+    await entries.last().scrollIntoViewIfNeeded();
+    expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(search).toBeInViewport();
     await search.focus();
     let typed = "";
     for (const ch of "warehouse") {
@@ -50,7 +61,12 @@ test.describe("File browser", () => {
     }
     await expect(search).toBeFocused();
     await expect(page.getByText("1 of 62 tables")).toBeVisible();
-    await page.getByText("inventory.orders", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "inventory.orders", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "inventory.orders" }),
+    ).toHaveAttribute("aria-current", "true");
     const sample = page.getByRole("table");
     await expect(sample.locator("tbody tr")).toHaveCount(5);
     await page
@@ -67,13 +83,48 @@ test.describe("File browser", () => {
     await expect(sample.locator("caption")).toHaveText(
       "Showing 1 matching row · 12 of 14 columns",
     );
+    await search.fill("orders");
+    const selected = page.getByRole("button", {
+      name: "main.orders",
+      exact: true,
+    });
+    await selected.click();
+    await expect(selected).toHaveAttribute("aria-current", "true");
+    await expect(selected).toHaveCSS(
+      "font-family",
+      await page
+        .locator("body")
+        .evaluate((body) => getComputedStyle(body).fontFamily),
+    );
+    await expect(sample.getByRole("cell", { name: "1042" })).toBeVisible();
+    await search.fill("");
+    await expect(entries).toHaveCount(62);
     for (const viewport of [
       { width: 1200, height: 600 },
       { width: 375, height: 812 },
     ]) {
       await page.setViewportSize(viewport);
+      if (viewport.width === 375) {
+        await expect(
+          page.getByRole("combobox", { name: "Choose a table" }),
+        ).toHaveValue(JSON.stringify(["main", "orders"]));
+      }
       await recordUiCapture(page, `duckdb-catalog-${viewport.width}`, viewport);
     }
+    await page.goto("/settings/appearance");
+    await page.getByRole("switch", { name: "DuckDB file previews" }).click();
+    const disabledRequest = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname.endsWith("/files") &&
+        url.searchParams.get("duckdbPreview") === "off"
+      );
+    });
+    await page.goto(`/projects/${projectId}/file?path=${filename}`);
+    expect(await (await disabledRequest).json()).not.toHaveProperty(
+      "duckdbTables",
+    );
+    await expect(page.locator("[data-file-viewer-binary]")).toBeVisible();
   });
 
   test("previews large HTML without an artifact service", async ({ page }) => {

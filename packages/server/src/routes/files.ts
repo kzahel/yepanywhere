@@ -1046,7 +1046,11 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         rawUrl,
       };
       if (metadataOnly) return c.json(response);
-      if (!deps.strictProjectFileAccess && !isText) {
+      if (
+        !deps.strictProjectFileAccess &&
+        !isText &&
+        c.req.query("duckdbPreview") !== "off"
+      ) {
         const table = c.req.query("duckdbTable");
         if (table !== undefined) {
           response.duckdbRows = await readDuckDbRows(

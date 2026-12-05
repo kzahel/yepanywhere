@@ -72,8 +72,22 @@ export function DuckDbTableSample({ projectId, path, table }: Props) {
         key={query}
         projectId={projectId}
         query={query}
-        totalColumns={table.columns.length}
+        schema={table.columns}
       />
+      <details>
+        <summary>
+          {t("duckdbSchema", { count: table.columns.length })} ·{" "}
+          {t("duckdbRowEstimate", { count: table.rows.toLocaleString() })}
+        </summary>
+        <dl>
+          {table.columns.map((c) => (
+            <div key={c.name}>
+              <dt>{c.name}</dt>
+              <dd>{c.type}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </>
   );
 }
@@ -81,11 +95,11 @@ export function DuckDbTableSample({ projectId, path, table }: Props) {
 function SampleRows({
   projectId,
   query,
-  totalColumns,
+  schema,
 }: {
   projectId: string;
   query: string;
-  totalColumns: number;
+  schema: Props["table"]["columns"];
 }) {
   const { t } = useI18n();
   const { transport } = useCurrentSourceRuntime();
@@ -126,14 +140,15 @@ function SampleRows({
       <table>
         <caption>
           {t(label, { count: rows.length })}
-          {columns.length < totalColumns &&
-            ` · ${t("duckdbColumnCount", { count: columns.length, total: totalColumns })}`}
+          {columns.length < schema.length &&
+            ` · ${t("duckdbColumnCount", { count: columns.length, total: schema.length })}`}
         </caption>
         <thead>
           <tr>
             {columns.map((name) => (
               <th key={name} scope="col">
                 {name}
+                <small>{schema.find((c) => c.name === name)?.type}</small>
               </th>
             ))}
           </tr>

@@ -1,10 +1,91 @@
 .catalog {
+  height: 100%;
+  box-sizing: border-box;
+  grid-template-rows: minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: fit-content(150px) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
   padding: 1rem;
   overflow-wrap: anywhere;
 }
 
 .search {
-  max-width: min(100%, 32ch);
+  max-width: 100%;
+}
+
+.navigator {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: auto;
+  min-width: 0;
+  max-width: 150px;
+}
+.navigator p {
+  margin-block: 0.375rem;
+  font-size: var(--font-size-sm);
+}
+.tableList {
+  display: grid;
+  min-height: 0;
+  overflow: auto;
+}
+.tableMeta {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: normal;
+}
+.tableName {
+  width: 100%;
+  text-align: start;
+  padding: 0.3rem 0.45rem;
+  font-family: inherit;
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid transparent;
+}
+.tableName[aria-current] {
+  border-color: var(--primary-color);
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.pane {
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+}
+.pane section {
+  width: fit-content;
+  min-width: min(100%, 24rem);
+  max-width: 100%;
+  border-block-start: 3px solid var(--primary-color);
+  padding-top: 0.55rem;
+}
+.picker {
+  display: none;
+}
+
+@container file-viewer (max-width: 560px) {
+  .catalog {
+    display: block;
+    height: auto;
+  }
+  .navigator {
+    align-items: flex-start;
+    max-width: 100%;
+    margin-bottom: 0.55rem;
+  }
+  .search {
+    max-width: 24ch;
+  }
+  .picker {
+    display: block;
+    max-width: 100%;
+  }
+  .tableList {
+    display: none;
+  }
 }
 
 .catalog summary {
@@ -17,6 +98,11 @@
 .catalog p,
 .catalog dd {
   color: var(--text-muted);
+}
+
+.sample th small {
+  display: block;
+  font-weight: normal;
 }
 
 .catalog dl {

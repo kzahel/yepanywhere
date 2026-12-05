@@ -57,6 +57,7 @@ import { useSessionFileComments } from "../hooks/useSessionFileComments";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
 import { DuckDbCatalog } from "./DuckDbCatalog";
+import { useDuckDbPreview } from "../lib/duckDbPreview";
 import { toBrowserAppHref } from "../lib/appHref";
 import {
   writeClipboardRichText,
@@ -1143,7 +1144,8 @@ export const FileViewer = memo(function FileViewer({
         ? null
         : highlightedHtml;
 
-  const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}`;
+  const duckDbEnabled = useDuckDbPreview();
+  const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}\0${duckDbEnabled && /\.(duckdb|ddb)$/i.test(filePath)}`;
   // The viewer deliberately does not watch the file; reloading is a reader's
   // explicit act. A running interactive frame remounts on the same grant so
   // its document is fetched again from disk.
@@ -2005,7 +2007,7 @@ export const FileViewer = memo(function FileViewer({
       );
     }
 
-    if (fileData.duckdbTables) {
+    if (duckDbEnabled && fileData.duckdbTables) {
       return (
         <DuckDbCatalog
           key={viewIdentity}
@@ -2053,7 +2055,6 @@ export const FileViewer = memo(function FileViewer({
     </div>
   );
 
-  // Header with file info and actions
   const header = (
     <div
       ref={setFileHeaderElement}

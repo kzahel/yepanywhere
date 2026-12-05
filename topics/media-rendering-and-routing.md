@@ -329,12 +329,19 @@ offer parking because they have no authenticated session composer.
 
 Project file previews for `.duckdb` and `.ddb` databases show a searchable
 catalog of base tables, estimated row counts, and column names and types.
-Expanding a table reads up to five sample rows. Selecting a column and
+With empty search the explorer lists every table, largest estimated row
+count first, breaking ties by schema and table name. The desktop list
+scrolls independently of the sample; each item includes its schema. The
+selected table and its sample share the theme accent, and narrow viewers
+use a table picker. Table names inherit the configured interface font.
+Selecting a table reads up to five sample rows. Selecting a column and
 submitting text searches that column for a case-insensitive literal
 substring, including values beyond the initial sample. The preview returns
 up to twelve columns including the searched column, with each displayed
 value limited to 160 characters. The server runs the installed `duckdb`
-CLI read-only in safe mode. Set `YEP_DUCKDB_PREVIEW=false` on the server to
+CLI read-only in safe mode. Opening a database requests its catalog directly.
+Appearance → DuckDB file previews is a default-on browser preference.
+Turning it off skips the CLI query. Set `YEP_DUCKDB_PREVIEW=false` on the server to
 disable it. Missing or incompatible tooling, locked databases, and catalogs
 exceeding the time or output limit fall back to download. Public shares
 retain their descriptor-bound file handling.

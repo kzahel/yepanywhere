@@ -148,7 +148,8 @@ import {
 } from "../../hooks/useTooltipAppearance";
 import { useWiderConversationActivityPreviews } from "../../hooks/useWiderConversationActivityPreviews";
 import { useWorkflowTags } from "../../hooks/useWorkflowTags";
-import { usePdfjsRendererSetting } from "../../hooks/usePdfjsRendererSetting";
+import { FilePreviewSettings } from "./FilePreviewSettings";
+import { duckDbPreview, useDuckDbPreview } from "../../lib/duckDbPreview";
 import { useUnicodeProseMathSetting } from "../../hooks/useUnicodeProseMathSetting";
 import { useTranscriptMarginNavigation } from "../../hooks/useTranscriptMarginNavigation";
 import { useComposerPromptRail } from "../../hooks/useComposerPromptRail";
@@ -215,8 +216,7 @@ export function AppearanceSettings() {
     useProjectAppComposing();
   const { sessionRightPaneEnabled, setSessionRightPaneEnabled } =
     useSessionRightPaneSetting();
-  const { pdfjsRendererEnabled, setPdfjsRendererEnabled } =
-    usePdfjsRendererSetting();
+  const duckDbEnabled = useDuckDbPreview();
   const {
     transcriptMarginNavigationEnabled,
     setTranscriptMarginNavigationEnabled,
@@ -380,6 +380,7 @@ export function AppearanceSettings() {
     undoEntry(glossaryHintsEnabled, setGlossaryHintsEnabled),
     undoEntry(workflowTagsEnabled, setWorkflowTagsEnabled),
     undoEntry(sessionRightPaneEnabled, setSessionRightPaneEnabled),
+    undoEntry(duckDbEnabled, duckDbPreview.set),
     undoEntry(projectAppComposingEnabled, setProjectAppComposingEnabled),
     undoEntry(
       transcriptMarginNavigationEnabled,
@@ -805,17 +806,7 @@ export function AppearanceSettings() {
             aria-label={t("projectAppWhileComposing")}
           />
         </SettingsItem>
-        <SettingsItem
-          label={t("appearancePdfjsRendererTitle")}
-          description={t("appearancePdfjsRendererDescription")}
-          keywords={["pdf", "pdf.js", "document", "viewer", "blocked"]}
-        >
-          <Switch
-            checked={pdfjsRendererEnabled}
-            onCheckedChange={setPdfjsRendererEnabled}
-            aria-label={t("appearancePdfjsRendererTitle")}
-          />
-        </SettingsItem>
+        <FilePreviewSettings />
         <SettingsItem
           label={t("appearancePanelSlideAnimationsTitle")}
           description={t("appearancePanelSlideAnimationsDescription")}
