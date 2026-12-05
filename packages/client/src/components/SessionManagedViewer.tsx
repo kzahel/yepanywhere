@@ -265,7 +265,8 @@ export function SessionManagedViewerHost({
     controller?.kind === "panel" && controller.sessionId === sessionId
       ? controller
       : null;
-  const rightPaneHosted = sessionRightPaneEnabled && rightPaneTarget !== undefined;
+  const rightPaneHosted =
+    sessionRightPaneEnabled && rightPaneTarget !== undefined;
   const panel = useClosingPaneContent(
     activePanel,
     rightPaneHosted && (!controller || activePanel) ? panelSlideDurationMs : 0,
