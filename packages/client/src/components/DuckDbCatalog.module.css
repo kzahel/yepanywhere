@@ -1,0 +1,78 @@
+.catalog {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.search {
+  max-width: min(100%, 32ch);
+}
+
+.catalog summary {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border-color);
+  cursor: pointer;
+}
+
+.catalog small,
+.catalog p,
+.catalog dd {
+  color: var(--text-muted);
+}
+
+.catalog dl {
+  margin: 0.25rem 0 1rem 1rem;
+}
+
+.catalog dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  max-width: 40rem;
+}
+
+.catalog dd {
+  margin: 0;
+}
+
+.sample {
+  overflow-x: auto;
+  margin-bottom: 1rem;
+}
+
+.filter,
+.valueFilter {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.filter {
+  flex-wrap: wrap;
+}
+
+.valueFilter {
+  max-width: 100%;
+}
+
+.valueSearch {
+  width: 26ch;
+  max-width: 26ch;
+  min-width: 0;
+}
+
+.sample table {
+  border-collapse: collapse;
+}
+
+.sample caption {
+  text-align: start;
+  padding-block: 0.5rem;
+  color: var(--text-muted);
+}
+
+.sample th,
+.sample td {
+  text-align: start;
+  vertical-align: top;
+  padding: 0.25rem 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+}

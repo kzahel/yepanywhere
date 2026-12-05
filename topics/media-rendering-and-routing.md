@@ -325,6 +325,20 @@ responsive allocation, and the alternative session-list drawer design live in
 [`parked-file-viewer.md`](parked-file-viewer.md). Public-share viewers do not
 offer parking because they have no authenticated session composer.
 
+### DuckDB in the file viewer
+
+Project file previews for `.duckdb` and `.ddb` databases show a searchable
+catalog of base tables, estimated row counts, and column names and types.
+Expanding a table reads up to five sample rows. Selecting a column and
+submitting text searches that column for a case-insensitive literal
+substring, including values beyond the initial sample. The preview returns
+up to twelve columns including the searched column, with each displayed
+value limited to 160 characters. The server runs the installed `duckdb`
+CLI read-only in safe mode. Set `YEP_DUCKDB_PREVIEW=false` on the server to
+disable it. Missing or incompatible tooling, locked databases, and catalogs
+exceeding the time or output limit fall back to download. Public shares
+retain their descriptor-bound file handling.
+
 ### PDFs in the file viewer
 
 By default the file viewer frames a PDF for the browser's built-in viewer:

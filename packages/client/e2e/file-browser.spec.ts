@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
@@ -12,6 +13,69 @@ test.beforeAll(() => {
 });
 
 test.describe("File browser", () => {
+  test("searches a DuckDB catalog by column across schemas", async ({
+    page,
+  }) => {
+    test.skip(
+      spawnSync("duckdb", ["-version"]).status !== 0,
+      "Requires the optional DuckDB CLI",
+    );
+    const filename = "warehouse.duckdb";
+    const tables = Array.from(
+      { length: 60 },
+      (_, i) => `CREATE TABLE inventory.stock_${i}(sku VARCHAR);`,
+    );
+    execFileSync("duckdb", [
+      join(projectPath, filename),
+      "-c",
+      `
+      CREATE SCHEMA inventory;
+      CREATE TABLE main.orders(order_id BIGINT, customer_id BIGINT);
+      CREATE TABLE inventory.orders(order_id BIGINT, ${Array.from({ length: 12 }, (_, i) => `metric_${i} INTEGER`).join(", ")}, warehouse_code VARCHAR);
+      INSERT INTO inventory.orders(order_id, warehouse_code) SELECT i, CASE WHEN i=9 THEN 'North_9%' ELSE 'South' END FROM range(10) x(i);
+      ${tables.join("\n")}
+    `,
+    ]);
+    await page.goto(`/projects/${projectId}/file?path=${filename}`);
+    const search = page.getByRole("searchbox", {
+      name: "Search tables and columns",
+    });
+    await expect(page.getByText("62 of 62 tables")).toBeVisible();
+    await search.focus();
+    let typed = "";
+    for (const ch of "warehouse") {
+      typed += ch;
+      await search.press(ch);
+      await expect(search).toHaveValue(typed, { timeout: 100 });
+    }
+    await expect(search).toBeFocused();
+    await expect(page.getByText("1 of 62 tables")).toBeVisible();
+    await page.getByText("inventory.orders", { exact: true }).click();
+    const sample = page.getByRole("table");
+    await expect(sample.locator("tbody tr")).toHaveCount(5);
+    await page
+      .getByRole("combobox", { name: "Column to search" })
+      .selectOption("warehouse_code");
+    const value = page.getByRole("searchbox", {
+      name: "Find text in this column",
+    });
+    await value.pressSequentially("north_9%");
+    await expect(value).toHaveValue("north_9%");
+    await value.press("Enter");
+    await expect(sample.getByRole("cell", { name: "North_9%" })).toBeVisible();
+    await expect(sample.locator("tbody tr")).toHaveCount(1);
+    await expect(sample.locator("caption")).toHaveText(
+      "Showing 1 matching row · 12 of 14 columns",
+    );
+    for (const viewport of [
+      { width: 1200, height: 600 },
+      { width: 375, height: 812 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await recordUiCapture(page, `duckdb-catalog-${viewport.width}`, viewport);
+    }
+  });
+
   test("previews large HTML without an artifact service", async ({ page }) => {
     const filename =
       "research/pii/frontier/papers/multilingual-pii-redaction/_build/paper-canvas.html";

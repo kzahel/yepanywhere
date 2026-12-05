@@ -56,6 +56,7 @@ import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useSessionFileComments } from "../hooks/useSessionFileComments";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
+import { DuckDbCatalog } from "./DuckDbCatalog";
 import { toBrowserAppHref } from "../lib/appHref";
 import {
   writeClipboardRichText,
@@ -64,6 +65,7 @@ import {
 } from "../lib/clipboard";
 import { getEmbeddedFileMediaBlob } from "../lib/embeddedFileMedia";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
+import { formatFileSize } from "../lib/formatFileSize";
 import { extractMarkdownSnippetsFromSelection } from "../lib/markdownSelectionCopy";
 import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
@@ -226,15 +228,6 @@ export interface FileViewerScrollMemory {
 }
 
 export type FileViewerMode = "full" | "range";
-
-/**
- * Format file size for display.
- */
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes}\u202fb`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-}
 
 /**
  * Get language hint from file extension for potential future syntax highlighting.
@@ -2012,6 +2005,16 @@ export const FileViewer = memo(function FileViewer({
       );
     }
 
+    if (fileData.duckdbTables) {
+      return (
+        <DuckDbCatalog
+          key={viewIdentity}
+          projectId={projectId}
+          file={fileData}
+          tables={fileData.duckdbTables}
+        />
+      );
+    }
     return binaryCard;
   };
 

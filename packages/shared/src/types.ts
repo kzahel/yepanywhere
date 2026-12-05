@@ -1106,6 +1106,13 @@ export interface FolderListingResponse {
  * Response from the file content API.
  */
 export interface FileContentResponse {
+  duckdbRows?: Record<string, string | null>[];
+  duckdbTables?: {
+    schema: string;
+    name: string;
+    rows: number;
+    columns: { name: string; type: string }[];
+  }[];
   /** File metadata */
   metadata: FileMetadata;
   /** File content (only for text files under size limit) */

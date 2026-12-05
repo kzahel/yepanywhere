@@ -50,6 +50,7 @@ import {
   openMutableFileSnapshot,
 } from "./mutable-file-cache.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
+import { readDuckDbCatalog, readDuckDbRows } from "./duckdb-catalog.js";
 
 export interface FilesDeps {
   scanner: ProjectScanner;
@@ -1045,6 +1046,22 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         rawUrl,
       };
       if (metadataOnly) return c.json(response);
+      if (!deps.strictProjectFileAccess && !isText) {
+        const table = c.req.query("duckdbTable");
+        if (table !== undefined) {
+          response.duckdbRows = await readDuckDbRows(
+            filePath,
+            c.req.query("schema") ?? "",
+            table,
+            c.req.query("column") ?? "",
+            c.req.query("text") ?? "",
+          );
+          if (!response.duckdbRows)
+            return c.json({ error: "DuckDB sample unavailable" }, 422);
+        } else {
+          response.duckdbTables = await readDuckDbCatalog(filePath);
+        }
+      }
       let deferredPathDiscoveryHtml: string | undefined;
 
       // For text files under size limit, include the whole file unless the link
