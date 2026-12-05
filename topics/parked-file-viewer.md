@@ -187,8 +187,10 @@ minimized; the controller then appears and its restore returns the pane.
   neither the filename row's height nor its wrapping. This decision uses
   measured content and allocated viewer width, including in a narrow right
   pane, rather than a viewport breakpoint.
-  File actions fill the next row contiguously and wrap greedily across the
-  available width. The unboxed copy-link control stays with those actions.
+  File size and revision sit beside the path when space allows. File
+  actions share the title row when they fit and wrap together below it
+  when space runs short or the title hosts window controls. The unboxed
+  copy-link control stays with those actions.
   The `−a` / `A+` zoom pair has no numeric readout; it retains the same zoom
   limits and persistence. Both zoom and the three window controls remain
   atomic groups when wrapping. The edit action uses an unboxed pencil.

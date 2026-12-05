@@ -12,6 +12,9 @@ test("moves window controls without changing the filename row", async ({
     "base64url",
   );
   await page.setViewportSize({ width: 1200, height: 600 });
+  await page.addInitScript(() =>
+    localStorage.setItem("yep-anywhere-session-right-pane-enabled", "false"),
+  );
   await page.goto(
     `${baseURL}/projects/${projectId}/sessions/file-viewer-absolute-001`,
   );
@@ -77,6 +80,7 @@ test("moves window controls without changing the filename row", async ({
     .poll(() => body.evaluate((element) => getComputedStyle(element).fontSize))
     .toBe(originalSize);
 
+  await body.getByRole("heading", { name: "Test Project" }).click();
   await page.keyboard.press("Control+f");
   const find = viewer.getByRole("searchbox", { name: "Find in this view" });
   let typed = "";
