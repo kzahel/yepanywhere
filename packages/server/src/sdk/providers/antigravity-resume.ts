@@ -1,3 +1,7 @@
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { fromUrlProjectId, parseNativeSessionId } from "@yep-anywhere/shared";
+import type { StartSessionOptions } from "./types.js";
 import { getLogger } from "../../logging/logger.js";
 import { readAntigravityResumePoint } from "../../sessions/antigravity-log-window.js";
 import { EMPTY_ANTIGRAVITY_LOG } from "./antigravity-live-projection.js";
@@ -9,6 +13,29 @@ import type {
   AntigravityRuntime,
   AntigravitySessionSetup,
 } from "./antigravity-runtime.js";
+
+export async function validateAntigravityResumeSource(
+  options: StartSessionOptions,
+  namespace: { family: "antigravity"; storageScope: string },
+): Promise<void> {
+  const source = options.nativeResumeSource;
+  if (!source) return;
+  if (
+    !options.resumeSessionId ||
+    source.native.family !== namespace.family ||
+    source.native.id !== parseNativeSessionId(options.resumeSessionId) ||
+    source.native.storageScope !== namespace.storageScope ||
+    !source.filePath ||
+    (await realpath(source.filePath)) !==
+      join(namespace.storageScope, `${source.native.id}.db`) ||
+    (await realpath(fromUrlProjectId(source.projectId))) !==
+      (await realpath(options.cwd))
+  ) {
+    throw new Error(
+      "Antigravity continuation requires its original native store and project",
+    );
+  }
+}
 
 /**
  * Reopens a stopped conversation for a new owner with `session/resume`,

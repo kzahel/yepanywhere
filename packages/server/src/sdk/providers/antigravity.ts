@@ -4,7 +4,6 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
-  fromUrlProjectId,
   parseNativeSessionId,
   type EffortLevel,
   type ModelInfo,
@@ -72,7 +71,10 @@ import {
 } from "./antigravity-live-projection.js";
 import { AntigravityTranscript } from "./antigravity-transcript.js";
 import { AntigravityVersionError } from "./antigravity-version.js";
-import { resumeAntigravitySession } from "./antigravity-resume.js";
+import {
+  resumeAntigravitySession,
+  validateAntigravityResumeSource,
+} from "./antigravity-resume.js";
 import { AntigravityBackground } from "./antigravity-background.js";
 import {
   canProbeAntigravityUsage,
@@ -338,36 +340,13 @@ export class AntigravityProvider implements AgentProvider {
     return this.startSessionInternal(options);
   }
 
-  private async validateResumeSource(
-    options: StartSessionOptions,
-    namespace: { family: "antigravity"; storageScope: string },
-  ): Promise<void> {
-    const source = options.nativeResumeSource;
-    if (!source) return;
-    if (
-      !options.resumeSessionId ||
-      source.native.family !== namespace.family ||
-      source.native.id !== parseNativeSessionId(options.resumeSessionId) ||
-      source.native.storageScope !== namespace.storageScope ||
-      !source.filePath ||
-      (await realpath(source.filePath)) !==
-        join(namespace.storageScope, `${source.native.id}.db`) ||
-      (await realpath(fromUrlProjectId(source.projectId))) !==
-        (await realpath(options.cwd))
-    ) {
-      throw new Error(
-        "Antigravity continuation requires its original native store and project",
-      );
-    }
-  }
-
   private async startSessionInternal(
     options: StartSessionOptions,
   ): Promise<AgentSession> {
     if (options.executor || options.sessionSandbox)
       throw new Error("Antigravity supports ordinary local sessions only");
     if (options.nativeResumeSource) {
-      await this.validateResumeSource(
+      await validateAntigravityResumeSource(
         options,
         await this.resolveLaunchNamespace(options),
       );
@@ -640,7 +619,7 @@ export class AntigravityProvider implements AgentProvider {
             resolve(prepared.profileDir, "antigravity-cli", "conversations"),
           ),
         };
-        await this.validateResumeSource(options, namespace);
+        await validateAntigravityResumeSource(options, namespace);
         if (options.resumeSessionId)
           owner = ownAntigravitySession(
             namespace.storageScope,
@@ -671,7 +650,7 @@ export class AntigravityProvider implements AgentProvider {
             antigravityRuntimeStoreDir(command),
           ),
         };
-        await this.validateResumeSource(options, namespace);
+        await validateAntigravityResumeSource(options, namespace);
         // Held before `agy` starts, so every write it makes is YA's own.
         if (options.resumeSessionId)
           owner = ownAntigravitySession(
