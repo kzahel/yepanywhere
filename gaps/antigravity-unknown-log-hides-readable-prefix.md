@@ -21,6 +21,15 @@ shape was seen on `agy` 1.5.13 or 1.5.14
 A future `agy` that changes the record format would make this matter for
 every conversation it writes.
 
+A second real cause appeared on 2026-12-05 with `agy` 1.5.25: a network
+outage cut a model stream off after it had begun a tool call. `agy` logged
+the planner record with `status: "ERROR"` and the call it never ran,
+followed by its retries as `ERROR_MESSAGE` records. The projection read the
+first retry as a record inside the call's group and hid the whole
+conversation once its owner stopped. A failed planner's unanswered calls
+are now closed as interrupted, so that shape reads normally. Any other
+unknown record still hides everything as described above.
+
 A fix would let the projection stop at the unknown record and return the
 messages on either side of it with the notice row at the break, so the
 latest page and "Load older" both serve the records before and after it

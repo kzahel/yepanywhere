@@ -625,6 +625,13 @@ interface OpenGroup {
   step: number;
   /** A planner shown as a placeholder: its calls, and so its results, are unknown. */
   opaque?: true;
+  /**
+   * The planner's model call failed after it began these calls (`agy`
+   * 1.5.25 logs a stream cut off by a network outage so). `agy` runs none
+   * of them; it retries the model call, so the next record need not be
+   * their result.
+   */
+  failed?: true;
   /** Results seen, by call index. */
   seen: boolean[];
   /** The calls' messages, when this window projected the planner record. */
@@ -769,6 +776,8 @@ export class AntigravityLogProjection {
         return this.fail(
           `GENERIC at step ${step} has no owning planner record`,
         );
+      // A result follows: a later record is not repeating the planner's error.
+      this.plannerError = undefined;
       // Covered by its planner's placeholder.
       if (owner.opaque) return true;
       const index = step - owner.step - 1;
@@ -800,6 +809,8 @@ export class AntigravityLogProjection {
       return true;
     }
     if (this.group?.opaque) this.group = undefined;
+    // A failed planner's unanswered calls never ran: they are interrupted.
+    if (this.group?.failed) this.closeGroup();
     if (this.group)
       return this.fail(
         `${record.type} at step ${step} is inside the calls of step ${this.group.step}`,
@@ -821,6 +832,7 @@ export class AntigravityLogProjection {
       this.group = {
         step,
         seen: record.calls.map(() => false),
+        ...(record.error ? { failed: true as const } : {}),
         ...(project ? { calls: [] } : {}),
       };
     if (project) this.project(record);
@@ -905,8 +917,9 @@ export class AntigravityLogProjection {
             }),
           );
         });
-        // A 1.5.14 cancel logs its cause here and again as the very next
-        // step's ERROR_MESSAGE; only that repetition drops this row.
+        // A 1.5.14 cancel, or a 1.5.25 stream cut off by an outage, logs its
+        // cause here and again in the very next step's ERROR_MESSAGE; only
+        // that repetition drops this row.
         if (record.error) {
           const message = this.push({
             type: "error",
@@ -914,9 +927,7 @@ export class AntigravityLogProjection {
             timestamp,
             error: record.error,
           });
-          this.plannerError = record.calls.length
-            ? undefined
-            : { message, text: record.error };
+          this.plannerError = { message, text: record.error };
         }
         return;
       }

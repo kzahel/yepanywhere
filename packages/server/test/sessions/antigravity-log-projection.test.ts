@@ -65,6 +65,27 @@ const system = (
   created_at: at,
   ...fields,
 });
+// Real 1.5.25 shape after a network outage: the cut-off planner keeps the
+// call it began, which never runs, and agy logs each retry.
+const OUTAGE = [
+  user(0, "GO"),
+  planner(
+    1,
+    {
+      content: "WORKING",
+      error: "stream reading error: unexpected EOF",
+      tool_calls: [{ name: "update_steps", args: { steps: [] } }],
+    },
+    "ERROR",
+  ),
+  system(2, "ERROR_MESSAGE", {
+    error: "API error (attempt 1): stream reading error: unexpected EOF",
+  }),
+  system(3, "ERROR_MESSAGE", {
+    error: "API error (attempt 2): transport error (Unavailable, HTTP 502)",
+  }),
+  user(4, "CONTINUE"),
+];
 const wrap = (text: string) =>
   `The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n${text}\n</SYSTEM_MESSAGE>`;
 
@@ -120,6 +141,35 @@ function shown(messages: Message[]): string[] {
                 : `thinking ${block?.thinking}`;
     return `${id} ${body}${message.orphanedToolUseIds ? " (interrupted)" : ""}`;
   });
+}
+
+/** Splitting the log into two windows at any record changes no message. */
+function expectEverySplitMatches(
+  records: AntigravityLogRecord[],
+  all: Message[],
+) {
+  for (let start = 1; start < records.length; start++) {
+    // Context before: from the last record that is not GENERIC.
+    let from = start - 1;
+    while (from > 0 && records[from]!.type === "GENERIC") from--;
+    const before = new AntigravityLogProjection(ID);
+    for (const record of records.slice(0, start)) before.add(record);
+    // Lookahead after the earlier window, while one of its groups is open.
+    for (
+      let next = start;
+      before.awaitingGroup && next < records.length;
+      next++
+    )
+      before.observe(records[next]!);
+    const after = new AntigravityLogProjection(ID);
+    for (const record of records.slice(from, start)) after.observe(record);
+    for (const record of records.slice(start)) after.add(record);
+    const first = before.finish({ ownerLive: false });
+    const second = after.finish({ ownerLive: false });
+    expect(first.status === "known" && second.status === "known").toBe(true);
+    if (first.status === "known" && second.status === "known")
+      expect([...first.messages, ...second.messages]).toEqual(all);
+  }
 }
 
 describe("Antigravity log projection", () => {
@@ -325,6 +375,18 @@ describe("Antigravity log projection", () => {
       ],
     },
     {
+      name: "a stream cut off mid-call by an outage on 1.5.25, then retries",
+      records: OUTAGE,
+      expected: [
+        "step-0 user GO",
+        "step-1:text assistant WORKING",
+        "step-1:tool-0:call call update_steps (interrupted)",
+        "step-2 error API error (attempt 1): stream reading error: unexpected EOF",
+        "step-3 error API error (attempt 2): transport error (Unavailable, HTTP 502)",
+        "step-4 user CONTINUE",
+      ],
+    },
+    {
       name: "a planner's error with no ERROR_MESSAGE after it",
       records: [
         user(0, "C"),
@@ -418,6 +480,21 @@ describe("Antigravity log projection", () => {
     expect(
       literal.status === "known" && literal.messages[1]!.message!.content,
     ).toEqual([expect.objectContaining({ content: text })]);
+  });
+
+  it("projects an outage's cut-off call and retries the same in any window split", async () => {
+    const records = OUTAGE.map(
+      (record) =>
+        parseAntigravityLogRecord(
+          JSON.stringify(record),
+        ) as AntigravityLogRecord,
+    );
+    const whole = await project(OUTAGE);
+    expect(whole.status).toBe("known");
+    expectEverySplitMatches(
+      records,
+      whole.status === "known" ? whole.messages : [],
+    );
   });
 
   it("leaves calls open at the end running under a live owner and interrupted once stopped", async () => {
@@ -559,30 +636,7 @@ describe("Antigravity log projection", () => {
       expect(all.filter((m) => m.orphanedToolUseIds).length).toBe(
         scale.interruptedGroups.reduce((n, g) => n + g.omitted.length, 0),
       );
-      for (let start = 1; start < records.length; start++) {
-        // Context before: from the last record that is not GENERIC.
-        let from = start - 1;
-        while (from > 0 && records[from]!.type === "GENERIC") from--;
-        const before = new AntigravityLogProjection(ID);
-        for (const record of records.slice(0, start)) before.add(record);
-        // Lookahead after the earlier window, while one of its groups is open.
-        for (
-          let next = start;
-          before.awaitingGroup && next < records.length;
-          next++
-        )
-          before.observe(records[next]!);
-        const after = new AntigravityLogProjection(ID);
-        for (const record of records.slice(from, start)) after.observe(record);
-        for (const record of records.slice(start)) after.add(record);
-        const first = before.finish({ ownerLive: false });
-        const second = after.finish({ ownerLive: false });
-        expect(first.status === "known" && second.status === "known").toBe(
-          true,
-        );
-        if (first.status === "known" && second.status === "known")
-          expect([...first.messages, ...second.messages]).toEqual(all);
-      }
+      expectEverySplitMatches(records, all);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
