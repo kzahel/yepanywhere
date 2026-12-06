@@ -177,7 +177,7 @@ export const features = [
     docsPath: "/docs/sessions-and-approvals",
     image: {
       src: "/screenshots/navigation.png",
-      alt: "The session navigation and attention inbox",
+      alt: "The inbox grouping sessions that need attention, active work and recent activity",
     },
     featured: true,
     sourceRefs: ["README.md", "topics/inbox.md"],

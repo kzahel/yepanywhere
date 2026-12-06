@@ -369,6 +369,24 @@ statements such as “all relay traffic is private” or “the relay cannot rea
 data.” Tell users to review content before enabling a share and revoke the share
 when it is no longer needed.
 
+## Product screenshots
+
+- `pnpm tsx scripts/capture-marketing-screenshots.ts` regenerates the product
+  screenshots in `site/public/screenshots/` (`--only <names>` for a subset).
+  Hardware and browser-extension captures (`device-*.png`,
+  `chrome-extension-side-panel.png`) are taken by hand and are not regenerated.
+- Captures show the real client: a disposable, fixture-backed server with its
+  own data directory, HOME and provider stores, fictional Git repositories and
+  Claude Code, Codex and Antigravity transcripts. Browser overlays supply only
+  live state the fixture cannot produce (pending approvals, a running session,
+  provider sign-in, a connected relay) and show paths under a fictional home.
+  Never capture marketing images from a real server or real transcripts.
+- Desktop shots are 1280 x 800 and phone shots 390 x 844, both at device scale
+  2 in the dark theme, with onboarding and CLI-update overlays disabled.
+- A capture fails, and writes nothing, when the fixture's real temporary path
+  reaches the page in an API response or WebSocket frame, or when a stale
+  server or update banner is visible.
+
 ## Verification contract
 
 Before a website communication change is complete:

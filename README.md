@@ -98,22 +98,22 @@ compatibility, and retired Gemini CLI history stays readable. See the
 ## Screenshots
 
 <p align="center">
-  <img src="site/public/screenshots/session-view.png" width="250" alt="Session view">
-  <img src="site/public/screenshots/conversation.png" width="250" alt="Conversation">
-  <img src="site/public/screenshots/approval.png" width="250" alt="Approval flow">
+  <img src="site/public/screenshots/session-view.png" width="250" alt="Session view with tool calls and the agent's summary">
+  <img src="site/public/screenshots/conversation.png" width="250" alt="Multi-turn conversation with a code block">
+  <img src="site/public/screenshots/approval.png" width="250" alt="Command approval on a phone">
 </p>
 <p align="center">
-  <img src="site/public/screenshots/navigation.png" width="250" alt="Navigation">
-  <img src="site/public/screenshots/new-session.png" width="250" alt="New session">
-  <img src="site/public/screenshots/mobile-diff.png" width="250" alt="Mobile diff view">
+  <img src="site/public/screenshots/navigation.png" width="250" alt="Inbox across Claude Code, Codex and Antigravity sessions">
+  <img src="site/public/screenshots/new-session.png" width="250" alt="New session provider picker">
+  <img src="site/public/screenshots/mobile-diff.png" width="250" alt="Git diff on a phone">
   <img src="site/public/screenshots/device-stream.png" width="250" alt="Remote device control">
 </p>
 
 **Works great on desktop too!**
 
 <p align="center">
-  <img src="site/public/screenshots/desktop.png" width="400" alt="Desktop view">
-  <img src="site/public/screenshots/desktop-diff.png" width="400" alt="Desktop diff view">
+  <img src="site/public/screenshots/desktop.png" width="400" alt="Desktop session view with the session sidebar">
+  <img src="site/public/screenshots/desktop-diff.png" width="400" alt="Desktop source control diff">
 </p>
 
 ## Getting Started

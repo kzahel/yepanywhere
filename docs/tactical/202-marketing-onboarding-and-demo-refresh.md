@@ -1,7 +1,6 @@
 # 202 — Marketing, documentation, onboarding and interactive demo refresh
 
-Status: step 1 landed (2026-12-06); steps 2 and 4 written and awaiting review
-(2026-12-06); steps 3 and 5–7 open.
+Status: steps 1–5 landed (2026-12-06); steps 6–7 open.
 
 This plan refreshes how Yep Anywhere presents itself to a new visitor and a
 first-time user. It does not displace the
@@ -103,7 +102,7 @@ Landed 2026-12-06.
 - Reconcile the Chrome extension's "experimental" wording in
   `chrome-extension.md` and the home page with its published store status.
 
-Written 2026-12-06, pending review and commit:
+Landed 2026-12-06:
 
 - README opening, feature list and provider table (Stable / Experimental /
   Read-only, including Antigravity platform limits and read-only Copilot CLI).
@@ -144,6 +143,11 @@ Access steps.
 - Add the relevant contract to the owning topic and cover the step order and
   skip behavior with a focused browser check.
 
+Landed 2026-12-06: a skippable three-step wizard (detected coding agents with
+setup links and optional feature pointers, theme, then Remote Access copy that
+leads with the free end-to-end encrypted relay), with provider status probes
+pinned to the originating source transport.
+
 ### 4 — comparison page, winter news and competitive docs
 
 - Add a public `/compare` page built from a single data source, covering the
@@ -154,7 +158,7 @@ Access steps.
   `docs/marketing.md`; create `docs/competitive/claude-code-remote-control.md`
   as the dated source behind the existing `claude-code-remote-control` page.
 
-Written 2026-12-06, pending review and commit:
+Landed 2026-12-06:
 
 - `/compare` renders from `site/src/data/comparison.ts`: six differentiators,
   a nine-row table for Yep Anywhere, Claude Code Remote Control, Codex Remote
@@ -193,6 +197,27 @@ Written 2026-12-06, pending review and commit:
 - Regenerate the existing screenshot set and add any images steps 2–4 need.
 - Present the regenerated images through the repository's artifact capture
   facility for review before committing them.
+
+Landed 2026-12-06:
+
+- `scripts/capture-marketing-screenshots.ts` (implementation in
+  `packages/client/scripts/marketing-screenshots.ts` and
+  `marketing-fixtures.ts`) boots a disposable fixture server on a free port
+  with its own data directory, HOME and provider stores, three fictional Git
+  repositories (`acme-api`, `northstar-web`, `mobile-kit`) with history and
+  uncommitted changes, and Claude Code, Codex and Antigravity transcripts.
+  Browser overlays supply pending approvals, a running session, provider
+  sign-in and a connected `alex-dev` relay, and show paths under a fictional
+  home. A capture writes nothing if the real temporary path reaches the page.
+- The eleven product screenshots are regenerated at 1280 x 800 and 390 x 844,
+  device scale 2, dark theme, quantized to 27–145 KB each; the unused
+  `response.png` is deleted. Hardware and extension captures are unchanged.
+- The contract lives in
+  [website product communication](../../topics/website-product-communication.md#product-screenshots).
+- Observed while capturing: compact sidebar rows carry no provider badge (the
+  inbox and session header do), and Antigravity history reports no human-turn
+  time, so history-only Antigravity sessions file under the sidebar's Older
+  section; the capture fills that time for the fixture.
 
 ### 6 — static interactive product demo
 

@@ -2,8 +2,10 @@
 
 [Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) is active
 (2026-12-06): a marketing, documentation, onboarding and interactive demo
-refresh. Its first step opened the repository to focused community pull
-requests and fixed factual drift on the public site. It does not displace
+refresh. Steps 1–4 have landed (contribution policy and factual fixes,
+positioning and feature guides, onboarding, comparison and winter news), and
+repeatable fixture-backed marketing screenshots are complete; the static demo
+and final integration remain. It does not displace
 publishing the desktop and mobile apps as the highest priority; website work
 ships through its own release path.
 

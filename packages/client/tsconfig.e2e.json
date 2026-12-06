@@ -13,6 +13,7 @@
     "e2e/**/*",
     "playwright*.config.ts",
     "scripts/design-*.ts",
+    "scripts/marketing-*.ts",
     "src/vite-env.d.ts",
     "src/lib/routeRetention.ts"
   ],

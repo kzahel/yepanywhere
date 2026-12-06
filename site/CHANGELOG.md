@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   including where each is ahead, linked from the home page and footer.
 - Publish the Winter 2026 update covering releases since July.
 
+### Changed
+- Refresh the product screenshots on the home page, feature catalog and README
+  with current captures of the desktop and phone interface across Claude Code,
+  Codex and Antigravity sessions.
+
 ## [site-v1.18.0] - 2026-12-04
 
 ### Added

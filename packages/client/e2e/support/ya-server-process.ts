@@ -62,6 +62,8 @@ export interface StartYaServerProcessOptions {
   serverPreload?: string;
   /** Serve this invocation's immutable bundle from the private YA listener. */
   serveBuiltClient?: boolean;
+  /** Serve a caller-built bundle from this directory instead (scripts outside a run). */
+  clientDist?: string;
   tempPrefix?: string;
   mockClaudeSession?: MockClaudeSession;
   setupProfile?: (paths: YaServerProfilePaths) => void | Promise<void>;
@@ -247,9 +249,10 @@ export async function startYaServerProcess(
   if (!isAbsolute(serverExecutable))
     throw new Error("Fixture serverExecutable must be absolute");
   const frontendEnv: NodeJS.ProcessEnv = {};
-  if (options.serveBuiltClient) {
+  if (options.serveBuiltClient || options.clientDist) {
     const runDirectory = getE2ERunDirectory();
-    const clientDist = runDirectory && join(runDirectory, "client-dist");
+    const clientDist =
+      options.clientDist ?? (runDirectory && join(runDirectory, "client-dist"));
     if (!clientDist || !existsSync(join(clientDist, "index.html"))) {
       throw new Error("Built client fixture requires the E2E invocation build");
     }
