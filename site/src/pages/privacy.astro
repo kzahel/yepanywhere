@@ -68,7 +68,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <h2>This Website</h2>
       <p>The public marketing, news, and documentation pages use <a href="https://developers.cloudflare.com/web-analytics/about/">Cloudflare Web Analytics</a> to understand aggregate page traffic and page-load performance. The beacon receives page and referrer information, browser and device categories, approximate geography, and performance measurements. Cloudflare states that Web Analytics does not collect or use visitors' personal data and does not use cookies or local storage for usage metrics.</p>
       <p>The hosted <code>/remote/</code> application does not include the marketing analytics beacon. Prompts, files, approvals, session contents, and product actions are not sent as marketing analytics events.</p>
-      <p>The website also loads Inter from Google Fonts, so a page view makes font requests to Google.</p>
+      <p>The <a href="/demo/">interactive demo</a> at <code>/demo/</code> runs entirely in your browser with fictional projects. It sends nothing to a server, makes no requests to other sites, and does not include the analytics beacon; what you type there and the demo's preferences stay in that browser tab.</p>
+      <p>The marketing, news, and documentation pages also load Inter from Google Fonts, so viewing them makes font requests to Google. The <code>/remote/</code> application and the <code>/demo/</code> interactive demo use their own bundled fonts.</p>
       <p>Choosing a desktop installer contacts <code>updates.yepanywhere.com</code>, which redirects your browser to the current Stable installer hosted by GitHub. The download link does not add download-counting analytics.</p>
 
       <h2>Open Source</h2>

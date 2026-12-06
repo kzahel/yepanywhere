@@ -10,6 +10,7 @@ import {
   buildPublicShareFileHref,
   type PublicShareContextValue,
 } from "../contexts/PublicShareContext";
+import { toBrowserAppHref } from "./appHref";
 import type { ProjectPathLinkSettings } from "./projectPathLinkPreferences";
 
 export interface AnnotatedProjectPathLinksHtml {
@@ -36,9 +37,10 @@ function setProjectPathAnchorTarget(
     anchor.setAttribute("href", shareHref);
     anchor.dataset.publicShareFileLink = "true";
   } else {
+    // A browser link gesture opens this href directly, outside the router.
     anchor.setAttribute(
       "href",
-      buildProjectFileViewerHref({ projectId, filePath }),
+      toBrowserAppHref(buildProjectFileViewerHref({ projectId, filePath })),
     );
     anchor.dataset.yaPrivateProjectFileLink = "true";
   }
@@ -61,11 +63,14 @@ export function annotateProjectPathLinksHtml(
   > = { projectPaths: true, mentionedDirectories: true },
 ): AnnotatedProjectPathLinksHtml {
   const mayCitePosition = MAY_CITE_POSITION.test(html);
+  const routerHrefs =
+    ROUTER_HREFS_NEED_BROWSER_FORM && html.includes(SERVER_ROUTER_HREF);
   if (
     !html ||
     (!links?.length &&
       settings.projectPaths &&
       !mayCitePosition &&
+      !routerHrefs &&
       !html.includes("data-ya-directory-file")) ||
     !projectId ||
     typeof document === "undefined"
@@ -77,6 +82,19 @@ export function annotateProjectPathLinksHtml(
   const template = document.createElement("template");
   template.innerHTML = html;
   let changed = false;
+  // Server-rendered file links carry router paths; a browser link gesture
+  // follows the href directly, outside the router's base or hash.
+  if (routerHrefs) {
+    for (const anchor of template.content.querySelectorAll<HTMLAnchorElement>(
+      'a[href^="/projects/"]',
+    )) {
+      anchor.setAttribute(
+        "href",
+        toBrowserAppHref(anchor.getAttribute("href") ?? "/"),
+      );
+      changed = true;
+    }
+  }
   const finish = (): AnnotatedProjectPathLinksHtml => {
     if (mayCitePosition && splitCitedFileLinks(template.content)) {
       changed = true;
@@ -114,12 +132,14 @@ export function annotateProjectPathLinksHtml(
       }
       anchor.setAttribute(
         "href",
-        buildProjectFileViewerHref({
-          projectId,
-          filePath,
-          lineNumber: Number(anchor.dataset.yaLine) || undefined,
-          columnNumber: Number(anchor.dataset.yaColumn) || undefined,
-        }),
+        toBrowserAppHref(
+          buildProjectFileViewerHref({
+            projectId,
+            filePath,
+            lineNumber: Number(anchor.dataset.yaLine) || undefined,
+            columnNumber: Number(anchor.dataset.yaColumn) || undefined,
+          }),
+        ),
       );
       directoryAnchors.add(anchor);
       changed = true;
@@ -185,6 +205,10 @@ export function annotateProjectPathLinksHtml(
 
   return finish();
 }
+
+const SERVER_ROUTER_HREF = 'href="/projects/';
+/** False where a router path is already the browser URL (root, path routing). */
+const ROUTER_HREFS_NEED_BROWSER_FORM = toBrowserAppHref("/x") !== "/x";
 
 /** Cheap pre-check: a file link with a line, or `:N` ending or after a link. */
 const MAY_CITE_POSITION =

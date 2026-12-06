@@ -120,6 +120,11 @@ export interface SourceTransportCapabilities {
     resources?: { id: string; sessionId?: string },
     signal?: AbortSignal,
   ) => Promise<void>;
+  /**
+   * False when this source cannot deliver Web Push, so the page registers no
+   * push service worker for it. Absent means available.
+   */
+  readonly browserPush?: boolean;
   readonly device?: DeviceSignalingChannel;
   readonly speech?: SpeechChannelFactory;
 }

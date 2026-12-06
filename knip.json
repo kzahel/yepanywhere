@@ -103,6 +103,7 @@
       "entry": [
         "src/local-entry.ts!",
         "src/remote-main.tsx!",
+        "src/demo/demo-main.tsx!",
         "src/play-main.ts!",
         "src/extension/background.ts!",
         "src/extension/sidepanel/main.tsx!",
@@ -120,6 +121,7 @@
         "e2e/start-vite-remote*.ts",
         "e2e/global-setup.ts",
         "e2e/global-teardown.ts",
+        "e2e/demo-global-setup.ts",
         "e2e/fixtures/*.{ts,tsx}",
         "e2e/support/development-performance-workload.ts",
         "e2e/support/fixture-runtime.mjs",

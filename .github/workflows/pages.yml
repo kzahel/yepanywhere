@@ -51,6 +51,9 @@ jobs:
           pnpm --filter @yep-anywhere/client exec tsc
           pnpm --filter @yep-anywhere/client exec vite build --config vite.config.remote.ts --base /remote/
 
+      - name: Build interactive demo
+        run: pnpm --filter @yep-anywhere/client exec vite build --config vite.config.demo.ts --base /demo/
+
       - name: Prepare deployment directory
         run: |
           mkdir -p deploy
@@ -61,6 +64,15 @@ jobs:
           cp deploy/remote/remote.html deploy/remote/index.html
           # Root 404.html enables SPA routing for /remote/* paths (GitHub Pages only uses root 404)
           cp deploy/remote/remote.html deploy/404.html
+          # The demo routes in the URL hash, so /demo/ itself is its only page
+          cp -r packages/client/dist-demo deploy/demo
+          cp deploy/demo/demo.html deploy/demo/index.html
+          test -f deploy/demo/index.html
+          # Built with --base /demo/: its assets must resolve under /demo/.
+          grep -q 'src="/demo/assets/' deploy/demo/index.html
+          if grep -qE '(src|href)="/assets/' deploy/demo/index.html; then
+            echo "deploy/demo/index.html references root /assets/"; exit 1
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6

@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distRoot = join(siteRoot, "dist");
 const remoteEntry = join(siteRoot, "..", "packages", "client", "remote.html");
+const demoEntry = join(siteRoot, "..", "packages", "client", "demo.html");
+// Built separately from the Astro site and copied beside it at deployment.
+const SEPARATELY_BUILT_ROUTES = ["/remote", "/demo"];
 const failures = [];
 
 async function walk(directory) {
@@ -70,7 +73,12 @@ for (const file of astroPages) {
   for (const href of hrefs) {
     if (!href.startsWith("/") || href.startsWith("//")) continue;
     const url = new URL(href, "https://yepanywhere.com");
-    if (url.pathname === "/remote" || url.pathname.startsWith("/remote/"))
+    if (
+      SEPARATELY_BUILT_ROUTES.some(
+        (prefix) =>
+          url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
+      )
+    )
       continue;
     if (!(await resolvesToBuildFile(url.pathname))) {
       failures.push(`${route}: internal link ${href} has no built destination`);
@@ -95,13 +103,23 @@ if (/cloudflareinsights|data-cf-beacon|beacon\.min\.js/i.test(remoteHtml)) {
   failures.push("/remote/: marketing analytics beacon must not be present");
 }
 
+const demoHtml = await readFile(demoEntry, "utf8");
+if (/cloudflareinsights|data-cf-beacon|beacon\.min\.js/i.test(demoHtml)) {
+  failures.push("/demo/: marketing analytics beacon must not be present");
+}
+// The demo answers every request in the page; its entry names no other origin.
+if (/\s(?:src|href)=["'](?:https?:)?\/\//i.test(demoHtml)) {
+  failures.push("/demo/: entry document must not load external resources");
+}
+
 const privacyHtml = await readFile(join(distRoot, "privacy.html"), "utf8");
 if (
   !privacyHtml.includes("Cloudflare Web Analytics") ||
-  !privacyHtml.includes("/remote/")
+  !privacyHtml.includes("/remote/") ||
+  !privacyHtml.includes("/demo/")
 ) {
   failures.push(
-    "/privacy: analytics inclusion and /remote/ exclusion must be disclosed",
+    "/privacy: analytics inclusion and /remote/ and /demo/ exclusion must be disclosed",
   );
 }
 

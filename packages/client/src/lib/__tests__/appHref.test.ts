@@ -15,6 +15,16 @@ describe("browser application URLs", () => {
   });
 
   it.each([
+    ["/demo/", "/projects/p/sessions/s", "/demo/#/projects/p/sessions/s"],
+    ["/demo", "inbox", "/demo/#/inbox"],
+  ])(
+    "keeps %s hash-routed app paths in the hash",
+    (baseUrl, path, expected) => {
+      expect(toBrowserAppHref(path, baseUrl, true)).toBe(expected);
+    },
+  );
+
+  it.each([
     ["/", "sw.js", "/sw.js"],
     ["/remote/", "sw.js", "/remote/sw.js"],
   ])(

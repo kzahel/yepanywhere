@@ -1,6 +1,6 @@
 # 202 — Marketing, documentation, onboarding and interactive demo refresh
 
-Status: steps 1–5 landed (2026-12-06); steps 6–7 open.
+Status: steps 1–6 landed (2026-12-06); step 7 open.
 
 This plan refreshes how Yep Anywhere presents itself to a new visitor and a
 first-time user. It does not displace the
@@ -228,6 +228,36 @@ Landed 2026-12-06:
   interface; it adds no demo branch inside production components.
 - Keep the demo bundle out of the main site payload and verify sequential
   typing in its composer against the 100 ms target.
+
+Landed 2026-12-06 (contract:
+[interactive demo](../../topics/website-product-communication.md#interactive-demo)):
+
+- `packages/client/demo.html`, `vite.config.demo.ts` and `src/demo/` build a
+  separate `dist-demo` bundle with hash routing; the Pages workflow publishes
+  it at `/demo/`. `DemoConnection` implements the connection and source
+  transport interfaces over `DemoWorkspace`, an in-memory server answering
+  the client's API paths and emitting session and activity stream events.
+  Production code gains only a generic `banner` slot on `NavigationLayout`.
+- `scripts/demo-fixtures.ts` captures the fixture from the step 5 fictional
+  workspace through the real server, including scripted continuations seeded
+  as extra transcripts, with a privacy gate on the output.
+- Home hero CTA, footer, README, Winter 2026 post and privacy page link or
+  describe the demo; the built-site validator treats `/demo/` like `/remote/`
+  and checks its entry for analytics and external resources.
+- `e2e/demo.spec.ts` (`test:e2e:demo`) covers the flows, network and console
+  cleanliness and composer typing during a streamed reply.
+- Found while testing: the phone Source Control diff modal crashes on a hunk
+  whose height is near the viewport's, in the real client as well
+  ([gap](../../gaps/phone-diff-hunk-layout-update-loop.md)).
+- Review fixes (2026-12-06): in-memory composer history and no IndexedDB,
+  foreign `storage` events filtered and a notice when isolation cannot be
+  installed; a `browserPush` source capability so Notifications and Devices
+  register no service worker; hash-aware raw hrefs (`toBrowserAppHref`,
+  including server-rendered file links) and captured file-viewer data; review
+  preview and submission; a compact demo `orders.ts` so no acme-api diff
+  crashes on a 375 × 812 phone; prompts held behind a pending approval, new
+  session replies that start at once, timers stopped on `pagehide`; pinch
+  zoom and safe-area clearance; Pages checks the demo's asset base.
 
 ### 7 — integration, verification and website deployment
 

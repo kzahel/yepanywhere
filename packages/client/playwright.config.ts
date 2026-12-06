@@ -17,6 +17,8 @@ export default defineConfig({
   testIgnore: [
     "**/native-app-reload.spec.ts",
     "**/native-input-identity.spec.ts",
+    // Runs against the static demo bundle; see playwright.demo.config.ts.
+    "**/demo.spec.ts",
   ],
   outputDir,
   fullyParallel: false,

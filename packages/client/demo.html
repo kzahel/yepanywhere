@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Pinch zoom stays available. Without viewport-fit=cover the browser
+         keeps the page inside the safe area, so the banner clears a notch. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <title>Yep Anywhere - Interactive demo</title>
+    <meta name="description" content="Try the Yep Anywhere interface with fictional projects. The demo runs entirely in your browser; nothing is sent to a server." />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/svg+xml" href="./public/icon.svg" />
+    <meta name="theme-color" content="#1a1a2e" />
+    <style>
+      html { background-color: #181818; }
+      html[data-theme="verydark"] { background-color: #181818; }
+      html[data-theme="light"] { background-color: #faf9f5; }
+      html[data-theme="dark"] { background-color: #2f2f2f; }
+      html[data-theme="auto"] { background-color: #2f2f2f; }
+      html, body, #root { min-height: 100%; min-height: 100dvh; }
+      body { margin: 0; background-color: inherit; }
+      #demo-unavailable { max-width: 32rem; margin: 15vh auto; padding: 0 24px; color: #e4e4e7; font: 15px/1.5 system-ui, -apple-system, sans-serif; }
+      #demo-unavailable[hidden] { display: none; }
+      #demo-unavailable a { color: #4ade80; }
+      html[data-theme="light"] #demo-unavailable { color: #18181b; }
+      html[data-theme="light"] #demo-unavailable a { color: #15803d; }
+      @media (prefers-color-scheme: light) {
+        html[data-theme="auto"] { background-color: #faf9f5; }
+      }
+    </style>
+    <script>
+      // The demo keeps its preferences in its own tab-scoped storage keys.
+      (() => {
+        var theme = null;
+        try { theme = sessionStorage.getItem('ya-demo:l:yep-anywhere-theme'); } catch (e) {}
+        document.documentElement.setAttribute('data-theme', theme || 'dark');
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="demo-unavailable" role="alert" hidden>
+      <h1>The interactive demo can't run here</h1>
+      <p>This browser did not let the demo keep its data separate from the rest of the site, so it stopped rather than touch your saved hosts or preferences.</p>
+      <p><a href="/docs/getting-started">Install Yep Anywhere</a> · <a href="/">Back to the site</a></p>
+    </div>
+    <script type="module" src="/src/demo/demo-main.tsx"></script>
+  </body>
+</html>

@@ -78,6 +78,7 @@
     "prepare": "husky",
     "site:dev": "node scripts/run-site-npm.mjs dev",
     "site:build": "node scripts/run-site-npm.mjs build",
+    "demo:build": "pnpm --filter @yep-anywhere/client build:demo",
     "e2e:typecheck": "tsc -p packages/client/tsconfig.e2e.json --noEmit",
     "test:typecheck": "node scripts/check-test-typecheck-coverage.mjs && pnpm -r --if-present run typecheck:test",
     "tools:typecheck": "tsc -p packages/server/tsconfig.tool-display-tests.json --noEmit && tsc -p packages/server/tsconfig.agent-api-eval.json --noEmit && tsc -p scripts/tsconfig.ci.json && tsc -p packages/desktop/tsconfig.node.json",

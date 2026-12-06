@@ -74,6 +74,7 @@ packages/server/generated/codex-app-server/
 /*.txt
 
 packages/client/dist-remote
+packages/client/dist-demo
 packages/client/dist-stable
 packages/server/client-dist/
 packages/server/bundled/

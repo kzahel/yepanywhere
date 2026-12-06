@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { isExtensionPage } from "../extension/chrome";
 import { toBrowserAssetHref } from "../lib/appHref";
 import { browserDeviceName } from "../lib/browserTab";
@@ -61,9 +62,13 @@ export function usePushNotifications() {
   >(null);
 
   // Check browser API support (separate from server-side enablement). The
-  // Chrome extension ships no web service worker, so push is unavailable.
+  // Chrome extension ships no web service worker, so push is unavailable, as
+  // it is for a source that declares it cannot deliver Web Push.
+  const sourceSupportsPush =
+    useCurrentSourceRuntime().transport.capabilities.browserPush !== false;
   const hasBrowserSupport =
     typeof window !== "undefined" &&
+    sourceSupportsPush &&
     !isExtensionPage() &&
     "serviceWorker" in navigator &&
     "PushManager" in window &&
@@ -81,7 +86,9 @@ export function usePushNotifications() {
           ...s,
           isSupported: false,
           isLoading: false,
-          error: "Push notifications not supported in this browser",
+          error: sourceSupportsPush
+            ? "Push notifications not supported in this browser"
+            : "Push notifications are not available for this connection",
           browserProfileId,
         }));
         return;
@@ -146,7 +153,7 @@ export function usePushNotifications() {
     };
 
     init();
-  }, [hasBrowserSupport]);
+  }, [hasBrowserSupport, sourceSupportsPush]);
 
   // Multiple settings components consume this hook independently. Reconcile
   // each instance when one of them changes the browser-local subscription so

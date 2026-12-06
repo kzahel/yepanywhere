@@ -1,6 +1,7 @@
 import launcherStyles from "../components/SidebarLauncher.module.css";
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -68,6 +69,8 @@ const NavigationLayoutReactContext =
 
 interface NavigationLayoutProps {
   sessionElement?: SessionDomLingerElement;
+  /** Entry-owned strip above the frame; it shares the shell's viewport height. */
+  banner?: ReactNode;
 }
 
 interface ResponsiveLayoutState {
@@ -177,7 +180,10 @@ export function NavigationLayout(props: NavigationLayoutProps) {
   return <NavigationLayoutFrame {...props} />;
 }
 
-function NavigationLayoutFrame({ sessionElement }: NavigationLayoutProps) {
+function NavigationLayoutFrame({
+  sessionElement,
+  banner,
+}: NavigationLayoutProps) {
   const { t } = useI18n();
   const { panelSlideDurationMs } = usePanelSlideAnimations();
 
@@ -397,6 +403,7 @@ function NavigationLayoutFrame({ sessionElement }: NavigationLayoutProps) {
       {({ onSessionNavigate, renderRouteStack }) => (
         <SidebarSessionFeedsProvider enabled={sidebarFeedsEnabled}>
           <div className={styles.shell}>
+            {banner}
             <ProviderHostDegradedBanner />
             <div
               ref={layoutFrameRef}

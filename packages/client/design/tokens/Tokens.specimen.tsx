@@ -200,7 +200,12 @@ function ScaleRow({ name, children }: { name: string; children: ReactNode }) {
 
 const stylesheets = {
   ...import.meta.glob<string>(
-    ["../../src/**/*.css", "!../../src/styles/tokens.css"],
+    // The static demo's banner ships only in the demo bundle.
+    [
+      "../../src/**/*.css",
+      "!../../src/styles/tokens.css",
+      "!../../src/demo/**",
+    ],
     { query: "?raw", import: "default" },
   ),
   // Already loaded for the token palette; keep them in the census without

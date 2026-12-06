@@ -327,8 +327,8 @@ Cloudflare Web Analytics runs on the Astro marketing, news, and docs pages via
 the shared base layout. It collects aggregate page/performance measurements.
 The privacy page discloses that behavior.
 
-The hosted `/remote/` application does not include the marketing analytics
-beacon. Product sessions, prompts, files, approvals, and application actions
+The hosted `/remote/` application and the `/demo/` interactive demo do not
+include the marketing analytics beacon. Product sessions, prompts, files, approvals, and application actions
 are not marketing events. Changing that boundary requires a separate explicit
 privacy and product decision.
 
@@ -386,6 +386,75 @@ when it is no longer needed.
 - A capture fails, and writes nothing, when the fixture's real temporary path
   reaches the page in an API response or WebSocket frame, or when a stale
   server or update banner is visible.
+
+## Interactive demo
+
+`/demo/` lets a visitor try the real interface without installing a server.
+The home page hero offers **Try interactive demo** beside **Get started**; the
+shared footer, the README and the Winter 2026 post link to it. It is not in the
+primary header navigation.
+
+- **Real client, scripted source.** The demo mounts the client's own routes,
+  pages and components (Inbox, sessions, New Session, Source Control,
+  Settings) over an in-browser transport that implements the client's
+  `Connection` and source-transport interfaces. Production components carry no
+  demo branches; the demo supplies its connection the way the native shell
+  does, through the connection context's supplied source. Its banner is the
+  only demo-owned UI and is mounted through the navigation layout's banner
+  slot.
+- **Fictional, server-rendered fixture.** `pnpm --filter @yep-anywhere/client
+  demo:fixtures` regenerates `packages/client/src/demo/fixtures/workspace.json`
+  from the disposable fixture server and fictional workspace used for
+  [product screenshots](#product-screenshots). Transcripts, Markdown, diffs and
+  highlighting are therefore what the server renders; scripted continuations
+  are read back through the same server. Paths read as `/Users/alex-dev/...`;
+  the generator refuses to write when the temporary path, the OS user name,
+  the host name or a host installation path reaches the output.
+- **Zero backend.** The demo makes no request to another origin and no API or
+  relay request at all; its content security policy limits connections and
+  frames to its own origin. Every interaction is answered in the page, and it
+  never shows the first-run wizard or CLI update prompt.
+- **Behaviour.** It opens on the Inbox with sessions needing approval, a
+  running Codex session and recent Claude Code, Codex and Antigravity work.
+  Approving or denying the pending call finishes it and streams a follow-up;
+  a typed prompt, in any session or a new one for any project and provider,
+  appends at once and streams a scripted reply marked as a demo reply;
+  opening the running session streams its remaining turn, and a new session's
+  reply starts as soon as it is created; a prompt sent while a call awaits
+  approval is delivered after the answer. Source Control shows the fixture's
+  diffs, keeps review comments in memory and submits a review as a prompt to a
+  session of the same project (or a new one), which answers. Transcript and
+  Source Control file links open the fixture's files in the file viewer.
+  Settings switches themes live and shows the providers signed in and a
+  connected `alex-dev` relay; Notifications and Devices register no push
+  service worker, because the demo's source declares that it cannot deliver
+  Web Push. Leaving for a real host (Switch Host, Logout) opens
+  `/remote/login`.
+- **Isolation.** The demo shares an origin with `/remote/` on yepanywhere.com,
+  so it keeps its storage in tab-scoped, demo-prefixed keys and never reads or
+  changes the hosted client's saved hosts or preferences; `storage` events
+  from other tabs never reach it. It creates no IndexedDB database: composer
+  history stays in memory and other opens fail as they do without browser
+  storage. If the browser will not let it install that isolation, it shows a
+  notice instead of running. **Reset demo** clears only its own keys and
+  reloads into the initial workspace.
+- **Routing.** Routes live in the URL hash, so in-demo navigation and refresh
+  always load `/demo/index.html`; the site's root 404 page belongs to
+  `/remote/`. Raw links the client builds for new tabs (middle-click, file
+  links, including server-rendered ones) keep the route after `/demo/#/`.
+- **Viewport.** Pinch zoom stays available, and the page stays inside the
+  safe area so the banner clears a phone's notch.
+- **Deployment and size.** The demo is a separate Vite build
+  (`vite.config.demo.ts`, `--base /demo/`, output `packages/client/dist-demo`)
+  copied to `deploy/demo` by the Pages workflow; it adds nothing to the Astro
+  site or the `/remote/` bundle. The fixture is loaded lazily.
+- **Verification.** `pnpm --filter @yep-anywhere/client test:e2e:demo` builds
+  the demo, serves it statically and checks zero failed, outbound or unhandled
+  requests and zero console errors or warnings across the flows above
+  (including every acme-api diff on a 375 × 812 phone), the storage, push and
+  new-tab boundaries, and
+  that sequential typing in a streaming session's composer retains every key
+  within the [typing target](ui-testing.md#sequential-typing-latency).
 
 ## Verification contract
 

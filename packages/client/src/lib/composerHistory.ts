@@ -19,9 +19,31 @@ export interface ComposerHistory {
   uploads: RecentComposerUpload[];
 }
 const empty = (): ComposerHistory => ({ prompts: [], uploads: [] });
+
+/** Where per-account composer history persists. */
+export interface ComposerHistoryStore {
+  read(scope: string): Promise<ComposerHistory | null>;
+  write(scope: string, history: ComposerHistory): Promise<void>;
+}
+
 const database = sharedDatabase("ya-composer-history", 1, (db) => {
   db.createObjectStore("accounts");
 });
+const indexedDbStore: ComposerHistoryStore = {
+  read: (scope) =>
+    database.run((db) => getEntry<ComposerHistory>(db, "accounts", scope)),
+  write: (scope, history) =>
+    database.run((db) => putEntryWithKey(db, "accounts", scope, history)),
+};
+let store = indexedDbStore;
+
+/**
+ * Replace the IndexedDB store, before any history is read, for an entry that
+ * must not persist browser data (the static demo keeps history in memory).
+ */
+export function setComposerHistoryStore(next: ComposerHistoryStore): void {
+  store = next;
+}
 const mutations = new Map<string, Promise<void>>();
 const listeners = new Map<string, Set<() => void>>();
 
@@ -41,22 +63,16 @@ export async function readComposerHistory(
   scope: string,
 ): Promise<ComposerHistory> {
   await mutations.get(scope);
-  return database.run(
-    async (db) =>
-      (await getEntry<ComposerHistory>(db, "accounts", scope)) ?? empty(),
-  );
+  return (await store.read(scope)) ?? empty();
 }
 function update(
   scope: string,
   change: (history: ComposerHistory) => void,
 ): Promise<void> {
   const next = (mutations.get(scope) ?? Promise.resolve()).then(async () => {
-    await database.run(async (db) => {
-      const history =
-        (await getEntry<ComposerHistory>(db, "accounts", scope)) ?? empty();
-      change(history);
-      await putEntryWithKey(db, "accounts", scope, history);
-    });
+    const history = (await store.read(scope)) ?? empty();
+    change(history);
+    await store.write(scope, history);
     for (const listener of listeners.get(scope) ?? []) listener();
   });
   mutations.set(scope, next);

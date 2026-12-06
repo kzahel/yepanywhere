@@ -40,6 +40,11 @@ interface CspPluginOptions {
    * Remote client needs different connect-src to allow arbitrary server connections.
    */
   isRemote?: boolean;
+  /**
+   * Static demo: every request is answered in the page, so connections and
+   * frames are limited to the demo's own origin.
+   */
+  isDemo?: boolean;
 }
 
 /**
@@ -52,7 +57,7 @@ export function shouldInlineClientAsset(filePath: string): boolean | undefined {
 }
 
 export function cspPlugin(options: CspPluginOptions = {}): Plugin {
-  const { isRemote = false } = options;
+  const { isRemote = false, isDemo = false } = options;
   let isDev = false;
 
   return {
@@ -93,7 +98,9 @@ export function cspPlugin(options: CspPluginOptions = {}): Plugin {
         directives.push("style-src 'self' 'unsafe-inline'");
 
         // connect-src: API calls and WebSocket connections
-        if (isDev) {
+        if (isDemo && !isDev) {
+          directives.push("connect-src 'self'");
+        } else if (isDev) {
           // Dev mode: Allow localhost WebSocket for HMR + any connections for testing
           directives.push("connect-src 'self' ws: wss: http: https:");
         } else if (isRemote) {
@@ -120,7 +127,11 @@ export function cspPlugin(options: CspPluginOptions = {}): Plugin {
         // The preview validates the server-selected artifact origin before
         // embedding. Static hosted builds cannot know that origin at build time;
         // origins can also change while an already loaded client stays open.
-        directives.push("frame-src 'self' blob: http: https:");
+        directives.push(
+          isDemo
+            ? "frame-src 'self' blob:"
+            : "frame-src 'self' blob: http: https:",
+        );
 
         // Note: frame-ancestors cannot be set via meta tag (per CSP spec).
         // It's set via HTTP header in the server instead.

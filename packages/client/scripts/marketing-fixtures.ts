@@ -529,7 +529,7 @@ test("checkout with a test card", async ({ page }) => {
 });
 `;
 
-interface ClaudeTurn {
+export interface ClaudeTurn {
   user: string;
   steps: ClaudeStep[];
 }
@@ -554,7 +554,7 @@ function numbered(content: string): string {
     .join("\n");
 }
 
-function writeClaudeSession(
+export function writeClaudeSession(
   claudeDir: string,
   cwd: string,
   sessionId: string,
@@ -671,7 +671,7 @@ function writeClaudeSession(
 }
 
 /** An Edit call with the result Claude Code records, including its patch. */
-function edit(filePath: string, oldString: string, newString: string) {
+export function edit(filePath: string, oldString: string, newString: string) {
   const before = oldString.split("\n");
   const after = newString.split("\n");
   let head = 0;
@@ -717,14 +717,14 @@ function edit(filePath: string, oldString: string, newString: string) {
   };
 }
 
-function bashResult(stdout: string) {
+export function bashResult(stdout: string) {
   return {
     result: stdout,
     toolUseResult: { stdout, stderr: "", interrupted: false, isImage: false },
   };
 }
 
-function readResult(filePath: string, content: string) {
+export function readResult(filePath: string, content: string) {
   return {
     result: numbered(content),
     toolUseResult: {

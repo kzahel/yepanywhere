@@ -11,7 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://yepanywhere.com">yepanywhere.com</a>
+  <a href="https://yepanywhere.com">yepanywhere.com</a> ·
+  <a href="https://yepanywhere.com/demo/">Try the interactive demo</a>
 </p>
 
 A complete browser workspace for coding agents. Yep Anywhere runs Claude Code

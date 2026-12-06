@@ -5361,5 +5361,14 @@
   "cliInstallationState_unverified": "Execution not yet verified",
   "cliInstallationState_verified": "Command execution verified",
   "cliInstallationState_failed": "Execution verification failed",
-  "cliInstallationState_unsupported": "Offline execution verification unavailable"
+  "cliInstallationState_unsupported": "Offline execution verification unavailable",
+  "demoBannerLabel": "Interactive demo",
+  "demoBannerDetail": "Runs locally in your browser",
+  "demoBannerAria": "Yep Anywhere interactive demo",
+  "demoBannerReset": "Reset demo",
+  "demoBannerResetShort": "Reset",
+  "demoBannerInstall": "Install Yep Anywhere",
+  "demoBannerInstallShort": "Install",
+  "demoBannerSite": "Back to site",
+  "demoBannerSiteShort": "Site"
 }
