@@ -74,6 +74,8 @@ plain user turns, and external files opened from an authenticated session)
 discovers and merges all in-project `GLOSSARY.md` files within the aggregate
 file/byte budgets, ordering the project-root `GLOSSARY.md` first (when present)
 followed by subprogram glossaries in path order and their transitive includes.
+Automatic discovery skips nested checkout roots (directories containing a
+`.git` file or directory) and their descendants.
 A selected Source Control file resolves from its displayed target path. A
 `GLOSSARY.md` never annotates itself.
 

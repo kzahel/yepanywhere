@@ -289,6 +289,7 @@ async function discoverProjectGlossaries(
     } catch {
       continue;
     }
+    if (relDir && entries.some((entry) => entry.name === ".git")) continue;
     const subdirs: string[] = [];
     for (const entry of entries) {
       if (

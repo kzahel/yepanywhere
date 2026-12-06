@@ -98,6 +98,33 @@ describe("glossary include discovery", () => {
 });
 
 describe("governing glossary resolution", () => {
+  it("keeps automatic discovery within the selected checkout", async () => {
+    const project = await createProject();
+    await mkdir(join(project, ".git"));
+    const worktree = ".claude/worktrees/agent";
+    await writeProjectFile(project, `${worktree}/.git`, "gitdir: elsewhere");
+    await mkdir(join(project, "clone/.git"), { recursive: true });
+    for (const [path, meaning] of [
+      ["GLOSSARY.md", "Current"],
+      ["papers/GLOSSARY.md", "Paper"],
+      [`${worktree}/GLOSSARY.md`, "Stale"],
+      ["clone/subprogram/GLOSSARY.md", "Unrelated"],
+    ] as const) {
+      await writeProjectFile(project, path, glossary([["handoffs", meaning]]));
+    }
+
+    const result = await new GlossaryIndexService().resolve(project);
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.dependencies.map(({ path }) => path)).toEqual([
+      "GLOSSARY.md",
+      "papers/GLOSSARY.md",
+    ]);
+    expect(result.artifact.terminals[0]?.definitionText).toBe(
+      "handoffs: Current\n\nhandoffs: Paper",
+    );
+  });
+
   it("builds a depth-first explicit union with concatenated conflicts", async () => {
     const project = await createProject();
     await writeProjectFile(
