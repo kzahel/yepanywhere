@@ -6,16 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [site-v1.19.0] - 2026-12-06
+
 ### Added
+- Publish a zero-backend interactive product demo at `/demo/` rendering the
+  real client UI over an in-browser scripted workspace across Claude Code,
+  Codex and Antigravity sessions, with isolated storage, live tool approval,
+  prompt streaming, source-control diff review, and theme switching.
+- Publish five new user guides: Agent Auth Router (`/docs/agent-auth-router`),
+  Multi-Server & Agent API (`/docs/multi-server-and-agent-api`), Machine
+  Control & Device Bridge (`/docs/machine-control`), Artifacts & Sharing
+  (`/docs/artifacts-and-sharing`), and Limited Users (`/docs/limited-users`).
 - Publish a dated `/compare` page comparing Yep Anywhere with Claude Code
-  and Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and CosmoRemote,
-  including where each is ahead, linked from the home page and footer.
-- Publish the Winter 2026 update covering releases since July.
+  and Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and
+  CosmoRemote, including where each is ahead, linked from the home page and
+  footer.
+- Publish the Winter 2026 update (`/winter-2026`) covering releases since July.
 
 ### Changed
+- Refresh the home page positioning, feature catalog, provider matrix, privacy
+  policy disclosures, download page, and Chrome Web Store / Android Play Open
+  testing status.
+- Upgrade the `/remote/` client with the three-step first-run onboarding wizard
+  (detected coding agents, theme, and free E2E public relay setup), source-pinned
+  provider status probes, base-aware server-rendered file links, and updated
+  settings documentation links pointing to the new public guides.
 - Refresh the product screenshots on the home page, feature catalog and README
-  with current captures of the desktop and phone interface across Claude Code,
-  Codex and Antigravity sessions.
+  with current fixture-backed captures of the desktop and phone interface
+  across Claude Code, Codex and Antigravity sessions.
 
 ## [site-v1.18.0] - 2026-12-04
 

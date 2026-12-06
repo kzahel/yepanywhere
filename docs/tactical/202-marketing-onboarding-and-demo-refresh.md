@@ -1,6 +1,8 @@
 # 202 — Marketing, documentation, onboarding and interactive demo refresh
 
-Status: steps 1–6 landed (2026-12-06); step 7 open.
+Status: completed (2026-12-06); all seven steps landed and deployed in
+`site-v1.19.0`. Durable contracts live in
+[website product communication](../../topics/website-product-communication.md).
 
 This plan refreshes how Yep Anywhere presents itself to a new visitor and a
 first-time user. It does not displace the
@@ -261,13 +263,17 @@ Landed 2026-12-06 (contract:
 
 ### 7 — integration, verification and website deployment
 
-- Cross-link README, home, features, compare, demo, news and the new guides;
-  run an internal link check over the built site.
-- Run every gate: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
-  `pnpm test`, `pnpm site:build`, and focused browser checks for onboarding
-  and the demo.
-- Update `site/CHANGELOG.md` and deploy through
-  [the website release path](../development/releasing.md#releasing-the-website)
-  after maintainer confirmation; verify the live pages.
-- Update the roadmap status paragraph and retire this plan once its durable
-  content lives in owning topics.
+Landed 2026-12-06:
+
+- Repointed matching in-app documentation links (`ProvidersStep`,
+  `AgentAuthRouterControls`, `MachineControlSettings`, `EmulatorSettings`,
+  `ArtifactSettings`, `RemoteAccessSettings`, and `UsersSettings`) to the new
+  public guides under `site/src/content/docs/`, and trimmed the resolved items
+  from [documentation coverage](../../gaps/user-documentation-map-and-coverage.md).
+- Updated `docs/distribution/chrome-extension/README.md` with Chrome Web Store
+  `0.1.7` live status and `docs/roadmap/README.md` with Plan 202 completion.
+- Ran full lint, format, typecheck, unit tests, demo E2E, remote and demo Vite
+  builds, and `pnpm site:build` after rebasing onto `origin/main`.
+- Published `site-v1.19.0` via `scripts/release-website.sh` and verified live
+  routes including `/`, `/compare`, `/winter-2026`, `/demo/`, `/remote/`, and
+  the five new `/docs/*` guides.

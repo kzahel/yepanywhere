@@ -71,7 +71,9 @@ export default defineConfig(({ command }) => ({
       input: { demo: resolve(__dirname, "demo.html") },
       output: {
         manualChunks(id) {
-          if (/[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/.test(id))
+          if (
+            /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/.test(id)
+          )
             return "react-runtime";
           if (/[\\/]node_modules[\\/]katex[\\/]/.test(id)) return "katex";
           // Queries import the summary store lazily; it needs its own chunk for

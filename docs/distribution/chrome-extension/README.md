@@ -1,11 +1,12 @@
 # Chrome Web Store publication
 
-Version **0.1.6** was the public version verified by the
-[December 4 read-only store check](https://github.com/kzahel/yepanywhere/actions/runs/47327100705).
-The [0.1.7 release workflow](https://github.com/kzahel/yepanywhere/actions/runs/47352579777)
-submitted the accepted ZIP on December 4. Google returned `PENDING_REVIEW`
-with 0.1.6 still public. A [follow-up store check](https://github.com/kzahel/yepanywhere/actions/runs/47370718512)
-confirmed both versions and states.
+Version **0.1.7** is the public Chrome Web Store release (submitted by the
+[0.1.7 release workflow](https://github.com/kzahel/yepanywhere/actions/runs/47352579777)
+on December 4 and confirmed live via the Chrome Web Store update service on
+December 6, 2026; earlier December 4 checks
+[47327100705](https://github.com/kzahel/yepanywhere/actions/runs/47327100705)
+and [47370718512](https://github.com/kzahel/yepanywhere/actions/runs/47370718512)
+saw 0.1.6 public while 0.1.7 was `PENDING_REVIEW`).
 Distribution is available in all regions. The item is
 `dgeameddpnggdeenoekpiaacfghdodch`; [identity.json](identity.json) holds its
 public key. Account links and reviewer credentials belong in the private

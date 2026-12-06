@@ -31,7 +31,7 @@
       // The demo keeps its preferences in its own tab-scoped storage keys.
       (() => {
         var theme = null;
-        try { theme = sessionStorage.getItem('ya-demo:l:yep-anywhere-theme'); } catch (e) {}
+        try { theme = sessionStorage.getItem('ya-demo:l:yep-anywhere-theme'); } catch {}
         document.documentElement.setAttribute('data-theme', theme || 'dark');
       })();
     </script>

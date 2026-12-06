@@ -233,7 +233,8 @@ export class DemoSourceControl {
       Array.isArray(body.include) ? body.include.map(String) : [],
     );
     const consumed = comments.filter(
-      (comment) => comment.status === "pending" && include.has(String(comment.id)),
+      (comment) =>
+        comment.status === "pending" && include.has(String(comment.id)),
     );
     if (!consumed.length)
       throw new DemoHttpError(400, "Choose at least one comment to submit");

@@ -56,10 +56,10 @@ export class DemoConnection implements SourceTransport, Connection {
       });
     } catch (error) {
       const status = error instanceof DemoHttpError ? error.status : 500;
-      return new Response(
-        JSON.stringify({ error: (error as Error).message }),
-        { status, headers: { "Content-Type": "application/json" } },
-      );
+      return new Response(JSON.stringify({ error: (error as Error).message }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
     }
   }
 

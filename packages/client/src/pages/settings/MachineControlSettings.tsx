@@ -75,7 +75,7 @@ export function MachineControlSettings() {
         <SettingsItem
           label={t("machineControlEnableTitle")}
           description={t("machineControlEnableDescription")}
-          doc="topics/optional-computer-control.md#server-default"
+          doc="site/src/content/docs/machine-control.md#machine-control"
           keywords={["desktop", "browser", "computer use", "computer control"]}
         >
           <Switch

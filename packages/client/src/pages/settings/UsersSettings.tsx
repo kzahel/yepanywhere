@@ -365,7 +365,7 @@ export function UsersSettings() {
       }
       keywords={["limited users", "accounts", "guest", "sandbox", "grants"]}
       doc={{
-        path: "site/src/content/docs/local-access.md#limited-users-preview",
+        path: "site/src/content/docs/limited-users.md",
         label: "limited users",
       }}
     >

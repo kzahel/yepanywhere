@@ -448,7 +448,7 @@ function ArtifactSettingsForm({
       title={t("artifactSettingsTitle")}
       description={t("artifactSettingsDescription")}
       doc={{
-        path: "topics/active-content-security.md#interactive-html-artifacts",
+        path: "site/src/content/docs/artifacts-and-sharing.md#source-first-scripts-isolated",
         label: "interactive HTML artifacts",
       }}
       onSubmit={(event) => {

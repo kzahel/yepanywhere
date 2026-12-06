@@ -198,7 +198,7 @@ function RouterSettingsForSource() {
       <strong>{t("routerTitle")}</strong>
       <p>
         {t("routerDescription")}{" "}
-        <SettingsDocLink doc="topics/agent-auth-router.md#set-up-and-use" />
+        <SettingsDocLink doc="site/src/content/docs/agent-auth-router.md#connect-a-router" />
       </p>
       <div className={styles.status} role="status">
         <strong>

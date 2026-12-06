@@ -144,7 +144,7 @@ export function EmulatorSettings() {
         <SettingsItem
           label={t("emulatorEnableTitle")}
           description={t("emulatorEnableDescription")}
-          doc="site/src/content/docs/files-and-source-control.md#remote-device-control"
+          doc="site/src/content/docs/machine-control.md#device-bridge-stream-android-and-ios-simulators"
         >
           <Switch
             checked={deviceBridgeEnabled}

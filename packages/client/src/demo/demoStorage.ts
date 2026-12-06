@@ -40,7 +40,8 @@ class ScopedStorage implements Storage {
     const keys: string[] = [];
     for (let index = 0; index < this.backing.length; index += 1) {
       const key = this.backing.key(index);
-      if (key?.startsWith(this.prefix)) keys.push(key.slice(this.prefix.length));
+      if (key?.startsWith(this.prefix))
+        keys.push(key.slice(this.prefix.length));
     }
     return keys;
   }

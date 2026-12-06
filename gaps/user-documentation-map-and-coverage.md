@@ -8,7 +8,7 @@ to impose a new layout.
 
 In this checkout, the root [README](../README.md) links to the public `/docs`
 index. [`docs-navigation.ts`](../site/src/data/docs-navigation.ts) organizes
-thirteen guides under Start here, Connect, Use Yep Anywhere and Get help.
+twenty-two guides under Start here, Connect, Use Yep Anywhere and Get help.
 [`docs/index.astro`](../site/src/pages/docs/index.astro) renders that directory,
 and the documentation layout reuses its navigation. Guide Markdown lives in
 `site/src/content/docs/`; `site/src/content.config.ts` loads only that directory.
@@ -23,13 +23,12 @@ own navigation entry.
 
 ## Confirmed omissions and writing candidates
 
-| User task | Existing material | Missing path or content |
-| --- | --- | --- |
-| Create and manage limited users | [Limited users](../topics/limited-users.md), mixing delivered v1 behavior with approved future extensions | No limited-user guide or navigation entry in `site/src/content/docs/`. Review the topic and write the missing user-facing instructions for delivered behavior; clearly separate pending template grants and personal-directory defaults. |
-
-This is a seed inventory, not a completed documentation audit. Other missing
-paths or material must be established by inspecting current guides and product
-behavior rather than inferred from the size of the topics directory.
+The limited-users, Agent Auth Router, multi-server and Agent API, Machine
+Control and Device Bridge, and artifacts-and-sharing guides were added under
+`site/src/content/docs/` in December 2026 and linked from their matching
+settings panes (`UsersSettings`, `AgentAuthRouterControls`,
+`MachineControlSettings`, `EmulatorSettings`, `ArtifactSettings`, and
+`RemoteAccessSettings`).
 
 ### Settings without adequate user documentation
 
@@ -40,12 +39,9 @@ judged not self-evident. These remain debt:
 | --- | --- | --- |
 | Allow All Hostnames / Allowed Hostnames (Local Access) | None committed | What the hostname check protects against (DNS rebinding), when a reverse proxy needs extra names, and the risk of allowing all. Unlinked. |
 | Persist Remote Sessions to Disk (Remote Access) | Implementation notes only | The security trade-off of keeping relay resume credentials on disk. Unlinked. |
-| Enable Device Bridge (Emulator) | User guide § Remote device control | Requirements (ADB, runtime download), ChromeOS host aliases, stream-quality trade-offs. |
-| Users pane: instructions, browser defaults, grants | `topics/limited-users.md` (headed as a proposal) | Covered by the limited-users row above. |
 | Learned speech vocabulary (Speech) | `topics/pluggable-speech-recognition.md` | User-level explanation of the scan window, Scan + Learn and Stop + Clear. Unlinked: its caption lives in `SpeechVocabularyControls.tsx`. |
 | Smart Turn and spoken send/cancel/wait (Speech) | `topics/mic-button-speech-ui.md` | A user guide section. |
-| Interactive HTML artifacts (Apps) | `topics/active-content-security.md` | Artifact address, listener port, link expiry, public vhost root, file vhosts, link rewriting and hosted sign-in. |
-| Session Defaults: sandbox, recaps, prompt cache, compaction thresholds; Cache Billing; Agent Context; MCP App views; Agent Auth Router; rendez uploads; Project Queue readiness check; instruction restoration; Environment variables | Linked to owning contract topics | User guides. Agent Context's caption is also wrong for non-Claude providers (see [confusing settings](sketches/confusing-settings.md)). |
+| Session Defaults: sandbox, recaps, prompt cache, compaction thresholds; Cache Billing; Agent Context; MCP App views; rendez uploads; Project Queue readiness check; instruction restoration; Environment variables | Linked to owning contract topics | User guides. Agent Context's caption is also wrong for non-Claude providers (see [confusing settings](sketches/confusing-settings.md)). |
 | Codex update policy (Providers) | None found | No caption and no document. |
 | Remote Access relay setup | `site/src/content/docs/remote-access.md` exists | Not linked: its caption lives in `RemoteAccessSetup.tsx`. |
 

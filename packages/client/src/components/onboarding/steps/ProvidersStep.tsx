@@ -43,7 +43,7 @@ const INSTALL_POINTERS = [
 const OPTIONAL_EXTRAS = [
   {
     labelKey: "onboardingProvidersExtraRouter",
-    href: "https://yepanywhere.com/docs/providers#use-your-subscription-plan",
+    href: "https://yepanywhere.com/docs/agent-auth-router",
   },
   {
     labelKey: "onboardingProvidersExtraNotificationsVoice",

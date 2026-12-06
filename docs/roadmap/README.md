@@ -1,14 +1,12 @@
 # Roadmap
 
-[Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) is active
-(2026-12-06): a marketing, documentation, onboarding and interactive demo
-refresh. Steps 1–4 have landed (contribution policy and factual fixes,
-positioning and feature guides, onboarding, comparison and winter news), and
-repeatable fixture-backed marketing screenshots are complete; the static
-`/demo/` interactive demo is implemented and awaiting review, and final
-integration and the website release remain. It does not displace
-publishing the desktop and mobile apps as the highest priority; website work
-ships through its own release path.
+[Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) completed
+on 2026-12-06: contribution policy and factual fixes, refreshed README and
+public guides, three-step onboarding wizard, dated `/compare` page and Winter
+2026 update, repeatable fixture-backed screenshots, the zero-backend `/demo/`
+interactive product demo, in-app settings doc links, and the `site-v1.19.0`
+website release. Publishing the desktop and mobile apps with continuous
+delivery remains the roadmap's highest priority.
 
 The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
 slice adds target-owned project uploads and reusable IDs for creation and
