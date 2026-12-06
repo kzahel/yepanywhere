@@ -72,8 +72,9 @@ Core UX:
 5. **Independent failures:** One offline, slow, or `sign-in-required` host never
    signs out, blocks, or redirects healthy peer hosts.
 6. **File-budget & UI-control discipline:**
-   - `Sidebar.tsx` (1,530 lines) and `NewSessionForm.tsx` (2,661 lines) are at
-     frozen budgets in `scripts/source-file-budgets.json`. Place new multi-host
+   - `NewSessionForm.tsx` (2,661 lines) is at a frozen budget in
+     `scripts/source-file-budgets.json`, and `Sidebar.tsx` must stay under
+     the 1,500-line threshold. Place new multi-host
      UI in domain-named modules (`MultiHostSidebarControl.tsx`,
      `ActiveHostsDialog.tsx`, `HostScopeDropdown.tsx`, etc.) with minimal
      wiring; extract cohesive helpers first if a hub needs lines.
@@ -122,6 +123,23 @@ background Inbox tiers stay live; and idle mux groups close with relay
   host toggle on/off disposal, and `hostIdentity.icon` loading.
 
 ### Slice 2 — Merged Inbox (`/-/inbox`) + Active Hosts Dialog + Sidebar Wiring
+Status: implemented 2026-12-06 (awaiting review; desktop/phone captures not
+yet taken). Contract in
+[client-source-runtime-topology.md](../../topics/client-source-runtime-topology.md#experimental-multi-host-workspace-contract).
+`/-/inbox` borrows the default host's warm connection
+(`MultiHostInboxGate`); merged selectors live in `lib/multiHostInbox.ts`.
+Slice 3 opens the shared dialog with `openActiveHostsDialog()` and reads the
+default host with `selectDefaultWorkspaceHost(hosts, [current,
+useLastActiveWorkspaceHostId()])`. Extracting duplicate-title grouping to
+`sidebarDuplicateSessions.ts` took `Sidebar.tsx` below the 1,500-line
+threshold, retiring its budget entry. Review fixes: the shell binds to the
+borrowed source; the gate takes only warm checked leases, fails over on
+uncheck, defers generic auto-resume and releases on exit; saved host ids
+travel through filters, links and the relay gate; stale `?host=` is
+removed; Sign in keeps the host's account and returns to `/-/inbox`;
+`All active hosts` Recent retains a bounded per-host feed
+(`lib/multiHostWorkspaceRecent.ts`); the host picker opens a warm pooled
+host on its relay route instead of dialing it again.
 - Add `/-/inbox` route inside `RemoteApp` + `NavigationLayout` (redirecting to
   single-host inbox/login when the experimental flag is off).
 - Build `MultiHostInboxPage` and merged inbox selectors:

@@ -82,6 +82,12 @@ export const UI_KEYS = {
   multiHostWorkspaceEnabled: "yep-anywhere-multi-host-workspace-enabled",
   /** JSON array of checked saved-host ids; absent means the default set. */
   multiHostWorkspaceHostIds: "yep-anywhere-multi-host-workspace-host-ids",
+  /** Saved-host id of the workspace host the user last worked on. */
+  multiHostWorkspaceLastActiveHostId:
+    "yep-anywhere-multi-host-workspace-last-active-host-id",
+  /** Sidebar Recent scope: "all" active hosts or the "current" host. */
+  multiHostWorkspaceRecentScope:
+    "yep-anywhere-multi-host-workspace-recent-scope",
   conversationView: "yep-anywhere-conversation-view-enabled",
   workflowTags: "yep-anywhere-workflow-tags-enabled",
   acliCommentary: "yep-anywhere-acli-commentary-enabled",

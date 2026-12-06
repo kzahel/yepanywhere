@@ -34,6 +34,11 @@ import {
   type ResumeScope,
 } from "../lib/rejectedResumeStorage";
 import type { MultiHostWorkspaceLease } from "../lib/multiHostWorkspace";
+import { readRelayRouteHost } from "../lib/relayRouteHost";
+import {
+  isMultiHostInboxPath,
+  routeReusesConnection,
+} from "../lib/remoteRoutePaths";
 import { useOptionalMultiHostWorkspaceController } from "./MultiHostWorkspaceControllerContext";
 import { useMultiHostWorkspaceEnabled } from "../hooks/useMultiHostWorkspacePreference";
 import {
@@ -106,6 +111,11 @@ export interface AutoResumeError {
   mode: "relay" | "direct";
   /** Relay username (relay mode only) */
   relayUsername?: string;
+  /**
+   * Saved host whose resume failed. Saved hosts may share a relay username,
+   * so a route that selected another one does not adopt this failure.
+   */
+  hostId?: string;
   /** Server URL (direct mode) or relay URL (relay mode) */
   serverUrl?: string;
   /** Original error message */
@@ -168,8 +178,13 @@ export interface RemoteConnectionState {
   /**
    * Borrow the multi-host workspace's connection for a saved host it serves.
    * Leaving the host releases the borrow without closing the connection.
+   * `warmOnly` takes an already-connected checked lease or rejects; it never
+   * waits for, or starts, a connect.
    */
-  connectViaWorkspaceHost?: (hostId: string) => Promise<void>;
+  connectViaWorkspaceHost?: (
+    hostId: string,
+    options?: { warmOnly?: boolean },
+  ) => Promise<void>;
   /** Disconnect this source. Set isIntentional=false for programmatic host switches. */
   disconnect: (isIntentional?: boolean) => void;
   /** Clear auto-resume error (e.g., user chose to go to login) */
@@ -207,12 +222,22 @@ function credentialScope(stored: StoredCredentials): ResumeScope {
   };
 }
 
-/** URL selection wins; credentials live in saved hosts, never the last-host preference. */
-function loadStoredCredentials(pathname?: string): StoredCredentials | null {
+/**
+ * URL selection wins; credentials live in saved hosts, never the last-host
+ * preference. A saved host id in route state (lib/relayRouteHost) selects
+ * among saved hosts that share the route's relay username.
+ */
+function loadStoredCredentials(
+  pathname?: string,
+  routeState?: unknown,
+): StoredCredentials | null {
   try {
     const route = pathname?.match(/\/-\/relay\/([^/]+)/);
     if (route) {
-      const host = getHostByRelayUsername(decodeURIComponent(route[1]!));
+      const relayUsername = decodeURIComponent(route[1]!);
+      const host =
+        readRelayRouteHost(routeState, relayUsername) ??
+        getHostByRelayUsername(relayUsername);
       if (host) return credentialsForHost(host);
     }
     const selected = sessionStorage.getItem(TAB_HOST_KEY);
@@ -311,11 +336,23 @@ function getSecureSourceTransport(
 export function RemoteConnectionProvider({ children }: Props) {
   // Load stored credentials synchronously to determine initial state
   const location = useLocation();
-  const initialStored = loadStoredCredentials(location.pathname);
+  const initialStored = loadStoredCredentials(
+    location.pathname,
+    location.state,
+  );
   const [switchHostReload] = useState(() => consumeSwitchHostReload());
   const [explicitLogin] = useState(() =>
     /\/login\/(relay|direct)\/?$/.test(location.pathname),
   );
+  const workspace = useOptionalMultiHostWorkspaceController();
+  const workspaceEnabled = useMultiHostWorkspaceEnabled(workspace !== null);
+  // The enabled merged Inbox borrows only warm checked workspace hosts, so
+  // the generic resume of the last saved host must not dial it a socket.
+  // Leaving for a route that needs the tab's own connection resumes then.
+  const deferAutoResume =
+    workspaceEnabled && isMultiHostInboxPath(location.pathname);
+  const routeReusesTabConnection = routeReusesConnection(location.pathname);
+  const autoResumeDeferredRef = useRef(false);
 
   const [connection, setConnection] = useState<SecureConnection | null>(null);
   const [activeSourceKey, setActiveSourceKey] =
@@ -324,7 +361,11 @@ export function RemoteConnectionProvider({ children }: Props) {
   // Initialize isAutoResuming to true if we have a stored session to resume
   // This prevents a flash of the login form before auto-resume starts
   const [isAutoResuming, setIsAutoResuming] = useState(
-    () => !switchHostReload && !explicitLogin && !!initialStored?.session,
+    () =>
+      !switchHostReload &&
+      !explicitLogin &&
+      !deferAutoResume &&
+      !!initialStored?.session,
   );
   const [error, setError] = useState<string | null>(null);
   const [autoResumeError, setAutoResumeError] =
@@ -368,7 +409,6 @@ export function RemoteConnectionProvider({ children }: Props) {
   const activeTransportStatusUnsubscribeRef = useRef<(() => void) | null>(null);
   const connectionRef = useRef<SecureConnection | null>(connection);
   connectionRef.current = connection;
-  const workspace = useOptionalMultiHostWorkspaceController();
   // A borrowed workspace connection is never closed or detached here; an
   // owned one is detached only while its transport still holds it.
   const borrowedLeaseRef = useRef<MultiHostWorkspaceLease | null>(null);
@@ -425,7 +465,7 @@ export function RemoteConnectionProvider({ children }: Props) {
 
   // Keep stored credentials in ref for updates during the component lifecycle
   const storedRef = useRef(initialStored);
-  storedRef.current = loadStoredCredentials(location.pathname);
+  storedRef.current = loadStoredCredentials(location.pathname, location.state);
 
   const clearTransportStatusSubscription = useCallback(() => {
     activeTransportStatusUnsubscribeRef.current?.();
@@ -448,6 +488,7 @@ export function RemoteConnectionProvider({ children }: Props) {
         reason,
         mode: isRelay ? "relay" : "direct",
         relayUsername: isRelay ? scope?.relayUsername : undefined,
+        hostId: isRelay && scope ? hostForScope(scope)?.id : undefined,
         serverUrl: scope?.endpoint,
         message: getResumeError(error)?.message ?? error.message,
       });
@@ -647,7 +688,7 @@ export function RemoteConnectionProvider({ children }: Props) {
 
   /** Adopt a workspace-served host; the caller owns attempt bookkeeping. */
   const borrowWorkspaceHost = useCallback(
-    async (attempt: number, host: SavedHost) => {
+    async (attempt: number, host: SavedHost, warmOnly = false) => {
       if (!workspace) throw new Error("Multi-host workspace is unavailable");
       setCurrentRelayUsername(host.relayUsername ?? null);
       setCurrentRelayUrl(host.relayUrl ?? null);
@@ -668,10 +709,15 @@ export function RemoteConnectionProvider({ children }: Props) {
       }
       // Navigating to another host or leaving aborts this wait, so a slow
       // host never holds the route.
-      const lease = await workspace.acquireHostConnection(
-        host.id,
-        current.controller.signal,
-      );
+      const lease = warmOnly
+        ? workspace.borrowHostConnection(host.id)
+        : await workspace.acquireHostConnection(
+            host.id,
+            current.controller.signal,
+          );
+      if (!lease) {
+        throw new Error("Workspace host has no warm connection");
+      }
       if (!isCurrentConnectionAttempt(attempt)) {
         lease.release();
         throw new ConnectionAttemptSupersededError();
@@ -948,7 +994,7 @@ export function RemoteConnectionProvider({ children }: Props) {
   );
 
   const connectViaWorkspaceHost = useCallback(
-    async (hostId: string) => {
+    async (hostId: string, options: { warmOnly?: boolean } = {}) => {
       const host = getHostById(hostId);
       if (host?.mode !== "relay") {
         throw new Error("Saved relay host is unavailable");
@@ -959,7 +1005,7 @@ export function RemoteConnectionProvider({ children }: Props) {
       setAutoResumeError(null);
       setIsIntentionalDisconnect(false);
       try {
-        await borrowWorkspaceHost(attempt, host);
+        await borrowWorkspaceHost(attempt, host, options.warmOnly);
       } catch (err) {
         if (isCurrentConnectionAttempt(attempt)) {
           setError(err instanceof Error ? err.message : "Connection failed");
@@ -980,7 +1026,6 @@ export function RemoteConnectionProvider({ children }: Props) {
   // connection on the host's current saved credential, so a fresh sign-in is
   // never replaced by an older pooled session, and a borrow of a replaced
   // pooled connection moves to its successor.
-  const workspaceEnabled = useMultiHostWorkspaceEnabled(workspace !== null);
   useEffect(() => {
     if (!workspace || !workspaceEnabled) return;
     const adoptPooledConnection = () => {
@@ -1095,11 +1140,23 @@ export function RemoteConnectionProvider({ children }: Props) {
     const currentStored = storedRef.current;
 
     // Only attempt once, and only if we have a stored session
-    if (autoResumeAttempted || !currentStored?.session) {
+    if (autoResumeAttempted) return;
+    if (deferAutoResume) {
+      autoResumeDeferredRef.current = true;
       return;
     }
+    if (!currentStored?.session) return;
 
     setAutoResumeAttempted(true);
+    // A resume deferred by the merged Inbox is not owed to login or other
+    // routes that do not use the tab's connection, and the route that
+    // follows reuses a borrow already serving the tab.
+    if (
+      connectionRef.current ||
+      (autoResumeDeferredRef.current && !routeReusesTabConnection)
+    ) {
+      return;
+    }
 
     // Try to resume the stored session without password
     const storedSession = currentStored.session;
@@ -1238,6 +1295,9 @@ export function RemoteConnectionProvider({ children }: Props) {
           reason,
           mode: isRelay ? "relay" : "direct",
           relayUsername: isRelay ? currentStored.relayUsername : undefined,
+          hostId: isRelay
+            ? hostForScope(credentialScope(currentStored))?.id
+            : undefined,
           serverUrl: currentStored.wsUrl,
           message,
         });
@@ -1253,6 +1313,8 @@ export function RemoteConnectionProvider({ children }: Props) {
     void attemptAutoResume();
   }, [
     autoResumeAttempted,
+    deferAutoResume,
+    routeReusesTabConnection,
     beginConnectionAttempt,
     borrowWorkspaceHost,
     captureCredential,

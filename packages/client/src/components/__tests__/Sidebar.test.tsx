@@ -16,6 +16,20 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MultiHostWorkspaceControllerContext } from "../../contexts/MultiHostWorkspaceControllerContext";
+import {
+  FakeWorkspaceController,
+  inboxItem,
+  makeHostState,
+  makeSnapshot,
+  reportInbox,
+} from "../../lib/__tests__/multiHostWorkspaceFixtures";
+import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
+import {
+  readActiveHostsDialogOpen,
+  resetMultiHostWorkspaceUiForTests,
+} from "../../lib/multiHostWorkspaceUi";
+import { resetSourceRuntimeRegistryForTests } from "../../lib/sourceRuntime";
 import { SAVED_HOSTS_KEY, UI_KEYS } from "../../lib/storageKeys";
 import { SWITCH_HOST_RELOAD_STORAGE_KEY } from "../../lib/switchHostReload";
 import { Sidebar } from "../Sidebar";
@@ -1556,5 +1570,141 @@ describe("Sidebar collapsed toggle", () => {
         "idle-dup-keep",
       ]);
     });
+  });
+});
+
+describe("Sidebar multi-host workspace", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetMultiHostWorkspaceUiForTests();
+    mockRemoteConnectionState.value = {
+      disconnect: vi.fn(),
+      currentRelayUsername: "alpha",
+    };
+    globalSessionsState.sessions = [
+      makeSession("current-host-only", new Date().toISOString()),
+    ];
+    starredSessionsState.sessions = [];
+    projectQueuesState.queuesByProject = {};
+    projectsState.projects = [];
+  });
+
+  afterEach(() => {
+    cleanup();
+    setMultiHostWorkspaceEnabled(false);
+    resetSourceRuntimeRegistryForTests();
+  });
+
+  function workspace() {
+    const now = new Date().toISOString();
+    const alpha = makeHostState("alpha", { hostIdentity: { icon: "💻" } });
+    const beta = makeHostState("beta");
+    const offline = makeHostState("gamma", { status: "offline" });
+    reportInbox(alpha, {
+      needsAttention: [
+        inboxItem("s1", { projectId: "p", updatedAt: now }),
+        inboxItem("a2", { projectId: "p", updatedAt: now }),
+      ],
+    });
+    reportInbox(beta, {
+      needsAttention: [
+        inboxItem("s1", {
+          projectId: "p",
+          sessionTitle: "Beta s1",
+          updatedAt: now,
+        }),
+      ],
+    });
+    return new FakeWorkspaceController(makeSnapshot([alpha, beta, offline]));
+  }
+
+  function renderWithWorkspace(
+    controller: FakeWorkspaceController,
+    path: string,
+  ) {
+    return render(
+      <MultiHostWorkspaceControllerContext.Provider
+        value={controller.asController()}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Sidebar
+            isOpen={true}
+            onClose={() => {}}
+            onNavigate={() => {}}
+            isDesktop={true}
+          />
+        </MemoryRouter>
+      </MultiHostWorkspaceControllerContext.Provider>,
+    );
+  }
+
+  function inboxLink() {
+    const link = screen
+      .getAllByRole("link")
+      .find((element) => element.textContent?.startsWith("Inbox"));
+    if (!link) throw new Error("Inbox link missing");
+    return link;
+  }
+
+  it("replaces Switch Host and aggregates Inbox attention across hosts", () => {
+    setMultiHostWorkspaceEnabled(true);
+    renderWithWorkspace(workspace(), "/-/relay/alpha/projects");
+
+    expect(screen.queryByRole("button", { name: "Switch Host" })).toBeNull();
+    const control = screen.getByRole("button", {
+      name: "multiHostSidebarActiveHosts",
+    });
+    expect(control.hasAttribute("data-sidebar-nav-item")).toBe(true);
+    expect(control.textContent).toContain("💻");
+    expect(screen.getByTestId("multi-host-sidebar-count").textContent).toBe(
+      "2/3",
+    );
+    fireEvent.click(control);
+    expect(readActiveHostsDialogOpen()).toBe(true);
+
+    expect(inboxLink().getAttribute("href")).toBe("/-/inbox");
+    expect(
+      within(inboxLink()).getByTestId("sidebar-nav-badge-default").textContent,
+    ).toBe("3");
+  });
+
+  it("merges colliding recent sessions on the merged Inbox and toggles to the current host", () => {
+    setMultiHostWorkspaceEnabled(true);
+    const { container } = renderWithWorkspace(workspace(), "/-/inbox");
+
+    const rows = Array.from(
+      container.querySelectorAll("[data-multi-host-recent-row]"),
+    );
+    const hrefs = rows.map((row) => row.getAttribute("href"));
+    expect(hrefs).toEqual(
+      expect.arrayContaining([
+        "/-/relay/alpha/projects/p/sessions/s1",
+        "/-/relay/beta/projects/p/sessions/s1",
+      ]),
+    );
+    expect(
+      new Set(rows.map((row) => row.getAttribute("data-multi-host-recent-row")))
+        .size,
+    ).toBe(rows.length);
+    expect(last24HourIds(container)).toEqual([]);
+    expect(inboxLink().getAttribute("data-sidebar-active")).toBe("true");
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: "multiHostSidebarRecentCurrent" }),
+    );
+    expect(container.querySelector("[data-multi-host-recent-row]")).toBeNull();
+    expect(last24HourIds(container)).toEqual(["current-host-only"]);
+  });
+
+  it("renders the single-host sidebar unchanged while the opt-in is off", () => {
+    const { container } = renderWithWorkspace(workspace(), "/-/inbox");
+
+    expect(screen.getByRole("button", { name: "Switch Host" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "multiHostSidebarActiveHosts" }),
+    ).toBeNull();
+    expect(inboxLink().getAttribute("href")).toBe("/remote/test/inbox");
+    expect(container.querySelector("[data-multi-host-recent]")).toBeNull();
+    expect(last24HourIds(container)).toEqual(["current-host-only"]);
   });
 });

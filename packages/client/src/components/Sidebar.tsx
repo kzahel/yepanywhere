@@ -58,6 +58,10 @@ import {
   type SidebarSectionKey,
 } from "./sidebarSectionExpansion";
 import { getSessionDisplayTitle } from "../utils";
+import { groupSidebarDuplicateSessions } from "./sidebarDuplicateSessions";
+import { useMultiHostSidebar } from "../hooks/useMultiHostSidebar";
+import { MultiHostSidebarControl } from "./MultiHostSidebarControl";
+import { MultiHostSidebarRecent } from "./MultiHostSidebarRecent";
 import { AgentsNavItem } from "./AgentsNavItem";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
@@ -90,14 +94,6 @@ type SidebarSessionItem = GlobalSessionItem & {
 };
 const EMPTY_RECORDS: readonly SessionCollectionRecord[] = [];
 
-/**
- * Live sessions must remain visible even when another row shares their title.
- * Activity affects badges and duplicate protection, never sidebar chronology.
- */
-function isActiveSession(session: GlobalSessionItem): boolean {
-  return session.activity === "in-turn" || session.activity === "waiting-input";
-}
-
 function sessionCollectionRecordsToSidebarSessionItems(
   records: readonly SessionCollectionRecord[],
 ): SidebarSessionItem[] {
@@ -120,46 +116,6 @@ function getSidebarRowActivity(
     return undefined;
   }
   return session.activity;
-}
-
-function duplicateGroupingTitle(session: GlobalSessionItem): string {
-  return (
-    session.customTitle ??
-    session.fullTitle ??
-    session.title ??
-    session.initialPrompt ??
-    ""
-  );
-}
-
-function duplicateGroupingKey(session: GlobalSessionItem): string | null {
-  const title = duplicateGroupingTitle(session).trim();
-  if (!title) return null;
-  const normalizedTitle = title.replace(/\s+/g, " ").toLowerCase();
-  return `${session.provider || "unknown"}|${session.projectId}|${normalizedTitle}`;
-}
-
-function updatedAtMs(session: GlobalSessionItem): number {
-  return new Date(session.updatedAt).getTime();
-}
-
-function duplicateRepresentativeRank(session: GlobalSessionItem): number {
-  if (session.isArchived) return 0;
-  if (session.isStarred) return 3;
-  if (session.ownership?.owner === "external") return 2;
-  return 1;
-}
-
-function compareDuplicateRepresentative(
-  a: GlobalSessionItem,
-  b: GlobalSessionItem,
-): number {
-  const rankDiff =
-    duplicateRepresentativeRank(b) - duplicateRepresentativeRank(a);
-  if (rankDiff !== 0) return rankDiff;
-  const messageCountDiff = (b.messageCount || 0) - (a.messageCount || 0);
-  if (messageCountDiff !== 0) return messageCountDiff;
-  return updatedAtMs(b) - updatedAtMs(a);
 }
 
 // Named with a `debugLog` prefix so the console-chatter scanner treats its
@@ -305,6 +261,7 @@ export function Sidebar({
 
   // Global inbox count. Title badge updates are owned by the app shell.
   const { needsAttention: inboxCount } = useInboxCounts();
+  const multiHost = useMultiHostSidebar(basePath, inboxCount);
   const {
     projects,
     complete: projectsComplete,
@@ -752,77 +709,16 @@ export function Sidebar({
     [projectQueues.moveItemToTop, resumingPendingQueueItemIds, showToast, t],
   );
 
-  // Client-side duplicate-title hiding is deliberately fail-open. It only
-  // hides unrelated exact-title idle rows when a user-facing representative is
-  // also visible in this section.
+  // Duplicate-title hiding is fail-open (see sidebarDuplicateSessions.ts).
   const [showHiddenRecent, setShowHiddenRecent] = useState(false);
   const [showHiddenOlder, setShowHiddenOlder] = useState(false);
-
   const groupDuplicateSessions = useCallback(
-    (sessions: SidebarSessionItem[]) => {
-      const groups = new Map<string, SidebarSessionItem[]>();
-      for (const s of sessions) {
-        const key = duplicateGroupingKey(s);
-        if (!key) continue;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key)?.push(s);
-      }
-
-      const visibleIds = new Set<string>();
-      const hidden: GlobalSessionItem[] = [];
-      for (const s of sessions) {
-        const key = duplicateGroupingKey(s);
-        const group = key ? groups.get(key) : undefined;
-        if (!group || group.length === 1) {
-          visibleIds.add(s.id);
-        }
-      }
-
-      for (const arr of groups.values()) {
-        if (arr.length <= 1) continue;
-
-        const groupSessionIds = new Set(arr.map((session) => session.id));
-        const sourceIdsInGroup = new Set(
-          arr.flatMap((session) =>
-            [session.parentSessionId, session.forkedFromSessionId].filter(
-              (id): id is string =>
-                typeof id === "string" && groupSessionIds.has(id),
-            ),
-          ),
-        );
-        const protectedRows = arr.filter(
-          (session) =>
-            session.id === currentSessionId ||
-            isActiveSession(session) ||
-            projectQueuedSessionIds.has(session.id) ||
-            session.ownership?.owner === "self" ||
-            Boolean(session.parentSessionId) ||
-            Boolean(session.forkedFromSessionId) ||
-            sourceIdsInGroup.has(session.id),
-        );
-        for (const session of protectedRows) {
-          visibleIds.add(session.id);
-        }
-
-        const hidable = arr.filter((session) => !visibleIds.has(session.id));
-        if (hidable.length <= 1) {
-          for (const session of hidable) {
-            visibleIds.add(session.id);
-          }
-          continue;
-        }
-
-        const sorted = [...hidable].sort(compareDuplicateRepresentative);
-        const selected = sorted[0];
-        if (!selected) continue;
-        visibleIds.add(selected.id);
-        hidden.push(...sorted.slice(1));
-      }
-
-      const visible = sessions.filter((session) => visibleIds.has(session.id));
-      const hiddenIds = new Set(hidden.map((session) => session.id));
-      return { visible, hidden: sessions.filter((s) => hiddenIds.has(s.id)) };
-    },
+    (sessions: SidebarSessionItem[]) =>
+      groupSidebarDuplicateSessions(
+        sessions,
+        currentSessionId,
+        projectQueuedSessionIds,
+      ),
     [currentSessionId, projectQueuedSessionIds],
   );
 
@@ -1104,10 +1000,10 @@ export function Sidebar({
           {/* Navigation items that scroll with content */}
           <SidebarNavSection>
             <SidebarNavItem
-              to="/inbox"
+              to={multiHost.inboxTo}
               icon={SidebarIcons.inbox}
               label={t("sidebarInbox")}
-              badge={inboxCount}
+              badge={multiHost.inboxBadge}
               accessory={
                 <SessionAsyncQuestionsButton
                   basePath={basePath}
@@ -1115,7 +1011,7 @@ export function Sidebar({
                 />
               }
               onClick={onNavigate}
-              basePath={basePath}
+              basePath={multiHost.inboxBasePath}
             />
             <SidebarNavItem
               to="/sessions"
@@ -1210,7 +1106,10 @@ export function Sidebar({
               />
             )}
             {/* Relay-connected Switch Host uses nav-item markup so the mini rail stays icon-only. */}
-            {remoteConnection && (
+            {multiHost.enabled && (
+              <MultiHostSidebarControl onNavigate={onNavigate} />
+            )}
+            {remoteConnection && !multiHost.enabled && (
               <SidebarNavButton
                 data-sidebar-switch-host
                 onClick={handleSwitchHost}
@@ -1382,7 +1281,14 @@ export function Sidebar({
             ),
           )}
 
-          {displayed.recent.length > 0 && (
+          {multiHost.enabled && (
+            <MultiHostSidebarRecent
+              currentSessionId={currentSessionId}
+              onNavigate={onNavigate}
+              visible={!isDesktop || !isCollapsed}
+            />
+          )}
+          {!multiHost.mergedRecent && displayed.recent.length > 0 && (
             <div className={sidebarStyles.sidebarSection} data-sidebar-section>
               <SidebarSectionHeader
                 title={t("sidebarSectionLast24Hours")}
@@ -1494,7 +1400,8 @@ export function Sidebar({
             </div>
           )}
 
-          {displayed.starred.length === 0 &&
+          {!multiHost.mergedRecent &&
+            displayed.starred.length === 0 &&
             pendingProjectQueueItems.length === 0 &&
             displayed.recent.length === 0 &&
             displayed.older.length === 0 &&

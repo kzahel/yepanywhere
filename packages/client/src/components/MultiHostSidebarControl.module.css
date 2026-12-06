@@ -1,0 +1,23 @@
+.icon {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.alertDot {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: -3px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--warning-color);
+  box-shadow: 0 0 0 1px var(--bg-surface);
+}
+
+.icons {
+  overflow: hidden;
+  max-inline-size: 4.5em;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}

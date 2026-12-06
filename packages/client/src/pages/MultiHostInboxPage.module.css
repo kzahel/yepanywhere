@@ -1,0 +1,213 @@
+/*
+ * Merged multi-host Inbox (docs/tactical/203). Tier header colors follow the
+ * single-host Inbox; every row carries its host marker.
+ */
+
+.root {
+  padding-top: var(--space-2);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.chips {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chipName {
+  overflow: hidden;
+  max-inline-size: 10rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbarActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.section {
+  margin-bottom: var(--space-2);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--border-color);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.tierAttention .sectionHeader {
+  border-left-color: var(--attention-color);
+  color: var(--attention-color);
+}
+
+.tierActive .sectionHeader {
+  border-left-color: var(--thinking-color);
+  color: var(--thinking-color);
+}
+
+.tierRecent .sectionHeader {
+  border-left-color: var(--success-color);
+  color: var(--success-color);
+}
+
+.tierUnread .sectionHeader {
+  border-left-color: var(--link-color);
+  color: var(--link-color);
+}
+
+.tierMuted .sectionHeader {
+  border-left-color: var(--text-dimmed);
+  color: var(--text-muted);
+}
+
+.sectionEmpty {
+  margin: 0;
+  padding-left: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 1px;
+}
+
+.rowMain {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.rowTitle {
+  overflow: hidden;
+  font-size: var(--font-size-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowMeta {
+  display: flex;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.rowProject {
+  overflow: hidden;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+}
+
+.rowEnd {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.unreadDot {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background: var(--link-color);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 48px 16px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.empty h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-lg);
+}
+
+.empty p {
+  margin: 0;
+  font-size: var(--font-size-base);
+}
+
+.standalone {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100dvh;
+  max-inline-size: 960px;
+  margin: 0 auto;
+  background: var(--bg-surface);
+}
+
+.standaloneHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.standaloneTitle {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}

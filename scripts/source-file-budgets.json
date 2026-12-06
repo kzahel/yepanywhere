@@ -30,9 +30,6 @@
     "packages/client/src/components/NewSessionForm.tsx": {
       "maxLines": 2661
     },
-    "packages/client/src/components/Sidebar.tsx": {
-      "maxLines": 1530
-    },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "maxLines": 1562
     },

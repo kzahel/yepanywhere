@@ -107,6 +107,12 @@ const ConversationPreviewPage = lazy(() =>
 const loadMultiHostMonitorPageModule = cachedModule(
   () => import("./pages/MultiHostMonitorPage"),
 );
+const loadMultiHostInboxGateModule = cachedModule(
+  () => import("./pages/MultiHostInboxGate"),
+);
+const loadMultiHostInboxPageModule = cachedModule(
+  () => import("./pages/MultiHostInboxPage"),
+);
 const loadProjectSessionsRedirectModule = cachedModule(
   () => import("./pages/ProjectSessionsRedirect"),
 );
@@ -140,6 +146,11 @@ const ConnectionGate = preloadableComponent(async () => ({
 const RemoteApp = preloadableComponent(async () => ({
   default: (await loadRemoteAppModule()).RemoteApp,
 }));
+const MultiHostInboxGate = lazy(() =>
+  loadMultiHostInboxGateModule().then(({ MultiHostInboxGate }) => ({
+    default: MultiHostInboxGate,
+  })),
+);
 const UnauthenticatedGate = lazy(() =>
   loadRemoteAppModule().then(({ UnauthenticatedGate }) => ({
     default: UnauthenticatedGate,
@@ -230,6 +241,16 @@ const MultiHostMonitorPage = lazy(() =>
     default: MultiHostMonitorPage,
   })),
 );
+const MultiHostInboxPage = lazy(() =>
+  loadMultiHostInboxPageModule().then(({ MultiHostInboxPage }) => ({
+    default: MultiHostInboxPage,
+  })),
+);
+const MultiHostInboxStandalonePage = lazy(() =>
+  loadMultiHostInboxPageModule().then(({ MultiHostInboxStandalonePage }) => ({
+    default: MultiHostInboxStandalonePage,
+  })),
+);
 const ProjectSessionsRedirect = lazy(() =>
   loadProjectSessionsRedirectModule().then(({ ProjectSessionsRedirect }) => ({
     default: ProjectSessionsRedirect,
@@ -311,6 +332,8 @@ const initialRemoteModuleLoaders: Record<
   issuesPage: loadIssuesPageModule,
   layouts: loadLayoutsModule,
   legacyRelayRouteRedirect: loadLegacyRelayRouteRedirectModule,
+  multiHostInboxGate: loadMultiHostInboxGateModule,
+  multiHostInboxPage: loadMultiHostInboxPageModule,
   multiHostMonitorPage: loadMultiHostMonitorPageModule,
   newSessionPage: loadNewSessionPageModule,
   projectSessionsRedirect: loadProjectSessionsRedirectModule,
@@ -525,6 +548,31 @@ const app = (
                     {/* Direct mode — requires connection, no relay username in URL */}
                     <Route element={routeModule(<ConnectionGate />)}>
                       {APP_ROUTES}
+                    </Route>
+
+                    {/* Experimental merged Inbox across active relay hosts. */}
+                    <Route
+                      path="/-/inbox"
+                      element={routeModule(
+                        <MultiHostInboxGate
+                          standalone={routeModule(
+                            <MultiHostInboxStandalonePage />,
+                          )}
+                        />,
+                      )}
+                    >
+                      <Route
+                        element={
+                          <RouteModule>
+                            <NavigationLayout />
+                          </RouteModule>
+                        }
+                      >
+                        <Route
+                          index
+                          element={routeModule(<MultiHostInboxPage />)}
+                        />
+                      </Route>
                     </Route>
 
                     {/* Canonical relay routes live under a reserved namespace. */}

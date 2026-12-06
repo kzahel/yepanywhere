@@ -21,11 +21,14 @@ import { IconButton } from "../components/ui/Button";
 import { confirmDialog } from "../components/ui/ConfirmDialog";
 import { Spinner } from "../components/ui/Spinner";
 import { YepAnywhereLogo } from "../components/YepAnywhereLogo";
+import { useOptionalMultiHostWorkspaceController } from "../contexts/MultiHostWorkspaceControllerContext";
 import { useRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { signInRequiredState } from "../hooks/useSignInRequiredNotice";
 import { useI18n } from "../i18n";
 import { loadSavedHosts, removeHost, type SavedHost } from "../lib/hostStorage";
 import { relayEndpoints } from "../lib/connection/relayEndpoints";
+import { relayRouteHostState } from "../lib/relayRouteHost";
+import { getRelayBasePath } from "../lib/remoteRoutePaths";
 
 type HostStatus = "online" | "offline" | "checking" | "unknown";
 
@@ -57,6 +60,7 @@ export function HostPickerPage() {
   const navigate = useNavigate();
   const { isAutoResuming, connectViaRelay, connect, setCurrentHostId } =
     useRemoteConnection();
+  const workspace = useOptionalMultiHostWorkspaceController();
   const [hosts, setHosts] = useState<SavedHost[]>([]);
   const [hostStatuses, setHostStatuses] = useState<HostStatusMap>({});
   const [connectingHostId, setConnectingHostId] = useState<string | null>(null);
@@ -129,6 +133,15 @@ export function HostPickerPage() {
             throw new Error(t("hostPickerMissingRelayConfiguration"));
           }
 
+          // A host the multi-host workspace already holds warm opens on its
+          // relay route, whose gate borrows the pooled lease instead of
+          // dialing a duplicate socket.
+          if (workspace?.getWarmConnection(host.id)) {
+            navigate(`${getRelayBasePath(host.relayUsername)}/projects`, {
+              state: relayRouteHostState(host.id),
+            });
+            return;
+          }
           // If host has a session, try to use it for auto-resume
           // Otherwise, navigate to relay login pre-filled
           if (host.session) {
@@ -184,7 +197,7 @@ export function HostPickerPage() {
         setConnectingHostId(null);
       }
     },
-    [connectViaRelay, connect, navigate, setCurrentHostId, t],
+    [connectViaRelay, connect, navigate, setCurrentHostId, t, workspace],
   );
 
   // Delete a host

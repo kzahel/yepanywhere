@@ -1,0 +1,50 @@
+.icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25em;
+  line-height: 1;
+}
+
+.pill {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 9rem;
+}
+
+.pillText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background: var(--text-dimmed);
+}
+
+.dotConnected {
+  background: var(--success-color);
+}
+
+.dotConnecting {
+  background: var(--attention-color);
+}
+
+.dotOffline {
+  background: var(--error-color);
+}
+
+.dotSignIn {
+  background: var(--warning-color);
+}
+
+.dotPaused {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-dimmed);
+}

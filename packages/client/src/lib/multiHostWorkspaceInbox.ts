@@ -63,6 +63,18 @@ export function retainBackgroundInbox(
   runtime: YaSourceRuntime,
   options: BackgroundInboxOptions = {},
 ): () => void {
+  return retainWhileBackground(runtime, keepInboxLive, options);
+}
+
+/**
+ * Run `keepLive` for the host only while it is not the route's current
+ * source, whose own readers own its queries. The release stops it.
+ */
+export function retainWhileBackground(
+  runtime: YaSourceRuntime,
+  keepLive: (runtime: YaSourceRuntime) => () => void,
+  options: BackgroundInboxOptions = {},
+): () => void {
   const getCurrent =
     options.getCurrentSourceKey ?? getCurrentClientSummarySourceKey;
   const subscribeCurrent =
@@ -71,7 +83,7 @@ export function retainBackgroundInbox(
   const sync = () => {
     const background = getCurrent() !== runtime.sourceKey;
     if (background && !stop) {
-      stop = keepInboxLive(runtime);
+      stop = keepLive(runtime);
     } else if (!background && stop) {
       stop();
       stop = null;

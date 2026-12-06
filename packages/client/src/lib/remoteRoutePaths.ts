@@ -18,10 +18,33 @@ export interface RemoteRouteLocationParts {
 
 export const RELAY_ROUTE_PREFIX = "/-/relay";
 
+/** The experimental merged Inbox across active hosts (docs/tactical/203). */
+export const MULTI_HOST_INBOX_PATH = "/-/inbox";
+
+export function isMultiHostInboxPath(pathname: string): boolean {
+  return (
+    pathname === MULTI_HOST_INBOX_PATH ||
+    pathname === `${MULTI_HOST_INBOX_PATH}/`
+  );
+}
+
 function isDirectAppRoutePath(pathname: string): boolean {
   if (pathname === "/") return true;
   const firstSegment = pathname.split("/")[1];
   return firstSegment ? isDirectAppRouteSegment(firstSegment) : false;
+}
+
+/**
+ * Whether the route's gate reuses the tab's current connection: relay and
+ * direct app routes and the merged Inbox. Login, share and other routes
+ * leave it unused.
+ */
+export function routeReusesConnection(pathname: string): boolean {
+  return (
+    isMultiHostInboxPath(pathname) ||
+    isDirectAppRoutePath(pathname) ||
+    getRelayUsernameFromRoute(pathname) !== null
+  );
 }
 
 export function getRelayBasePath(relayUsername: string): string {
@@ -138,12 +161,20 @@ export function getRelayCanonicalRedirectTarget(
 export function getSafeRemoteReturnTarget(
   returnTo: string | null | undefined,
   relayUsername: string | null | undefined,
+  options: {
+    /** The multi-host workspace is on, so the merged Inbox is a target. */
+    multiHostInbox?: boolean;
+  } = {},
 ): string | null {
   const target = parseSafeRouteTarget(returnTo);
   if (!target) return null;
 
   if (target.pathname === "/login" || target.pathname.startsWith("/login/")) {
     return null;
+  }
+
+  if (isMultiHostInboxPath(target.pathname)) {
+    return options.multiHostInbox ? formatRouteTarget(target) : null;
   }
 
   if (!relayUsername) {
@@ -165,18 +196,26 @@ export function getSafeRemoteReturnTarget(
   return isActiveRelayTarget ? formatRouteTarget(target) : null;
 }
 
-/** An explicit relay sign-in/handoff must not land in another active source. */
+/**
+ * An explicit relay sign-in/handoff must not land in another active source,
+ * nor in another account on it: the form signs in as `as`, else as the relay
+ * username, so a tab authenticated as a different principal stays on it.
+ * Callers that do not know the authenticated principal omit it.
+ */
 export function matchesRelayLoginTarget(
   location: RemoteRouteLocationParts,
   currentRelayUsername: string | null,
   currentUrl: string | null,
+  currentIdentity?: string | null,
 ): boolean {
   if (location.pathname !== "/login/relay") return true;
   const params = new URLSearchParams(location.search);
   const username = params.get("u");
   const relayUrl = params.get("r");
+  const identity = params.get("as") || username;
   return (
     (!username || username === currentRelayUsername) &&
-    (!relayUrl || relayUrl === currentUrl)
+    (!relayUrl || relayUrl === currentUrl) &&
+    (!identity || !currentIdentity || identity === currentIdentity)
   );
 }

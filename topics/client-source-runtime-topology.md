@@ -289,7 +289,8 @@ fallback.
 
 [Plan 203](../docs/tactical/203-experimental-multi-host-workspace.md) adds a
 default-off remote web workspace. Slice 1 provides the opt-in and the
-persistent pool; later slices add the merged Inbox and host selectors.
+persistent pool; Slice 2 adds the merged Inbox, the Active Hosts dialog and
+the sidebar wiring; Slice 3 adds host selectors.
 
 - Settings → Development shows the opt-in only in the remote web app. Local
   mode and the native WebView shell do not offer it.
@@ -334,6 +335,38 @@ persistent pool; later slices add the merged Inbox and host selectors.
 - Saved-host changes reconcile without reconnecting unaffected healthy hosts:
   a newly signed-in or re-checked host connects, a removed or unchecked host
   is released, and an unchanged offline host waits for an explicit retry.
+- `/-/inbox` merges the Inbox tiers of every checked host that holds a live
+  runtime. Each row carries its host and source key, so equal project or
+  session ids on two hosts stay separate rows that open on their own host.
+  Rows show the host's live marker, or its display name when it has none.
+  Unchecking a host, or the host going offline, removes its rows at once.
+  The route never dials: it borrows only a warm checked lease (the route's
+  host, the last active host, or the first connected host) and binds the
+  shell's current source to it, so the sidebar and host-scoped links use
+  that host. Generic auto-resume waits while the route is shown. Unchecking
+  the borrowed host moves the route to another warm checked host, or to the
+  standalone view (host status, Retry and Sign in without a sidebar) when
+  none is ready; leaving for a route that does not reuse the connection
+  (login, share) releases the borrow. With the opt-in off it redirects to
+  the single-host Inbox.
+- Saved hosts may share a relay username across relays or accounts, so
+  multi-host links carry the saved host id: the `?host=` filter holds it
+  (an unambiguous relay username still matches), and relay links put it in
+  route state, which the relay gate uses to pick, and stick to, that host.
+  A filter naming no checked host is removed from the URL. Sign in opens
+  the host's relay login form with its saved account, and the login
+  returns to `/-/inbox` while the workspace is on.
+- While on, the sidebar replaces Switch Host with an Active Hosts control,
+  points Inbox at `/-/inbox` with the attention count of all live hosts, and
+  offers an `All active hosts` / `Current host` Recent scope. Until the user
+  chooses, the scope is all hosts on `/-/inbox` and the current host
+  elsewhere. `All active hosts` keeps one 30-row Recent page live for each
+  other live host, read once and then on that host's session activity
+  (debounced, reference counted, released when the scope or host goes), so
+  recently updated read sessions appear without polling. Any surface opens
+  the one Active Hosts dialog through
+  `openActiveHostsDialog()`; `Add / Manage Hosts` leaves the route's borrow
+  without signing out any pooled host.
 
 ## Concurrent Runtime Cost
 

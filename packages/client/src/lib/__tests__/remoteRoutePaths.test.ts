@@ -193,6 +193,17 @@ describe("getSafeRemoteReturnTarget", () => {
       getSafeRemoteReturnTarget("/login?returnTo=/projects", "macbook"),
     ).toBe(null);
   });
+
+  it("returns to the merged Inbox only while the multi-host workspace is on", () => {
+    const target = "/-/inbox?host=host-1&view=compact";
+    expect(
+      getSafeRemoteReturnTarget(target, "macbook", { multiHostInbox: true }),
+    ).toBe(target);
+    expect(
+      getSafeRemoteReturnTarget("/-/inbox/", null, { multiHostInbox: true }),
+    ).toBe("/-/inbox/");
+    expect(getSafeRemoteReturnTarget(target, "macbook")).toBe(null);
+  });
 });
 
 describe("explicit relay login targets", () => {
@@ -208,6 +219,26 @@ describe("explicit relay login targets", () => {
       matchesRelayLoginTarget(location, "studio", "wss://public.test/ws"),
     ).toBe(false);
     expect(matchesRelayLoginTarget(location, null, null)).toBe(false);
+  });
+  it("keeps another account's sign-in form on the same relay and machine", () => {
+    const expired = {
+      pathname: "/login/relay",
+      search: "?u=studio&r=wss%3A%2F%2Fprivate.test%2Fws&as=limited",
+    };
+    const url = "wss://private.test/ws";
+    expect(matchesRelayLoginTarget(expired, "studio", url, "studio")).toBe(
+      false,
+    );
+    expect(matchesRelayLoginTarget(expired, "studio", url, "limited")).toBe(
+      true,
+    );
+    // Without `as` the form signs in as the relay username (the owner).
+    expect(matchesRelayLoginTarget(location, "studio", url, "limited")).toBe(
+      false,
+    );
+    expect(matchesRelayLoginTarget(location, "studio", url, "studio")).toBe(
+      true,
+    );
   });
   it("allows the exact signed-in target and ordinary unspecified login", () => {
     expect(
