@@ -1275,7 +1275,8 @@ export const SessionListItem = memo(function SessionListItem({
               strokeWidth="2"
               aria-hidden="true"
             >
-              <path d="M5 21V3m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0" />
+              <rect x="2" y="4" width="20" height="16" rx="2" />
+              <path d="m3 6 9 7 9-7" />
             </svg>
           </Link>
         )}

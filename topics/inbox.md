@@ -162,7 +162,7 @@ identity. YA does not infer provenance from transcript text.
 acknowledgement tombstone to prevent replay from raising the same flag again.
 Session collections, detail, and Inbox expose pending `nonHumanUserTurn` or
 explicit `null`; an omitted field means unknown and does not erase known state.
-A pending receipt keeps a clickable flag on session rows, including Inbox
+A pending receipt shows a clickable envelope on session rows, including Inbox
 rows, but does not change tier selection or contribute to the sidebar Inbox
 badge or browser-tab title count. Flagged sessions follow the same Active,
 Recent and Unread rules as other sessions; an old/read session is not pulled
@@ -186,9 +186,9 @@ Without the capability, clients show no delivery flag and send no delivery
 acknowledgement field. The server must be updated for delivery tracking;
 surviving provider workers retain their original adapter code until replaced.
 Exact links also depend on stable live-to-saved user-message identity. Claude
-UUIDs and Codex `clientUserMessageId` provide it; Pi's native saved node IDs do
-not currently map to its live echo UUID. That known limitation, which leaves
-the receipt pending when lookup fails, is tracked in
+UUIDs and Codex `clientUserMessageId` provide it. Pi's saved node IDs and
+Antigravity's saved step IDs can differ from YA's delivery UUID. A failed
+lookup leaves the receipt pending. See
 [provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
 
 ## Startup Snapshot And Progressive Reconciliation
