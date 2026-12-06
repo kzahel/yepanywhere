@@ -1,9 +1,16 @@
-import { describeAntigravityCandidate } from "./antigravity-launch.js";
+import {
+  antigravityCandidatePaths,
+  describeAntigravityCandidate,
+} from "./antigravity-launch.js";
 import { getCliInstallationService } from "../cli-installation-context.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import {
+  processTreeSpawnOptions,
+  signalProcessTree,
+  terminateWindowsProcessTree,
+} from "../../utils/processTree.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   AntigravityVersionError,
@@ -242,26 +249,12 @@ export interface AntigravityRuntimeCommand {
 
 /** Synchronous so the store path can be derived wherever it is needed. */
 export function resolveAntigravityRuntime(): AntigravityRuntimeCommand | null {
-  // The preview's process-group teardown is qualified only on POSIX hosts.
-  if (process.platform === "win32") return null;
   const explicit =
     process.env.ANTIGRAVITY_ACP_PATH ??
     getCliInstallationService()?.selectedPath("antigravity");
-  const candidates = explicit
-    ? [explicit]
-    : (process.env.PATH ?? "")
-        .split(delimiter)
-        .filter(Boolean)
-        .map((directory) => join(directory, "agy"));
-  for (const candidate of candidates) {
-    try {
-      accessSync(candidate, constants.X_OK);
-      const descriptor = describeAntigravityCandidate(candidate);
-      if (descriptor.error) continue;
-      return descriptor.launch;
-    } catch {
-      /* Continue PATH discovery; an explicit path never falls back. */
-    }
+  for (const candidate of antigravityCandidatePaths(explicit)) {
+    const descriptor = describeAntigravityCandidate(candidate);
+    if (!descriptor.error) return descriptor.launch;
   }
   return null;
 }
@@ -272,6 +265,10 @@ export async function findAntigravityRuntime(): Promise<AntigravityRuntimeComman
 
 /** A JSON-RPC error response: the runtime is an ACP peer. */
 class AcpErrorResponse extends Error {}
+
+// A one-second taskkill deadline expired during a loaded Windows test run.
+// The shared Stop verifier allows five seconds for the whole abort.
+const WINDOWS_STOP_TIMEOUT_MS = 3_000;
 
 /** A request ID as JSON-RPC allows it. `agy` sends strings; YA sends numbers. */
 const isJsonRpcId = (id: unknown): id is JsonRpcId =>
@@ -316,6 +313,8 @@ export class AntigravityRuntime {
     }
   >();
   private exited: Promise<void> = Promise.resolve();
+  private stopping?: Promise<void>;
+  private windowsTreeTerminationPending = false;
   private stopped = false;
   // Aborted only by the owner's close(), never by an internal failure.
   private readonly cancelled = new AbortController();
@@ -352,6 +351,10 @@ export class AntigravityRuntime {
     );
   }
 
+  get ownsProcessTree(): boolean {
+    return this.alive || this.windowsTreeTerminationPending;
+  }
+
   async connect(
     command: string,
     cwd: string,
@@ -373,7 +376,8 @@ export class AntigravityRuntime {
       cwd,
       env: spawnEnv,
       stdio: ["pipe", "pipe", "pipe"],
-      detached: process.platform !== "win32",
+      ...processTreeSpawnOptions,
+      windowsHide: true,
     });
     const child = this.child;
     this.exited = new Promise<void>((done) => {
@@ -392,7 +396,7 @@ export class AntigravityRuntime {
       buffer += chunk;
       if (Buffer.byteLength(buffer, "utf8") > 16 * 1024 * 1024) {
         this.fail(new Error("Antigravity protocol frame exceeds 16 MiB"));
-        void this.shutdown();
+        void this.shutdown().catch(() => {});
         return;
       }
       let end = buffer.indexOf("\n");
@@ -408,14 +412,14 @@ export class AntigravityRuntime {
             throw new Error("Expected a JSON-RPC object");
         } catch {
           this.fail(new Error("Invalid Antigravity protocol response"));
-          void this.shutdown();
+          void this.shutdown().catch(() => {});
           return;
         }
         try {
           this.receive(message);
         } catch (error) {
           this.fail(error instanceof Error ? error : new Error(String(error)));
-          void this.shutdown();
+          void this.shutdown().catch(() => {});
           return;
         }
       }
@@ -572,7 +576,7 @@ export class AntigravityRuntime {
           timer = setTimeout(() => {
             this.settle(id);
             reject(new Error(`Antigravity ${method} timed out`));
-            void this.shutdown();
+            void this.shutdown().catch(() => {});
           }, timeoutMs);
         try {
           this.send({ jsonrpc: "2.0", id, method, params });
@@ -634,28 +638,37 @@ export class AntigravityRuntime {
   /** Stop the runtime, including a version probe in progress, and wait for both. */
   async close(): Promise<void> {
     this.cancelled.abort();
-    await this.shutdown();
-    await this.versionProbe;
+    try {
+      await this.shutdown();
+    } finally {
+      await this.versionProbe;
+    }
   }
 
-  private async shutdown(): Promise<void> {
-    if (this.stopped) return this.exited;
+  private shutdown(): Promise<void> {
+    this.stopping ??= this.stopChild();
+    return this.stopping;
+  }
+
+  private async stopChild(): Promise<void> {
     this.stopped = true;
     this.fail(new Error("Antigravity runtime closed"));
-    const pid = this.child?.pid;
-    const kill = (signal: NodeJS.Signals) => {
-      if (!pid) return;
-      try {
-        if (process.platform === "win32") this.child?.kill(signal);
-        else process.kill(-pid, signal);
-      } catch {
-        /* Already exited. */
-      }
-    };
-    kill("SIGTERM");
-    const escalation = setTimeout(() => kill("SIGKILL"), 2_000);
+    const child = this.child;
+    let escalation: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (child && process.platform === "win32") {
+        // Stop verification must wait for taskkill even after the leader exits.
+        this.windowsTreeTerminationPending = this.alive;
+        await terminateWindowsProcessTree(child, WINDOWS_STOP_TIMEOUT_MS);
+      } else if (child) {
+        signalProcessTree(child, "SIGTERM");
+        escalation = setTimeout(
+          () => signalProcessTree(child, "SIGKILL"),
+          2_000,
+        );
+      }
       await this.exited;
+      this.windowsTreeTerminationPending = false;
     } finally {
       clearTimeout(escalation);
       this.onUpdate = undefined;

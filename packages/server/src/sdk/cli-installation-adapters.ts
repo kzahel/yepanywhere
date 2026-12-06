@@ -1,11 +1,14 @@
-import { describeAntigravityCandidate } from "./providers/antigravity-launch.js";
+import {
+  antigravityCandidatePaths,
+  describeAntigravityCandidate,
+} from "./providers/antigravity-launch.js";
 import {
   antigravityCliVersionRefusal,
   readAgyVersion,
 } from "./providers/antigravity-version.js";
 import { existsSync, realpathSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, delimiter, join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   CliCandidate,
   CliInstallationAdapter,
@@ -166,14 +169,9 @@ export const antigravityInstallationAdapter: CliInstallationAdapter = {
   contextKey: () =>
     JSON.stringify([process.platform, process.arch, process.env.PATH]),
   async discover(explicit) {
-    if (process.platform === "win32") return [];
-    const paths = explicit
-      ? [explicit]
-      : (process.env.PATH ?? "")
-          .split(delimiter)
-          .filter(Boolean)
-          .map((dir) => join(dir, "agy"))
-          .filter(existsSync);
+    const paths = antigravityCandidatePaths(explicit).filter(
+      (path) => explicit || existsSync(path),
+    );
     const candidates = [...new Set(paths)]
       .slice(0, 64)
       .map(describeAntigravityCandidate);

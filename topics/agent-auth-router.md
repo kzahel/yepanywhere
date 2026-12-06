@@ -926,8 +926,9 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
 - **Session-scoped loopback proxy.** `agy acp` cannot send a custom auth header
   and sends its own bearer token to Cloud Code and Google UserInfo. For each
   routed Antigravity session, YA prepares a private profile under
-  `<dataDir>/agent-auth-router/antigravity-home` (`0700` dir, `0600` placeholder
-  `aar_local_*` marker — refusing any real Google OAuth credential), starts a
+  `<dataDir>/agent-auth-router/antigravity-home` (owner-only permissions on
+  POSIX, inherited data-directory ACLs on Windows, and an `aar_local_*`
+  marker that refuses any real Google OAuth credential), starts a
   session-scoped loopback HTTP proxy on `127.0.0.1:0` holding only that
   session's AAR gateway token in memory, and launches `agy acp` with
   `--cloud_code_endpoint http://127.0.0.1:<port>` and `--gemini-dir <profileDir>`.

@@ -11,8 +11,8 @@ history retains its original provider and identity.
 Evidence below is from YA `eb520d058`. The
 [scripted native test target](native-provider-testing.md) is `agy` 1.5.13.
 Live Gemini 3.8 Flash Low probes used `agy` 1.5.14 on macOS arm64. Linux has
-scripted native coverage. Windows execution remains unavailable pending native
-child-tree teardown qualification. YA runs `agy` 1.5.13 or later only; see
+scripted native coverage. Windows support was added separately on 2026-12-06.
+YA runs `agy` 1.5.13 or later only; see
 [supported runtime](#supported-runtime).
 
 | Surface | Current support and limits |
@@ -46,8 +46,7 @@ the floor and the update path. Auto marks the `agy` that a launch actually
 runs, the first runnable one on `PATH`, even when it is below the floor; select
 another installation explicitly to use it.
 Offline execution verification is currently unsupported and is reported as such,
-separately from authentication or an execution failure. No Windows support or new
-provider authentication/update mechanism is introduced by the selector.
+separately from authentication or an execution failure.
 
 ## Native installation and authentication
 
@@ -57,6 +56,13 @@ reuses the CLI's saved login and its `antigravity-cli` store. YA finds `agy` on
 whatever it names as `agy acp`. An explicit path never falls back to another
 installation. YA launches the resolved target of an executable symlink. YA does
 not download, update or reconfigure the runtime.
+
+On Windows, discovery looks for the native `agy.exe` on `PATH`. Direct and
+routed launches use the same executable and process-tree teardown. When Stop
+or a hard abort ends a live ACP owner, YA forces its Windows process tree to
+exit and waits for the termination command and ACP stream closure. Windows
+tree termination requires a live root; recovery of descendants after an
+unexpected root or YA server exit is outside this guarantee.
 
 ### Supported runtime
 
@@ -94,7 +100,8 @@ An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 reaches the 30-second initialize timeout), YA runs `agy --version` once. That
 probe gets YA's provider environment without YA's own credentials, has three
 seconds, and is killed with its process group on its deadline or when the
-owner stops the runtime; YA waits for it to exit either way. YA signals the
+owner stops the runtime (with its process tree on Windows); YA waits for it
+to exit either way. On POSIX, YA signals the
 group only while its id is anchored: on deadline or stop while the command is
 still running, and once as the command's exit is handled, so same-group
 helpers die whether or not they hold its output. After that YA sends no

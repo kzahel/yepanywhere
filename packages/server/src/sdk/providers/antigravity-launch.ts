@@ -1,5 +1,15 @@
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { CliCandidate } from "../../services/CliInstallationService.js";
+
+export function antigravityCandidatePaths(explicit?: string): string[] {
+  if (explicit) return [explicit];
+  const binary = process.platform === "win32" ? "agy.exe" : "agy";
+  return (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter(Boolean)
+    .map((directory) => join(directory, binary));
+}
 
 /** An `agy` executable launched as its built-in ACP server, `agy acp`. */
 export function describeAntigravityCandidate(path: string): CliCandidate {
@@ -8,6 +18,11 @@ export function describeAntigravityCandidate(path: string): CliCandidate {
   try {
     accessSync(path, constants.X_OK);
     command = realpathSync(path);
+    if (
+      !statSync(command).isFile() ||
+      (process.platform === "win32" && !/\.exe$/i.test(command))
+    )
+      throw new Error("Not a native executable");
   } catch {
     error = "Selected executable is missing or not executable";
   }

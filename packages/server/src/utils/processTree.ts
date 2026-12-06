@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile } from "node:child_process";
+import { join } from "node:path";
 import { stripYaControlPlaneCredentials } from "../sdk/providers/env-filter.js";
 
 /**
@@ -17,6 +18,42 @@ export const processTreeSpawnOptions = {
 
 const TASKKILL_TIMEOUT_MS = 1000;
 
+export async function terminateWindowsProcessTree(
+  child: ChildProcess,
+  timeoutMs = TASKKILL_TIMEOUT_MS,
+): Promise<void> {
+  // taskkill walks the tree from a live root only.
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null)
+    return;
+  const taskkill = join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "taskkill.exe",
+  );
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      taskkill,
+      ["/PID", String(child.pid), "/T", "/F"],
+      {
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+        maxBuffer: 64 * 1024,
+        windowsHide: true,
+        env: stripYaControlPlaneCredentials(process.env),
+      },
+      (error, _stdout, stderr) => {
+        if (!error) return resolve();
+        const detail = error.killed
+          ? `taskkill did not finish within ${timeoutMs}ms`
+          : stderr.trim().slice(0, 400) || `taskkill error ${error.code}`;
+        reject(
+          new Error(`Windows process tree termination failed (${detail})`),
+        );
+      },
+    );
+  });
+}
+
 /** Signal a command spawned with {@link processTreeSpawnOptions} and its descendants. */
 export function signalProcessTree(
   child: ChildProcess,
@@ -25,22 +62,7 @@ export function signalProcessTree(
   const pid = child.pid;
   if (!pid) return;
   if (process.platform === "win32") {
-    // taskkill walks the tree from a live root only.
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    execFile(
-      "taskkill",
-      ["/PID", String(pid), "/T", "/F"],
-      {
-        timeout: TASKKILL_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        maxBuffer: 1024,
-        windowsHide: true,
-        env: stripYaControlPlaneCredentials(process.env),
-      },
-      () => {
-        child.kill("SIGKILL");
-      },
-    );
+    void terminateWindowsProcessTree(child).catch(() => child.kill("SIGKILL"));
     return;
   }
   try {

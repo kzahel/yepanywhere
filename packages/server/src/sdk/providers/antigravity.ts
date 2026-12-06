@@ -452,7 +452,7 @@ export class AntigravityProvider implements AgentProvider {
       get pid() {
         return runtime.pid;
       },
-      isProcessAlive: () => runtime.alive,
+      isProcessAlive: () => runtime.ownsProcessTree,
     };
   }
 

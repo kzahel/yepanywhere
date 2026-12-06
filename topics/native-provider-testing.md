@@ -187,7 +187,12 @@ The executable sources are deterministic test dependencies:
 The complete artifact set is currently pinned for macOS arm64 and Linux x64.
 Antigravity additionally has verified artifact entries for macOS x64/Linux arm64;
 Grok's other platforms remain unqualified. Unsupported selected platforms fail
-installation explicitly. Antigravity's production Windows exclusion remains.
+installation explicitly. On Windows, the server suite exercises actual
+process-tree teardown with an ACP peer and detached grandchild. The hosted
+router smoke on Windows x64 used the installed `agy` 1.5.25 and verified an
+exact reply and explicit Stop without surviving descendants. This does not
+qualify an authenticated Direct turn. The Windows scripted lifecycle cases
+have [intermittent cold-history failures](../gaps/antigravity-windows-scripted-cold-history.md).
 An owned executable may be selected with `YEP_NATIVE_TEST_ANTIGRAVITY_PATH` or
 `YEP_NATIVE_TEST_GROK_PATH`; the same version checks still apply.
 

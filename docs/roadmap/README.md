@@ -746,6 +746,12 @@ summaries read creates SQLite sidecars, an unknown log hides its readable
 prefix; Linux and hosted CI have not run the plan's native cases
 ([after the plan](../tactical/195-antigravity-native-history.md#after-the-plan)).
 
+**Antigravity on Windows, 2026-12-06:** discovery and live session teardown
+are enabled. The hosted router smoke completed and reopened a persisted
+conversation on `agy` 1.5.25. An authenticated Direct turn and the
+[scripted cold-history cases](../../gaps/antigravity-windows-scripted-cold-history.md)
+remain open in Windows qualification.
+
 **Legacy Gemini execution retired, 2026-11-21:** `gemini` and `gemini-acp`
 leave provider discovery and execution. Both IDs remain in readable history.
 See the [retirement contract](../../topics/antigravity.md#gemini-retirement-and-optional-acp-consolidation)

@@ -3,6 +3,7 @@ import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   processTreeSpawnOptions,
   signalProcessTree,
+  terminateWindowsProcessTree,
 } from "../../utils/processTree.js";
 
 /** The oldest `agy` YA runs; older runtimes are refused. */
@@ -93,7 +94,7 @@ export function antigravityCliVersionRefusal(
 
 /**
  * Run `<command> --version` as an owned child: YA credentials are filtered
- * from its environment, and the deadline or `signal` kills its process group
+ * from its environment, and the deadline or `signal` kills its process tree
  * and waits for the leader to exit. The group is killed once more as the
  * leader's exit is handled, so a same-group helper does not outlive it; the
  * group is never signalled after that.
@@ -111,6 +112,7 @@ export function readAgyVersion(
     try {
       child = spawn(command, ["--version"], {
         ...processTreeSpawnOptions,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "ignore"],
         env: stripYaControlPlaneCredentials(process.env),
       });
@@ -121,6 +123,7 @@ export function readAgyVersion(
     let killed = false;
     let exited = false;
     let settled = false;
+    let windowsTermination: Promise<void> | undefined;
     const finish = (value: string | undefined) => {
       if (settled) return;
       settled = true;
@@ -134,8 +137,17 @@ export function readAgyVersion(
     // unrelated group, so only the pipe is released.
     function kill() {
       killed = true;
-      if (exited) return finish(undefined);
-      signalProcessTree(child, "SIGKILL");
+      if (exited) {
+        if (!windowsTermination) finish(undefined);
+        return;
+      }
+      if (process.platform === "win32") {
+        windowsTermination ??= terminateWindowsProcessTree(child).catch(() => {
+          child.kill("SIGKILL");
+        });
+      } else {
+        signalProcessTree(child, "SIGKILL");
+      }
     }
     const deadline = setTimeout(kill, deadlineMs);
     signal?.addEventListener("abort", kill, { once: true });
@@ -149,11 +161,14 @@ export function readAgyVersion(
       exited = true;
       // Once, at once: same-group helpers die whether or not they hold the
       // pipe. A helper in its own session has left the group and is not YA's.
-      signalProcessTree(child, "SIGKILL");
-      if (killed) finish(undefined);
+      if (process.platform !== "win32") signalProcessTree(child, "SIGKILL");
+      if (killed && !windowsTermination) finish(undefined);
     });
-    child.once("close", (code) =>
-      finish(!killed && code === 0 ? output.trim() : undefined),
-    );
+    child.once("close", (code) => {
+      const result = !killed && code === 0 ? output.trim() : undefined;
+      if (windowsTermination)
+        void windowsTermination.then(() => finish(result));
+      else finish(result);
+    });
   });
 }

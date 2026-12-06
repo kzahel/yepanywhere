@@ -376,7 +376,7 @@ describe("routed Antigravity profile and loopback proxy", () => {
   });
 });
 
-describe("AgentAuthRouter Antigravity control and capability gating", () => {
+describe.skipIf(process.platform === "win32")("AAR Unix control", () => {
   it("falls back to null discovery and refuses launch when AAR lacks antigravity-control-v1", async () => {
     const f = await fixture(true, true, true, true);
     f.antigravityAccount(false);

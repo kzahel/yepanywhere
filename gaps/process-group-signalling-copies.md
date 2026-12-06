@@ -34,8 +34,8 @@ ways, checked against `packages/server/src/sdk/providers/` on 2026-11-08:
   after a grace period. On Windows it uses `taskkill /T /F`.
 - `acp/client.ts` (Gemini ACP, Grok ACP) uses the shared
   `signalProcessTree`, SIGTERM then SIGKILL.
-- `antigravity-runtime.ts` hand-rolls a group signal on POSIX and a plain
-  `child.kill` on Windows.
+- `antigravity-runtime.ts` now uses the shared process group on POSIX and
+  awaits the shared Windows tree termination for a live root.
 - `claude.ts` (both the routed and local provider abort paths), `pi.ts`,
   `pi-rpc-client.ts`, `opencode.ts` and `codex-oss.ts` send a plain
   `child.kill("SIGTERM")`. They do not spawn a process group and never

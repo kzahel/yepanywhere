@@ -120,8 +120,8 @@ YA's own credentials and is killed after three seconds. Antigravity launches
 do not pass the execution gate, so Auto marks the candidate a launch uses: the
 first runnable `agy` on `PATH`, whatever its version. Selection changes, removed files and changed symlink targets are observed on
 resolution. Its offline execution recipe is currently **unsupported**, displayed
-separately from an execution failure. The selector does not expand Windows
-support or claim new Linux/native-model qualification for Antigravity.
+separately from an execution failure. Windows discovery and Auto use the
+native `agy.exe` from `PATH`.
 
 ## Client compatibility and input
 

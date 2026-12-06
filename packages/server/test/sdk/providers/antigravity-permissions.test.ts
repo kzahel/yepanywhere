@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   chmod,
+  copyFile,
   mkdir,
+  link,
   mkdtemp,
   readFile,
   realpath,
@@ -178,15 +180,25 @@ describe("Antigravity permission requests", () => {
       await mkdtemp(join(tmpdir(), "ya-agy-permission-")),
     );
     await mkdir(join(directory, "bin"));
-    const executable = join(directory, "bin", "agy");
+    const windows = process.platform === "win32";
+    const executable = join(directory, "bin", windows ? "agy.exe" : "agy");
     log = join(directory, "methods.log");
-    await writeFile(executable, peer);
-    await chmod(executable, 0o755);
+    if (windows) {
+      // `agy acp` resolves the fixture script named `acp` from its cwd.
+      await writeFile(join(directory, "acp"), peer);
+      await link(process.execPath, executable).catch(() =>
+        copyFile(process.execPath, executable),
+      );
+    } else {
+      await writeFile(executable, peer);
+      await chmod(executable, 0o755);
+    }
     const home = join(directory, "home");
     await writeAntigravitySummaries(join(home, ".gemini", "antigravity-cli"), [
       { id: nativeId, cwd: directory },
     ]);
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
     vi.stubEnv("GEMINI_HOME", join(home, ".gemini"));
     vi.stubEnv("ANTIGRAVITY_ACP_PATH", executable);
     vi.stubEnv("AGY_TEST_LOG", log);
@@ -200,6 +212,13 @@ describe("Antigravity permission requests", () => {
   const answers = async () =>
     (await lines()).filter((line) => line.startsWith("answer "));
 
+  async function abortSession(session: AgentSession) {
+    try {
+      await session.abort();
+    } finally {
+      await session.iterator.return?.();
+    }
+  }
   // next() rather than for-await: breaking a for-await would end the session.
   async function untilResult(session: AgentSession) {
     const messages: SDKMessage[] = [];
@@ -275,7 +294,7 @@ describe("Antigravity permission requests", () => {
       await until(() => proc.state.type === "idle");
       expect(await answers()).toEqual(['answer "1" native-allow']);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -308,7 +327,7 @@ describe("Antigravity permission requests", () => {
       ).toHaveLength(1);
       expect(proc.cancelDeferredMessage("after")).toBe(true);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -335,7 +354,7 @@ describe("Antigravity permission requests", () => {
       expect(proc.cancelDeferredMessage("after")).toBe(true);
       expect(await answers()).toEqual(['answer "1" cancelled']);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -364,7 +383,7 @@ describe("Antigravity permission requests", () => {
         'answer "2" cancelled',
       ]);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -394,7 +413,7 @@ describe("Antigravity permission requests", () => {
       );
       expect(asked).toHaveLength(1);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -409,7 +428,7 @@ describe("Antigravity permission requests", () => {
         expect(await answers()).toEqual(['answer "w3" native-allow']),
       );
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -442,7 +461,7 @@ describe("Antigravity permission requests", () => {
       );
       expect(await lines()).toContain("session/prompt");
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -461,7 +480,7 @@ describe("Antigravity permission requests", () => {
         expect(await answers()).toEqual(['answer "w4" native-allow']),
       );
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -486,7 +505,7 @@ describe("Antigravity permission requests", () => {
       );
       expect(await answers()).toEqual(['answer "1" cancelled']);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -512,7 +531,7 @@ describe("Antigravity permission requests", () => {
       expect(signal?.aborted).toBe(true);
       expect(await answers()).toEqual(['answer "1" error -32600']);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -550,7 +569,7 @@ describe("Antigravity permission requests", () => {
         'answer "1" native-deny',
       ]);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -574,7 +593,7 @@ describe("Antigravity permission requests", () => {
       expect(session.isProcessAlive?.()).toBe(true);
     } finally {
       off();
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -593,7 +612,7 @@ describe("Antigravity permission requests", () => {
       expect(next.at(-1)).toMatchObject({ type: "result" });
       expect(JSON.stringify(next)).toContain("NULL_DONE");
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -620,7 +639,7 @@ describe("Antigravity permission requests", () => {
         "answer null error -32600",
       ]);
     } finally {
-      await session.abort();
+      await abortSession(session);
     }
   });
 
@@ -653,18 +672,21 @@ describe("Antigravity permission requests", () => {
     }
   });
 
-  it("ignores a permission request flushed while the runtime shuts down", async () => {
-    vi.stubEnv("AGY_TEST_ASK_ON_SIGTERM", "1");
-    const runtime = new AntigravityRuntime();
-    let asked = 0;
-    runtime.onPermission = async () => {
-      asked++;
-      return { outcome: { outcome: "cancelled" } };
-    };
-    await runtime.connect(process.env.ANTIGRAVITY_ACP_PATH!, directory, [
-      "acp",
-    ]);
-    await runtime.close();
-    expect(asked).toBe(0);
-  });
+  it.skipIf(process.platform === "win32")(
+    "ignores a permission request flushed while the runtime shuts down",
+    async () => {
+      vi.stubEnv("AGY_TEST_ASK_ON_SIGTERM", "1");
+      const runtime = new AntigravityRuntime();
+      let asked = 0;
+      runtime.onPermission = async () => {
+        asked++;
+        return { outcome: { outcome: "cancelled" } };
+      };
+      await runtime.connect(process.env.ANTIGRAVITY_ACP_PATH!, directory, [
+        "acp",
+      ]);
+      await runtime.close();
+      expect(asked).toBe(0);
+    },
+  );
 });
