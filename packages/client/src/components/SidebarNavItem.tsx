@@ -214,6 +214,8 @@ export interface SidebarNavItemProps {
   hasActivityIndicator?: boolean;
   /** Base path prefix for relay mode (e.g., "/remote/my-server") */
   basePath?: string;
+  /** Router navigation state, such as the saved host a relay route names. */
+  state?: unknown;
 }
 
 /**
@@ -233,6 +235,7 @@ export function SidebarNavItem({
   hasDraft,
   hasActivityIndicator,
   basePath = "",
+  state,
 }: SidebarNavItemProps) {
   const location = useLocation();
   const fullPath = `${basePath}${to}`;
@@ -245,6 +248,7 @@ export function SidebarNavItem({
   const link = (
     <Link
       to={fullPath}
+      state={state}
       data-sidebar-active={isActive || undefined}
       className={`${styles.sidebarNavItem} ${isActive ? styles.active : ""}`}
       data-sidebar-nav-item

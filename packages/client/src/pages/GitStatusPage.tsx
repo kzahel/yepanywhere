@@ -666,7 +666,12 @@ export function GitStatusPage() {
   } = useProjects();
   const effectiveProjectId =
     projectId ||
-    resolvePreferredProjectId(projects, undefined, projectsComplete) ||
+    resolvePreferredProjectId(
+      projects,
+      undefined,
+      projectsComplete,
+      sourceKey,
+    ) ||
     undefined;
   const { project } = useProject(effectiveProjectId);
   const { version } = useVersion();
@@ -778,12 +783,12 @@ export function GitStatusPage() {
 
   useEffect(() => {
     if (effectiveProjectId && project) {
-      setRecentProjectId(effectiveProjectId);
+      setRecentProjectId(effectiveProjectId, sourceKey);
     }
-  }, [effectiveProjectId, project]);
+  }, [effectiveProjectId, project, sourceKey]);
 
   const handleProjectChange = (newProjectId: string) => {
-    setRecentProjectId(newProjectId);
+    setRecentProjectId(newProjectId, sourceKey);
     setSearchParams(
       { projectId: newProjectId },
       { replace: true, state: null },

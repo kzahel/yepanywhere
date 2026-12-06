@@ -37,11 +37,14 @@ import {
   selectDefaultWorkspaceHost,
 } from "../lib/multiHostInbox";
 import { relayRouteHostState } from "../lib/relayRouteHost";
-import { getRelayBasePath } from "../lib/remoteRoutePaths";
+import {
+  getRelayBasePath,
+  MULTI_HOST_INBOX_HOST_PARAM,
+} from "../lib/remoteRoutePaths";
 import { formatSessionRelativeTime } from "../lib/sessionAge";
 import { getSessionDisplayTitle } from "../utils";
 
-const HOST_FILTER_PARAM = "host";
+const HOST_FILTER_PARAM = MULTI_HOST_INBOX_HOST_PARAM;
 
 interface SectionConfig {
   titleKey: MessageKey;

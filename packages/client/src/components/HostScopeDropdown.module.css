@@ -1,0 +1,71 @@
+/*
+ * The host selector on host-scoped pages (docs/tactical/203, Slice 3). The
+ * shared Button owns the trigger's look; these rules place it and lay out
+ * its marker, name and chevron.
+ */
+
+.headerTrigger {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 14rem;
+}
+
+.fieldTrigger {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.triggerBody {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex: 0 0 auto;
+  margin-inline-start: var(--space-1);
+  color: var(--text-muted);
+}
+
+.rowLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rowName {
+  overflow-wrap: anywhere;
+}
+
+/* Phones keep the header row for the title: a host with a marker shows the
+ * marker alone, and a name without one gets less room. */
+@media (width <= 600px) {
+  .headerTrigger {
+    max-inline-size: 8rem;
+  }
+
+  .nameBesideIcon {
+    display: none;
+  }
+
+  .account {
+    display: none;
+  }
+}

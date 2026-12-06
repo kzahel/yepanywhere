@@ -1,10 +1,20 @@
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { useMultiHostWorkspace } from "../contexts/MultiHostWorkspaceContext";
-import { countMultiHostInbox } from "../lib/multiHostInbox";
+import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
+import {
+  countMultiHostInbox,
+  findMultiHostFilterHost,
+} from "../lib/multiHostInbox";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
 import {
+  type RelayRouteHostState,
+  relayRouteHostState,
+} from "../lib/relayRouteHost";
+import {
+  getRelayBasePath,
   isMultiHostInboxPath,
+  MULTI_HOST_INBOX_HOST_PARAM,
   MULTI_HOST_INBOX_PATH,
 } from "../lib/remoteRoutePaths";
 import { useMultiHostInboxSources } from "./useMultiHostInboxSources";
@@ -20,6 +30,10 @@ export interface MultiHostSidebarWiring {
   inboxBadge: number;
   /** All-hosts Recent replaces the current host's Last 24 Hours list. */
   mergedRecent: boolean;
+  /** New Session opens on the Inbox's filtered host, else the current one. */
+  newSessionBasePath: string;
+  /** Names the saved host when relay usernames collide (lib/relayRouteHost). */
+  newSessionState: RelayRouteHostState | undefined;
 }
 
 /**
@@ -32,7 +46,8 @@ export function useMultiHostSidebar(
   currentInboxCount: number,
 ): MultiHostSidebarWiring {
   const { snapshot } = useMultiHostWorkspace();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const remote = useOptionalRemoteConnection();
   const enabled = snapshot.enabled;
   const sources = useMultiHostInboxSources(enabled ? snapshot.hosts : NO_HOSTS);
   const aggregated = useMemo(
@@ -43,6 +58,14 @@ export function useMultiHostSidebar(
     isMultiHostInboxPath(pathname),
     enabled,
   );
+  const onMergedInbox = enabled && isMultiHostInboxPath(pathname);
+  const filterHost = onMergedInbox
+    ? findMultiHostFilterHost(
+        snapshot.hosts,
+        new URLSearchParams(search).get(MULTI_HOST_INBOX_HOST_PARAM),
+      )
+    : null;
+  const newSessionHostId = filterHost?.hostId ?? remote?.currentHostId;
   return enabled
     ? {
         enabled,
@@ -50,6 +73,12 @@ export function useMultiHostSidebar(
         inboxBasePath: "",
         inboxBadge: aggregated,
         mergedRecent: scope === "all",
+        newSessionBasePath: filterHost
+          ? getRelayBasePath(filterHost.relayUsername)
+          : basePath,
+        newSessionState: newSessionHostId
+          ? relayRouteHostState(newSessionHostId)
+          : undefined,
       }
     : {
         enabled,
@@ -57,5 +86,7 @@ export function useMultiHostSidebar(
         inboxBasePath: basePath,
         inboxBadge: currentInboxCount,
         mergedRecent: false,
+        newSessionBasePath: basePath,
+        newSessionState: undefined,
       };
 }

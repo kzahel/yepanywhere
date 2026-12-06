@@ -4,6 +4,11 @@ import { useI18n } from "../i18n";
 import { useNavigationLayout } from "../layouts";
 import { truncateText } from "../lib/text";
 import { HostIdentityMarker } from "./HostIdentityMarker";
+import {
+  HostScopeDropdown,
+  type HostScopeDropdownProps,
+  useHostScopeEnabled,
+} from "./HostScopeDropdown";
 import sessionHeaderStyles from "./SessionHeader.module.css";
 import { SidebarLauncher } from "./SidebarLauncher";
 import { ButtonBase, IconButton } from "./ui/Button";
@@ -20,6 +25,12 @@ interface PageHeaderProps {
   onBack?: () => void;
   /** Right-aligned header actions (same row as the title) */
   actions?: ReactNode;
+  /**
+   * A host-scoped page: while the multi-host workspace is on, the header
+   * leads its actions with the host selector, which then also carries the
+   * host marker. Off, the header is unchanged.
+   */
+  hostScope?: HostScopeDropdownProps;
 }
 
 const BackIcon = () => (
@@ -45,8 +56,18 @@ export function PageHeader({
   showBack = false,
   onBack,
   actions,
+  hostScope,
 }: PageHeaderProps) {
   const { t } = useI18n();
+  const hostScopeShown = useHostScopeEnabled(hostScope !== undefined);
+  const headerActions = hostScopeShown ? (
+    <>
+      <HostScopeDropdown {...hostScope} />
+      {actions}
+    </>
+  ) : (
+    actions
+  );
   // Desktop keeps the toggle inside the sidebar itself in every display mode.
   // Read the layout here rather than trusting each page to pass it, so a page
   // header can never duplicate the sidebar's own toggle.
@@ -87,7 +108,7 @@ export function PageHeader({
               />
             )
           )}
-          <HostIdentityMarker />
+          {hostScopeShown ? null : <HostIdentityMarker />}
           {titleElement ??
             (onTitleClick ? (
               <ButtonBase
@@ -108,12 +129,12 @@ export function PageHeader({
               </span>
             ))}
         </div>
-        {actions && (
+        {headerActions && (
           <div
             className={`${sessionHeaderStyles["session-header-actions"]}`}
             data-session-header-actions
           >
-            {actions}
+            {headerActions}
           </div>
         )}
       </div>

@@ -15,11 +15,17 @@ import {
   type ProviderInfo,
 } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROJECT_QUEUE_CAPABILITY } from "@yep-anywhere/shared";
 import { GlobalSessionsPage } from "../GlobalSessionsPage";
 import english from "../../i18n/en.json";
+import {
+  chooseWorkspaceHost,
+  WorkspaceHosts,
+  workspaceHost,
+} from "../../components/__tests__/hostScopeWorkspaceHarness";
+import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
 
 const {
   mockNavigate,
@@ -118,14 +124,40 @@ vi.mock("../../components/FilterDropdown", () => ({
   },
 }));
 
-vi.mock("../../components/PageHeader", () => ({
-  PageHeader: ({
-    title,
-    titleElement,
-  }: {
-    title: string;
-    titleElement?: ReactNode;
-  }) => <div>{titleElement ?? title}</div>,
+vi.mock("../../components/PageHeader", async () => {
+  const { HostScopeDropdown } = await vi.importActual<
+    typeof import("../../components/HostScopeDropdown")
+  >("../../components/HostScopeDropdown");
+  return {
+    PageHeader: ({
+      title,
+      titleElement,
+      actions,
+      hostScope,
+    }: {
+      title: string;
+      titleElement?: ReactNode;
+      actions?: ReactNode;
+      hostScope?: import("../../components/HostScopeDropdown").HostScopeDropdownProps;
+    }) => (
+      <div>
+        {titleElement ?? title}
+        {hostScope && <HostScopeDropdown {...hostScope} />}
+        {actions}
+      </div>
+    ),
+  };
+});
+
+const remoteState = vi.hoisted(() => ({
+  value: null as { currentHostId: string; connection: object } | null,
+}));
+
+vi.mock("../../contexts/RemoteConnectionContext", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../contexts/RemoteConnectionContext")
+  >()),
+  useOptionalRemoteConnection: () => remoteState.value,
 }));
 
 vi.mock("../../components/SessionListItem", () => ({
@@ -894,6 +926,149 @@ describe("GlobalSessionsPage", () => {
     expect(screen.getByTestId("session-collection-only").textContent).toBe(
       "Collection row",
     );
+  });
+
+  describe("multi-host workspace host selector", () => {
+    afterEach(() => {
+      cleanup();
+      remoteState.value = null;
+      setMultiHostWorkspaceEnabled(false);
+    });
+
+    it("is absent while the workspace is off", () => {
+      renderPage("/sessions");
+      expect(document.querySelector("[data-host-scope-trigger]")).toBeNull();
+    });
+
+    function HostStateProbe() {
+      const location = useLocation();
+      const state = location.state as { hostId?: string } | null;
+      return (
+        <output data-testid="route">{`${location.search} ${state?.hostId ?? ""}`}</output>
+      );
+    }
+
+    function renderOnHost(entry: {
+      pathname: string;
+      search?: string;
+      state?: object;
+    }) {
+      setMultiHostWorkspaceEnabled(true);
+      remoteState.value = { currentHostId: "host-alpha", connection: {} };
+      return render(
+        <WorkspaceHosts hosts={[workspaceHost("alpha"), workspaceHost("beta")]}>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route
+                path="/-/relay/:relayUsername/sessions"
+                element={
+                  <>
+                    <GlobalSessionsPage />
+                    <HostStateProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </WorkspaceHosts>,
+      );
+    }
+
+    const minimumAge = () =>
+      screen.getByLabelText(english.sessionSearchFrom) as HTMLInputElement;
+    const maximumAge = () =>
+      screen.getByLabelText(english.sessionSearchTo) as HTMLInputElement;
+
+    it("opens All Sessions on the chosen host with its general filters, not this host's project, machine or selection", () => {
+      // This entry's remembered controls include a selected session.
+      window.history.replaceState(
+        {
+          yaSessionSearch: {
+            sourceKey: "host:test",
+            fields: ["title"],
+            basis: "created",
+            young: "",
+            old: "",
+            limit: "25",
+            selected: ["session-1"],
+            onlySelected: true,
+            intersection: false,
+          },
+        },
+        "",
+      );
+      renderOnHost({
+        pathname: "/-/relay/alpha/sessions",
+        search:
+          "?q=deploy&project=project-1&executor=box&status=archived&provider=claude",
+        state: { hostId: "host-alpha" },
+      });
+      fireEvent.change(minimumAge(), { target: { value: "2d" } });
+      fireEvent.change(maximumAge(), { target: { value: "9d" } });
+
+      chooseWorkspaceHost(fireEvent.click, "host-beta");
+
+      expect(mockNavigate).toHaveBeenCalledWith(
+        "/-/relay/beta/sessions?q=deploy&status=archived&provider=claude",
+        {
+          state: {
+            hostId: "host-beta",
+            yaSessionSearchControls: {
+              fields: ["title"],
+              basis: "created",
+              young: "2d",
+              old: "9d",
+              limit: "25",
+              intersection: false,
+            },
+          },
+        },
+      );
+      window.history.replaceState(null, "");
+    });
+
+    it("starts the chosen host's page from the carried general filters", () => {
+      window.history.replaceState(null, "");
+      renderOnHost({
+        pathname: "/-/relay/beta/sessions",
+        search: "?q=deploy",
+        state: {
+          hostId: "host-beta",
+          yaSessionSearchControls: {
+            fields: ["title"],
+            basis: "created",
+            young: "2d",
+            old: "9d",
+            limit: "25",
+            intersection: false,
+          },
+        },
+      });
+
+      expect(minimumAge().value).toBe("2d");
+      expect(maximumAge().value).toBe("9d");
+      expect(
+        screen
+          .getByRole("radio", { name: english.sessionSearchTime_created })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+    });
+
+    it("keeps the saved host id on filter edits so Back and Forward reopen it", () => {
+      renderOnHost({
+        pathname: "/-/relay/alpha/sessions",
+        state: { hostId: "host-alpha" },
+      });
+
+      fireEvent.change(
+        screen.getByLabelText(english.globalSessionsSearchPlaceholder),
+        { target: { value: "deploy" } },
+      );
+
+      expect(screen.getByTestId("route").textContent).toBe(
+        "?q=deploy host-alpha",
+      );
+    });
   });
 
   it("marks sessions with project queue items from store decorations", () => {

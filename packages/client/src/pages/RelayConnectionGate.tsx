@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { HostOfflineModal } from "../components/HostOfflineModal";
+import { HostScopeReturnState } from "../components/HostScopeReturnState";
 import { StartupShell } from "../components/StartupShell";
 import {
   type AutoResumeError,
@@ -456,7 +457,9 @@ function RelayConnectionGateForHost({
     return (
       <>
         <ConnectedAppContent>
-          <Outlet />
+          <HostScopeReturnState hostId={currentHostId}>
+            <Outlet />
+          </HostScopeReturnState>
         </ConnectedAppContent>
         {visibleError && (
           <HostOfflineModal

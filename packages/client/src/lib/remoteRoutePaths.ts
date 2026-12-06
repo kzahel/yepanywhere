@@ -21,6 +21,9 @@ export const RELAY_ROUTE_PREFIX = "/-/relay";
 /** The experimental merged Inbox across active hosts (docs/tactical/203). */
 export const MULTI_HOST_INBOX_PATH = "/-/inbox";
 
+/** The merged Inbox's host filter: a saved host id (or unambiguous username). */
+export const MULTI_HOST_INBOX_HOST_PARAM = "host";
+
 export function isMultiHostInboxPath(pathname: string): boolean {
   return (
     pathname === MULTI_HOST_INBOX_PATH ||

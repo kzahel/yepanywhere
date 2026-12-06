@@ -19,6 +19,7 @@ import {
 } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "../../components/PageHeader";
+import { preservedRelayRouteState } from "../../lib/relayRouteHost";
 import { ButtonBase } from "../../components/ui/Button";
 import { useRemoteBasePath } from "../../hooks/useRemoteBasePath";
 import { useActingPrincipal } from "../../hooks/useActingPrincipal";
@@ -260,6 +261,10 @@ function scrollElementToTop(element: HTMLElement): void {
   element.scrollTop = 0;
 }
 
+// Another workspace host opens the same settings category: the selector's
+// default path move keeps the `/settings/:category` subpath.
+const SETTINGS_HOST_SCOPE = {};
+
 export function SettingsLayout() {
   const { t } = useI18n();
   const { category } = useParams<{ category?: string }>();
@@ -361,11 +366,18 @@ export function SettingsLayout() {
     scrollSettingsToTop();
   }, [location.key, scrollSettingsToTop]);
 
+  // Category moves stay on the saved host this entry named, so Back and
+  // Forward reopen it even when another saved host shares its relay username.
+  const hostRouteState = preservedRelayRouteState(location.state);
+
   const navigateToSettingsRoot = () => {
     if (shouldPopSettingsDetailBack(location.state)) {
       navigate(-1);
     } else {
-      navigate(`${basePath}/settings`, { replace: !!category });
+      navigate(`${basePath}/settings`, {
+        replace: !!category,
+        state: hostRouteState,
+      });
     }
     scrollSettingsToTop();
   };
@@ -376,7 +388,7 @@ export function SettingsLayout() {
       return;
     }
 
-    navigate(`${basePath}/settings`, { replace: true });
+    navigate(`${basePath}/settings`, { replace: true, state: hostRouteState });
     scrollSettingsToTop();
   };
 
@@ -387,14 +399,17 @@ export function SettingsLayout() {
         !category || shouldPopSettingsDetailBack(location.state);
       const navigationState =
         createSettingsDetailNavigationState(openedFromList);
+      const hostState = preservedRelayRouteState(location.state);
+      const pageState = jumpToItemId
+        ? { ...navigationState, settingsJumpTarget: jumpToItemId }
+        : navigationState;
       navigate(`${basePath}/settings/${categoryId}`, {
         replace: shouldReplaceSettingsCategoryNavigation({
           currentCategory: category,
           useTwoColumnSettings,
         }),
-        state: jumpToItemId
-          ? { ...navigationState, settingsJumpTarget: jumpToItemId }
-          : navigationState,
+        state:
+          hostState || pageState ? { ...hostState, ...pageState } : undefined,
       });
     },
     [basePath, category, location.state, navigate, useTwoColumnSettings],
@@ -526,6 +541,7 @@ export function SettingsLayout() {
         <PageHeader
           title={t("pageTitleSettings")}
           onTitleClick={handleSettingsTitleClick}
+          hostScope={SETTINGS_HOST_SCOPE}
         />
         <main
           ref={setSettingsScrollContainerRef}
@@ -579,6 +595,7 @@ export function SettingsLayout() {
         showBack={!useTwoColumnSettings}
         onBack={useTwoColumnSettings ? undefined : handleBack}
         actions={undoButton}
+        hostScope={SETTINGS_HOST_SCOPE}
       />
       <main
         ref={useTwoColumnSettings ? undefined : setSettingsScrollContainerRef}

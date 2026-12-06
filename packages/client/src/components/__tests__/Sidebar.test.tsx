@@ -70,6 +70,7 @@ const {
     value: null as null | {
       disconnect: ReturnType<typeof vi.fn>;
       currentRelayUsername?: string;
+      currentHostId?: string;
     },
   },
   mockStarredLoadMore: vi.fn(),
@@ -1694,6 +1695,82 @@ describe("Sidebar multi-host workspace", () => {
     );
     expect(container.querySelector("[data-multi-host-recent-row]")).toBeNull();
     expect(last24HourIds(container)).toEqual(["current-host-only"]);
+  });
+
+  function renderRoutedSidebar(
+    controller: FakeWorkspaceController,
+    path: string,
+  ) {
+    function RouteProbe() {
+      const location = useLocation();
+      const state = location.state as { hostId?: string } | null;
+      return (
+        <output data-testid="route">{`${location.pathname} ${state?.hostId ?? ""}`}</output>
+      );
+    }
+    return render(
+      <MultiHostWorkspaceControllerContext.Provider
+        value={controller.asController()}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                <>
+                  <Sidebar
+                    isOpen={true}
+                    onClose={() => {}}
+                    onNavigate={() => {}}
+                    isDesktop={true}
+                  />
+                  <RouteProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </MultiHostWorkspaceControllerContext.Provider>,
+    );
+  }
+
+  function sidebarNewSessionLink(): HTMLElement {
+    const link = document.querySelector("[data-sidebar-actions] a");
+    if (!(link instanceof HTMLElement)) throw new Error("New Session missing");
+    return link;
+  }
+
+  it("opens New Session on the merged Inbox's filtered host by saved host id", () => {
+    setMultiHostWorkspaceEnabled(true);
+    mockRemoteConnectionState.value = {
+      disconnect: vi.fn(),
+      currentRelayUsername: "alpha",
+      currentHostId: "host-alpha",
+    };
+    renderRoutedSidebar(workspace(), "/-/inbox?host=host-beta");
+
+    expect(sidebarNewSessionLink().getAttribute("href")).toBe(
+      "/-/relay/beta/new-session",
+    );
+    fireEvent.click(sidebarNewSessionLink());
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/-/relay/beta/new-session host-beta",
+    );
+  });
+
+  it("opens New Session on the current host by saved host id", () => {
+    setMultiHostWorkspaceEnabled(true);
+    mockRemoteConnectionState.value = {
+      disconnect: vi.fn(),
+      currentRelayUsername: "alpha",
+      currentHostId: "host-alpha",
+    };
+    renderRoutedSidebar(workspace(), "/-/inbox");
+
+    fireEvent.click(sidebarNewSessionLink());
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/remote/test/new-session host-alpha",
+    );
   });
 
   it("renders the single-host sidebar unchanged while the opt-in is off", () => {

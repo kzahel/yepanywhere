@@ -15,6 +15,13 @@ import { NewSessionPage } from "../NewSessionPage";
 import { NewSessionForm } from "../../components/NewSessionForm";
 import type { ActingPrincipal } from "@yep-anywhere/shared";
 import { writeNewSessionProjectSnapshot } from "../../lib/newSessionProjectSnapshot";
+import { sourceRecentProjectKey } from "../../hooks/useRecentProject";
+import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../lib/clientSourceIdentity";
+
+// This page records the recent project for its own host (the local one here).
+const localRecentProjectKey = sourceRecentProjectKey(
+  LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+);
 
 const identity = vi.hoisted(() => ({
   principal: { username: null } as ActingPrincipal,
@@ -294,9 +301,9 @@ describe("NewSessionPage", () => {
     renderPage("/new-session?projectId=project-1");
 
     await waitFor(() => {
-      expect(
-        window.localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject),
-      ).toBe("project-1");
+      expect(window.localStorage.getItem(localRecentProjectKey)).toBe(
+        "project-1",
+      );
     });
   });
 
@@ -352,7 +359,7 @@ describe("NewSessionPage", () => {
     expect(screen.getByTestId("location").textContent).toBe(
       "/new-session?projectId=project-2",
     );
-    expect(window.localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject)).toBe(
+    expect(window.localStorage.getItem(localRecentProjectKey)).toBe(
       "project-2",
     );
   });

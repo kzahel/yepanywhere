@@ -24,6 +24,12 @@ import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { PROJECT_QUEUE_CAPABILITY } from "@yep-anywhere/shared";
 import { ProjectsPage } from "../ProjectsPage";
+import {
+  chooseWorkspaceHost,
+  WorkspaceHosts,
+  workspaceHost,
+} from "../../components/__tests__/hostScopeWorkspaceHarness";
+import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
 
 const state = vi.hoisted(() => ({
   projects: [
@@ -163,8 +169,35 @@ vi.mock("../../layouts", () => ({
   }),
 }));
 
-vi.mock("../../components/PageHeader", () => ({
-  PageHeader: ({ title }: { title: string }) => <header>{title}</header>,
+vi.mock("../../components/PageHeader", async () => {
+  const { HostScopeDropdown } = await vi.importActual<
+    typeof import("../../components/HostScopeDropdown")
+  >("../../components/HostScopeDropdown");
+  return {
+    PageHeader: ({
+      title,
+      hostScope,
+    }: {
+      title: string;
+      hostScope?: import("../../components/HostScopeDropdown").HostScopeDropdownProps;
+    }) => (
+      <header>
+        {title}
+        {hostScope && <HostScopeDropdown {...hostScope} />}
+      </header>
+    ),
+  };
+});
+
+const remoteState = vi.hoisted(() => ({
+  value: null as { currentHostId: string; connection: object } | null,
+}));
+
+vi.mock("../../contexts/RemoteConnectionContext", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../contexts/RemoteConnectionContext")
+  >()),
+  useOptionalRemoteConnection: () => remoteState.value,
 }));
 
 vi.mock("../../components/ProjectSessionDefaultsModal", () => ({
@@ -524,6 +557,44 @@ describe("ProjectsPage", () => {
       "session-recovered",
       "recovered-1",
     );
+  });
+
+  describe("multi-host workspace host selector", () => {
+    afterEach(() => {
+      cleanup();
+      remoteState.value = null;
+      setMultiHostWorkspaceEnabled(false);
+    });
+
+    it("is absent while the workspace is off", () => {
+      renderProjectsPage();
+      expect(screen.getByText("Projects")).toBeTruthy();
+      expect(document.querySelector("[data-host-scope-trigger]")).toBeNull();
+    });
+
+    it("opens Projects on the chosen host without this host's queue item", () => {
+      setMultiHostWorkspaceEnabled(true);
+      remoteState.value = { currentHostId: "host-alpha", connection: {} };
+      render(
+        <I18nProvider>
+          <WorkspaceHosts
+            hosts={[workspaceHost("alpha"), workspaceHost("beta")]}
+          >
+            <MemoryRouter
+              initialEntries={["/-/relay/alpha/projects?queueItem=queue-1"]}
+            >
+              <ProjectsPage />
+            </MemoryRouter>
+          </WorkspaceHosts>
+        </I18nProvider>,
+      );
+
+      chooseWorkspaceHost(fireEvent.click, "host-beta");
+
+      expect(state.navigate).toHaveBeenCalledWith("/-/relay/beta/projects", {
+        state: { hostId: "host-beta" },
+      });
+    });
   });
 
   it("highlights a queue item from the query string", () => {

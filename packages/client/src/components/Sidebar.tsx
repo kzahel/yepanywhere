@@ -270,8 +270,13 @@ export function Sidebar({
   const sourceControlProjectId = useMemo(
     () =>
       getProjectIdFromLocation(location.pathname, location.search) ??
-      resolvePreferredProjectId(projects, undefined, projectsComplete),
-    [location.pathname, location.search, projects, projectsComplete],
+      resolvePreferredProjectId(
+        projects,
+        undefined,
+        projectsComplete,
+        sourceKey,
+      ),
+    [location.pathname, location.search, projects, projectsComplete, sourceKey],
   );
   useEffect(() => {
     if (!principalResolved || !projectsComplete || projectsError) return;
@@ -986,7 +991,8 @@ export function Sidebar({
             icon={SidebarIcons.newSession}
             label={t("sidebarNewSession")}
             onClick={onNavigate}
-            basePath={basePath}
+            basePath={multiHost.newSessionBasePath}
+            state={multiHost.newSessionState}
             hasDraft={hasNewSessionDraft && !isCollapsed}
           />
         </div>

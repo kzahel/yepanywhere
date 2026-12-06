@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_LOCAL_KEYS } from "../../lib/storageKeys";
+import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
 import {
   extractProjectIdFromPath,
   getProjectIdFromLocation,
+  getRecentProjectId,
   resolvePreferredProjectId,
+  setRecentProjectId,
 } from "../useRecentProject";
 
 describe("resolvePreferredProjectId", () => {
@@ -70,6 +73,37 @@ describe("resolvePreferredProjectId", () => {
     expect(resolvePreferredProjectId(projects, "webvam", false)).toBe(
       "jstorrent",
     );
+  });
+  describe("per host", () => {
+    afterEach(() => {
+      setMultiHostWorkspaceEnabled(false);
+    });
+
+    it("never lets one host's recent project pick another's", () => {
+      // The same absolute path on two machines encodes to the same id.
+      const both = [{ id: "same-path" }, { id: "beta-own" }];
+      setRecentProjectId("same-path", "host:alpha");
+      setRecentProjectId("beta-own", "host:beta");
+
+      expect(resolvePreferredProjectId(both, null, true, "host:alpha")).toBe(
+        "same-path",
+      );
+      expect(resolvePreferredProjectId(both, null, true, "host:beta")).toBe(
+        "beta-own",
+      );
+      expect(localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject)).toBeNull();
+    });
+
+    it("seeds a host without its own choice from the browser-wide key only while the workspace is off", () => {
+      localStorage.setItem(BROWSER_LOCAL_KEYS.recentProject, "webvam");
+      expect(getRecentProjectId("host:beta")).toBe("webvam");
+
+      setMultiHostWorkspaceEnabled(true);
+      expect(getRecentProjectId("host:beta")).toBeNull();
+      expect(resolvePreferredProjectId(projects, null, true, "host:beta")).toBe(
+        "jstorrent",
+      );
+    });
   });
 });
 

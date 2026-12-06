@@ -3,8 +3,11 @@
 import { cleanup, render } from "@testing-library/react";
 import { HOST_IDENTITY_CAPABILITY } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { HostIdentityProvider } from "../../contexts/HostIdentityContext";
+import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
 import { PageHeader } from "../PageHeader";
+import { WorkspaceHosts, workspaceHost } from "./hostScopeWorkspaceHarness";
 
 const { layoutState, settingsState, versionState } = vi.hoisted(() => ({
   layoutState: { isWideScreen: false, openSidebar: () => {} },
@@ -14,6 +17,16 @@ const { layoutState, settingsState, versionState } = vi.hoisted(() => ({
   versionState: {
     capabilities: ["host-identity"] as string[],
   },
+}));
+
+vi.mock("../../contexts/RemoteConnectionContext", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../contexts/RemoteConnectionContext")
+  >()),
+  useOptionalRemoteConnection: () => ({
+    currentHostId: "host-alpha",
+    connection: {},
+  }),
 }));
 
 vi.mock("../../layouts", () => ({
@@ -91,5 +104,45 @@ describe("PageHeader host identity", () => {
     );
 
     expect(view.container.querySelector("[data-sidebar-toggle]")).toBeNull();
+  });
+
+  describe("on a host-scoped page", () => {
+    function renderHostScoped() {
+      return render(
+        <WorkspaceHosts hosts={[workspaceHost("alpha"), workspaceHost("beta")]}>
+          <MemoryRouter initialEntries={["/-/relay/alpha/projects"]}>
+            <HostIdentityProvider>
+              <PageHeader title="Projects" hostScope={{}} />
+            </HostIdentityProvider>
+          </MemoryRouter>
+        </WorkspaceHosts>,
+      );
+    }
+
+    afterEach(() => {
+      cleanup();
+      setMultiHostWorkspaceEnabled(false);
+    });
+
+    it("keeps the header unchanged while the workspace is off", () => {
+      const view = renderHostScoped();
+      expect(view.getByLabelText("hostIdentityMarkerAria:💻")).toBeTruthy();
+      expect(
+        view.container.querySelector("[data-session-header-actions]"),
+      ).toBeNull();
+      expect(
+        view.container.querySelector("[data-host-scope-trigger]"),
+      ).toBeNull();
+    });
+
+    it("shows the host marker once, in the host selector", () => {
+      setMultiHostWorkspaceEnabled(true);
+      const view = renderHostScoped();
+      const trigger = view.container.querySelector("[data-host-scope-trigger]");
+      expect(trigger?.textContent).toContain("💻");
+      expect(view.queryByLabelText("hostIdentityMarkerAria:💻")).toBeNull();
+      const header = view.container.querySelector("[data-session-header]");
+      expect(header?.textContent?.match(/💻/gu)).toHaveLength(1);
+    });
   });
 });

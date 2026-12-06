@@ -366,7 +366,38 @@ the sidebar wiring; Slice 3 adds host selectors.
   recently updated read sessions appear without polling. Any surface opens
   the one Active Hosts dialog through
   `openActiveHostsDialog()`; `Add / Manage Hosts` leaves the route's borrow
-  without signing out any pooled host.
+  without signing out any pooled host. Sidebar New Session opens on the
+  merged Inbox's filtered host, else the current host, by saved host id.
+- While on, All Sessions, Projects, Settings and New Session show a host
+  selector: the current host's marker (its display name when it has none),
+  and every checked host with its live status. In a page header the selector
+  carries the host marker, which the header then does not repeat. A route's
+  host that is not checked is still shown as current. Saved hosts sharing a
+  relay username are told apart by relay, relay path, account, then a stable
+  part of the saved host id. Choosing a host opens the same page at its
+  canonical relay URL with the saved host id in route state; a signed-out
+  host opens its sign-in, returning to that page; the page's state (filters,
+  unsent text) waits in this tab's session storage, never in the URL, and is
+  taken once when that host's page opens. Query and category changes within a
+  page keep that id, and a switch first names the current saved host in an
+  entry opened from a bare relay URL, so Back and Forward reopen the same
+  saved host.
+- The page keeps only what means the same on every host: the Settings
+  category; the All Sessions search, generic filters, age range, time basis,
+  search fields, match mode and result limit, but not its project or machine
+  filter or selected sessions; nothing of Projects' or New Session's query,
+  so New Session loads the host's own projects, provider and model. Each host
+  remembers its own recent project; the browser-wide recent project from
+  before seeds a host only while the workspace is off.
+- New Session's unsent text moves with the switch in that navigation's route
+  state. The destination takes it once, when its form mounts, beside its own
+  unsent draft (text already there as equal whole paragraphs is not added
+  twice), and the origin's draft lets the text go only after the
+  destination's draft has saved it. A handoff whose
+  origin text changed since (edited, sent or moved) applies nowhere, and the
+  history entry drops it, so Back, Forward or an abandoned switch never
+  brings back older text. While off, the selector is absent and observes only
+  the opt-in.
 
 ## Concurrent Runtime Cost
 

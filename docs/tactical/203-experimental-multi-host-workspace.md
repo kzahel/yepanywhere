@@ -170,6 +170,24 @@ host on its relay route instead of dialing it again.
   plus desktop (1000×600) and phone (375×812) visual captures.
 
 ### Slice 3 — Host Selector Dropdown on Host-Scoped Pages
+Status: implemented 2026-12-06 (awaiting review; desktop/phone captures not
+yet taken). Contract in
+[client-source-runtime-topology.md](../../topics/client-source-runtime-topology.md#experimental-multi-host-workspace-contract).
+`PageHeader`'s `hostScope` prop shows `HostScopeDropdown` (and drops the
+duplicate passive marker) only while the workspace is on; the selector keeps
+pool-snapshot updates inside itself. New Session's Host row lives in
+`NewSessionHostField` above the form (no `NewSessionForm.tsx` change): a
+switch carries the unsent text in route state, and
+`NewSessionDraftHandoffReceiver`, rendered just before the form, moves it
+into the destination's prefill in the commit that mounts the form. Query and
+category navigations keep the saved host id (`preservedRelayRouteState`);
+the recent project is per host (`useRecentProject`). Review fixes
+(2026-12-06): Back/Forward host ids, move-not-copy handoff without stale
+replays, per-host recent project, carried All Sessions controls, relay-path
+labels, single header marker, and the Host row on New Session's error view. Follow-up
+fixes: a bare relay URL entry is stamped with its saved host before a switch,
+the destination draft saves before the origin clears, merging dedupes only
+equal paragraphs, and a sign-in detour carries page state in session storage.
 - Build reusable `HostScopeDropdown` (using shared `Menu` + `Button`) showing
   current host emoji/name, enabled hosts with live status dots (`current` /
   `warm` / `offline`), and a `Choose active hosts…` entry opening

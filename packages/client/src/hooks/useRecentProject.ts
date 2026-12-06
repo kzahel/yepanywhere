@@ -1,25 +1,50 @@
 import { useCallback, useEffect, useState } from "react";
+import { readMultiHostWorkspaceEnabled } from "../lib/multiHostWorkspacePreference";
 import { BROWSER_LOCAL_KEYS } from "../lib/storageKeys";
 
 interface ProjectLike {
   id: string;
 }
 
+/** Where one host's recent project is stored. */
+export function sourceRecentProjectKey(sourceKey: string): string {
+  return `${BROWSER_LOCAL_KEYS.recentProject}:${encodeURIComponent(sourceKey)}`;
+}
+
 /**
  * Get the most recently visited project ID from localStorage.
  * Returns null if none has been set.
+ *
+ * With a source key the choice is that host's own: the same absolute path on
+ * two machines encodes to the same project id, so another host's recent
+ * project must never pick this host's. The browser-wide key written before
+ * per-host scoping still seeds a host with no choice of its own, but only
+ * while the multi-host workspace is off, when one host is in use at a time.
  */
-export function getRecentProjectId(): string | null {
+export function getRecentProjectId(sourceKey?: string): string | null {
   if (typeof window === "undefined") return null;
+  if (sourceKey) {
+    const scoped = localStorage.getItem(sourceRecentProjectKey(sourceKey));
+    if (scoped !== null || readMultiHostWorkspaceEnabled()) return scoped;
+  }
   return localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject);
 }
 
 /**
- * Set the most recently visited project ID in localStorage.
+ * Set the most recently visited project ID in localStorage, for one host
+ * when given its source key.
  */
-export function setRecentProjectId(projectId: string): void {
+export function setRecentProjectId(
+  projectId: string,
+  sourceKey?: string,
+): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(BROWSER_LOCAL_KEYS.recentProject, projectId);
+  localStorage.setItem(
+    sourceKey
+      ? sourceRecentProjectKey(sourceKey)
+      : BROWSER_LOCAL_KEYS.recentProject,
+    projectId,
+  );
 }
 
 /**
@@ -34,8 +59,10 @@ export function resolvePreferredProjectId<T extends ProjectLike>(
   projects: readonly T[],
   fallbackProjectId?: string | null,
   complete = true,
+  /** The host whose recent project applies (see getRecentProjectId). */
+  sourceKey?: string,
 ): string | null {
-  const recentProjectId = getRecentProjectId();
+  const recentProjectId = getRecentProjectId(sourceKey);
   if (
     recentProjectId &&
     projects.some((project) => project.id === recentProjectId)

@@ -22,6 +22,7 @@ import { createSessionApi } from "../api/sessionClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { BulkActionBar } from "../components/BulkActionBar";
 import { FilterDropdown } from "../components/FilterDropdown";
+import type { HostScopeDropdownProps } from "../components/HostScopeDropdown";
 import { PageHeader } from "../components/PageHeader";
 import { SessionListItem } from "../components/SessionListItem";
 import {
@@ -72,6 +73,8 @@ import { useModalBackGesture } from "../components/ui/Modal";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { setNewSessionPrefill } from "../lib/newSessionPrefill";
+import { keepSearchParams } from "../lib/hostScopeNavigation";
+import { preservedRelayRouteState } from "../lib/relayRouteHost";
 import { groupProjectsForFilter } from "../lib/projectFilterOptions";
 
 import { sessionCollectionRecordsToGlobalSessionItems } from "../lib/sessionCollectionRecords";
@@ -95,6 +98,49 @@ interface SearchHistoryControls {
   intersection?: boolean;
 }
 
+const HOST_NEUTRAL_SEARCH_PARAMS = [
+  "q",
+  "provider",
+  "created",
+  "status",
+  "age",
+] as const;
+
+/**
+ * Search controls kept outside the URL that mean the same on every host,
+ * carried in route state when the host selector moves the page. Selection,
+ * project and machine filters name one host's records and stay behind.
+ */
+type HostNeutralSearchControls = Pick<
+  SearchHistoryControls,
+  "fields" | "basis" | "young" | "old" | "limit" | "intersection"
+>;
+
+const SEARCH_CONTROLS_STATE_KEY = "yaSessionSearchControls";
+
+function readCarriedSearchControls(
+  state: unknown,
+): HostNeutralSearchControls | undefined {
+  if (!state || typeof state !== "object") return undefined;
+  const carried = (state as Record<string, unknown>)[SEARCH_CONTROLS_STATE_KEY];
+  if (!carried || typeof carried !== "object") return undefined;
+  const controls = carried as Partial<HostNeutralSearchControls>;
+  return Array.isArray(controls.fields) &&
+    typeof controls.basis === "string" &&
+    typeof controls.young === "string" &&
+    typeof controls.old === "string" &&
+    typeof controls.limit === "string"
+    ? {
+        fields: controls.fields,
+        basis: controls.basis,
+        young: controls.young,
+        old: controls.old,
+        limit: controls.limit,
+        intersection: controls.intersection !== false,
+      }
+    : undefined;
+}
+
 export function GlobalSessionsPage() {
   const sourceKey = useClientSummarySourceKey();
   return <SessionSearchPage key={sourceKey} />;
@@ -115,12 +161,16 @@ function SessionSearchPage() {
   const sourceKey = useClientSummarySourceKey();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const [remembered] = useState(() => {
-    const state = window.history.state?.yaSessionSearch as
-      | SearchHistoryControls
-      | undefined;
-    return state?.sourceKey === sourceKey ? state : undefined;
-  });
+  const [remembered] = useState<Partial<SearchHistoryControls> | undefined>(
+    () => {
+      const state = window.history.state?.yaSessionSearch as
+        | SearchHistoryControls
+        | undefined;
+      return state?.sourceKey === sourceKey
+        ? state
+        : readCarriedSearchControls(location.state);
+    },
+  );
   const { settings } = useServerSettings();
   const { version } = useVersion();
   const { providers: providerInfo } = useProviders();
@@ -280,9 +330,10 @@ function SessionSearchPage() {
           else next.delete(key);
           return next;
         },
-        { replace: true },
+        // Back and Forward keep the saved host this entry named.
+        { replace: true, state: preservedRelayRouteState(location.state) },
       ),
-    [setParams],
+    [location.state, setParams],
   );
   const onQuery = useCallback(
     (value: string) => changeParam("q", value),
@@ -523,6 +574,22 @@ function SessionSearchPage() {
       setPending(false);
     }
   };
+  // Another host keeps the search and generic filters, never this host's
+  // project or executor ids or its selected sessions.
+  const hostScope: HostScopeDropdownProps = {
+    pathFor: (hostBasePath) =>
+      `${hostBasePath}/sessions${keepSearchParams(params, HOST_NEUTRAL_SEARCH_PARAMS)}`,
+    stateFor: () => ({
+      [SEARCH_CONTROLS_STATE_KEY]: {
+        fields,
+        basis,
+        young,
+        old,
+        limit,
+        intersection,
+      } satisfies HostNeutralSearchControls,
+    }),
+  };
   const activeProject = feed.projects.find((p) => p.id === project);
   const startSession = () => {
     if (!project) return;
@@ -675,6 +742,7 @@ function SessionSearchPage() {
     >
       <PageHeader
         title={t("globalSessionsTitle")}
+        hostScope={hostScope}
         titleElement={
           <SearchHeader
             query={query}

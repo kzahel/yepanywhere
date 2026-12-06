@@ -19,6 +19,7 @@ import {
   type AddProjectRequest,
 } from "../components/AddProjectForm";
 import formStyles from "../components/AddProjectForm.module.css";
+import type { HostScopeDropdownProps } from "../components/HostScopeDropdown";
 import { PageHeader } from "../components/PageHeader";
 import { ProjectCard } from "../components/ProjectCard";
 import { ProjectQueueSection } from "../components/ProjectQueueSection";
@@ -40,6 +41,12 @@ import { newProjectBaseFor } from "../lib/newProjectPath";
 
 import type { Project } from "../types";
 import styles from "./ProjectsPage.module.css";
+
+// Queue items and other project ids belong to one host, so the page opens
+// on another host without its query.
+const PROJECTS_HOST_SCOPE: HostScopeDropdownProps = {
+  pathFor: (hostBasePath) => `${hostBasePath}/projects`,
+};
 
 export function ProjectsPage() {
   const { t } = useI18n();
@@ -371,7 +378,10 @@ export function ProjectsPage() {
 
   return (
     <MainContent isWideScreen={isWideScreen}>
-      <PageHeader title={t("pageTitleProjects")} />
+      <PageHeader
+        title={t("pageTitleProjects")}
+        hostScope={PROJECTS_HOST_SCOPE}
+      />
 
       <main
         className={pageStyles.pageScrollContainer}

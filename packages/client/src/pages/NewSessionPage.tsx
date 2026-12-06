@@ -10,8 +10,12 @@ import {
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { NewSessionForm } from "../components/NewSessionForm";
+import {
+  NewSessionDraftHandoffReceiver,
+  NewSessionHostField,
+} from "../components/NewSessionHostField";
 import { PageHeader } from "../components/PageHeader";
 import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
@@ -30,6 +34,8 @@ import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { useToastContext } from "../contexts/ToastContext";
 import { useProjectAppComposing } from "../hooks/useProjectAppComposing";
+import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
+import { preservedRelayRouteState } from "../lib/relayRouteHost";
 import type { ProjectAppTarget } from "../api/projectApp";
 import type { VoiceInputButtonRef } from "../components/VoiceInputButton";
 import styles from "./NewSessionPage.module.css";
@@ -69,6 +75,9 @@ export function NewSessionPage() {
     [],
   );
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  // Each host remembers its own recent project (useRecentProject).
+  const sourceKey = useClientSummarySourceKey();
   const requestedProjectId = searchParams.get("projectId") ?? undefined;
   const preferredProvider = searchParams.get("provider") ?? undefined;
   const preferredModel = searchParams.get("model") ?? undefined;
@@ -123,7 +132,7 @@ export function NewSessionPage() {
   // must not wait for the router to commit the URL normalization below.
   let projectId = requestedProjectId;
   if (!projectId && !requestedDetached && projects.length > 0) {
-    const storedRecentProjectId = getRecentProjectId();
+    const storedRecentProjectId = getRecentProjectId(sourceKey);
     const hasValidStoredRecentProject = projects.some(
       (candidate) => candidate.id === storedRecentProjectId,
     );
@@ -137,6 +146,7 @@ export function NewSessionPage() {
           projects,
           recentProjectIds[0],
           projectCollectionConfirmed,
+          sourceKey,
         ) ?? undefined;
     }
   }
@@ -198,8 +208,8 @@ export function NewSessionPage() {
 
   useEffect(() => {
     if (!projectId || !confirmedSelectedProject) return;
-    setRecentProjectId(projectId);
-  }, [projectId, confirmedSelectedProject]);
+    setRecentProjectId(projectId, sourceKey);
+  }, [projectId, confirmedSelectedProject, sourceKey]);
 
   useEffect(() => {
     if (requestedProjectId || requestedDetached || !projectId) {
@@ -209,8 +219,13 @@ export function NewSessionPage() {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("projectId", projectId);
     nextParams.delete(DETACHED_PROJECT_PARAM);
-    setSearchParams(nextParams, { replace: true });
+    // Back and Forward keep the saved host this entry named.
+    setSearchParams(nextParams, {
+      replace: true,
+      state: preservedRelayRouteState(location.state),
+    });
   }, [
+    location.state,
     projectId,
     requestedProjectId,
     requestedDetached,
@@ -224,12 +239,15 @@ export function NewSessionPage() {
     if (newProjectId) {
       nextParams.set("projectId", newProjectId);
       nextParams.delete(DETACHED_PROJECT_PARAM);
-      setRecentProjectId(newProjectId);
+      setRecentProjectId(newProjectId, sourceKey);
     } else {
       nextParams.delete("projectId");
       nextParams.set(DETACHED_PROJECT_PARAM, "1");
     }
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams(nextParams, {
+      replace: true,
+      state: preservedRelayRouteState(location.state),
+    });
   };
 
   // The composer does not wait for the selected project's record: a tab opened
@@ -249,6 +267,9 @@ export function NewSessionPage() {
           data-page-scroll-container
         >
           <div className={pageStyles.pageContentInner} data-page-content-inner>
+            {/* A stale project link or load error can still move to a host
+                that has the project. */}
+            <NewSessionHostField />
             <Banner tone="error">
               {t("newSessionErrorPrefix")} {renderError.message}
             </Banner>
@@ -272,6 +293,8 @@ export function NewSessionPage() {
           data-page-content-inner
           hidden={appOpen && !isWideScreen}
         >
+          <NewSessionHostField />
+          <NewSessionDraftHandoffReceiver />
           <NewSessionForm
             fixedProject={appOpen}
             projectApp={appOpen ? appTarget : undefined}
