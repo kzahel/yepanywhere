@@ -19,6 +19,10 @@
     "count": 3,
     "reason": "Fixed 12/13px recents text must not scale with UI font tokens; the 28px empty-state glyph has no exact type token. Replace recents controls in plan 182's composer control swaps."
   },
+  "components/DuckDbCatalog.module.css": {
+    "count": 2,
+    "reason": "Sample values and header types multiply the shared sm and xs sizes by the user's panel zoom."
+  },
   "components/ErrorBoundary.tsx": {
     "count": 20,
     "reason": "Crash fallback page with inline styles and a fixed palette, so it renders even when the app's CSS or theme failed."

@@ -56,7 +56,7 @@
   overflow: auto;
 }
 .pane section {
-  width: fit-content;
+  width: 100%;
   min-width: min(100%, 24rem);
   max-width: 100%;
   border-block-start: 3px solid var(--primary-color);
@@ -100,8 +100,23 @@
   color: var(--text-muted);
 }
 
-.sample th small {
-  display: block;
+.heading {
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+  line-height: 1.4em;
+}
+
+.stagger .heading {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.stagger .heading strong {
+  position: relative;
+  background: var(--bg-surface);
+}
+.heading small {
+  font-size: calc(var(--font-size-xs) * var(--sample-scale));
   font-weight: normal;
 }
 
@@ -120,6 +135,7 @@
 }
 
 .sample {
+  position: relative;
   overflow-x: auto;
   margin-bottom: 1rem;
 }
@@ -135,6 +151,14 @@
   flex-wrap: wrap;
 }
 
+.zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .valueFilter {
   max-width: 100%;
 }
@@ -147,18 +171,60 @@
 
 .sample table {
   border-collapse: collapse;
+  width: max-content;
+  font-size: calc(var(--font-size-sm) * var(--sample-scale));
 }
 
-.sample caption {
-  text-align: start;
-  padding-block: 0.5rem;
-  color: var(--text-muted);
+.sample > table {
+  table-layout: fixed;
+}
+
+.ruler .heading {
+  width: 0;
+  align-items: flex-start;
+}
+
+.sample > table:not(.stagger) .heading {
+  white-space: normal;
+}
+
+.ruler td > span {
+  display: block;
+  white-space: nowrap;
+}
+
+.ruler {
+  position: absolute;
+  visibility: hidden;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sample > table + table {
+  margin-top: 0.8rem;
 }
 
 .sample th,
 .sample td {
   text-align: start;
   vertical-align: top;
-  padding: 0.25rem 0.6rem;
+  padding: 0.32em 0.38em;
   border-bottom: 1px solid var(--border-color);
+}
+
+.sample tbody th {
+  color: var(--text-muted);
+  font-weight: normal;
+}
+
+.sample p {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  padding-block: 0.5rem;
+  color: var(--text-muted);
+}
+
+.sample :is(th, td) + :is(th, td) {
+  border-inline-start: 1px solid var(--border-color);
 }

@@ -1,8 +1,17 @@
 import type { FileContentResponse } from "@yep-anywhere/shared";
-import { startTransition, useId, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  startTransition,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useI18n } from "../i18n";
 import styles from "./DuckDbCatalog.module.css";
-import { ButtonBase } from "./ui/Button";
+import { ButtonBase, IconButton } from "./ui/Button";
 import { Select, TextInput } from "./ui/Field";
 import { DuckDbTableSample } from "./DuckDbTableSample";
 
@@ -31,6 +40,23 @@ export function DuckDbCatalog({
     ranked[0] ? tableKey(ranked[0]) : "",
   );
   const paneId = useId();
+  const pane = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(100);
+  const adjustZoom = useCallback((steps: number) => {
+    setZoom((old) => Math.max(60, Math.min(200, old + steps)));
+  }, []);
+  useEffect(() => {
+    const element = pane.current;
+    function wheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      const delta =
+        event.deltaMode === 0 ? Math.min(10, Math.abs(event.deltaY)) : 10;
+      adjustZoom(-Math.sign(event.deltaY) * delta);
+    }
+    element?.addEventListener("wheel", wheel, { passive: false });
+    return () => element?.removeEventListener("wheel", wheel);
+  }, [adjustZoom]);
   const search = query.trim().toLowerCase();
   const matches = useMemo(
     () =>
@@ -97,7 +123,12 @@ export function DuckDbCatalog({
           </Select>
         )}
       </div>
-      <div id={paneId} className={styles.pane}>
+      <div
+        ref={pane}
+        id={paneId}
+        className={styles.pane}
+        style={{ "--sample-scale": zoom / 100 } as CSSProperties}
+      >
         {active ? (
           <section aria-label={`${active.schema}.${active.name}`}>
             <DuckDbTableSample
@@ -105,6 +136,27 @@ export function DuckDbCatalog({
               projectId={projectId}
               path={file.metadata.path}
               table={active}
+              zoomControls={
+                <span className={styles.zoom}>
+                  <IconButton
+                    size="dense"
+                    label={t("duckdbZoomOut")}
+                    disabled={zoom <= 60}
+                    onClick={() => adjustZoom(-10)}
+                  >
+                    −
+                  </IconButton>
+                  <span>{Math.round(zoom)}%</span>
+                  <IconButton
+                    size="dense"
+                    label={t("duckdbZoomIn")}
+                    disabled={zoom >= 200}
+                    onClick={() => adjustZoom(10)}
+                  >
+                    +
+                  </IconButton>
+                </span>
+              }
             />
           </section>
         ) : (

@@ -69,6 +69,13 @@ test.describe("File browser", () => {
     ).toHaveAttribute("aria-current", "true");
     const sample = page.getByRole("table");
     await expect(sample.locator("tbody tr")).toHaveCount(5);
+    const baseFont = await sample.evaluate(
+      (el) => getComputedStyle(el).fontSize,
+    );
+    await page.getByRole("button", { name: "Zoom sample in" }).click();
+    await expect(sample).not.toHaveCSS("font-size", baseFont);
+    await sample.dispatchEvent("wheel", { ctrlKey: true, deltaY: 100 });
+    await expect(sample).toHaveCSS("font-size", baseFont);
     await page
       .getByRole("combobox", { name: "Column to search" })
       .selectOption("warehouse_code");
@@ -80,9 +87,9 @@ test.describe("File browser", () => {
     await value.press("Enter");
     await expect(sample.getByRole("cell", { name: "North_9%" })).toBeVisible();
     await expect(sample.locator("tbody tr")).toHaveCount(1);
-    await expect(sample.locator("caption")).toHaveText(
-      "Showing 1 matching row · 12 of 14 columns",
-    );
+    await expect(
+      page.getByText("Showing 1 matching row · 12 of 14 columns"),
+    ).toBeVisible();
     await search.fill("orders");
     const selected = page.getByRole("button", {
       name: "main.orders",
@@ -99,6 +106,34 @@ test.describe("File browser", () => {
     await expect(sample.getByRole("cell", { name: "1042" })).toBeVisible();
     await search.fill("");
     await expect(entries).toHaveCount(62);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const picker = page.getByRole("combobox", { name: "Choose a table" });
+    await picker.selectOption(JSON.stringify(["inventory", "orders"]));
+    await expect(
+      page.getByText("3 sample rows", { exact: true }),
+    ).toBeVisible();
+    expect(await sample.count()).toBeGreaterThan(1);
+    await page.setViewportSize({ width: 375, height: 390 });
+    await expect(page.getByText("1 sample row", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Show fewer sample rows" }),
+    ).toBeDisabled();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(sample.first().getByRole("rowheader")).toHaveText([
+      "1",
+      "2",
+      "3",
+    ]);
+    await expect(sample.last().getByRole("rowheader")).toHaveText([
+      "1",
+      "2",
+      "3",
+    ]);
+    await page.getByRole("button", { name: "Show fewer sample rows" }).click();
+    await expect(sample.first().getByRole("rowheader")).toHaveCount(2);
+    await page.getByRole("button", { name: "Show more sample rows" }).click();
+    await expect(sample.last().getByRole("rowheader")).toHaveCount(3);
+    await picker.selectOption(JSON.stringify(["main", "orders"]));
     for (const viewport of [
       { width: 1200, height: 600 },
       { width: 375, height: 812 },
