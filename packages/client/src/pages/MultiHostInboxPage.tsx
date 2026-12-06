@@ -428,7 +428,7 @@ export function MultiHostInboxPage() {
   const { isWideScreen } = useNavigationLayout();
   return (
     <MainContent isWideScreen={isWideScreen}>
-      <PageHeader title={t("multiHostInboxTitle")} />
+      <PageHeader title={t("multiHostInboxTitle")} crossHost />
       <MultiHostInboxContent />
     </MainContent>
   );

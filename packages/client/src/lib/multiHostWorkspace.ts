@@ -63,6 +63,16 @@ import type { SourceTransport } from "./transport/types";
 /** Relay mux V1 carries at most this many hosts per physical socket. */
 export const MULTI_HOST_WORKSPACE_MUX_SLOT_LIMIT = 5;
 
+/**
+ * How long a pooled host may stay reconnecting before it reads as Offline.
+ * The transport keeps retrying a transient loss (a stopped server, a relay
+ * that no longer sees the host) indefinitely and never reports it
+ * disconnected, so without this a dead host would read Connecting forever,
+ * with no Offline banner and no Retry. Its reconnect continues underneath,
+ * so a host that comes back on its own returns to Connected.
+ */
+export const MULTI_HOST_RECONNECT_OFFLINE_AFTER_MS = 10_000;
+
 export type MultiHostWorkspaceHostStatus =
   | "idle"
   | "connecting"
@@ -169,6 +179,8 @@ export interface MultiHostWorkspaceControllerOptions {
   writeHostIds?: (hostIds: readonly string[]) => void;
   /** Keeps a pooled host's Inbox tiers live while it is in the background. */
   retainInbox?: (runtime: YaSourceRuntime) => () => void;
+  /** See {@link MULTI_HOST_RECONNECT_OFFLINE_AFTER_MS}. */
+  reconnectOfflineAfterMs?: number;
 }
 
 type Listener = () => void;
@@ -182,6 +194,10 @@ interface LiveHost {
   credential: string | null;
   disposed: boolean;
   identityLoaded: boolean;
+  /** Pending switch to Offline while the transport keeps reconnecting. */
+  offlineTimer: ReturnType<typeof setTimeout> | null;
+  /** The reconnect outlasted its grace; the host reads Offline. */
+  reconnectExpired: boolean;
   /** The workspace's own subscriptions; a borrowing route holds its own. */
   releases: Array<() => void>;
 }
@@ -345,6 +361,7 @@ export class MultiHostWorkspaceController {
   private readonly subscribeHostIds: (listener: () => void) => () => void;
   private readonly writeHostIds: (hostIds: readonly string[]) => void;
   private readonly retainInbox: (runtime: YaSourceRuntime) => () => void;
+  private readonly reconnectOfflineAfterMs: number;
   private readonly listeners = new Set<Listener>();
   private readonly entries = new Map<string, HostEntry>();
   private readonly waiters = new Set<Waiter>();
@@ -377,6 +394,8 @@ export class MultiHostWorkspaceController {
       options.subscribeHostIds ?? subscribeMultiHostWorkspaceHostIds;
     this.writeHostIds = options.writeHostIds ?? setMultiHostWorkspaceHostIds;
     this.retainInbox = options.retainInbox ?? retainBackgroundInbox;
+    this.reconnectOfflineAfterMs =
+      options.reconnectOfflineAfterMs ?? MULTI_HOST_RECONNECT_OFFLINE_AFTER_MS;
   }
 
   getSnapshot = (): MultiHostWorkspaceSnapshot => this.snapshot;
@@ -851,11 +870,14 @@ export class MultiHostWorkspaceController {
       credential,
       disposed: false,
       identityLoaded: false,
+      offlineTimer: null,
+      reconnectExpired: false,
       releases: [],
     };
     entry.live = live;
     const { runtime } = connection;
     live.releases.push(
+      () => this.clearOfflineTimer(live),
       runtime.transport.status.subscribe(() =>
         this.syncLiveStatus(entry, live),
       ),
@@ -870,6 +892,10 @@ export class MultiHostWorkspaceController {
     if (entry.live !== live) return;
     const transport = live.connection.runtime.transport;
     const state = transport.status.getSnapshot().state;
+    if (state !== "reconnecting") {
+      this.clearOfflineTimer(live);
+      live.reconnectExpired = false;
+    }
     if (state === "ready") {
       if (entry.status !== "connected") {
         entry.status = "connected";
@@ -881,12 +907,39 @@ export class MultiHostWorkspaceController {
       // The manager reports the exhausted cause just after the state change.
       queueMicrotask(() => this.handleDisconnected(entry, live));
       return;
+    } else if (state === "reconnecting" && live.reconnectExpired) {
+      // Already Offline; the transport still retries underneath.
+      return;
     } else {
       entry.status = "connecting";
       entry.hostIdentity = null;
       live.identityLoaded = false;
+      if (state === "reconnecting") this.armOfflineTimer(entry, live);
     }
     this.emit();
+  }
+
+  private armOfflineTimer(entry: HostEntry, live: LiveHost): void {
+    if (live.offlineTimer !== null) return;
+    live.offlineTimer = setTimeout(() => {
+      live.offlineTimer = null;
+      const transport = live.connection.runtime.transport;
+      if (
+        entry.live !== live ||
+        transport.status.getSnapshot().state !== "reconnecting"
+      ) {
+        return;
+      }
+      live.reconnectExpired = true;
+      this.applyFailure(entry, transportFailure(transport));
+      this.emit();
+    }, this.reconnectOfflineAfterMs);
+  }
+
+  private clearOfflineTimer(live: LiveHost): void {
+    if (live.offlineTimer === null) return;
+    clearTimeout(live.offlineTimer);
+    live.offlineTimer = null;
   }
 
   private handleDisconnected(entry: HostEntry, live: LiveHost): void {
@@ -1009,7 +1062,13 @@ export class MultiHostWorkspaceController {
         if (live.borrowers === 0 && !live.disposed) {
           if (entry.retired.delete(live)) {
             this.disposeLive(live);
-          } else if (entry.live === live && !this.isHealthy(entry)) {
+          } else if (
+            entry.live === live &&
+            !this.isHealthy(entry) &&
+            // Offline only by the reconnect grace: the transport is still
+            // retrying, so it stays pooled and may recover on its own.
+            !live.reconnectExpired
+          ) {
             this.detachLive(entry);
           }
           this.dropIfUnused(hostId, entry);

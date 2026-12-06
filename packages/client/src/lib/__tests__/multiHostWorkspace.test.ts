@@ -62,6 +62,7 @@ type Outcome =
 
 interface HarnessOptions {
   retainInbox?: (runtime: YaSourceRuntime) => () => void;
+  reconnectOfflineAfterMs?: number;
 }
 
 /** Real source runtimes over fake transports; only the socket/SRP hop is faked. */
@@ -173,6 +174,7 @@ function createHarness(
         inboxReleases.set(runtime.sourceKey, release);
         return release;
       }),
+    reconnectOfflineAfterMs: harnessOptions.reconnectOfflineAfterMs,
   });
 
   return {
@@ -363,6 +365,83 @@ describe("MultiHostWorkspaceController", () => {
         ["EXPIRED", "sign-in-required"],
       ]),
     );
+  });
+
+  it("reads a host that keeps reconnecting as Offline until it recovers or is retried", async () => {
+    const stuck = savedHost("stuck");
+    const peer = savedHost("peer");
+    const harness = createHarness([stuck, peer], {
+      reconnectOfflineAfterMs: 20,
+    });
+    mount(harness);
+    harness.setPreferences({ enabled: true });
+    await vi.waitFor(() =>
+      expect(statuses(harness.controller.getSnapshot())).toEqual([
+        ["STUCK", "connected"],
+        ["PEER", "connected"],
+      ]),
+    );
+    const transport = harness.transports.get(stuck.id)!;
+    const first = harness.connections.get(stuck.id)!;
+    const stuckStatus = () => harness.controller.getSnapshot().hosts[0]?.status;
+
+    // A brief reconnect stays Connecting and never reaches Offline.
+    transport.setState("reconnecting");
+    expect(stuckStatus()).toBe("connecting");
+    transport.setState("ready");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stuckStatus()).toBe("connected");
+
+    // Outlasting the grace reads Offline while the reconnect continues.
+    transport.setState("reconnecting");
+    await vi.waitFor(() => expect(stuckStatus()).toBe("offline"));
+    expect(harness.controller.getSnapshot().offlineCount).toBe(1);
+    expect(harness.controller.getSnapshot().hosts[1]?.status).toBe("connected");
+    expect(first.dispose).not.toHaveBeenCalled();
+    transport.setState("ready");
+    await vi.waitFor(() => expect(stuckStatus()).toBe("connected"));
+
+    // Retry replaces a connection stuck reconnecting with a fresh dial.
+    transport.setState("reconnecting");
+    await vi.waitFor(() => expect(stuckStatus()).toBe("offline"));
+    harness.controller.retryHost(stuck.id);
+    await vi.waitFor(() => expect(stuckStatus()).toBe("connected"));
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(
+      harness.connector.mock.calls.filter(([host]) => host.id === stuck.id),
+    ).toHaveLength(2);
+  });
+
+  it("keeps a borrowed host reconnecting after its lease is released past the grace", async () => {
+    const stuck = savedHost("stuck");
+    const harness = createHarness([stuck], { reconnectOfflineAfterMs: 20 });
+    mount(harness);
+    harness.setPreferences({ enabled: true });
+    await vi.waitFor(() =>
+      expect(statuses(harness.controller.getSnapshot())).toEqual([
+        ["STUCK", "connected"],
+      ]),
+    );
+    const transport = harness.transports.get(stuck.id)!;
+    const connection = harness.connections.get(stuck.id)!;
+    const stuckStatus = () => harness.controller.getSnapshot().hosts[0]?.status;
+    const lease = harness.controller.borrowHostConnection(stuck.id);
+    expect(lease).not.toBeNull();
+
+    transport.setState("reconnecting");
+    await vi.waitFor(() => expect(stuckStatus()).toBe("offline"));
+    // The route leaves for a healthy peer while the host is still retrying.
+    lease!.release();
+    expect(connection.dispose).not.toHaveBeenCalled();
+    expect(harness.controller.getSnapshot().hosts[0]?.borrowed).toBe(false);
+
+    // Its background reconnect still brings it back, on the same connection.
+    transport.setState("ready");
+    await vi.waitFor(() => expect(stuckStatus()).toBe("connected"));
+    expect(connection.dispose).not.toHaveBeenCalled();
+    expect(
+      harness.connector.mock.calls.filter(([host]) => host.id === stuck.id),
+    ).toHaveLength(1);
   });
 
   it("unchecks one host immediately, but defers a borrowed host until release", async () => {

@@ -290,7 +290,9 @@ fallback.
 [Plan 203](../docs/tactical/203-experimental-multi-host-workspace.md) adds a
 default-off remote web workspace. Slice 1 provides the opt-in and the
 persistent pool; Slice 2 adds the merged Inbox, the Active Hosts dialog and
-the sidebar wiring; Slice 3 adds host selectors.
+the sidebar wiring; Slice 3 adds host selectors. Slice 4's
+`multi-host-workspace.spec.ts` checks the contract against three real servers
+behind the real relay.
 
 - Settings → Development shows the opt-in only in the remote web app. Local
   mode and the native WebView shell do not offer it.
@@ -309,7 +311,13 @@ the sidebar wiring; Slice 3 adds host selectors.
   offline, sign-in-required or error. A failure or expired session for one
   host does not sign out, redirect or disconnect another. An expired session
   keeps its host checked as sign-in-required, and a waiting route receives the
-  server's authentication rejection, not a generic failure.
+  server's authentication rejection, not a generic failure. A connected host
+  whose transport is still reconnecting after 10 seconds reads offline, since
+  its transport retries a transient loss (a stopped server) without ever
+  reporting it disconnected; the reconnect continues underneath and returns
+  the host to connected, and Retry replaces it with a fresh connection.
+  Releasing a route's lease does not end that reconnect: the host stays
+  pooled while it is checked and its transport is still retrying.
 - A connected host keeps its activity stream current. While it is not the
   route's host, its Inbox tiers follow its own activity through the
   source-scoped Inbox query: live collection updates where the server streams
@@ -335,10 +343,15 @@ the sidebar wiring; Slice 3 adds host selectors.
 - Saved-host changes reconcile without reconnecting unaffected healthy hosts:
   a newly signed-in or re-checked host connects, a removed or unchecked host
   is released, and an unchanged offline host waits for an explicit retry.
+  That applies to a terminal failure (a dial that failed or a transport that
+  gave up), where nothing redials. A transient loss instead reads offline
+  after the 10 second grace while its background reconnect continues, and
+  recovers without a retry.
 - `/-/inbox` merges the Inbox tiers of every checked host that holds a live
   runtime. Each row carries its host and source key, so equal project or
   session ids on two hosts stay separate rows that open on their own host.
-  Rows show the host's live marker, or its display name when it has none.
+  Rows show the host's live marker, or its display name when it has none;
+  the page header shows no single host's marker.
   Unchecking a host, or the host going offline, removes its rows at once.
   The route never dials: it borrows only a warm checked lease (the route's
   host, the last active host, or the first connected host) and binds the

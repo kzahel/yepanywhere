@@ -76,6 +76,18 @@ describe("PageHeader host identity", () => {
     expect(view.getByLabelText("hostIdentityMarkerAria:💻")).toBeTruthy();
   });
 
+  it("shows no single host's marker on a cross-host page", () => {
+    const view = render(
+      <HostIdentityProvider>
+        <PageHeader title="Inbox" crossHost />
+      </HostIdentityProvider>,
+    );
+
+    expect(view.queryByRole("img", { name: /hostIdentityMarkerAria/ })).toBe(
+      null,
+    );
+  });
+
   it("exposes the expanded new-session target on the sidebar opener", () => {
     const view = render(
       <HostIdentityProvider>

@@ -1,6 +1,6 @@
 # Plan 203 — Experimental Multi-Host Workspace (Remote Client)
 
-Status: **in progress** (2026-12-06).
+Status: **implemented, awaiting review** (2026-12-06; Slices 1–4).
 
 Related:
 - [Client source-runtime topology](../../topics/client-source-runtime-topology.md)
@@ -208,6 +208,57 @@ equal paragraphs, and a sign-in detour carries page state in session storage.
   opt-in is off), desktop/phone captures, and sequential typing responsiveness.
 
 ### Slice 4 — Real-Relay Multi-Host E2E with Synthetic Turns + Polish
+Status: implemented 2026-12-06 (awaiting review). Slices 2 and 3 captures are
+now taken by this spec. `packages/client/e2e/multi-host-workspace.spec.ts`
+runs six cases against three real YA servers behind the real relay in
+Chromium (about 50 s locally, including the shared startup). The harness
+(`e2e/support/multi-host-relay-harness.ts`) gains `hostIcons` (set through
+each server's `PUT /api/settings`), `syntheticTurns`, per-host
+`stopHost`/`restartHost`, `startTurn`, and `withholdRelayMuxCapability` for
+the legacy relay. Synthetic turns come from a fixture-only server preload
+(`e2e/support/multi-host-scenario-preload.ts`) that gives the
+`USE_MOCK_SDK` provider prompt-selected approval (the server's real
+tool-approval path), held streaming that publishes a `session-updated` on
+the server's event bus every 120 ms, and plain-reply turns; no server or
+relay code changed. The harness waits for an in-flight restart before
+teardown, so a replacement server is never orphaned. Verified:
+- Off: `/-/inbox` redirects, Switch Host shows, no host selector. Enabling
+  in Settings → Development: a fresh document opens exactly one `/mux`
+  socket carrying all three hosts with `💻`, `🖥️`, `🍓`; with
+  `client-mux-v1` withheld, three `/ws` sockets and `0 / 5 mux`.
+- New Session's Host row precedes Project; 46 sequential native keys on
+  alpha (40 ms apart, about 2.3 s) peaked at about 12 ms with every prefix
+  retained, focus kept and the same field, while gamma's live updates
+  arrived over the relay during the window (18 in one run; the spec
+  requires at least one). Switching to beta keeps the text, loads beta's
+  project and starts a real session there.
+- Alpha's approval (`Needs Attention`, sidebar Inbox badge 1), gamma's
+  streaming turn (`Active`) and beta's new session appear live with their
+  markers; host chips filter. Opening and approving alpha's session from
+  `/-/inbox` and returning opened no further relay socket (1 before, 1
+  after), and the row left `Needs Attention`.
+- All Sessions and Projects host switches keep canonical relay URLs and
+  show only that host's data for the colliding project and session ids,
+  with no new relay socket.
+- Stopping gamma's server: gamma's row leaves and gamma alone reads Offline
+  (chip, banner, Active Hosts) while alpha and beta stay live. A Retry while
+  it is down replaces the background reconnect with a fresh dial that fails,
+  so nothing redials it once restarted; Retry then opens a fresh gamma
+  circuit (`mux_open` answered by `mux_opened`), it reconnects, and a new
+  turn's row returns. Unchecking beta drops its rows and chip at
+  once and the dialog reads `2 / 5 mux`.
+- Captures (`YEP_E2E_UI_CAPTURE_DIR`): merged Inbox, Active Hosts dialog and
+  New Session host row at 1000×600 and 375×812, and All Sessions' host menu
+  at 1000×600.
+Fixes found by the spec: a host whose server stopped stayed Connecting
+forever (the transport retries a transient loss indefinitely and never
+reports it disconnected), so no Offline banner or Retry appeared; it now
+reads Offline after 10 s of reconnecting while the reconnect continues
+underneath (also after a route releases its lease), and Retry replaces it
+with a fresh connection. The merged
+Inbox header no longer shows the borrowed host's marker (`PageHeader`
+`crossHost`). Follow-up: on `/-/inbox` the tab-title attention prefix
+still reflects the borrowed host, not the merged count.
 - Add a focused Playwright E2E spec (`multi-host-workspace.spec.ts`) built on
   `packages/client/e2e/support/multi-host-relay-harness.ts` with 3 isolated YA
   server profiles (`alpha`, `beta`, `gamma`) configured with distinct

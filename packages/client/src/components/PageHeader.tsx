@@ -31,6 +31,11 @@ interface PageHeaderProps {
    * host marker. Off, the header is unchanged.
    */
   hostScope?: HostScopeDropdownProps;
+  /**
+   * A page spanning every active host (the merged Inbox): the borrowed
+   * host's marker would misattribute it to that one host, so none shows.
+   */
+  crossHost?: boolean;
 }
 
 const BackIcon = () => (
@@ -57,6 +62,7 @@ export function PageHeader({
   onBack,
   actions,
   hostScope,
+  crossHost = false,
 }: PageHeaderProps) {
   const { t } = useI18n();
   const hostScopeShown = useHostScopeEnabled(hostScope !== undefined);
@@ -108,7 +114,7 @@ export function PageHeader({
               />
             )
           )}
-          {hostScopeShown ? null : <HostIdentityMarker />}
+          {hostScopeShown || crossHost ? null : <HostIdentityMarker />}
           {titleElement ??
             (onTitleClick ? (
               <ButtonBase
