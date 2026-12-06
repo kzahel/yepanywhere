@@ -99,7 +99,7 @@ export const docsNavigation: DocsNavSection[] = [
       },
       {
         path: "/docs/project-apps",
-        title: "Project apps and vhosts",
+        title: "Project apps and hosted apps",
         description:
           "Manage app services, reserved addresses and local port forwards.",
       },

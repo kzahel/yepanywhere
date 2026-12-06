@@ -186,8 +186,10 @@ There are a lot of projects in this space. We track them all: **[docs/competitiv
 
 ## Development
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for build instructions, configuration
-options, and contributor guidance. For deeper technical context, see the
+Focused pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for
+scope, checks, and commit attribution. See [DEVELOPMENT.md](DEVELOPMENT.md)
+for build instructions, configuration options, and contributor guidance. For
+deeper technical context, see the
 [project architecture](ARCHITECTURE.md) and
 [client rendering and performance guide](packages/client/RENDERING_PERFORMANCE.md).
 

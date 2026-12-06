@@ -1,5 +1,5 @@
 ---
-title: Project apps and vhosts
+title: Project apps and hosted apps
 description: Open project apps, manage their addresses, and distinguish them from local port forwards.
 ---
 
@@ -8,17 +8,19 @@ supports both project apps and manually configured local services.
 
 ## Which settings control my app?
 
-**Settings → Apps → Vhosts** lists the local services you configured by name
-and port. For example, a Plannotator skill can start a local server and use a
-configured vhost to reach it from another device. Yep Anywhere forwards requests
-to that port; adding the row does not start the local program.
+**Settings → Apps → Hosted apps** lists the local services you configured by
+name and port. For example, a Plannotator skill can start a local server and
+use a configured hosted app to reach it from another device. Yep Anywhere
+forwards requests to that port; adding the row does not start the local
+program.
 
 **Projects → a project's settings → App** manages that project's app and its
 reserved address. A static app serves built files, so it has no listening port
 or process to start. A process app has its own Start and Stop controls. Project
-reservations are stored separately from the manually configured vhost rows.
+reservations are stored separately from the manually configured hosted app
+rows.
 
-Administrators also see **Project apps** immediately below Vhosts in
+Administrators also see **Project apps** immediately below Hosted apps in
 **Settings → Apps**. It lists app status and reserved names; **Manage** opens
 the same app controls inline. **Refresh apps** reloads the inventory. Retained
 reservations remain visible when their project is unavailable, with a separate
@@ -75,8 +77,8 @@ The hosted client may be newer than your installed server. It hides controls
 and links whose capabilities the server does not advertise. After updating
 server code, restart the server to expose its new capabilities; refreshing the
 hosted page alone does not update the server.
-Older servers keep their Vhosts controls and show an update note in place of
-the project-app inventory.
+Older servers keep their earlier Vhosts controls and show an update note in
+place of the project-app inventory.
 
 ## Where the app runs
 

@@ -115,12 +115,16 @@ sessions, durable history, tools, models, thinking, compaction, and fork support
 while stating that its tools currently run without a Yep Anywhere approval
 bridge.
 
-Antigravity is a shipped, explicitly opt-in experimental ACP provider. The
-catalog and provider guide state its text, file-reference, approval, streaming
-and native-history support, with macOS live qualification, unqualified Linux
-and unavailable Windows. Both Gemini runtime aliases use the retained ACP
-adapter; public copy and source references must not imply a separate direct
-stream-JSON execution path.
+Antigravity is a shipped experimental ACP provider, listed by default when
+`agy` 1.5.13 or later is installed. The catalog states its reload-safe Provider
+Host worker, paged native history with `session/resume`, model and thinking
+controls, permission modes including Auto, subagents, detached work,
+`/compact`, `agy usage` quota and optional Agent Auth Router routing, with
+macOS live qualification, supported but unqualified Linux and unavailable
+Windows. It replaces retired legacy Gemini execution, whose history stays
+readable. The retired Gemini runtimes are history viewers only and need no
+public provider entry; public copy must not offer them as a way to start
+sessions.
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process
@@ -136,7 +140,9 @@ instructions.
 ## Current distribution statements
 
 - The npm/server install and browser client are available.
-- The free Chrome extension is public and experimental. Its canonical guide at
+- The free Chrome extension is published on the Chrome Web Store, and its
+  distribution entry is `available`; its guide still calls the feature
+  experimental. Its canonical guide at
   `/docs/chrome-extension` explains related-session lookup for GitHub issues,
   pull requests and Jira tickets, new sessions from a ticket, optional per-site
   automatic lookup and badges, saved hosts and relay-only access. It links to
@@ -153,10 +159,12 @@ instructions.
   nightly Latest builds. A visitor's platform chooses the prominent installer,
   while every supported installer and the GitHub Releases fallback remain
   reachable. With JavaScript disabled, all installer links remain visible.
-- The Android app is in development and iOS is planned afterward. Neither is
-  published. The normal phone experience is the browser client. The website
-  must not expose an Android or iOS download, store badge, or installation
-  procedure.
+- The Android companion is publicly available through
+  [Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile)
+  in 177 countries and regions, excluding France; its distribution entry stays
+  `beta` and may link that page. The iOS companion is in internal TestFlight
+  and has no public installation path. The normal phone experience remains the
+  browser client.
 - Remote Android device control is a separate capability and must not be
   described as either native mobile client app.
 
@@ -166,6 +174,9 @@ instructions.
   `%USERPROFILE%\.yep-anywhere\` on Windows.
 - Desktop installs use the separate `~/.yep-anywhere-desktop/` directory on
   macOS and `%USERPROFILE%\.yep-anywhere-desktop\` on Windows.
+- Session transcripts stay in each provider's native directory, managed by
+  that provider's CLI (for example `~/.claude/projects/` and
+  `~/.codex/sessions/`); Yep Anywhere server state does not own them.
 - `YEP_DATA_DIR` overrides the npm/source location. A named `YEP_PROFILE`
   creates a suffixed directory under the user's home directory.
 
@@ -198,7 +209,7 @@ instructions.
 - The native Android and iOS apps should be described as companions that must
   add dependable native value—background notifications, deep links, trusted
   packaging, and multi-server triage—not as prerequisites for mobile use.
-  Android is in development first; iOS is planned later.
+  Android is in Google Play Open testing; iOS is in internal TestFlight.
 
 ## Navigation and fallback behavior
 

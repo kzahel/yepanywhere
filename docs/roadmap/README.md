@@ -1,5 +1,12 @@
 # Roadmap
 
+[Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) is active
+(2026-12-06): a marketing, documentation, onboarding and interactive demo
+refresh. Its first step opened the repository to focused community pull
+requests and fixed factual drift on the public site. It does not displace
+publishing the desktop and mobile apps as the highest priority; website work
+ships through its own release path.
+
 The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
 slice adds target-owned project uploads and reusable IDs for creation and
 follow-up prompts over local and protected peer routes.

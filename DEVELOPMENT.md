@@ -8,6 +8,8 @@ when their trigger applies. Recheck the table if the task expands.
 General discussion and read-only orientation do not require the full development
 workflow; applicable topic-reading triggers still apply.
 [AGENTS.md](AGENTS.md) supplies the agent entry rules.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers pull request scope, when to discuss a
+change first, and commit attribution.
 
 This file owns the common rules and reading triggers. Contributor procedures
 live in [docs/development/](docs/development/README.md); product behavior and

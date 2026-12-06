@@ -1,3 +1,5 @@
+<!-- See CONTRIBUTING.md for scope, checks, and commit attribution. -->
+
 ## Summary
 
 <!-- What user-visible or operational outcome does this change produce? -->

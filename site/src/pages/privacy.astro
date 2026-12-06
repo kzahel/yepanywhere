@@ -24,7 +24,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <p>The application makes minimal network requests:</p>
       <ul>
         <li><strong>Yep Anywhere update service</strong> — The app periodically checks <code>updates.yepanywhere.com</code> for version information, and opening Settings → About or using the manual update check triggers a fresh check. These requests include the running app version and an installation identifier so we can maintain relay compatibility, monitor rollout reliability, and support backwards compatibility.</li>
-        <li><strong>Your AI provider</strong> — When you run sessions, requests go directly to your configured AI provider (Anthropic, OpenAI, etc.) using your own API keys.</li>
+        <li><strong>Your AI provider</strong> — When you run sessions, requests go directly to your configured AI provider (Anthropic, OpenAI, Google, etc.) through the agent CLI installed on your machine (such as the official Claude Code, Codex, or Antigravity CLIs), using your existing subscription sign-in or, where you have configured one, your own API key.</li>
         <li><strong>Optional remote-access and browser notification services</strong> — Enabling the public relay or browser push creates the connections needed for those features. They are not required for local use.</li>
         <li><strong>Native mobile notification registration</strong> — The published Android app registers with Google Firebase Cloud Messaging and the Yep Anywhere push broker when it starts. Android registration can happen before you enable notifications for a host. On iOS, granting notification permission enables Firebase Messaging registration and requests a device token from Apple Push Notification service (APNs). The broker uses Firebase installation identifiers and its own installation and subscription identifiers to route notifications. Native notification data is described below.</li>
       </ul>
@@ -33,7 +33,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <h2>Local Data Storage</h2>
       <p>Your self-hosted server stores application data on your machine:</p>
       <ul>
-        <li>Session transcripts (managed by the Claude SDK in <code>~/.claude/projects/</code>)</li>
+        <li>Session transcripts in each provider's native directory, managed by that provider's CLI (for example <code>~/.claude/projects/</code> for Claude Code, <code>~/.codex/sessions/</code> for Codex, and the <code>antigravity-cli</code> store under <code>~/.gemini/</code> for Antigravity)</li>
         <li>Server state including logs, uploads, and settings (npm/source: <code>~/.yep-anywhere/</code> on macOS/Linux or <code>%USERPROFILE%\.yep-anywhere\</code> on Windows; desktop app: <code>~/.yep-anywhere-desktop/</code> on macOS or <code>%USERPROFILE%\.yep-anywhere-desktop\</code> on Windows)</li>
         <li>Push notification VAPID keys (generated locally, no third-party service)</li>
         <li>Optional password hash if you enable authentication</li>
@@ -76,7 +76,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 
       <p>We publish to npm using <a href="https://docs.npmjs.com/generating-provenance-statements">trusted publishing</a> with provenance attestation directly from GitHub Actions. Every published package links back to the exact source commit and CI workflow run, so you can verify that the code on npm matches the code on GitHub.</p>
 
-      <p style="margin-top: 40px; color: var(--text-secondary); font-size: 14px;">Last updated: October 5, 2026</p>
+      <p style="margin-top: 40px; color: var(--text-secondary); font-size: 14px;">Last updated: December 6, 2026</p>
     </div>
   </main>
 

@@ -25,7 +25,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [.github/workflows/performance.yml](../../../.github/workflows/performance.yml)
 - [ ] [.github/workflows/publish.yml](../../../.github/workflows/publish.yml)
 - [ ] [.github/workflows/sqlite.yml](../../../.github/workflows/sqlite.yml)
-- [ ] [.github/workflows/triage-prs.yml](../../../.github/workflows/triage-prs.yml)
 
 ## Root
 

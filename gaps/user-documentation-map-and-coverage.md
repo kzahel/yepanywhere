@@ -49,10 +49,6 @@ judged not self-evident. These remain debt:
 | Codex update policy (Providers) | None found | No caption and no document. |
 | Remote Access relay setup | `site/src/content/docs/remote-access.md` exists | Not linked: its caption lives in `RemoteAccessSetup.tsx`. |
 
-`site/src/content/docs/project-apps.md` also still names the current
-**Hosted apps** table "Vhosts" (lines 11 and 21; line 78 deliberately
-describes older servers).
-
 ## Requested work
 
 - Inventory existing user tasks and guides. Map each to its canonical

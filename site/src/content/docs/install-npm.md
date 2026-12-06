@@ -8,7 +8,7 @@ remote servers, and setups that need environment-level configuration.
 
 ## Requirements
 
-- Node.js 20.12 or newer.
+- Node.js `^22.16 || ^23.11 || >=24.10` (a maintained LTS is recommended).
 - npm, or a source checkout with pnpm.
 - Claude Code, Codex CLI, or another configured provider.
 

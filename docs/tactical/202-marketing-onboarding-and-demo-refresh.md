@@ -1,0 +1,160 @@
+# 202 — Marketing, documentation, onboarding and interactive demo refresh
+
+Status: step 1 landed (2026-12-06); steps 2–7 open.
+
+This plan refreshes how Yep Anywhere presents itself to a new visitor and a
+first-time user. It does not displace the
+[roadmap's](../roadmap/README.md) highest priority, publishing the desktop and
+mobile apps with continuous delivery; website work ships through its own
+release path and never blocks a mobile or desktop cut.
+
+## Problem
+
+The public site, README and first-run experience lag the product:
+
+- The repository still auto-closed every outside pull request, which
+  contradicts asking the community for documentation and bug-fix help.
+- Public pages carried factual drift: an obsolete Node.js floor, a privacy
+  policy that described only API keys and Claude transcript storage, "Vhosts"
+  naming the UI no longer uses, a legacy provider listed as an experimental
+  integration, and distribution cards that predate the Chrome Web Store
+  listing and Android Open testing.
+- Delivered features — Agent Auth Router (AAR), multi-server use through the
+  v0 Agent API, optional Machine Control, artifacts and sharing, limited
+  users — have no public user guide
+  ([documentation coverage gap](../../gaps/user-documentation-map-and-coverage.md)).
+- The first-run wizard's remote-access copy predates the free end-to-end
+  encrypted public relay, and it does not report which providers it found.
+- There is no maintained comparison page, the news page stops before the
+  Antigravity, AAR and mobile work, and marketing screenshots are captured by
+  hand and show older UI.
+- A visitor cannot try the interface without installing a server.
+
+## Constraints
+
+- No repository file may contain private AAR pool identifiers, account names,
+  or private email addresses. Screenshot and demo fixtures use fictional
+  projects and accounts.
+- The demo and screenshots exercise real client components; they must not
+  fork the UI into a marketing-only copy that drifts.
+- Onboarding changes that add YA-novel default behavior follow
+  [vanilla defaults](../../topics/vanilla-defaults.md); optional power-ups
+  stay opt-in.
+- Client copy changes follow [client development](../development/client.md)
+  (English-only i18n additions); UI changes take final desktop and phone
+  captures per [UI testing](../../topics/ui-testing.md).
+- Competitive claims cite a dated source and say when they were checked.
+- Each step lands as its own warning-free commit (`pnpm lint`,
+  `pnpm format:check`, `pnpm typecheck`, plus `pnpm site:build` for site
+  changes and `pnpm test` for source changes).
+
+## Steps
+
+### 1 — PR policy opening and factual accuracy fixes
+
+Landed 2026-12-06.
+
+- Delete `.github/workflows/triage-prs.yml`; add root `CONTRIBUTING.md`
+  welcoming focused pull requests, asking for an issue or discussion before
+  architectural changes or new runtime dependencies, linking the
+  [minimalist runtime ethos](../../DEVELOPMENT.md#contribution-ethos-minimalist-runtime),
+  listing the checks, and stating the `Contributing-model:` attribution rule
+  enforced by `scripts/check-no-agent-attribution.mjs`. Link it from the pull
+  request template, README and `DEVELOPMENT.md`.
+- `install-npm.md`: Node.js `^22.16 || ^23.11 || >=24.10`, matching
+  `package.json`.
+- `features.astro`: the six distribution cards sit in an even three-column
+  desktop grid, two columns on tablets and one on phones.
+- `privacy.astro`: provider requests go through locally installed agent CLIs
+  using existing subscriptions or configured API keys; transcripts live in
+  each provider's native directory. Last updated December 6, 2026.
+- `project-apps.md` and its navigation title: **Hosted apps** replaces
+  "Vhosts" except where older servers are described.
+- `index.astro`: the legacy Claude + Ollama route is excluded from the
+  experimental provider list; `providers.md` keeps the legacy note.
+- `distributions.ts`: the Chrome extension is available on the Chrome Web
+  Store; Android is public through Google Play Open testing (177 countries
+  and regions, France excluded) and iOS is in internal TestFlight.
+- `providers.ts`: Antigravity notes match
+  [the Antigravity topic](../../topics/antigravity.md).
+
+### 2 — README and website positioning, plus missing feature guides
+
+- Rewrite the README opening and the home page hero around the current
+  product: every major coding agent on every device, server-owned sessions,
+  free end-to-end encrypted relay, desktop and mobile apps.
+- Add user guides under `site/src/content/docs/` with navigation entries for
+  delivered behavior only, reusing reviewed facts from their owning topics:
+  - Agent Auth Router routing ([topic](../../topics/agent-auth-router.md));
+  - multiple servers and the v0 Agent API
+    ([multi-machine](../../topics/multi-machine-architecture.md),
+    [peer access](../../topics/peer-access.md),
+    [HTTP v0](../../topics/http-api-v0.md));
+  - optional Machine Control
+    ([topic](../../topics/optional-computer-control.md));
+  - artifacts and sharing
+    ([active content](../../topics/active-content-security.md),
+    [public shares](../../topics/public-share-persistence.md));
+  - limited users ([topic](../../topics/limited-users.md)), separating
+    pending template grants from delivered behavior.
+- Move matching [settings documentation links](../../topics/settings-ui-placement.md#documentation-links)
+  from topics to the new guides, and shrink the coverage gap accordingly.
+- Reconcile the Chrome extension's "experimental" wording in
+  `chrome-extension.md` and the home page with its published store status.
+
+### 3 — first-run onboarding wizard polish
+
+`packages/client/src/components/onboarding/` currently has Theme and Remote
+Access steps.
+
+- Replace the obsolete relay-URL requirement copy in `RemoteAccessStep` with
+  the free end-to-end encrypted public relay path (username, password, done).
+- Add a provider detection status step that reports which agent CLIs the
+  server found and links setup guides for missing ones, using existing
+  provider discovery — no new server route.
+- Keep the theme step; offer optional power-ups (notifications, voice,
+  Agent Auth Router) as opt-in links, default off.
+- Add the relevant contract to the owning topic and cover the step order and
+  skip behavior with a focused browser check.
+
+### 4 — comparison page, winter news and competitive docs
+
+- Add a public `/compare` page built from a single data source, covering the
+  first-party remote options and the closest community projects.
+- Add a Winter 2026 entry to `/news` covering Antigravity, AAR, the v0 Agent
+  API, the mobile apps, the Chrome Web Store listing and artifacts.
+- Refresh `docs/competitive/feature-matrix.md`, `all-projects.md` and
+  `docs/marketing.md`; create `docs/competitive/claude-code-remote-control.md`
+  as the dated source behind the existing `claude-code-remote-control` page.
+
+### 5 — repeatable marketing screenshot capture
+
+- Add `scripts/capture-marketing-screenshots.ts`: Playwright against a
+  fixture-backed local server with fictional projects, fixed viewport sizes,
+  theme and clock, writing `site/public/screenshots/`.
+- Regenerate the existing screenshot set and add any images steps 2–4 need.
+- Present the regenerated images through the repository's artifact capture
+  facility for review before committing them.
+
+### 6 — static interactive product demo
+
+- Add a zero-backend `/demo` route that renders real client UI components
+  over a scripted in-browser transport: a fictional project, a running
+  session that streams, an approval, a diff and a completed session.
+- The scripted transport implements the client's existing transport
+  interface; it adds no demo branch inside production components.
+- Keep the demo bundle out of the main site payload and verify sequential
+  typing in its composer against the 100 ms target.
+
+### 7 — integration, verification and website deployment
+
+- Cross-link README, home, features, compare, demo, news and the new guides;
+  run an internal link check over the built site.
+- Run every gate: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+  `pnpm test`, `pnpm site:build`, and focused browser checks for onboarding
+  and the demo.
+- Update `site/CHANGELOG.md` and deploy through
+  [the website release path](../development/releasing.md#releasing-the-website)
+  after maintainer confirmation; verify the live pages.
+- Update the roadmap status paragraph and retire this plan once its durable
+  content lives in owning topics.

@@ -88,11 +88,15 @@ export const providers = [
     name: "Antigravity",
     status: "experimental",
     summary:
-      "Start and resume Antigravity sessions through agy acp, available by default when the agy CLI is installed.",
+      "Start and resume Antigravity sessions through agy acp, available by default when agy 1.5.13 or later is installed. It replaces retired legacy Gemini execution; earlier Gemini history stays readable.",
     notes:
-      "Text, file references, approvals, streaming, and native history are supported; macOS is live-qualified, Linux remains unqualified, and Windows is unavailable.",
+      "Reload-safe Provider Host worker, paged native history with session/resume, model and thinking controls, permission modes including Auto, subagents, detached work, /compact, agy usage quota, and optional Agent Auth Router routing. macOS is live-qualified, Linux is supported but unqualified, and Windows is unavailable.",
     runtimeIds: ["antigravity"],
-    sourceRefs: ["topics/antigravity.md"],
+    sourceRefs: [
+      "topics/antigravity.md",
+      "topics/agent-auth-router.md",
+      "packages/server/src/sdk/providers/antigravity.ts",
+    ],
   },
   {
     id: "pi",

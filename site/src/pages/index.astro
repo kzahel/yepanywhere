@@ -17,9 +17,14 @@ const stableProviderNames = formatProviderNames(
     .filter((provider) => provider.status === "stable")
     .map((provider) => provider.name),
 );
+// The legacy Claude + Ollama route only serves existing sessions during its
+// deprecation period, so it is not offered as an experimental integration.
 const experimentalProviderNames = formatProviderNames(
   providers
-    .filter((provider) => provider.status === "experimental")
+    .filter(
+      (provider) =>
+        provider.status === "experimental" && provider.id !== "ollama",
+    )
     .map((provider) => provider.name),
 );
 ---
