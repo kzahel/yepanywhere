@@ -308,8 +308,12 @@ is retained privately and retried before the next allocation.
 Claude receives per-launch environment and flag-settings auth overrides;
 Codex receives a named Responses provider with WebSockets disabled and its token
 in a dedicated environment variable. Neither adapter rewrites native auth or
-configuration files. Routed Claude spawn diagnostics omit arguments and stderr
-because SDK flag settings can contain the inference token. Control responses,
+configuration files. Routed Claude spawn diagnostics omit arguments because
+SDK flag settings can contain the inference token. The exit diagnostic retains
+a bounded stderr tail after redacting the route endpoint and credentials
+supplied in the launch environment, including custom header values. Windows
+starts the native Claude executable directly so the settings JSON reaches it
+as a single argument. Control responses,
 REST payloads and public runtime metadata do not include tokens.
 
 ### Binding transport (2026-11-25)

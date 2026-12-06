@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { win32 as windowsPath } from "node:path";
+import { cliProcessLaunch } from "../../utils/cliProcessLaunch.js";
 import { parseCommandLookupOutput } from "../cli-detection.js";
 
 /**
@@ -7,12 +9,9 @@ import { parseCommandLookupOutput } from "../cli-detection.js";
  *
  * Windows `where` prints one line per PATHEXT match, so the raw stdout routinely
  * holds several paths and trimming it whole yields a string that is not a path at
- * all. Split first, then prefer a directly executable file: `getAvailableModels()`
- * runs the binary through `execFile()`, which on Windows cannot start npm's
- * extensionless shell shim (ENOENT) or a `.cmd` shim (EINVAL) — only a real
- * `.exe`. `opencode serve` is spawned with `shell: true` and does tolerate the
- * shims, so a shim is still returned as a last resort rather than reporting that
- * OpenCode is missing entirely.
+ * all. Split first, then prefer a directly executable file. Model discovery
+ * and `opencode serve` can both use a Windows batch shim if no executable
+ * exists. The extensionless npm shell script cannot run on Windows.
  */
 export function selectOpenCodeBinary(
   stdout: string,
@@ -50,5 +49,25 @@ export function selectOpenCodeBinary(
     }
   }
 
-  return hits[0] ?? null;
+  return hits.find((hit) => /\.(?:cmd|bat)$/i.test(hit)) ?? null;
+}
+
+export function execOpenCodeModels(
+  command: string,
+  verbose: boolean,
+): Promise<string> {
+  const args = verbose ? ["models", "--verbose"] : ["models"];
+  const launch = cliProcessLaunch(command, args, process.env);
+  return new Promise((resolve, reject) => {
+    execFile(
+      launch.command,
+      launch.args,
+      {
+        encoding: "utf8",
+        timeout: verbose ? 15_000 : 10_000,
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+  });
 }

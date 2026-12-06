@@ -1,8 +1,15 @@
+import {
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+  type SpawnOptions,
+  type SpawnOptionsWithStdioTuple,
+  spawn,
+} from "node:child_process";
 import { win32 } from "node:path";
 
 const commandMeta = /([()[\]%!^"`<>&|;, *?])/g;
 
-function commandArgument(value: string, doubleEscape: boolean): string {
+function commandArgument(value: string): string {
   let quoted = '"';
   let slashes = 0;
   for (const character of value) {
@@ -15,8 +22,8 @@ function commandArgument(value: string, doubleEscape: boolean): string {
     slashes = 0;
   }
   quoted += "\\".repeat(slashes * 2) + '"';
-  quoted = quoted.replace(commandMeta, "^$1");
-  return doubleEscape ? quoted.replace(commandMeta, "^$1") : quoted;
+  // cmd parses the launch line and the shim parses its forwarding line (%*).
+  return quoted.replace(commandMeta, "^$1").replace(commandMeta, "^$1");
 }
 
 /** Explicit cmd invocation keeps npm shims usable without Node's shell+argv path. */
@@ -26,17 +33,37 @@ export function cliProcessLaunch(
   env: NodeJS.ProcessEnv,
   platform = process.platform,
 ) {
-  if (platform !== "win32" || /\.(?:exe|com)$/i.test(command))
+  if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(command))
     return { command, args, windowsVerbatimArguments: false };
+  if ([command, ...args].some((value) => /[\r\n]/.test(value)))
+    throw new Error("Windows batch shims cannot receive multiline arguments");
   const escaped = win32.normalize(command).replace(commandMeta, "^$1");
-  const doubleEscape = /node_modules[\\/]\.bin[\\/].*\.cmd$/i.test(command);
-  const line = [
-    escaped,
-    ...args.map((value) => commandArgument(value, doubleEscape)),
-  ].join(" ");
+  const line = [escaped, ...args.map(commandArgument)].join(" ");
   return {
     command: env.COMSPEC ?? env.ComSpec ?? "cmd.exe",
-    args: ["/d", "/s", "/c", `"${line}"`],
+    args: ["/d", "/v:off", "/s", "/c", `"${line}"`],
     windowsVerbatimArguments: true,
   };
+}
+
+export function spawnCliProcess(
+  command: string,
+  args: string[],
+  options: SpawnOptionsWithStdioTuple<"pipe", "pipe", "pipe">,
+): ChildProcessWithoutNullStreams;
+export function spawnCliProcess(
+  command: string,
+  args: string[],
+  options: SpawnOptions,
+): ChildProcess;
+export function spawnCliProcess(
+  command: string,
+  args: string[],
+  options: SpawnOptions,
+): ChildProcess {
+  const launch = cliProcessLaunch(command, args, options.env ?? process.env);
+  return spawn(launch.command, launch.args, {
+    ...options,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
+  });
 }

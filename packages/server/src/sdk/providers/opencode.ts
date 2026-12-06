@@ -12,7 +12,8 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  * - Server is killed when session is aborted or times out
  */
 
-import { type ChildProcess, exec, execFile, spawn } from "node:child_process";
+import { type ChildProcess, exec } from "node:child_process";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -43,7 +44,10 @@ import { getLogger } from "../../logging/logger.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
-import { selectOpenCodeBinary } from "./opencode-binary-selection.js";
+import {
+  execOpenCodeModels,
+  selectOpenCodeBinary,
+} from "./opencode-binary-selection.js";
 import {
   fallbackModelCatalog,
   liveModelCatalog,
@@ -81,22 +85,6 @@ import {
 } from "./types.js";
 const execAsync = promisify(exec);
 const PROVIDER_MANAGED_SESSION_TITLE = "Yep Anywhere Session";
-
-function execFileUtf8(
-  file: string,
-  args: string[],
-  options: { encoding: BufferEncoding; timeout: number },
-): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    execFile(file, args, options, (error, stdout, stderr) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve({ stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
 
 /**
  * Configuration for OpenCode provider.
@@ -408,10 +396,7 @@ export class OpenCodeProvider implements AgentProvider {
 
   /** Plain `opencode models` ids, for a CLI whose verbose output we cannot use. */
   private async listModelIds(opencodePath: string): Promise<string[]> {
-    const { stdout } = await execFileUtf8(opencodePath, ["models"], {
-      encoding: "utf-8",
-      timeout: 10000,
-    });
+    const stdout = await execOpenCodeModels(opencodePath, false);
     return stdout
       .split("\n")
       .map((line) => line.trim())
@@ -427,11 +412,7 @@ export class OpenCodeProvider implements AgentProvider {
     opencodePath: string,
   ): Promise<{ ids: string[]; variants: Map<string, EffortLevel[]> } | null> {
     try {
-      const { stdout } = await execFileUtf8(
-        opencodePath,
-        ["models", "--verbose"],
-        { encoding: "utf-8", timeout: 15000 },
-      );
+      const stdout = await execOpenCodeModels(opencodePath, true);
       return parseOpenCodeVerboseModels(stdout);
     } catch {
       return null;
@@ -517,7 +498,7 @@ export class OpenCodeProvider implements AgentProvider {
 
     let serverProcess: ChildProcess;
     try {
-      serverProcess = spawn(
+      serverProcess = spawnCliProcess(
         opencodePath,
         [
           "serve",
@@ -538,7 +519,6 @@ export class OpenCodeProvider implements AgentProvider {
                 }
               : {}),
           }),
-          shell: process.platform === "win32",
         },
       );
 

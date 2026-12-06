@@ -50,16 +50,14 @@ describe("selectOpenCodeBinary", () => {
     expect(selected).toBe(standaloneExe);
   });
 
-  it("falls back to the first PATH hit when no .exe can be resolved", () => {
-    // A shim `spawn(..., { shell: true })` can still run, so `opencode serve`
-    // works even though `execFile`-based model discovery will not.
+  it("falls back to the batch shim when no .exe can be resolved", () => {
     const selected = selectOpenCodeBinary(
       WINDOWS_WHERE_OUTPUT,
       "win32",
       fakeFs(NPM_SHIM, NPM_CMD_SHIM),
     );
 
-    expect(selected).toBe(NPM_SHIM);
+    expect(selected).toBe(NPM_CMD_SHIM);
   });
 
   it("returns null when nothing reported on PATH exists", () => {

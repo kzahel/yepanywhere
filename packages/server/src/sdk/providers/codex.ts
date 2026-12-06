@@ -16,7 +16,7 @@ import { startAgentSelfSession } from "./agent-self.js";
  * server-initiated permission requests (command/file approval).
  */
 
-import { spawn } from "node:child_process";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -546,16 +546,13 @@ export class CodexProvider implements AgentProvider {
   }> {
     const codexCommand = await this.resolveCodexCommand();
     return new Promise((resolve, reject) => {
-      const child = spawn(
+      const child = spawnCliProcess(
         codexCommand,
         ["app-server", "--listen", "stdio://"],
         {
           detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "pipe"],
           env: this.getCodexEnv(),
-          shell:
-            process.platform === "win32" &&
-            !codexCommand.toLowerCase().endsWith(".exe"),
         },
       );
 

@@ -9,7 +9,8 @@
  * This client handles those permission requests via a callback mechanism.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawnCliProcess } from "../../../utils/cliProcessLaunch.js";
 import { Readable, Writable } from "node:stream";
 import {
   type Agent,
@@ -188,11 +189,10 @@ export class ACPClient {
       delete childEnv[key];
     }
 
-    this.process = spawn(config.command, config.args ?? [], {
+    this.process = spawnCliProcess(config.command, config.args ?? [], {
       cwd: config.cwd,
       stdio: ["pipe", "pipe", "pipe"],
       env: childEnv,
-      shell: process.platform === "win32",
       ...processTreeSpawnOptions,
     });
     this.processClosed = false;

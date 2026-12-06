@@ -13,7 +13,8 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  * See docs/research/codex-local-models.md for background.
  */
 
-import { type ChildProcess, exec, spawn } from "node:child_process";
+import { type ChildProcess, exec } from "node:child_process";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { realpath } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -947,12 +948,7 @@ export class CodexOSSProvider implements AgentProvider {
       }
       const args = isFirstTurn
         ? this.buildFirstTurnArgs(options, route)
-        : this.buildResumeTurnArgs(
-            options,
-            route,
-            currentSessionId,
-            userPrompt,
-          );
+        : this.buildResumeTurnArgs(options, route, currentSessionId);
 
       // Spawn codex process
       let codexProcess: ChildProcess;
@@ -970,11 +966,10 @@ export class CodexOSSProvider implements AgentProvider {
             ? "Spawning codex exec --oss"
             : "Spawning codex exec resume",
         );
-        codexProcess = spawn(codexPath, args, {
+        codexProcess = spawnCliProcess(codexPath, args, {
           cwd: options.cwd,
           stdio: ["pipe", "pipe", "pipe"],
           env: stripYaControlPlaneCredentials(process.env),
-          shell: process.platform === "win32",
         });
         runtime.process = codexProcess;
         runtime.exit = new Promise((resolve) =>
@@ -988,14 +983,7 @@ export class CodexOSSProvider implements AgentProvider {
           codexProcess.kill("SIGTERM");
         });
 
-        // For first turn, send prompt via stdin
-        // For resume, prompt is passed as argument
-        if (isFirstTurn && codexProcess.stdin) {
-          codexProcess.stdin.write(userPrompt);
-          codexProcess.stdin.end();
-        } else if (codexProcess.stdin) {
-          codexProcess.stdin.end();
-        }
+        codexProcess.stdin?.end(userPrompt);
       } catch (error) {
         yield {
           type: "error",
@@ -1212,7 +1200,7 @@ export class CodexOSSProvider implements AgentProvider {
   }
 
   /**
-   * Build CLI arguments for subsequent turns: `codex exec resume <session_id> <prompt> -c ...`
+   * Resume reads the prompt from stdin so batch launchers never parse it.
    *
    * The audited CLI accepts global --json on resume. Keep every turn on the
    * same event protocol; human-readable headings are not a response boundary.
@@ -1222,7 +1210,6 @@ export class CodexOSSProvider implements AgentProvider {
     options: StartSessionOptions,
     route: CodexModelRoute,
     sessionId: string,
-    prompt: string,
   ): string[] {
     const service = this.serviceById(route.serviceId);
     const args: string[] = [
@@ -1232,7 +1219,7 @@ export class CodexOSSProvider implements AgentProvider {
       ...this.sandboxArgs(options),
       "resume",
       sessionId,
-      prompt,
+      "-",
       "--json",
       ...(service
         ? this.serviceLaunchArgs(service)

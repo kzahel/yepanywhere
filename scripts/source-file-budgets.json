@@ -94,16 +94,16 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2439
+      "maxLines": 2431
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
-      "maxLines": 1574
+      "maxLines": 1561
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
     },
     "packages/server/src/sdk/providers/opencode.ts": {
-      "maxLines": 1965
+      "maxLines": 1945
     },
     "packages/server/src/sdk/providers/pi.ts": {
       "maxLines": 1518

@@ -13,7 +13,6 @@ interface CodexOSSInternals {
     options: StartSessionOptions,
     route: TurnRoute,
     sessionId: string,
-    prompt: string,
   ): string[];
   resolveModelRoute(model: string | undefined): TurnRoute;
   launchGatewayRoute(
@@ -59,7 +58,6 @@ class ExposedCodexOSSProvider extends CodexOSSProvider {
       { model, ...turn } as StartSessionOptions,
       this.turnRoute(model, launched),
       sessionId,
-      "go",
     );
   }
 
@@ -204,7 +202,7 @@ describe("CodexOSS gateway services", () => {
       "workspace-write",
       "resume",
       "thread-1",
-      "go",
+      "-",
       "--json",
       "-c",
       'model_providers.ya_vllm.name="DeepSeek V4 Flash"',
