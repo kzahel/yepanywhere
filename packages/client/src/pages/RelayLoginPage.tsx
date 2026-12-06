@@ -238,15 +238,18 @@ export function RelayLoginPage() {
     // name already implies.
     const srpUsername = identity || username;
 
-    // The prefilled `u`/`r` name the sign-in target the login routes redirect
-    // into once connected (matchesRelayLoginTarget). The submitted form is the
-    // target now, so an edited server name or relay must replace them, or the
-    // connected session never leaves this page.
+    // The prefilled `u`/`r`/`as` name the sign-in target the login routes
+    // redirect into once connected (matchesRelayLoginTarget). The submitted
+    // form is the target now, so an edited server name, relay or limited-user
+    // identity must replace them, or the connected session never leaves this
+    // page.
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous);
         next.set("u", username);
         if (next.has("r")) next.set("r", relayUrl);
+        if (srpUsername !== username) next.set("as", srpUsername);
+        else next.delete("as");
         return next;
       },
       { replace: true },
