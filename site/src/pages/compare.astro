@@ -1,0 +1,552 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import {
+  comparisonCheckedOn,
+  comparisonRows,
+  comparisonTools,
+  otherToolStrengths,
+} from "../data/comparison";
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const differentiators = [
+  {
+    title: "Private by architecture",
+    body: "No Yep Anywhere account. Connect directly over LAN or Tailscale, or through the free relay: login uses SRP-6a with the RFC 5054 2048-bit group, and application messages are sealed with NaCl secretbox between your browser and your server, so the relay forwards ciphertext. The relay is part of the MIT-licensed repository and can be self-hosted.",
+    note: "The optional native-app push broker sends bounded, generic notifications. Public share links are a separate opt-in path the relay operator can read.",
+  },
+  {
+    title: "The history you already have",
+    body: "Yep Anywhere reads provider-native transcripts and lists sessions started in a terminal, VS Code or a first-party desktop app alongside its own—no import step and no separate thread store. Browsing and indexing are app-data-only by default, so your projects gain no extra directories or Git refs.",
+    note: "Paseo imports native sessions explicitly, T3 Code's October source adds scanner and importer modules, and Happy keeps sessions in its own runtime.",
+  },
+  {
+    title: "Your subscriptions, many agents",
+    body: "Yep Anywhere launches the official local CLIs, so Claude Code and Codex use the sign-in you already have. Antigravity, Grok Build, pi and OpenCode are experimental integrations, and existing Copilot CLI sessions are readable. The optional open-source Agent Auth Router pools accounts, shows cached quota and can move a Claude or Codex session to another account mid-session.",
+    note: "Pool selection applies to eligible local, unsandboxed Claude Code, Codex and Antigravity launches on macOS or Linux servers; Antigravity also needs a compatible router. Provider plan terms and limits still apply.",
+  },
+  {
+    title: "Agents that coordinate across machines",
+    body: "Pair servers with Server Connections, then let authorized agents start, message, approve and follow sessions on another machine or provider through the HTTP v0 Agent API—over direct SRP with encrypted messages or the end-to-end encrypted relay.",
+    note: "The v0 API is alpha. Agent discovery and agent session commands are separate default-off settings.",
+  },
+  {
+    title: "macOS, Windows and Linux, free remote access",
+    body: "The server runs on macOS, Windows and Linux, and signed desktop apps for macOS and Windows are in beta. Remote access, the full client in any modern browser and the Chrome Web Store extension's side panel for GitHub, Jira and Slack are free. Android is in Google Play Open testing in 177 countries and regions, excluding France; iOS is in internal TestFlight.",
+    note: "By comparison, CosmoRemote hosts are Mac-only, Paradev's supported desktop is macOS with remote and mobile starting at its Pro plan, and bb needs WSL2 on Windows.",
+  },
+  {
+    title: "Review surfaces around the agent",
+    body: "Structured per-tool approvals from any device where the provider supports them; agent-built HTML in an isolated, credential-free origin, with interactive previews over encrypted remote connections on eligible hosted clients (verified in Chrome); experimental WebRTC streaming of Android devices, emulators and iOS Simulators; an opt-in hand-off to a separately installed, verified Machine Control app; and local speech-to-text for dictation.",
+    note: "pi tools currently run without a Yep Anywhere approval bridge. Device streaming needs ADB on the server.",
+  },
+];
+
+const tradeoffs = [
+  "No managed Git worktrees: sessions run in the folder you choose, and you create worktrees yourself.",
+  "No integrated terminal, browser or full forge workflow. Source Control inspects, reviews and does explicit pull and push; the agent handles commits and merges.",
+  "Native Android and iOS apps are still in testing. The browser is the supported phone experience today.",
+  "No general scheduler or integration triggers. Project Queue waits for a project to go quiet; recurring automation is not shipped.",
+  "Experimental integrations vary by capability, and the v0 Agent API is alpha and may change.",
+  "The host has to stay on. Sessions survive a closed browser, not a sleeping or powered-off machine.",
+];
+---
+
+<BaseLayout
+  title="Compare Yep Anywhere with other coding-agent remotes"
+  description="A dated, sourced comparison of Yep Anywhere with Claude Code Remote Control, Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and CosmoRemote—including where each of them is ahead."
+>
+  <Header />
+
+  <main>
+    <section class="compare-hero">
+      <div class="site-container">
+        <p class="eyebrow">Comparison · checked {comparisonCheckedOn}</p>
+        <h1>How Yep Anywhere compares.</h1>
+        <p class="lede">Many good tools now put coding agents on another screen. This page shows where Yep Anywhere is different, where other projects are ahead, and the dated source review behind every claim.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#at-a-glance">See the table</a>
+          <a class="btn btn-secondary" href="#where-others-shine">Where others shine</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="compare-section" id="differences">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">What sets it apart</p>
+            <h2>A self-hosted supervisor for the agents you already use.</h2>
+          </div>
+          <p>No single row below is unique on its own. What we did not find elsewhere in our survey is this combination.</p>
+        </header>
+        <div class="difference-grid">
+          {differentiators.map((item) => (
+            <article>
+              <h3>{item.title}</h3>
+              <p>{item.body}</p>
+              <p class="difference-note">{item.note}</p>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="compare-section alternate" id="at-a-glance">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">At a glance</p>
+            <h2>The comparison table.</h2>
+          </div>
+          <p>Checked {comparisonCheckedOn}. Each column links to the review or vendor documentation behind it, with its own review date. “Not established” means the review did not confirm the behavior, not that it is missing.</p>
+        </header>
+
+        <div class="table-scroll" role="region" aria-label="Comparison table, scrolls horizontally" tabindex="0">
+          <table class="compare-table">
+            <caption class="visually-hidden">Yep Anywhere compared with eight other coding-agent remote tools, as of {comparisonCheckedOn}</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="row-label">Capability</th>
+                {comparisonTools.map((tool) => (
+                  <th scope="col" class:list={{ ours: tool.id === "yep" }}>
+                    <a href={tool.url}>{tool.name}</a>
+                    <span><a href={tool.sourceUrl}>Source</a> · {tool.reviewed}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {comparisonRows.map((row) => (
+                <tr>
+                  <th scope="row" class="row-label">{row.label}</th>
+                  {comparisonTools.map((tool) => (
+                    <td class:list={{ ours: tool.id === "yep", unknown: row.cells[tool.id] === "Not established" }}>{row.cells[tool.id]}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="table-hint">On a narrow screen, scroll the table sideways. The first column stays in place.</p>
+      </div>
+    </section>
+
+    <section class="compare-section" id="where-others-shine">
+      <div class="site-container">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">Trade-offs</p>
+            <h2>Where other tools shine.</h2>
+          </div>
+          <p>If one of these matters most to you, that tool may be the better fit. We would rather you choose well than choose us.</p>
+        </header>
+        <div class="shine-layout">
+          <dl class="shine-list">
+            {otherToolStrengths.map((item) => (
+              <div>
+                <dt>{item.tool}</dt>
+                <dd>{item.strength}</dd>
+              </div>
+            ))}
+          </dl>
+          <aside class="tradeoff-card">
+            <h3>What Yep Anywhere does not do</h3>
+            <ul>
+              {tradeoffs.map((item) => <li>{item}</li>)}
+            </ul>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="compare-section alternate method-section">
+      <div class="site-container method-grid">
+        <div>
+          <p class="eyebrow">How we compared</p>
+          <h2>Sources, dates and corrections.</h2>
+        </div>
+        <div class="method-copy">
+          <p>Each column comes from a dated review in our repository's <a href="https://github.com/kzahel/yepanywhere/tree/main/docs/competitive">competitive notes</a>. Those reviews read pinned source, public documentation, release notes, pricing pages and store listings. Most did not install the products or measure reliability, so they describe architecture and documented behavior, not quality.</p>
+          <p>Products in this space ship weekly. If a cell is out of date or wrong, <a href="https://github.com/kzahel/yepanywhere/issues">open an issue</a> with a source and we will fix it.</p>
+          <p>Looking for a first-party comparison? Our <a href="/claude-code-remote-control">February 2026 Remote Control post</a> is kept as dated history; the table above reflects Claude Code and Codex Remote Control as documented in December 2026.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="compare-section final-cta">
+      <div class="site-container cta-panel">
+        <div>
+          <p class="eyebrow">Try it on your own machine</p>
+          <h2>Install once, then open it from anywhere.</h2>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
+          <a class="btn btn-secondary" href="/features">Explore features</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</BaseLayout>
+
+<style>
+  .compare-hero {
+    padding: 92px 0 70px;
+  }
+
+  .compare-hero h1 {
+    font-size: clamp(44px, 8vw, 76px);
+    letter-spacing: -0.055em;
+    line-height: 0.96;
+    margin-top: 14px;
+    max-width: 940px;
+  }
+
+  .lede {
+    color: var(--text-secondary);
+    font-size: 20px;
+    margin-top: 24px;
+    max-width: 760px;
+  }
+
+  .hero-actions,
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .hero-actions {
+    margin-top: 32px;
+  }
+
+  .compare-section {
+    border-top: 1px solid var(--border);
+    padding: 78px 0;
+    scroll-margin-top: 16px;
+  }
+
+  .compare-section.alternate {
+    background: var(--bg-secondary);
+  }
+
+  .section-heading {
+    align-items: end;
+    display: grid;
+    gap: 32px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+    margin-bottom: 34px;
+  }
+
+  .section-heading h2,
+  .method-grid h2,
+  .cta-panel h2 {
+    font-size: clamp(30px, 4.5vw, 46px);
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+    margin-top: 10px;
+    max-width: 680px;
+  }
+
+  .section-heading > p {
+    color: var(--text-secondary);
+    font-size: 16px;
+  }
+
+  .difference-grid {
+    display: grid;
+    gap: 18px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .difference-grid article {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    padding: 26px;
+  }
+
+  .difference-grid h3 {
+    font-size: 20px;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+
+  .difference-grid p {
+    color: var(--text-secondary);
+    font-size: 14px;
+    margin-top: 12px;
+  }
+
+  .difference-grid .difference-note {
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    margin-top: auto;
+    padding-top: 14px;
+  }
+
+  .difference-grid p + .difference-note {
+    margin-top: 18px;
+  }
+
+  .table-scroll {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow-x: auto;
+  }
+
+  .table-scroll:focus-visible {
+    outline: 2px solid var(--accent-hover);
+    outline-offset: 3px;
+  }
+
+  .compare-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    min-width: 1380px;
+    width: 100%;
+  }
+
+  .compare-table th,
+  .compare-table td {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 14px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .compare-table tbody tr:last-child th,
+  .compare-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .compare-table thead th {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .compare-table thead th a {
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+
+  .compare-table thead th span {
+    color: var(--text-secondary);
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    margin-top: 4px;
+  }
+
+  .compare-table thead th span a {
+    color: var(--accent-hover);
+  }
+
+  .compare-table td {
+    color: var(--text-secondary);
+    width: 132px;
+  }
+
+  .compare-table td.ours {
+    min-width: 200px;
+  }
+
+  .compare-table .row-label {
+    background: var(--bg-primary);
+    border-right: 1px solid var(--border);
+    color: var(--text-primary);
+    font-weight: 650;
+    left: 0;
+    min-width: 150px;
+    position: sticky;
+    z-index: 1;
+  }
+
+  .compare-table .ours {
+    background: color-mix(in srgb, var(--accent) 9%, var(--bg-primary));
+    color: var(--text-primary);
+  }
+
+  .compare-table td.unknown {
+    font-style: italic;
+  }
+
+  .table-hint {
+    color: var(--text-secondary);
+    display: none;
+    font-size: 12px;
+    margin-top: 12px;
+  }
+
+  .shine-layout {
+    align-items: start;
+    display: grid;
+    gap: 32px;
+    grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
+  }
+
+  .shine-list {
+    display: grid;
+    gap: 0;
+  }
+
+  .shine-list > div {
+    border-top: 1px solid var(--border);
+    display: grid;
+    gap: 20px;
+    grid-template-columns: 190px minmax(0, 1fr);
+    padding: 18px 0;
+  }
+
+  .shine-list > div:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .shine-list dt {
+    font-weight: 700;
+  }
+
+  .shine-list dd {
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+
+  .tradeoff-card {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 26px;
+  }
+
+  .tradeoff-card h3 {
+    font-size: 18px;
+    letter-spacing: -0.01em;
+  }
+
+  .tradeoff-card ul {
+    display: grid;
+    gap: 12px;
+    list-style: none;
+    margin-top: 16px;
+  }
+
+  .tradeoff-card li {
+    color: var(--text-secondary);
+    font-size: 14px;
+    padding-left: 20px;
+    position: relative;
+  }
+
+  .tradeoff-card li::before {
+    color: var(--text-secondary);
+    content: "–";
+    left: 0;
+    position: absolute;
+  }
+
+  .method-grid {
+    display: grid;
+    gap: 48px;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
+
+  .method-copy p {
+    color: var(--text-secondary);
+    font-size: 15px;
+  }
+
+  .method-copy p + p {
+    margin-top: 14px;
+  }
+
+  .method-copy a {
+    color: var(--accent-hover);
+    font-weight: 600;
+  }
+
+  .cta-panel {
+    align-items: center;
+    display: flex;
+    gap: 32px;
+    justify-content: space-between;
+  }
+
+  .visually-hidden {
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  @media (max-width: 1000px) {
+    .difference-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .shine-layout,
+    .method-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .compare-hero {
+      padding: 56px 0 44px;
+    }
+
+    .lede {
+      font-size: 17px;
+    }
+
+    .compare-section {
+      padding: 56px 0;
+    }
+
+    .section-heading {
+      gap: 14px;
+      grid-template-columns: 1fr;
+    }
+
+    .difference-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .compare-table .row-label {
+      min-width: 112px;
+      width: 112px;
+    }
+
+    .compare-table td.ours {
+      min-width: 168px;
+    }
+
+    .table-hint {
+      display: block;
+    }
+
+    .shine-list > div {
+      gap: 6px;
+      grid-template-columns: 1fr;
+    }
+
+    .cta-panel {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+
+    .hero-actions .btn,
+    .cta-actions .btn {
+      min-height: 44px;
+    }
+  }
+</style>

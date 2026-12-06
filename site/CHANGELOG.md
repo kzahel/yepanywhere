@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Publish a dated `/compare` page comparing Yep Anywhere with Claude Code
+  and Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and CosmoRemote,
+  including where each is ahead, linked from the home page and footer.
+- Publish the Winter 2026 update covering releases since July.
+
 ## [site-v1.18.0] - 2026-12-04
 
 ### Added

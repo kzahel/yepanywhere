@@ -1,6 +1,8 @@
 # All Projects — Quick Reference
 
-Everything in the AI coding agent supervisor/wrapper space, in one table. For deep dives, see the individual docs linked from [README.md](README.md) and [community-projects.md](community-projects.md).
+Everything in the AI coding agent supervisor/wrapper space, in one table. For deep dives, see the individual docs linked from [README.md](README.md) and [community-projects.md](community-projects.md). The dated cross-tool comparison is [feature-matrix.md](feature-matrix.md), and the public [`/compare`](https://yepanywhere.com/compare) page renders a subset of it.
+
+Star counts in the first-party and funded tables were read from the GitHub API on 2026-12-06 unless a different date is shown. They are repository signals, not user counts.
 
 ## First-Party (Official Tools)
 
@@ -8,27 +10,28 @@ Everything in the AI coding agent supervisor/wrapper space, in one table. For de
 |------|-----------|------|---------|-----|-------|
 | **Codex App** | OpenAI's official desktop + cloud IDE for Codex agents | [openai.com](https://openai.com/index/introducing-the-codex-app/) | Proprietary | OpenAI | N/A |
 | **Claude Code Desktop** | Anthropic's official GUI for Claude Code (local + remote execution) | [code.claude.com](https://code.claude.com/docs/en/desktop) | Proprietary | Anthropic | N/A |
-| **Claude Code Remote Control** | Continue local CLI sessions from phone/browser via Anthropic's relay; `claude remote-control` or `/rc` | [docs](https://code.claude.com/docs/en/remote-control) | Proprietary | Anthropic | N/A |
+| **Codex Remote Control** | Control Codex on a Mac or Windows host running the ChatGPT desktop app from the ChatGPT mobile apps or, where rolled out, another desktop ([note](codex-remote-control.md)) | [docs](https://learn.chatgpt.com/docs/remote-connections) | Proprietary | OpenAI | N/A |
+| **Claude Code Remote Control** | Continue local Claude Code sessions from claude.ai/code or the Claude mobile apps through Anthropic's API; `/rc` for one session or `claude remote-control` server mode for on-demand sessions ([note](claude-code-remote-control.md)) | [docs](https://code.claude.com/docs/en/remote-control) | Proprietary | Anthropic | N/A |
 
 ## Funded / Major Third-Party
 
 | Name | One-liner | GitHub | License | Who | Stars |
 |------|-----------|--------|---------|-----|-------|
-| **Warp** | Native terminal/workbench with third-party CLI supervision, browser/mobile Remote Control, attention mailbox, forks, review, hosted/self-hosted runs and adjacent Factories ([deep dive](warp.md)) | [warpdotdev/warp](https://github.com/warpdotdev/warp) | AGPL-3.0 client; MIT UI crates/worker/plugin; hosted services separate | Warp | 65,341 (2026-10-02) |
-| **T3 Code** | Web/Electron/native-mobile workbench for six agents with offline mobile, event-sourced orchestration, multi-environment remote access, terminal, worktrees, and four-host source-control workflows ([deep dive](t3code.md)) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | MIT | T3 Tools Inc. | 21,689 |
-| **Paseo** | Self-hosted agent workbench with Electron, public mobile apps, native-session import, managed worktrees, mixed-provider orchestration, plugins, encrypted relay and optional event automation through Hub ([deep dive](paseo.md)) | [getpaseo/paseo](https://github.com/getpaseo/paseo) | Apache-2.0 | Mohamed Boudra | 25,681 (2026-11-26) |
-| **Paradev** (formerly Superset) | Desktop workbench with managed worktrees, arbitrary CLI agents, ACP chat, GitHub review, native mobile, automations, and hosted sandboxes ([deep dive](paradev.md)) | [ParadevAI/Paradev](https://github.com/ParadevAI/Paradev) | MIT | Paradev | 16,607 (2026-11-25) |
-| **bb** | Extensible web/Electron agent workbench with Claude/Codex/Pi/ACP, daemon-owned multi-host execution, managed worktrees, scheduling, durable workflows, and an early-access mobile WebView shell ([deep dive](bb.md)) | [get-bb/bb](https://github.com/get-bb/bb) | MIT | get-bb | 3,594 (2026-09-13) |
-| **AionUi** | Electron desktop app + WebUI/Telegram/Lark/DingTalk for 17 ACP agents with cron scheduling | [iOfficeAI/AionUi](https://github.com/iOfficeAI/AionUi) | Apache 2.0 | iOfficeAI | 16,800 |
-| **Happy** | Mobile + web client for Claude Code & Codex with E2E encryption and voice | [slopus/happy](https://github.com/slopus/happy) | MIT | slopus | 12,944 |
-| **Claude Code UI (CloudCLI)** | Web UI for Claude Code, Cursor CLI, and Codex with file editor and terminal | [siteboon/claudecodeui](https://github.com/siteboon/claudecodeui) | GPL-3.0 | siteboon | 6,405 |
-| **Omnara** | YC S25 — was mobile + web client for Claude Code; OSS repo archived Feb 2026, pivoted to proprietary voice-first agent platform | [omnara-ai/omnara](https://github.com/omnara-ai/omnara) (archived) | Apache 2.0 (archived) | Omnara (YC S25) | 2,608 |
-| **emdash** | YC W26 — desktop terminal multiplexer for 21 CLI agents with git worktrees. **No output parsing** — just spawns PTY processes and streams raw terminal to xterm.js. Multi-agent "support" is a flat registry of CLI flags (~1 KB per agent). Not a structured supervisor. | [generalaction/emdash](https://github.com/generalaction/emdash) | Open source | General Action (YC W26) | 1,527 |
-| **claude-devtools** | Desktop app for visualizing Claude Code sessions from JSONL logs | [matt1398/claude-devtools](https://github.com/matt1398/claude-devtools) | MIT | matt1398 | 1,254 |
-| **Claude-Code-Remote** | Control Claude Code via email, Discord, or Telegram — reply to continue | [JessyTsui/Claude-Code-Remote](https://github.com/JessyTsui/Claude-Code-Remote) | MIT | JessyTsui | 1,067 |
-| **Gemini-CLI-UI** | Web UI for Google's Gemini CLI with chat, terminal, file explorer, git | [cruzyjapan/Gemini-CLI-UI](https://github.com/cruzyjapan/Gemini-CLI-UI) | — | cruzyjapan | 599 |
+| **Warp** | Native terminal/workbench with third-party CLI supervision, browser/mobile Remote Control, attention mailbox, forks, review, hosted/self-hosted runs and adjacent Factories ([deep dive](warp.md)) | [warpdotdev/warp](https://github.com/warpdotdev/warp) | AGPL-3.0 client; MIT UI crates/worker/plugin; hosted services separate | Warp | 66,221 |
+| **T3 Code** | Web/Electron/native-mobile workbench for six agents with offline mobile, event-sourced orchestration, multi-environment remote access, terminal, worktrees, and four-host source-control workflows ([deep dive](t3code.md)) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | MIT | T3 Tools Inc. | 90,654 |
+| **Paseo** | Self-hosted agent workbench with Electron, public mobile apps, native-session import, managed worktrees, mixed-provider orchestration, plugins, encrypted relay and optional event automation through Hub ([deep dive](paseo.md)) | [getpaseo/paseo](https://github.com/getpaseo/paseo) | Apache-2.0 | Mohamed Boudra | 27,241 |
+| **Paradev** (formerly Superset) | Desktop workbench with managed worktrees, arbitrary CLI agents, ACP chat, GitHub review, native mobile, automations, and hosted sandboxes ([deep dive](paradev.md)) | [ParadevAI/Paradev](https://github.com/ParadevAI/Paradev) | MIT | Paradev | 17,195 |
+| **bb** | Extensible web/Electron agent workbench with Claude/Codex/Pi/ACP, daemon-owned multi-host execution, managed worktrees, scheduling, durable workflows, and an early-access mobile WebView shell ([deep dive](bb.md)) | [get-bb/bb](https://github.com/get-bb/bb) | MIT | get-bb | 6,474 |
+| **AionUi** | Electron desktop app + WebUI/Telegram/Lark/DingTalk for 17 ACP agents with cron scheduling | [iOfficeAI/AionUi](https://github.com/iOfficeAI/AionUi) | Apache 2.0 | iOfficeAI | 34,675 |
+| **Happy** | Unified agent harness (Claude, Codex, Grok) with desktop, native iOS/Android and web clients, encrypted mobile sync, persistent bots and team mode ([deep dive](happy.md)) | [slopus/happy](https://github.com/slopus/happy) | MIT | slopus | 24,991 |
+| **Claude Code UI (CloudCLI)** | Web UI for Claude Code, Cursor CLI, and Codex with file editor and terminal | [siteboon/claudecodeui](https://github.com/siteboon/claudecodeui) | AGPL-3.0 | siteboon | 14,925 |
+| **Omnara** | YC S25 — now publishes an open-source, self-hostable managed-agent platform ("a self-hostable alternative to Claude Managed Agents and OpenAI's Agents API", repository description 2026-12-06). History: began as a mobile + web client for Claude Code; that repository was archived in Feb 2026 during a pivot | [omnara-ai/omnara](https://github.com/omnara-ai/omnara) | Apache-2.0 | Omnara (YC S25) | 3,481 |
+| **Emdash Classic** (formerly emdash) | YC W26 — open-source parallel-agent desktop workbench for macOS, Windows and Linux: each agent in its own Git worktree and branch, locally or on remote machines over SSH/SFTP; diff review, pull-request creation, CI checks and merge; lifecycle hooks for agents that support them (status, notifications, resume). Runs agent CLIs in terminals; the February [review](emdash.md) found no structured output parsing at that time (README, 2026-12-06) | [generalaction/emdash](https://github.com/generalaction/emdash) | Apache-2.0 | General Action (YC W26) | 6,350 |
+| **claude-devtools** | Desktop app for visualizing Claude Code sessions from JSONL logs | [matt1398/claude-devtools](https://github.com/matt1398/claude-devtools) | MIT | matt1398 | 4,060 |
+| **Claude-Code-Remote** | Control Claude Code via email, Discord, or Telegram — reply to continue | [JessyTsui/Claude-Code-Remote](https://github.com/JessyTsui/Claude-Code-Remote) | MIT | JessyTsui | 1,291 |
+| **Gemini-CLI-UI** | Web UI for Google's Gemini CLI with chat, terminal, file explorer, git | [cruzyjapan/Gemini-CLI-UI](https://github.com/cruzyjapan/Gemini-CLI-UI) | GPL-3.0 | cruzyjapan | 687 |
 | **CosmoRemote** | Native iOS/Android remote for Claude, Codex, Cursor, and terminal sessions on Macs, with a multi-Mac fleet and interactive simulator/emulator streaming ([deep dive](cosmoremote.md)) | [site-only repo](https://github.com/maththedev42/cosmoremote) / [npm bridge](https://www.npmjs.com/package/cosmoremote) | Partial: bridge package MIT; apps/relay closed | Matheus Weber | N/A |
-| **Yep Anywhere** | Mobile-first supervisor with E2E encryption, tiered inbox, fork/clone, multi-agent (Claude/Codex/Gemini) | [kzahel/yepanywhere](https://github.com/kzahel/yepanywhere) | MIT | Kyle Graehl | 206 |
+| **Yep Anywhere** | Self-hosted, browser-first supervisor: Claude Code and Codex plus experimental Antigravity, Grok Build, pi and OpenCode; automatic provider-native history discovery; SRP + NaCl end-to-end encrypted relay; tiered inbox, fork/clone; Server Connections and v0 Agent API; optional Agent Auth Router pools; Chrome Web Store extension, signed desktop beta, Android Open testing | [kzahel/yepanywhere](https://github.com/kzahel/yepanywhere) | MIT | Kyle Graehl and Jonathan Graehl | 562 |
 | **HAPI** | Local-first hub for Claude/Codex/Gemini/OpenCode with terminal page and file browser | — | Open source | — | — |
 | **Vicoa** | "Vibe Code Anywhere" — mobile-first remote supervisor for Claude Code, Codex, OpenCode, Google/OpenRouter. Native iOS app + web + CLI. Freemium: free (50 msgs/mo), Pro $9.99/mo | [vicoa.ai](https://vicoa.ai/) | Proprietary | — | N/A |
 | **Conductor** | macOS app for parallel Claude Code + Codex with git worktree isolation | [conductor.build](https://www.conductor.build/) | Proprietary | — | N/A |
@@ -99,8 +102,8 @@ Collected 2026-02-25 from Twitter threads after Anthropic's Remote Control annou
 | [afkdev.app](https://afkdev.app/) | Remote desktop app for controlling your Mac from iPhone/iPad via WebRTC | Not Claude-specific — general remote desktop. P2P, E2E encrypted, no account needed. Proprietary, iOS app on App Store. |
 | [beachviber.com](https://www.beachviber.com/) | Free PWA for remote-controlling Claude Code from phone with voice/image input and QR pairing | MIT (npm pkg), but GitHub repo not public. npm desktop agent (`@beachviber/agent`), cloud relay (encrypted pass-through), macOS/Win/Linux. Real-time streaming, tool approval workflow, multi-device. |
 
-Already listed above: emdash, claudecodeui.
+Already listed above: Emdash Classic (emdash), claudecodeui.
 
 ## Last Updated
 
-2026-10-02 (Warp added; other entries and counts were not refreshed)
+2026-12-06: first-party and funded third-party star counts, licenses and the Yep Anywhere, Happy, Omnara, Emdash Classic and Claude Code Remote Control rows refreshed; Codex Remote Control added. Community-project and Claw counts were not refreshed.

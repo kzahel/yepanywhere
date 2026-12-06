@@ -1,7 +1,7 @@
 # 202 — Marketing, documentation, onboarding and interactive demo refresh
 
-Status: step 1 landed (2026-12-06); step 2 written and awaiting review
-(2026-12-06); steps 3–7 open.
+Status: step 1 landed (2026-12-06); steps 2 and 4 written and awaiting review
+(2026-12-06); steps 3 and 5–7 open.
 
 This plan refreshes how Yep Anywhere presents itself to a new visitor and a
 first-time user. It does not displace the
@@ -153,6 +153,37 @@ Access steps.
 - Refresh `docs/competitive/feature-matrix.md`, `all-projects.md` and
   `docs/marketing.md`; create `docs/competitive/claude-code-remote-control.md`
   as the dated source behind the existing `claude-code-remote-control` page.
+
+Written 2026-12-06, pending review and commit:
+
+- `/compare` renders from `site/src/data/comparison.ts`: six differentiators,
+  a nine-row table for Yep Anywhere, Claude Code Remote Control, Codex Remote
+  Control, T3 Code, Paseo, Warp, Paradev, Happy and CosmoRemote with
+  per-column sources and review dates, "Where other tools shine", explicit YA trade-offs and a
+  method/corrections section. Linked from the home page Why section, the
+  footer and the README; the contract is in the website communication topic.
+- `/winter-2026` and its `/news` entry cover npm 0.7.0–0.15.1, Desktop 0.16.0,
+  the Chrome Web Store listing, Android Open testing and open pull requests.
+  The Device Bridge itself predates this window and is mentioned only as its
+  own release line.
+- The new Remote Control note records Anthropic's 2026-12-06 documentation:
+  server mode with on-demand sessions (default capacity 32), optional
+  worktrees and Pro eligibility make the February post's "cannot create
+  sessions" and "Pro unsupported" claims historical.
+- A Codex Remote Control note records OpenAI's 2026-12-06 Remote connections
+  documentation: macOS and Windows ChatGPT desktop hosts, ChatGPT mobile
+  controllers and rollout-dependent desktop-to-desktop control.
+- Review fixes (2026-12-06): T3 columns use the October 3 source findings
+  (forks, session import, scheduled tasks, opt-in restart continuation) and
+  its December release assets; Claude Remote Control cross-session messaging;
+  Paseo, Happy, CosmoRemote and Paradev qualifiers; Omnara and Emdash Classic
+  descriptions; winter-post release facts (0.6.1 start, `usage_update`
+  context meter, public extension 0.1.7, prompted desktop updates); and
+  eligibility limits on Agent Auth Router, artifact previews and browser
+  claims.
+- `feature-matrix.md` is a current December matrix with the February snapshot
+  left in Git history; `all-projects.md` star counts and licenses for the
+  first-party and funded tables come from the GitHub API on 2026-12-06.
 
 ### 5 — repeatable marketing screenshot capture
 

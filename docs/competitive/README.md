@@ -2,8 +2,11 @@
 
 Analysis of similar tools in the AI coding agent supervisor space.
 
-**[Feature Matrix](feature-matrix.md)** — Historical checklist plus links to
-dated source reviews; use the newer reviews for current comparisons.
+**[Feature Matrix](feature-matrix.md)** — 2026-12-06 comparison of YA with
+Claude Code Remote Control, Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy, bb and
+CosmoRemote, each column bounded by its dated review. The public
+[`/compare`](https://yepanywhere.com/compare) page renders a subset from
+`site/src/data/comparison.ts`.
 
 **[Happy and T3 Android health](happy.md#android-adoption-and-project-health-versus-t3-code)**
 — 2026-10-17 public-evidence review of Happy's unified-harness pivot,
@@ -29,6 +32,8 @@ Official apps from AI providers:
 |------|------|-------------------|
 | [Codex App](codex-app.md) | macOS + cloud | Cloud sandboxes, automations, GitHub integration |
 | [Claude Code Desktop](claude-code-desktop.md) | Desktop (Electron) | Remote execution, Cowork for non-coders |
+| [Claude Code Remote Control](claude-code-remote-control.md) | CLI + claude.ai/code + Claude mobile apps | First-party remote for local Claude Code; server mode for on-demand sessions (2026-12-06) |
+| [Codex Remote Control](codex-remote-control.md) | ChatGPT desktop host + ChatGPT mobile/desktop controllers | First-party remote for Codex on macOS/Windows hosts (2026-12-06) |
 
 ## Third-Party Tools (Agent Supervisors)
 
@@ -120,8 +125,13 @@ The combination that most clearly distinguishes yepanywhere:
   project directories or Git refs
 - **Application-layer E2E relay encryption** (Happy and Paseo also use E2E;
   T3 Connect and CosmoRemote do not appear to)
-- **Alternate/local provider variants** including Codex OSS/local, Gemini, and
-  Claude gateway/Ollama configurations
+- **Alternate/local provider variants** including CodexOSS for local models
+  and the opt-in Claude Gateway; Antigravity replaced retired Gemini CLI
+  execution, whose history stays readable
+- **Optional multi-account pooling** through the separately installed Agent
+  Auth Router, with mid-session account switching for Claude and Codex
+- **Cross-machine agent coordination** through Server Connections and the
+  alpha HTTP v0 Agent API
 
 These describe a combination, not individually unique capabilities. The
 [bb source review](bb.md) confirms conversation forks, daemon-owned execution
@@ -168,5 +178,7 @@ See **[Ecosystem](../ecosystem/)** for adjacent projects — agent-to-agent coor
 
 ## Last Updated
 
-2026-11-26 ([Paseo source review](paseo.md)). Other reviews retain their
-own snapshot dates.
+2026-12-06 ([feature matrix](feature-matrix.md) refresh,
+[Claude Code Remote Control](claude-code-remote-control.md) and
+[Codex Remote Control](codex-remote-control.md) notes). Other
+reviews retain their own snapshot dates.

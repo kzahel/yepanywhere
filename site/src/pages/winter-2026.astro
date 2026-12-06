@@ -1,0 +1,114 @@
+---
+import ArticleLayout from "../layouts/ArticleLayout.astro";
+---
+
+<ArticleLayout
+  title="Winter 2026 Update: Antigravity, Agents Across Machines, Account Pools, and the Apps"
+  description="What shipped in Yep Anywhere since July: Antigravity replaces Gemini CLI, Server Connections and the v0 Agent API, Agent Auth Router account pools, the Chrome Web Store extension, Android Open testing, signed desktop builds, isolated artifacts, and a SQLite session catalog."
+  date="December 6, 2026"
+  publishedTime="2026-12-06"
+  ogImage="/screenshots/session-view.png"
+>
+  <p><a href="https://yepanywhere.com">Yep Anywhere</a> runs Claude Code, Codex, and other coding agents on machines you control and lets you supervise supported sessions from any modern browser. The last post here was the <a href="/spring-2026">spring recap</a> on July 6. Since then we have shipped npm releases 0.6.1 through 0.15.1 and more than 4,600 commits. This is the catch-up.</p>
+
+  <p>The short version: Antigravity replaced Gemini CLI, agents can now coordinate sessions across machines, you can pool several provider accounts, and the Chrome extension, Android app and desktop apps all reached people outside the maintainers.</p>
+
+  <h2>Antigravity replaces Gemini CLI</h2>
+
+  <p>Google's new agent CLI, <code>agy</code>, is now an experimental provider, listed by default when <code>agy</code> 1.5.13 or later is installed. We drive it through <code>agy acp</code> rather than scraping a terminal, which gives us:</p>
+
+  <ul>
+    <li><strong>Native history.</strong> Saved conversations come from Antigravity's own log, paged with <code>session/resume</code>, and live sessions keep a bounded recent window instead of reloading everything.</li>
+    <li><strong>Reload survival.</strong> The live session owner runs in the Provider Host, so where the Provider Host is available an Antigravity turn keeps going while the web server restarts.</li>
+    <li><strong>Real controls.</strong> Model and thinking selection, the permission modes <code>agy</code> advertises (including Auto since 1.5.18), subagents with links to their own conversations, detached work, and <code>/compact</code>.</li>
+    <li><strong>Context and quota.</strong> The context meter follows ACP <code>usage_update</code> reports, and account quota windows come from <code>agy usage</code> on macOS and Linux with <code>agy</code> 1.5.22 or newer.</li>
+  </ul>
+
+  <p>The limits are real and stated up front: fork, rewind, and inline images or documents are not available; macOS is live-qualified, Linux is supported but not yet qualified, and Windows is unavailable. Gemini CLI execution is retired. Your existing Gemini sessions remain readable.</p>
+
+  <p>The other providers moved too. Grok Build gained model discovery and question and plan-exit bridging, and Grok Build and pi compatibility tracked their upstream releases. Existing GitHub Copilot CLI sessions are now browsable read-only, and Claude Code and Codex compatibility kept pace—Claude Code 2.1.332 is bundled as of 0.14.1.</p>
+
+  <h2>Agents that coordinate across machines</h2>
+
+  <p>Most of us run agents on more than one machine. <strong>Server Connections</strong> let you pair one Yep Anywhere server with another, over direct SRP with encrypted messages or through the end-to-end encrypted relay. A pairing is directional and owner-initiated, and a trusted-control grant permits work on the target's OS account, so pair only machines you would trust with shell access.</p>
+
+  <p>On top of that sits the <strong>HTTP v0 Agent API</strong>. An authorized agent can start a session on another machine or provider, send it input, answer its approvals, attach files, follow its output, and use YA's queue and queued compaction. A retry with the same idempotency key and identical body returns the original receipt while the target retains it. Agent discovery and agent session commands are separate settings, both off by default, and the API is explicitly alpha. The <a href="/docs/multi-server-and-agent-api">multi-server guide</a> covers what it promises and what it does not.</p>
+
+  <h2>Pool accounts with Agent Auth Router</h2>
+
+  <p><a href="https://github.com/kzahel/agent-auth-router">Agent Auth Router</a> is a separate open-source companion that pools several Claude, Codex or Antigravity accounts. Yep Anywhere can now pair with it over a local socket or hosted HTTPS, with durable pairing, restart recovery and revocation. For each eligible new session—a local, unsandboxed Claude Code, Codex or Antigravity launch on a macOS or Linux server—you choose Direct or a router pool; Antigravity also needs a compatible router. Cached quota shows in the session's Account pane, and Claude and Codex sessions can switch accounts mid-session from the header.</p>
+
+  <p>The browser never receives credentials. Provider plan terms still apply: the router decides which of your accounts a session uses; it does not create quota. See the <a href="/docs/agent-auth-router">Agent Auth Router guide</a>.</p>
+
+  <h2>The Chrome extension is in the Chrome Web Store</h2>
+
+  <p>The free extension has been public in the <a href="https://chromewebstore.google.com/detail/yep-anywhere/dgeameddpnggdeenoekpiaacfghdodch">Chrome Web Store</a> since October 14. It is a narrower client than the browser app, and its side panel shows which sessions mention the GitHub issue, pull request or Jira ticket in your current tab, across all your saved hosts, and can start a new session from that ticket. Extension 0.1.7, now public in the store, adds Slack thread lookup and pasted GitHub, Jira or Slack links. The extension connects through the relay. Details are in the <a href="/docs/chrome-extension">extension guide</a>.</p>
+
+  <h2>Phones and desktops</h2>
+
+  <ul>
+    <li><strong>Android Open testing.</strong> The Android app is in Google Play Open testing in 177 countries and regions, excluding France. <a href="https://play.google.com/apps/testing/com.yepanywhere.mobile">Join the test</a> from a supported region.</li>
+    <li><strong>iOS in internal TestFlight.</strong> The iOS app is not public yet.</li>
+    <li><strong>One transport core.</strong> Both apps bundle the full web client in a native shell and share a Rust <code>mobile-core</code> for authenticated, encrypted transport.</li>
+    <li><strong>Signed desktop builds.</strong> The macOS (Apple Silicon and Intel) and Windows installers on <a href="/download">the download page</a> are signed; the app checks for updates automatically and asks before installing and relaunching. Desktop 0.16.0 shipped on December 4 and is still labeled beta while we finish release criteria.</li>
+  </ul>
+
+  <p>The browser remains the supported phone experience. The native apps exist to add what a browser tab cannot: dependable background notifications, deep links, trusted packaging and multi-server triage.</p>
+
+  <h2>Review what agents build</h2>
+
+  <ul>
+    <li><strong>Source Control workspace.</strong> Working-tree and commit diffs, blame, file and commit search, and inline review comments that you send to a new or existing session. Git actions are limited to explicit fast-forward pull and push.</li>
+    <li><strong>Isolated HTML artifacts.</strong> Agent-built HTML opens as source or a scriptless preview, and can run in a separate, credential-free origin with its neighboring assets. Interactive previews also work over encrypted remote connections on eligible hosted clients, verified in Chrome. The file viewer also shows PDFs, audio, video and fonts.</li>
+    <li><strong>Machine Control, opt-in.</strong> If you install the separately distributed, signature-verified Machine Control app, one default-off setting offers it to eligible Claude or Codex sessions. That app owns its own approvals and grants; Yep Anywhere grants nothing by offering it. See the <a href="/docs/machine-control">Machine Control guide</a>.</li>
+    <li><strong>Device Bridge.</strong> Streaming Android devices, emulators and iOS Simulators keeps its own release line; version 0.2.3 shipped with the December release.</li>
+  </ul>
+
+  <h2>Faster at scale</h2>
+
+  <p>Large session histories used to cost repeated transcript scans. The session catalog and retained summaries now live in SQLite with bounded discovery, and the Claude transcript index moved into a rebuildable cache database. An unchanged Claude transcript reopens from indexed windows instead of a full reparse. Codex rollouts page from source offsets instead of whole-file reads. None of this writes into your projects: indexing stays app-data-only.</p>
+
+  <h2>Smaller things you will notice</h2>
+
+  <ul>
+    <li><strong>One design language.</strong> Shared controls, menus, fields, dialogs and status indicators replaced many one-off variants.</li>
+    <li><strong>Condensed conversation view</strong> for a calmer read, while every tool call stays one tap away.</li>
+    <li><strong>Codex goals</strong> with live status, persistence and explicit pause, resume and clear.</li>
+    <li><strong><code>!!</code> commands</strong> to run a local shell command from the composer (default off), and a mobile composer action row.</li>
+    <li><strong>Local speech-to-text</strong> with IBM Granite Speech, installed from Speech settings.</li>
+    <li><strong>Security fixes</strong> including refusing opaque <code>null</code> origins, throttling failed password logins, and scoping Tailscale <code>*.ts.net</code> origin trust.</li>
+  </ul>
+
+  <h2>Pull requests are welcome</h2>
+
+  <p>Until this month the repository closed outside pull requests automatically. That is gone. <a href="https://github.com/kzahel/yepanywhere/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> explains what we are looking for: focused bug fixes, documentation and scoped improvements are welcome, and architectural changes or new runtime dependencies should start with an issue or discussion.</p>
+
+  <h2>How it compares</h2>
+
+  <p>We also published a <a href="/compare">dated comparison</a> with Claude Code and Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and CosmoRemote. It includes where each of them is ahead.</p>
+
+  <h2>Get the update</h2>
+
+  <p>On the npm install:</p>
+
+  <pre><code>npm update -g yepanywhere</code></pre>
+
+  <p>Then restart <code>yepanywhere</code>. New server releases need Node.js <code>^22.16 || ^23.11 || &gt;=24.10</code>. The desktop app offers updates and asks before installing. New here?</p>
+
+  <p><a href="/docs/getting-started" class="cta-link">Install Yep Anywhere</a></p>
+</ArticleLayout>
+
+<style>
+  .cta-link {
+    display: inline-block;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 16px;
+    text-decoration: none;
+    margin-top: 8px;
+  }
+
+  .cta-link:hover {
+    text-decoration: underline;
+  }
+</style>

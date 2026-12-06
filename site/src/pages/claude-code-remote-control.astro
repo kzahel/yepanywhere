@@ -8,6 +8,8 @@ import ArticleLayout from "../layouts/ArticleLayout.astro";
   date="February 24, 2026"
   publishedTime="2026-02-24"
 >
+  <p class="current-note"><strong>December 2026:</strong> this February post is kept as dated history, and Remote Control has changed since. See the <a href="/compare">current comparison</a> for how it stands today.</p>
+
   <p>Anthropic just <a href="https://x.com/noahzweben/status/2026371260805271615">announced Remote Control</a> &mdash; a new Claude Code feature that lets you continue terminal sessions from your phone. We're thrilled. This is exactly the workflow we've been building for, and having Anthropic validate it with a first-party feature is a good sign for the category.</p>
 
   <p>If you like what Remote Control offers and want to take it further, <a href="https://yepanywhere.com">try Yep Anywhere</a>.</p>
@@ -107,6 +109,11 @@ import ArticleLayout from "../layouts/ArticleLayout.astro";
 </ArticleLayout>
 
 <style>
+  .current-note {
+    border-left: 3px solid var(--accent);
+    padding-left: 14px;
+  }
+
   .tldr {
     background: var(--bg-secondary);
     border: 1px solid var(--border);

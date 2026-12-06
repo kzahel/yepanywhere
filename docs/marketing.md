@@ -1,148 +1,137 @@
 # Yep Anywhere Marketing Plan
 
-## Goal
-Increase mind share for Yep Anywhere as the default mobile-first control plane for long-running coding agents (Claude Code, Codex, and similar local agent workflows).
+Refreshed 2026-12-06, replacing the 2026-02-18 plan. Public copy rules live in
+[website product communication](../topics/website-product-communication.md);
+this plan covers positioning, audiences and channels. Current delivery work is
+[Plan 202](tactical/202-marketing-onboarding-and-demo-refresh.md); it does not
+displace the [roadmap's](roadmap/README.md) priority of publishing the desktop
+and mobile apps.
 
-## Core Positioning
+## Goal
+
+Make Yep Anywhere the default choice for developers who run official coding
+agents on their own machines and want the complete workspace from any browser,
+without handing session traffic to a hosted service.
+
+## Positioning
 
 ### Category
-- Remote supervisor for coding agents (not another chat wrapper)
+
+A self-hosted, browser-first supervisor for official coding agents. Not a chat
+wrapper, a recreated agent harness, or a phone-only companion.
 
 ### One-line pitch
-- Keep coding agents running on your machine, then supervise from your phone anywhere.
 
-### Key differentiators
-- Server-owned sessions continue when clients disconnect
-- Mobile-first approvals and supervision
-- Multi-session dashboard (many repos at once)
-- Self-hosted with no external SaaS dependency
-- Relay mode with end-to-end encryption
+Run Claude Code, Codex and other coding agents on your machines, then supervise
+supported sessions from any modern browser, with your existing subscriptions.
 
-## Target Users
-- Solo developers running long Claude Code/Codex sessions
-- Indie hackers working away from desk
-- Engineers managing multiple active coding sessions
-- Security-conscious teams avoiding cloud repo upload workflows
+### What sets it apart
 
-## Messaging Pillars
-1. Never lose momentum when away from desk
-2. Approve and unblock agents from phone in seconds
-3. Keep work on your own machine and network
-4. Manage many active sessions in one place
+The [comparison page](https://yepanywhere.com/compare) and
+[feature matrix](competitive/feature-matrix.md) carry the dated evidence. Lead
+with the combination, not any single feature:
 
-## Content Strategy
+1. **Private by architecture.** No hosted account. Direct LAN/Tailscale, or an
+   SRP-6a + NaCl end-to-end encrypted relay that forwards ciphertext and can be
+   self-hosted. Public shares are a separate, opt-in path the relay can read.
+2. **The history you already have.** Provider-native transcripts from CLIs,
+   IDEs and first-party apps appear automatically; projects stay clean by
+   default.
+3. **Official CLIs, existing subscriptions, many agents.** Claude Code and
+   Codex stable; Antigravity, Grok Build, pi and OpenCode experimental;
+   Copilot CLI read-only. Optional Agent Auth Router pools accounts for
+   eligible local, unsandboxed Claude Code, Codex and Antigravity launches on
+   macOS or Linux servers (Antigravity needs a compatible router).
+4. **Agents across machines.** Server Connections and the alpha HTTP v0 Agent
+   API.
+5. **macOS, Windows and Linux, free remote access.** Servers on all three;
+   signed desktop beta; free browser, relay and Chrome Web Store extension;
+   Android Open testing in supported regions.
 
-### High-conversion content themes
-- "Away from desk" rescue stories (agent blocked, approved from phone)
-- "Before vs after" supervision workflows
-- Security-first self-hosted workflows vs cloud sandbox workflows
-- Multi-session management demos for real projects
+### Where others lead
 
-### Channel mix
-- Reddit (`r/ClaudeAI`, `r/codex`, relevant dev subreddits)
-- X/Twitter short demo clips
-- YouTube deep dives and walkthroughs
-- Website docs + comparison pages
+Say so plainly: managed worktrees and forge workflows (T3 Code, Paseo,
+Paradev), native store apps and audience (T3 Code, Happy, Paseo), integrated
+terminal workbench and automation (Warp), first-party convenience (Claude Code
+and Codex Remote Control). Engineers trust a page that admits this.
 
-## Screenshots and Video Strategy
+## Target users
 
-### Why this matters
-People need to see the product in action to understand value quickly. Static claims are weaker than visual proof of remote approval, live session continuity, and mobile workflow speed.
+- Developers already using Claude Code or Codex in a terminal, IDE or desktop
+  app who want to keep going from another device.
+- People running agents on several machines or accounts.
+- Privacy-conscious engineers and teams who will not route session content
+  through a third-party service.
+- Windows and Linux users underserved by Mac-only or WSL-only tools.
 
-### Screenshot plan
-Create a repeatable screenshot pack for every release:
-- Mobile lock-screen approval flow
-- Session dashboard with multiple active repos
-- Resume and continue after disconnect
-- Security/architecture overview (direct vs relay)
-- Side-by-side "without Yep Anywhere / with Yep Anywhere"
+## Messaging pillars
 
-Screenshot standards:
-- Use realistic project/session names
-- Show timestamps/status badges for credibility
-- Keep typography readable on small screens
-- Export both portrait (mobile) and landscape (site/social)
+1. Keep your workflow: the sessions you already started are there.
+2. The full workspace in any modern browser, not a cut-down phone view.
+3. Your machines, your accounts, your keys.
+4. Coordinate agents across providers and machines.
 
-### Promo video plan
-Produce short, outcome-driven videos:
-- 20-30s hook clips for social
-- 60-90s product narrative clips
-- 4-8 minute workflow walkthroughs
+## Claims guardrails
 
-Mandatory moments in promo videos:
-- Agent starts task on desktop
-- User leaves desk
-- Approval/prompt from phone
-- Task continues and completes
-- User returns with finished result
+- Every competitor claim cites a dated review in
+  [docs/competitive/](competitive/README.md) and states when it was checked.
+  Write "not established" rather than guess.
+- Do not claim plan eligibility, bypassed limits, "every agent" or "every
+  device". Scope "no provider proxy" to ordinary direct sessions.
+- State distribution precisely: desktop beta; Android Open testing in 177
+  countries and regions, France excluded; iOS internal TestFlight.
+- Never use real Agent Auth Router accounts, pools or private email addresses
+  in screenshots, demos or copy.
 
-### YouTube plan
-Create a recurring YouTube series:
-- Episode 1: "Why remote agent supervision matters"
-- Episode 2: "Approve Claude Code/Codex runs from phone"
-- Episode 3: "Multi-session workflow across projects"
-- Episode 4: "Security model and self-hosting setup"
-- Episode 5: "Real day-in-the-life coding workflow"
+## Channels
 
-YouTube optimization checklist:
-- Problem-first titles (not feature-first)
-- Strong thumbnail with phone + terminal context
-- Chapters for setup, workflow, and outcomes
-- Link docs and quickstart in first lines of description
-- End each video with one next action (install, docs, demo)
+- **Website:** home, `/features`, `/docs`, `/compare` and dated `/news` posts.
+- **Hacker News, Reddit (`r/ClaudeAI`, `r/codex`, relevant dev subreddits),
+  X:** technical posts and short clips; lead with the engineering story.
+- **YouTube:** workflow walkthroughs and the security model.
+- **GitHub:** README, releases, and community pull requests under
+  [CONTRIBUTING.md](../CONTRIBUTING.md).
+- **Stores:** Chrome Web Store and Google Play listings with current
+  screenshots.
 
-## Launch and Distribution Cadence
+## Content
 
-### Weekly cadence
-- 1 short demo clip
-- 1 written post (workflow, lesson, comparison)
-- 1 community thread response with concrete example
-- 1 YouTube upload every 1-2 weeks
+- Dated release recaps; the [Winter 2026 update](https://yepanywhere.com/winter-2026)
+  covers July through December.
+- "Pick up a session started elsewhere" demo: start in a terminal, open the
+  session on a phone, approve an action, send review feedback.
+- Security model explainer: direct, relay, self-hosted relay and public shares.
+- Cross-machine coordination with the v0 Agent API.
+- Comparison updates when a tracked tool changes materially.
 
-### Monthly cadence
-- One major "state of remote coding agents" post
-- One feature spotlight with updated screenshots/video
-- One user story/case study
+## Assets (Plan 202)
 
-## Website and Collateral
-- Add "How it works" animation or sequence on homepage
-- Add competitor comparison page (focused on workflow and security)
-- Add visual feature matrix for mobile supervision use cases
-- Add downloadable media kit (screenshots, logos, short product explainer)
+| Step | Asset | Status |
+| --- | --- | --- |
+| 1 | Open community pull requests; factual fixes | Landed |
+| 2 | README and home positioning; new feature guides | Written, in review |
+| 3 | First-run onboarding with relay and provider detection | Open |
+| 4 | `/compare`, Winter 2026 news post, refreshed competitive docs | Written, in review |
+| 5 | Scripted, repeatable marketing screenshots | Open |
+| 6 | Zero-backend interactive `/demo` | Open |
+| 7 | Cross-linking, verification, website deployment | Open |
 
-## Proof and Trust Assets
-- Public architecture/security summary
-- Real user workflow clips and quotes
-- Transparent roadmap section
-- Changelog highlights tied to user pain points
+Screenshots and the demo use fictional projects and accounts and render real
+client components, never a marketing-only copy.
 
-## KPIs
-- Landing page conversion to install/quickstart
-- Time-to-first-mobile-approval completion rate
-- Weekly active users on mobile supervision actions
-- Demo clip watch-through rate
-- YouTube click-through and retention
-- Community mention velocity (Reddit/X)
+## Measures
 
-## 30-60-90 Day Plan
+Cloudflare Web Analytics reports aggregate page paths only; there is no event
+tracking and none in the hosted client.
 
-### Days 1-30
-- Ship core screenshot pack
-- Produce first two promo videos
-- Publish first YouTube walkthrough
-- Add homepage "remote approval in 30s" section
+- Paths: `/compare` and `/news` to `/docs/getting-started`.
+- npm downloads, GitHub stars and release-asset downloads.
+- Chrome Web Store installs and Google Play Open testing enrollment.
+- Community pull requests and issues opened.
 
-### Days 31-60
-- Publish comparison page and security explainer
-- Launch weekly content cadence
-- Publish two user workflow case studies
+## Next actions
 
-### Days 61-90
-- Double down on highest-performing channels
-- Expand YouTube series into advanced workflows
-- Launch partner/community contribution spotlight posts
-
-## Immediate Next Actions
-1. Create a repeatable capture script/checklist for screenshots and demo clips
-2. Record one flagship 90-second promo video showing end-to-end away-from-desk flow
-3. Publish first YouTube walkthrough and repurpose it into short clips for Reddit/X
+1. Finish Plan 202 steps 3–7 and deploy the website.
+2. Share the Winter 2026 post and `/compare` on Hacker News, Reddit and X.
+3. Record the "pick up a session started elsewhere" clip from the scripted
+   screenshot fixture once step 5 lands.

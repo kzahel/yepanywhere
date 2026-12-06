@@ -222,7 +222,11 @@ You *can* use the terminal on your phone — but monospace text is painful on a 
 
 ## Comparison to Other Tools
 
-There are a lot of projects in this space. We track them all: **[docs/competitive/all-projects.md](docs/competitive/all-projects.md)**
+There are a lot of projects in this space. **[yepanywhere.com/compare](https://yepanywhere.com/compare)**
+compares Yep Anywhere with Claude Code and Codex Remote Control, T3 Code,
+Paseo, Warp, Paradev, Happy and CosmoRemote, including where each of them is ahead, with a
+dated source for every column. We track the wider landscape in
+**[docs/competitive/all-projects.md](docs/competitive/all-projects.md)**.
 
 ## Development
 

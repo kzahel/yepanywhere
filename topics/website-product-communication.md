@@ -50,6 +50,16 @@ Related:
   not published as customer documentation.
 - News posts remain dated history. Current calls to action should point at the
   canonical catalog or docs when a dated article's product state has moved on.
+- `/compare` is the public competitive comparison. It renders from
+  `site/src/data/comparison.ts`, carries a visible checked-on date, and links
+  every column to the dated review in `docs/competitive/` (or vendor
+  documentation) behind it, with that review's date. A cell the review did not
+  confirm reads "Not established" rather than a guessed absence. The page
+  states where other tools are ahead and what Yep Anywhere does not do as
+  prominently as its own distinctions, and keeps first-party remote options
+  described positively. The data file and `docs/competitive/feature-matrix.md`
+  are updated together. The home page Why section, the shared footer and the
+  README link to it; it is not in the primary header navigation.
 - The README stays concise and links to the public catalog/docs rather than
   maintaining another exhaustive inventory. Its opening leads with the
   supported providers (stable Claude Code and Codex, then the experimental
