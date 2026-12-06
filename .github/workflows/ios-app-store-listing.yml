@@ -1,0 +1,75 @@
+name: iOS App Store Listing
+
+# Maintains the App Store listing between releases
+# (docs/distribution/mobile/README.md#ios-app-store-release). Releases sync the
+# same listing from ios-app-ci.yml when they attach a build.
+on:
+  workflow_dispatch:
+    inputs:
+      screenshots:
+        description: Recapture the store screenshots on owned simulators (uploaded as an artifact to review and commit)
+        type: boolean
+        default: true
+      sync:
+        description: Upload the committed listing text and screenshots to the editable App Store version
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+concurrency:
+  group: ios-app-store-listing
+  cancel-in-progress: false
+
+jobs:
+  screenshots:
+    name: Capture store screenshots
+    if: inputs.screenshots
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install pinned native tools
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup target add --toolchain 1.97.0 aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          curl -fLsS https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/ya-xcodegen"
+          echo "$RUNNER_TEMP/ya-xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Capture against the fictional marketing workspace
+        run: |
+          pnpm --filter @yep-anywhere/shared build
+          node packages/ios/scripts/run.mjs screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ios-store-screenshots-${{ github.run_attempt }}
+          path: docs/distribution/mobile/ios-screenshots
+
+  sync:
+    name: Sync the App Store listing
+    if: inputs.sync && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ios-testflight
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Upload listing text and screenshots
+        env:
+          IOS_ASC_APP_ID: ${{ vars.IOS_ASC_APP_ID }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: node packages/ios/scripts/app-store.mjs sync

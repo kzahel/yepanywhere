@@ -23,7 +23,7 @@ async function run(args) {
 }
 await source(join(core, "build"));
 if (
-  ["prepare", "build", "test"].includes(phase) &&
+  ["prepare", "build", "test", "screenshots"].includes(phase) &&
   process.platform === "darwin"
 ) {
   const target =

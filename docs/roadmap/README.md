@@ -497,6 +497,11 @@ and public store publication.
   Native shell/full bundled web UI selected; tactical 083 records the gates.
 - [ ] Complete and publish Android on Google Play and iOS on the App Store.
   Automated internal testing is an intermediate milestone, not completion.
+  iOS now [releases from an `ios-v*` tag](../distribution/mobile/README.md#ios-app-store-release)
+  with automatic release after approval; the App Store listing, screenshots
+  and store settings are saved. The first submission is blocked on the
+  reviewer demo server, which the laptop reinstall removed (Google Play's
+  review login also points at it).
 - [ ] Give every distribution CI verification and automated release delivery:
   website/web client, npm server, desktop, Android, and iOS. Extend existing
   workflows rather than creating a parallel release system.

@@ -9,10 +9,13 @@ struct YepAnywhereApp: App {
   @Environment(\.scenePhase) private var phase
   init() {
     #if DEBUG
-      let qa = ProcessInfo.processInfo.arguments.contains("-qa-input-metrics")
+      // Store screenshots share the acceptance catalog without its metric overlays.
+      let arguments = ProcessInfo.processInfo.arguments
+      let qa =
+        arguments.contains("-qa-input-metrics") || arguments.contains("-qa-store-screenshots")
       let store = HostStore(
         service: qa ? "com.yepanywhere.ios.acceptance" : "com.yepanywhere.ios.hosts.v1")
-      if qa && ProcessInfo.processInfo.arguments.contains("-qa-reset-hosts") {
+      if qa && arguments.contains("-qa-reset-hosts") {
         try? store.delete("hosts-state.v1")
       }
       _hosts = StateObject(wrappedValue: HostModel(store: store))

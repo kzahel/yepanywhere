@@ -1,0 +1,1 @@
+Hosts and tabs have a new look. Open another tab on the current host or on a different host from Tabs, switch hosts from the host menu, and manage saved hosts, notifications and sign-in from a dedicated Hosts screen.

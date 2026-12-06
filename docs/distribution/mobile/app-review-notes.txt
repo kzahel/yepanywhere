@@ -1,0 +1,8 @@
+Yep Anywhere is a client for a self-hosted Yep Anywhere server, which runs coding agents on the user's own computer. For review we operate a dedicated server containing only fictional projects and a mock agent that sends canned replies; it calls no AI service.
+
+1. Launch the app. On "Connect to your host", enter the demo account user name in "Server name" and its password in "Password". Leave Connection options at the default (Relay).
+2. Tap "Connect host". Projects, sessions and the inbox load from the review server over an end-to-end encrypted relay connection.
+3. Open a project, then a session, to read its transcript. Type a message and send it to receive a canned reply.
+4. The host menu at the top left switches hosts and opens Manage hosts; the tab button at the top right opens and switches tabs. Notifications are optional and enabled per host from the host's details.
+
+The review server is shared, so please use sample content only.

@@ -15,6 +15,7 @@
     "scripts/design-*.ts",
     "scripts/marketing-*.ts",
     "scripts/demo-fixtures.ts",
+    "scripts/native-store-fixture.ts",
     "src/vite-env.d.ts",
     "src/lib/routeRetention.ts"
   ],

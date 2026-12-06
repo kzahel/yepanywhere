@@ -26,8 +26,8 @@ if (
   )
 )
   throw new Error("Only XCTest selection arguments are supported");
-if (!["prepare", "build", "test"].includes(phase))
-  throw new Error("Expected prepare, build or test");
+if (!["prepare", "build", "test", "screenshots"].includes(phase))
+  throw new Error("Expected prepare, build, test or screenshots");
 if (process.platform !== "darwin" || !["arm64", "x64"].includes(process.arch))
   throw new Error(
     "iOS building/testing requires macOS and Xcode on arm64 or x64",
@@ -138,6 +138,17 @@ if (phase === "build") {
     "CODE_SIGNING_ALLOWED=NO",
     "build",
   ]);
+} else if (phase === "screenshots") {
+  const { captureStoreScreenshots } = await import("./store-screenshots.mjs");
+  await captureStoreScreenshots({
+    run,
+    ios,
+    repo,
+    derived,
+    buildJobs,
+    simulatorArch,
+    generateProject,
+  });
 } else {
   const { startFixture } = await import(
     "../../mobile-core/scripts/fixture.mjs"

@@ -182,6 +182,38 @@ physical-device, signing and notification delivery remain release acceptance.
 Reproducible commands and packaging limits live in
 [the iOS README](../packages/ios/README.md).
 
+## iOS App Store Delivery
+
+An `ios-vX.Y.Z` tag on a commit already on main releases version `X.Y.Z`.
+The tag run passes every iOS verification gate, archives that source with
+`X.Y.Z` as its marketing version, cloud-signs it and exports it without the
+TestFlight internal-only restriction, and waits for Apple's processing and the
+Internal group exactly as a TestFlight delivery does. It then moves the single
+editable App Store version to `X.Y.Z` (or creates it after a released version),
+attaches that exact build, applies the repository listing and screenshots, and
+submits it for review. An approved version releases automatically. A manual
+main dispatch with `app_store_version` performs the same preparation without
+submitting it, for maintainer review in App Store Connect. A tag on a commit
+outside main, a malformed version, an already submitted or released version, an
+unprocessed build or a failed gate stops the release before submission.
+Manual TestFlight dispatches remain internal-only builds that App Review cannot
+receive.
+
+The listing comes from `docs/distribution/mobile/`: the shared English listing,
+App Review notes and the screenshots committed under `ios-screenshots/`, one
+directory per App Store display class with exact pixel dimensions checked
+before upload. Re-syncing identical screenshots changes nothing. What's New
+comes from `packages/ios/RELEASE_NOTES.txt` and is omitted for the app's first
+version, which Apple does not accept it for. App Review contact and demo-login
+details are entered once in App Store Connect and carried to each new version;
+they never enter the repository or CI configuration.
+
+Store screenshots are captured on owned simulators from the actual app signed
+into the fictional marketing workspace, never real hosts. `run.mjs screenshots`
+captures each display class and refuses captures of the wrong size; the iOS
+App Store Listing workflow can capture them in CI as an artifact for review
+and upload committed listing changes between releases.
+
 ## Chrome Extension Client
 
 The experimental Chrome extension (id `dgeameddpnggdeenoekpiaacfghdodch`,

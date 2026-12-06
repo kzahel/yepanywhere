@@ -29,8 +29,10 @@ browser screenshots or expose real projects, credentials or notification tokens.
 Use the console's current accepted device sizes, including iPad for the
 universal iOS app. The October 5 Android captures in
 [`android-screenshots/`](android-screenshots/) show the actual native app on an
-owned phone connected to the isolated synthetic reviewer server. iOS screenshots
-remain open.
+owned phone connected to the isolated synthetic reviewer server. The iOS
+captures in [`ios-screenshots/`](ios-screenshots/) show the actual app on owned
+simulators signed into the fictional marketing workspace; see
+[iOS App Store release](#ios-app-store-release).
 See [Google's preview asset requirements](https://support.google.com/googleplay/android-developer/answer/9866151)
 and [Apple's screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/screenshot-specifications/).
 
@@ -224,6 +226,56 @@ ratings, review access to an owned sample server, pricing and availability.
 Do not mark encryption absent merely because transport uses standard crypto:
 the shared Rust core uses SRP and libsodium outside OS-only TLS. Resolve the
 applicable declaration/documentation before distributing a build.
+
+### iOS App Store release
+
+The [packaging contract](../../../topics/trusted-client-packaging.md#ios-app-store-delivery)
+owns the release behavior. Push a tag on a main commit to build, upload, attach,
+sync and submit that version for review; Apple releases it automatically after
+approval:
+
+```sh
+git tag ios-v0.1.1 && git push origin ios-v0.1.1
+```
+
+Update [`packages/ios/RELEASE_NOTES.txt`](../../../packages/ios/RELEASE_NOTES.txt)
+before tagging. To prepare a version for review in App Store Connect without
+submitting it, dispatch the iOS workflow on main instead:
+
+```sh
+gh workflow run ios-app-ci.yml --ref main -f app_store_version=0.1.1
+```
+
+The `app-store` job's `ios-app-store-receipt-<attempt>` artifact identifies the
+version, build and any review submission. The `ios-testflight` environment
+admits main and `ios-v*` tags; the job reuses its App Store Connect API secrets.
+
+Listing text lives in [`listing.en-US.txt`](listing.en-US.txt) and
+[`app-review-notes.txt`](app-review-notes.txt). Recapture screenshots locally
+and commit them, then sync the editable version:
+
+```sh
+node packages/ios/scripts/run.mjs screenshots
+IOS_ASC_APP_ID=... ASC_API_KEY_ID=... ASC_API_ISSUER_ID=... \
+  ASC_API_KEY_PATH=/path/to/AuthKey.p8 node packages/ios/scripts/app-store.mjs sync
+```
+
+The capture boots the fictional marketing workspace with a throwaway direct
+login, signs the Debug app in on new iPhone 6.9-inch and iPad 13-inch
+simulators with a fixed status bar, and writes `ios-screenshots/iphone-6.9/`
+and `ios-screenshots/ipad-13/`. Its project paths live in a temporary
+directory, so the captured screens avoid the projects list. The
+[iOS App Store Listing workflow](../../../.github/workflows/ios-app-store-listing.yml)
+runs the same capture in CI as an artifact and syncs committed listings.
+
+One-time store settings were saved on December 6, 2026: free pricing,
+173 countries or regions (France and China mainland excluded; China requires
+ICP filing, security assessment and generative-AI declarations the app does
+not have), no third-party content, an all-ages questionnaire (4+, matching the
+Play rating), and App Privacy disclosing only device identifiers used for app
+functionality, not linked to identity or used for tracking. The App Review
+contact and demo login are entered in App Store Connect; each release copies
+them forward. The reviewer server must be online during review.
 
 ### Android CI internal delivery
 

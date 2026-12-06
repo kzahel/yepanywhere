@@ -4,8 +4,10 @@ Google Play short description: Supervise coding agents on your own computer from
 Apple category: Developer Tools
 Google Play category (proposed): Tools
 Apple keywords: coding,agents,developer,remote,terminal,projects,approvals
+Apple promotional text: Follow your coding agents from your phone: read progress, answer approval requests and send messages to sessions running on your own computer.
 Marketing URL: https://yepanywhere.com
 Support URL: https://github.com/kzahel/yepanywhere/issues
+Privacy policy URL: https://yepanywhere.com/privacy
 Copyright: 2026 Kyle Graehl
 
 Full description:
