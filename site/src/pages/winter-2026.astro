@@ -9,13 +9,13 @@ import ArticleLayout from "../layouts/ArticleLayout.astro";
   publishedTime="2026-12-06"
   ogImage="/screenshots/session-view.png"
 >
-  <p><a href="https://yepanywhere.com">Yep Anywhere</a> runs Claude Code, Codex, and other coding agents on machines you control and lets you supervise supported sessions from any modern browser. The last post here was the <a href="/spring-2026">spring recap</a> on July 6. Since then we have shipped npm releases 0.6.1 through 0.15.1 and more than 4,600 commits. This is the catch-up.</p>
+  <p><a href="https://yepanywhere.com">Yep Anywhere</a> runs Claude Code, Codex, Antigravity, and other coding agents on machines you control and lets you supervise supported sessions from any modern browser. The last post here was the <a href="/spring-2026">spring recap</a> on July 6. Since then we have shipped npm releases 0.6.1 through 0.15.1 and more than 4,600 commits. This is the catch-up.</p>
 
   <p>The short version: Antigravity replaced Gemini CLI, agents can now coordinate sessions across machines, you can pool several provider accounts, and the Chrome extension, Android app and desktop apps all reached people outside the maintainers.</p>
 
   <h2>Antigravity replaces Gemini CLI</h2>
 
-  <p>Google's new agent CLI, <code>agy</code>, is now an experimental provider, listed by default when <code>agy</code> 1.5.13 or later is installed. We drive it through <code>agy acp</code> rather than scraping a terminal, which gives us:</p>
+  <p>Google's new agent CLI, <code>agy</code>, is now a first-class provider, listed by default when <code>agy</code> 1.5.13 or later is installed. We drive it through <code>agy acp</code> rather than scraping a terminal, which gives us:</p>
 
   <ul>
     <li><strong>Native history.</strong> Saved conversations come from Antigravity's own log, paged with <code>session/resume</code>, and live sessions keep a bounded recent window instead of reloading everything.</li>

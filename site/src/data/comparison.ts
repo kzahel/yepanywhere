@@ -109,7 +109,7 @@ export const comparisonRows: readonly ComparisonRow[] = [
   {
     label: "Coding agents",
     cells: {
-      yep: "Claude Code and Codex; experimental Antigravity, Grok Build, pi and OpenCode; read-only Copilot CLI history",
+      yep: "Claude Code, Codex and Antigravity; experimental Grok Build, pi and OpenCode; read-only Copilot CLI history",
       "claude-rc": "Claude Code",
       "codex-rc": "Codex",
       t3: "Codex, Claude, Cursor, Grok, OpenCode, Antigravity",

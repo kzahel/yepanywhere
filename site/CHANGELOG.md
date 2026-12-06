@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [site-v1.19.1] - 2026-12-06
+
+### Changed
+- Lead with Claude Code, Codex, Antigravity, and more across the homepage hero,
+  features catalog, provider guide, comparison table, and README, promoting
+  Antigravity to a first-class stable provider.
+- Move the homepage hero phone speaker pill into a top bezel above the mobile
+  screenshots so no top-bar text is occluded.
+- Remove experimental badges and availability footnotes from the homepage
+  "Beyond one host and one account" cards so features are presented cleanly
+  (keeping detailed status and availability notes in `/features` and `/docs`).
+- Replace the awkward provider section heading on `/features` with clearer copy.
+
+### Removed
+- Omit the deprecated `Claude + Ollama (legacy)` entry from the public provider
+  catalog, provider guide, and README.
+
 ## [site-v1.19.0] - 2026-12-06
 
 ### Added

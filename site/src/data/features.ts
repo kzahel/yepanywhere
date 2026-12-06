@@ -87,7 +87,7 @@ export const features = [
     category: "supervise",
     status: "stable",
     docsPath: "/docs/sessions-and-approvals",
-    providers: ["claude", "codex"],
+    providers: ["claude", "codex", "antigravity"],
     image: {
       src: "/screenshots/mobile-approve-edit.png",
       alt: "A file edit approval shown on a phone",
@@ -262,14 +262,18 @@ export const features = [
   },
   {
     id: "provider-interop",
-    title: "Claude Code and Codex together",
+    title: "Claude Code, Codex, and Antigravity together",
     summary:
-      "Start, stream, approve, and review sessions from both primary providers through the same workflow.",
+      "Start, stream, approve, and review sessions across your primary providers through the same workflow.",
     category: "providers",
     status: "stable",
     docsPath: "/docs/providers",
-    providers: ["claude", "codex"],
-    sourceRefs: ["README.md", "site/src/pages/spring-2026.astro"],
+    providers: ["claude", "codex", "antigravity"],
+    sourceRefs: [
+      "README.md",
+      "site/src/pages/spring-2026.astro",
+      "topics/antigravity.md",
+    ],
   },
   {
     id: "subscription-plan-access",
@@ -309,7 +313,7 @@ export const features = [
     category: "providers",
     status: "stable",
     docsPath: "/docs/providers",
-    providers: ["claude", "codex"],
+    providers: ["claude", "codex", "antigravity"],
     sourceRefs: [
       "site/src/pages/spring-2026.astro",
       "topics/permission-mode.md",
@@ -319,15 +323,14 @@ export const features = [
     id: "experimental-providers",
     title: "Experimental provider integrations",
     summary:
-      "Use Antigravity, Grok Build, pi, and OpenCode through the same session interface, with capability differences shown up front.",
+      "Use Grok Build, pi, and OpenCode through the same session interface, with capability differences shown up front.",
     category: "providers",
     status: "experimental",
     docsPath: "/docs/providers",
-    providers: ["antigravity", "grok", "pi", "opencode"],
+    providers: ["grok", "pi", "opencode"],
     sourceRefs: [
       "topics/opencode-backend.md",
       "topics/grok.md",
-      "topics/antigravity.md",
       "topics/pi-provider.md",
     ],
   },

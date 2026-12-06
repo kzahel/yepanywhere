@@ -15,12 +15,12 @@
   <a href="https://yepanywhere.com/demo/">Try the interactive demo</a>
 </p>
 
-A complete browser workspace for coding agents. Yep Anywhere runs Claude Code
-and Codex, plus experimental Antigravity, Grok Build, pi, and OpenCode
-integrations, on the machines you control. Start and supervise them—sessions,
-approvals, diffs, files—from any modern web browser on another computer, a
-tablet, or a phone. The server owns each agent process, so work keeps running
-when you close the tab or switch devices.
+A complete browser workspace for coding agents. Yep Anywhere runs Claude Code,
+Codex, Antigravity, and more (including experimental Grok Build, pi, and
+OpenCode integrations) on the machines you control. Start and supervise
+them—sessions, approvals, diffs, files—from any modern web browser on another
+computer, a tablet, or a phone. The server owns each agent process, so work
+keeps running when you close the tab or switch devices.
 
 Signed desktop apps for macOS and Windows are in beta. The Android companion is
 in Google Play Open testing in supported regions, and the iOS companion is in
@@ -87,14 +87,13 @@ preview on an eligible hosted client. See the
 |----------|--------|-------|
 | Claude Code | Stable | Primary provider: streaming, approvals, diffs, steering, model controls |
 | Codex | Stable | Streaming, approvals, apply-patch diffs, steering, effort controls |
-| Antigravity | Experimental | Through `agy acp` 1.5.13+; no fork, rewind, or inline images; macOS qualified, Linux unqualified, no Windows yet |
+| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS and Linux (macOS qualified); paged native history, quota, subagents; no fork, rewind, or inline images |
 | Grok Build, pi, OpenCode | Experimental | Capabilities vary by upstream; pi tools run without a YA approval bridge |
 | GitHub Copilot CLI | Read-only | Lists and follows existing Copilot CLI sessions; does not start or drive them |
 
 Claude Gateway (an Anthropic-compatible endpoint) and CodexOSS (local models)
-are advanced opt-in routes. Claude + Ollama remains only for legacy
-compatibility, and retired Gemini CLI history stays readable. See the
-[provider guide](https://yepanywhere.com/docs/providers).
+are advanced opt-in routes, and retired Gemini CLI history stays readable. See
+the [provider guide](https://yepanywhere.com/docs/providers).
 
 ## Screenshots
 

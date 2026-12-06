@@ -46,15 +46,19 @@ export const providers = [
     ],
   },
   {
-    id: "opencode",
-    name: "OpenCode",
-    status: "experimental",
+    id: "antigravity",
+    name: "Antigravity",
+    status: "stable",
     summary:
-      "Start, resume, and inspect OpenCode sessions through its native server.",
+      "First-class Antigravity support through agy acp, available automatically when agy 1.5.13 or later is installed.",
     notes:
-      "Permissions, questions, tools, images, and history are supported; capability parity varies.",
-    runtimeIds: ["opencode"],
-    sourceRefs: ["topics/opencode-backend.md"],
+      "Paged native history with session/resume, reload survival via Provider Host, model and thinking controls, advertised permission modes (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. macOS and Linux (macOS live-qualified); fork, rewind, and inline images are not yet supported. Earlier Gemini CLI history stays readable.",
+    runtimeIds: ["antigravity"],
+    sourceRefs: [
+      "topics/antigravity.md",
+      "topics/agent-auth-router.md",
+      "packages/server/src/sdk/providers/antigravity.ts",
+    ],
   },
   {
     id: "grok",
@@ -70,35 +74,6 @@ export const providers = [
     ],
   },
   {
-    id: "ollama",
-    name: "Claude + Ollama (legacy)",
-    status: "experimental",
-    summary:
-      "Read or resume existing Claude + Ollama sessions during its deprecation period.",
-    notes:
-      "Hidden unless previously configured or used; choose Claude Gateway for new compatible endpoints.",
-    runtimeIds: ["claude-ollama"],
-    sourceRefs: [
-      "packages/server/src/sdk/providers/claude-ollama.ts",
-      "topics/claude.md",
-    ],
-  },
-  {
-    id: "antigravity",
-    name: "Antigravity",
-    status: "experimental",
-    summary:
-      "Start and resume Antigravity sessions through agy acp, available by default when agy 1.5.13 or later is installed. It replaces retired legacy Gemini execution; earlier Gemini history stays readable.",
-    notes:
-      "Reload-safe where the Provider Host is available, paged native history with session/resume, model and thinking controls, the permission modes agy advertises (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. Fork, rewind, and inline images or documents are unavailable. macOS is live-qualified, Linux is supported but unqualified, and Windows is unavailable.",
-    runtimeIds: ["antigravity"],
-    sourceRefs: [
-      "topics/antigravity.md",
-      "topics/agent-auth-router.md",
-      "packages/server/src/sdk/providers/antigravity.ts",
-    ],
-  },
-  {
     id: "pi",
     name: "pi",
     status: "experimental",
@@ -111,6 +86,17 @@ export const providers = [
       "packages/server/src/sdk/providers/pi.ts",
       "topics/pi-provider.md",
     ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    status: "experimental",
+    summary:
+      "Start, resume, and inspect OpenCode sessions through its native server.",
+    notes:
+      "Permissions, questions, tools, images, and history are supported; capability parity varies.",
+    runtimeIds: ["opencode"],
+    sourceRefs: ["topics/opencode-backend.md"],
   },
 ] as const satisfies readonly PublicProvider[];
 

@@ -62,9 +62,10 @@ Related:
   README link to it; it is not in the primary header navigation.
 - The README stays concise and links to the public catalog/docs rather than
   maintaining another exhaustive inventory. Its opening leads with the
-  supported providers (stable Claude Code and Codex, then the experimental
-  integrations by name), access from any modern web browser and server-owned
-  sessions. Native apps follow with their platform and distribution limits:
+  supported providers (stable Claude Code, Codex, and Antigravity, plus the
+  experimental integrations by name), access from any modern web browser and
+  server-owned sessions. Native apps follow with their platform and
+  distribution limits:
   desktop beta for macOS and Windows, Android Open testing in supported
   regions, iOS internal TestFlight. Do not claim every coding agent or every
   device. "No provider proxy" is scoped to ordinary direct provider sessions,
@@ -125,27 +126,26 @@ it is an editorial completeness check, not runtime capability negotiation.
 
 Claude Gateway is an advanced opt-in route within the public Claude integration
 and must be distinguished from ordinary first-party Claude routing. The legacy
-Claude + Ollama provider remains visible publicly only as deprecation guidance
-for previously configured installations and existing sessions; do not promote
-it as a current experimental choice for new setups.
+Claude + Ollama compatibility runtime is deprecated and omitted from public
+provider lists and documentation.
 
 Pi is a shipped experimental provider. Public copy names its headless RPC
 sessions, durable history, tools, models, thinking, compaction, and fork support
 while stating that its tools currently run without a Yep Anywhere approval
 bridge.
 
-Antigravity is a shipped experimental ACP provider, listed by default when
-`agy` 1.5.13 or later is installed. The catalog states its paged native
-history with `session/resume`, model and thinking controls, subagents,
-detached work, `/compact` and optional Agent Auth Router routing, with their
-runtime limits: reload survival only where the Provider Host is available,
-permission modes as advertised by `agy` (Auto since 1.5.18), and direct
-`agy usage` quota from 1.5.22. Fork, rewind and inline images or documents are
-stated as unavailable. It also states macOS live qualification, supported but
-unqualified Linux and unavailable Windows. It replaces retired legacy Gemini execution, whose history stays
-readable. The retired Gemini runtimes are history viewers only and need no
-public provider entry; public copy must not offer them as a way to start
-sessions.
+Antigravity is a first-class (`stable`) ACP provider, listed by default when
+`agy` 1.5.13 or later is installed. The catalog and provider guide state its
+paged native history with `session/resume`, model and thinking controls,
+subagents, detached work, `/compact` and optional Agent Auth Router routing,
+with their runtime limits: reload survival where the Provider Host is
+available, permission modes as advertised by `agy` (Auto since 1.5.18), and
+direct `agy usage` quota from 1.5.22. Fork, rewind and inline images or
+documents are noted as not yet supported, alongside macOS live qualification,
+Linux support, and unavailable Windows. It replaces retired legacy Gemini
+execution, whose history stays readable. The retired Gemini runtimes are
+history viewers only and need no public provider entry; public copy must not
+offer them as a way to start sessions.
 
 The provider guide also documents two non-runtime or advanced paths. GitHub
 Copilot CLI sessions are a read-only viewer: YA lists and follows existing
@@ -168,13 +168,15 @@ instructions.
 ## Optional capability statements
 
 The homepage's **Beyond one host and one account** section renders a fixed,
-registry-selected list of optional capabilities from the feature registry, so
-its title, summary, status and availability are the catalog's own copy. Do
-not describe these capabilities as uniformly default-off: name the specific
-opt-ins (pairing, agent discovery, agent session commands, Machine Control,
-Device Bridge, router connection, public sharing, limited users) and state
-that managed artifact previews can run automatically on eligible clients.
-Each capability has a canonical guide, and public copy keeps these boundaries:
+registry-selected list of optional capabilities from the feature registry with
+clean title, summary, and guide link cards (without experimental badges or
+footnote walls on the homepage); `/features` and each linked `/docs/*` guide
+own the detailed status badges and availability caveats. Do not describe these
+capabilities as uniformly default-off: name the specific opt-ins (pairing,
+agent discovery, agent session commands, Machine Control, Device Bridge,
+router connection, public sharing, limited users) and state that managed
+artifact previews can run automatically on eligible clients. Each capability
+has a canonical guide, and public copy keeps these boundaries:
 
 - **Agent Auth Router** (`/docs/agent-auth-router`) is an optional,
   separately installed open-source companion

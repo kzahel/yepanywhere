@@ -1,6 +1,6 @@
 ---
 title: Providers
-description: Understand the stable Claude Code and Codex integrations, experimental Antigravity, Grok Build, pi, and OpenCode support, advanced routes, and read-only history viewers.
+description: "Supported coding agent providers in Yep Anywhere: Claude Code, Codex, and Antigravity, plus experimental Grok Build, pi, and OpenCode integrations, advanced routes, and read-only history viewers."
 ---
 
 Yep Anywhere detects installed agent providers and presents them through one
@@ -13,9 +13,16 @@ different control, history, approval, and model primitives.
 | --- | --- | --- |
 | Claude Code | Stable | Sessions, streaming, approvals, diffs, steering, recaps, model and permission controls |
 | Codex | Stable | Sessions, streaming, approvals, apply-patch diffs, steering, recaps, model and effort controls |
+| Antigravity | Stable | ACP sessions via `agy acp` (1.5.13+), paged native history with `session/resume`, reload survival via Provider Host, model and thinking controls, approvals, subagents, detached work, `/compact`, quota (`agy usage` 1.5.22+), and Agent Auth Router routing |
 
 Authenticate with each provider's official CLI. Yep Anywhere uses the official
 provider harness or protocol and does not intercept OAuth tokens.
+
+For Antigravity, `agy` 1.5.13 or later is listed automatically (run `agy update`
+on older versions), and permission modes follow what `agy` advertises (Auto
+since 1.5.18). macOS is live-qualified, Linux is supported, and Windows is not
+yet available; fork, rewind, and inline images or documents are not yet
+supported.
 
 ## Use your subscription plan
 
@@ -42,7 +49,6 @@ one of them.
 
 | Provider | Current shape |
 | --- | --- |
-| Antigravity | ACP sessions through `agy acp`, listed by default when `agy` 1.5.13 or later is installed (run `agy update` on older versions). Text and file references, paged native history with resume, model and thinking controls, approvals, subagents, detached work, `/compact`, and optional [Agent Auth Router](/docs/agent-auth-router) routing. Permission modes are those `agy` offers: Auto appears only when the runtime advertises it (added in 1.5.18). Direct quota from `agy usage` needs 1.5.22 or later. Sessions survive a server reload only where the Provider Host is available. Fork, rewind, and inline images or documents are unavailable. macOS is live-qualified, Linux is supported but unqualified, and Windows is unavailable. |
 | Grok Build | ACP-based sessions through the Grok Build CLI with approvals, prompt suggestions, effort, and steering where upstream supports them |
 | pi | Headless RPC sessions with streaming, tool rendering, model/thinking controls, compaction, forks, and durable history; tools currently run without a Yep Anywhere approval bridge |
 | OpenCode | Start/resume, history, permissions/questions, tools, thinking, and images through OpenCode's native server; capability parity varies |
@@ -61,10 +67,6 @@ only the models the endpoint advertises.
 **CodexOSS** runs the Codex CLI against local models served by Ollama or
 LM Studio, or a configured compatible endpoint. It has no steering or
 permission-mode controls.
-
-**Claude + Ollama** is retained only for previously configured installations
-and existing sessions during its deprecation period. Use Claude Gateway for new
-compatible endpoints.
 
 ## Read-only history
 

@@ -37,8 +37,8 @@ with the combination, not any single feature:
 2. **The history you already have.** Provider-native transcripts from CLIs,
    IDEs and first-party apps appear automatically; projects stay clean by
    default.
-3. **Official CLIs, existing subscriptions, many agents.** Claude Code and
-   Codex stable; Antigravity, Grok Build, pi and OpenCode experimental;
+3. **Official CLIs, existing subscriptions, many agents.** Claude Code, Codex
+   and Antigravity stable; Grok Build, pi and OpenCode experimental;
    Copilot CLI read-only. Optional Agent Auth Router pools accounts for
    eligible local, unsandboxed Claude Code, Codex and Antigravity launches on
    macOS or Linux servers (Antigravity needs a compatible router).

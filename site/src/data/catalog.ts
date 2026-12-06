@@ -27,10 +27,14 @@ export function validateCatalog() {
   );
 
   // Gemini history and external Copilot CLI sessions are read-only viewers,
-  // not runtimes YA starts, so they need no public provider entry.
+  // and legacy Claude + Ollama compatibility is deprecated and omitted from
+  // the public provider catalog.
   const viewOnlyFamilies = new Set(["gemini", "copilot"]);
+  const deprecatedRuntimeProviders = new Set<ProviderName>(["claude-ollama"]);
   const executableProviderIds = ALL_PROVIDERS.filter(
-    (provider) => !viewOnlyFamilies.has(nativeSessionFamily(provider)),
+    (provider) =>
+      !viewOnlyFamilies.has(nativeSessionFamily(provider)) &&
+      !deprecatedRuntimeProviders.has(provider),
   );
   for (const runtimeProviderId of executableProviderIds) {
     if (!coveredRuntimeProviderIds.has(runtimeProviderId)) {

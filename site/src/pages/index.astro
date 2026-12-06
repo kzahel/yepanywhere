@@ -34,14 +34,9 @@ const stableProviderNames = formatProviderNames(
     .filter((provider) => provider.status === "stable")
     .map((provider) => provider.name),
 );
-// The legacy Claude + Ollama route only serves existing sessions during its
-// deprecation period, so it is not offered as an experimental integration.
 const experimentalProviderNames = formatProviderNames(
   providers
-    .filter(
-      (provider) =>
-        provider.status === "experimental" && provider.id !== "ollama",
-    )
+    .filter((provider) => provider.status === "experimental")
     .map((provider) => provider.name),
 );
 ---
@@ -65,7 +60,7 @@ const experimentalProviderNames = formatProviderNames(
       <div class="site-container hero-copy">
         <p class="eyebrow">The full agent workspace, everywhere</p>
         <h1>All your agents.<br><span>Every device.</span></h1>
-        <p class="lede">Run Claude Code and Codex, plus experimental Antigravity and other agents, on the machines you control. Then supervise every session from any modern browser—on a computer, tablet, or phone—with the full workflow intact.</p>
+        <p class="lede">Run Claude Code, Codex, Antigravity, and other agents on the machines you control. Then supervise every session from any modern browser—on a computer, tablet, or phone—with the full workflow intact.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
           <a class="btn btn-secondary" href="/demo/">Try interactive demo</a>
@@ -81,11 +76,11 @@ const experimentalProviderNames = formatProviderNames(
           <img src="/screenshots/desktop.png" alt="Yep Anywhere showing several coding agent sessions on desktop">
         </figure>
         <figure class="phone-frame phone-primary">
-          <span class="phone-speaker" aria-hidden="true"></span>
+          <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
           <img src="/screenshots/mobile-approve-edit.png" alt="Approving a coding agent file edit from a phone">
         </figure>
         <figure class="phone-frame phone-secondary">
-          <span class="phone-speaker" aria-hidden="true"></span>
+          <div class="phone-bezel" aria-hidden="true"><span class="phone-speaker"></span></div>
           <img src="/screenshots/mobile-completed-session.png" alt="Reviewing a completed coding session from a phone">
         </figure>
       </div>
@@ -155,16 +150,14 @@ const experimentalProviderNames = formatProviderNames(
         <header class="section-heading centered">
           <p class="eyebrow">Opt in when you need more</p>
           <h2>Beyond one host and one account.</h2>
-          <p>Pair servers, hand work between agents, pool provider accounts, and let agents see a screen. Each is optional: pairing, routing, Machine Control, the Agent API, and limited users wait for you to set them up.</p>
+          <p>Pair servers, hand work between agents, pool provider accounts, and let agents see a screen. Each is optional and ready when you want to set it up.</p>
         </header>
 
         <div class="promise-grid extend-grid">
           {extendFeatures.map((feature) => (
             <article>
-              {feature.status === "experimental" && <span class="extend-status">Experimental</span>}
               <h3>{feature.title}</h3>
               <p>{feature.summary}</p>
-              {feature.availability && <p class="extend-availability">{feature.availability}</p>}
               <a href={feature.docsPath}>Read the guide <span aria-hidden="true">→</span></a>
             </article>
           ))}
@@ -280,11 +273,11 @@ const experimentalProviderNames = formatProviderNames(
         <div class="questions">
           <details open>
             <summary>What does Yep Anywhere add?</summary>
-            <p>Claude Code Remote Control and Codex in the ChatGPT mobile app are useful first-party options. Yep Anywhere puts Claude Code, Codex, and other agents together in one complete browser workspace across all your connected hosts. You are not limited to one provider or a phone app.</p>
+            <p>Claude Code Remote Control and Codex in the ChatGPT mobile app are useful first-party options. Yep Anywhere puts Claude Code, Codex, Antigravity, and other agents together in one complete browser workspace across all your connected hosts. You are not limited to one provider or a phone app.</p>
           </details>
           <details>
             <summary>Which coding agents work?</summary>
-            <p>{stableProviderNames} are first-class providers. {experimentalProviderNames} integrations are experimental. Existing GitHub Copilot CLI sessions and retired Gemini CLI history can be read but not driven. <a href="/docs/providers">Compare providers</a>.</p>
+            <p>{stableProviderNames} are first-class providers, with experimental support for {experimentalProviderNames}. Existing GitHub Copilot CLI sessions and retired Gemini CLI history can be read but not driven. <a href="/docs/providers">Compare providers</a>.</p>
           </details>
           <details>
             <summary>Does the browser have to stay open?</summary>
@@ -454,13 +447,18 @@ const experimentalProviderNames = formatProviderNames(
   }
 
   .phone-frame {
-    background: #080808;
+    background: #0a0a0a;
     border: 5px solid #0a0a0a;
     border-radius: 28px;
     box-shadow: 0 25px 70px #000a;
     overflow: hidden;
     position: absolute;
     width: min(225px, 21vw);
+  }
+
+  .phone-frame img {
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
   }
 
   .phone-primary {
@@ -475,15 +473,20 @@ const experimentalProviderNames = formatProviderNames(
     transform: rotate(3deg);
   }
 
+  .phone-bezel {
+    align-items: center;
+    background: #0a0a0a;
+    display: flex;
+    height: 18px;
+    justify-content: center;
+  }
+
   .phone-speaker {
     background: #272727;
     border-radius: 99px;
-    height: 5px;
-    left: 41%;
-    position: absolute;
-    top: 8px;
-    width: 18%;
-    z-index: 2;
+    display: block;
+    height: 4px;
+    width: 38px;
   }
 
   .proof-strip {
@@ -532,24 +535,6 @@ const experimentalProviderNames = formatProviderNames(
   .extend-grid article {
     display: flex;
     flex-direction: column;
-  }
-
-  .extend-status {
-    align-self: flex-start;
-    background: #d977061c;
-    border: 1px solid #d9770655;
-    border-radius: 99px;
-    color: #f59e0b;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    margin-bottom: 14px;
-    padding: 3px 8px;
-    text-transform: uppercase;
-  }
-
-  .extend-grid .extend-availability {
-    font-size: 12px;
   }
 
   .extend-grid a,
@@ -974,6 +959,15 @@ const experimentalProviderNames = formatProviderNames(
     .phone-frame {
       border-radius: 22px;
       width: 145px;
+    }
+
+    .phone-bezel {
+      height: 13px;
+    }
+
+    .phone-speaker {
+      height: 3px;
+      width: 28px;
     }
 
     .phone-primary {
