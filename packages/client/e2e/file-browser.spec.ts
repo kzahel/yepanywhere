@@ -13,6 +13,44 @@ test.beforeAll(() => {
 });
 
 test.describe("File browser", () => {
+  test("keeps overhanging DuckDB headings inside both table edges", async ({
+    page,
+  }) => {
+    test.skip(
+      spawnSync("duckdb", ["-version"]).status !== 0,
+      "Requires the optional DuckDB CLI",
+    );
+    const filename = "edge-headings.duckdb";
+    execFileSync("duckdb", [
+      join(projectPath, filename),
+      "-c",
+      `CREATE TABLE edges AS SELECT 'a' AS first_identifier, repeat('many words ',12) AS description, 'z' AS last_identifier`,
+    ]);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`/projects/${projectId}/file?path=${filename}`);
+    const headers = page.getByRole("columnheader");
+    await expect(headers).toHaveCount(3);
+    const positions = await headers.evaluateAll((cells) =>
+      cells.map((cell) => {
+        const bounds = cell.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(cell.querySelector("strong")!);
+        const label = range.getBoundingClientRect();
+        return {
+          left: label.left - bounds.left,
+          right: label.right - bounds.right,
+        };
+      }),
+    );
+    expect(positions[0]!.left).toBeGreaterThanOrEqual(0);
+    expect(positions[0]!.right).toBeGreaterThan(3);
+    expect(positions[2]!.left).toBeLessThan(-3);
+    expect(positions[2]!.right).toBeLessThanOrEqual(0);
+    expect(positions[0]!.left + positions[0]!.right).toBeGreaterThan(0);
+    expect(positions[2]!.left + positions[2]!.right).toBeLessThan(0);
+    await recordUiCapture(page, "duckdb-edge-headings");
+  });
+
   test("searches a DuckDB catalog by column across schemas", async ({
     page,
   }) => {

@@ -62,11 +62,24 @@ function centerHeaders(columns: Column[], widths: number[]) {
 // Widths include the cell's inline padding, including the gap between labels.
 function sizeGroup(columns: Column[], budget: number): Group {
   const widths = columns.map((c) => Math.max(c.preferred, c.type));
-  for (let i = widths.length - 1; i >= 0; i--) {
-    const neighbor = columns[i + 1];
-    const spare = neighbor ? widths[i + 1]! - neighbor.type : 0;
-    widths[i] = Math.max(widths[i]!, columns[i]!.name - spare);
-  }
+  // Pack both header lines from their earliest legal positions to find
+  // enough width. The centering pass can then choose where in that space
+  // each label sits, including a last name that borrows from its left.
+  const ends = [0, 0];
+  let start = 0;
+  columns.forEach((column, i) => {
+    for (const lane of [0, 1]) {
+      const name = i % 2 === lane;
+      const earliest = Math.max(
+        ends[lane]!,
+        start - (name ? (widths[i - 1] ?? 0) : 0),
+      );
+      ends[lane] = earliest + (name ? column.name : column.type);
+      const rightRoom = name ? (widths[i + 1] ?? 0) : 0;
+      widths[i] = Math.max(widths[i]!, ends[lane]! - start - rightRoom);
+    }
+    start += widths[i]!;
+  });
   let left = budget - widths.reduce((a, b) => a + b, 0);
   // Spend room on unwrapped data before giving it back to the headings.
   for (const target of ["value", "name"] as const) {
