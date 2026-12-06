@@ -118,73 +118,89 @@ private struct HostScreen: View {
       .accessibilityLabel(count == 1 ? "1 tab" : "\(count) tabs")
     }.padding(.horizontal, 8).frame(minHeight: 48)
   }
+  // Split into typed parts: as one modifier chain, Xcode 26.3's type checker
+  // gave up on this view within its time limit.
   private var management: some View {
     NavigationStack(path: $managementPath) {
-      Group {
-        if showsLogin {
-          ScrollView {
-            LoginForm(hosts: hosts, profile: hosts.reauthenticate).id(
-              hosts.reauthenticate?.id ?? "new"
-            )
-            .frame(maxWidth: 520).padding(22).frame(maxWidth: .infinity)
-          }
-          .background(Palette.surface)
-          .navigationTitle(
-            hosts.reauthenticate != nil
-              ? "Sign in again"
-              : hosts.adding && !hosts.catalog.profiles.isEmpty
-                ? "Add host" : "Connect to your host")
-        } else {
-          HostList(hosts: hosts)
-        }
-      }
-      .navigationDestination(for: String.self) { id in
-        if let profile = hosts.catalog.profiles.first(where: { $0.id == id }) {
-          HostDetails(hosts: hosts, profile: profile)
-        }
-      }
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbarBackground(Palette.surface, for: .navigationBar)
-      .toolbarBackground(.visible, for: .navigationBar)
-      .confirmationDialog(
-        "Server revocation could not be confirmed",
-        isPresented: Binding(
-          get: { hosts.forgetAnyway != nil }, set: { if !$0 { hosts.forgetAnyway = nil } }
+      managementRoot
+        .navigationDestination(for: String.self, destination: hostDetails)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Palette.surface, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .modifier(ForgetAnywayDialog(hosts: hosts))
+        .toolbar { managementToolbar }
+    }
+  }
+  @ViewBuilder private var managementRoot: some View {
+    if showsLogin {
+      ScrollView {
+        LoginForm(hosts: hosts, profile: hosts.reauthenticate).id(
+          hosts.reauthenticate?.id ?? "new"
         )
-      ) {
-        if let profile = hosts.forgetAnyway {
-          Button("Forget anyway", role: .destructive) { hosts.forget(profile, anyway: true) }
-        }
-        Button("Cancel", role: .cancel) { hosts.forgetAnyway = nil }
-      } message: {
-        Text(
-          "This removes local keys and drafts. The server may still list this installation; revoke it from Security settings on another device."
-        )
+        .frame(maxWidth: 520).padding(22).frame(maxWidth: .infinity)
       }
-      .toolbar {
-        if hosts.busy {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Cancel") { hosts.manageHosts() }
-          }
-        } else if hosts.adding || hosts.reauthenticate != nil {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Cancel") {
-              hosts.adding = false; hosts.reauthenticate = nil; hosts.error = nil
-            }
-          }
-        } else if managementPath.isEmpty, let profile = hosts.activeProfile,
-          profile.forgetting != true, hosts.catalogAvailable
-        {
-          // Hosts returns to the selected host's last tab, as Android's Back does.
-          ToolbarItem(placement: .topBarLeading) {
-            Button {
-              hosts.open(profile)
-            } label: {
-              Image(systemName: "chevron.left").font(.system(size: 17, weight: .medium))
-            }.accessibilityLabel("Back to \(profile.label)").accessibilityIdentifier("hosts-back")
-          }
-        }
+      .background(Palette.surface)
+      .navigationTitle(loginTitle)
+    } else {
+      HostList(hosts: hosts)
+    }
+  }
+  private var loginTitle: String {
+    if hosts.reauthenticate != nil { return "Sign in again" }
+    return hosts.adding && !hosts.catalog.profiles.isEmpty ? "Add host" : "Connect to your host"
+  }
+  @ViewBuilder private func hostDetails(_ id: String) -> some View {
+    if let profile = hosts.catalog.profiles.first(where: { $0.id == id }) {
+      HostDetails(hosts: hosts, profile: profile)
+    }
+  }
+  @ToolbarContentBuilder private var managementToolbar: some ToolbarContent {
+    if cancellable {
+      ToolbarItem(placement: .topBarTrailing) { Button("Cancel", action: cancel) }
+    } else if let profile = backProfile {
+      ToolbarItem(placement: .topBarLeading) { backButton(profile) }
+    }
+  }
+  private var cancellable: Bool { hosts.busy || hosts.adding || hosts.reauthenticate != nil }
+  private func cancel() {
+    if hosts.busy { hosts.manageHosts(); return }
+    hosts.adding = false
+    hosts.reauthenticate = nil
+    hosts.error = nil
+  }
+  // Hosts returns to the selected host's last tab, as Android's Back does.
+  private var backProfile: HostProfile? {
+    guard managementPath.isEmpty, hosts.catalogAvailable, let profile = hosts.activeProfile,
+      profile.forgetting != true
+    else { return nil }
+    return profile
+  }
+  private func backButton(_ profile: HostProfile) -> some View {
+    Button {
+      hosts.open(profile)
+    } label: {
+      Image(systemName: "chevron.left").font(.system(size: 17, weight: .medium))
+    }
+    .accessibilityLabel("Back to " + profile.label).accessibilityIdentifier("hosts-back")
+  }
+}
+private struct ForgetAnywayDialog: ViewModifier {
+  @ObservedObject var hosts: HostModel
+  func body(content: Content) -> some View {
+    content.confirmationDialog(
+      "Server revocation could not be confirmed",
+      isPresented: Binding(
+        get: { hosts.forgetAnyway != nil }, set: { if !$0 { hosts.forgetAnyway = nil } }
+      )
+    ) {
+      if let profile = hosts.forgetAnyway {
+        Button("Forget anyway", role: .destructive) { hosts.forget(profile, anyway: true) }
       }
+      Button("Cancel", role: .cancel) { hosts.forgetAnyway = nil }
+    } message: {
+      Text(
+        "This removes local keys and drafts. The server may still list this installation; revoke it from Security settings on another device."
+      )
     }
   }
 }

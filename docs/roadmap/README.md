@@ -499,9 +499,10 @@ and public store publication.
   Automated internal testing is an intermediate milestone, not completion.
   iOS now [releases from an `ios-v*` tag](../distribution/mobile/README.md#ios-app-store-release)
   with automatic release after approval; the App Store listing, screenshots
-  and store settings are saved. The first submission is blocked on the
-  reviewer demo server, which the laptop reinstall removed (Google Play's
-  review login also points at it).
+  and store settings are saved. The December 6 rebuild restored the
+  synthetic reviewer VM under a new relay name. Both stores' review logins
+  point at it, and Google Play's sign-in update is in review. The first
+  iOS submission still needs its App Privacy answers published.
 - [ ] Give every distribution CI verification and automated release delivery:
   website/web client, npm server, desktop, Android, and iOS. Extend existing
   workflows rather than creating a parallel release system.
