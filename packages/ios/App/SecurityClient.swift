@@ -45,6 +45,14 @@ final class SecurityClientCoordinator {
     }
     let id = UUID().uuidString; try store.write("security-installation", Data(id.utf8)); return id
   }
+  /// Read-only revocation check for host summaries; unlike requireUnrevoked
+  /// it performs no cleanup and treats unreadable state as not known revoked.
+  func isRevoked(_ profile: HostProfile) -> Bool {
+    guard let bytes = try? store.read(account(profile)), bytes.count < 4096,
+      let binding = try? JSONDecoder().decode(SecurityClientBinding.self, from: bytes)
+    else { return false }
+    return binding.revoked
+  }
   func requireUnrevoked(_ profile: HostProfile) throws {
     guard let bytes = try store.read(account(profile)) else { return }
     guard bytes.count < 4096 else { throw BridgeFailure.overflow }

@@ -134,7 +134,7 @@ final class LiveAppTests: XCTestCase {
     XCTAssertEqual(relaunched.value as? String, text)
     let tabs = app.buttons["host-tabs"]
     XCTAssertTrue(tabs.isHittable); tabs.tap()
-    app.buttons["New tab"].tap()
+    app.buttons["tab-new"].tap()
     XCTAssertTrue(project.waitForExistence(timeout: 15), app.debugDescription)
     XCTAssertFalse(app.webViews.textViews.firstMatch.exists)
     tabs.tap()

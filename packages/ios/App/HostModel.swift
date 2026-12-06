@@ -52,12 +52,65 @@ final class HostModel: ObservableObject {
   }
   var activeProfile: HostProfile? { catalog.profiles.first { $0.id == catalog.selected } }
   var activeTab: HostTab? { activeProfile.flatMap { catalog.lastTab($0.id) } }
+  /// True after the user explicitly opened native host management, so
+  /// foreground resumption does not replace Hosts, details or Add host.
+  @Published var managing = false
+  /// A host whose details should open, e.g. a newly paired host at the tab limit.
+  @Published var detailsRequest: String?
+  /// The tab whose document is currently displayed, independent of selection
+  /// changes that precede replacing the document.
+  private var shownTab: String?
+  /// The latest meaningful document title and the route it was published on.
+  private var shownTitle: (title: String, path: String)?
+  private var titleObservation: NSKeyValueObservation?
+
+  /// A page name for the Tabs sheet: the live title of the displayed tab, the
+  /// title saved for an inactive tab, or its path.
+  func tabTitle(_ tab: HostTab) -> String {
+    let path = HostTab.savedPath(tab.path)
+    let live = tab.id == shownTab ? webView?.title : nil
+    let title = HostTab.displayTitle(live ?? tab.title ?? "")
+    if !HostTab.genericTitles.contains(title) { return title }
+    return path == "/projects" ? "Projects" : path
+  }
+  /// Saves the displayed tab's title once, when it stops being shown. Only a
+  /// meaningful title published on the tab's current route is kept; a reload
+  /// or route change without a new title leaves nothing stale behind.
+  private func rememberShownTitle() {
+    let id = shownTab, pair = shownTitle, view = webView
+    shownTab = nil; shownTitle = nil; titleObservation = nil
+    guard let id, let pair, let view, HostTab.savedPath(view.url?.path ?? "") == pair.path,
+      var updated = try? store.catalog(),
+      let i = updated.tabs?.firstIndex(where: { $0.id == id }),
+      updated.tabs?[i].path == pair.path, updated.tabs?[i].title != pair.title
+    else { return }
+    updated.tabs?[i].title = pair.title
+    if (try? store.save(updated)) != nil { catalog = updated }
+  }
+  /// Opens native host management and keeps it until the user leaves it.
+  func manageHosts() { switchHost(); managing = true }
+  func canOpenTab(_ profile: HostProfile? = nil) -> Bool {
+    if let profile, catalog.lastTab(profile.id) != nil { return true }
+    guard (catalog.tabs?.count ?? 0) < HostTab.limit else {
+      error = HostTab.limitMessage; return false
+    }
+    return true
+  }
+  func isRevoked(_ profile: HostProfile) -> Bool { security.isRevoked(profile) }
+  /// A visible problem that should replace a host's route/tab summary.
+  func attention(_ profile: HostProfile) -> String? {
+    if profile.forgetting == true { return "Removal incomplete" }
+    if security.isRevoked(profile) { return "Device revoked" }
+    if reauthenticate?.id == profile.id { return "Sign-in required" }
+    if case .some(.none) = try? store.credential(profile.id) { return "Sign-in required" }
+    return nil
+  }
 
   func newTab(_ profile: HostProfile, path: String = "/projects", foreground: Bool = true) {
     do {
       var updated = try store.catalog()
       var tabs = updated.tabs ?? []
-      guard tabs.count < 32 else { error = "Close a tab before opening another."; return }
+      guard tabs.count < HostTab.limit else { error = HostTab.limitMessage; return }
       var tab = HostTab(profileID: profile.id, path: HostTab.savedPath(path))
       if !foreground { tab.selected = .distantPast }
       tabs.append(tab); updated.tabs = tabs
@@ -93,6 +146,8 @@ final class HostModel: ObservableObject {
     } catch { self.error = "Could not close the tab." }
   }
   func switchHost() {
+    rememberShownTitle()
+    detailsRequest = nil
     let retiring = webView
     Task {
       _ = try? await retiring?.evaluateJavaScript(
@@ -131,7 +186,13 @@ final class HostModel: ObservableObject {
           adding = false; reauthenticate = nil
         } catch { session.close(); throw error }
       } catch {
-        if generation == token {
+        if generation == token, case BridgeFailure.overflow = error,
+          catalog.profiles.contains(where: { $0.id == profile.id })
+        {
+          // The authenticated host is saved; at the tab limit its details open.
+          self.error = HostTab.limitMessage
+          adding = false; reauthenticate = nil; managing = true; detailsRequest = profile.id
+        } else if generation == token {
           self.error =
             error is NativeSecurityFailure
             ? "This installation could not prove continuity. A revoked host must be forgotten before pairing again."
@@ -147,7 +208,7 @@ final class HostModel: ObservableObject {
   func open(_ profile: HostProfile, pushSessionID: String? = nil) {
     guard catalogAvailable else { return }
     if profile.forgetting == true { forget(profile); return }
-    adding = false; reauthenticate = nil
+    adding = false; reauthenticate = nil; managing = false
     switchHost(); error = nil; busy = true
     let token = generation
     work = Task {
@@ -190,6 +251,8 @@ final class HostModel: ObservableObject {
           self.error = "This host requires you to sign in again."
         } else if case NativeSecurityFailure.revoked = error {
           self.error = "This installation was revoked. Forget this host before pairing again."
+        } else if case BridgeFailure.overflow = error {
+          self.error = HostTab.limitMessage; managing = true; detailsRequest = profile.id
         } else if error as? CoreError == .Unavailable || error as? CoreError == .Timeout {
           do { try show(profile, session: nil, pendingPush: pushSessionID) } catch {
             self.error = "Could not open the saved host."
@@ -217,7 +280,7 @@ final class HostModel: ObservableObject {
     if let existing = updated.lastTab(profile.id) {
       tab = existing
     } else {
-      guard tabs.count < 32 else { throw BridgeFailure.overflow }
+      guard tabs.count < HostTab.limit else { throw BridgeFailure.overflow }
       tab = HostTab(profileID: profile.id, path: HostTab.savedPath(legacyRoute))
       tabs.append(tab); updated.tabs = tabs
     }
@@ -284,7 +347,8 @@ final class HostModel: ObservableObject {
       else { return }
       let path = HostTab.savedPath(route)
       guard updated.tabs?[i].path != path else { return }
-      updated.tabs?[i].path = path
+      // A saved title names the previous route; the live title covers this one.
+      updated.tabs?[i].path = path; updated.tabs?[i].title = nil
       do { try self.store.save(updated); self.catalog = updated } catch {
         self.error = "Could not save the tab location."
       }
@@ -292,12 +356,20 @@ final class HostModel: ObservableObject {
     bridge.openTab = { [weak self] path, foreground in
       self?.newTab(profile, path: path, foreground: foreground)
     }
-    bridge.switchHost = { [weak self] in self?.switchHost() }
+    bridge.switchHost = { [weak self] in self?.manageHosts() }
     bridge.notificationStatus = { [weak self] in await self?.notifications.status() ?? [:] }
     bridge.requestPermission = { [weak self] in await self?.notifications.requestPermission() ?? [:]
     }
     let view = bridge.makeWebView(root: root)
-    self.bridge = bridge; webView = view
+    self.bridge = bridge; webView = view; shownTab = tab.id; managing = false
+    titleObservation = view.observe(\.title, options: [.new]) { [weak self] view, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.webView === view else { return }
+        let title = HostTab.displayTitle(view.title ?? "")
+        guard !HostTab.genericTitles.contains(title) else { return }
+        self.shownTitle = (title, HostTab.savedPath(view.url?.path ?? ""))
+      }
+    }
     view.load(URLRequest(url: url))
   }
   func forget(_ profile: HostProfile, anyway: Bool = false) {
@@ -393,6 +465,7 @@ final class HostModel: ObservableObject {
     let profile = webView == nil ? nil : catalog.profiles.first { $0.id == catalog.selected }
     // Flush React's existing draft owner before discarding its document.
     // Closing native transport is immediate; pending source operations stop.
+    rememberShownTitle()
     bridge?.close(); notifications.background()
     for host in catalog.profiles { connections.retireProfile(profileId: host.id) }
     let view = webView
@@ -414,7 +487,8 @@ final class HostModel: ObservableObject {
     }
     if let profile = suspendedProfile {
       suspendedProfile = nil; open(profile)
-    } else if started, webView == nil, !busy, error == nil, let id = catalog.selected,
+    } else if started, webView == nil, !busy, error == nil, !managing, !adding,
+      reauthenticate == nil, let id = catalog.selected,
       let profile = catalog.profiles.first(where: { $0.id == id })
     {
       open(profile)

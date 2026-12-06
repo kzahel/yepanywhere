@@ -316,6 +316,10 @@ Typing peaks at 33 ms over 37 keys, with zero drops and 226 concurrent transcrip
 mutations. Foreground, relaunch and Switch Host pass. CI now signs and delivers
 internal TestFlight builds. Tablet acceptance and the broader device/network
 matrix remain release work.
+Native chrome now matches the Android shell design (host switcher, Tabs and
+Switch host sheets, Hosts and host details with persistent recovery state);
+physical-phone acceptance passes. Hosts still recreates the selected document
+([gap](../../gaps/ios-hosts-screen-retires-document.md)).
 [CI delivered iOS 0.1.0 (167.1) to Internal](https://github.com/kzahel/yepanywhere/actions/runs/45877362715).
 The simulator verifies isolated multi-file HTML previews over a live artifact
 grant and Blob exports through WKDownload.

@@ -42,171 +42,146 @@ private struct WebScreen: UIViewRepresentable {
 }
 private struct HostScreen: View {
   @ObservedObject var hosts: HostModel
-  enum PickerSheet: String, Identifiable {
-    case hosts, tabs
-    var id: String { rawValue }
-  }
-  @State private var sheet: PickerSheet?
+  @State private var sheet: ShellDestination?
+  @State private var managementPath: [String] = []
   var body: some View {
     Group {
       if let web = hosts.webView {
         VStack(spacing: 0) {
-          HStack {
-            Button {
-              sheet = .hosts
-            } label: {
-              Label(hosts.activeProfile?.label ?? "Switch host", systemImage: "chevron.down")
-                .lineLimit(1)
-            }.accessibilityIdentifier("host-switcher")
-            Spacer()
-            Button {
-              sheet = .tabs
-            } label: {
-              Label("Tabs (\(hosts.catalog.tabs?.count ?? 0))", systemImage: "square.on.square")
-            }.accessibilityIdentifier("host-tabs")
-          }.padding(.horizontal).frame(minHeight: 44)
+          toolbar
           if let error = hosts.error {
-            HStack {
-              Text(error).font(.callout)
-              Spacer()
-              Button("Dismiss") { hosts.error = nil }
-            }.padding(.horizontal)
+            ErrorBanner(message: error) { hosts.error = nil }.padding(.horizontal, 12)
+              .padding(.bottom, 8)
           }
-          Divider()
+          ShellDivider()
           WebScreen(view: web).id(ObjectIdentifier(web)).ignoresSafeArea(.container, edges: .bottom)
-        }
+        }.background(Palette.surface)
       } else {
         management
       }
     }
-    .tint(
-      Color(
-        uiColor: UIColor { style in
-          style.userInterfaceStyle == .dark
-            ? UIColor(red: 0.20, green: 0.83, blue: 0.60, alpha: 1)
-            : UIColor(red: 0.016, green: 0.47, blue: 0.34, alpha: 1)
-        })
-    )
-    .sheet(item: $sheet) { picker in
-      NavigationStack {
-        List {
-          if picker == .tabs {
-            ForEach(hosts.catalog.tabs ?? []) { tab in
-              HStack {
-                Button {
-                  sheet = nil; hosts.selectTab(tab)
-                } label: {
-                  VStack(alignment: .leading) {
-                    Text(
-                      tab.id == hosts.activeTab?.id ? hosts.webView?.title ?? tab.path : tab.path
-                    )
-                    .lineLimit(1)
-                    Text(hosts.catalog.profiles.first { $0.id == tab.profileID }?.label ?? "")
-                      .font(.caption).foregroundStyle(.secondary)
-                  }.frame(minHeight: 44)
-                }
-                Spacer()
-                Button {
-                  hosts.closeTab(tab); if hosts.catalog.tabs?.isEmpty == true { sheet = nil }
-                } label: {
-                  Image(systemName: "xmark")
-                }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("Close tab")
-              }.buttonStyle(.borderless)
-            }
-            Button("New tab") {
-              if let host = hosts.activeProfile { sheet = nil; hosts.newTab(host) }
-            }
-            Button("Switch host") { sheet = .hosts }
-          } else {
-            ForEach(hosts.catalog.profiles.filter { $0.forgetting != true }) { profile in
-              Button(profile.label) {
-                sheet = nil
-                if hosts.activeProfile?.id != profile.id || hosts.webView == nil {
-                  hosts.open(profile)
-                }
-              }
-            }
-            Button("Add host") {
-              sheet = nil; hosts.switchHost(); hosts.adding = true
-            }
-            Button("Manage hosts") {
-              sheet = nil; hosts.switchHost()
-            }
-          }
-          if let error = hosts.error { Text(error).foregroundStyle(.red) }
-        }.navigationTitle(picker == .tabs ? "Tabs" : "Switch host")
-          .toolbar { Button("Done") { sheet = nil } }
-      }.presentationDetents([.medium, .large])
+    .tint(Palette.primary)
+    .sheet(item: $sheet) { destination in
+      ShellSheet(hosts: hosts, destination: destination) { sheet = nil }
+    }
+    .onChange(of: hosts.catalog.profiles.map(\.id)) { _, ids in
+      managementPath.removeAll { !ids.contains($0) }
+    }
+    // Details belong to one management visit: leaving for a tab or the sign-in
+    // form starts the next visit at Hosts unless a host is explicitly requested.
+    .onChange(of: hosts.webView != nil || showsLogin) { _, left in
+      if left { managementPath = [] }
+    }
+    .onChange(of: hosts.detailsRequest) { _, id in
+      guard let id, !showsLogin, hosts.webView == nil else { return }
+      managementPath = [id]; hosts.detailsRequest = nil
     }
   }
+  private var showsLogin: Bool {
+    hosts.reauthenticate != nil || hosts.adding || hosts.catalog.profiles.isEmpty
+  }
+  private var toolbar: some View {
+    let label = hosts.activeProfile?.label ?? "Switch host"
+    let count = hosts.catalog.tabs?.count ?? 0
+    return HStack(spacing: 8) {
+      Button {
+        sheet = .hosts
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "desktopcomputer").font(.system(size: 15))
+          Text(label).font(.subheadline.weight(.medium)).lineLimit(1)
+          Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(Palette.primary)
+        .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .accessibilityIdentifier("host-switcher")
+      .accessibilityLabel(label)
+      .accessibilityHint("Switch host")
+      Spacer(minLength: 8)
+      Button {
+        sheet = .tabs
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "square.on.square").font(.system(size: 14))
+          Text(String(count)).font(.subheadline.weight(.medium)).monospacedDigit()
+        }
+        .foregroundStyle(Palette.primary)
+        .padding(.horizontal, 12).frame(minHeight: 36)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.outlineVariant))
+        .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .accessibilityIdentifier("host-tabs")
+      .accessibilityLabel(count == 1 ? "1 tab" : "\(count) tabs")
+    }.padding(.horizontal, 8).frame(minHeight: 48)
+  }
   private var management: some View {
-    NavigationStack {
+    NavigationStack(path: $managementPath) {
       Group {
-        if hosts.reauthenticate != nil || hosts.adding || hosts.catalog.profiles.isEmpty {
+        if showsLogin {
           ScrollView {
             LoginForm(hosts: hosts, profile: hosts.reauthenticate).id(
               hosts.reauthenticate?.id ?? "new"
             )
             .frame(maxWidth: 520).padding(22).frame(maxWidth: .infinity)
-          }.navigationTitle("Connect to your host")
-        } else {
-          List {
-            if let error = hosts.error {
-              Text(error).foregroundStyle(.red).accessibilityIdentifier("host-error")
-            }
-            if hosts.busy { ProgressView("Connecting…") }
-            Section("Saved hosts") {
-              ForEach(hosts.catalog.profiles) { profile in
-                Button {
-                  hosts.open(profile)
-                } label: {
-                  VStack(alignment: .leading) {
-                    Text(
-                      profile.label + (profile.forgetting == true ? " (removal incomplete)" : ""));
-                    Text(profile.username).font(.caption).foregroundStyle(.secondary)
-                  }.frame(minHeight: 44)
-                }.disabled(hosts.busy || !hosts.catalogAvailable)
-                  .swipeActions { Button("Forget", role: .destructive) { hosts.forget(profile) } }
-                HStack {
-                  Button(
-                    hosts.pushEnabled(profile) ? "Disable notifications" : "Enable notifications"
-                  ) {
-                    hosts.push(profile, action: hosts.pushEnabled(profile) ? .disable : .enable)
-                  }.accessibilityIdentifier("host-push-" + profile.id)
-                  if hosts.pushEnabled(profile) {
-                    Button("Send test") { hosts.push(profile, action: .test) }
-                  }
-                }.buttonStyle(.borderless).disabled(hosts.busy || profile.forgetting == true)
-              }
-            }
-            Button("Add host") { hosts.adding = true }.accessibilityIdentifier("host-add")
-          }.navigationTitle("Saved hosts")
-        }
-      }.navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-          "Server revocation could not be confirmed",
-          isPresented: Binding(
-            get: { hosts.forgetAnyway != nil }, set: { if !$0 { hosts.forgetAnyway = nil } }
-          )
-        ) {
-          if let profile = hosts.forgetAnyway {
-            Button("Forget anyway", role: .destructive) { hosts.forget(profile, anyway: true) }
           }
-          Button("Cancel", role: .cancel) { hosts.forgetAnyway = nil }
-        } message: {
-          Text(
-            "This removes local keys and drafts. The server may still list this installation; revoke it from Security settings on another device."
-          )
+          .background(Palette.surface)
+          .navigationTitle(
+            hosts.reauthenticate != nil
+              ? "Sign in again"
+              : hosts.adding && !hosts.catalog.profiles.isEmpty
+                ? "Add host" : "Connect to your host")
+        } else {
+          HostList(hosts: hosts)
         }
-        .toolbar {
-          if hosts.busy {
-            Button("Cancel") { hosts.switchHost() }
-          } else if hosts.adding || hosts.reauthenticate != nil {
+      }
+      .navigationDestination(for: String.self) { id in
+        if let profile = hosts.catalog.profiles.first(where: { $0.id == id }) {
+          HostDetails(hosts: hosts, profile: profile)
+        }
+      }
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbarBackground(Palette.surface, for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .confirmationDialog(
+        "Server revocation could not be confirmed",
+        isPresented: Binding(
+          get: { hosts.forgetAnyway != nil }, set: { if !$0 { hosts.forgetAnyway = nil } }
+        )
+      ) {
+        if let profile = hosts.forgetAnyway {
+          Button("Forget anyway", role: .destructive) { hosts.forget(profile, anyway: true) }
+        }
+        Button("Cancel", role: .cancel) { hosts.forgetAnyway = nil }
+      } message: {
+        Text(
+          "This removes local keys and drafts. The server may still list this installation; revoke it from Security settings on another device."
+        )
+      }
+      .toolbar {
+        if hosts.busy {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Cancel") { hosts.manageHosts() }
+          }
+        } else if hosts.adding || hosts.reauthenticate != nil {
+          ToolbarItem(placement: .topBarTrailing) {
             Button("Cancel") {
               hosts.adding = false; hosts.reauthenticate = nil; hosts.error = nil
             }
           }
+        } else if managementPath.isEmpty, let profile = hosts.activeProfile,
+          profile.forgetting != true, hosts.catalogAvailable
+        {
+          // Hosts returns to the selected host's last tab, as Android's Back does.
+          ToolbarItem(placement: .topBarLeading) {
+            Button {
+              hosts.open(profile)
+            } label: {
+              Image(systemName: "chevron.left").font(.system(size: 17, weight: .medium))
+            }.accessibilityLabel("Back to \(profile.label)").accessibilityIdentifier("hosts-back")
+          }
         }
+      }
     }
   }
 }
@@ -222,7 +197,7 @@ private struct LoginForm: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 8) {
         ZStack {
-          RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.016, green: 0.47, blue: 0.34))
+          RoundedRectangle(cornerRadius: 8).fill(Palette.brand)
           Path { path in
             path.move(to: CGPoint(x: 11, y: 14)); path.addLine(to: CGPoint(x: 16, y: 20))
             path.addLine(to: CGPoint(x: 25, y: 11))
@@ -236,13 +211,13 @@ private struct LoginForm: View {
           ? "Use the credentials from Settings → Remote Access on your host."
           : "Sign in again to connect to your saved host."
       )
-      .foregroundStyle(.secondary)
+      .foregroundStyle(Palette.onSurfaceVariant)
       if let error = hosts.error {
-        Text(error).foregroundStyle(.red).accessibilityIdentifier("host-error")
+        Text(error).foregroundStyle(Palette.error).accessibilityIdentifier("host-error")
       }
       if let profile {
         Text(profile.label)
-        Text(profile.username).foregroundStyle(.secondary)
+        Text(profile.username).foregroundStyle(Palette.onSurfaceVariant)
       } else {
         TextField(relay ? "Server name" : "Username", text: $username).textContentType(.username)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -277,7 +252,7 @@ private struct LoginForm: View {
         } else {
           Text("Connect host").fontWeight(.semibold).frame(maxWidth: .infinity)
         }
-      }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("host-sign-in")
+      }.buttonStyle(ShellButtonStyle()).accessibilityIdentifier("host-sign-in")
       Link("Privacy policy", destination: URL(string: "https://yepanywhere.com/privacy")!)
         .frame(minHeight: 44)
     }.disabled(hosts.busy || !hosts.catalogAvailable)
@@ -312,6 +287,7 @@ private struct LoginForm: View {
 private struct ConnectionField: ViewModifier {
   func body(content: Content) -> some View {
     content.padding(.horizontal, 14).frame(minHeight: 52)
-      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.55)))
+      .background(Palette.surfaceLowest, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.outline))
   }
 }

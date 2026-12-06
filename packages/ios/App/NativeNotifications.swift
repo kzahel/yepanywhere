@@ -125,6 +125,8 @@ final class NativeNotifications: NSObject, UNUserNotificationCenterDelegate {
       }
     }
   }
+  /// Whether this build carries Firebase configuration for native push.
+  var configured: Bool { FirebaseApp.allApps?.isEmpty == false && FirebaseApp.app() != nil }
   func status() async -> [String: Any] {
     let settings = await UNUserNotificationCenter.current().notificationSettings()
     let permission: String
@@ -133,7 +135,6 @@ final class NativeNotifications: NSObject, UNUserNotificationCenterDelegate {
     case .denied: permission = "denied"
     default: permission = "not_requested"
     }
-    let configured = FirebaseApp.allApps?.isEmpty == false && FirebaseApp.app() != nil
     let record = installation()
     let state =
       !configured
