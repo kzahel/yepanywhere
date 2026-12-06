@@ -105,7 +105,9 @@ stays the same. To give a limited user an app icon on an iPad or iPhone, see
 [iPad and iPhone Home Screen](/docs/home-screen).
 
 This preview helps prevent accidental access. It is not hardened isolation
-between people who do not trust each other.
+between people who do not trust each other. See
+[Limited users](/docs/limited-users) for grants, locks, usage reports, and
+platform requirements.
 
 ## Recover a lost password
 

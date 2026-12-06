@@ -64,6 +64,18 @@ export const docsNavigation: DocsNavSection[] = [
           "Require a password, add limited users, and recover a lost password.",
       },
       {
+        path: "/docs/limited-users",
+        title: "Limited users (preview)",
+        description:
+          "Give trusted people their own login with access to selected projects.",
+      },
+      {
+        path: "/docs/multi-server-and-agent-api",
+        title: "Multiple servers and the Agent API",
+        description:
+          "Pair servers and let agents start and follow sessions across machines.",
+      },
+      {
         path: "/docs/security-and-privacy",
         title: "Security and privacy",
         description:
@@ -78,6 +90,12 @@ export const docsNavigation: DocsNavSection[] = [
         path: "/docs/providers",
         title: "Providers",
         description: "See stable and experimental agent integrations.",
+      },
+      {
+        path: "/docs/agent-auth-router",
+        title: "Agent Auth Router",
+        description:
+          "Pool provider accounts, see quotas, and pin sessions to an account.",
       },
       {
         path: "/docs/sessions-and-approvals",
@@ -112,6 +130,18 @@ export const docsNavigation: DocsNavSection[] = [
         path: "/docs/files-and-source-control",
         title: "Files and source control",
         description: "Open files, review diffs, and use guarded Git actions.",
+      },
+      {
+        path: "/docs/artifacts-and-sharing",
+        title: "Artifacts and sharing",
+        description:
+          "Preview agent-built HTML safely and publish revocable share links.",
+      },
+      {
+        path: "/docs/machine-control",
+        title: "Machine Control and device streaming",
+        description:
+          "Offer desktop control to agents and stream Android or iOS Simulators.",
       },
     ],
   },

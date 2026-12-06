@@ -56,7 +56,7 @@ export const featureCategories: FeatureCategory[] = [
     title: "Review and ship from the same surface",
     eyebrow: "Close the loop",
     description:
-      "Inspect files, diffs, Git state, shares, and running mobile builds remotely.",
+      "Inspect files, diffs, Git state, artifacts, shares, and running apps remotely.",
   },
   {
     id: "connect",
@@ -220,6 +220,22 @@ export const features = [
     sourceRefs: ["topics/project-queue.md"],
   },
   {
+    id: "server-connections-agent-api",
+    title: "Server Connections and Agent API",
+    summary:
+      "Pair your servers, then let agents start, message, approve, attach files to, and follow sessions across providers and machines.",
+    category: "coordinate",
+    status: "experimental",
+    docsPath: "/docs/multi-server-and-agent-api",
+    availability:
+      "Server Connections and operator /v0 reads are available by default, but no server gains access until you pair it. Private agent discovery and agent session commands are separate default-off settings. The HTTP v0 API is alpha.",
+    sourceRefs: [
+      "topics/peer-access.md",
+      "topics/http-api-v0.md",
+      "scripts/ya-v0.mjs",
+    ],
+  },
+  {
     id: "global-activity",
     title: "Global activity view",
     summary:
@@ -303,16 +319,33 @@ export const features = [
     id: "experimental-providers",
     title: "Experimental provider integrations",
     summary:
-      "Explore OpenCode, Grok Build, Antigravity, and pi with capability differences shown up front.",
+      "Use Antigravity, Grok Build, pi, and OpenCode through the same session interface, with capability differences shown up front.",
     category: "providers",
     status: "experimental",
     docsPath: "/docs/providers",
-    providers: ["opencode", "grok", "antigravity", "pi"],
+    providers: ["antigravity", "grok", "pi", "opencode"],
     sourceRefs: [
       "topics/opencode-backend.md",
       "topics/grok.md",
       "topics/antigravity.md",
       "topics/pi-provider.md",
+    ],
+  },
+  {
+    id: "agent-auth-router",
+    title: "Multi-account pools with Agent Auth Router",
+    summary:
+      "Connect the open-source Agent Auth Router to pool accounts, compare quota, pin each new session to an account, and switch Claude or Codex sessions between accounts.",
+    category: "providers",
+    status: "experimental",
+    docsPath: "/docs/agent-auth-router",
+    providers: ["claude", "codex", "antigravity"],
+    availability:
+      "Optional companion app; macOS and Linux servers, local unsandboxed sessions.",
+    sourceRefs: [
+      "topics/agent-auth-router.md",
+      "packages/server/src/routes/agent-auth-router.ts",
+      "packages/server/src/routes/agent-auth-router-session-switch.ts",
     ],
   },
   {
@@ -358,18 +391,50 @@ export const features = [
     ],
   },
   {
-    id: "session-sharing",
-    title: "Read-only session sharing",
+    id: "isolated-artifacts",
+    title: "Isolated HTML artifacts",
     summary:
-      "Publish a deliberate read-only session link with live viewer state and explicit owner controls.",
+      "Open agent-built HTML as source or a scriptless preview, then run it in a separate credential-free origin with its neighboring assets.",
     category: "review",
     status: "experimental",
-    docsPath: "/docs/security-and-privacy",
+    docsPath: "/docs/artifacts-and-sharing",
     availability:
-      "Opt-in: link holders and the current relay operator can read shared content.",
+      "Managed previews run automatically when opened on eligible hosted clients and are qualified in Chrome. Without a managed viewer or a usable configured artifact origin, HTML stays source or scriptless preview.",
+    sourceRefs: [
+      "topics/active-content-security.md",
+      "artifact-host/README.md",
+    ],
+  },
+  {
+    id: "session-sharing",
+    title: "Read-only public sharing",
+    summary:
+      "Publish deliberate read-only links to a live or frozen session, or to a single project file, and revoke them at any time.",
+    category: "review",
+    status: "experimental",
+    docsPath: "/docs/artifacts-and-sharing",
+    availability:
+      "Opt-in: link holders and the current relay operator can read shared content. Where copy-on-write capture is unsupported, frozen links still serve linked project files live.",
     sourceRefs: [
       "site/src/pages/spring-2026.astro",
       "topics/relay-origin-and-share-gating.md",
+      "topics/public-share-persistence.md",
+    ],
+  },
+  {
+    id: "machine-control",
+    title: "Machine Control for agents",
+    summary:
+      "Offer a verified Machine Control installation to eligible Claude or Codex sessions so agents can operate the host's desktop and browser under that app's own approvals.",
+    category: "review",
+    status: "experimental",
+    docsPath: "/docs/machine-control",
+    providers: ["claude", "codex"],
+    availability:
+      "Off by default; requires the separately installed Machine Control app on macOS, Windows, or Linux.",
+    sourceRefs: [
+      "topics/optional-computer-control.md",
+      "packages/server/src/routes/machine-control.ts",
     ],
   },
   {
@@ -379,7 +444,7 @@ export const features = [
       "Stream and control Android devices, Android emulators, and iOS Simulators from the browser.",
     category: "review",
     status: "experimental",
-    docsPath: "/docs/files-and-source-control",
+    docsPath: "/docs/machine-control",
     image: {
       src: "/screenshots/device-stream.png",
       alt: "An Android emulator controlled from a phone",
@@ -406,10 +471,10 @@ export const features = [
     summary:
       "Find conversations mentioning the GitHub issue, pull request, or Jira ticket you are viewing, and start a session with its address ready.",
     category: "connect",
-    status: "experimental",
+    status: "stable",
     docsPath: "/docs/chrome-extension",
     availability:
-      "Chrome extension; requires a server with Remote Access enabled.",
+      "Free on the Chrome Web Store; connects through Remote Access only.",
     sourceRefs: [
       "topics/trusted-client-packaging.md",
       "packages/client/src/extension/sidepanel/SidePanel.tsx",
@@ -434,6 +499,22 @@ export const features = [
     status: "stable",
     docsPath: "/docs/remote-access",
     sourceRefs: ["docs/project/relay-design.md", "README.md"],
+  },
+  {
+    id: "limited-users",
+    title: "Limited users",
+    summary:
+      "Give trusted people their own login with per-project view, join, or start access, locked providers or models, and attributed usage.",
+    category: "connect",
+    status: "experimental",
+    docsPath: "/docs/limited-users",
+    availability:
+      "Preview for trusted sharing, not hardened multi-tenant isolation. Starting sessions requires a Linux server with the session sandbox.",
+    sourceRefs: [
+      "topics/limited-users.md",
+      "topics/session-sandboxing.md",
+      "packages/server/src/routes/users.ts",
+    ],
   },
   {
     id: "local-data",

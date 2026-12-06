@@ -90,7 +90,7 @@ export const providers = [
     summary:
       "Start and resume Antigravity sessions through agy acp, available by default when agy 1.5.13 or later is installed. It replaces retired legacy Gemini execution; earlier Gemini history stays readable.",
     notes:
-      "Reload-safe Provider Host worker, paged native history with session/resume, model and thinking controls, permission modes including Auto, subagents, detached work, /compact, agy usage quota, and optional Agent Auth Router routing. macOS is live-qualified, Linux is supported but unqualified, and Windows is unavailable.",
+      "Reload-safe where the Provider Host is available, paged native history with session/resume, model and thinking controls, the permission modes agy advertises (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. Fork, rewind, and inline images or documents are unavailable. macOS is live-qualified, Linux is supported but unqualified, and Windows is unavailable.",
     runtimeIds: ["antigravity"],
     sourceRefs: [
       "topics/antigravity.md",

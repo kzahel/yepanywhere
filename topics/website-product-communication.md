@@ -51,7 +51,16 @@ Related:
 - News posts remain dated history. Current calls to action should point at the
   canonical catalog or docs when a dated article's product state has moved on.
 - The README stays concise and links to the public catalog/docs rather than
-  maintaining another exhaustive inventory.
+  maintaining another exhaustive inventory. Its opening leads with the
+  supported providers (stable Claude Code and Codex, then the experimental
+  integrations by name), access from any modern web browser and server-owned
+  sessions. Native apps follow with their platform and distribution limits:
+  desktop beta for macOS and Windows, Android Open testing in supported
+  regions, iOS internal TestFlight. Do not claim every coding agent or every
+  device. "No provider proxy" is scoped to ordinary direct provider sessions,
+  because the optional Agent Auth Router forwards inference for routed
+  sessions. The provider table labels each integration Stable, Experimental or
+  Read-only.
 
 Green uppercase eyebrow labels use the platform system sans at real 700 weight
 with one shared restrained-tracking rule. Individual pages may own their local
@@ -116,15 +125,24 @@ while stating that its tools currently run without a Yep Anywhere approval
 bridge.
 
 Antigravity is a shipped experimental ACP provider, listed by default when
-`agy` 1.5.13 or later is installed. The catalog states its reload-safe Provider
-Host worker, paged native history with `session/resume`, model and thinking
-controls, permission modes including Auto, subagents, detached work,
-`/compact`, `agy usage` quota and optional Agent Auth Router routing, with
-macOS live qualification, supported but unqualified Linux and unavailable
-Windows. It replaces retired legacy Gemini execution, whose history stays
+`agy` 1.5.13 or later is installed. The catalog states its paged native
+history with `session/resume`, model and thinking controls, subagents,
+detached work, `/compact` and optional Agent Auth Router routing, with their
+runtime limits: reload survival only where the Provider Host is available,
+permission modes as advertised by `agy` (Auto since 1.5.18), and direct
+`agy usage` quota from 1.5.22. Fork, rewind and inline images or documents are
+stated as unavailable. It also states macOS live qualification, supported but
+unqualified Linux and unavailable Windows. It replaces retired legacy Gemini execution, whose history stays
 readable. The retired Gemini runtimes are history viewers only and need no
 public provider entry; public copy must not offer them as a way to start
 sessions.
+
+The provider guide also documents two non-runtime or advanced paths. GitHub
+Copilot CLI sessions are a read-only viewer: YA lists and follows existing
+Copilot CLI transcripts and never starts or drives them. CodexOSS is an
+advanced route for local Ollama/LM Studio models or a configured compatible
+endpoint, grouped under the public Codex integration, without steering or
+permission-mode controls.
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process
@@ -137,17 +155,87 @@ distribution may appear in an explicit platform-availability comparison so a
 visitor is not misled, but it receives no download action or installation
 instructions.
 
+## Optional capability statements
+
+The homepage's **Beyond one host and one account** section renders a fixed,
+registry-selected list of optional capabilities from the feature registry, so
+its title, summary, status and availability are the catalog's own copy. Do
+not describe these capabilities as uniformly default-off: name the specific
+opt-ins (pairing, agent discovery, agent session commands, Machine Control,
+Device Bridge, router connection, public sharing, limited users) and state
+that managed artifact previews can run automatically on eligible clients.
+Each capability has a canonical guide, and public copy keeps these boundaries:
+
+- **Agent Auth Router** (`/docs/agent-auth-router`) is an optional,
+  separately installed open-source companion
+  (<https://github.com/kzahel/agent-auth-router>). Copy names native Claude,
+  Codex and Antigravity routing, local socket or hosted HTTPS pairing,
+  router-listed pool policies, cached quota with explicit refresh, and
+  mid-session switching for Claude and Codex only. It states macOS/Linux
+  servers, local unsandboxed launches, no Windows router controls, the
+  router-host `agy` 1.5.22 floor for Antigravity quota collection, and that
+  the browser never receives credentials. Never name real accounts or pools.
+- **Server Connections and the Agent API**
+  (`/docs/multi-server-and-agent-api`) describe owner-initiated, directional
+  pairing whose trusted-control grant permits OS-account execution on the
+  target, over direct SRP with encrypted messages or the end-to-end encrypted
+  relay. Server Connections and ordinary operator `/v0` reads are available by
+  default, but no server gains access until paired; private agent discovery
+  and agent session commands are separate default-off settings. The HTTP v0
+  API is alpha and unstable. Idempotent retry is promised only with the same
+  key and identical body while the target retains the receipt. Agent Auth
+  Router inheritance applies only to same-provider creation by a local caller
+  on the same server without an explicit routing override, and a pool policy
+  may select a different account; peer launches use the target's routing.
+  Do not imply automatic result delivery, onward routing or a sandbox.
+- **Machine Control** (`/docs/machine-control`) is a default-off
+  advertisement of a separately installed, signature-verified app that owns
+  its own approvals and grants. YA does not install it, and offering it grants
+  no access. Linux acceptance is limited to the tested x64 GNOME Wayland
+  installed CLI and core desktop scope. Device Bridge streaming is a distinct,
+  experimental review surface for Android devices/emulators, iOS Simulators
+  and ChromeOS host aliases; it is not a native mobile companion app. Setup
+  copy requires ADB on the server, including for simulator-only use, names the
+  bridge runtime download action, and says WebRTC signaling follows the
+  client's existing direct or relay connection.
+- **Artifacts and sharing** (`/docs/artifacts-and-sharing`) state source-first
+  handling, managed per-viewer artifact origins qualified in Chrome that run
+  automatically when a preview is opened on an eligible hosted client, the
+  source/scriptless fallback when neither a managed viewer nor a usable
+  configured artifact origin is available, the folder-readable risk of
+  running a page's scripts, and the public-share boundary above. Frozen
+  session links keep linked project files live when copy-on-write capture is
+  unsupported on the filesystems in use.
+- **Limited users** (`/docs/limited-users`) are a preview for trusted sharing,
+  not hardened multi-tenant isolation. Copy states that view access includes
+  other people's sessions in granted projects, that sessions a user started
+  stay readable after a grant is removed, that the freshness cutoff applies to
+  provider-work actions including on their own sessions, and that join access
+  needs a session running in the project-write sandbox with its network
+  firewall. Starting or joining sessions requires the Linux project-write
+  sandbox. Copy lists the personal
+  workspace directory, write-scope modes and default template grants as not
+  yet available, separate from the implemented None/Selected/Any template
+  permission.
+
 ## Current distribution statements
 
 - The npm/server install and browser client are available.
 - The free Chrome extension is published on the Chrome Web Store, and its
-  distribution entry is `available`; its guide still calls the feature
-  experimental. Its canonical guide at
+  distribution entry is `available`. Its side-panel feature entry is `stable`
+  with a relay-only availability note; the guide, homepage and download page
+  describe it as published rather than experimental and call it a narrower
+  client than the browser app. Its canonical guide at
   `/docs/chrome-extension` explains related-session lookup for GitHub issues,
-  pull requests and Jira tickets, new sessions from a ticket, optional per-site
-  automatic lookup and badges, saved hosts and relay-only access. It links to
-  the existing Chrome Web Store item and states the unsupported notification,
-  download, HTML-preview and direct-host features. The homepage, download page,
+  pull requests and Jira tickets, Slack channel-thread lookup and pasted
+  GitHub, Jira or Slack links (extension 0.1.7 or later), new sessions from a
+  ticket, optional per-site automatic lookup and badges, saved hosts and
+  relay-only access. It links to the existing Chrome Web Store item and states
+  the unsupported push notification, streamed download and direct-host
+  features. Interactive HTML previews are documented as conditional: they need
+  an extension build with managed-viewer support (0.1.5 or later), the
+  matching viewer content-host policy and a server advertising managed relay
+  previews, with the static source/scriptless fallback otherwise. The homepage, download page,
   feature and distribution catalogs, docs navigation and shared footer make
   this guide discoverable without JavaScript.
 - Signed macOS and Windows desktop installers are published through GitHub
@@ -162,8 +250,10 @@ instructions.
 - The Android companion is publicly available through
   [Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile)
   in 177 countries and regions, excluding France; its distribution entry stays
-  `beta` and may link that page. The iOS companion is in internal TestFlight
-  and has no public installation path. The normal phone experience remains the
+  `beta` and may link that page, as do the README and homepage. Copy states
+  availability in supported Google Play regions (177 countries and regions,
+  France excluded) and never says "anyone can join". The iOS companion is in
+  internal TestFlight and has no public installation path. The normal phone experience remains the
   browser client.
 - Remote Android device control is a separate capability and must not be
   described as either native mobile client app.

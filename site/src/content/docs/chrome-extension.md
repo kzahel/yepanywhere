@@ -1,10 +1,11 @@
 ---
 title: Chrome extension
-description: Find the agent sessions behind a GitHub issue, pull request, or Jira ticket, and keep Yep Anywhere beside your work in Chrome.
+description: Find the agent sessions behind a GitHub issue, pull request, Jira ticket, or Slack thread, and keep Yep Anywhere beside your work in Chrome.
 ---
 
-The free, experimental Yep Anywhere extension puts your agent workspace in
-Chrome and adds a side panel for the page you are reviewing.
+The free Yep Anywhere extension, published on the Chrome Web Store, puts your
+agent workspace in Chrome and adds a side panel for the page you are
+reviewing.
 
 <a class="btn btn-primary" style="color: white;" href="https://chromewebstore.google.com/detail/yep-anywhere/dgeameddpnggdeenoekpiaacfghdodch">Install from the Chrome Web Store</a>
 
@@ -19,6 +20,12 @@ to your own hosts; your agents and code stay on those machines.
   panel finds sessions that mention that exact item across your active saved
   hosts. Return to the conversation that investigated a bug or implemented a
   change without searching through every project.
+- **Find the sessions behind a Slack thread.** On a Slack channel in the Slack
+  web client, the panel lists that channel's threads that sessions mention;
+  select a thread to see its sessions. Slack lookup needs extension release
+  0.1.7 or later.
+- **Look up any link.** Paste a GitHub issue or pull request, Jira ticket, or
+  Slack link into **Look up a link** to look it up without opening it.
 - **Start work from the ticket you are reading.** Choose **+ New session about
   this** to open a new-session window with the item's address already in the
   composer. For GitHub, a project matching the repository is selected when
@@ -65,8 +72,8 @@ and show a related-session count on its toolbar icon.
 In the side panel, expand **Allow scanning this page** and follow the steps to
 grant access to that specific site. If Chrome hides the page address, click the
 Yep Anywhere toolbar icon first. You can also manage site access, automatic
-lookup, and repository or Jira-project filters in **Settings → Browser
-extension**.
+lookup, and repository, Jira-project, or Slack-channel filters in **Settings →
+Browser extension**.
 
 Manual toolbar lookup works without a persistent site grant. Automatic lookup
 and badge counts need that grant and respect your configured filters.
@@ -89,10 +96,17 @@ to your active Yep Anywhere hosts.
 
 ## Current limits
 
-This is an experimental client. It requires relay access and does not currently
-support direct LAN or Tailscale host connections, push notifications, streamed
-downloads, or HTML artifact previews. Use the
+The extension is a narrower client than the browser app. It requires relay
+access and does not currently support direct LAN or Tailscale host
+connections, push notifications, or streamed downloads. Use the
 [normal browser client](/docs/remote-access) when you need those features.
+
+Interactive HTML previews use the same isolated managed viewer as the hosted
+web client (see [Artifacts and sharing](/docs/artifacts-and-sharing)), but
+only when all three are in place: an extension build with managed-viewer
+support (release 0.1.5 or later; 0.1.4 predates it), the matching viewer
+content-host policy, and a server that advertises managed relay previews.
+Otherwise HTML opens as source or a scriptless preview.
 
 The extension does not run coding agents inside Chrome or supply an AI
 subscription. Your server runs the providers with their existing authentication.

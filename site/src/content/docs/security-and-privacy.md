@@ -46,7 +46,8 @@ contents.
 
 Review session contents before enabling a share. Revoke it when access is no
 longer needed. Source Control is never exposed through the read-only share
-namespace.
+namespace. [Artifacts and sharing](/docs/artifacts-and-sharing) covers live,
+frozen, and file links and how interactive HTML previews are isolated.
 
 ## File access
 

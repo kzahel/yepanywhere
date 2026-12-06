@@ -8,6 +8,23 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 const featuredFeatures = (features as readonly PublicFeature[]).filter(
   (feature) => feature.featured,
 );
+// Optional capabilities that extend Yep Anywhere beyond one host and one
+// account. Copy comes from the feature registry so claims stay single-sourced.
+const extendFeatureIds = [
+  "server-connections-agent-api",
+  "agent-auth-router",
+  "machine-control",
+  "isolated-artifacts",
+  "limited-users",
+  "chrome-side-panel",
+];
+const extendFeatures = extendFeatureIds.map((id) => {
+  const feature = (features as readonly PublicFeature[]).find(
+    (entry) => entry.id === id,
+  );
+  if (!feature) throw new Error(`Homepage feature ${id} is not in the catalog`);
+  return feature;
+});
 const formatProviderNames = (names: readonly string[]) => {
   if (names.length < 3) return names.join(" and ");
   return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
@@ -31,7 +48,7 @@ const experimentalProviderNames = formatProviderNames(
 
 <BaseLayout
   title="Yep Anywhere — All your coding agents on every device"
-  description="Access Claude Code and Codex on your machines from any browser while using your existing Claude or ChatGPT subscription plan."
+  description="Access Claude Code, Codex, Antigravity, and more on your machines from any browser while using your existing Claude or ChatGPT subscription plan."
 >
   <Header activePage="home" />
 
@@ -48,7 +65,7 @@ const experimentalProviderNames = formatProviderNames(
       <div class="site-container hero-copy">
         <p class="eyebrow">The full agent workspace, everywhere</p>
         <h1>All your agents.<br><span>Every device.</span></h1>
-        <p class="lede">Access all your Claude Code and Codex agents from any browser—on any computer, tablet, or phone—with the full workflow intact.</p>
+        <p class="lede">Run Claude Code and Codex, plus experimental Antigravity and other agents, on the machines you control. Then supervise every session from any modern browser—on a computer, tablet, or phone—with the full workflow intact.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="/docs/getting-started">Get started</a>
           <a class="btn btn-secondary" href="/features">Explore features</a>
@@ -76,9 +93,9 @@ const experimentalProviderNames = formatProviderNames(
     <section class="proof-strip" aria-label="Product highlights">
       <div class="site-container">
         <p><strong>Use existing subscriptions</strong><span>Claude + ChatGPT plans</span></p>
-        <p><strong>No network setup</strong><span>Install, set a password, open anywhere</span></p>
-        <p><strong>Uses the official tools</strong><span>Claude Code + Codex run on your host</span></p>
-        <p><strong>Private by architecture</strong><span>Direct connection or end-to-end encrypted relay</span></p>
+        <p><strong>No account, no pairing</strong><span>Install, set a password, open anywhere</span></p>
+        <p><strong>Uses the official tools</strong><span>Agent CLIs run on your own hosts</span></p>
+        <p><strong>Private by architecture</strong><span>Direct, or SRP + end-to-end encrypted relay</span></p>
       </div>
     </section>
 
@@ -131,6 +148,28 @@ const experimentalProviderNames = formatProviderNames(
       </div>
     </section>
 
+    <section class="extend-section" id="beyond-one-host">
+      <div class="site-container">
+        <header class="section-heading centered">
+          <p class="eyebrow">Opt in when you need more</p>
+          <h2>Beyond one host and one account.</h2>
+          <p>Pair servers, hand work between agents, pool provider accounts, and let agents see a screen. Each is optional: pairing, routing, Machine Control, the Agent API, and limited users wait for you to set them up.</p>
+        </header>
+
+        <div class="promise-grid extend-grid">
+          {extendFeatures.map((feature) => (
+            <article>
+              {feature.status === "experimental" && <span class="extend-status">Experimental</span>}
+              <h3>{feature.title}</h3>
+              <p>{feature.summary}</p>
+              {feature.availability && <p class="extend-availability">{feature.availability}</p>}
+              <a href={feature.docsPath}>Read the guide <span aria-hidden="true">→</span></a>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+
     <section class="workflow-section">
       <div class="site-container workflow-grid">
         <div class="workflow-copy">
@@ -140,7 +179,7 @@ const experimentalProviderNames = formatProviderNames(
           <ul>
             <li><strong>No device pairing.</strong> Sign in from any modern web browser.</li>
             <li><strong>No hosted product account.</strong> Authenticate to the server you control.</li>
-            <li><strong>No provider proxy.</strong> Agents run against your locally configured CLIs.</li>
+            <li><strong>No provider proxy.</strong> Ordinary sessions run your locally configured CLIs directly; only the optional Agent Auth Router forwards inference for sessions you route through it.</li>
             <li><strong>No lock-in.</strong> The app and relay are open source under MIT.</li>
           </ul>
           <a class="text-link" href="/docs/remote-access">Compare connection options <span aria-hidden="true">→</span></a>
@@ -217,14 +256,14 @@ const experimentalProviderNames = formatProviderNames(
 
         <aside class="mobile-status">
           <h3>Keep agent context beside your issues and PRs.</h3>
-          <p>The free, experimental Chrome extension finds sessions related to the GitHub issue, pull request, or Jira ticket you are viewing. Connect it to your own Yep Anywhere server.</p>
+          <p>The free Chrome extension, published on the Chrome Web Store, finds sessions related to the GitHub issue, pull request, or Jira ticket you are viewing. Connect it to your own Yep Anywhere server through Remote Access.</p>
           <a class="text-link" href="/docs/chrome-extension">Explore the Chrome extension <span aria-hidden="true">→</span></a>
         </aside>
 
         <aside class="mobile-status">
           <h3>Mobile companion apps</h3>
           <p>The responsive browser already provides the complete Yep Anywhere workflow on phones and tablets: approvals, diffs, uploads, voice input, and notifications.</p>
-          <p>The Android companion is available through Google Play testing. The iOS companion is in internal TestFlight. See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
+          <p>The Android companion is available through <a href="https://play.google.com/apps/testing/com.yepanywhere.mobile">Google Play Open testing</a> in 177 countries and regions (France excluded). The iOS companion is in internal TestFlight. See the <a href="/docs/remote-access#mobile-companion-apps">mobile access guide</a> for details.</p>
         </aside>
       </div>
     </section>
@@ -239,11 +278,11 @@ const experimentalProviderNames = formatProviderNames(
         <div class="questions">
           <details open>
             <summary>What does Yep Anywhere add?</summary>
-            <p>Claude Code Remote Control and Codex in the ChatGPT mobile app are useful first-party options. Yep Anywhere puts Claude Code and Codex together in one complete browser workspace across all your connected hosts. You are not limited to one provider or a phone app.</p>
+            <p>Claude Code Remote Control and Codex in the ChatGPT mobile app are useful first-party options. Yep Anywhere puts Claude Code, Codex, and other agents together in one complete browser workspace across all your connected hosts. You are not limited to one provider or a phone app.</p>
           </details>
           <details>
             <summary>Which coding agents work?</summary>
-            <p>{stableProviderNames} are first-class providers. {experimentalProviderNames} integrations are experimental.</p>
+            <p>{stableProviderNames} are first-class providers. {experimentalProviderNames} integrations are experimental. Existing GitHub Copilot CLI sessions and retired Gemini CLI history can be read but not driven. <a href="/docs/providers">Compare providers</a>.</p>
           </details>
           <details>
             <summary>Does the browser have to stay open?</summary>
@@ -255,7 +294,7 @@ const experimentalProviderNames = formatProviderNames(
           </details>
           <details>
             <summary>Is there a mobile app?</summary>
-            <p>Yes. Android is in Google Play testing, and iOS is in internal TestFlight. The full product also works in a mobile browser.</p>
+            <p>Yes. Android is available through Google Play Open testing in supported regions, and iOS is in internal TestFlight. The full product also works in a mobile browser.</p>
           </details>
         </div>
       </div>
@@ -476,11 +515,52 @@ const experimentalProviderNames = formatProviderNames(
 
   .promise-section,
   .catalog-preview,
+  .extend-section,
   .workflow-section,
   .install-section,
   .faq-section,
   .final-cta {
     padding: 112px 0;
+  }
+
+  .extend-section {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .extend-grid article {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .extend-status {
+    align-self: flex-start;
+    background: #d977061c;
+    border: 1px solid #d9770655;
+    border-radius: 99px;
+    color: #f59e0b;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    margin-bottom: 14px;
+    padding: 3px 8px;
+    text-transform: uppercase;
+  }
+
+  .extend-grid .extend-availability {
+    font-size: 12px;
+  }
+
+  .extend-grid a,
+  .questions a {
+    color: var(--accent-hover);
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .extend-grid a {
+    font-size: 13px;
+    margin-top: auto;
+    padding-top: 18px;
   }
 
   .catalog-preview,
@@ -926,6 +1006,7 @@ const experimentalProviderNames = formatProviderNames(
 
     .promise-section,
     .catalog-preview,
+    .extend-section,
     .workflow-section,
     .install-section,
     .faq-section,

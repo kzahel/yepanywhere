@@ -1,6 +1,7 @@
 # 202 — Marketing, documentation, onboarding and interactive demo refresh
 
-Status: step 1 landed (2026-12-06); steps 2–7 open.
+Status: step 1 landed (2026-12-06); step 2 written and awaiting review
+(2026-12-06); steps 3–7 open.
 
 This plan refreshes how Yep Anywhere presents itself to a new visitor and a
 first-time user. It does not displace the
@@ -101,6 +102,32 @@ Landed 2026-12-06.
   from topics to the new guides, and shrink the coverage gap accordingly.
 - Reconcile the Chrome extension's "experimental" wording in
   `chrome-extension.md` and the home page with its published store status.
+
+Written 2026-12-06, pending review and commit:
+
+- README opening, feature list and provider table (Stable / Experimental /
+  Read-only, including Antigravity platform limits and read-only Copilot CLI).
+- Home page hero, proof strip, FAQ, mobile and extension copy, plus a
+  registry-driven **Beyond one host and one account** section.
+- Catalog entries `server-connections-agent-api`, `agent-auth-router`,
+  `isolated-artifacts`, `machine-control` and `limited-users`; sharing and
+  device control now point at their new guides; the Chrome side panel is
+  `stable` with a relay-only note.
+- Guides `agent-auth-router`, `multi-server-and-agent-api`, `machine-control`,
+  `artifacts-and-sharing` and `limited-users` with navigation entries;
+  `providers.md` adds CodexOSS, read-only Copilot CLI and retired Gemini
+  history. The website communication contract records the new claims.
+- Remaining for this step: moving the matching settings documentation links
+  in `packages/client` to the new guides, deferred to avoid colliding with
+  step 3's concurrent client work, and shrinking the coverage gap once those
+  links land.
+- Review fixes (2026-12-06): provider-first README/home opening with native
+  app limits and a scoped "no provider proxy"; region-limited Android wording;
+  Antigravity version, Provider Host and unavailable-capability limits;
+  specific opt-ins instead of a blanket default-off claim; bounded v0 retry
+  and router-inheritance promises; Device Bridge ADB and signaling; frozen
+  share live-file fallback; limited-user visibility, freshness and firewall;
+  conditional extension HTML previews and Slack lookup.
 
 ### 3 — first-run onboarding wizard polish
 

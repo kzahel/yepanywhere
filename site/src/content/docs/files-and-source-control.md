@@ -54,8 +54,13 @@ resolve conflicts.
 
 Device control is an experimental but separate review surface. It streams
 Android devices/emulators and iOS Simulators over WebRTC so you can inspect and
-control an app from the browser. It is not the unpublished Yep Anywhere Android
-client app.
+control an app from the browser. It is not the Yep Anywhere Android companion
+app.
 
 Enable Device Bridge in Settings only when you need it. Real iOS devices are
-not currently supported.
+not currently supported. See
+[Machine Control and device streaming](/docs/machine-control) for setup and
+for offering desktop control to agents.
+
+To preview agent-built HTML or publish a read-only link, see
+[Artifacts and sharing](/docs/artifacts-and-sharing).
