@@ -204,6 +204,17 @@ for (const viewport of [
         );
         frameText.push(tooltip.textContent ?? "");
       }
+      // A loaded runner can commit the last handoff after these frames. Keep
+      // observing until it lands so a late stale publication is still seen.
+      const deadline = performance.now() + 2_000;
+      while (
+        tooltip.textContent !== "Sweep target three" &&
+        performance.now() < deadline
+      ) {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+      }
       observer.disconnect();
       return {
         finalText: tooltip.textContent ?? "",

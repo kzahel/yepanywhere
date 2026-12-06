@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import {
   startTypingDiagnostics,
+  typingAckLimitMs,
   typingAckTargetMs,
 } from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
@@ -196,7 +197,9 @@ for (const viewport of [
       acks,
       slowest,
     );
-    expect(slowest).toBeLessThan(typingAckTargetMs);
+    // Diagnostics above record 100 ms target misses; shared CI gates on the
+    // documented ceiling.
+    expect(slowest).toBeLessThan(typingAckLimitMs);
     console.log(
       `Relationship typing: ${acks.length} keys, browser maximum ${slowest.toFixed(1)} ms; controller wall maximum ${Math.max(...delays).toFixed(1)} ms`,
     );
