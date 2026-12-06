@@ -387,7 +387,11 @@ export class AntigravityRuntime {
       });
     });
     child.once("error", (error) => this.fail(error));
-    child.stdin?.on("error", (error) => this.fail(error));
+    // A broken stdin (EPIPE after the agent exits) can arrive before "close";
+    // report it as the same lost connection rather than a raw write error.
+    child.stdin?.on("error", (error) =>
+      this.fail(new Error("Antigravity runtime closed", { cause: error })),
+    );
     // Drain native diagnostics without logging OAuth URLs or credential details.
     child.stderr?.resume();
     let buffer = "";
