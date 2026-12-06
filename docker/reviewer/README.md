@@ -13,6 +13,10 @@ provider. The image's explicit preload supplies canned responses and writes
 normal provider history under the synthetic home, so new and resumed turns
 remain visible after reconnect. It calls no AI service and executes no model
 commands. Production providers and the ordinary test mock are unchanged.
+The preload replaces `MockServerClaudeProvider.startSession` from the bundled
+server, so a rename or signature change there breaks the image at startup;
+after rebuilding, sign in through the relay and send a message before handing
+out the login.
 
 Initialize an empty volume with `reviewer-seed.mjs`, piping a private JSON
 credential record on stdin, with network disabled. Use the same fixed container

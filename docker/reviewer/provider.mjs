@@ -3,15 +3,17 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { MockRealClaudeSDK } from "./dist/sdk/mock.js";
+import { MockServerClaudeProvider } from "./dist/sdk/mock.js";
 import { MessageQueue } from "./dist/sdk/messageQueue.js";
 
 if (process.env.USE_MOCK_SDK !== "true") {
   throw new Error("Reviewer provider requires the explicit mock SDK setting");
 }
 
-MockRealClaudeSDK.prototype.startSession = async (options) => {
-  const sessionId = options.resumeSessionId ?? randomUUID();
+MockServerClaudeProvider.prototype.startSession = async (options) => {
+  // YA mints new session ids itself and passes them as newSessionId.
+  const sessionId =
+    options.resumeSessionId ?? options.newSessionId ?? randomUUID();
   if (!/^[\da-f-]{36}$/i.test(sessionId)) {
     throw new Error("Reviewer sessions must use UUID identities");
   }
@@ -41,6 +43,8 @@ MockRealClaudeSDK.prototype.startSession = async (options) => {
     while (running) {
       const next = await input.next();
       if (next.done || !running) break;
+      if (next.value.uuid)
+        options.onNativeInputConsumed?.(sessionId, next.value.uuid);
       const user = {
         type: "user",
         uuid: next.value.uuid ?? randomUUID(),
