@@ -12,6 +12,9 @@ import {
 } from "../test-fixtures/workflow";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
+// These cases open schemas in the covering file viewer.
+test.use({ sessionRightPane: false });
+
 async function saveTranscript(
   baseURL: string,
   sessionId: string,

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
-test.use({ serviceWorkers: "block" });
+test.use({ serviceWorkers: "block", sessionRightPane: false });
 
 test("different App snapshots in two tabs settle without storage feedback", async ({
   page,

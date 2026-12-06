@@ -840,7 +840,7 @@ test("Apps project inventory uses one options pane", async ({
   }
 });
 
-test("Appearance defaults off and persists its setting", async ({
+test("Appearance defaults on and persists its setting", async ({
   page,
   baseURL,
 }) => {
@@ -849,9 +849,9 @@ test("Appearance defaults off and persists its setting", async ({
     name: "Session right pane",
     exact: true,
   });
-  await expect(setting).not.toBeChecked();
+  await expect(setting).toBeChecked();
   await setting.locator("..").click();
-  await expect(setting).toBeChecked();
+  await expect(setting).not.toBeChecked();
   await page.reload();
-  await expect(setting).toBeChecked();
+  await expect(setting).not.toBeChecked();
 });

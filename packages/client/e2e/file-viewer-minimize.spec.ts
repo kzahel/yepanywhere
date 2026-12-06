@@ -14,7 +14,8 @@ const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "file-viewer-absolute-001";
 
-test.use({ draftSessionIds: [sessionId] });
+// These cases cover the covering viewer, which the right pane replaces.
+test.use({ draftSessionIds: [sessionId], sessionRightPane: false });
 const externalReadmePath = join(
   e2ePaths.tempDir,
   "file-browser-project",

@@ -270,6 +270,12 @@ export async function waitForRelayStatus(
 interface TestFixtures {
   draftSessionIds: string[];
   resetNewSessionDraft: boolean;
+  /**
+   * Starting value of the browser-local session right pane setting, or
+   * undefined for the product default. A case that changes the setting keeps
+   * its choice across reloads.
+   */
+  sessionRightPane: boolean | undefined;
   resetSeededDrafts: undefined;
   baseURL: string;
   maintenanceURL: string;
@@ -398,7 +404,19 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { auto: true },
   ],
-  page: async ({ page }, use) => {
+  sessionRightPane: [undefined, { option: true }],
+  page: async ({ page, context, sessionRightPane }, use) => {
+    if (sessionRightPane !== undefined) {
+      await context.addInitScript((value) => {
+        const key = "yep-anywhere-session-right-pane-enabled";
+        try {
+          if (localStorage.getItem(key) === null)
+            localStorage.setItem(key, value);
+        } catch {
+          // Opaque origins such as about:blank have no storage.
+        }
+      }, String(sessionRightPane));
+    }
     await use(page);
     // A completed assertion does not imply intercepted background requests
     // have finished. Drain handlers before the base context fixture closes.

@@ -11,7 +11,8 @@ const fileBrowserProjectId = Buffer.from(fileBrowserProjectPath).toString(
 );
 const sessionId = "file-viewer-absolute-001";
 
-test.use({ draftSessionIds: [sessionId] });
+// These cases cover the covering viewer, which the right pane replaces.
+test.use({ draftSessionIds: [sessionId], sessionRightPane: false });
 
 async function dismissOnboardingIfVisible(page: Page) {
   const skip = page.getByRole("button", { name: "Skip all", exact: true });
