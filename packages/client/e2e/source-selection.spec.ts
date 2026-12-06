@@ -9,6 +9,9 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
+// These cases select inside the covering file and activity viewers.
+test.use({ sessionRightPane: false });
+
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 

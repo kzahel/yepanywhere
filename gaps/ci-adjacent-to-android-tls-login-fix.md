@@ -5,11 +5,6 @@ mechanism and a landed fix, but these could not be run on the development
 host, so only the next CI run can show them fixed. Delete this entry once
 that run is green for them; keep any that still fail as a narrower gap.
 
-- **iPad WebKit, `e2e/ipad-home-screen.spec.ts` limited-user relay login.**
-  `0746085f4` moved the limited-user field behind "Show Advanced Options" and
-  updated `relay-integration.spec.ts`, not this spec, which filled the field
-  before opening Advanced. The reordered spec passes in Chromium here;
-  WebKit cannot launch on this host (missing system libraries).
 - **Desktop CI, all three `build-tauri` jobs** on `graehl/yepanywhere` only.
   The fork has no `v*` tags, so the bundled `yepVersion` is a bare commit,
   which the packaged server reports as `unknown` by design; the runtime
