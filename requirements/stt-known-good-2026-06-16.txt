@@ -34,6 +34,12 @@
 # Security patch on 2026-10-27 raises msgpack to 1.2.3 for CVE-2026-114613.
 # Linux/Python 3.12 resolves pass for this snapshot and its NeMo constraints.
 # Live environments need a separate update and inference qualification.
+#
+# CI audit repair on 2026-12-06 raises filelock 4.2.1 -> 4.3.3 for the
+# advisories fixed in 4.3.0. filelock has no dependencies; torch,
+# huggingface_hub and the pinned Transformers commit accept any 3.10+ filelock.
+# A Linux/Python 3.12 uv resolve of this snapshot passes. Live envs were not
+# updated.
 accelerate==1.14.0
 annotated-doc==0.0.4
 anyio==4.14.2
@@ -49,7 +55,7 @@ cuda-pathfinder==1.5.5
 cuda-toolkit==13.0.2
 decorator==5.3.1
 faster-whisper==1.2.1
-filelock==4.2.1
+filelock==4.3.3
 flatbuffers==25.12.19
 fsspec==2026.6.0
 h11==0.16.0

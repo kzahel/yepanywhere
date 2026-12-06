@@ -73,6 +73,10 @@ edges to 7.1.0 for the
 ESLint, the MCP SDK, and `foreground-child` already accept 7.1.0. The two
 Pi test packages pin 7.0.6. Remove the override once those pins are patched
 and the workspace audit passes with the resolved versions.
+The 2026-12-06 repair moves the same override to 7.1.2, above the 7.1.1
+patch floor for the
+[follow-up Windows command injection](https://github.com/advisories/GHSA-w3gc-668g-rf8f).
+7.1.2 keeps 7.1.0's dependencies and stays within every parent's 7.x range.
 
 The 2026-12-03 CI audit repair resolves `ws` to 8.23.1 in the workspace
 and in the sharing worker's Miniflare. Remove Miniflare's scoped `ws`
@@ -90,6 +94,9 @@ Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
 with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
 Pi override when its pin is patched and the glob override when GAX drops
 the cleanup dependency or that chain accepts a patched minimatch.
+On 2026-12-06 a second advisory against that glob 10 copy was triaged as
+unreachable under **Known-unreachable advisories** below, rather than
+forcing a glob major under rimraf 5.
 
 The 2026-09-29 audit refresh moves `fast-uri` to 3.1.7 and the MCP SDK's
 `express-rate-limit -> ip-address` edge to 10.7.2 (within its `^10.2.0`
@@ -236,6 +243,11 @@ lock and Windows soft-lock advisories. Linux/Python 3.12 resolution for the
 snapshot and its NeMo constraint consumer preserves the pinned Torch and
 Transformers builds. This secures subsequent installs; live speech environments
 need a separate update and inference qualification.
+The 2026-12-06 CI repair moves that pin to 4.3.3, above the 4.3.0 patch floor
+for about 30 further filelock advisories. filelock has no dependencies, and
+Torch, `huggingface_hub` and the pinned Transformers commit accept any 3.10+
+release. A Linux/Python 3.12 resolve of the snapshot keeps the pinned Torch,
+setuptools and Transformers builds. Live environments were not updated.
 
 The 2026-10-27 CI repair raises the snapshot's `msgpack` pin to 1.2.3 for
 [strict-map-key parser memory leaks and stale parser-stack references](https://github.com/msgpack/msgpack-python/security/advisories/GHSA-j586-36cw-2gc2)
@@ -293,6 +305,7 @@ row means removing the ignore. Re-check when the listed trigger fires.
 | Advisory | Why unreachable | Revisit when |
 |---|---|---|
 | `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`. GAX's published build imports neither rimraf nor glob, and the push broker never invokes their CLIs. Patched glob 14 is outside rimraf 5's declared range | GAX or YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
+| `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove both glob ignores and the `glob@10>minimatch` override |
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
 
