@@ -51,11 +51,12 @@ export function ThemeStepActions({
   onSkip,
   isLastStep,
 }: OnboardingStepProps) {
+  const { t } = useI18n();
   return (
     <>
-      <Button onClick={onSkip}>Skip</Button>
+      <Button onClick={onSkip}>{t("onboardingSkip")}</Button>
       <Button variant="primary" onClick={onNext}>
-        {isLastStep ? "Finish" : "Next"}
+        {isLastStep ? t("onboardingFinish") : t("onboardingNext")}
       </Button>
     </>
   );

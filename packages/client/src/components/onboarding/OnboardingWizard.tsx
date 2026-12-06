@@ -1,8 +1,11 @@
 import onboardingStyles from "./OnboardingStep.module.css";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../../i18n";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import {
+  ProvidersStep,
+  ProvidersStepActions,
   RemoteAccessStep,
   RemoteAccessStepActions,
   ThemeStep,
@@ -16,14 +19,20 @@ import type { OnboardingStepConfig } from "./types";
  */
 const ONBOARDING_STEPS: OnboardingStepConfig[] = [
   {
+    id: "providers",
+    titleKey: "onboardingProvidersTitle",
+    component: ProvidersStep,
+    actions: ProvidersStepActions,
+  },
+  {
     id: "theme",
-    title: "Choose Your Theme",
+    titleKey: "onboardingThemeTitle",
     component: ThemeStep,
     actions: ThemeStepActions,
   },
   {
     id: "remote-access",
-    title: "Remote Access",
+    titleKey: "onboardingRemoteTitle",
     component: RemoteAccessStep,
     actions: RemoteAccessStepActions,
   },
@@ -36,10 +45,25 @@ interface OnboardingWizardProps {
 
 /**
  * Multi-step onboarding wizard shown on first launch.
- * Guides users through initial setup: theme selection and remote access info.
+ * Guides users through initial setup: detected coding agents, theme selection
+ * and remote access info. Every step is informational or reversible; Skip
+ * advances and Skip all finishes without enabling anything on the server.
  */
 export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
+  const { t } = useI18n();
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownStepRef = useRef(currentStepIndex);
+
+  // The control that changed the step may be gone (Back on step 1), so focus
+  // lands on the new step's title, read from its top, instead of on <body>.
+  useEffect(() => {
+    if (shownStepRef.current === currentStepIndex) return;
+    shownStepRef.current = currentStepIndex;
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [currentStepIndex]);
 
   const currentStep = ONBOARDING_STEPS[currentStepIndex];
 
@@ -83,19 +107,25 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
 
   return (
     <Dialog
-      title="Welcome to yepanywhere"
-      description={`Step ${currentStepIndex + 1} of ${ONBOARDING_STEPS.length}`}
+      title={t("onboardingWelcomeTitle")}
+      description={t("onboardingStepProgress", {
+        current: currentStepIndex + 1,
+        total: ONBOARDING_STEPS.length,
+      })}
       size="medium"
       onClose={handleSkipAll}
+      contentRef={contentRef}
       footerStart={
         <>
           {/* The last step's own Skip finishes, so Skip all would repeat it. */}
           {!isLastStep && (
             <Button variant="ghost" onClick={handleSkipAll}>
-              Skip all
+              {t("onboardingSkipAll")}
             </Button>
           )}
-          {!isFirstStep && <Button onClick={handleBack}>Back</Button>}
+          {!isFirstStep && (
+            <Button onClick={handleBack}>{t("onboardingBack")}</Button>
+          )}
         </>
       }
       footer={
@@ -106,7 +136,9 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
         />
       }
     >
-      <h2 className={onboardingStyles.stepTitle}>{currentStep.title}</h2>
+      <h2 ref={headingRef} tabIndex={-1} className={onboardingStyles.stepTitle}>
+        {t(currentStep.titleKey)}
+      </h2>
       <StepComponent />
     </Dialog>
   );

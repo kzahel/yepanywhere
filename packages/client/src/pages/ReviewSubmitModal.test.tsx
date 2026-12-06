@@ -20,8 +20,14 @@ vi.mock("../api/client", () => ({
     previewReview: (...a: unknown[]) => previewReview(...a),
     submitReview: (...a: unknown[]) => submitReview(...a),
     getGlobalSessions: (...a: unknown[]) => getGlobalSessions(...a),
-    getProviders: (...a: unknown[]) => getProviders(...a),
   },
+}));
+vi.mock("../api/providerStatusClient", () => ({
+  fetchSourceProviders: (_sourceKey: string, ...a: unknown[]) =>
+    getProviders(...a),
+  fetchSourceProvider: vi.fn(async () => {
+    throw new Error("not under test");
+  }),
 }));
 vi.mock("../lib/reviewCommentsBus", () => ({
   notifyReviewCommentsChanged: vi.fn(),

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { MessageKey } from "../../i18n";
 
 /**
  * Props passed to each onboarding step component.
@@ -19,8 +20,8 @@ export interface OnboardingStepProps {
 export interface OnboardingStepConfig {
   /** Unique identifier for the step */
   id: string;
-  /** Title displayed at the top of the step */
-  title: string;
+  /** Translation key of the title displayed at the top of the step */
+  titleKey: MessageKey;
   /** The step's content, in the dialog body */
   component: ComponentType;
   /** The step's own actions (Skip, Next), in the dialog footer */

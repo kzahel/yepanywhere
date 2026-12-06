@@ -15,11 +15,11 @@ vi.mock("../useServerSettings", () => ({
   primeLocalServerSettings: mockPrimeSettings,
 }));
 
-vi.mock("../../api/client", () => ({
-  api: {
-    getProviders: mockGetProviders,
-    getProvider: mockGetProvider,
-  },
+vi.mock("../../api/providerStatusClient", () => ({
+  fetchSourceProviders: (_sourceKey: string, options: unknown) =>
+    mockGetProviders(options),
+  fetchSourceProvider: (_sourceKey: string, name: string, options: unknown) =>
+    mockGetProvider(name, options),
 }));
 
 function deferred<T>(): {

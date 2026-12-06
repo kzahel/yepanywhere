@@ -20,7 +20,10 @@ import {
   type ProviderName,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api/client";
+import {
+  fetchSourceProvider,
+  fetchSourceProviders,
+} from "../api/providerStatusClient";
 import { acquireClientQueryBootstrapSlot } from "../lib/clientQueryBootstrap";
 import {
   getCurrentClientSummarySourceKey,
@@ -37,7 +40,7 @@ function loadProviders(
 ) {
   const providers = acquireProviders(
     sourceKey,
-    (options) => api.getProviders(options),
+    (options) => fetchSourceProviders(sourceKey, options),
     forceRefresh,
     bypassClientCache,
   );
@@ -85,7 +88,7 @@ function loadProviderRow(
   return acquireProviderRow(
     sourceKey,
     providerName,
-    (options) => api.getProvider(providerName, options),
+    (options) => fetchSourceProvider(sourceKey, providerName, options),
     forceRefresh,
     supersedeBeforeSequence,
   );
@@ -204,6 +207,16 @@ export function useProviders() {
     };
     return subscribeProviderCatalog(sourceKey, listener);
   }, [sourceKey]);
+
+  // A request still running at unmount must not publish into this instance.
+  // A remount (StrictMode) fetches again, joining that request.
+  useEffect(
+    () => () => {
+      fetchSequenceRef.current += 1;
+      lastFetchedSourceRef.current = null;
+    },
+    [],
+  );
 
   // Fetch once per source transition (the cache handles remounts and expiry).
   useEffect(() => {

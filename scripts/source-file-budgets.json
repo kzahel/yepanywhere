@@ -1,12 +1,12 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1876
+      "maxLines": 1846
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1693
+      "maxLines": 1691
     },
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2462
@@ -18,10 +18,10 @@
       "maxLines": 3176
     },
     "packages/client/src/components/MessageInputToolbar.tsx": {
-      "maxLines": 3776
+      "maxLines": 3771
     },
     "packages/client/src/components/MessageList.tsx": {
-      "maxLines": 5537,
+      "maxLines": 5517,
       "raise": {
         "from": 5702,
         "reason": "Removing the export-star renderSelectors barrel splits its one import into per-module imports from the owning sessionDetail concern modules. Maintainer-approved 2026-11-06."
@@ -31,7 +31,7 @@
       "maxLines": 2661
     },
     "packages/client/src/components/Sidebar.tsx": {
-      "maxLines": 1535
+      "maxLines": 1530
     },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "maxLines": 1562
@@ -61,13 +61,13 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3599
+      "maxLines": 3549
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1798
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4341
+      "maxLines": 4340
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1948
@@ -79,10 +79,10 @@
       "maxLines": 1741
     },
     "packages/server/src/projects/scanner.ts": {
-      "maxLines": 1564
+      "maxLines": 1563
     },
     "packages/server/src/review/ReviewCommentService.ts": {
-      "maxLines": 1665
+      "maxLines": 1660
     },
     "packages/server/src/routes/public-shares.ts": {
       "maxLines": 1891
@@ -94,10 +94,10 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2440
+      "maxLines": 2439
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
-      "maxLines": 1579
+      "maxLines": 1574
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
@@ -106,7 +106,7 @@
       "maxLines": 1965
     },
     "packages/server/src/sdk/providers/pi.ts": {
-      "maxLines": 1520
+      "maxLines": 1518
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
       "maxLines": 1966
@@ -127,13 +127,13 @@
       "maxLines": 3720
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2296
+      "maxLines": 2287
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6555
+      "maxLines": 6552
     },
     "packages/server/src/supervisor/Supervisor.ts": {
       "maxLines": 6855
