@@ -86,6 +86,17 @@ Core UX:
 ## Slice Breakdown
 
 ### Slice 1 — Opt-in preference + Persistent Multi-Host Pool
+Status: implemented 2026-12-06 (awaiting review). The observable contract is
+in [client-source-runtime-topology.md](../../topics/client-source-runtime-topology.md#experimental-multi-host-workspace-contract).
+Routes borrow pooled leases (`MultiHostWorkspaceController.acquireHostConnection`)
+from both auto-resume and `RelayConnectionGate`; a borrowed host that is
+unchecked or disabled closes when its route releases it. Review follow-ups
+(2026-12-06): each pooled connection has an abortable lifetime that also
+closes late relay reconnect sockets; leases track the saved credential;
+route waits are cancellable; typed auth rejections survive retirement;
+disabled mode holds only the opt-in subscription; Logout evicts the host;
+background Inbox tiers stay live; and idle mux groups close with relay
+`circuit_limit` surfaced rather than bypassed.
 - Add `UI_KEYS.multiHostWorkspaceEnabled` (default `false`) and
   `UI_KEYS.multiHostWorkspaceHostIds` (checked saved-host IDs, default: saved
   relay hosts with sessions up to 5) in `storageKeys.ts` and a dedicated

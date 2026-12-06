@@ -30,8 +30,12 @@ import {
 import {
   mutateResumeCredentials,
   resumeScopeKey,
+  scopeForHost,
   type ResumeScope,
 } from "../lib/rejectedResumeStorage";
+import type { MultiHostWorkspaceLease } from "../lib/multiHostWorkspace";
+import { useOptionalMultiHostWorkspaceController } from "./MultiHostWorkspaceControllerContext";
+import { useMultiHostWorkspaceEnabled } from "../hooks/useMultiHostWorkspacePreference";
 import {
   advanceLegacyCredentialMirror,
   type LegacyCredentialOwner,
@@ -161,6 +165,11 @@ export interface RemoteConnectionState {
   ) => Promise<void>;
   /** Connect via relay server */
   connectViaRelay: (options: ConnectViaRelayOptions) => Promise<void>;
+  /**
+   * Borrow the multi-host workspace's connection for a saved host it serves.
+   * Leaving the host releases the borrow without closing the connection.
+   */
+  connectViaWorkspaceHost?: (hostId: string) => Promise<void>;
   /** Disconnect this source. Set isIntentional=false for programmatic host switches. */
   disconnect: (isIntentional?: boolean) => void;
   /** Clear auto-resume error (e.g., user chose to go to login) */
@@ -278,6 +287,14 @@ class ConnectionAttemptSupersededError extends Error {
   }
 }
 
+/** Detach only the connection this provider attached, never a peer owner's. */
+function detachOwnedConnection(
+  transport: SecureSourceTransport,
+  owned: SecureConnection | null,
+): void {
+  if (owned && transport.isAttached(owned)) transport.detach();
+}
+
 function getSecureSourceTransport(
   sourceKey: ClientSummarySourceKey,
 ): SecureSourceTransport {
@@ -351,13 +368,56 @@ export function RemoteConnectionProvider({ children }: Props) {
   const activeTransportStatusUnsubscribeRef = useRef<(() => void) | null>(null);
   const connectionRef = useRef<SecureConnection | null>(connection);
   connectionRef.current = connection;
+  const workspace = useOptionalMultiHostWorkspaceController();
+  // A borrowed workspace connection is never closed or detached here; an
+  // owned one is detached only while its transport still holds it.
+  const borrowedLeaseRef = useRef<MultiHostWorkspaceLease | null>(null);
+  const ownedConnectionRef = useRef<SecureConnection | null>(null);
+  // A sign-in without Remember Me leaves the saved credential untouched, so
+  // the pool's connection on that credential must not replace it.
+  const unsavedSignInRef = useRef<SecureConnection | null>(null);
+  const releaseBorrowedLease = useCallback(() => {
+    const lease = borrowedLeaseRef.current;
+    if (!lease) return;
+    borrowedLeaseRef.current = null;
+    if (activeSecureTransportRef.current === lease.runtime.transport) {
+      activeTransportStatusUnsubscribeRef.current?.();
+      activeTransportStatusUnsubscribeRef.current = null;
+      activeSecureTransportRef.current = null;
+    }
+    if (connectionRef.current === lease.connection) {
+      connectionRef.current = null;
+      setConnection(null);
+    }
+    lease.release();
+  }, []);
   const connectionAttemptRef = useRef(0);
+  // Cancels the current attempt's workspace wait when it is superseded.
+  const attemptAbortRef = useRef<{
+    attempt: number;
+    controller: AbortController;
+  } | null>(null);
+  const autoResumeAttemptRef = useRef<number | null>(null);
   const beginConnectionAttempt = useCallback(() => {
     clearTabCredentialOwner();
     setActiveSourceKey(null);
+    releaseBorrowedLease();
+    attemptAbortRef.current?.controller.abort(
+      new ConnectionAttemptSupersededError(),
+    );
+    // A superseded auto-resume no longer holds route gates waiting on it.
+    if (autoResumeAttemptRef.current === connectionAttemptRef.current) {
+      autoResumeAttemptRef.current = null;
+      setIsAutoResuming(false);
+      setIsConnecting(false);
+    }
     connectionAttemptRef.current += 1;
+    attemptAbortRef.current = {
+      attempt: connectionAttemptRef.current,
+      controller: new AbortController(),
+    };
     return connectionAttemptRef.current;
-  }, []);
+  }, [releaseBorrowedLease]);
   const isCurrentConnectionAttempt = useCallback(
     (attempt: number) => connectionAttemptRef.current === attempt,
     [],
@@ -407,8 +467,11 @@ export function RemoteConnectionProvider({ children }: Props) {
         ) {
           return;
         }
-        clearTransportStatusSubscription();
         const latestSnapshot = transport.status.getSnapshot();
+        // Replacing the attached connection stops the old manager first; a
+        // transport that is ready again by now has not disconnected.
+        if (latestSnapshot.state !== "disconnected") return;
+        clearTransportStatusSubscription();
         const message =
           latestSnapshot.channels.find(
             (channel) => channel.name === "secure-websocket",
@@ -470,13 +533,12 @@ export function RemoteConnectionProvider({ children }: Props) {
         ? resolveSourceKeyForSavedHost(host)
         : resolveSourceKeyForUnsavedScope(scope);
       const transport = getSecureSourceTransport(sourceKey);
-      if (
-        activeSecureTransportRef.current &&
-        activeSecureTransportRef.current !== transport
-      ) {
-        activeSecureTransportRef.current.detach();
+      const previous = activeSecureTransportRef.current;
+      if (previous && previous !== transport) {
+        detachOwnedConnection(previous, ownedConnectionRef.current);
       }
       transport.attach(conn);
+      ownedConnectionRef.current = conn;
       activeSecureTransportRef.current = transport;
       void primeRemoteRoute(
         sourceKey,
@@ -506,8 +568,45 @@ export function RemoteConnectionProvider({ children }: Props) {
     clearTransportStatusSubscription();
     const transport = activeSecureTransportRef.current;
     activeSecureTransportRef.current = null;
-    transport?.detach();
+    const owned = ownedConnectionRef.current;
+    ownedConnectionRef.current = null;
+    if (transport) detachOwnedConnection(transport, owned);
   }, [clearTransportStatusSubscription]);
+
+  const publishBorrowedConnection = useCallback(
+    (lease: MultiHostWorkspaceLease) => {
+      const transport = lease.runtime.transport;
+      if (!(transport instanceof SecureSourceTransport)) {
+        lease.release();
+        throw new Error("Workspace host has no secure source transport");
+      }
+      clearTransportStatusSubscription();
+      const previous = activeSecureTransportRef.current;
+      if (previous && previous !== transport) {
+        detachOwnedConnection(previous, ownedConnectionRef.current);
+      }
+      // A route-owned connection may have displaced the pooled one.
+      if (!transport.isAttached(lease.connection)) {
+        transport.attach(lease.connection);
+      }
+      ownedConnectionRef.current = null;
+      borrowedLeaseRef.current = lease;
+      activeSecureTransportRef.current = transport;
+      void primeRemoteRoute(
+        lease.sourceKey,
+        transport,
+        window.location,
+        import.meta.env.BASE_URL,
+      );
+      setActiveSourceKey(lease.sourceKey);
+      connectionRef.current = lease.connection;
+      setError(null);
+      setAutoResumeError(null);
+      setConnection(lease.connection);
+      subscribeToTransportStatus(transport, lease.connection);
+    },
+    [clearTransportStatusSubscription, subscribeToTransportStatus],
+  );
 
   const captureCredential = useCallback(
     async (attempt: number, scope: ResumeScope, session?: StoredSession) => {
@@ -544,6 +643,49 @@ export function RemoteConnectionProvider({ children }: Props) {
       });
     },
     [isCurrentConnectionAttempt],
+  );
+
+  /** Adopt a workspace-served host; the caller owns attempt bookkeeping. */
+  const borrowWorkspaceHost = useCallback(
+    async (attempt: number, host: SavedHost) => {
+      if (!workspace) throw new Error("Multi-host workspace is unavailable");
+      setCurrentRelayUsername(host.relayUsername ?? null);
+      setCurrentRelayUrl(host.relayUrl ?? null);
+      setCurrentDirectUrl(null);
+      activeScopeRef.current = retainScope(
+        activeScopeRef.current,
+        scopeForHost(host),
+      );
+      setCurrentHostId(host.id);
+      // Binds this tab's logout to the credential the pool resumed. Without a
+      // session the pool rejects with sign-in-required instead.
+      if (host.session) {
+        await captureCredential(attempt, scopeForHost(host), host.session);
+      }
+      const current = attemptAbortRef.current;
+      if (current?.attempt !== attempt) {
+        throw new ConnectionAttemptSupersededError();
+      }
+      // Navigating to another host or leaving aborts this wait, so a slow
+      // host never holds the route.
+      const lease = await workspace.acquireHostConnection(
+        host.id,
+        current.controller.signal,
+      );
+      if (!isCurrentConnectionAttempt(attempt)) {
+        lease.release();
+        throw new ConnectionAttemptSupersededError();
+      }
+      publishBorrowedConnection(lease);
+    },
+    [
+      workspace,
+      captureCredential,
+      isCurrentConnectionAttempt,
+      publishBorrowedConnection,
+      setCurrentDirectUrl,
+      setCurrentHostId,
+    ],
   );
 
   // Callback for when connection is lost unexpectedly. The attached
@@ -776,6 +918,7 @@ export function RemoteConnectionProvider({ children }: Props) {
           conn.close();
           throw new ConnectionAttemptSupersededError();
         }
+        unsavedSignInRef.current = rememberMe ? null : conn;
         // Attach the source transport before connected routes render.
         publishConnection(conn);
       } catch (err) {
@@ -804,9 +947,85 @@ export function RemoteConnectionProvider({ children }: Props) {
     ],
   );
 
+  const connectViaWorkspaceHost = useCallback(
+    async (hostId: string) => {
+      const host = getHostById(hostId);
+      if (host?.mode !== "relay") {
+        throw new Error("Saved relay host is unavailable");
+      }
+      const attempt = beginConnectionAttempt();
+      setIsConnecting(true);
+      setError(null);
+      setAutoResumeError(null);
+      setIsIntentionalDisconnect(false);
+      try {
+        await borrowWorkspaceHost(attempt, host);
+      } catch (err) {
+        if (isCurrentConnectionAttempt(attempt)) {
+          setError(err instanceof Error ? err.message : "Connection failed");
+        }
+        throw err;
+      } finally {
+        if (isCurrentConnectionAttempt(attempt)) {
+          setIsConnecting(false);
+        }
+      }
+    },
+    [beginConnectionAttempt, borrowWorkspaceHost, isCurrentConnectionAttempt],
+  );
+
+  // The pool and an owned route connection must not share one source: when
+  // the pool holds the route's host (enabled, checked, or dialed from login
+  // while pooled), switch the route to borrowing it. The pool lends only a
+  // connection on the host's current saved credential, so a fresh sign-in is
+  // never replaced by an older pooled session, and a borrow of a replaced
+  // pooled connection moves to its successor.
+  const workspaceEnabled = useMultiHostWorkspaceEnabled(workspace !== null);
+  useEffect(() => {
+    if (!workspace || !workspaceEnabled) return;
+    const adoptPooledConnection = () => {
+      const borrowed = borrowedLeaseRef.current;
+      if (borrowed) {
+        const warm = workspace.getWarmConnection(borrowed.hostId);
+        if (!warm || warm.connection === borrowed.connection) return;
+        const successor = workspace.borrowHostConnection(borrowed.hostId);
+        if (!successor) return;
+        publishBorrowedConnection(successor);
+        borrowed.release();
+        return;
+      }
+      const owned = connectionRef.current;
+      const hostId = currentHostIdRef.current;
+      const transport = activeSecureTransportRef.current;
+      if (
+        !owned ||
+        !hostId ||
+        !transport ||
+        ownedConnectionRef.current !== owned ||
+        unsavedSignInRef.current === owned
+      ) {
+        return;
+      }
+      const lease = workspace.borrowHostConnection(hostId);
+      if (!lease) return;
+      if (lease.connection === owned || lease.runtime.transport !== transport) {
+        lease.release();
+        return;
+      }
+      publishBorrowedConnection(lease);
+      owned.close();
+    };
+    if (connection) adoptPooledConnection();
+    return workspace.subscribe(adoptPooledConnection);
+  }, [workspace, workspaceEnabled, publishBorrowedConnection, connection]);
+
   const disconnect = useCallback(
     (isIntentional = true) => {
+      // Logout also signs the workspace out of this host instead of leaving
+      // its pooled connection authenticated; a host switch keeps the pool.
+      const loggedOutHostId = isIntentional ? currentHostIdRef.current : null;
       beginConnectionAttempt();
+      if (loggedOutHostId) workspace?.evictHost(loggedOutHostId);
       // Use flushSync to ensure state updates are processed synchronously
       // before any navigation happens. This prevents race conditions where
       // ConnectionGate might redirect back to the host before seeing the disconnect.
@@ -837,6 +1056,7 @@ export function RemoteConnectionProvider({ children }: Props) {
       detachTransport,
       setCurrentHostId,
       setCurrentDirectUrl,
+      workspace,
     ],
   );
 
@@ -887,6 +1107,7 @@ export function RemoteConnectionProvider({ children }: Props) {
 
     const attemptAutoResume = async () => {
       const attempt = beginConnectionAttempt();
+      autoResumeAttemptRef.current = attempt;
       console.log(
         "[RemoteConnection] Attempting auto-resume from stored session",
       );
@@ -917,6 +1138,12 @@ export function RemoteConnectionProvider({ children }: Props) {
             if (scope.mode === "direct") saveHost(host);
           }
         });
+        const workspaceHost =
+          scope.mode === "relay" ? hostForScope(scope) : undefined;
+        if (workspaceHost && workspace?.servesHost(workspaceHost.id)) {
+          await borrowWorkspaceHost(attempt, workspaceHost);
+          return;
+        }
         const owner = await captureCredential(attempt, scope, storedSession);
         let conn: SecureConnection;
 
@@ -992,9 +1219,8 @@ export function RemoteConnectionProvider({ children }: Props) {
         // Attach the source transport before connected routes render.
         publishConnection(conn);
       } catch (err) {
-        if (!isCurrentConnectionAttempt(attempt)) {
-          throw err;
-        }
+        // A superseded attempt settles quietly; its successor owns the state.
+        if (!isCurrentConnectionAttempt(attempt)) return;
         if (currentStored.mode !== "relay") {
           setCurrentHostId(null);
           setCurrentDirectUrl(null);
@@ -1017,6 +1243,7 @@ export function RemoteConnectionProvider({ children }: Props) {
         });
       } finally {
         if (isCurrentConnectionAttempt(attempt)) {
+          autoResumeAttemptRef.current = null;
           setIsConnecting(false);
           setIsAutoResuming(false);
         }
@@ -1027,6 +1254,7 @@ export function RemoteConnectionProvider({ children }: Props) {
   }, [
     autoResumeAttempted,
     beginConnectionAttempt,
+    borrowWorkspaceHost,
     captureCredential,
     handleSessionEstablished,
     handleDisconnect,
@@ -1034,6 +1262,7 @@ export function RemoteConnectionProvider({ children }: Props) {
     publishConnection,
     setCurrentHostId,
     setCurrentDirectUrl,
+    workspace,
   ]);
 
   // Clean up connection on unmount only (not on connection changes)
@@ -1064,6 +1293,7 @@ export function RemoteConnectionProvider({ children }: Props) {
     isIntentionalDisconnect,
     connect,
     connectViaRelay,
+    connectViaWorkspaceHost: workspace ? connectViaWorkspaceHost : undefined,
     disconnect,
     clearAutoResumeError,
     retryAutoResume,

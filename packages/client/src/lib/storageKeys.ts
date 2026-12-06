@@ -78,6 +78,10 @@ export const UI_KEYS = {
   backgroundSessionCreation: "yep-anywhere-background-session-creation",
   questionReminderTurns: "yep-anywhere-question-reminder-turns",
   developerMode: "yep-anywhere-developer-mode",
+  /** Experimental remote-web multi-host workspace; default off. */
+  multiHostWorkspaceEnabled: "yep-anywhere-multi-host-workspace-enabled",
+  /** JSON array of checked saved-host ids; absent means the default set. */
+  multiHostWorkspaceHostIds: "yep-anywhere-multi-host-workspace-host-ids",
   conversationView: "yep-anywhere-conversation-view-enabled",
   workflowTags: "yep-anywhere-workflow-tags-enabled",
   acliCommentary: "yep-anywhere-acli-commentary-enabled",

@@ -41,6 +41,10 @@ export function categorizeResumeError(error: unknown): AutoResumeErrorReason {
         return "other";
     }
   }
+  // The multi-host workspace's typed "sign in again" (no or incomplete saved
+  // session) is an authentication outcome, not an unclassified failure.
+  if (error instanceof Error && error.name === "MultiHostSignInRequiredError")
+    return "auth_failed";
   // Legacy network diagnostics may lack codes. They can classify reachability,
   // but their wording is never evidence for deleting an authentication session.
   const message = error instanceof Error ? error.message.toLowerCase() : "";

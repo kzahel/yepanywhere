@@ -49,7 +49,7 @@
       "maxLines": 1620
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
-      "maxLines": 2095
+      "maxLines": 2081
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
       "maxLines": 1729

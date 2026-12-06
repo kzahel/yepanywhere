@@ -34,6 +34,7 @@ import {
   useHostIdentity,
 } from "./contexts/HostIdentityContext";
 import { InboxProvider } from "./contexts/InboxContext";
+import { MultiHostWorkspaceProvider } from "./contexts/MultiHostWorkspaceContext";
 import {
   RemoteConnectionProvider,
   useRemoteConnection,
@@ -375,7 +376,10 @@ function ApplicationConnectionProvider({ children }: Props) {
       {children}
     </NativeConnectionProvider>
   ) : (
-    <RemoteConnectionProvider>{children}</RemoteConnectionProvider>
+    // Above every route so pooled host connections survive host switches.
+    <MultiHostWorkspaceProvider>
+      <RemoteConnectionProvider>{children}</RemoteConnectionProvider>
+    </MultiHostWorkspaceProvider>
   );
 }
 

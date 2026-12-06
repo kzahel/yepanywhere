@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { connectRelaySocket } from "../connectRelaySocket";
 import { SecureConnection } from "../SecureConnection";
 import { ScriptedResumeSocket, resumeSession } from "./ScriptedResumeSocket";
+
+vi.mock("../connectRelaySocket", async (importActual) => {
+  const actual = await importActual<typeof import("../connectRelaySocket")>();
+  return { connectRelaySocket: vi.fn(actual.connectRelaySocket) };
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -57,4 +63,57 @@ describe.each(["relay", "direct"] as const)("%s resume evidence", (mode) => {
       message: expect.stringContaining("expired"),
     });
   });
+});
+
+it("closes a relay reconnect socket that opens after close()", async () => {
+  const first = new ScriptedResumeSocket();
+  let deliver!: (socket: ScriptedResumeSocket) => void;
+  let reconnectSignal: AbortSignal | undefined;
+  const openSocket = vi.fn((options: { signal?: AbortSignal }) => {
+    reconnectSignal = options.signal;
+    return new Promise<ScriptedResumeSocket>((resolve) => {
+      deliver = resolve;
+    });
+  });
+  const connection = await SecureConnection.forResumeOnlyWithSocket(
+    first,
+    resumeSession,
+    {},
+    { relayUrl: "wss://relay.test/ws", relayUsername: "alpha", openSocket },
+  );
+  first.close(1006, "relay dropped");
+  const fetching = connection.fetch("/auth/status");
+  const settled = expect(fetching).rejects.toBeTruthy();
+  await vi.waitFor(() => expect(openSocket).toHaveBeenCalledOnce());
+
+  connection.close();
+  expect(reconnectSignal?.aborted).toBe(true);
+  const late = new ScriptedResumeSocket();
+  deliver(late);
+
+  await settled;
+  expect(late.readyState).toBe(3);
+  expect(late.sent).toEqual([]);
+  expect(openSocket).toHaveBeenCalledOnce();
+});
+
+it("closes a reconnect socket when close() lands after the relay helper returns it", async () => {
+  const first = new ScriptedResumeSocket();
+  const connection = await SecureConnection.forResumeOnlyWithSocket(
+    first,
+    resumeSession,
+    {},
+    { relayUrl: "wss://relay.test/ws", relayUsername: "alpha" },
+  );
+  const late = new ScriptedResumeSocket();
+  // The helper's own abort check has passed; close() runs before adoption.
+  vi.mocked(connectRelaySocket).mockImplementationOnce(async () => {
+    connection.close();
+    return late;
+  });
+  first.close(1006, "relay dropped");
+
+  await expect(connection.fetch("/auth/status")).rejects.toBeTruthy();
+  expect(late.readyState).toBe(3);
+  expect(late.sent).toEqual([]);
 });

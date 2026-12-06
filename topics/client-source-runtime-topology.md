@@ -285,6 +285,56 @@ fallback.
   five selected hosts. A missing or failed capability probe preserves one
   ordinary `/ws` socket per host, with the same visible behavior.
 
+### Experimental multi-host workspace contract
+
+[Plan 203](../docs/tactical/203-experimental-multi-host-workspace.md) adds a
+default-off remote web workspace. Slice 1 provides the opt-in and the
+persistent pool; later slices add the merged Inbox and host selectors.
+
+- Settings → Development shows the opt-in only in the remote web app. Local
+  mode and the native WebView shell do not offer it.
+- While off, the workspace observes only the opt-in itself. It opens no
+  socket, creates no source runtime, and subscribes to no host selection,
+  saved-host record or activity stream. Local and native modes observe
+  nothing. Single-host routes behave as before.
+- While on, the checked saved relay hosts stay connected in the tab across
+  route and host switches. Without an explicit choice, the checked set is the
+  first five saved relay hosts with a stored session. Checked hosts share the
+  relay mux rules above. When this client's own mux socket has no free slot,
+  the overflow host uses `/ws`. A relay `circuit_limit` refusal is a relay-wide
+  limit and is reported, never bypassed through `/ws`. A relay's mux socket
+  closes once no checked host uses that relay and its last circuit has left.
+- Each checked host independently reports idle, connecting, connected,
+  offline, sign-in-required or error. A failure or expired session for one
+  host does not sign out, redirect or disconnect another. An expired session
+  keeps its host checked as sign-in-required, and a waiting route receives the
+  server's authentication rejection, not a generic failure.
+- A connected host keeps its activity stream current. While it is not the
+  route's host, its Inbox tiers follow its own activity through the
+  source-scoped Inbox query: live collection updates where the server streams
+  them, otherwise a debounced `/inbox` refetch. It shows the
+  `hostIdentity.icon` from that connection's `/settings`, loaded independently
+  of `/inbox`. An offline host shows no icon; the client never invents or
+  persists one.
+- Opening a checked host's route reuses its pooled connection instead of
+  dialing again. Leaving the route or switching host does not close it. A
+  route waiting for a slow host stops waiting when it navigates to another
+  host or unmounts, so it never blocks a healthy peer.
+- Unchecking a host closes it immediately unless a route is using it. In that
+  case the workspace stops its own activity, Inbox and identity work at once,
+  and the connection closes when the route is left. Turning the opt-in off
+  does the same for every host. Logout closes the host's pooled connection
+  and leaves it idle; nothing redials it until a retry, a route opens it, it
+  is re-checked, or it gets a new saved credential.
+- The pool lends only a connection on the host's current saved credential.
+  After a fresh sign-in the old pooled session is replaced, never adopted over
+  the new one, and a late rejection from the old attempt is ignored.
+- A pooled connection that is closed stays closed: a relay reconnect or mux
+  circuit still opening at that moment is closed when it arrives.
+- Saved-host changes reconcile without reconnecting unaffected healthy hosts:
+  a newly signed-in or re-checked host connects, a removed or unchecked host
+  is released, and an unchanged offline host waits for an explicit retry.
+
 ## Concurrent Runtime Cost
 
 This is a mobile-first client. Every live remote runtime is a WebSocket, a

@@ -22,14 +22,16 @@ import {
 } from "../hooks/useRetainedClientQuery";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import { authEvents } from "../lib/authEvents";
-import {
-  createClientQueryKey,
-  type ClientQueryRequestContext,
-} from "../lib/clientQueryController";
+import type { ClientQueryRequestContext } from "../lib/clientQueryController";
 import { isRemoteClient } from "../lib/connection";
 import { catalogLoadState } from "../lib/clientSummaryCollections";
 import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
 import { useInboxResponseSnapshot } from "../lib/clientSummaryStore";
+import {
+  INBOX_COLLECTION_UPDATES_PATH,
+  INBOX_QUERY_KEY,
+  INBOX_REVALIDATE_EVENTS,
+} from "../lib/inboxQuery";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "./SourceRuntimeContext";
@@ -43,23 +45,6 @@ import {
 export type { InboxItem, InboxResponse } from "../api/client";
 export { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 
-const INBOX_QUERY_KEY = createClientQueryKey({
-  endpoint: "inbox",
-});
-const INBOX_REVALIDATE_EVENTS = [
-  "refresh",
-  "reconnect",
-  "process-state-changed",
-  "session-provider-phase-changed",
-  "provider-runtime-status-changed",
-  "session-status-changed",
-  "session-seen",
-  "session-created",
-  "session-metadata-changed",
-  "session-updated",
-  "session-catalog-updated",
-  "project-queue-changed",
-] as const;
 const INBOX_STALE_TIME_MS = 0;
 
 /**
@@ -343,7 +328,7 @@ export function InboxProvider({
   useCollectionUpdates<InboxResponse>({
     runtime,
     key: INBOX_QUERY_KEY,
-    path: "/inbox?summaryMode=retained",
+    path: INBOX_COLLECTION_UPDATES_PATH,
     catalogPresentation: "loading",
     enabled: queryEnabled && isRemoteConnectionReady,
     applySnapshot: applyInboxSnapshot,

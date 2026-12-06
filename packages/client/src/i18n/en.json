@@ -3594,6 +3594,8 @@
   "developmentRelayMonitorOpen": "Open Relay Monitor",
   "developmentRelayDebugTitle": "Relay Debug Logging",
   "developmentRelayDebugDescription": "Log relay requests and responses to the browser console. Useful for debugging connection timeouts.",
+  "developmentMultiHostWorkspaceTitle": "Multi-Host Workspace (Experimental)",
+  "developmentMultiHostWorkspaceDescription": "Experimental. Keeps your checked saved relay hosts connected in this tab, up to 5 per shared relay socket, and enables the merged Inbox and host selectors. Uses more connections and battery while on.",
   "developmentRetainRejectedSrpTitle": "Retain rejected SRP sessions for debugging",
   "developmentRetainRejectedSrpDescription": "Keep rejected resume credentials for up to 72 hours, inspected and retried through the browser debugger. They may still authenticate. Disabling deletes retained copies. Requires Web Locks; expiry is pruned when this browser origin runs.",
   "developmentDiagnosticsTitle": "Browser Diagnostics",

@@ -225,6 +225,11 @@ abstract class MultiplexSourceTransport<TConnection extends MultiplexConnection>
     this.mutableStatus.emit();
   }
 
+  /** Lets co-owners of a shared source detach only the connection they own. */
+  isAttached(connection: TConnection): boolean {
+    return this.connection === connection;
+  }
+
   detach(): void {
     if (this.disposed) return;
     this.connection?.setConnectionManager?.(null);

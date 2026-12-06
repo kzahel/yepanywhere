@@ -63,6 +63,25 @@ export class RelayMuxCircuitOpenError extends Error {
   }
 }
 
+/**
+ * This client's own `/mux` socket has no free circuit slot. Unlike a relay's
+ * `circuit_limit` refusal, which enforces relay-wide limits and must surface,
+ * local exhaustion is overflow that may use a separate `/ws` socket.
+ */
+export class RelayMuxSlotsExhaustedError extends Error {
+  constructor() {
+    super("Relay mux socket has no free circuit slot");
+    this.name = "RelayMuxSlotsExhaustedError";
+  }
+}
+
+/** Whether a relay socket is a logical circuit on a shared `/mux` socket. */
+export function isRelayMuxCircuitSocket(
+  socket: SecureConnectionSocket,
+): boolean {
+  return socket instanceof RelayMuxCircuitSocket;
+}
+
 function abortError(): Error {
   return new DOMException("Relay connection aborted", "AbortError");
 }
@@ -169,24 +188,46 @@ class RelayMuxPhysicalConnection {
   private constructor(
     private readonly ws: WebSocket,
     private readonly onPhysicalClose: () => void,
+    private readonly onIdle: () => void,
   ) {}
 
   static connect(
     url: string,
     createWebSocket: (url: string) => WebSocket,
     onPhysicalClose: () => void,
+    onIdle: () => void = () => {},
+    signal?: AbortSignal,
   ): Promise<RelayMuxPhysicalConnection> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortError());
+        return;
+      }
       const ws = createWebSocket(url);
       ws.binaryType = "arraybuffer";
-      const physical = new RelayMuxPhysicalConnection(ws, onPhysicalClose);
+      const physical = new RelayMuxPhysicalConnection(
+        ws,
+        onPhysicalClose,
+        onIdle,
+      );
       let settled = false;
-      const timeout = setTimeout(() => {
+      const fail = (error: Error) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", handleAbort);
+        reject(error);
+      };
+      // Disposal during the handshake closes the socket now, not at timeout.
+      const handleAbort = () => {
+        fail(abortError());
         ws.close();
-        reject(new Error("Relay mux ready timeout"));
+      };
+      const timeout = setTimeout(() => {
+        fail(new Error("Relay mux ready timeout"));
+        ws.close();
       }, MUX_READY_TIMEOUT_MS);
+      signal?.addEventListener("abort", handleAbort, { once: true });
 
       ws.onmessage = (event) => {
         if (!settled && typeof event.data === "string") {
@@ -195,6 +236,7 @@ class RelayMuxPhysicalConnection {
             if (isRelayMuxReady(message)) {
               settled = true;
               clearTimeout(timeout);
+              signal?.removeEventListener("abort", handleAbort);
               physical.maxCircuits = message.maxCircuits;
               physical.maxFrameBytes = message.maxFrameBytes;
               resolve(physical);
@@ -206,19 +248,11 @@ class RelayMuxPhysicalConnection {
         }
         physical.handleMessage(event);
       };
-      ws.onerror = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(new Error("Failed to connect to relay mux"));
-      };
+      ws.onerror = () => fail(new Error("Failed to connect to relay mux"));
       ws.onclose = (event) => {
         clearTimeout(timeout);
         physical.handleClose(event);
-        if (!settled) {
-          settled = true;
-          reject(new Error("Relay mux closed before ready"));
-        }
+        fail(new Error("Relay mux closed before ready"));
       };
     });
   }
@@ -231,14 +265,19 @@ class RelayMuxPhysicalConnection {
     return !this.closed && this.ws.readyState === WS_OPEN;
   }
 
+  /** Pending plus open circuits, including ones still closing. */
+  get circuitCount(): number {
+    return this.circuits.size + this.pending.size;
+  }
+
   async openCircuit(
     username: string,
     channel: RelayChannel,
     signal?: AbortSignal,
   ): Promise<SecureConnectionSocket> {
     if (!this.isOpen) throw new Error("Relay mux is not connected");
-    if (this.circuits.size + this.pending.size >= this.maxCircuits) {
-      throw new RelayMuxCircuitOpenError("circuit_limit");
+    if (this.circuitCount >= this.maxCircuits) {
+      throw new RelayMuxSlotsExhaustedError();
     }
     const circuitId = this.allocateCircuitId();
     const socket = new RelayMuxCircuitSocket(this, circuitId);
@@ -247,16 +286,18 @@ class RelayMuxPhysicalConnection {
       const handleAbort = () => {
         this.pending.delete(circuitId);
         clearTimeout(timeout);
-        this.sendControl({ type: "mux_close", circuitId });
+        this.cancelPendingCircuit(circuitId);
         socket.remoteClose(1000, "Relay connection aborted");
         reject(abortError());
+        this.checkIdle();
       };
       const timeout = setTimeout(() => {
         this.pending.delete(circuitId);
         signal?.removeEventListener("abort", handleAbort);
-        this.sendControl({ type: "mux_close", circuitId });
+        this.cancelPendingCircuit(circuitId);
         socket.remoteClose(1006, "Waiting for relay circuit timed out");
         reject(new Error("Waiting for relay circuit timed out"));
+        this.checkIdle();
       }, MUX_OPEN_TIMEOUT_MS);
       const pending: PendingCircuit = {
         socket,
@@ -377,6 +418,7 @@ class RelayMuxPhysicalConnection {
         clearTimeout(pending.timeout);
         pending.socket.remoteClose(1008, message.reason);
         pending.reject(new RelayMuxCircuitOpenError(message.reason));
+        this.checkIdle();
         return;
       }
       if (isRelayMuxClosed(message)) {
@@ -439,6 +481,16 @@ class RelayMuxPhysicalConnection {
     this.queues.delete(circuitId);
     this.circuitOrder = this.circuitOrder.filter((id) => id !== circuitId);
     circuit.remoteClose(code, reason);
+    this.checkIdle();
+  }
+
+  /** Best effort: a closing physical socket ends the circuit by itself. */
+  private cancelPendingCircuit(circuitId: number): void {
+    if (this.isOpen) this.sendControl({ type: "mux_close", circuitId });
+  }
+
+  private checkIdle(): void {
+    if (!this.closed && this.circuitCount === 0) this.onIdle();
   }
 
   private sendControl(message: object): void {
@@ -519,17 +571,40 @@ class RelayMuxGroup {
   private physicalOpening: Promise<RelayMuxPhysicalConnection> | null = null;
   private degraded = false;
   private disposed = false;
+  private opens = 0;
   private readonly lifetime = new AbortController();
 
   constructor(
     private readonly endpoints: RelayEndpoints,
     private readonly options: Required<RelayMuxPoolOptions>,
+    private readonly onIdle: () => void = () => {},
   ) {}
+
+  /** No open in flight and no pending or live circuit. */
+  get idle(): boolean {
+    return (
+      this.opens === 0 &&
+      !this.physicalOpening &&
+      (this.physical?.circuitCount ?? 0) === 0
+    );
+  }
 
   async open(
     options: OpenRelayClientSocketOptions,
   ): Promise<SecureConnectionSocket> {
     if (this.disposed) throw abortError();
+    this.opens += 1;
+    try {
+      return await this.openCircuitOrLegacy(options);
+    } finally {
+      this.opens -= 1;
+      if (this.idle) this.onIdle();
+    }
+  }
+
+  private async openCircuitOrLegacy(
+    options: OpenRelayClientSocketOptions,
+  ): Promise<SecureConnectionSocket> {
     const muxAvailable = this.degraded ? false : await this.discover();
     if (this.disposed) throw abortError();
     if (this.degraded || !muxAvailable) {
@@ -557,6 +632,11 @@ class RelayMuxGroup {
         options.signal,
       );
     } catch (error) {
+      // This client's own full mux is overflow: it uses `/ws`. A relay's
+      // `circuit_limit` is a refusal and is not bypassed through `/ws`.
+      if (error instanceof RelayMuxSlotsExhaustedError) {
+        return this.options.openLegacySocket(options);
+      }
       if (
         error instanceof RelayMuxCircuitOpenError ||
         (error instanceof DOMException && error.name === "AbortError")
@@ -612,12 +692,18 @@ class RelayMuxGroup {
     if (this.physicalOpening) return this.physicalOpening;
 
     let opened: RelayMuxPhysicalConnection | null = null;
+    const notifyIdle = () => {
+      if (this.idle) this.onIdle();
+    };
     const opening = RelayMuxPhysicalConnection.connect(
       this.endpoints.muxUrl,
       this.options.createWebSocket,
       () => {
         if (this.physical === opened) this.physical = null;
+        notifyIdle();
       },
+      notifyIdle,
+      this.lifetime.signal,
     );
     const checkedOpening = opening
       .then((physical) => {
@@ -642,6 +728,7 @@ class RelayMuxGroup {
 export class RelayMuxSocketPool {
   private readonly eligibleHostIds = new Set<string>();
   private readonly groups = new Map<string, RelayMuxGroup>();
+  private readonly selectedGroupKeys = new Set<string>();
   private readonly endpointsByHostId = new Map<string, RelayEndpoints>();
   private readonly options: Required<RelayMuxPoolOptions>;
   private disposed = false;
@@ -653,7 +740,19 @@ export class RelayMuxSocketPool {
       fetch: (input, init) => fetchImpl(input, init),
       openLegacySocket: options.openLegacySocket ?? openRelayClientSocket,
     };
+    this.setHosts(hosts);
+  }
 
+  /**
+   * Recompute mux eligibility for a changed host selection. Live circuits are
+   * kept; a relay group no selected host uses closes once its last pending or
+   * live circuit leaves.
+   */
+  setHosts(hosts: readonly SavedHost[]): void {
+    if (this.disposed) return;
+    this.eligibleHostIds.clear();
+    this.endpointsByHostId.clear();
+    this.selectedGroupKeys.clear();
     const hostsByGroup = new Map<
       string,
       Array<{ endpoints: RelayEndpoints; host: SavedHost }>
@@ -682,12 +781,39 @@ export class RelayMuxSocketPool {
       const selected = groupHosts.slice(0, MAX_MUX_HOSTS_PER_GROUP);
       const endpoints = selected[0]?.endpoints;
       if (!endpoints) continue;
-      this.groups.set(key, new RelayMuxGroup(endpoints, this.options));
+      this.selectedGroupKeys.add(key);
+      if (!this.groups.has(key)) {
+        const group: RelayMuxGroup = new RelayMuxGroup(
+          endpoints,
+          this.options,
+          () => this.collectGroup(key, group),
+        );
+        this.groups.set(key, group);
+      }
       for (const { host, endpoints: hostEndpoints } of selected) {
         this.eligibleHostIds.add(host.id);
         this.endpointsByHostId.set(host.id, hostEndpoints);
       }
     }
+    for (const [key, group] of [...this.groups]) this.collectGroup(key, group);
+  }
+
+  /** Physical `/mux` groups currently held, for diagnostics and tests. */
+  get groupCount(): number {
+    return this.groups.size;
+  }
+
+  private collectGroup(key: string, group: RelayMuxGroup): void {
+    if (
+      this.disposed ||
+      this.groups.get(key) !== group ||
+      this.selectedGroupKeys.has(key) ||
+      !group.idle
+    ) {
+      return;
+    }
+    this.groups.delete(key);
+    group.dispose();
   }
 
   createSocketFactory(host: SavedHost): RelaySocketFactory {

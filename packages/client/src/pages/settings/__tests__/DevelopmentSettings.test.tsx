@@ -7,7 +7,13 @@ import {
   __resetDeveloperModeForTest,
   getRelayDebugEnabled,
 } from "../../../hooks/useDeveloperMode";
+import { MultiHostWorkspaceControllerContext } from "../../../contexts/MultiHostWorkspaceControllerContext";
 import { saveHost } from "../../../lib/hostStorage";
+import type { MultiHostWorkspaceController } from "../../../lib/multiHostWorkspace";
+import {
+  readMultiHostWorkspacePreferences,
+  setMultiHostWorkspaceEnabled,
+} from "../../../lib/multiHostWorkspacePreference";
 import { UI_KEYS } from "../../../lib/storageKeys";
 import { DevelopmentSettings } from "../DevelopmentSettings";
 import { SettingsSearchScopeProvider } from "../SettingsSearchContext";
@@ -76,6 +82,8 @@ vi.mock("../../../i18n", () => ({
           developmentRelayMonitorOpen: "Open Relay Monitor",
           developmentRelayDebugTitle: "Relay Debug Logging",
           developmentRelayDebugDescription: "Capture relay traffic",
+          developmentMultiHostWorkspaceTitle: "Multi-Host Workspace",
+          developmentMultiHostWorkspaceDescription: "Keep hosts connected",
           developmentDiagnosticsTitle: "Browser Diagnostics",
           developmentDiagnosticsDescription: "Capture browser logs",
           developmentServiceWorkerTitle: "Service Worker",
@@ -240,6 +248,33 @@ describe("DevelopmentSettings", () => {
     ).toMatchObject({
       relayDebugEnabled: true,
     });
+  });
+
+  it("offers the multi-host workspace opt-in only where the remote web app mounts it", () => {
+    renderSettings();
+    expect(screen.queryByText("Multi-Host Workspace")).toBeNull();
+    cleanup();
+
+    render(
+      <MemoryRouter>
+        <MultiHostWorkspaceControllerContext.Provider
+          value={{} as MultiHostWorkspaceController}
+        >
+          <DevelopmentSettings />
+        </MultiHostWorkspaceControllerContext.Provider>
+      </MemoryRouter>,
+    );
+    const toggle = screen.getByRole("switch", {
+      name: "Multi-Host Workspace",
+    }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(toggle);
+
+    expect(toggle.checked).toBe(true);
+    expect(readMultiHostWorkspacePreferences().enabled).toBe(true);
+    cleanup();
+    setMultiHostWorkspaceEnabled(false);
   });
 
   it("links directly to the configured relay monitor", () => {

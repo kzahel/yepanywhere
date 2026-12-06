@@ -48,6 +48,7 @@ import { getRelayDebugEnabled } from "../../hooks/useDeveloperMode";
 import { getClientVersion } from "../clientVersion";
 import { getOrCreateBrowserProfileId } from "../storageKeys";
 import type { ConnectionManager } from "./ConnectionManager";
+import { connectRelaySocket } from "./connectRelaySocket";
 import {
   openRelayClientSocket,
   type OpenRelayClientSocketOptions,
@@ -227,6 +228,7 @@ export class SecureConnection implements Connection {
   private relayUsername: string | null = null;
   private relayChannel: RelayChannel = DEFAULT_RELAY_CHANNEL;
   private relaySocketFactory: RelaySocketFactory | null = null;
+  private socketLifetime = new AbortController(); // Aborted by close().
 
   // Stored session for resumption (optional)
   private storedSession: StoredSession | null = null;
@@ -1260,29 +1262,7 @@ export class SecureConnection implements Connection {
     });
   }
 
-  /**
-   * Reconnect through relay server and resume SRP session.
-   */
-  private static async connectRelaySocket(
-    relayUrl: string,
-    relayUsername: string,
-    channel: RelayChannel = DEFAULT_RELAY_CHANNEL,
-    openSocket: RelaySocketFactory = openRelayClientSocket,
-  ): Promise<SecureConnectionSocket> {
-    const ws = await openSocket({
-      relayUrl,
-      relayUsername,
-      channel,
-      onOpen: () => {
-        console.log(
-          `[SecureConnection] Relay connected, sending client_connect (${channel})`,
-        );
-      },
-    });
-    console.log("[SecureConnection] Relay paired with server");
-    return ws;
-  }
-
+  /** Reconnect through relay server and resume SRP session. */
   private async reconnectThroughRelay(): Promise<void> {
     if (!this.relayUrl || !this.relayUsername || !this.storedSession) {
       throw new Error("Missing relay config or stored session for reconnect");
@@ -1291,12 +1271,16 @@ export class SecureConnection implements Connection {
     console.log("[SecureConnection] Connecting to relay:", this.relayUrl);
     this.connectionState = "connecting";
 
-    const ws = await SecureConnection.connectRelaySocket(
+    const lifetime = this.socketLifetime.signal;
+    const ws = await connectRelaySocket(
       this.relayUrl,
       this.relayUsername,
       this.relayChannel,
       this.relaySocketFactory ?? openRelayClientSocket,
+      lifetime,
     );
+    if (lifetime.aborted) ws.close(); // close() ran after the helper's check.
+    lifetime.throwIfAborted();
 
     console.log("[SecureConnection] Resuming SRP session on new relay socket");
     ws.onmessage = null;
@@ -1611,7 +1595,7 @@ export class SecureConnection implements Connection {
       throw new Error("Speech relay requires an active relayed session");
     }
 
-    const ws = await SecureConnection.connectRelaySocket(
+    const ws = await connectRelaySocket(
       this.relayUrl,
       this.relayUsername,
       SPEECH_RELAY_CHANNEL,
@@ -1847,6 +1831,8 @@ export class SecureConnection implements Connection {
    * Close the secure connection.
    */
   close(): void {
+    this.socketLifetime.abort();
+    this.socketLifetime = new AbortController();
     this.protocol.close();
 
     this.sessionKey = null;

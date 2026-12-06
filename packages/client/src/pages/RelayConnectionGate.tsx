@@ -23,6 +23,7 @@ import {
   getHostByRelayUsername,
   hostForScope,
 } from "../lib/hostStorage";
+import { useOptionalMultiHostWorkspaceController } from "../contexts/MultiHostWorkspaceControllerContext";
 import { ConnectedAppContent } from "../RemoteApp";
 import { useI18n } from "../i18n";
 
@@ -73,6 +74,7 @@ export function RelayConnectionGate() {
   const {
     connection,
     connectViaRelay,
+    connectViaWorkspaceHost,
     isAutoResuming,
     autoResumeError,
     setCurrentHostId,
@@ -83,6 +85,7 @@ export function RelayConnectionGate() {
     disconnect,
   } = useRemoteConnection();
 
+  const workspace = useOptionalMultiHostWorkspaceController();
   const [state, setState] = useState<ConnectionState>("checking");
   const [error, setError] = useState<AutoResumeError | null>(null);
   const [lastConnectedRelayUsername, setLastConnectedRelayUsername] = useState<
@@ -156,15 +159,20 @@ export function RelayConnectionGate() {
       setDismissedError(null);
       setCurrentHostId(host.id);
 
-      void connectViaRelay({
-        relayUrl: host.relayUrl,
-        relayUsername: host.relayUsername ?? targetRelayUsername,
-        srpUsername: host.srpUsername,
-        srpPassword: "",
-        rememberMe: true,
-        onStatusChange: () => {},
-        session: host.session,
-      })
+      // A host the multi-host workspace keeps warm is borrowed, not dialed.
+      const connecting =
+        connectViaWorkspaceHost && workspace?.servesHost(host.id)
+          ? connectViaWorkspaceHost(host.id)
+          : connectViaRelay({
+              relayUrl: host.relayUrl,
+              relayUsername: host.relayUsername ?? targetRelayUsername,
+              srpUsername: host.srpUsername,
+              srpPassword: "",
+              rememberMe: true,
+              onStatusChange: () => {},
+              session: host.session,
+            });
+      void connecting
         .then(() => {
           if (
             connectionAttemptRef.current !== attempt ||
@@ -194,7 +202,7 @@ export function RelayConnectionGate() {
           setState("error");
         });
     },
-    [connectViaRelay, setCurrentHostId],
+    [connectViaRelay, connectViaWorkspaceHost, setCurrentHostId, workspace],
   );
 
   useEffect(() => {
@@ -266,8 +274,16 @@ export function RelayConnectionGate() {
       return;
     }
 
-    // If auto-resume is in progress, wait for it
-    if (isAutoResuming) {
+    // If auto-resume is in progress, wait for it — unless it is borrowing a
+    // different workspace host, which this route then supersedes rather than
+    // waiting on a slow peer.
+    const autoResumeBorrowsOtherHost =
+      !!workspace &&
+      !!currentHostId &&
+      workspace.servesHost(currentHostId) &&
+      !!currentRelayUsername &&
+      currentRelayUsername !== relayUsername;
+    if (isAutoResuming && !autoResumeBorrowsOtherHost) {
       console.log(
         `[RelayConnectionGate] Auto-resume in progress, waiting... (relayUsername="${relayUsername}")`,
       );
@@ -328,6 +344,7 @@ export function RelayConnectionGate() {
     startRelayConnection,
     setCurrentHostId,
     getRouteHost,
+    workspace,
   ]);
 
   const retryConnection = () => {

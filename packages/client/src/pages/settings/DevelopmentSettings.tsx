@@ -3,6 +3,7 @@ import developmentStyles from "./DevelopmentSettings.module.css";
 import aboutStyles from "./AboutSettings.module.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSchemaValidationContext } from "../../contexts/SchemaValidationContext";
+import { useOptionalMultiHostWorkspaceController } from "../../contexts/MultiHostWorkspaceControllerContext";
 import { useOptionalRemoteConnection } from "../../contexts/RemoteConnectionContext";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
@@ -10,6 +11,10 @@ import { Button, buttonClassName } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { useDeveloperMode } from "../../hooks/useDeveloperMode";
+import {
+  setMultiHostWorkspaceEnabled,
+  useMultiHostWorkspaceEnabled,
+} from "../../hooks/useMultiHostWorkspacePreference";
 import { useReloadNotifications } from "../../hooks/useReloadNotifications";
 import { useSchemaValidation } from "../../hooks/useSchemaValidation";
 import { useServerSettings } from "../../hooks/useServerSettings";
@@ -70,6 +75,13 @@ export function DevelopmentSettings() {
   const relayMonitorUrl = currentRelayUrl
     ? relayEndpoints(currentRelayUrl)?.statsUrl
     : undefined;
+  // Only the remote web app mounts the workspace; local and native do not.
+  const multiHostWorkspaceAvailable =
+    useOptionalMultiHostWorkspaceController() !== null;
+  // Local and native modes observe no workspace preference at all.
+  const multiHostWorkspaceEnabled = useMultiHostWorkspaceEnabled(
+    multiHostWorkspaceAvailable,
+  );
   useSettingsPaneTitle(t("developmentSectionTitle"));
   const {
     isManualReloadMode,
@@ -104,6 +116,7 @@ export function DevelopmentSettings() {
             relayDebugEnabled,
             retainRejectedSrpSessions,
             remoteLogCollectionEnabled,
+            multiHostWorkspaceEnabled,
             sessionScrollBehaviorMode,
             serviceWorkerEnabled: serverSettings.serviceWorkerEnabled ?? true,
           }
@@ -113,6 +126,7 @@ export function DevelopmentSettings() {
       relayDebugEnabled,
       retainRejectedSrpSessions,
       remoteLogCollectionEnabled,
+      multiHostWorkspaceEnabled,
       serverSettings,
       sessionScrollBehaviorMode,
     ],
@@ -123,6 +137,9 @@ export function DevelopmentSettings() {
       setRelayDebugEnabled(snapshot.relayDebugEnabled);
       setRetainRejectedSrpSessions(snapshot.retainRejectedSrpSessions);
       setRemoteLogCollectionEnabled(snapshot.remoteLogCollectionEnabled);
+      if (multiHostWorkspaceAvailable) {
+        setMultiHostWorkspaceEnabled(snapshot.multiHostWorkspaceEnabled);
+      }
       setSessionScrollBehaviorMode(snapshot.sessionScrollBehaviorMode);
       void updateServerSetting(
         "serviceWorkerEnabled",
@@ -134,6 +151,7 @@ export function DevelopmentSettings() {
       setRelayDebugEnabled,
       setRetainRejectedSrpSessions,
       setRemoteLogCollectionEnabled,
+      multiHostWorkspaceAvailable,
       setSessionScrollBehaviorMode,
       updateServerSetting,
     ],
@@ -262,6 +280,24 @@ export function DevelopmentSettings() {
             onCheckedChange={(checked) => setRetainRejectedSrpSessions(checked)}
           />
         </SettingsItem>
+        {multiHostWorkspaceAvailable && (
+          <SettingsItem
+            label={t("developmentMultiHostWorkspaceTitle")}
+            description={t("developmentMultiHostWorkspaceDescription")}
+            doc={{
+              path: "topics/client-source-runtime-topology.md#experimental-multi-host-workspace-contract",
+              label: "multi-host workspace",
+            }}
+          >
+            <Switch
+              aria-label={t("developmentMultiHostWorkspaceTitle")}
+              checked={multiHostWorkspaceEnabled}
+              onCheckedChange={(checked) =>
+                setMultiHostWorkspaceEnabled(checked)
+              }
+            />
+          </SettingsItem>
+        )}
         <SettingsItem
           label={t("developmentServiceWorkerTitle")}
           description={t("developmentServiceWorkerDescription")}
