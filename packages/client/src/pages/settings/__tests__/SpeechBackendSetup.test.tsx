@@ -75,7 +75,13 @@ describe("SpeechBackendSetup", () => {
     );
     const gpu = await screen.findByRole("switch", { name: "GPU" });
     fireEvent.click(gpu);
-    await waitFor(() => expect((gpu as HTMLInputElement).checked).toBe(true));
+    // The switch checks optimistically; wait for the receipt to clear the
+    // in-flight save, which otherwise disables the backend switches below.
+    await waitFor(() => {
+      expect((gpu as HTMLInputElement).disabled).toBe(false);
+      expect(status.whisperGpu).toBe(true);
+    });
+    expect((gpu as HTMLInputElement).checked).toBe(true);
     expect(transport.fetch).toHaveBeenCalledWith(
       "/speech/backends/ya-whisper/gpu",
       {
