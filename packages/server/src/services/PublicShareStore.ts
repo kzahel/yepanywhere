@@ -24,6 +24,7 @@ import {
 import {
   PublicShareRevisionLimitError,
   PublicShareRevisionRepository,
+  type CommitPublicShareRevisionOptions,
   type PublicShareCompressedChunk,
   type PublicShareLinkedFileMode,
   type PublicSharePresentation,
@@ -93,9 +94,7 @@ export interface PublicShareStoredCapture {
   sourceRevision: string;
   presentation?: PublicSharePresentation;
   projectRoot?: string;
-  derivePresentationFromProjectRoot?: (
-    projectRoot: string,
-  ) => Promise<PublicSharePresentation>;
+  derivePresentationFromProjectRoot?: CommitPublicShareRevisionOptions["derivePresentationFromProjectRoot"];
   validateBeforeAuthority: () => Promise<void>;
 }
 

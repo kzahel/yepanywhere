@@ -661,6 +661,7 @@ describe("SessionShareModal", () => {
     });
 
     fireEvent.click(createButton);
+    expect(screen.getByText("Creating frozen link…")).toBeTruthy();
     expect(scopeFilter.getAttribute("aria-disabled")).toBe("true");
     expect(copy).toHaveProperty("disabled", true);
     expect(prepare).toHaveProperty("disabled", true);
@@ -678,6 +679,7 @@ describe("SessionShareModal", () => {
       secretBits: 512,
     });
     await waitFor(() => expect(createButton).toHaveProperty("disabled", false));
+    expect(screen.queryByText("Creating frozen link…")).toBeNull();
   });
 
   it("offers scoped type revokes before inventory resolves", () => {

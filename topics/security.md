@@ -542,11 +542,10 @@ login-gated local routes.
 Public authorization follows captured share-visible links; it is not a general
 filesystem discovery facility:
 
-- A frozen revision attempts a whole-project copy-on-write clone only when the
-  actual project/app-data filesystem pair supports it. The clone is private
-  app-data storage and does not authorize its unlinked contents. Authorized
-  frozen file views resolve from the clone, so later source changes do not
-  change those bytes.
+- A frozen revision makes private copy-on-write copies of transcript-linked
+  project files and the files referenced by captured documents. The viewer
+  reads the captured bytes through the revision's saved list of allowed paths.
+  Capture skips unrelated files and directories.
 - When CoW cloning is unsupported, retain the current behavior of resolving an
   authorized frozen link against the live project rather than making an
   unbounded physical worktree copy. Both the owner creation flow and public
@@ -558,9 +557,11 @@ filesystem discovery facility:
   by the public viewer. A frozen share may replay path-existence link decisions
   that were already known when captured, but it never answers new existence
   queries.
-- The current transitive render-asset allowance is computed live from the
-  referenced Markdown/HTML source. A CoW-backed frozen view resolves it within
-  that frozen tree; a live-file fallback carries the same warning.
+- A live session share checks render assets against the referenced Markdown
+  or HTML source. A CoW-backed frozen share follows document links
+  recursively, reading only captured copies to decide which other project
+  files to include. [Frozen project files](public-share-persistence.md#frozen-project-files)
+  specifies the document types and limits.
 - Public endpoints should use captured opaque targets or exact allowed entries,
   not raw absolute paths, `..` traversal, or symlink-sensitive filesystem
   resolution chosen by the browser.

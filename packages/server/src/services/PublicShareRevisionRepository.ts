@@ -94,6 +94,7 @@ export interface CommitPublicShareRevisionOptions {
   projectRoot?: string;
   derivePresentationFromProjectRoot?: (
     projectRoot: string,
+    captureFile: (relativePath: string) => Promise<void>,
   ) => Promise<PublicSharePresentation>;
   capturedAt: string;
 }
@@ -191,44 +192,39 @@ function sameEntryVersion(before: Stats, after: Stats): boolean {
   );
 }
 
-async function cloneTreeCopyOnWrite(
+async function captureLinkedProjectFiles(
   sourceRoot: string,
   destinationRoot: string,
   excludedRoot: string,
+  direct: PublicSharePresentation,
+  derivePresentation: CommitPublicShareRevisionOptions["derivePresentationFromProjectRoot"],
   hooks: PublicShareRevisionRepositoryHooks,
-): Promise<PublicShareLinkedFileMode> {
+): Promise<{
+  linkedFileMode: PublicShareLinkedFileMode;
+  presentation: PublicSharePresentation;
+}> {
+  const fallback = { linkedFileMode: "live" as const, presentation: direct };
   const descriptorRoot = cowDescriptorRoot();
   if (
     !descriptorRoot ||
     typeof fsConstants.O_NOFOLLOW !== "number" ||
     typeof fsConstants.O_DIRECTORY !== "number"
   ) {
-    return "live";
+    return fallback;
   }
 
   const canonicalSourceRoot = await fs.realpath(sourceRoot);
   const canonicalExcludedRoot = await fs.realpath(excludedRoot);
-  const excludedRelative = path.relative(
-    canonicalSourceRoot,
-    canonicalExcludedRoot,
-  );
-  if (excludedRelative === "") return "live";
-  const excludedPath =
-    !excludedRelative.startsWith(`..${path.sep}`) &&
-    excludedRelative !== ".." &&
-    !path.isAbsolute(excludedRelative)
-      ? canonicalExcludedRoot
-      : null;
+  if (canonicalSourceRoot === canonicalExcludedRoot) return fallback;
   const sourceRootBefore = await fs.lstat(canonicalSourceRoot);
   await ensurePrivateDirectory(destinationRoot);
-  let rootHandle: fs.FileHandle | undefined;
+  const entryOpenFlags =
+    fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
+  const rootHandle = await fs.open(
+    canonicalSourceRoot,
+    entryOpenFlags | fsConstants.O_DIRECTORY,
+  );
   try {
-    const entryOpenFlags =
-      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
-    rootHandle = await fs.open(
-      canonicalSourceRoot,
-      entryOpenFlags | fsConstants.O_DIRECTORY,
-    );
     const rootHandleStats = await rootHandle.stat();
     if (
       !rootHandleStats.isDirectory() ||
@@ -237,63 +233,76 @@ async function cloneTreeCopyOnWrite(
       throw new Error("Public share project changed during capture");
     }
 
-    const visit = async (
+    const copyLinkedFile = async (
       sourceDirectory: fs.FileHandle,
-      relativeDirectory: readonly string[],
-      destination: string,
+      components: string[],
+      index: number,
     ): Promise<void> => {
-      const directoryBefore = await sourceDirectory.stat();
-      if (!directoryBefore.isDirectory()) {
-        throw new Error("Public share project changed during capture");
-      }
-      const sourceDirectoryPath = path.join(
+      const component = components[index]!;
+      const descriptorPath = path.join(
         descriptorRoot,
         String(sourceDirectory.fd),
+        component,
       );
-      const entries = await fs.readdir(sourceDirectoryPath, {
-        withFileTypes: true,
-      });
-      for (const entry of entries) {
-        if (entry.name === ".git" || entry.isSymbolicLink()) continue;
-        if (!entry.isDirectory() && !entry.isFile()) continue;
-        const relativePath = [...relativeDirectory, entry.name];
-        const sourcePath = path.join(canonicalSourceRoot, ...relativePath);
-        if (excludedPath && path.resolve(sourcePath) === excludedPath) continue;
-        await hooks.beforeCowEntryOpen?.(sourcePath);
-
-        const descriptorPath = path.join(sourceDirectoryPath, entry.name);
-        const entryHandle = await fs.open(descriptorPath, entryOpenFlags);
-        try {
-          const entryBefore = await entryHandle.stat();
-          const destinationPath = path.join(destination, entry.name);
-          if (entryBefore.isDirectory()) {
-            await ensurePrivateDirectory(destinationPath);
-            await visit(entryHandle, relativePath, destinationPath);
-          } else if (entryBefore.isFile()) {
-            await fs.copyFile(
-              path.join(descriptorRoot, String(entryHandle.fd)),
-              destinationPath,
-              fsConstants.COPYFILE_FICLONE_FORCE,
-            );
-            const entryAfter = await entryHandle.stat();
-            if (!sameEntryVersion(entryBefore, entryAfter)) {
-              throw new Error("Public share project changed during capture");
-            }
-            await enforceOwnerOnlyPathPermissionsStrict(
-              destinationPath,
-              "file",
-            );
-          }
-        } finally {
-          await entryHandle.close();
+      const sourcePath = path.join(
+        canonicalSourceRoot,
+        ...components.slice(0, index + 1),
+      );
+      if (sourcePath === canonicalExcludedRoot) return;
+      const before = await fs
+        .lstat(descriptorPath)
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENAMETOOLONG")
+            return null;
+          throw error;
+        });
+      const final = index === components.length - 1;
+      if (!before || !(final ? before.isFile() : before.isDirectory())) return;
+      await hooks.beforeCowEntryOpen?.(sourcePath);
+      const handle = await fs.open(descriptorPath, entryOpenFlags);
+      try {
+        if (!sameEntryVersion(before, await handle.stat())) {
+          throw new Error("Public share project changed during capture");
         }
-      }
-      const directoryAfter = await sourceDirectory.stat();
-      if (!sameEntryVersion(directoryBefore, directoryAfter)) {
-        throw new Error("Public share project changed during capture");
+        if (final) {
+          const destination = path.join(destinationRoot, ...components);
+          await ensurePrivateDirectory(path.dirname(destination));
+          await fs.copyFile(
+            path.join(descriptorRoot, String(handle.fd)),
+            destination,
+            fsConstants.COPYFILE_FICLONE_FORCE,
+          );
+          await enforceOwnerOnlyPathPermissionsStrict(destination, "file");
+        } else {
+          await copyLinkedFile(handle, components, index + 1);
+        }
+        if (!sameEntryVersion(before, await handle.stat())) {
+          throw new Error("Public share project changed during capture");
+        }
+      } finally {
+        await handle.close();
       }
     };
-    await visit(rootHandle, [], destinationRoot);
+    const attempted = new Set<string>();
+    const captureFile = async (relativePath: string) => {
+      if (attempted.has(relativePath)) return;
+      attempted.add(relativePath);
+      const components = relativePath.split("/");
+      if (
+        relativePath.includes("\0") ||
+        components.some(
+          (part) => !part || part === "." || part === ".." || part === ".git",
+        )
+      ) {
+        return;
+      }
+      await copyLinkedFile(rootHandle, components, 0);
+    };
+    for (const path of direct.authorizedPaths) await captureFile(path);
+    const presentation = derivePresentation
+      ? await derivePresentation(destinationRoot, captureFile)
+      : direct;
+    for (const path of presentation.authorizedPaths) await captureFile(path);
     const sourceRootAfter = await fs.lstat(canonicalSourceRoot);
     const rootHandleAfter = await rootHandle.stat();
     if (
@@ -302,17 +311,17 @@ async function cloneTreeCopyOnWrite(
     ) {
       throw new Error("Public share project changed during capture");
     }
-    return "cow";
+    return { linkedFileMode: "cow", presentation };
   } catch (error) {
     if (
       UNSUPPORTED_COW_CODES.has((error as NodeJS.ErrnoException).code ?? "")
     ) {
       await fs.rm(destinationRoot, { recursive: true });
-      return "live";
+      return fallback;
     }
     throw error;
   } finally {
-    await rootHandle?.close();
+    await rootHandle.close();
   }
 }
 
@@ -874,21 +883,14 @@ export class PublicShareRevisionRepository {
       };
       if (options.projectRoot) {
         const capturedProjectRoot = path.join(temporaryDirectory, "project");
-        linkedFileMode = await cloneTreeCopyOnWrite(
+        ({ linkedFileMode, presentation } = await captureLinkedProjectFiles(
           options.projectRoot,
           capturedProjectRoot,
           this.root,
+          presentation,
+          options.derivePresentationFromProjectRoot,
           this.hooks,
-        );
-        if (
-          linkedFileMode === "cow" &&
-          options.derivePresentationFromProjectRoot
-        ) {
-          presentation =
-            await options.derivePresentationFromProjectRoot(
-              capturedProjectRoot,
-            );
-        }
+        ));
       }
       contentHash.update("\0presentation\0");
       contentHash.update(serializePublicSharePresentation(presentation));

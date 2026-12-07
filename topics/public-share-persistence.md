@@ -126,7 +126,7 @@ public-shares/
 │     └─ frozen/<revision-id>/
 │        ├─ session.json.gz
 │        ├─ presentation.json
-│        └─ project/                   optional CoW project-tree clone
+│        └─ project/                   CoW copies of share-visible project files
 └─ migration.json
 ```
 
@@ -189,19 +189,20 @@ selected project or its Git metadata.
 
 ## Frozen project files
 
-When a frozen revision is created, YA attempts the platform's project-tree
-copy-on-write clone on the actual project/app-data filesystem pair. Inferring
-support from an OS name is insufficient. A successful clone supplies as-of file
-bytes without an eager full physical copy.
+YA copies the project files named by the immutable transcript into private
+revision storage using filesystem copy-on-write. It follows references
+recursively through captured Markdown (including Quarto and MDX), HTML, XHTML,
+and CSS. A page can link a stylesheet that imports another stylesheet that
+names a font. Each path is visited once. Across the revision, YA reads up to
+200 documents of at most 1 MiB each and adds up to 2,000 referenced paths
+beyond those named directly by the transcript. Capture
+opens each selected path from the project root and skips unrelated directory
+entries, including dependency environments and build outputs. A linked file
+in one of those directories is still eligible.
 
-The clone is storage, not authority. Direct paths come from the immutable
-transcript projection. Transitive Markdown/HTML render references are derived
-only after a successful clone, by reading the completed clone rather than a
-pre-clone live-project scan; a reference removed before the clone therefore
-cannot authorize an unrelated file that merely remains in the captured tree.
-Public file views remain limited to those captured paths and bounded render
-assets; unlinked clone content is never exposed. Git metadata is not a public
-asset.
+The viewer can open only paths in the revision's saved authorization list.
+A file missing at capture stays unavailable in a CoW-backed revision.
+Git metadata is excluded.
 
 Symlinks are omitted from a successful clone. Preserving one could escape the
 immutable tree and expose current external bytes while the revision claimed
@@ -366,7 +367,8 @@ it does not switch to the centered or bottom modal placement. Each type row
 keeps its actions available before inventory resolves. Its green `+` is the
 sole session-link creation affordance in the manager: it creates that kind of
 link, enables its filter, copies it, refreshes inventory, and highlights the
-created row. Strong red `×` actions beside all five selectors use an inline
+created row. The manager displays “Creating frozen link…” while the frozen
+request is pending. Strong red `×` actions beside all five selectors use an inline
 two-step flow. A location `×` selects that location and both types; a type `×`
 keeps the selected location and isolates that type. The first click therefore
 makes the visible inventory exactly the set that a second click will revoke,

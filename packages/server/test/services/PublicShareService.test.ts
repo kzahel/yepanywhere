@@ -1341,6 +1341,10 @@ describe("PublicShareService", () => {
       capture: {
         ...(await captureSession(service)),
         projectRoot,
+        presentation: {
+          version: 1,
+          authorizedPaths: ["external-link.txt", "note.txt"],
+        },
       },
     });
     const record = service.getRecordBySecret(secret)!;
@@ -1357,6 +1361,28 @@ describe("PublicShareService", () => {
     } else {
       expect(record.linkedFileMode).toBe("live");
     }
+  });
+
+  it("does not enter unrelated directories to freeze a transcript", async () => {
+    const projectRoot = path.join(testDir, "project");
+    await fs.mkdir(path.join(projectRoot, ".pixi", "envs"), {
+      recursive: true,
+    });
+    const store = new PublicShareStore(testDir, {
+      beforeCowEntryOpen: (candidate) => {
+        throw new Error(`Unexpected project entry: ${candidate}`);
+      },
+    });
+    await store.initialize();
+    await store.createGrant({
+      secretHash: secretHash("transcript-only"),
+      mode: "frozen",
+      source: { projectId, sessionId: "session-1" },
+      title: null,
+      initialPrompt: null,
+      capture: { ...(await captureSession(service)), projectRoot },
+    });
+    expect(store.getAllGrants()).toHaveLength(1);
   });
 
   it.each(["file", "directory"] as const)(
@@ -1420,7 +1446,12 @@ describe("PublicShareService", () => {
           capture: {
             ...capture,
             projectRoot,
-            presentation: { version: 1, authorizedPaths: [entryName] },
+            presentation: {
+              version: 1,
+              authorizedPaths: [
+                entryKind === "directory" ? "assets/safe.txt" : entryName,
+              ],
+            },
           },
         }),
       ).rejects.toThrow(/ELOOP|symbolic link|too many symbolic links/i);
@@ -1491,8 +1522,11 @@ describe("PublicShareService", () => {
         fs.readFile(path.join(capturedProjectRoot!, "report.md"), "utf8"),
       ).resolves.toBe("![current](current.png)\n");
       await expect(
-        fs.readFile(path.join(capturedProjectRoot!, "secret.png"), "utf8"),
-      ).resolves.toBe("secret");
+        fs.readFile(path.join(capturedProjectRoot!, "current.png"), "utf8"),
+      ).resolves.toBe("current");
+      await expect(
+        fs.stat(path.join(capturedProjectRoot!, "secret.png")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
       await expect(
         service.getFrozenPresentation(record, "viewer-clone"),
       ).resolves.toEqual({
@@ -1526,6 +1560,7 @@ describe("PublicShareService", () => {
       capture: {
         ...(await captureSession(service)),
         projectRoot,
+        presentation: { version: 1, authorizedPaths: ["note.txt"] },
       },
     });
 
@@ -1536,6 +1571,7 @@ describe("PublicShareService", () => {
       capture: {
         ...(await captureSession(service)),
         projectRoot,
+        presentation: { version: 1, authorizedPaths: ["note.txt"] },
       },
     });
 

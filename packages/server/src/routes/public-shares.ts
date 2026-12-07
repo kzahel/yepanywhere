@@ -1,5 +1,6 @@
 import {
   DEFAULT_RELAY_URL,
+  LINKED_SITE_LIMITS,
   PUBLIC_SHARE_INITIAL_PROMPT_MAX_LENGTH,
   PUBLIC_SHARE_MEDIA_ASSET_EXTENSIONS,
   PUBLIC_SHARE_LIVE_SESSION_CHUNKS_CAPABILITY,
@@ -15,9 +16,12 @@ import {
   type RevokePublicSessionSharesResponse,
   type LinkedSite,
   type UrlProjectId,
+  findLinkedReferences,
   isUrlProjectId,
+  linkedDocumentKind,
   normalizeRelayUrl,
   parseLineColumn,
+  resolveLinkedReference,
 } from "@yep-anywhere/shared";
 import { basename, dirname, extname, posix, win32 } from "node:path";
 import type { Context } from "hono";
@@ -918,55 +922,44 @@ function buildDirectPublicSharePresentation(
 
 async function extendPublicSharePresentationFromProjectRoot(
   directPresentation: { version: 1; authorizedPaths: string[] },
-  projectRoot: string,
+  capturedRoot: string,
   projectId: UrlProjectId,
+  projectRoot: string,
+  captureFile: (relativePath: string) => Promise<void>,
 ): Promise<{ version: 1; authorizedPaths: string[] }> {
   const authorizedPaths = new Set(directPresentation.authorizedPaths);
-  const sourcePaths = [...authorizedPaths].filter((sourcePath) =>
-    hasPublicShareExtension(sourcePath, PUBLIC_SHARE_RENDER_SOURCE_EXTENSIONS),
-  );
-  for (const sourcePath of sourcePaths.slice(0, 50)) {
-    try {
-      const content = await readPublicShareRenderSource(
-        projectRoot,
-        sourcePath,
-      );
-      if (content === null) continue;
-      for (const reference of extractLocalRenderReferences(content)) {
-        const normalized = normalizeRenderReferencePath(
-          reference,
-          sourcePath,
-          projectRoot,
-          projectId,
-        );
-        if (normalized) authorizedPaths.add(normalized);
-      }
-    } catch {
-      // A disappearing captured render source contributes no transitive grant.
+  const limit = authorizedPaths.size + LINKED_SITE_LIMITS.maxFiles;
+  let documents = 0;
+  // Set iteration visits newly reached paths in discovery order, once each.
+  for (const sourcePath of authorizedPaths) {
+    if (
+      documents >= LINKED_SITE_LIMITS.maxDocuments ||
+      authorizedPaths.size >= limit
+    )
+      break;
+    const kind = linkedDocumentKind(sourcePath);
+    if (!kind) continue;
+    await captureFile(sourcePath);
+    const content = await readPublicShareRenderSource(capturedRoot, sourcePath);
+    if (content === null) continue;
+    documents++;
+    for (const reference of findLinkedReferences(content, kind)) {
+      const normalized = reference.startsWith("/")
+        ? normalizeRenderReferencePath(
+            reference,
+            sourcePath,
+            projectRoot,
+            projectId,
+          )
+        : resolveLinkedReference(`/${sourcePath}`, "/", reference)?.slice(1);
+      if (normalized) authorizedPaths.add(normalized);
+      if (authorizedPaths.size >= limit) break;
     }
   }
   return {
     version: 1,
     authorizedPaths: [...authorizedPaths].sort(),
   };
-}
-
-export async function buildPublicSharePresentation(
-  session: AppSession,
-  projectRoot: string,
-  projectId: UrlProjectId,
-  dataDir?: string,
-): Promise<{ version: 1; authorizedPaths: string[] }> {
-  return await extendPublicSharePresentationFromProjectRoot(
-    buildDirectPublicSharePresentation(
-      session,
-      projectRoot,
-      projectId,
-      dataDir,
-    ),
-    projectRoot,
-    projectId,
-  );
 }
 
 function escapeRegExp(value: string): string {
@@ -1320,11 +1313,13 @@ export async function captureCompletePublicShare(
     ...capture,
     projectRoot,
     presentation,
-    derivePresentationFromProjectRoot: (capturedProjectRoot: string) =>
+    derivePresentationFromProjectRoot: (capturedProjectRoot, captureFile) =>
       extendPublicSharePresentationFromProjectRoot(
         presentation,
         capturedProjectRoot,
         projectId,
+        projectRoot,
+        captureFile,
       ),
   };
 }

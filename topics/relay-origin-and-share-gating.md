@@ -393,14 +393,12 @@ distinction, with live copy identifying that the conversation can continue.
 
 Share-scoped file requests are allowed only for paths already visible or
 explicitly linked from shared session content and for bounded transitive
-render assets from visible Markdown/HTML sources. A frozen revision attempts a
-whole-project copy-on-write snapshot only when the actual source/app-data
-filesystem pair supports it. Direct paths come from the immutable transcript;
-transitive render references are read from the completed clone, never inferred
-from a pre-clone live-project scan. That clone does not broaden authorization
-beyond the captured path set, and symlinks are omitted so a clone cannot escape
-to later external bytes while claiming frozen semantics. When CoW cloning is unsupported, frozen shares retain
-the current behavior of reading an authorized path from the live project and
+render assets from visible documents. A frozen revision copies linked files
+using filesystem copy-on-write. It takes direct paths from the immutable
+transcript and follows further references recursively from captured Markdown,
+Quarto, HTML, and CSS documents within the project.
+Capture skips unrelated directories and symlinks. When CoW cloning is
+unsupported, frozen shares read an authorized path from the live project and
 both owner and viewer see a persistent warning that later file contents may be
 exposed. An unexpected clone failure must not silently select that fallback.
 

@@ -847,6 +847,11 @@ function SourcePublicShareManagerModal({
         </aside>
 
         <div className={styles.managerMain}>
+          {operationWorking === "create:frozen" && (
+            <Banner tone="info" role="status" compact>
+              {t("publicShareCreatingFrozen")}
+            </Banner>
+          )}
           {operationError && (
             <PublicShareFeedback tone="error">
               {operationError}

@@ -1746,6 +1746,7 @@
   "sessionShareUrlLabel": "Share link",
   "publicShareUntitled": "Untitled session",
   "publicShareLoading": "Loading share...",
+  "publicShareCreatingFrozen": "Creating frozen link…",
   "publicShareUnavailable": "Share not found or unavailable",
   "publicShareMissingRelay": "Share link is missing relay information",
   "publicShareLocalFileLinksUnavailable": "This file link is outside the public share.",

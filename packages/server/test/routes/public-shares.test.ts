@@ -28,7 +28,7 @@ import { getLogger } from "../../src/logging/logger.js";
 import {
   createPublicSharePublicRoutes,
   createPublicShareRoutes,
-  buildPublicSharePresentation,
+  captureCompletePublicShare,
 } from "../../src/routes/public-shares.js";
 import { createPublicShareManagementFreezeRoutes } from "../../src/routes/public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "../../src/routes/public-share-management.js";
@@ -950,10 +950,37 @@ describe("public share public routes", () => {
     expect(response.status).toBe(404);
   });
 
-  it("serves files mentioned in the public share transcript", async () => {
+  it("serves mentioned files and recursively freezes their linked assets", async () => {
     const projectRoot = path.join(testDir, "project");
     const publicProjectId = toUrlProjectId(projectRoot);
     const linkedPath = path.join(projectRoot, "ui-report", "README.md");
+    const reportDir = path.dirname(linkedPath);
+    await fs.mkdir(reportDir);
+    await fs.writeFile(
+      linkedPath,
+      "![plot][figure]\n\n[figure]: plot.png\n\n{{< include appendix.qmd >}}",
+    );
+    await fs.writeFile(
+      path.join(reportDir, "appendix.qmd"),
+      "[Page](page.html)",
+    );
+    await fs.writeFile(
+      path.join(reportDir, "page.html"),
+      '<link rel="stylesheet" href="print.css">',
+    );
+    await fs.writeFile(
+      path.join(reportDir, "print.css"),
+      '@import "colors.css";',
+    );
+    await fs.writeFile(
+      path.join(reportDir, "colors.css"),
+      '@import "print.css"; @font-face {src: url(body%20font.woff2)}',
+    );
+    await fs.writeFile(
+      path.join(reportDir, "body font.woff2"),
+      "original font",
+    );
+    await fs.writeFile(path.join(reportDir, "plot.png"), "original");
     const snapshot = makeSession({
       projectId: publicProjectId,
       messages: [
@@ -962,7 +989,15 @@ describe("public share public routes", () => {
         ),
       ],
     });
-    const { secret } = await service.createShare({
+    const capture = await captureCompletePublicShare(
+      {
+        publicShareService: service,
+        loadCompleteSession: async () => snapshot,
+      },
+      publicProjectId,
+      "session-1",
+    );
+    const { secret, record } = await service.createShare({
       mode: "frozen",
       title: "Snapshot",
       source: {
@@ -971,14 +1006,7 @@ describe("public share public routes", () => {
         projectName: "project",
         provider: "codex",
       },
-      capture: {
-        ...(await captureSession(service, snapshot)),
-        presentation: await buildPublicSharePresentation(
-          snapshot,
-          projectRoot,
-          publicProjectId,
-        ),
-      },
+      capture: capture!,
     });
     const fileResponse: FileContentResponse = {
       metadata: {
@@ -1011,10 +1039,45 @@ describe("public share public routes", () => {
     const body = (await response.json()) as FileContentResponse;
 
     expect(response.status).toBe(200);
+    const frozenRoot = await service.getFrozenProjectRoot(record);
+    if (frozenRoot) {
+      await fs.writeFile(
+        path.join(reportDir, "body font.woff2"),
+        "changed font",
+      );
+      await expect(
+        fs.readFile(
+          path.join(frozenRoot, "ui-report", "body font.woff2"),
+          "utf8",
+        ),
+      ).resolves.toBe("original font");
+      expect(
+        (
+          await app.request(
+            `/${secret}/files/raw?path=ui-report%2Fbody%20font.woff2`,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await app.request(
+            `/${secret}/files/raw?path=ui-report%2Funlinked.txt`,
+          )
+        ).status,
+      ).toBe(404);
+      await expect(
+        fs.readFile(path.join(frozenRoot, "ui-report", "plot.png"), "utf8"),
+      ).resolves.toBe("original");
+    }
     expect(fetchProjectFile).toHaveBeenCalledWith(
       publicProjectId,
       "ui-report/README.md",
-      { download: false, highlight: true, raw: false },
+      {
+        download: false,
+        highlight: true,
+        raw: false,
+        ...(frozenRoot ? { projectRoot: frozenRoot } : {}),
+      },
     );
     expect(body.content).toBe("# Report");
     expect(body.rawUrl).toBe(
