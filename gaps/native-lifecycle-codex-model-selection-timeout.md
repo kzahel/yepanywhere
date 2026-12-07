@@ -16,6 +16,12 @@ other 7,942 server cases passed. It takes about 1.3 s alone, and three
 isolated runs of the file passed. The budget belongs to the native-provider
 cases as a group, not to one of them.
 
+It recurred on 2026-12-07 during a client-only change, in the codex variant
+of the same case in a full `pnpm test`. Isolated runs of the file are not
+reliably green under load either: one of three, at a load average near 5,
+timed out in two claude cases, including "retains both identities for
+identical independently acknowledged native steers".
+
 Not fixed in place: the failure appeared while landing an unrelated router
 change, and [test time budgets](../topics/test-time-budgets.md) requires a
 limit taken from measured runs rather than a guess. The fix is to measure the
