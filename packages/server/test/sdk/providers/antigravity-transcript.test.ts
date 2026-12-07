@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { AntigravityTranscript } from "../../../src/sdk/providers/antigravity-transcript.js";
+
+describe("AntigravityTranscript", () => {
+  it("settles an open reply without splitting it when more chunks arrive", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+
+    const first = transcript.accept({
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: "**Problem / Motivation:**\n- Many compact CTC and transducer recogn",
+      },
+    });
+    expect(first).toHaveLength(1);
+    expect(first[0]?._isStreaming).toBe(true);
+    expect(transcript.streaming).toBe(true);
+
+    const settled = transcript.settle();
+    expect(settled?.uuid).toBe(first[0]?.uuid);
+    expect(settled?._isStreaming).toBeUndefined();
+    expect(settled?.message?.content).toBe(
+      "**Problem / Motivation:**\n- Many compact CTC and transducer recogn",
+    );
+    expect(transcript.streaming).toBe(false);
+    // Settling again while still quiet is a no-op.
+    expect(transcript.settle()).toBeUndefined();
+
+    const resumed = transcript.accept({
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: "izers emit monocase text.\n- `sherpa-onnx` already ships ITN.",
+      },
+    });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]?.uuid).toBe(first[0]?.uuid);
+    expect(resumed[0]?._isStreaming).toBe(true);
+    expect(resumed[0]?.message?.content).toBe(
+      "**Problem / Motivation:**\n- Many compact CTC and transducer recognizers emit monocase text.\n- `sherpa-onnx` already ships ITN.",
+    );
+    expect(transcript.streaming).toBe(true);
+
+    const closed = transcript.close();
+    expect(closed?.uuid).toBe(first[0]?.uuid);
+    expect(closed?._isStreaming).toBeUndefined();
+    expect(closed?.message?.content).toBe(
+      "**Problem / Motivation:**\n- Many compact CTC and transducer recognizers emit monocase text.\n- `sherpa-onnx` already ships ITN.",
+    );
+    expect(transcript.streaming).toBe(false);
+  });
+
+  it("does not re-emit on close() or tool_call after settle()", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+    transcript.accept({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Held reply" },
+    });
+    const settled = transcript.settle();
+    expect(settled?.message?.content).toBe("Held reply");
+
+    // Closing an already-settled block emits nothing.
+    expect(transcript.close()).toBeUndefined();
+
+    // After close(), a subsequent chunk starts a fresh row.
+    const next = transcript.accept({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Next reply" },
+    });
+    expect(next).toHaveLength(1);
+    expect(next[0]?.uuid).not.toBe(settled?.uuid);
+    expect(next[0]?.message?.content).toBe("Next reply");
+  });
+});

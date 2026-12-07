@@ -125,9 +125,11 @@ const PASSIVE_STATE_UPDATES = new Set([
 
 /**
  * How long a reply may stay open while detached work runs before it is
- * committed. From 1.5.15 `agy` holds the prompt open through its wakes and
+ * settled. From 1.5.15 `agy` holds the prompt open through its wakes and
  * sends nothing between a reply and the next wake, which can be minutes
- * away. A slower model pausing this long mid-reply shows as two live rows.
+ * away. Settling commits the row without closing it, so a slower model
+ * pausing mid-reply resumes and updates the same live row in place instead
+ * of splitting markdown across multiple rows.
  */
 const HELD_REPLY_QUIET_MS = 2_000;
 
@@ -1397,7 +1399,7 @@ export class AntigravityProvider implements AgentProvider {
           await waitForChange();
           clearTimeout(quietTimer);
           if (quiet && !updates.length) {
-            const reply = transcript.close();
+            const reply = transcript.settle();
             if (reply) publish(reply, activeTurnModel);
           }
         }

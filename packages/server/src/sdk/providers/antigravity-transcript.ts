@@ -32,6 +32,8 @@ export class AntigravityTranscript {
     value: string;
     /** UTF-8 bytes in `value`; a live block stops growing past the cap. */
     bytes: number;
+    /** True after `settle()` emitted a non-streaming snapshot while keeping the block resumable. */
+    settled?: boolean;
   };
   // Its most recent calls (a passive transcript lasts until the next prompt).
   private tools = new Map<string, SDKMessage>();
@@ -49,14 +51,25 @@ export class AntigravityTranscript {
 
   /** Whether a text or thinking block is open, still published as streaming. */
   get streaming(): boolean {
-    return this.text !== undefined;
+    return this.text !== undefined && !this.text.settled;
+  }
+
+  /**
+   * Commits the open text block without closing it: emits the same id without
+   * `_isStreaming`, while keeping the block resumable if more chunks of the
+   * same kind arrive after a mid-reply pause.
+   */
+  settle(): SDKMessage | undefined {
+    if (!this.text || this.text.settled) return undefined;
+    this.text.settled = true;
+    return this.copy(this.text);
   }
 
   /** Commits the open text block: the same id without `_isStreaming`. */
   close(): SDKMessage | undefined {
     const text = this.text;
     this.text = undefined;
-    return text ? this.copy(text) : undefined;
+    return text && !text.settled ? this.copy(text) : undefined;
   }
   /** A copy of the block being assembled, marked when it was cut. */
   private copy(text: NonNullable<typeof this.text>): SDKMessage {
@@ -167,6 +180,7 @@ export class AntigravityTranscript {
         this.text!.value += content.text;
         this.text!.bytes += added;
       }
+      this.text!.settled = false;
       this.text!.message.message!.content =
         kind === "agent_thought_chunk"
           ? [{ type: "thinking", thinking: this.text!.value }]
