@@ -135,9 +135,17 @@
 
 .rowTitle {
   overflow: hidden;
+  color: var(--text-secondary);
   font-size: var(--font-size-base);
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Same unread treatment as single-host session rows: brighter and bold. */
+.row[data-session-unread] .rowTitle {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .rowMeta {
@@ -162,12 +170,13 @@
   gap: var(--space-1);
 }
 
-.unreadDot {
-  display: inline-block;
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: var(--radius-full);
-  background: var(--link-color);
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .empty {

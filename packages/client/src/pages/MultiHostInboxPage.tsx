@@ -113,6 +113,7 @@ function MultiHostInboxRow({
         className={styles.row}
         data-multi-host-row={item.key}
         data-host-id={item.hostId}
+        data-session-unread={item.hasUnread || undefined}
         onClick={() => recordLastActiveWorkspaceHost(item.hostId)}
       >
         <MultiHostHostMarker
@@ -129,11 +130,9 @@ function MultiHostInboxRow({
         </span>
         <span className={styles.rowEnd}>
           {item.hasUnread && (
-            <span
-              className={styles.unreadDot}
-              role="img"
-              aria-label={t("multiHostInboxUnread")}
-            />
+            <span className={styles.visuallyHidden}>
+              {t("multiHostInboxUnread")}
+            </span>
           )}
           {badgeKey && (
             <Badge tone="info" size="small">

@@ -123,7 +123,9 @@ describe("MultiHostInboxPage", () => {
       needsAttention: [
         inboxItem("s1", { projectId: "shared", sessionTitle: "Beta question" }),
       ],
-      recentActivity: [inboxItem("b2", { sessionTitle: "Beta recent" })],
+      recentActivity: [
+        inboxItem("b2", { sessionTitle: "Beta recent", hasUnread: true }),
+      ],
     });
     const controller = new FakeWorkspaceController(makeSnapshot([alpha, beta]));
     return { alpha, beta, controller };
@@ -154,6 +156,14 @@ describe("MultiHostInboxPage", () => {
         .textContent,
     ).toBe("beta");
     expect(within(alphaRow as HTMLElement).getByText("Approval")).toBeTruthy();
+
+    // Unread uses the shared bold-title hook, not a colored dot that reads
+    // like a host status dot.
+    expect(alphaRow?.hasAttribute("data-session-unread")).toBe(false);
+    const unreadRow = screen.getByRole("link", { name: /Beta recent/ });
+    expect(unreadRow.getAttribute("data-session-unread")).toBe("true");
+    expect(within(unreadRow).getByText("Unread")).toBeTruthy();
+    expect(within(unreadRow).queryByRole("img", { name: "Unread" })).toBeNull();
   });
 
   it("filters rows by host chip and targets New Session at the filtered host", () => {
