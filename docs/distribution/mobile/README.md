@@ -311,6 +311,22 @@ internal track is paused. Open testing stays active only until the first
 production release is live, then it is paused and testers leave the beta so
 they receive production updates.
 
+The first production release, **0.1.5** / code `74301` from `3bb14e49f`,
+was submitted on December 7, 2026 by
+[run 47816338300](https://github.com/kzahel/yepanywhere/actions/runs/47816338300).
+Its first instrumentation attempt hit the intermittent
+[wake-during-outage failure](../../../gaps/android-wake-outage-recoverable-flake.md);
+the rerun passed every gate and published the attempt-1 candidate. All 1,827
+tested bundle entries match the signed upload, which only adds the three
+upload-signature entries; its SHA-256 is
+`248d17044e62d95f50514dc15a778d9a3ed6d492d584c9fae2268079293a4853`. The
+receipt reports listing text, icon and feature graphic unchanged and the two
+phone screenshots replaced to follow file-name order (`conversation.png`
+first). Play Console shows production **Active, Release 0.1.5 in review**
+across 177 countries and regions. The parallel main run on the same commit
+passed both gates without publishing. Open testing (`73501`) remains active
+until production is live.
+
 One-time setup, already provisioned:
 
 1. A dedicated Google service account with no project roles and no JSON key.

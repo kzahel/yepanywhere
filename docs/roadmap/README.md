@@ -251,6 +251,12 @@ is published to Internal and [submitted to Open testing](https://github.com/kzah
 is in Internal TestFlight. Physical-device qualification for these mobile
 builds remains open.
 
+On December 7 Google Play became production-only. Internal testing is paused,
+and an `android-v*` tag now submits the verified bundle to production with
+listing and graphics synced from the repository. [Android 0.1.5 (74301)](https://github.com/kzahel/yepanywhere/actions/runs/47816338300)
+is in Google review on production in 177 countries and regions. Open testing
+stays active until it is live, then pauses.
+
 ## 1. Publish the desktop and mobile apps with continuous delivery
 
 The npm release workflow now requires clean installed-package acceptance before
