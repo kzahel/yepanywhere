@@ -225,12 +225,12 @@ native application builds by themselves. Android runs the full build and
 WebView instrumentation workflow daily at 04:17 UTC; iOS runs its full Rust,
 simulator and unsigned-device workflow at 04:47 UTC. Both scheduled runs check
 the current default-branch source, including bundled web changes. Push and
-scheduled Android runs verify without publishing. An explicit manual main
-run with `publish_internal=true` can publish its verified bundled AAB after
-[delivery setup](../distribution/mobile/README.md#android-ci-internal-delivery).
-Superseded Android verification runs on the same ref are cancelled; explicit
-release runs use a separate group and finish even if new pushes arrive.
-iOS still does not publish store releases. GitHub may delay scheduled starts.
+scheduled Android runs verify without publishing. Only an `android-vX.Y.Z`
+tag on main submits its verified bundled AAB to Google Play production
+([Android release](../distribution/mobile/README.md#android-production-release)),
+and only an `ios-vX.Y.Z` tag submits to the App Store. Superseded verification
+runs on the same ref are cancelled; release tag runs are never cancelled.
+GitHub may delay scheduled starts.
 
 Desktop retains its existing 02:37 UTC Nightly Desktop release, which selects
 verified main source and skips unchanged packaged inputs. Its per-change

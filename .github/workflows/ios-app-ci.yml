@@ -50,10 +50,6 @@ on:
     - cron: '47 4 * * *'
   workflow_dispatch:
     inputs:
-      testflight:
-        description: Cloud-sign and deliver this passing main build to the Internal group
-        type: boolean
-        default: false
       app_store_version:
         description: Prepare this App Store version (X.Y.Z) from main without submitting it for review
         type: string
@@ -66,8 +62,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 concurrency:
-  group: ios-app-${{ github.workflow }}-${{ github.ref }}-${{ (inputs.testflight || inputs.app_store_version != '' || startsWith(github.ref, 'refs/tags/')) && 'publish' || 'verify' }}
-  cancel-in-progress: ${{ !inputs.testflight && inputs.app_store_version == '' && !startsWith(github.ref, 'refs/tags/') }}
+  group: ios-app-${{ github.workflow }}-${{ github.ref }}-${{ (inputs.app_store_version != '' || startsWith(github.ref, 'refs/tags/')) && 'publish' || 'verify' }}
+  cancel-in-progress: ${{ inputs.app_store_version == '' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   verify-ios-app:
@@ -98,7 +94,6 @@ jobs:
       - name: Plan delivery
         id: plan
         env:
-          TESTFLIGHT: ${{ inputs.testflight }}
           REQUESTED_VERSION: ${{ inputs.app_store_version }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -115,8 +110,6 @@ jobs:
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
             [[ "$status" = behind || "$status" = identical ]] || { echo "::error::$GITHUB_SHA is not on main"; exit 1; }
             [ "$submit" = true ] || [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Prepare App Store versions from main"; exit 1; }
-            publish=true
-          elif [ "$TESTFLIGHT" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             publish=true
           fi
           {

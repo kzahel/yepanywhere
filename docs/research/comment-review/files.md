@@ -169,7 +169,8 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/android/scripts/isolated-test-app.init.gradle](../../../packages/android/scripts/isolated-test-app.init.gradle)
 - [ ] [packages/android/scripts/live-transport.ts](../../../packages/android/scripts/live-transport.ts)
 - [ ] [packages/android/scripts/prepare-web-assets.mjs](../../../packages/android/scripts/prepare-web-assets.mjs)
-- [ ] [packages/android/scripts/publish-internal.mjs](../../../packages/android/scripts/publish-internal.mjs)
+- [ ] [packages/android/scripts/play-listing.mjs](../../../packages/android/scripts/play-listing.mjs)
+- [ ] [packages/android/scripts/publish-production.mjs](../../../packages/android/scripts/publish-production.mjs)
 
 ## packages/browser-extension
 

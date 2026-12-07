@@ -122,11 +122,10 @@ async function upload() {
     throw new Error(
       "Build already exists; inspect its delivery before retrying",
     );
-  if (env.IOS_APP_STORE_VERSION && env.IOS_APP_STORE_VERSION !== version)
+  // Every upload is an App Store candidate. Apple never offers an
+  // internal-only build for review, so none is exported with that restriction.
+  if (required("IOS_APP_STORE_VERSION") !== version)
     throw new Error("Archive version does not match the App Store release");
-  // Apple never offers an internal-only build for App Store review, so a
-  // release candidate must be exported without that restriction.
-  const internalOnly = !env.IOS_APP_STORE_VERSION;
   const dir = await mkdtemp(join(tmpdir(), "ya-testflight-"));
   try {
     await chmod(dir, 0o700);
@@ -138,7 +137,7 @@ async function upload() {
       `<?xml version="1.0"?><plist version="1.0"><dict>
 <key>method</key><string>app-store-connect</string><key>destination</key><string>export</string>
 <key>signingStyle</key><string>automatic</string><key>teamID</key><string>${team}</string>
-<key>manageAppVersionAndBuildNumber</key><false/><key>testFlightInternalTestingOnly</key><${internalOnly}/>
+<key>manageAppVersionAndBuildNumber</key><false/><key>testFlightInternalTestingOnly</key><false/>
 <key>uploadSymbols</key><true/></dict></plist>`,
     );
     // An archive built without signing has no executable entitlements. Xcode

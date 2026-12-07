@@ -6,11 +6,11 @@ channel.
 ## Scope and release order
 
 A full release covers npm, the stable hosted web client and website, Desktop
-Stable for macOS and Windows, the Chrome extension, both Android companion
-testing tracks, iOS Internal TestFlight, and Device Bridge. Review separately
-operated services when a release depends on deploying them. Hosted and Desktop
-Latest have their own automatic workflows. The experimental Android Host and
-a first public iOS App Store release have separate qualification.
+Stable for macOS and Windows, the Chrome extension, the Android companion on
+Google Play production, the iOS companion on the App Store, and Device Bridge.
+Review separately operated services when a release depends on deploying them.
+Hosted and Desktop Latest have their own automatic workflows. The experimental
+Android Host has separate qualification.
 
 1. Check the actual remote `main`, public release versions, store tracks and
    release workflows. Use `gh-personal` for the personal repository and confirm
@@ -44,9 +44,10 @@ already pushed and cut a new version for that channel. Keep successful cuts in
 the release record.
 
 If Android fails before upload, rerun the full workflow so the next attempt
-builds and tests the bundle with its new attempt-specific version code. If a
-store may have accepted a publication, check the release and receipt before
-retrying. For TestFlight, retry an Apple processing or group check separately
+builds and tests the bundle with its new attempt-specific version code. If the
+publish job fails after it may have committed, check Play's Publishing overview,
+then rerun only that job: it reuses the verified candidate and recognizes its
+own committed release. For TestFlight, retry an Apple processing or group check separately
 once the upload job has succeeded. If GitHub cancels a Desktop matrix job
 before it gets a runner, let the remaining jobs finish and rerun failed jobs.
 The retry reuses the signed assets already attached to the draft release.
@@ -60,8 +61,8 @@ to the matching draft and runs the normal release finalizer.
 | npm | Push `v<version>` for the changelog entry. Verify trusted publication of the exact accepted tarball, `npm` dist-tag, and GitHub release. [npm release](releasing.md#releasing-to-npm) |
 | Stable web | Push `site-v<version>`. Check the Pages deployment and live `/remote` login, relay reconnect and asset loading. [Website release](../../site/RELEASING.md) |
 | Desktop Stable | Push `desktop-v<version>` with matching version metadata and changelog. Verify all three signed downloads, Stable updater feeds and an installed upgrade. [Desktop QA](../testing/desktop-release-qa-log.md) |
-| Android companion | Dispatch Android App CI on `main` with `publish_internal=true` and check its source SHA and exact signed bundle receipt. Verify availability on Play Internal and an installed update. Use the receipt to promote that same build to Open testing and check review and rollout status. [Android delivery](../distribution/mobile/README.md#android-ci-internal-delivery) |
-| iOS companion | Dispatch iOS App CI on `main` with `testflight=true` and verify its source SHA, signed IPA receipt, Apple processing, and Internal group membership. Test production push on a TestFlight device when available. [iOS delivery](../distribution/mobile/README.md#ios-ci-internal-delivery) |
+| Android companion | Update `packages/android/RELEASE_NOTES.txt`, then push `android-v<version>`. Check the receipt's source SHA, signed bundle SHA-256 and listing sync result, then Play review and the live production version. Verify an installed update. [Android release](../distribution/mobile/README.md#android-production-release) |
+| iOS companion | Update `packages/ios/RELEASE_NOTES.txt`, then push `ios-v<version>`. Check the signed IPA receipt, Apple processing and the App Store review submission, then the released version. [iOS release](../distribution/mobile/README.md#ios-app-store-release) |
 | Chrome extension | Verify store identity and the manual `package` acceptance, then push `extension-v<version>` with matching metadata. Check exact ZIP submission and verify the published store version after review. [Chrome Web Store](../distribution/chrome-extension/README.md) |
 | Device Bridge | Push `bridge-v<version>` after the bridge and APK pass qualification. Verify the binaries for all supported platforms, the Android device-server APK, and checksums. [Bridge workflow](../../.github/workflows/bridge-ci.yml) |
 

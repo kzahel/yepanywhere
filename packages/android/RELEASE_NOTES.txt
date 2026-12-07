@@ -1,1 +1,1 @@
-The Android host and tab controls have a new look. Open another tab on the current host or choose a different host from Tabs. Switch hosts to return to the last tab you viewed there. Manage saved hosts, notifications, and sign-in from a dedicated Hosts screen.
+Yep Anywhere is now on Google Play for everyone. Connect to your own Yep Anywhere server to follow agent sessions, answer approval requests and send messages from your phone. This release also includes the latest web interface, with DuckDB table browsing in file previews.

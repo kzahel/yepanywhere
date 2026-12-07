@@ -50,7 +50,7 @@ bindings, archives, fixture data and xcresults remain ignored under build/.
 
 A document retains its source across a foreground outage. Rust handles the bounded quick retries. After exhaustion the bundled web client schedules further probes, while native reports network availability and rechecks saved installation continuity before returning to connected. Simulator tests drive this path against real direct and mux servers, checking passive catch-up, route and draft retention through disconnect, refusal, silent sockets, relay restart, wake and offline relaunch.
 
-For an internal phone build see [TestFlight delivery](../../docs/distribution/mobile/README.md#ios-ci-internal-delivery).
+For CI signing and upload see [iOS CI build delivery](../../docs/distribution/mobile/README.md#ios-ci-build-delivery).
 
 The [iOS CI workflow](../../.github/workflows/ios-app-ci.yml) runs Rust checks,
 direct/mux/legacy live probes, simulator acceptance and unsigned device linking.

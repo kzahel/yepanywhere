@@ -268,10 +268,11 @@ work.
 
 **Highest priority.** Make Yep Anywhere available as supported public releases
 on desktop, iOS, and Android, with CI covering every distribution and a
-**Latest** channel for bleeding-edge builds. Android internal releases are
-explicitly requested; desktop Latest publication remains automatic. Desktop
-should graduate from its current beta positioning; mobile should reach the
-App Store and Google Play, not stop at internal testing.
+**Latest** channel for bleeding-edge builds. Mobile store releases are cut
+by `ios-v*` and `android-v*` tags; desktop Latest publication remains
+automatic. Desktop should graduate from its current beta positioning; mobile
+ships only through App Store and Google Play production, with no internal or
+beta testing tracks.
 
 **Status:** in progress. Mobile release direction selected 2026-09-30:
 bundled web UI as the primary foreground, with native login, host selection,
@@ -430,17 +431,16 @@ and public store publication.
   application artifacts, including a bundled Release AAB. Public Firebase client
   configuration is tracked, so fresh checkouts and PR builds support push without
   CI secret injection; an explicit Firebase-disabled build remains available.
-  A dependent internal publishing job requires a manual main dispatch with
-  `publish_internal=true`, then handles versioning, exact-artifact signing and
-  stale-run protection.
-  Push/nightly verification does not publish and cancels superseded checks;
-  explicit releases finish independently of later pushes. Dedicated Google
-  OIDC federation and app-scoped Play testing permissions are verified end to end.
+  Google Play is production-only: an `android-vX.Y.Z` tag on main releases
+  the exact verified bundle to production at 100% and syncs the listing and
+  graphics when they changed
+  ([Android release](../distribution/mobile/README.md#android-production-release)).
+  Push/nightly verification does not publish. Before December 2026 a manual
+  dispatch published to internal testing:
   [Hosted run 37202914083](https://github.com/kzahel/yepanywhere/actions/runs/37202914083)
   passed both Android gates and published `0.1.2-ci.464.1` (56401), confirmed
   **Available to internal testers**. The signed bundle matches the tested
-  candidate and retained receipt; main browser CI also passed. Neither native
-  mobile app is publicly published.
+  candidate and retained receipt; main browser CI also passed.
 - Both mobile store records have saved initial metadata. Local uploads now
   use platform-managed final signing: Android's upload-signed AAB passes Play
   internal-release validation, and Xcode uploaded the first iOS archive to

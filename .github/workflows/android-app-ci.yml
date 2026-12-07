@@ -2,8 +2,12 @@ name: Android App CI
 
 on:
   # Shared web/server and lockfile changes are covered by nightly runs.
+  # An android-vX.Y.Z tag on main releases that version to Google Play
+  # production (docs/distribution/mobile/README.md#android-production-release);
+  # GitHub does not apply the path filters below to tag pushes.
   push:
     branches: [main]
+    tags: ['android-v*']
     paths:
       - 'packages/android/**'
       - 'packages/mobile-core/**'
@@ -37,20 +41,6 @@ on:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
-    inputs:
-      publish_internal:
-        description: 'Publish to Play internal testing after verification (main only)'
-        type: boolean
-        default: false
-      open_testing_version_code:
-        description: 'Promote an existing internal build to Open testing (Play version code)'
-        type: string
-      open_testing_source_sha:
-        description: 'Source commit from the Play internal publication receipt'
-        type: string
-      open_testing_bundle_sha256:
-        description: 'Signed bundle SHA-256 from the Play internal publication receipt'
-        type: string
 
 permissions:
   contents: read
@@ -59,21 +49,53 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 concurrency:
-  # Verification runs coalesce; explicit releases use a separate group so a
-  # later push cannot cancel the selected release or interrupt its Play edit.
-  group: android-app-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && (inputs.publish_internal || inputs.open_testing_version_code != '') && 'publish' || 'verify' }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.publish_internal || inputs.open_testing_version_code != '')) }}
+  # Verification runs coalesce. A release tag is its own ref and never
+  # cancels, so a later push cannot interrupt its Play edit.
+  group: android-app-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   verify-android-app:
     name: Build, lint, and inspect
-    if: github.event_name != 'workflow_dispatch' || inputs.open_testing_version_code == ''
+    outputs:
+      attempt: ${{ steps.plan.outputs.attempt }}
+      release: ${{ steps.plan.outputs.release }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+      version_name: ${{ steps.plan.outputs.version_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      # Codes are 10000 + run_number * 100 + run_attempt, so every run
+      # advances without a source bump; attempts must stay below 100.
+      - name: Plan the package version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" -lt 100
+          code=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          name="0.0.0-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          release=false
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then
+            name="${GITHUB_REF#refs/tags/android-v}"
+            [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Release tags must be android-vX.Y.Z"; exit 1; }
+            # A release tag must name a commit already on main.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+            [[ "$status" = behind || "$status" = identical ]] || { echo "::error::$GITHUB_SHA is not on main"; exit 1; }
+            release=true
+          fi
+          {
+            echo "attempt=$GITHUB_RUN_ATTEMPT"
+            echo "release=$release"
+            echo "version_code=$code"
+            echo "version_name=$name"
+          } >> "$GITHUB_OUTPUT"
+          echo "ORG_GRADLE_PROJECT_yaVersionCode=$code" >> "$GITHUB_ENV"
+          echo "ORG_GRADLE_PROJECT_yaVersionName=$name" >> "$GITHUB_ENV"
 
       - name: Install pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
@@ -105,8 +127,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
 
-      - name: Test Play testing release policies
-        run: node --test packages/android/scripts/publish-internal.test.mjs packages/android/scripts/promote-open.test.mjs
+      - name: Test the Play production publisher
+        run: node --test packages/android/scripts/publish-production.test.mjs
 
       - name: Test the web native-host adapter
         run: >-
@@ -120,12 +142,6 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal --component rustfmt --component clippy
           cargo +1.97.0 install cargo-ndk --version 4.1.2 --locked
-
-      - name: Set CI package version
-        run: |
-          test "$GITHUB_RUN_ATTEMPT" -lt 100
-          echo "ORG_GRADLE_PROJECT_yaVersionCode=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_ENV"
-          echo "ORG_GRADLE_PROJECT_yaVersionName=0.1.4-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
       - name: Prepare bundled client assets
         run: pnpm --filter @yep-anywhere/android prepare-frontend
@@ -205,11 +221,13 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal --component rustfmt --component clippy
           cargo +1.97.0 install cargo-ndk --version 4.1.2 --locked
 
-      - name: Set CI package version
+      - name: Use the verified package version
+        env:
+          VERSION_CODE: ${{ needs.verify-android-app.outputs.version_code }}
+          VERSION_NAME: ${{ needs.verify-android-app.outputs.version_name }}
         run: |
-          test "$GITHUB_RUN_ATTEMPT" -lt 100
-          echo "ORG_GRADLE_PROJECT_yaVersionCode=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_ENV"
-          echo "ORG_GRADLE_PROJECT_yaVersionName=0.1.4-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+          echo "ORG_GRADLE_PROJECT_yaVersionCode=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "ORG_GRADLE_PROJECT_yaVersionName=$VERSION_NAME" >> "$GITHUB_ENV"
 
       - name: Prepare bundled client assets
         run: pnpm --filter @yep-anywhere/android prepare-frontend
@@ -271,17 +289,17 @@ jobs:
             packages/android/app/build/reports/**
             packages/android/app/build/outputs/androidTest-results/**
 
-  publish-internal:
-    name: Publish to Play internal testing
+  publish-production:
+    name: Release to Google Play production
     needs: [verify-android-app, instrument-android-app]
     if: >-
       github.repository == 'kzahel/yepanywhere' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      inputs.publish_internal &&
+      needs.verify-android-app.outputs.release == 'true' &&
       vars.ANDROID_PLAY_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    # Admits only android-v* tags; the name predates production releases and
+    # is kept so the upload key and Google identity bindings stay unchanged.
     environment: android-internal
     permissions:
       contents: read
@@ -295,9 +313,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # The verified attempt's candidate, so rerunning only this job
+      # republishes the tested bundle under the same version code.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: android-play-candidate-${{ github.run_attempt }}
+          name: android-play-candidate-${{ needs.verify-android-app.outputs.attempt }}
           path: play-candidate
 
       - name: Sign the verified bundle with the existing upload key
@@ -316,8 +336,6 @@ jobs:
           jarsigner -keystore "$key" -storepass:env YA_UPLOAD_STORE_PASSWORD -keypass:env YA_UPLOAD_KEY_PASSWORD \
             -signedjar play-candidate/yepanywhere-upload.aab play-candidate/app-bundled-release.aab upload
           jarsigner -verify play-candidate/yepanywhere-upload.aab
-          test "$GITHUB_RUN_ATTEMPT" -lt 100
-          echo "ORG_GRADLE_PROJECT_yaVersionCode=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_ENV"
 
       - name: Authenticate to Google Play without a service-account key
         id: google
@@ -330,64 +348,21 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
 
-      - name: Publish the candidate to internal testers
+      - name: Sync the listing and submit the release for review
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          PLAY_VERSION_CODE: ${{ needs.verify-android-app.outputs.version_code }}
+          PLAY_VERSION_NAME: ${{ needs.verify-android-app.outputs.version_name }}
         run: >-
-          node packages/android/scripts/publish-internal.mjs
+          node packages/android/scripts/publish-production.mjs
           play-candidate/yepanywhere-upload.aab play-candidate/receipt.json
-          packages/android/RELEASE_NOTES.txt
 
       - name: Retain signed bundle and publication receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-play-release-${{ github.run_attempt }}
+          if-no-files-found: ignore
           path: |
             play-candidate/yepanywhere-upload.aab
             play-candidate/receipt.json
-
-  promote-open:
-    name: Submit the internal build to Play Open testing
-    if: >-
-      github.repository == 'kzahel/yepanywhere' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      !inputs.publish_internal &&
-      inputs.open_testing_version_code != '' &&
-      vars.ANDROID_PLAY_PUBLISH_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: android-internal
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-      - run: node --test packages/android/scripts/promote-open.test.mjs
-      - name: Authenticate to Google Play without a service-account key
-        id: google
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
-        with:
-          workload_identity_provider: ${{ vars.ANDROID_PLAY_WIF_PROVIDER }}
-          service_account: ${{ vars.ANDROID_PLAY_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
-          create_credentials_file: false
-          export_environment_variables: false
-      - name: Promote the exact internal bundle
-        env:
-          PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
-          PLAY_VERSION_CODE: ${{ inputs.open_testing_version_code }}
-          PLAY_SOURCE_SHA: ${{ inputs.open_testing_source_sha }}
-          PLAY_BUNDLE_SHA256: ${{ inputs.open_testing_bundle_sha256 }}
-        run: node packages/android/scripts/promote-open.mjs
-      - name: Retain the Open testing submission receipt
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: android-open-testing-receipt-${{ github.run_attempt }}
-          path: open-testing-receipt.json
-          if-no-files-found: error
