@@ -34,7 +34,7 @@ import {
   type ResumeScope,
 } from "../lib/rejectedResumeStorage";
 import type { MultiHostWorkspaceLease } from "../lib/multiHostWorkspace";
-import { readRelayRouteHost } from "../lib/relayRouteHost";
+import { readRelayRouteHostFromLocation } from "../lib/relayRouteHost";
 import {
   isMultiHostInboxPath,
   routeReusesConnection,
@@ -224,19 +224,22 @@ function credentialScope(stored: StoredCredentials): ResumeScope {
 
 /**
  * URL selection wins; credentials live in saved hosts, never the last-host
- * preference. A saved host id in route state (lib/relayRouteHost) selects
- * among saved hosts that share the route's relay username.
+ * preference. A saved host id in route state or a `?host=` parameter
+ * (lib/relayRouteHost) selects among saved hosts that share the route's
+ * relay username.
  */
-function loadStoredCredentials(
-  pathname?: string,
-  routeState?: unknown,
-): StoredCredentials | null {
+function loadStoredCredentials(location: {
+  pathname: string;
+  search: string;
+  state: unknown;
+}): StoredCredentials | null {
+  const { pathname } = location;
   try {
     const route = pathname?.match(/\/-\/relay\/([^/]+)/);
     if (route) {
       const relayUsername = decodeURIComponent(route[1]!);
       const host =
-        readRelayRouteHost(routeState, relayUsername) ??
+        readRelayRouteHostFromLocation(location, relayUsername) ??
         getHostByRelayUsername(relayUsername);
       if (host) return credentialsForHost(host);
     }
@@ -336,10 +339,7 @@ function getSecureSourceTransport(
 export function RemoteConnectionProvider({ children }: Props) {
   // Load stored credentials synchronously to determine initial state
   const location = useLocation();
-  const initialStored = loadStoredCredentials(
-    location.pathname,
-    location.state,
-  );
+  const initialStored = loadStoredCredentials(location);
   const [switchHostReload] = useState(() => consumeSwitchHostReload());
   const [explicitLogin] = useState(() =>
     /\/login\/(relay|direct)\/?$/.test(location.pathname),
@@ -465,7 +465,7 @@ export function RemoteConnectionProvider({ children }: Props) {
 
   // Keep stored credentials in ref for updates during the component lifecycle
   const storedRef = useRef(initialStored);
-  storedRef.current = loadStoredCredentials(location.pathname, location.state);
+  storedRef.current = loadStoredCredentials(location);
 
   const clearTransportStatusSubscription = useCallback(() => {
     activeTransportStatusUnsubscribeRef.current?.();

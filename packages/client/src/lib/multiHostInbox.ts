@@ -16,6 +16,7 @@ import type {
   MultiHostWorkspaceHostStatus,
 } from "./multiHostWorkspace";
 import { getRelayBasePath } from "./remoteRoutePaths";
+import type { YaSourceRuntime } from "./sourceRuntime";
 
 /** Section display order, matching the single-host Inbox page. */
 export const MULTI_HOST_INBOX_SECTIONS: readonly InboxSection[] = [
@@ -40,6 +41,8 @@ export type MultiHostInboxItem = InboxItem &
   MultiHostSourceRef & {
     /** Stable React/selection key: source key plus session id. */
     key: string;
+    /** This host has an unsent draft for the session. */
+    hasDraft?: boolean;
   };
 
 export type MultiHostInboxSections = Record<InboxSection, MultiHostInboxItem[]>;
@@ -47,6 +50,8 @@ export type MultiHostInboxSections = Record<InboxSection, MultiHostInboxItem[]>;
 export interface MultiHostInboxSource {
   host: MultiHostWorkspaceHostState;
   inbox: InboxResponse;
+  /** Sessions with an unsent draft on this host. */
+  draftSessionIds?: ReadonlySet<string>;
 }
 
 export interface MultiHostRecentSource {
@@ -121,6 +126,22 @@ export function multiHostSourceRef(
   };
 }
 
+/**
+ * Relay usernames more than one saved host shares, so a relay URL naming one
+ * of them needs the saved host id to say which host it means.
+ */
+export function sharedMultiHostRelayUsernames(
+  hosts: readonly { relayUsername: string }[],
+): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { relayUsername } of hosts) {
+    if (seen.has(relayUsername)) shared.add(relayUsername);
+    seen.add(relayUsername);
+  }
+  return shared;
+}
+
 /** Unambiguous key for one session on one source. */
 export function multiHostRowKey(
   sourceKey: ClientSummarySourceKey,
@@ -135,6 +156,64 @@ export function multiHostSessionPath(
   sessionId: string,
 ): string {
   return `${getRelayBasePath(relayUsername)}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;
+}
+
+/**
+ * A merged row's per-session data from its own host's summary, for a
+ * source-isolated session row (`SessionListItemSource`).
+ */
+export function multiHostInboxRowSource(item: MultiHostInboxItem): {
+  sourceKey: ClientSummarySourceKey;
+  nonHumanUserTurn: SessionCollectionRecord["nonHumanUserTurn"];
+  asyncQuestionsRow: SessionCollectionRecord | null;
+} {
+  return {
+    sourceKey: item.sourceKey,
+    nonHumanUserTurn: item.nonHumanUserTurn,
+    asyncQuestionsRow: item.asyncQuestions
+      ? {
+          id: item.sessionId,
+          projectId: item.projectId,
+          title: item.sessionTitle,
+          customTitle: item.customTitle,
+          updatedAt: item.updatedAt,
+          asyncQuestions: item.asyncQuestions,
+          observedAt: 0,
+        }
+      : null,
+  };
+}
+
+// Entries exist only while an explicit write is pending, never as a cache.
+const pendingReadWrites = new Map<string, Promise<unknown>>();
+
+/**
+ * Explicit read/unread for a merged row, written to the row's own host.
+ * Writes for one session on one source go out in invocation order, as
+ * `setSessionUnread` orders them for the current source, so a delayed read
+ * cannot land after, and undo, a later unread. Equal session ids on other
+ * hosts are independent.
+ */
+export async function setMultiHostSessionUnread(
+  runtime: Pick<YaSourceRuntime, "sourceKey" | "transport">,
+  sessionId: string,
+  unread: boolean,
+): Promise<void> {
+  const key = multiHostRowKey(runtime.sourceKey, sessionId);
+  const previous = pendingReadWrites.get(key);
+  const write = (async () => {
+    await previous?.catch(() => {});
+    await runtime.transport.fetch(
+      `/sessions/${encodeURIComponent(sessionId)}/mark-seen`,
+      unread ? { method: "DELETE" } : { method: "POST", body: "{}" },
+    );
+  })();
+  pendingReadWrites.set(key, write);
+  try {
+    await write;
+  } finally {
+    if (pendingReadWrites.get(key) === write) pendingReadWrites.delete(key);
+  }
 }
 
 function timestampMs(value: string | undefined): number {
@@ -168,7 +247,7 @@ export function mergeMultiHostInbox(
   hostId: string | null = null,
 ): MultiHostInboxSections {
   const tiers = createEmptyInboxTierRecord<MultiHostInboxItem[]>(() => []);
-  for (const { host, inbox } of sources) {
+  for (const { host, inbox, draftSessionIds } of sources) {
     if (hostId !== null && host.hostId !== hostId) continue;
     const ref = multiHostSourceRef(host);
     for (const tier of INBOX_TIERS) {
@@ -177,6 +256,7 @@ export function mergeMultiHostInbox(
           ...item,
           ...ref,
           key: multiHostRowKey(ref.sourceKey, item.sessionId),
+          ...(draftSessionIds?.has(item.sessionId) ? { hasDraft: true } : {}),
         });
       }
     }

@@ -7,6 +7,10 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import {
+  NON_HUMAN_USER_TURN_CAPABILITY,
+  SESSION_ASYNC_QUESTIONS_CAPABILITY,
+} from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,7 +30,11 @@ import {
   recordLastActiveWorkspaceHost,
   resetMultiHostWorkspaceUiForTests,
 } from "../../lib/multiHostWorkspaceUi";
-import { resetSourceRuntimeRegistryForTests } from "../../lib/sourceRuntime";
+import {
+  getSourceRuntimeRegistry,
+  resetSourceRuntimeRegistryForTests,
+} from "../../lib/sourceRuntime";
+import { saveSessionDraft } from "../../lib/sessionDraftStorage";
 import { upsertRelayHost } from "../../lib/hostStorage";
 import { MultiHostInboxGate } from "../MultiHostInboxGate";
 import { MultiHostInboxStandalonePage } from "../MultiHostInboxPage";
@@ -47,6 +55,21 @@ const remote = vi.hoisted(() => ({
 vi.mock("../../contexts/RemoteConnectionContext", () => ({
   useRemoteConnection: () => remote.value,
   useOptionalRemoteConnection: () => remote.value,
+}));
+
+// Every capability is on, so a row that fell back to the current source's
+// delivery flag or questions would show them.
+vi.mock("../../hooks/useVersion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useVersion")>()),
+  useVersion: () => ({
+    version: {
+      current: "99.0.0",
+      capabilities: [
+        NON_HUMAN_USER_TURN_CAPABILITY,
+        SESSION_ASYNC_QUESTIONS_CAPABILITY,
+      ],
+    },
+  }),
 }));
 
 // The gate's connected shell is exercised by the borrow integration tests.
@@ -157,13 +180,209 @@ describe("MultiHostInboxPage", () => {
     ).toBe("beta");
     expect(within(alphaRow as HTMLElement).getByText("Approval")).toBeTruthy();
 
-    // Unread uses the shared bold-title hook, not a colored dot that reads
-    // like a host status dot.
-    expect(alphaRow?.hasAttribute("data-session-unread")).toBe(false);
-    const unreadRow = screen.getByRole("link", { name: /Beta recent/ });
+    // Unread uses the shared session card's bold-title hook, not a colored
+    // dot that reads like a host status dot.
+    expect(alphaRow?.closest("li")?.hasAttribute("data-session-unread")).toBe(
+      false,
+    );
+    const unreadRow = screen
+      .getByRole("link", { name: /Beta recent/ })
+      .closest("li") as HTMLElement;
     expect(unreadRow.getAttribute("data-session-unread")).toBe("true");
-    expect(within(unreadRow).getByText("Unread")).toBeTruthy();
+    expect(unreadRow.getAttribute("data-host-id")).toBe("host-beta");
+    // Screen readers hear the unread state the bold title shows.
+    expect(
+      screen.getByRole("link", { name: /Beta recent.*Unread/ }),
+    ).toBeTruthy();
+    expect(within(alphaRow as HTMLElement).queryByText("Unread")).toBeNull();
     expect(within(unreadRow).queryByRole("img", { name: "Unread" })).toBeNull();
+  });
+
+  function hostRow(hostId: string, sessionId = "s1"): HTMLElement {
+    const row = [
+      ...document.querySelectorAll<HTMLElement>(
+        `[data-multi-host-row][data-host-id="${hostId}"]`,
+      ),
+    ].find((element) =>
+      element.getAttribute("data-multi-host-row")?.includes(`"${sessionId}"`),
+    );
+    if (!row) throw new Error(`no ${hostId} row for ${sessionId}`);
+    return row;
+  }
+
+  function questionsButton(row: HTMLElement): HTMLElement | null {
+    return row.querySelector('button[aria-haspopup="dialog"]');
+  }
+
+  const deliveredTurn = {
+    messageId: "turn-1",
+    timestamp: "2026-12-06T09:59:00.000Z",
+    sourceSessionId: "sender",
+  };
+  const askedQuestions = {
+    questions: [{ messageId: "q-1", index: 0, title: "Ship it?", age: 1 }],
+    omitted: false,
+  };
+
+  it("renders the single-host Inbox card, plus only the host marker", () => {
+    const alpha = makeHostState("alpha", { hostIdentity: { icon: "💻" } });
+    reportInbox(alpha, {
+      active: [
+        inboxItem("s1", {
+          sessionTitle: "Alpha working",
+          activity: "in-turn",
+          isStarred: true,
+          providerPhase: {
+            phase: "waiting",
+            work: [
+              {
+                id: "w1",
+                kind: "shell",
+                label: "pnpm test",
+                source: "test",
+              },
+            ],
+          },
+          modelConfig: { provider: "claude", model: "claude-opus-5-5" },
+          providerRuntimeStatus: {
+            kind: "retrying",
+            provider: "claude",
+            reason: "rate_limit",
+            startedAt: "2026-12-06T09:58:00.000Z",
+            retryAt: "2026-12-06T10:30:00.000Z",
+            source: "test",
+          },
+          nonHumanUserTurn: deliveredTurn,
+          asyncQuestions: askedQuestions,
+        }),
+      ],
+    });
+    saveSessionDraft({ sourceKey: alpha.sourceKey, sessionId: "s1" }, "wip");
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+
+    const row = hostRow("host-alpha");
+    const link = row.querySelector(
+      "a[data-session-list-item__link]",
+    ) as HTMLAnchorElement;
+    // Inbox cards open the delivered turn, on the row's own host.
+    expect(link.getAttribute("href")).toBe(
+      "/-/relay/alpha/projects/project-1/sessions/s1?nonHumanTurn=turn-1",
+    );
+    expect(within(link).getByRole("img", { name: "Host: alpha" })).toBeTruthy();
+    expect(row.querySelector("[data-inbox-session-meta]")).toBeTruthy();
+    expect(row.querySelector("[data-inbox-model]")?.textContent).toMatch(
+      /5\.5/,
+    );
+    expect(row.querySelector('[data-phase="waiting"]')).toBeTruthy();
+    expect(row.querySelector("[data-provider-phase-pill]")).toBeTruthy();
+    expect(
+      within(row).getByTestId("inbox-provider-runtime-status"),
+    ).toBeTruthy();
+    expect(row.querySelector("[data-session-star-icon]")).toBeTruthy();
+    expect(within(row).getByText("Draft")).toBeTruthy();
+    const flag = within(row).getByRole("link", {
+      name: "Open message from another session",
+    });
+    expect(flag.getAttribute("href")).toBe(link.getAttribute("href"));
+    expect(questionsButton(row)).toBeTruthy();
+
+    fireEvent.click(flag);
+    expect(lastLocationState).toEqual({ hostId: "host-alpha" });
+    expect(readLastActiveWorkspaceHostId()).toBe("host-alpha");
+  });
+
+  it("keeps a colliding session id's decorations and read writes on its own host", async () => {
+    const alpha = makeHostState("alpha");
+    const beta = makeHostState("beta");
+    reportInbox(alpha, {
+      needsAttention: [
+        inboxItem("s1", {
+          sessionTitle: "Alpha s1",
+          nonHumanUserTurn: deliveredTurn,
+          asyncQuestions: askedQuestions,
+        }),
+      ],
+    });
+    reportInbox(beta, {
+      needsAttention: [inboxItem("s1", { sessionTitle: "Beta s1" })],
+    });
+    saveSessionDraft({ sourceKey: alpha.sourceKey, sessionId: "s1" }, "wip");
+    // The shell's current source also knows an s1 with a delivered turn and
+    // questions; a merged row must never fall back to it.
+    getSourceRuntimeRegistry()
+      .getCurrentSourceRuntime()
+      .summary.reportInboxCollectionSnapshot(
+        {
+          needsAttention: [
+            inboxItem("s1", {
+              nonHumanUserTurn: { ...deliveredTurn, messageId: "current" },
+              asyncQuestions: askedQuestions,
+            }),
+          ],
+          active: [],
+          recentActivity: [],
+          unread8h: [],
+          unread24h: [],
+        },
+        Date.now(),
+      );
+    const currentFetch = vi.spyOn(
+      getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
+      "fetch",
+    );
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockResolvedValue({ marked: true });
+    const betaFetch = vi
+      .spyOn(beta.runtime!.transport, "fetch")
+      .mockResolvedValue({ marked: true });
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha, beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+
+    const alphaRow = hostRow("host-alpha");
+    const betaRow = hostRow("host-beta");
+    expect(within(alphaRow).getByText("Draft")).toBeTruthy();
+    expect(questionsButton(alphaRow)).toBeTruthy();
+    expect(
+      within(alphaRow).getByRole("link", {
+        name: "Open message from another session",
+      }),
+    ).toBeTruthy();
+    expect(within(betaRow).queryByText("Draft")).toBeNull();
+    expect(questionsButton(betaRow)).toBeNull();
+    expect(
+      within(betaRow).queryByRole("link", {
+        name: "Open message from another session",
+      }),
+    ).toBeNull();
+    const betaLink = betaRow.querySelector(
+      "a[data-session-list-item__link]",
+    ) as HTMLElement;
+    expect(betaLink.getAttribute("href")).toBe(
+      "/-/relay/beta/projects/project-1/sessions/s1",
+    );
+
+    await act(async () => {
+      fireEvent.keyDown(betaLink, { key: "r" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(betaLink, { key: "u" });
+    });
+    expect(betaFetch.mock.calls).toEqual([
+      ["/sessions/s1/mark-seen", { method: "POST", body: "{}" }],
+      ["/sessions/s1/mark-seen", { method: "DELETE" }],
+    ]);
+    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(
+      currentFetch.mock.calls.filter(([path]) =>
+        String(path).includes("mark-seen"),
+      ),
+    ).toEqual([]);
   });
 
   it("filters rows by host chip and targets New Session at the filtered host", () => {
@@ -226,6 +445,68 @@ describe("MultiHostInboxPage", () => {
     ).toBe("/-/relay/alpha/new-session");
     fireEvent.click(screen.getByRole("link", { name: /Home session/ }));
     expect(lastLocationState).toEqual({ hostId: "host-home" });
+  });
+
+  it("names the saved host in rendered links when hosts share a relay username", () => {
+    const work = makeHostState("work", {
+      hostId: "host-work",
+      relayUsername: "alpha",
+    });
+    const home = makeHostState("home", {
+      hostId: "host-home",
+      relayUsername: "alpha",
+    });
+    const solo = makeHostState("solo");
+    reportInbox(work, {
+      needsAttention: [inboxItem("s1", { sessionTitle: "Work session" })],
+    });
+    reportInbox(home, {
+      needsAttention: [
+        inboxItem("s1", {
+          sessionTitle: "Home session",
+          nonHumanUserTurn: {
+            messageId: "turn-1",
+            timestamp: "2026-12-06T09:59:00.000Z",
+            sourceSessionId: "sender",
+          },
+        }),
+      ],
+    });
+    reportInbox(solo, {
+      needsAttention: [inboxItem("s1", { sessionTitle: "Solo session" })],
+    });
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([work, home, solo])),
+      <MultiHostInboxStandalonePage />,
+    );
+
+    const href = (link: HTMLElement) => link.getAttribute("href");
+    // Copy Link and the browser's own "open in new tab" keep the host.
+    expect(href(screen.getByRole("link", { name: /Work session/ }))).toBe(
+      "/-/relay/alpha/projects/project-1/sessions/s1?host=host-work",
+    );
+    expect(href(screen.getByRole("link", { name: /Home session/ }))).toBe(
+      "/-/relay/alpha/projects/project-1/sessions/s1?nonHumanTurn=turn-1&host=host-home",
+    );
+    expect(
+      href(
+        screen.getByRole("link", {
+          name: "Open message from another session",
+        }),
+      ),
+    ).toBe(
+      "/-/relay/alpha/projects/project-1/sessions/s1?nonHumanTurn=turn-1&host=host-home",
+    );
+    // An unambiguous relay username keeps the canonical URL.
+    expect(href(screen.getByRole("link", { name: /Solo session/ }))).toBe(
+      "/-/relay/solo/projects/project-1/sessions/s1",
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: /Work session/ }));
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/-/relay/alpha/projects/project-1/sessions/s1?host=host-work",
+    );
+    expect(lastLocationState).toEqual({ hostId: "host-work" });
   });
 
   it("drops a stale host filter when that host is unchecked", () => {
@@ -300,6 +581,108 @@ describe("MultiHostInboxPage", () => {
     // The expired host's own account, not the relay owner's.
     expect(params.get("u")).toBe("delta");
     expect(params.get("as")).toBe("limited-user");
+  });
+
+  it("orders a rapid read then unread on one host so the later unread wins", async () => {
+    const beta = makeHostState("beta");
+    reportInbox(beta, {
+      needsAttention: [inboxItem("s1", { sessionTitle: "Beta s1" })],
+    });
+    // The server applies writes in arrival order; the read is slow.
+    let serverUnread = false;
+    let releaseRead = () => {};
+    const fetch = vi
+      .spyOn(beta.runtime!.transport, "fetch")
+      .mockImplementation(async (_path, init) => {
+        if (init?.method === "POST")
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+        serverUnread = init?.method === "DELETE";
+        return { marked: true } as never;
+      });
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+    const link = hostRow("host-beta").querySelector(
+      "a[data-session-list-item__link]",
+    ) as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(link, { key: "r" });
+      fireEvent.keyDown(link, { key: "u" });
+    });
+    // The unread waits for the delayed read instead of racing past it.
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => releaseRead());
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual([
+      "POST",
+      "DELETE",
+    ]);
+    expect(serverUnread).toBe(true);
+
+    // The server's resulting state converges the row.
+    act(() =>
+      reportInbox(beta, {
+        needsAttention: [
+          inboxItem("s1", { sessionTitle: "Beta s1", hasUnread: serverUnread }),
+        ],
+      }),
+    );
+    expect(hostRow("host-beta").getAttribute("data-session-unread")).toBe(
+      "true",
+    );
+  });
+
+  function middleClick(element: HTMLElement) {
+    fireEvent(
+      element,
+      new MouseEvent("auxclick", {
+        bubbles: true,
+        cancelable: true,
+        button: 1,
+      }),
+    );
+  }
+
+  it("opens new tabs on the row's saved host, keeping same-tab URLs canonical", () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [
+        inboxItem("s1", {
+          sessionTitle: "Alpha s1",
+          nonHumanUserTurn: deliveredTurn,
+        }),
+      ],
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    const row = hostRow("host-alpha");
+    const link = row.querySelector(
+      "a[data-session-list-item__link]",
+    ) as HTMLElement;
+    const canonical =
+      "/-/relay/alpha/projects/project-1/sessions/s1?nonHumanTurn=turn-1";
+    expect(link.getAttribute("href")).toBe(canonical);
+    const newTab = `${canonical}&host=host-alpha`;
+
+    fireEvent.click(link, { metaKey: true });
+    fireEvent.click(link, { ctrlKey: true });
+    middleClick(link);
+    const flag = within(row).getByRole("link", {
+      name: "Open message from another session",
+    });
+    fireEvent.click(flag, { shiftKey: true });
+    middleClick(flag);
+    expect(open.mock.calls).toEqual(
+      Array.from({ length: 5 }, () => [newTab, "_blank", "noopener"]),
+    );
+    expect(screen.getByTestId("location").textContent).toBe("/-/inbox");
+    open.mockRestore();
   });
 });
 

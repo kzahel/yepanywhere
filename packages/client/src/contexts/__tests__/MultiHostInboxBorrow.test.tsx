@@ -297,6 +297,28 @@ describe("merged Inbox borrowing", () => {
     expect(unreachable.id).not.toBe(selected.id);
   });
 
+  it("cold-loads the saved host a new tab's ?host= names when it has no route state", async () => {
+    const unreachable = saveHost("alpha", "wss://relay-a/ws");
+    const selected = saveHost("alpha", "wss://relay-b/ws");
+    setMultiHostWorkspaceHostIds([selected.id]);
+    render(
+      <App
+        initialEntry={{
+          pathname: "/-/relay/alpha/inbox",
+          search: `?host=${encodeURIComponent(selected.id)}`,
+        }}
+      />,
+    );
+    await flush();
+
+    expect(screen.getByText("attached")).toBeTruthy();
+    expect(remote.currentHostId).toBe(selected.id);
+    expect(remote.connection).toBe(warm(selected));
+    expect(openRelayClientSocket).not.toHaveBeenCalled();
+
+    expect(unreachable.id).not.toBe(selected.id);
+  });
+
   it("sends a selected signed-out host to its own relay and account", async () => {
     saveHost("alpha", "wss://relay-a/ws");
     const expired = saveHost("alpha", "wss://relay-b/ws", {

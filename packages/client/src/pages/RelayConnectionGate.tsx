@@ -25,7 +25,7 @@ import {
   hostForScope,
 } from "../lib/hostStorage";
 import { useOptionalMultiHostWorkspaceController } from "../contexts/MultiHostWorkspaceControllerContext";
-import { readRelayRouteHost } from "../lib/relayRouteHost";
+import { readRelayRouteHostFromLocation } from "../lib/relayRouteHost";
 import { ConnectedAppContent } from "../RemoteApp";
 import { useI18n } from "../i18n";
 
@@ -71,7 +71,8 @@ function createAutoResumeError(
  *
  * A relay URL names its host by relay username, which saved hosts on
  * different relays or accounts may share. Links from multi-host surfaces
- * carry the saved host id in route state (lib/relayRouteHost). It selects
+ * carry the saved host id in route state, or a new tab's `?host=` parameter
+ * (lib/relayRouteHost). It selects
  * the host and sticks for later same-username navigation without state;
  * moving to another saved host behind the same username remounts the gate,
  * so the previous host's page never stays mounted over the new connection.
@@ -88,7 +89,7 @@ export function RelayConnectionGate() {
   const previous = selectionRef.current;
   const sameUsername = previous?.relayUsername === relayUsername;
   const routeHostId =
-    readRelayRouteHost(location.state, relayUsername)?.id ??
+    readRelayRouteHostFromLocation(location, relayUsername)?.id ??
     (sameUsername ? (previous?.hostId ?? null) : null);
   let generation = previous?.generation ?? 0;
   if (

@@ -351,7 +351,22 @@ behind the real relay.
   runtime. Each row carries its host and source key, so equal project or
   session ids on two hosts stay separate rows that open on their own host.
   Rows show the host's live marker, or its display name when it has none;
-  the page header shows no single host's marker.
+  the page header shows no single host's marker. Sections and rows are the
+  single-host Inbox's own (tier headers and help, model, phase, runtime
+  status, star, Draft, unread announcement, delivered-turn flag and link,
+  async questions, r/u), with the host marker as the row's only addition.
+  Per-session row data never falls back to the shell's current source,
+  whose sessions may share the row's ids: the Draft badge follows that
+  host's drafts (kept current while the page is shown); the flag and
+  questions come from that host's summary, and their presence implies its
+  support, with no current-host version check. Links open on that host;
+  one opened in a new tab carries the saved host id as `?host=`, which the
+  relay gate and cold resume honor when it matches the route's relay
+  username. r/u write read state to that host in invocation order per
+  session. Question replies and dismissals are stored under that host's
+  saved account even before it is current; as for any host, only the
+  current host's drafts sync live. Inbox cards show no session menu or
+  hover preview.
   Unchecking a host, or the host going offline, removes its rows at once.
   The route never dials: it borrows only a warm checked lease (the route's
   host, the last active host, or the first connected host) and binds the

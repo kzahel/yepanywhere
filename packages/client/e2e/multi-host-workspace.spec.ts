@@ -576,6 +576,21 @@ test("runs live turns on every host and approves one over the warm connection", 
   await expect(betaRow.first()).toBeVisible();
   await page.getByRole("button", { name: /^All hosts/ }).click();
   await expect(alphaPending).toHaveCount(1);
+  // Host-marked cards fit a narrow phone without horizontal overflow.
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(
+    await page
+      .locator("[data-multi-host-row]")
+      .evaluateAll((rows) =>
+        rows.some(
+          (row) =>
+            row.scrollWidth > row.clientWidth ||
+            row.getBoundingClientRect().right > 320,
+        ),
+      ),
+    "a merged row overflows at 320px",
+  ).toBe(false);
+  await page.setViewportSize(WORKSPACE);
   await captureBoth(page, "merged-inbox");
 
   const opened = sockets.length;

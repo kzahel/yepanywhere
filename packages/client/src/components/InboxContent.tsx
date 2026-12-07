@@ -1,6 +1,5 @@
 import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "./CollectionLayout.module.css";
-import listStyles from "./SessionListLayout.module.css";
 import {
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   type ProjectQueueItemStatus,
@@ -8,18 +7,10 @@ import {
   type ReviewInboxItem,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { type InboxItem, useInboxContext } from "../contexts/InboxContext";
-import { InboxSessionMetadata } from "./InboxSessionMetadata";
 import {
   type InboxCreationFilter,
   useInboxCreationFilter,
@@ -36,85 +27,23 @@ import {
   useProjectQueuedSessionIds,
 } from "../lib/clientSummaryStore";
 import { activityBus } from "../lib/activityBus";
-import {
-  type InboxSection as InboxSectionKey,
-  splitInboxSections,
-} from "../lib/inboxSections";
+import { splitInboxSections } from "../lib/inboxSections";
 
 import type { Project } from "../types";
-import { getSessionDisplayTitle } from "../utils";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import styles from "./InboxContent.module.css";
-import { SessionListItem } from "./SessionListItem";
+import {
+  InboxSessionRow,
+  InboxTierSection,
+  InboxTiers,
+  REVIEW_OUTCOMES_TIER,
+  TIER_CONFIGS,
+  type TierConfig,
+} from "./InboxTierSection";
 import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
-import { Badge, type BadgeTone } from "./ui/Badge";
+import { Badge } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
-import { Button, IconButton } from "./ui/Button";
-import { Popover } from "./ui/Popover";
-
-/**
- * Tier configuration for visual styling.
- */
-interface TierConfig {
-  key: InboxSectionKey;
-  titleKey: string;
-  colorClass: string;
-  /** Rows come from the server's Active tier and show phase indicators. */
-  activityTier?: boolean;
-  /** A tier the user only needs while it has rows. */
-  hideWhenEmpty?: boolean;
-  /** A "?" beside the title that opens this explanation. */
-  helpKey?: string;
-  getBadge?: (item: InboxItem) => { label: string; tone: BadgeTone } | null;
-}
-
-const TIER_CONFIGS: TierConfig[] = [
-  {
-    key: "needsAttention",
-    titleKey: "inboxTierNeedsAttention",
-    colorClass: styles.tierAttention ?? "",
-    getBadge: (item) => {
-      if (item.pendingInputType === "tool-approval") {
-        return { label: "inboxBadgeApproval", tone: "info" };
-      }
-      if (item.pendingInputType === "user-question") {
-        return { label: "inboxBadgeQuestion", tone: "info" };
-      }
-      return null;
-    },
-  },
-  {
-    key: "active",
-    titleKey: "inboxTierActive",
-    colorClass: styles.tierActive ?? "",
-    activityTier: true,
-    // Active items show a pulsing dot instead of a text badge
-  },
-  {
-    // Active sessions whose turn ended while background work holds them.
-    key: "background",
-    titleKey: "inboxTierBackground",
-    colorClass: styles.tierBackground ?? "",
-    activityTier: true,
-    hideWhenEmpty: true,
-    helpKey: "inboxTierBackgroundHelp",
-  },
-  {
-    key: "recentActivity",
-    titleKey: "inboxTierRecentActivity",
-    colorClass: styles.tierRecent ?? "",
-  },
-  {
-    key: "unread8h",
-    titleKey: "inboxTierUnread8h",
-    colorClass: styles.tierUnread8h ?? "",
-  },
-  {
-    key: "unread24h",
-    titleKey: "inboxTierUnread24h",
-    colorClass: styles.tierUnread24h ?? "",
-  },
-];
+import { Button } from "./ui/Button";
 
 /**
  * Explicit module classes for the closed Project Queue status union.
@@ -259,53 +188,6 @@ function InboxProjectQueueItem({
   );
 }
 
-function getInboxRowActivity(
-  item: InboxItem,
-  config: TierConfig,
-): InboxItem["activity"] {
-  if (config.activityTier && item.activityInferredFromInboxTier) {
-    return undefined;
-  }
-  return item.activity;
-}
-
-/** A tap-to-open explanation of a section, so it works without hover. */
-function InboxSectionHelp({ title, text }: { title: string; text: string }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverId = useId();
-  const label = t("inboxSectionHelpLabel", { section: title });
-  return (
-    <>
-      <IconButton
-        ref={triggerRef}
-        size="dense"
-        className={styles.sectionHelp}
-        label={label}
-        aria-expanded={open}
-        aria-controls={open ? popoverId : undefined}
-        onClick={() => setOpen((shown) => !shown)}
-      >
-        <span aria-hidden="true" className={styles.sectionHelpMark}>
-          ?
-        </span>
-      </IconButton>
-      <Popover
-        open={open}
-        onClose={() => setOpen(false)}
-        anchorRef={triggerRef}
-        id={popoverId}
-        surface="card"
-        role="tooltip"
-        className={styles.sectionHelpContent}
-      >
-        {text}
-      </Popover>
-    </>
-  );
-}
-
 function InboxSection({
   config,
   items,
@@ -319,91 +201,37 @@ function InboxSection({
   publicShareManagementAvailable,
 }: InboxSectionProps) {
   const { t } = useI18n();
-  const sectionCount = items.length + projectQueueItems.length;
-  const isEmpty = sectionCount === 0;
-  if (isEmpty && config.hideWhenEmpty) return null;
-
   return (
-    <section
-      className={`${styles.section} ${config.colorClass} ${isEmpty ? styles.sectionEmpty : ""}`}
+    <InboxTierSection
+      config={config}
+      count={items.length + projectQueueItems.length}
     >
-      <h2 className={styles.sectionHeader}>
-        {t(config.titleKey as never)}
-        <Badge shape="count" size="small" palette={{ color: "currentColor" }}>
-          {sectionCount}
-        </Badge>
-        {config.helpKey && (
-          <InboxSectionHelp
-            title={t(config.titleKey as never)}
-            text={t(config.helpKey as never)}
-          />
-        )}
-      </h2>
-      {isEmpty ? (
-        <p className={styles.sectionEmptyMessage}>{t("inboxNoSessions")}</p>
-      ) : (
-        <ul className={listStyles.list}>
-          {projectQueueItems.map((item) => (
-            <InboxProjectQueueItem
-              key={item.id}
-              item={item}
-              projectName={
-                projectNameById.get(item.projectId) ??
-                t("projectQueueUnknownProject")
-              }
-              hideProjectName={hideProjectName}
-              basePath={basePath}
-            />
-          ))}
-          {items.map((item) => {
-            const badge = config.getBadge?.(item);
-            const activity = getInboxRowActivity(item, config);
-            return (
-              <SessionListItem
-                key={item.sessionId}
-                sessionId={item.sessionId}
-                projectId={item.projectId}
-                title={getSessionDisplayTitle({
-                  customTitle: item.customTitle,
-                  title: item.sessionTitle,
-                })}
-                hasCustomTitle={!!item.customTitle}
-                projectName={item.projectName}
-                updatedAt={item.updatedAt}
-                hasUnread={item.hasUnread}
-                isStarred={item.isStarred}
-                activity={activity}
-                providerPhase={item.providerPhase}
-                pendingInputType={item.pendingInputType}
-                mode="card"
-                cardMetadata={
-                  <InboxSessionMetadata
-                    item={item}
-                    showProjectName={!hideProjectName}
-                    showActivity={config.activityTier === true}
-                    badge={badge}
-                  />
-                }
-                openNonHumanUserTurn
-                showProjectName={!hideProjectName}
-                showTimestamp
-                showContextUsage={false}
-                showStatusBadge={false}
-                showActivityIndicator={config.activityTier === true}
-                customBadge={
-                  badge ? { ...badge, label: t(badge.label as never) } : null
-                }
-                basePath={basePath}
-                hasDraft={drafts.has(item.sessionId)}
-                hasProjectQueue={projectQueuedSessionIds.has(item.sessionId)}
-                publicShareCreationReady={publicShareCreationReady}
-                publicShareManagementAvailable={publicShareManagementAvailable}
-              />
-            );
-          })}
-        </ul>
-      )}
-    </section>
+      {projectQueueItems.map((item) => (
+        <InboxProjectQueueItem
+          key={item.id}
+          item={item}
+          projectName={
+            projectNameById.get(item.projectId) ??
+            t("projectQueueUnknownProject")
+          }
+          hideProjectName={hideProjectName}
+          basePath={basePath}
+        />
+      ))}
+      {items.map((item) => (
+        <InboxSessionRow
+          key={item.sessionId}
+          item={item}
+          config={config}
+          showProjectName={!hideProjectName}
+          basePath={basePath}
+          hasDraft={drafts.has(item.sessionId)}
+          hasProjectQueue={projectQueuedSessionIds.has(item.sessionId)}
+          publicShareCreationReady={publicShareCreationReady}
+          publicShareManagementAvailable={publicShareManagementAvailable}
+        />
+      ))}
+    </InboxTierSection>
   );
 }
 
@@ -421,50 +249,46 @@ function ReviewOutcomeSection({
     item.outcomes.map((outcome) => ({ item, outcome })),
   );
   return (
-    <section className={`${styles.section} ${styles.tierReviews}`}>
-      <h2 className={styles.sectionHeader}>
-        {t("inboxTierReviewOutcomes")}
-        <Badge shape="count" size="small" palette={{ color: "currentColor" }}>
-          {outcomes.length}
-        </Badge>
-      </h2>
-      <ul className={styles.reviewOutcomeList}>
-        {outcomes.map(({ item, outcome }) => {
-          const reviewParams = new URLSearchParams({
-            projectId: item.projectId,
-            tab: "reviews",
-            submission: item.submissionId,
-          });
-          return (
-            <li
-              key={`${item.submissionId}\0${outcome.siteId}\0${outcome.entryId}`}
-              className={styles.reviewOutcomeCard}
-            >
-              <div className={styles.reviewOutcomeHead}>
-                <Link to={`${basePath}/git-status?${reviewParams}`}>
-                  {item.name ?? t("sourceReviewUnreadSubmission")}
+    <InboxTierSection
+      config={REVIEW_OUTCOMES_TIER}
+      count={outcomes.length}
+      listClassName={styles.reviewOutcomeList}
+    >
+      {outcomes.map(({ item, outcome }) => {
+        const reviewParams = new URLSearchParams({
+          projectId: item.projectId,
+          tab: "reviews",
+          submission: item.submissionId,
+        });
+        return (
+          <li
+            key={`${item.submissionId}\0${outcome.siteId}\0${outcome.entryId}`}
+            className={styles.reviewOutcomeCard}
+          >
+            <div className={styles.reviewOutcomeHead}>
+              <Link to={`${basePath}/git-status?${reviewParams}`}>
+                {item.name ?? t("sourceReviewUnreadSubmission")}
+              </Link>
+              <span>{reviewDispositionLabel(outcome.disposition, t)}</span>
+            </div>
+            <div className={styles.reviewOutcomeText}>{outcome.text}</div>
+            <div className={styles.reviewOutcomeMeta}>
+              {!hideProjectName && <span>{item.projectName}</span>}
+              <span>{outcome.path}</span>
+              {outcome.sessionId && (
+                <Link
+                  to={`${basePath}/projects/${encodeURIComponent(
+                    item.projectId,
+                  )}/sessions/${encodeURIComponent(outcome.sessionId)}`}
+                >
+                  {t("sourceReviewOutcomeSession")}
                 </Link>
-                <span>{reviewDispositionLabel(outcome.disposition, t)}</span>
-              </div>
-              <div className={styles.reviewOutcomeText}>{outcome.text}</div>
-              <div className={styles.reviewOutcomeMeta}>
-                {!hideProjectName && <span>{item.projectName}</span>}
-                <span>{outcome.path}</span>
-                {outcome.sessionId && (
-                  <Link
-                    to={`${basePath}/projects/${encodeURIComponent(
-                      item.projectId,
-                    )}/sessions/${encodeURIComponent(outcome.sessionId)}`}
-                  >
-                    {t("sourceReviewOutcomeSession")}
-                  </Link>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </InboxTierSection>
   );
 }
 
@@ -838,7 +662,7 @@ export function InboxContent({
         )}
 
         {!pageLoading && !error && !isEmpty && (
-          <div className={styles.tiers}>
+          <InboxTiers>
             {filteredReviewInbox.length > 0 && (
               <ReviewOutcomeSection
                 items={filteredReviewInbox}
@@ -863,7 +687,7 @@ export function InboxContent({
                 publicShareManagementAvailable={publicShareManagementAvailable}
               />
             ))}
-          </div>
+          </InboxTiers>
         )}
       </div>
     </main>

@@ -7,6 +7,8 @@
 .sessionListItemCard .sessionListItemLink {
   display: block;
   flex: 1;
+  /* Shrink with the row; the title wraps and the metadata line truncates. */
+  min-width: 0;
   padding: 1rem;
   background: var(--bg-secondary);
   border-radius: var(--radius-lg);
@@ -16,6 +18,32 @@
 
 .sessionListItemCard .sessionListItemLink:hover {
   background: var(--bg-hover);
+}
+
+/*
+ * The title text may shrink below its longest word and wraps anywhere, so a
+ * long unbroken title stays inside a narrow card beside its badges.
+ */
+.cardTitleText {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Announces the bold-title unread state to screen readers. */
+.unreadLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A card with a leading slot (SessionCardLeadingLayout) lays out as a row. */
+.sessionListItemCard .cardWithLeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .sessionListItemCard .sessionListItemTitle {

@@ -346,3 +346,61 @@ test("Inbox keeps model cards and typing stable through activity and older-serve
   await refresh();
   await expect(main.locator("[data-inbox-model]")).toHaveCount(0);
 });
+
+test("Inbox cards wrap a long unbroken title inside a 320px phone", async ({
+  page,
+}) => {
+  const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
+    "base64url",
+  );
+  const title = `unbroken-${"x".repeat(160)}`;
+  await readCollectionsOverRest(page);
+  await page.route(/\/api\/inbox(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        needsAttention: [
+          {
+            sessionId: "inbox-unbroken-title",
+            projectId,
+            projectName: "A long project name for Inbox layout",
+            sessionTitle: title,
+            updatedAt: new Date().toISOString(),
+            hasUnread: true,
+            isStarred: true,
+            pendingInputType: "tool-approval",
+            modelConfig: { provider: "claude", model: "claude-opus-5-5" },
+          },
+        ],
+        active: [],
+        recentActivity: [],
+        unread8h: [],
+        unread24h: [],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/inbox");
+  const card = page
+    .getByRole("main")
+    .locator("[data-session-list-item--card]")
+    .filter({ hasText: title });
+  await expect(card).toHaveCount(1);
+  const layout = await card.evaluate((node) => {
+    const link = node.querySelector("[data-session-list-item__link]")!;
+    return {
+      cardOverflow: node.scrollWidth > node.clientWidth,
+      linkOverflow: link.scrollWidth > link.clientWidth,
+      cardRight: node.getBoundingClientRect().right,
+      pageOverflow:
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    };
+  });
+  expect(layout).toEqual({
+    cardOverflow: false,
+    linkOverflow: false,
+    cardRight: expect.any(Number),
+    pageOverflow: false,
+  });
+  expect(layout.cardRight).toBeLessThanOrEqual(320);
+});

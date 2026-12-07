@@ -21,6 +21,7 @@ import {
 import { readDraftEnvelopeValue } from "./draftEnvelope";
 import {
   draftAccountOwners as owners,
+  draftAsyncQuestionSource,
   draftPhysicalStorageKey as physical,
 } from "./draftAccountStorage";
 import { deferSiblingDraftSave, SIBLING_EDIT_MS } from "./draftSiblingSave";
@@ -117,9 +118,8 @@ export function draftAddress(key: string): Address | null {
         format: "questions",
       };
     if (parts[0] === "yep-async-questions") {
-      const source = [...new Set([...owners.keys(), currentSource, "local"])]
-        .sort((a, b) => b.length - a.length)
-        .find((s) => key.startsWith(`yep-async-questions:${s}:`));
+      const known = [...owners.keys(), currentSource, "local"];
+      const source = draftAsyncQuestionSource(key, known);
       if (source) {
         const rest = key.slice(`yep-async-questions:${source}:`.length);
         const split = rest.indexOf(":");

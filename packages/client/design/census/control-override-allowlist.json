@@ -12,7 +12,7 @@
       "count": 2,
       "reason": "Gallery previous/next controls retain their round 44 px shape and centering transform over an image. Their opaque surface and shadow now come from shared elevation."
     },
-    "components/InboxContent.tsx": {
+    "components/InboxTierSection.tsx": {
       "count": 1,
       "reason": "The section help trigger inherits its tier heading color so its question mark and count identify the same attention tier."
     },

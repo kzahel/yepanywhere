@@ -34,7 +34,6 @@ import {
   sessionReadShortcut,
   setSessionUnread,
 } from "../lib/sessionReadActions";
-import { toBrowserAppHref } from "../lib/appHref";
 import {
   formatBriefAge,
   formatSessionHoverAge,
@@ -70,13 +69,17 @@ import {
   SessionProviderPhaseMark,
   SessionProviderPhasePill,
 } from "./SessionProviderPhase";
+import { SessionCardLeadingLayout } from "./SessionCardLeadingLayout";
+import type { SessionListItemSource } from "./sessionListItemSource";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import styles from "./SessionListItem.module.css";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { ButtonBase } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
 import { TextInput } from "./ui/Field";
-import { useSessionHasApp } from "../lib/sessionApps";
+import { SessionAppBadge } from "./SessionAppBadge";
+import { useSessionNewTabOpener } from "../hooks/useSessionNewTabOpener";
+import { relayRouteHostHref } from "../lib/relayRouteHost";
 
 export interface SessionNavigationIntent {
   event: React.MouseEvent<HTMLAnchorElement>;
@@ -93,6 +96,21 @@ export interface SessionListItemProps {
   titleContent?: ReactNode;
   /** A surface-owned metadata line, such as Inbox's stable model/activity row. */
   cardMetadata?: ReactNode;
+  /** Card-mode visual slot left of the title and metadata, inside the link. */
+  cardLeading?: ReactNode;
+  /** Route state for every link and navigation this row starts. */
+  linkState?: unknown;
+  /** Rendered links also carry linkState's host as `?host=` (shared relay username). */
+  hostInLinks?: boolean;
+  /** Row data resolved from a specific source instead of the current one. */
+  source?: SessionListItemSource;
+  /**
+   * Writes read state for the r/u shortcuts and menu. Without it a
+   * source-isolated row ignores them rather than writing to the current host.
+   */
+  onSetUnread?: (unread: boolean) => Promise<void>;
+  /** Surface-owned `data-*` hooks on the row element. */
+  rowAttributes?: Readonly<Record<`data-${string}`, string | undefined>>;
 
   // Optional display data
   fullTitle?: string | null;
@@ -213,13 +231,38 @@ async function copyTextToClipboard(text: string): Promise<void> {
  * - Optional checkbox for selection mode
  * - Custom badge support (for Inbox)
  */
-export const SessionListItem = memo(function SessionListItem({
+export const SessionListItem = memo(function SessionListItem(
+  props: SessionListItemProps,
+) {
+  return props.source ? (
+    <SessionListItemRow
+      {...props}
+      nonHumanUserTurn={props.source.nonHumanUserTurn}
+    />
+  ) : (
+    <CurrentSourceSessionListItem {...props} />
+  );
+}, sessionListItemPropsEqual);
+
+function CurrentSourceSessionListItem(props: SessionListItemProps) {
+  const nonHumanUserTurn = useNonHumanUserTurn(props.sessionId);
+  return <SessionListItemRow {...props} nonHumanUserTurn={nonHumanUserTurn} />;
+}
+
+function SessionListItemRow({
   // Core
   sessionId,
   projectId,
   title,
   titleContent,
   cardMetadata,
+  cardLeading,
+  linkState,
+  hostInLinks = false,
+  source,
+  onSetUnread,
+  rowAttributes,
+  nonHumanUserTurn,
   // Optional display data
   fullTitle,
   initialPrompt,
@@ -282,14 +325,16 @@ export const SessionListItem = memo(function SessionListItem({
   publicShareCreationReady,
   publicShareManagementAvailable = false,
   publicShareControlsVisible = false,
-}: SessionListItemProps) {
+}: SessionListItemProps & {
+  nonHumanUserTurn: SessionListItemSource["nonHumanUserTurn"];
+}) {
   const { t } = useI18n();
   const showToast = useOptionalToastContext()?.showToast;
-  const hasSessionApp = useSessionHasApp(
-    `${basePath}/${projectId}/${sessionId}`,
-  );
   const navigate = useNavigate();
-  const nonHumanUserTurn = useNonHumanUserTurn(sessionId);
+  const { open: openInNewTab, onAuxClick: auxClickOpens } =
+    useSessionNewTabOpener(linkState);
+  const linkTo = (href: string) =>
+    hostInLinks ? relayRouteHostHref(href, linkState) : href;
 
   // Local state for optimistic updates (only used when action handlers are provided)
   const [localIsStarred, setLocalIsStarred] = useState<boolean | undefined>(
@@ -419,9 +464,16 @@ export const SessionListItem = memo(function SessionListItem({
     }
   };
 
+  const writeUnread =
+    onSetUnread ??
+    (source
+      ? null
+      : (unread: boolean) =>
+          setSessionUnread(sessionId, unread).then(() => {}));
   const handleSetUnread = async (newHasUnread: boolean) => {
+    if (!writeUnread) return;
     try {
-      await setSessionUnread(sessionId, newHasUnread);
+      await writeUnread(newHasUnread);
       onToggleRead?.();
       showToast?.(
         newHasUnread ? t("sessionMarkedUnread") : t("sessionMarkedRead"),
@@ -678,7 +730,7 @@ export const SessionListItem = memo(function SessionListItem({
     .filter(Boolean)
     .join(" ");
 
-  const plainSessionHref = `${basePath}/projects/${projectId}/sessions/${sessionId}`;
+  const plainSessionHref = `${basePath}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;
   const nonHumanTurnHref = nonHumanUserTurn
     ? `${plainSessionHref}?nonHumanTurn=${encodeURIComponent(nonHumanUserTurn.messageId)}`
     : plainSessionHref;
@@ -722,13 +774,13 @@ export const SessionListItem = memo(function SessionListItem({
       e.preventDefault();
       e.stopPropagation();
       if (e.metaKey || e.ctrlKey || e.shiftKey) {
-        window.open(toBrowserAppHref(parentHref), "_blank", "noopener");
+        openInNewTab(parentHref);
         return;
       }
-      navigate(parentHref);
+      navigate(parentHref, { state: linkState });
       onNavigate?.();
     },
-    [navigate, onNavigate, parentHref],
+    [linkState, navigate, onNavigate, openInNewTab, parentHref],
   );
 
   const handleBtwBadgeKeyDown = useCallback(
@@ -736,10 +788,10 @@ export const SessionListItem = memo(function SessionListItem({
       if (!parentHref || (e.key !== "Enter" && e.key !== " ")) return;
       e.preventDefault();
       e.stopPropagation();
-      navigate(parentHref);
+      navigate(parentHref, { state: linkState });
       onNavigate?.();
     },
-    [navigate, onNavigate, parentHref],
+    [linkState, navigate, onNavigate, parentHref],
   );
 
   const handleSessionClick = useCallback(
@@ -753,7 +805,7 @@ export const SessionListItem = memo(function SessionListItem({
       if (e.metaKey || e.ctrlKey || e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        window.open(toBrowserAppHref(sessionHref), "_blank", "noopener");
+        openInNewTab(sessionHref);
         return;
       }
 
@@ -773,6 +825,7 @@ export const SessionListItem = memo(function SessionListItem({
       isSelectionMode,
       onNavigate,
       onSessionNavigate,
+      openInNewTab,
       projectId,
       sessionHref,
       sessionId,
@@ -835,19 +888,10 @@ export const SessionListItem = memo(function SessionListItem({
     handleSessionClick(event);
   };
 
-  const handleSessionAuxClick = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>) => {
-      if (e.button !== 1) return;
-      e.preventDefault();
-      e.stopPropagation();
-      window.open(toBrowserAppHref(sessionHref), "_blank", "noopener");
-    },
-    [sessionHref],
-  );
-
-  const handleOpenNewTab = useCallback(() => {
-    window.open(toBrowserAppHref(sessionHref), "_blank", "noopener");
-  }, [sessionHref]);
+  const handleSessionAuxClick = auxClickOpens(sessionHref);
+  const handleOpenNewTab = () => {
+    openInNewTab(sessionHref);
+  };
 
   // Star icon SVG
   const StarIcon = ({
@@ -874,6 +918,7 @@ export const SessionListItem = memo(function SessionListItem({
 
   return (
     <li
+      {...rowAttributes}
       ref={liRef}
       className={liClasses}
       data-session-list-item
@@ -885,7 +930,7 @@ export const SessionListItem = memo(function SessionListItem({
       data-session-unread={hasUnread || undefined}
       onKeyDown={(event) => {
         const unread = sessionReadShortcut(event.nativeEvent);
-        if (unread === null) return;
+        if (unread === null || !writeUnread) return;
         event.preventDefault();
         event.stopPropagation();
         void handleSetUnread(unread);
@@ -957,19 +1002,23 @@ export const SessionListItem = memo(function SessionListItem({
           />
         ) : (
           <Link
-            to={sessionHref}
+            to={linkTo(sessionHref)}
+            state={linkState}
             {...rowPressHandlers}
             onClick={handleRowClick}
             onMouseDown={handleSessionMouseDown}
             onAuxClick={handleSessionAuxClick}
             className={`${styles.sessionListItemLink} ${
-              mode === "compact" ? styles.compactLink : ""
+              mode === "compact"
+                ? styles.compactLink
+                : cardLeading
+                  ? styles.cardWithLeading
+                  : ""
             }`}
             data-session-list-item__link
           >
             {mode === "card" ? (
-              // Card mode: title on one line, meta on second line
-              <>
+              <SessionCardLeadingLayout leading={cardLeading}>
                 <strong
                   className={styles.sessionListItemTitle}
                   data-session-list-item__title
@@ -1000,7 +1049,9 @@ export const SessionListItem = memo(function SessionListItem({
                       /btw
                     </span>
                   )}
-                  {titleContent ?? <span>{visibleTitle}</span>}
+                  {titleContent ?? (
+                    <span className={styles.cardTitleText}>{visibleTitle}</span>
+                  )}
                   {clearloop !== undefined && (
                     <ClearloopRemainingBadge badge={clearloop} />
                   )}
@@ -1142,7 +1193,7 @@ export const SessionListItem = memo(function SessionListItem({
                     ))}
                   </span>
                 )}
-              </>
+              </SessionCardLeadingLayout>
             ) : (
               // Compact mode: single line with badges
               <span
@@ -1180,9 +1231,9 @@ export const SessionListItem = memo(function SessionListItem({
                     <ClearloopRemainingBadge badge={clearloop} />
                   )}
                 </span>
-                {hasSessionApp && (
-                  <Badge size="small">{t("sessionRightPaneApps")}</Badge>
-                )}
+                <SessionAppBadge
+                  appKey={`${basePath}/${projectId}/${sessionId}`}
+                />
                 {hasDraft && (
                   <Badge tone="warning" size="small">
                     Draft
@@ -1200,12 +1251,17 @@ export const SessionListItem = memo(function SessionListItem({
                 )}
               </span>
             )}
+            {hasUnread && (
+              <span className={styles.unreadLabel}>
+                {t("sessionUnreadLabel")}
+              </span>
+            )}
           </Link>
         )}
 
         {compactTrailing && (
           <Link
-            to={sessionHref}
+            to={linkTo(sessionHref)}
             tabIndex={-1}
             className={styles.compactTrailing}
             {...rowPressHandlers}
@@ -1257,14 +1313,21 @@ export const SessionListItem = memo(function SessionListItem({
       <span className={styles.questions}>
         {nonHumanUserTurn && (
           <Link
-            to={nonHumanTurnHref}
+            to={linkTo(nonHumanTurnHref)}
+            state={linkState}
             className={attentionStyles.flag}
             title={t("nonHumanUserTurnFlag")}
             aria-label={t("nonHumanUserTurnFlag")}
             onClick={(event) => {
               event.stopPropagation();
+              if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                event.preventDefault();
+                openInNewTab(nonHumanTurnHref);
+                return;
+              }
               onNavigate?.();
             }}
+            onAuxClick={auxClickOpens(nonHumanTurnHref)}
           >
             <svg
               width="16"
@@ -1284,6 +1347,13 @@ export const SessionListItem = memo(function SessionListItem({
           sessionId={sessionId}
           basePath={basePath}
           onNavigate={onNavigate}
+          source={
+            source && {
+              sourceKey: source.sourceKey,
+              row: source.asyncQuestionsRow,
+              linkState,
+            }
+          }
         />
       </span>
 
@@ -1409,4 +1479,4 @@ export const SessionListItem = memo(function SessionListItem({
       )}
     </li>
   );
-}, sessionListItemPropsEqual);
+}

@@ -7,8 +7,14 @@ import {
   MultiHostHostMarker,
   MultiHostStatusDot,
 } from "../components/MultiHostHostMarker";
+import {
+  InboxSessionRow,
+  InboxTierSection,
+  InboxTiers,
+  TIER_CONFIGS,
+  type TierConfig,
+} from "../components/InboxTierSection";
 import { PageHeader } from "../components/PageHeader";
-import { ThinkingIndicator } from "../components/ThinkingIndicator";
 import { YepAnywhereLogo } from "../components/YepAnywhereLogo";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
@@ -16,133 +22,93 @@ import { Button, buttonClassName } from "../components/ui/Button";
 import { useMultiHostWorkspace } from "../contexts/MultiHostWorkspaceContext";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { useMultiHostHostActions } from "../hooks/useMultiHostHostActions";
-import { useMultiHostInboxSources } from "../hooks/useMultiHostInboxSources";
+import {
+  useMultiHostInboxSources,
+  useRetainedMultiHostDraftDecorations,
+} from "../hooks/useMultiHostInboxSources";
 import {
   openActiveHostsDialog,
   recordLastActiveWorkspaceHost,
   useLastActiveWorkspaceHostId,
 } from "../hooks/useMultiHostWorkspaceUi";
-import { type MessageKey, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
-import type { InboxSection } from "../lib/inboxSections";
 import {
   countMultiHostInbox,
   countMultiHostSections,
   findMultiHostFilterHost,
-  MULTI_HOST_INBOX_SECTIONS,
   type MultiHostInboxItem,
   mergeMultiHostInbox,
   multiHostHostStatusKind,
-  multiHostSessionPath,
+  multiHostInboxRowSource,
   selectDefaultWorkspaceHost,
+  setMultiHostSessionUnread,
+  sharedMultiHostRelayUsernames,
 } from "../lib/multiHostInbox";
 import { relayRouteHostState } from "../lib/relayRouteHost";
 import {
   getRelayBasePath,
   MULTI_HOST_INBOX_HOST_PARAM,
 } from "../lib/remoteRoutePaths";
-import { formatSessionRelativeTime } from "../lib/sessionAge";
-import { getSessionDisplayTitle } from "../utils";
+import type { YaSourceRuntime } from "../lib/sourceRuntime";
 
 const HOST_FILTER_PARAM = MULTI_HOST_INBOX_HOST_PARAM;
 
-interface SectionConfig {
-  titleKey: MessageKey;
-  className: string | undefined;
-  /** Rows come from the server's Active tier and show an activity dot. */
-  activity?: boolean;
-  hideWhenEmpty?: boolean;
-}
-
-const SECTION_CONFIG: Record<InboxSection, SectionConfig> = {
-  needsAttention: {
-    titleKey: "inboxTierNeedsAttention",
-    className: styles.tierAttention,
-  },
-  active: {
-    titleKey: "inboxTierActive",
-    className: styles.tierActive,
-    activity: true,
-  },
-  background: {
-    titleKey: "inboxTierBackground",
-    className: styles.tierMuted,
-    activity: true,
-    hideWhenEmpty: true,
-  },
-  recentActivity: {
-    titleKey: "inboxTierRecentActivity",
-    className: styles.tierRecent,
-  },
-  unread8h: { titleKey: "inboxTierUnread8h", className: styles.tierUnread },
-  unread24h: { titleKey: "inboxTierUnread24h", className: styles.tierMuted },
-};
-
-function pendingInputBadgeKey(item: MultiHostInboxItem): MessageKey | null {
-  if (item.pendingInputType === "tool-approval") return "inboxBadgeApproval";
-  if (item.pendingInputType === "user-question") return "inboxBadgeQuestion";
-  return null;
-}
-
-function MultiHostInboxRow({
+/**
+ * One merged row: the single-host Inbox card with its host marker. Every
+ * per-session read and write goes to the row's own host, never the shell's
+ * current source, whose sessions may share this row's id.
+ */
+function MultiHostInboxSessionRow({
   item,
   config,
+  runtime,
+  sharedRelayUsername,
 }: {
   item: MultiHostInboxItem;
-  config: SectionConfig;
+  config: TierConfig;
+  runtime: YaSourceRuntime | null;
+  /** Another saved host has this row's relay username. */
+  sharedRelayUsername: boolean;
 }) {
-  const { t } = useI18n();
-  const title = getSessionDisplayTitle({
-    customTitle: item.customTitle,
-    title: item.sessionTitle,
-  });
-  const badgeKey = pendingInputBadgeKey(item);
-  const showActivity =
-    config.activity &&
-    !item.activityInferredFromInboxTier &&
-    item.activity === "in-turn";
+  const { hostId, sessionId } = item;
+  const linkState = useMemo(() => relayRouteHostState(hostId), [hostId]);
+  const source = useMemo(() => multiHostInboxRowSource(item), [item]);
+  const onSetUnread = useMemo(
+    () =>
+      runtime
+        ? (unread: boolean) =>
+            setMultiHostSessionUnread(runtime, sessionId, unread)
+        : undefined,
+    [runtime, sessionId],
+  );
+  const onNavigate = useCallback(
+    () => recordLastActiveWorkspaceHost(hostId),
+    [hostId],
+  );
   return (
-    <li>
-      <Link
-        to={multiHostSessionPath(
-          item.relayUsername,
-          item.projectId,
-          item.sessionId,
-        )}
-        state={relayRouteHostState(item.hostId)}
-        className={styles.row}
-        data-multi-host-row={item.key}
-        data-host-id={item.hostId}
-        data-session-unread={item.hasUnread || undefined}
-        onClick={() => recordLastActiveWorkspaceHost(item.hostId)}
-      >
+    <InboxSessionRow
+      item={item}
+      config={config}
+      showProjectName
+      basePath={getRelayBasePath(item.relayUsername)}
+      hasDraft={item.hasDraft === true}
+      cardLeading={
         <MultiHostHostMarker
           icon={item.hostIcon}
           displayName={item.hostDisplayName}
         />
-        <span className={styles.rowMain}>
-          <span className={styles.rowTitle}>{title}</span>
-          <span className={styles.rowMeta}>
-            <span className={styles.rowProject}>{item.projectName}</span>
-            <span aria-hidden="true">·</span>
-            <span>{formatSessionRelativeTime(item.updatedAt)}</span>
-          </span>
-        </span>
-        <span className={styles.rowEnd}>
-          {item.hasUnread && (
-            <span className={styles.visuallyHidden}>
-              {t("multiHostInboxUnread")}
-            </span>
-          )}
-          {badgeKey && (
-            <Badge tone="info" size="small">
-              {t(badgeKey)}
-            </Badge>
-          )}
-          {showActivity && <ThinkingIndicator />}
-        </span>
-      </Link>
-    </li>
+      }
+      linkState={linkState}
+      hostInLinks={sharedRelayUsername}
+      source={source}
+      onSetUnread={onSetUnread}
+      onNavigate={onNavigate}
+      rowAttributes={{
+        "data-multi-host-row": item.key,
+        "data-host-id": hostId,
+      }}
+    />
   );
 }
 
@@ -156,6 +122,15 @@ function MultiHostInboxContent() {
   const { signIn } = useMultiHostHostActions();
   const [searchParams, setSearchParams] = useSearchParams();
   const sources = useMultiHostInboxSources(snapshot.hosts);
+  useRetainedMultiHostDraftDecorations(snapshot.hosts);
+  const sharedRelayUsernames = useMemo(
+    () => sharedMultiHostRelayUsernames(snapshot.availableHosts),
+    [snapshot.availableHosts],
+  );
+  const runtimeByHostId = useMemo(
+    () => new Map(sources.map(({ host }) => [host.hostId, host.runtime])),
+    [sources],
+  );
 
   const filterParam = searchParams.get(HOST_FILTER_PARAM);
   const filterHost = findMultiHostFilterHost(snapshot.hosts, filterParam);
@@ -375,46 +350,31 @@ function MultiHostInboxContent() {
             </p>
           </div>
         ) : (
-          <div className={styles.sections}>
-            {MULTI_HOST_INBOX_SECTIONS.map((section) => {
-              const config = SECTION_CONFIG[section];
-              const items = sections[section];
-              if (items.length === 0 && config.hideWhenEmpty) return null;
+          <InboxTiers>
+            {TIER_CONFIGS.map((config) => {
+              const items = sections[config.key];
               return (
-                <section
-                  key={section}
-                  className={`${styles.section} ${config.className ?? ""}`}
-                  data-multi-host-section={section}
+                <InboxTierSection
+                  key={config.key}
+                  config={config}
+                  count={items.length}
+                  sectionAttributes={{ "data-multi-host-section": config.key }}
                 >
-                  <h2 className={styles.sectionHeader}>
-                    {t(config.titleKey)}
-                    <Badge
-                      shape="count"
-                      size="small"
-                      palette={{ color: "currentColor" }}
-                    >
-                      {items.length}
-                    </Badge>
-                  </h2>
-                  {items.length === 0 ? (
-                    <p className={styles.sectionEmpty}>
-                      {t("inboxNoSessions")}
-                    </p>
-                  ) : (
-                    <ul className={styles.list}>
-                      {items.map((item) => (
-                        <MultiHostInboxRow
-                          key={item.key}
-                          item={item}
-                          config={config}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                </section>
+                  {items.map((item) => (
+                    <MultiHostInboxSessionRow
+                      key={item.key}
+                      item={item}
+                      config={config}
+                      runtime={runtimeByHostId.get(item.hostId) ?? null}
+                      sharedRelayUsername={sharedRelayUsernames.has(
+                        item.relayUsername,
+                      )}
+                    />
+                  ))}
+                </InboxTierSection>
               );
             })}
-          </div>
+          </InboxTiers>
         )}
       </div>
     </main>

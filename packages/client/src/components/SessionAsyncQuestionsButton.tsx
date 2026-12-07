@@ -29,14 +29,53 @@ import {
 
 const setMenuOpen = () => {};
 
+/**
+ * One row already resolved from a specific source, such as a merged
+ * multi-host Inbox row. The button then reads nothing from the shell's
+ * current source: a session id that collides across hosts cannot borrow the
+ * current host's questions, local reply records or server version.
+ */
+export interface SessionAsyncQuestionsSource {
+  sourceKey: string;
+  row: SessionCollectionRecord | null;
+  /** Route state for question navigation, such as the row's relay host. */
+  linkState?: unknown;
+}
+
 interface QuestionButtonProps {
   sessionId?: string;
   projectId?: string;
   basePath?: string;
   onNavigate?(): void;
+  source?: SessionAsyncQuestionsSource;
 }
 
 export function SessionAsyncQuestionsButton(props: QuestionButtonProps) {
+  return props.source ? (
+    <SourceSessionQuestions {...props} source={props.source} />
+  ) : (
+    <CurrentSourceQuestions {...props} />
+  );
+}
+
+// A row's question summary is present only when its server supports them,
+// so a resolved source needs no separate capability check.
+function SourceSessionQuestions(
+  props: QuestionButtonProps & { source: SessionAsyncQuestionsSource },
+) {
+  const { row, sourceKey, linkState } = props.source;
+  const rows = useMemo(() => (row ? [row] : []), [row]);
+  return (
+    <QuestionButton
+      {...props}
+      rows={rows}
+      sourceKey={sourceKey}
+      linkState={linkState}
+    />
+  );
+}
+
+function CurrentSourceQuestions(props: QuestionButtonProps) {
   const { version } = useVersion();
   if (!serverHasCapability(version, SESSION_ASYNC_QUESTIONS_CAPABILITY))
     return null;
@@ -50,28 +89,35 @@ export function SessionAsyncQuestionsButton(props: QuestionButtonProps) {
 function SingleSessionQuestions(
   props: QuestionButtonProps & { sessionId: string },
 ) {
+  const sourceKey = useClientSummarySourceKey();
   const row = useSessionCollectionRecord(props.sessionId);
   const rows = useMemo(() => (row ? [row] : []), [row]);
-  return <QuestionButton {...props} rows={rows} />;
+  return <QuestionButton {...props} rows={rows} sourceKey={sourceKey} />;
 }
 
 function CollectedSessionQuestions(props: QuestionButtonProps) {
+  const sourceKey = useClientSummarySourceKey();
   const state = useClientSummaryState();
   const rows = useMemo(
     () => [...state.sessions.entities.values()],
     [state.sessions.entities],
   );
-  return <QuestionButton {...props} rows={rows} />;
+  return <QuestionButton {...props} rows={rows} sourceKey={sourceKey} />;
 }
 
 function QuestionButton({
   rows: sourceRows,
+  sourceKey,
+  linkState,
   sessionId,
   projectId,
   basePath = "",
   onNavigate,
-}: QuestionButtonProps & { rows: readonly SessionCollectionRecord[] }) {
-  const sourceKey = useClientSummarySourceKey();
+}: QuestionButtonProps & {
+  rows: readonly SessionCollectionRecord[];
+  sourceKey: string;
+  linkState?: unknown;
+}) {
   const revision = useQuestionReminderRevision();
   const reminderTurns = useQuestionReminderTurns();
   const navigate = useNavigate();
@@ -151,9 +197,10 @@ function QuestionButton({
       open(question) {
         const target = targets.get(question.id)!;
         navigate(
-          `${basePath}/projects/${target.projectId}/sessions/${target.sessionId}?tailTurns=32`,
+          `${basePath}/projects/${encodeURIComponent(target.projectId)}/sessions/${encodeURIComponent(target.sessionId)}?tailTurns=32`,
           {
             state: {
+              ...(linkState && typeof linkState === "object" ? linkState : {}),
               asyncQuestion: {
                 messageId: question.messageId,
                 index: question.index,
@@ -177,6 +224,7 @@ function QuestionButton({
     sourceRows,
     projectId,
     sourceKey,
+    linkState,
     revision,
     reminderTurns,
     navigate,

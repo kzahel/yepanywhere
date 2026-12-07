@@ -3,12 +3,14 @@
  * (docs/tactical/203). Each live checked host's source runtime already keeps
  * its Inbox current (Slice 1); this follows those stores without fetching.
  * Merged Recent additionally retains a bounded Recent feed per background
- * host, because Inbox tiers omit sessions the user has already read.
+ * host, because Inbox tiers omit sessions the user has already read; merged
+ * Inbox retains each host's draft decorations for its rows' Draft badges.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { InboxResponse } from "../api/client";
 import type { ClientSummaryState } from "../lib/clientSummaryCollections";
 import {
+  selectDraftSessionIds,
   selectInboxResponse,
   selectRecentSessionRecords,
 } from "../lib/clientSummaryQueries";
@@ -102,7 +104,7 @@ function cached<T>(
   return value;
 }
 
-/** Each live checked host's current Inbox tiers, in host order. */
+/** Each live checked host's current Inbox tiers and drafts, in host order. */
 export function useMultiHostInboxSources(
   hosts: readonly MultiHostWorkspaceHostState[],
 ): readonly MultiHostInboxSource[] {
@@ -112,6 +114,7 @@ export function useMultiHostInboxSources(
       live.map(({ host, state }) => ({
         host,
         inbox: cached(inboxByState, state, selectInboxResponse),
+        draftSessionIds: selectDraftSessionIds(state),
       })),
     [live],
   );
@@ -141,8 +144,34 @@ export function useMultiHostRecentSources(
 export function useRetainedBackgroundRecent(
   hosts: readonly MultiHostWorkspaceHostState[],
 ): void {
+  useRetainPerLiveRuntime(hosts, retainBackgroundRecentSessions);
+}
+
+const retainDraftDecorations = (runtime: YaSourceRuntime) =>
+  runtime.summary.retainDraftDecorations();
+
+/**
+ * While merged Inbox is shown, keep each live host's draft decorations
+ * current, so a row's Draft badge follows that host's unsent drafts.
+ */
+export function useRetainedMultiHostDraftDecorations(
+  hosts: readonly MultiHostWorkspaceHostState[],
+): void {
+  useRetainPerLiveRuntime(hosts, retainDraftDecorations);
+}
+
+/**
+ * Holds `retain(runtime)` for each live host's runtime, reconciling by
+ * runtime: a host joining or leaving the live set acquires or releases only
+ * its own retention, so the other hosts' listeners and scans keep running.
+ * `retain` must be a stable reference.
+ */
+function useRetainPerLiveRuntime(
+  hosts: readonly MultiHostWorkspaceHostState[],
+  retain: (runtime: YaSourceRuntime) => () => void,
+): void {
   // Status changes rebuild the host list; retention follows runtimes only,
-  // so a reconnecting peer never restarts every other host's feed.
+  // so a reconnecting peer never restarts every other host's retention.
   const stableRef = useRef<readonly YaSourceRuntime[]>([]);
   const live: YaSourceRuntime[] = [];
   for (const host of hosts) {
@@ -156,12 +185,24 @@ export function useRetainedBackgroundRecent(
     stableRef.current = live;
   }
   const runtimes = stableRef.current;
+  const retainedRef = useRef(new Map<YaSourceRuntime, () => void>());
   useEffect(() => {
-    const releases = runtimes.map((runtime) =>
-      retainBackgroundRecentSessions(runtime),
-    );
+    const retained = retainedRef.current;
+    const wanted = new Set(runtimes);
+    for (const [runtime, release] of retained) {
+      if (wanted.has(runtime)) continue;
+      retained.delete(runtime);
+      release();
+    }
+    for (const runtime of wanted) {
+      if (!retained.has(runtime)) retained.set(runtime, retain(runtime));
+    }
+  }, [runtimes, retain]);
+  useEffect(() => {
+    const retained = retainedRef.current;
     return () => {
-      for (const release of releases) release();
+      for (const release of retained.values()) release();
+      retained.clear();
     };
-  }, [runtimes]);
+  }, []);
 }

@@ -1,0 +1,109 @@
+/*
+ * Inbox tier sections and their headers, shared by the single-host and
+ * merged multi-host Inbox. These rules keep their original cascade order:
+ * the tier and empty-section headers override the shared header rule by
+ * descendant specificity, and the mobile header override depends on source
+ * order.
+ */
+
+.tiers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section {
+  margin-bottom: var(--space-2);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--border-color);
+}
+
+/* Tier-specific header colors */
+.tierAttention .sectionHeader {
+  border-left-color: var(--attention-color);
+  color: var(--attention-color);
+}
+
+.tierActive .sectionHeader {
+  border-left-color: var(--thinking-color);
+  color: var(--thinking-color);
+}
+
+.tierRecent .sectionHeader {
+  border-left-color: var(--success-color);
+  color: var(--success-color);
+}
+
+.tierBackground .sectionHeader {
+  border-left-color: var(--text-dimmed);
+  color: var(--text-muted);
+}
+
+.tierUnread8h .sectionHeader {
+  border-left-color: var(--link-color);
+  color: var(--link-color);
+}
+
+.tierUnread24h .sectionHeader {
+  border-left-color: var(--text-dimmed);
+  color: var(--text-muted);
+}
+
+.tierReviews .sectionHeader {
+  color: var(--accent-color);
+  border-left-color: var(--accent-color);
+}
+
+/* Inherits the tier color, like the count. */
+.sectionHelp {
+  color: inherit;
+}
+
+/* A circled "?", so the control reads as help rather than stray text. */
+.sectionHelpMark {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.sectionHelpContent {
+  width: min(320px, calc(100dvw - 32px));
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* Empty section styling */
+.sectionEmpty .sectionHeader {
+  opacity: 0.6;
+}
+
+.sectionEmptyMessage {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-dimmed);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+}
+
+/* Mobile adjustments */
+@media (width <= 600px) {
+  .sectionHeader {
+    font-size: var(--font-size-sm);
+  }
+}

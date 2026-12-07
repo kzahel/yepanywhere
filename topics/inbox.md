@@ -266,7 +266,9 @@ of the unread comparison.
 Read/unread actions are server-owned. A `session-seen` event with an empty
 timestamp means explicitly unread; a nonempty timestamp means read. Session
 menus and list rows follow the current shared state without retaining a local
-toggle that can mask a later server update.
+toggle that can mask a later server update. An unread session row shows a
+bolder title and adds a visually hidden "Unread" to its link's accessible
+name, so the state does not depend on seeing font weight.
 
 ### Read/unread keyboard actions
 
