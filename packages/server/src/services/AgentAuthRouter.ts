@@ -57,6 +57,8 @@ import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
 /** AAR supports Antigravity control plane (grants, pools, catalog, quotas). */
 const ANTIGRAVITY_CONTROL = "antigravity-control-v1";
+/** AAR tracks Codex credits and admits pool sessions that allow them. */
+const CREDITS = "credits-v1";
 
 export interface RouterLaunch {
   models?: ModelInfo[];
@@ -81,6 +83,8 @@ interface Allocation {
   policy?: AgentAuthRouterPoolPolicy;
   requestedAccountId?: string;
   claudeAiConnectors?: boolean;
+  /** The session consented to paid Codex credits at pool admission. */
+  allowCredits?: true;
   cancelled?: boolean;
   /**
    * The router refused this fresh allocation before it was committed, so no
@@ -177,6 +181,7 @@ function withCliModels<T>(overview: T, info: Info): T {
   return {
     ...overview,
     serviceTierSelection: info.capabilities.includes("service-tiers-v1"),
+    creditsSelection: info.capabilities.includes(CREDITS),
     accounts: accounts.map((account: Record<string, unknown>) => {
       const { cliModels, cliModelsAt, ...rest } = account;
       const rows =
@@ -894,6 +899,7 @@ export class AgentAuthRouter {
         ...(allocation.serviceTier
           ? { serviceTier: allocation.serviceTier }
           : {}),
+        ...(allocation.allowCredits ? { allowCredits: true } : {}),
         tokenHash: hash(allocation.token),
       },
     );
@@ -1165,8 +1171,16 @@ export class AgentAuthRouter {
       effort?: EffortLevel;
       serviceTier?: string;
       routerClaudeAiConnectors?: boolean;
+      routerAllowCredits?: boolean;
     },
   ): Promise<RouterLaunch | undefined> {
+    if (
+      settings?.routerAllowCredits !== undefined &&
+      (typeof settings.routerAllowCredits !== "boolean" ||
+        !poolId ||
+        provider !== "codex")
+    )
+      throw new Error("Invalid router credit option");
     return this.serialize(async () => {
       let existing = this.metadata?.getMetadata(sessionId)?.routerBinding;
       // A retried creation names its selection again. When the router refused
@@ -1213,6 +1227,14 @@ export class AgentAuthRouter {
         throw new RouterUnavailable(
           409,
           "Update AAR to select a speed tier.",
+          "unsupported",
+        );
+      const allowCredits =
+        !existing && !!poolId && settings?.routerAllowCredits === true;
+      if (allowCredits && !info.capabilities.includes(CREDITS))
+        throw new RouterUnavailable(
+          409,
+          "Update AAR to allow Codex credits.",
           "unsupported",
         );
       await this.flushCancellations(c);
@@ -1293,6 +1315,7 @@ export class AgentAuthRouter {
           ...(provider === "claude" && settings?.routerClaudeAiConnectors
             ? { claudeAiConnectors: true }
             : {}),
+          ...(allowCredits ? { allowCredits: true as const } : {}),
           token: token("aar_"),
         };
         await this.save({

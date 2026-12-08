@@ -23,6 +23,8 @@ export interface SessionCreationStatus {
    * Safe outcome codes. The `router-*` codes mean Agent Auth Router refused
    * the session's account before any provider started (2026-11), so nothing
    * was sent; older clients show their generic failure for them.
+   * `router-credits-required` (2026-12) means every eligible account's
+   * included usage is used up but paid Codex credits could continue it.
    * `provider-host-outdated` means the long-lived provider host lacks a
    * feature this server requires and must be restarted (2026-11); older
    * clients likewise show the generic failure.
@@ -34,6 +36,7 @@ export interface SessionCreationStatus {
     | "cancelled"
     | "router-login-required"
     | "router-refused"
+    | "router-credits-required"
     | "provider-host-outdated";
 }
 

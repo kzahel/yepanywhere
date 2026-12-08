@@ -121,6 +121,44 @@ function rejectedForLogin(status: number | undefined, body: Buffer): boolean {
     return false;
   }
 }
+/**
+ * AAR `credits-v1` refuses a pool session with `credits_required` when the
+ * only accounts it could use would spend paid Codex credits. Returns the
+ * reported balances, or undefined for any other refusal.
+ */
+function creditBalances(
+  status: number | undefined,
+  body: Buffer,
+): string[] | undefined {
+  if (status !== 409) return undefined;
+  try {
+    const { code, creditAccounts } = JSON.parse(body.toString()) as {
+      code?: unknown;
+      creditAccounts?: unknown;
+    };
+    if (code !== "credits_required") return undefined;
+    return (Array.isArray(creditAccounts) ? creditAccounts : [])
+      .slice(0, 8)
+      .map((a) => (a as { creditBalance?: unknown } | null)?.creditBalance)
+      .filter(
+        (b): b is string =>
+          typeof b === "string" && /^-?\d{1,15}(\.\d{1,12})?$/.test(b),
+      );
+  } catch {
+    return undefined;
+  }
+}
+/** The refusal a session can overcome by starting again with credits allowed. */
+export function routerCreditsRequired(balances: string[]): RouterUnavailable {
+  const balance = balances.length
+    ? ` (balance ${balances.map((b) => String(Math.floor(Number(b)))).join(", ")})`
+    : "";
+  return new RouterUnavailable(
+    409,
+    `Included usage is used up on every account this session could use, but Codex credits are available${balance}. To spend them, create the session again with routerAllowCredits: true (YA v0 API, Codex pool sessions). No account was substituted.`,
+    "credits-required",
+  );
+}
 /** AAR 2026-11 refuses an experimental provider its owner left off with a 409 code. */
 function disabledProvider(
   status: number | undefined,
@@ -238,6 +276,11 @@ export async function routerRequest<T>(
               Buffer.concat(chunks),
             );
             if (turnedOff) return reject(routerProviderDisabled(turnedOff));
+            const balances = creditBalances(
+              response.statusCode,
+              Buffer.concat(chunks),
+            );
+            if (balances) return reject(routerCreditsRequired(balances));
             const reason = rejectionReason(
               response.statusCode,
               Buffer.concat(chunks),

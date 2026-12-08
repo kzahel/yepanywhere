@@ -220,7 +220,8 @@ over general display percentages, which can read 100% while usage is allowed.
 Owner ceilings and observed authentication/rate-limit blocks still apply.
 Manual permits unknown quota with validated catalog membership, but cannot ignore
 known applicable exhaustion or observed authentication/rate-limit blocks. Neither
-mode enables paid overage. Catalog evidence expires after 60 seconds and quota
+mode spends paid credits unless the session consents
+([Codex credits](#codex-credits-2026-12-08)). Catalog evidence expires after 60 seconds and quota
 evidence after 120 seconds. Restart requires fresh evidence for new automatic
 allocations; existing committed pins can resume without rerunning selection.
 
@@ -824,6 +825,39 @@ live changes and older-version fallback follow [service tiers](service-tier.md#a
 The router remains the owner of account eligibility and credentials; YA never
 borrows speed availability from its direct login. This is an additive optional
 feature, not a change to the existing routing or process-configuration capabilities.
+
+## Codex credits (2026-12-08)
+
+Codex spends an account's prepaid credits once its included usage runs out; a
+live turn on 2026-12-08 confirmed it (the balance fell while
+`ordinaryUsageAllowed` stayed false). AAR's
+[credits contract](https://github.com/kzahel/agent-auth-router/blob/main/docs/pools.md#codex-credits-2026-12-08)
+owns tracking, eligibility, ranking and the owner veto. YA's part:
+
+- v0 `create_session` accepts `routerAllowCredits` for a Codex session with an
+  explicit `routerPoolId`; other combinations, including `routing: "direct"`,
+  are invalid requests. It applies to that creation only and is never
+  inherited from the caller's binding, by copies or by derived launches. The
+  REST create bodies accept the same field and refuse an invalid combination
+  with 400 before the creation is accepted.
+- YA stores the consent on the allocation and sends `allowCredits: true` with
+  pool prepare, so retries and resumes repeat the same identity. Without AAR
+  `credits-v1` the launch is refused before prepare with an update message.
+- When AAR refuses with `credits_required`, the creation fails before any
+  provider starts with `router-credits-required`, and the message names the
+  credit balance and the field to set. A v0 receipt fails with
+  `failure.code: "credits_required"` so callers need not parse the message. A retried creation with consent
+  allocates afresh; the refused allocation was cancelled.
+- v0 selection reports `creditsSelection` and, per Codex account, `credits`
+  (balance, `includedUsageAllowed`, read time) and `creditUse`. Router data
+  is rebuilt field by field: a malformed credit row is omitted and a
+  non-decimal balance becomes null, without failing the response.
+
+Limits: like ceilings, consent affects admission only. A pinned session
+continues past its plan limit without consent, because AAR does not gate
+requests on quota. New Session has no credit control yet
+([gap](../gaps/new-session-codex-credit-consent.md)); project queue targets
+do not carry consent.
 
 ## Hosted HTTPS router (2026-11-15)
 

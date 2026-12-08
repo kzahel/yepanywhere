@@ -327,6 +327,7 @@ export function nativeSessionCommandOwner(
                   routerAccountId: request.routerAccountId,
                   routerPolicy: request.routerPolicy,
                   routerClaudeAiConnectors: request.routerClaudeAiConnectors,
+                  routerAllowCredits: request.routerAllowCredits,
                 }
               : routed
                 ? routerSelectionFromBinding(routed)
@@ -370,7 +371,14 @@ export function nativeSessionCommandOwner(
         // A router refusal precedes any provider start: a known rejection,
         // not an uncertain launch.
         if (error instanceof RouterRefusedBeforeProvider)
-          return { rejected: true, message: error.message };
+          return {
+            rejected: true,
+            message: error.message,
+            // Typed, so a caller can retry with routerAllowCredits without parsing prose.
+            ...(error.code === "credits-required"
+              ? { code: "credits_required" }
+              : {}),
+          };
         throw error;
       }
       if ("error" in result) return { rejected: true };

@@ -61,6 +61,12 @@ export const selectionSchema = z.object({
     })
     .optional(),
   serviceTierSelection: z.boolean().optional(),
+  creditsSelection: z
+    .boolean()
+    .optional()
+    .describe(
+      "The router can admit a Codex pool session that sets routerAllowCredits. Absent or false: that field is refused.",
+    ),
   policies: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
   pools: z
     .array(
@@ -88,6 +94,25 @@ export const selectionSchema = z.object({
         cliModels: z.array(selectionModelSchema).optional(),
         blocked: z.enum(["auth-unavailable", "cooldown"]).optional(),
         cooldownUntil: z.string().optional(),
+        credits: z
+          .object({
+            hasCredits: z.boolean(),
+            unlimited: z.boolean(),
+            balance: z.string().nullable(),
+            spendControlReached: z.boolean(),
+            includedUsageAllowed: z.boolean().optional(),
+            observedAt: z.string(),
+          })
+          .optional()
+          .describe(
+            "Codex paid credits from the router's last usage read. With includedUsageAllowed false, a session on this account spends credits and is admitted only with routerAllowCredits; balance is in Codex credit units, not currency.",
+          ),
+        creditUse: z
+          .enum(["on-request", "blocked"])
+          .optional()
+          .describe(
+            "blocked: the router owner forbids spending this account's credits, even with routerAllowCredits.",
+          ),
       }),
     )
     .optional(),

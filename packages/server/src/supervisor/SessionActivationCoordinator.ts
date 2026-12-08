@@ -33,6 +33,11 @@ export interface ModelSettings {
   routerPolicy?: string;
   /** Keep claude.ai connectors in a routed Claude session. */
   routerClaudeAiConnectors?: boolean;
+  /**
+   * Let pool admission choose a Codex account whose included usage is used up
+   * by spending its paid credits. Explicit per creation, never inherited.
+   */
+  routerAllowCredits?: boolean;
   /** Explicit installed CLI advertisement for this provider launch. */
   machineControl?: boolean;
   /** Explicit launch opt-in, never inherited by forks or automatic resumes. */

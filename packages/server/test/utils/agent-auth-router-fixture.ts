@@ -43,6 +43,8 @@ export async function agentAuthRouterFixture(
     overviewAccounts: unknown[] = [],
     cliModels = false,
     serviceTiers = false,
+    credits = false,
+    creditsRequired = false,
     loginLapsed = false,
     providerOff = false,
     accountProvider = "codex",
@@ -88,6 +90,7 @@ export async function agentAuthRouterFixture(
           capabilities: [
             "manual-bindings",
             ...(serviceTiers ? ["service-tiers-v1"] : []),
+            ...(credits ? ["credits-v1"] : []),
             ...(pools ? ["pools-v1"] : []),
             ...(mostRemaining
               ? ["most-remaining-v1", "admission-refresh-v1"]
@@ -131,6 +134,24 @@ export async function agentAuthRouterFixture(
             "Antigravity routing is turned off; the router owner can turn it on in AAR Settings",
           code: "provider_disabled",
           provider: "antigravity",
+        }),
+      );
+    }
+    // AAR credits-v1: the pool's only account would spend paid credits.
+    if (
+      req.url === "/v1/pools/prepare" &&
+      creditsRequired &&
+      body.allowCredits !== true
+    ) {
+      res.statusCode = 409;
+      return res.end(
+        JSON.stringify({
+          error:
+            "no eligible pool account: credits required; check Pools and usage",
+          code: "credits_required",
+          creditAccounts: [
+            { accountId: "account", creditBalance: "58833.2743975000" },
+          ],
         }),
       );
     }
@@ -249,6 +270,11 @@ export async function agentAuthRouterFixture(
     connector,
     serviceTiers: (supported = true) => {
       serviceTiers = supported;
+    },
+    /** Advertise credits-v1 and refuse pool admission without credit consent. */
+    requireCredits: () => {
+      credits = true;
+      creditsRequired = true;
     },
     identity: () => {
       routerId = "replacement";

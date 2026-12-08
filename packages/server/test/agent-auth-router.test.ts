@@ -195,6 +195,61 @@ describe.skipIf(process.platform === "win32")(
         ),
       ).rejects.toThrow("Update AAR");
     });
+    it("asks for credit consent, retries the refused creation with it and keeps it on resume", async () => {
+      const f = await fixture(true, true, true);
+      await f.connector.connect(f.socketPath);
+      const consent = { routerAllowCredits: true };
+      const start = (id: string, settings?: { routerAllowCredits?: boolean }) =>
+        f.connector.launch(
+          id,
+          "codex",
+          "fixture-model",
+          undefined,
+          "pool",
+          undefined,
+          settings,
+        );
+      await expect(start("old-router", consent)).rejects.toThrow(
+        "Update AAR to allow Codex credits",
+      );
+      expect(f.requests.some((r) => r.path === "/v1/pools/prepare")).toBe(
+        false,
+      );
+      await expect(
+        f.connector.launch(
+          "claude",
+          "claude",
+          "fixture-model",
+          undefined,
+          "pool",
+          undefined,
+          consent,
+        ),
+      ).rejects.toThrow("Invalid router credit option");
+      f.requireCredits();
+      expect((await f.connector.selection("codex"))?.creditsSelection).toBe(
+        true,
+      );
+      const refused = await start("credits").catch((e: unknown) => e);
+      expect(refused).toMatchObject({
+        status: 409,
+        code: "credits-required",
+      });
+      expect((refused as Error).message).toContain(
+        "Codex credits are available (balance 58833)",
+      );
+      expect((refused as Error).message).toContain("routerAllowCredits: true");
+      assert(await start("credits", consent), "Expected a credit-backed pin");
+      await start("credits");
+      const prepares = f.requests.filter((r) => r.path === "/v1/pools/prepare");
+      expect(prepares.map((r) => r.body.allowCredits)).toEqual([
+        undefined,
+        true,
+        true,
+      ]);
+      expect(prepares[2]?.body).toEqual(prepares[1]?.body);
+      expect(prepares[1]?.body.id).not.toBe(prepares[0]?.body.id);
+    });
     it("persists requested thinking, returns the pinned model metadata and refuses unsupported changes", async () => {
       const f = await fixture(true, true, true);
       await f.connector.connect(f.socketPath);

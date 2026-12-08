@@ -19,7 +19,11 @@ import type { ApiSession } from "./contracts.js";
 import type { CoreApiSources } from "./service.js";
 import { apiSessionState } from "./owned-sessions.js";
 import { compactionContinuesWithInstructions } from "../routes/session-input-admission.js";
-import { isClaudeProviderName, isYaSessionId } from "@yep-anywhere/shared";
+import {
+  type AgentAuthRouterOverview,
+  isClaudeProviderName,
+  isYaSessionId,
+} from "@yep-anywhere/shared";
 
 export function productionApiSources(deps: {
   scanner: Pick<ProjectScanner, "readRetainedProjects">;
@@ -227,15 +231,29 @@ export function productionApiSources(deps: {
           ? {
               observedAt: overview.observedAt,
               serviceTierSelection: overview.serviceTierSelection,
+              creditsSelection: overview.creditsSelection,
               policies:
                 overview.policies ??
                 overview.supportedPolicies?.map((id) => ({ id, label: id })),
               pools: overview.pools.filter(
                 (pool) => pool.provider === query.provider,
               ),
-              accounts: overview.accounts.filter(
-                (account) => account.provider === query.provider,
-              ),
+              accounts: overview.accounts
+                .filter((account) => account.provider === query.provider)
+                .map(({ quota, creditUse, ...rest }) => {
+                  // Credit fields come only from the sanitized quota read.
+                  const { credits: _raw, ...account } = rest as typeof rest & {
+                    credits?: unknown;
+                  };
+                  const credits = routerCredits(quota);
+                  return {
+                    ...account,
+                    ...(creditUse === "on-request" || creditUse === "blocked"
+                      ? { creditUse }
+                      : {}),
+                    ...(credits ? { credits } : {}),
+                  };
+                }),
             }
           : {}),
       });
@@ -322,5 +340,39 @@ export function productionApiSources(deps: {
       }));
     },
     hiddenProjects: deps.hiddenProjects,
+  };
+}
+
+/**
+ * A router account's credit read, rebuilt field by field: the paired router is
+ * outside this server, so a malformed row is dropped instead of failing the
+ * whole selection response.
+ */
+function routerCredits(
+  quota: AgentAuthRouterOverview["accounts"][number]["quota"],
+) {
+  const credits = quota?.credits as Record<string, unknown> | undefined;
+  if (
+    !quota ||
+    !credits ||
+    typeof credits.hasCredits !== "boolean" ||
+    typeof credits.unlimited !== "boolean" ||
+    typeof credits.spendControlReached !== "boolean"
+  )
+    return undefined;
+  const observedAt = quota.ordinaryUsageObservedAt ?? quota.observedAt;
+  return {
+    hasCredits: credits.hasCredits,
+    unlimited: credits.unlimited,
+    spendControlReached: credits.spendControlReached,
+    balance:
+      typeof credits.balance === "string" &&
+      /^-?\d{1,15}(\.\d{1,12})?$/.test(credits.balance)
+        ? credits.balance
+        : null,
+    ...(typeof quota.ordinaryUsageAllowed === "boolean"
+      ? { includedUsageAllowed: quota.ordinaryUsageAllowed }
+      : {}),
+    observedAt: typeof observedAt === "string" ? observedAt : "",
   };
 }

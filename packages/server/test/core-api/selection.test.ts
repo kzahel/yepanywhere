@@ -23,6 +23,7 @@ const overview = {
   observedAt: "2026-11-12T00:00:00Z",
   quotaFreshSeconds: 60,
   serviceTierSelection: true,
+  creditsSelection: true,
   policies: [{ id: "weekly-pace", label: "Weekly pace" }],
   pools: [
     {
@@ -48,9 +49,60 @@ const overview = {
       models: [model],
       attemptedAt: null,
       error: null,
-      quota: null,
+      creditUse: "on-request",
+      quota: {
+        observedAt: "2026-11-12T00:01:00Z",
+        ordinaryUsageAllowed: false,
+        ordinaryUsageObservedAt: "2026-11-12T00:00:00Z",
+        planCapacityUnits: 1,
+        credits: {
+          hasCredits: true,
+          unlimited: false,
+          balance: "12.5",
+          spendControlReached: false,
+        },
+      },
       windows: [],
       token: "never expose",
+    },
+    {
+      id: "untrusted",
+      provider: "codex",
+      enabled: true,
+      renewal: "auto",
+      freshness: "fresh",
+      catalogAt: null,
+      models: [],
+      attemptedAt: null,
+      error: null,
+      creditUse: "<script>",
+      quota: {
+        observedAt: "2026-11-12T00:01:00Z",
+        credits: {
+          hasCredits: true,
+          unlimited: false,
+          balance: "<b>lots</b>",
+          spendControlReached: false,
+        },
+      },
+      windows: [],
+    },
+    {
+      id: "malformed",
+      provider: "codex",
+      enabled: true,
+      renewal: "auto",
+      freshness: "fresh",
+      catalogAt: null,
+      models: [],
+      attemptedAt: null,
+      error: null,
+      quota: {
+        observedAt: "2026-11-12T00:01:00Z",
+        credits: { hasCredits: "yes" },
+      },
+      credits: { balance: "<b>top-level</b>" },
+      windows: [],
     },
   ],
   socketPath: "/private/router.sock",
@@ -108,11 +160,33 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
   const result = await response.json();
   expect(result).toMatchObject({
     available: true,
+    creditsSelection: true,
     pools: [{ id: "pool" }],
-    accounts: [{ models: [model] }],
+    accounts: [
+      {
+        models: [model],
+        creditUse: "on-request",
+        credits: {
+          hasCredits: true,
+          unlimited: false,
+          balance: "12.5",
+          spendControlReached: false,
+          includedUsageAllowed: false,
+          observedAt: "2026-11-12T00:00:00Z",
+        },
+      },
+      { id: "untrusted" },
+      { id: "malformed" },
+    ],
   });
+  expect(result.accounts[1]).toMatchObject({
+    id: "untrusted",
+    credits: { balance: null, observedAt: "2026-11-12T00:01:00Z" },
+  });
+  expect(result.accounts[1]).not.toHaveProperty("creditUse");
+  expect(result.accounts[2]).not.toHaveProperty("credits");
   expect(JSON.stringify(result)).not.toMatch(
-    /never expose|socketPath|bindings|renewal/,
+    /never expose|socketPath|bindings|renewal|planCapacityUnits|<b>|script/,
   );
   expect(direct).not.toHaveBeenCalled();
   const directResult = await (

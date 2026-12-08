@@ -35,6 +35,8 @@ export type AgentAuthRouterIssueCode =
   | "unsafe-socket"
   | "unsupported"
   | "account-unavailable"
+  /** Included usage is used up; the session may start by allowing paid credits. */
+  | "credits-required"
   | "operation-rejected";
 
 export interface AgentAuthRouterAccount {
@@ -91,6 +93,8 @@ export interface AgentAuthRouterOverview {
    * claude.ai login, null without one. Absent means unavailable.
    */
   claudeAiConnectors?: { login: { email?: string } | null };
+  /** AAR (`credits-v1`) admits a pool session that allows paid Codex credits. Absent means unavailable. */
+  creditsSelection?: boolean;
   observedAt: string;
   quotaFreshSeconds: number;
   pools: AgentAuthRouterPool[];
@@ -109,13 +113,28 @@ export interface AgentAuthRouterOverview {
     error: string | null;
     blocked?: "auth-unavailable" | "cooldown";
     cooldownUntil?: string;
+    /** Codex accounts on `credits-v1` routers: whether the AAR owner lets sessions spend credits. */
+    creditUse?: "on-request" | "blocked";
     /** `source` is absent from routers without quota-inference-headers-v1. */
     quota: {
       observedAt: string;
       source?: "probe" | "inference";
       ordinaryUsageAllowed?: boolean;
+      /** When `ordinaryUsageAllowed` and `credits` were read; passive headers do not move it. */
+      ordinaryUsageObservedAt?: string;
       planType?: string;
       planCapacityUnits?: number;
+      /**
+       * Paid Codex credits read with the usage (AAR `credits-v1`). Codex spends
+       * them once included usage runs out; `balance` is in the provider's own
+       * credit units, not a currency.
+       */
+      credits?: {
+        hasCredits: boolean;
+        unlimited: boolean;
+        balance: string | null;
+        spendControlReached: boolean;
+      };
     } | null;
     windows: {
       bucket: string;

@@ -126,7 +126,11 @@ export function recordKnownProviderRefusal(
   if (!(error instanceof RouterRefusedBeforeProvider)) return false;
   store.failBeforeProvider(
     fence,
-    error.loginRequired ? "router-login-required" : "router-refused",
+    error.loginRequired
+      ? "router-login-required"
+      : error.code === "credits-required"
+        ? "router-credits-required"
+        : "router-refused",
     error.message,
   );
   getLogger().warn(

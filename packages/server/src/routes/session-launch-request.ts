@@ -38,6 +38,8 @@ export interface StartSessionBody {
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: boolean;
+  /** Codex pool creation only: allow spending paid credits past the plan limit. */
+  routerAllowCredits?: boolean;
   creationProvenance?: SessionCreationProvenance;
   computerControl?: boolean;
   machineControl?: boolean;
@@ -80,6 +82,20 @@ export interface StartSessionBody {
   workstreamId?: unknown;
 }
 
+/** Credit consent is a Codex pool admission choice; refuse it before creation is accepted. */
+export function routerCreditsError(body: {
+  provider?: unknown;
+  routerPoolId?: unknown;
+  routerAllowCredits?: unknown;
+}): string | undefined {
+  if (body.routerAllowCredits === undefined) return undefined;
+  if (typeof body.routerAllowCredits !== "boolean")
+    return "routerAllowCredits must be true or false";
+  if (body.provider !== "codex" || !body.routerPoolId)
+    return "routerAllowCredits requires a Codex routerPoolId";
+  return undefined;
+}
+
 export function hasSessionMessageContent(body: StartSessionBody): boolean {
   return (
     typeof body.message === "string" &&
@@ -95,6 +111,8 @@ export interface CreateSessionBody {
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: boolean;
+  /** Codex pool creation only: allow spending paid credits past the plan limit. */
+  routerAllowCredits?: boolean;
   creationProvenance?: SessionCreationProvenance;
   computerControl?: boolean;
   machineControl?: boolean;

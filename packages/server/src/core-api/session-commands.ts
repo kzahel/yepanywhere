@@ -75,7 +75,7 @@ export interface SessionCommandOwner {
   ): Promise<
     | { sessionId: string }
     | { queueId: string }
-    | { rejected: true; message?: string }
+    | { rejected: true; message?: string; code?: string }
   >;
 }
 /** Native launch admission plus per-process retry identity; no HTTP or workflow policy. */
@@ -242,7 +242,9 @@ export class SessionCommands {
           this.store.update(receipt.id, {
             state: "failed",
             failure: {
-              code: "admission_rejected",
+              code:
+                ("code" in result ? result.code : undefined) ??
+                "admission_rejected",
               message:
                 ("message" in result ? result.message : undefined) ??
                 "Native admission rejected this request before dispatch",

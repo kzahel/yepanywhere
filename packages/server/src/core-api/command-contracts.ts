@@ -71,7 +71,7 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy or routerClaudeAiConnectors.",
+        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors or routerAllowCredits.",
       ),
     routerPoolId: z
       .string()
@@ -96,6 +96,12 @@ export const createSessionRequest = z
         "Router policy id from selection. Requires routerPoolId; manual requires routerAccountId.",
       ),
     routerClaudeAiConnectors: z.boolean().optional(),
+    routerAllowCredits: z
+      .boolean()
+      .optional()
+      .describe(
+        "Codex with routerPoolId only: let pool admission pick an account whose included usage is used up by spending its paid Codex credits (real money; selection reports accounts[].credits and creditsSelection). Accounts with included usage left are still preferred. Omitted or false refuses such accounts; when credits could continue, the receipt fails with failure.code credits_required. Applies to this creation only; never inherited.",
+      ),
     apiClient: z
       .string()
       .regex(API_CLIENT_PATTERN)
@@ -134,7 +140,8 @@ export const createSessionRequest = z
       (body.routerPoolId === undefined &&
         body.routerAccountId === undefined &&
         body.routerPolicy === undefined &&
-        body.routerClaudeAiConnectors === undefined),
+        body.routerClaudeAiConnectors === undefined &&
+        body.routerAllowCredits === undefined),
     "Direct routing cannot be combined with router fields",
   )
   .refine(
@@ -157,6 +164,12 @@ export const createSessionRequest = z
       (body.provider === "claude" &&
         !!(body.routerPoolId || body.routerAccountId)),
     "Claude connectors require an explicit Claude router selection",
+  )
+  .refine(
+    (body) =>
+      body.routerAllowCredits === undefined ||
+      (body.provider === "codex" && !!body.routerPoolId),
+    "routerAllowCredits requires a Codex routerPoolId",
   );
 const promptInput = z
   .object({

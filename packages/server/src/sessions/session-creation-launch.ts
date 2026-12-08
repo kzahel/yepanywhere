@@ -18,6 +18,7 @@ export type CreationLaunchSnapshot = Pick<
   | "routerPoolId"
   | "routerPolicy"
   | "routerClaudeAiConnectors"
+  | "routerAllowCredits"
   | "machineControl"
   | "globalInstructions"
   | "permissions"
@@ -93,6 +94,7 @@ export function snapshotCreationLaunch(
   for (const key of [
     "machineControl",
     "routerClaudeAiConnectors",
+    "routerAllowCredits",
     "forceYaOrchestratedCompaction",
     "sandboxNetworkFirewall",
   ] as const) {
