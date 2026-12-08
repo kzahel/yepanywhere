@@ -174,13 +174,12 @@
 }
 
 .path {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   display: block;
   min-height: 32px;
   box-sizing: border-box;
   padding-block: 6px;
   color: var(--link-color);
-  font-family: var(--font-mono);
-  font-size: var(--fixed-font-size-base);
   line-height: 20px;
   overflow-wrap: anywhere;
 }

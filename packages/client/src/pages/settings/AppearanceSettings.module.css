@@ -80,7 +80,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.specimenActions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
 
 .specimenLabel {
@@ -166,12 +174,12 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
   font-family: var(--font-ui);
+  font-variation-settings: var(--font-ui-variation-settings);
+  font-optical-sizing: var(--font-ui-optical-sizing);
 }
 
 .outputPreviewUiTitle {
-  font-family: var(--font-ui);
-  font-size: var(--font-size-lg);
-  font-weight: 600;
+  composes: paneTitle from "../../styles/TitleTypography.module.css";
   line-height: 1.2;
   color: var(--text-primary);
 }

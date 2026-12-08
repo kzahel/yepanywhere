@@ -51,6 +51,8 @@
 - Hard development rules for upstream-facing defaults
 - Kzahel-disabled feature decisions
 - Session UI customization
+- [Typography settings](typography-settings.md) (font choices, the specimen,
+  WebFont copy and paste, checkpoints and browser settings transfer)
 - [Shared UI controls and feedback](shared-ui-controls.md) (toast lifetimes,
   dropdown placement, and fatal client diagnostics)
 - Provider image sizing guidance

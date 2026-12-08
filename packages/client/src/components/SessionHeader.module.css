@@ -64,15 +64,13 @@
 }
 
 .session-title {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   color: var(--text-primary);
-  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   /* Allow shrinking inside the header instead of leaving unused space. */
   max-width: 100%;
-  font-size: var(--font-size-base);
-  font-family: var(--font-ui);
   text-align: left;
 }
 
@@ -81,10 +79,8 @@
 }
 
 .session-title-input {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   color: var(--text-primary);
-  font-weight: 500;
-  font-size: inherit;
-  font-family: inherit;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

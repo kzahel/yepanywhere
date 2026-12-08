@@ -25,6 +25,7 @@
   }
 }
 .title {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   flex: 1;
   min-width: 0;
   overflow: hidden;

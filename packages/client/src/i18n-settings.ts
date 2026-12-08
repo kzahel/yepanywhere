@@ -56,6 +56,8 @@ export function getOutputProseFontLabel(
       return t("outputProseFontAlegreyaSans");
     case "source-serif-4":
       return t("outputProseFontSourceSerif4");
+    case "webfont":
+      return t("outputProseFontWebfont");
   }
 }
 
@@ -72,6 +74,8 @@ export function getOutputFixedFontLabel(
       return t("outputFixedFontIbmPlexMono");
     case "fira-mono":
       return t("outputFixedFontFiraMono");
+    case "webfont":
+      return t("outputProseFontWebfont");
   }
 }
 

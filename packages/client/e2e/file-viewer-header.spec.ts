@@ -15,6 +15,16 @@ test("moves window controls without changing the filename row", async ({
   await page.addInitScript(() =>
     localStorage.setItem("yep-anywhere-session-right-pane-enabled", "false"),
   );
+  await page.goto(`${baseURL}/settings/appearance`);
+  const titleFonts = page.getByRole("radiogroup", {
+    name: "Title override",
+  });
+  const inter = titleFonts.getByRole("radio", { name: "Inter", exact: true });
+  await expect(titleFonts.getByRole("radio", { checked: true })).toHaveCount(0);
+  await inter.click();
+  await inter.click();
+  await expect(inter).not.toBeChecked();
+  await inter.click();
   await page.goto(
     `${baseURL}/projects/${projectId}/sessions/file-viewer-absolute-001`,
   );
@@ -22,6 +32,15 @@ test("moves window controls without changing the filename row", async ({
   const viewer = page.locator("[data-file-viewer]");
   const header = viewer.locator("[data-file-viewer-header]");
   const filename = viewer.locator("[data-file-viewer-path]");
+  const sessionTitle = page.locator("[data-session-title-text]").first();
+  await expect(sessionTitle).toHaveCSS("font-family", /YA Inter/);
+  for (const property of ["font-family", "font-size", "font-weight"]) {
+    const value = await sessionTitle.evaluate(
+      (element, name) => getComputedStyle(element).getPropertyValue(name),
+      property,
+    );
+    await expect(filename).toHaveCSS(property, value);
+  }
   const close = viewer.getByRole("button", { name: "Close", exact: true });
   await expect(header).toHaveAttribute("data-window-actions-top", "true");
   const titleBefore = (await filename.boundingBox())!;

@@ -22,14 +22,12 @@
 }
 
 .title {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   flex: 1;
   min-width: 0;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
-  font-family: var(--font-mono, monospace);
-  font-size: 0.86rem;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

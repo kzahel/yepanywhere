@@ -10,6 +10,7 @@
   background: var(--bg-surface);
 }
 .title {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   flex: 1;
   /* A crowded phone toolbar still leaves the home icon whole. */
   min-width: 28px;

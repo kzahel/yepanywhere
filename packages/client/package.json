@@ -41,6 +41,7 @@
   },
   "dependencies": {
     "@yep-anywhere/shared": "workspace:*",
+    "fontkitten": "1.0.3",
     "katex": "^0.18.6",
     "mermaid": "^11.17.2",
     "react": "^19.0.0",

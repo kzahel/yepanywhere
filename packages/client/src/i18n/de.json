@@ -61,6 +61,7 @@
   "appearanceFontSizeTitle": "UI-Größe",
   "appearanceOutputFontLabel": "Fließtextschrift",
   "appearanceOutputUiFontLabel": "Oberflächenschrift",
+  "appearanceTitleFontLabel": "Eigene Schrift für Titel verwenden",
   "appearanceOutputFontSizeLabel": "Inhaltsgröße",
   "appearanceOutputFixedFontLabel": "Festbreitenschrift",
   "appearanceOutputFixedSizeOffsetLabel": "Größenversatz für Festbreitenschrift",

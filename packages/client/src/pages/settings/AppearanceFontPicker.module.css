@@ -1,0 +1,120 @@
+.labelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pickerRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.clearButton {
+  flex-shrink: 0;
+}
+
+.popoverBody {
+  display: grid;
+  gap: var(--space-2);
+  width: min(21rem, calc(100dvw - 2rem));
+}
+
+.popoverHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.popoverTitle {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fieldGroup {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.fieldHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.fieldLabel {
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+
+.statusRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-caption);
+}
+
+.statusActive {
+  color: var(--success-color);
+}
+
+.statusText {
+  color: var(--text-muted);
+}
+
+.statusError {
+  color: var(--error-color);
+}
+
+.presetChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.axesSection {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.axisRow {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.axisControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.25rem;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.axisRange {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--app-yep-green);
+}
+
+.axisValue {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.staticNote {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}

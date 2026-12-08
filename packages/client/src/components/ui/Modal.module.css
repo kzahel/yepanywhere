@@ -87,6 +87,7 @@
 }
 
 .modalTitle {
+  font-family: var(--font-title);
   font-weight: 600;
   font-size: 0.9375rem;
   color: var(--text-primary);

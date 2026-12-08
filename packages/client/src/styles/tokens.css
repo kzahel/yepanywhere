@@ -313,6 +313,11 @@
      sans; the Output Typography "UI font" control overrides it. Kept
      separate from --font-sans so prose "System" stays the OS sans. */
   --font-ui: var(--font-sans);
+  --font-ui-variation-settings: normal;
+  --font-ui-optical-sizing: auto;
+  --font-title: var(--font-ui);
+  --font-title-variation-settings: var(--font-ui-variation-settings);
+  --font-title-optical-sizing: var(--font-ui-optical-sizing);
   --font-brand:
     "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Baskerville,
     Georgia, "Times New Roman", ui-serif, serif;

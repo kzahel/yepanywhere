@@ -61,6 +61,7 @@
   "appearanceFontSizeTitle": "Taille de l'interface",
   "appearanceOutputFontLabel": "Police du texte",
   "appearanceOutputUiFontLabel": "Police de l'interface",
+  "appearanceTitleFontLabel": "Utiliser une autre police pour les titres",
   "appearanceOutputFontSizeLabel": "Taille du contenu",
   "appearanceOutputFixedFontLabel": "Police fixe",
   "appearanceOutputFixedSizeOffsetLabel": "Décalage de taille de la police fixe",

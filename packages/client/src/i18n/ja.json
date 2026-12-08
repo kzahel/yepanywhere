@@ -61,6 +61,7 @@
   "appearanceFontSizeTitle": "UIサイズ",
   "appearanceOutputFontLabel": "本文フォント",
   "appearanceOutputUiFontLabel": "UIフォント",
+  "appearanceTitleFontLabel": "タイトルに別のフォントを使う",
   "appearanceOutputFontSizeLabel": "コンテンツサイズ",
   "appearanceOutputFixedFontLabel": "固定幅フォント",
   "appearanceOutputFixedSizeOffsetLabel": "固定幅サイズ補正",

@@ -49,6 +49,8 @@
 
 body {
   font-family: var(--font-ui);
+  font-variation-settings: var(--font-ui-variation-settings);
+  font-optical-sizing: var(--font-ui-optical-sizing);
   margin: 0;
   padding: 0;
   /* Safe area insets for Tauri mobile (edge-to-edge mode) and PWA standalone.

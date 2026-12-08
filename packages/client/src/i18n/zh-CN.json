@@ -101,6 +101,7 @@
   "appearanceOutputTypographyTitle": "排版",
   "appearanceOutputFontLabel": "正文字体",
   "appearanceOutputUiFontLabel": "界面字体",
+  "appearanceTitleFontLabel": "为标题使用单独的字体",
   "appearanceOutputFontSizeLabel": "内容大小",
   "appearanceOutputFixedFontLabel": "等宽字体",
   "appearanceOutputFixedSizeOffsetLabel": "等宽字号偏移",

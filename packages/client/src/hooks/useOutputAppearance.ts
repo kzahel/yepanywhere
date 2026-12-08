@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
 import { UI_KEYS } from "../lib/storageKeys";
+import {
+  buildWebFontVariationStyle,
+  DEFAULT_FIXED_WEBFONT_CONFIG,
+  DEFAULT_WEBFONT_CONFIG,
+  ensureWebFontLoaded,
+  getCachedWebFontResult,
+  getWebFontStack,
+  normalizeWebFontConfig,
+  type WebFontConfig,
+} from "../lib/webFontLoader";
+
+export type { WebFontConfig };
 
 export type OutputProseFont =
   | "system"
   | "source-serif-4"
   | "inter"
-  | "alegreya-sans";
+  | "alegreya-sans"
+  | "webfont";
 export type OutputFixedFont =
   | "system"
   | "iosevka"
   | "ibm-plex-mono"
-  | "fira-mono";
+  | "fira-mono"
+  | "webfont";
 
 export const OUTPUT_APPEARANCE_CHANGE_EVENT = "yep-output-appearance-change";
 
@@ -19,6 +33,7 @@ export const OUTPUT_PROSE_FONTS: OutputProseFont[] = [
   "inter",
   "alegreya-sans",
   "source-serif-4",
+  "webfont",
 ];
 
 export const OUTPUT_FIXED_FONTS: OutputFixedFont[] = [
@@ -26,6 +41,7 @@ export const OUTPUT_FIXED_FONTS: OutputFixedFont[] = [
   "ibm-plex-mono",
   "fira-mono",
   "iosevka",
+  "webfont",
 ];
 
 export const OUTPUT_FONT_SIZE_MIN_PX = 11;
@@ -82,13 +98,18 @@ export const DEFAULT_OUTPUT_TOOL_PREVIEW_LINE_COUNT = 2;
 const SOURCE_SERIF_4_OUTPUT_OPSZ_MIN = 8;
 const SOURCE_SERIF_4_OUTPUT_OPSZ_MAX = 20;
 
-interface OutputAppearance {
+export interface OutputAppearanceSnapshot {
   font: OutputProseFont;
+  fontWebFont: WebFontConfig;
   uiFont: OutputProseFont;
+  uiWebFont: WebFontConfig;
+  titleFont: OutputProseFont | null;
+  titleWebFont: WebFontConfig;
   userTurnFontSizeOffsetPx: number;
   tooltipFontSizeOffsetPx: number;
   fontSizePx: number;
   fixedFont: OutputFixedFont;
+  fixedWebFont: WebFontConfig;
   fixedFontSizeOffsetPx: number;
   thinkingFontSizeOffsetPx: number;
   mathFontSizeOffsetPx: number;
@@ -97,13 +118,20 @@ interface OutputAppearance {
   toolPreviewLineCount: number;
 }
 
+type OutputAppearance = OutputAppearanceSnapshot;
+
 const DEFAULT_OUTPUT_APPEARANCE: OutputAppearance = {
   font: "system",
+  fontWebFont: { ...DEFAULT_WEBFONT_CONFIG },
   uiFont: "system",
+  uiWebFont: { ...DEFAULT_WEBFONT_CONFIG },
+  titleFont: null,
+  titleWebFont: { ...DEFAULT_WEBFONT_CONFIG },
   userTurnFontSizeOffsetPx: DEFAULT_USER_TURN_FONT_SIZE_OFFSET_PX,
   tooltipFontSizeOffsetPx: DEFAULT_TOOLTIP_FONT_SIZE_OFFSET_PX,
   fontSizePx: DEFAULT_OUTPUT_FONT_SIZE_PX,
   fixedFont: "system",
+  fixedWebFont: { ...DEFAULT_FIXED_WEBFONT_CONFIG },
   fixedFontSizeOffsetPx: DEFAULT_OUTPUT_FIXED_FONT_SIZE_OFFSET_PX,
   thinkingFontSizeOffsetPx: DEFAULT_OUTPUT_THINKING_FONT_SIZE_OFFSET_PX,
   mathFontSizeOffsetPx: DEFAULT_OUTPUT_MATH_FONT_SIZE_OFFSET_PX,
@@ -112,19 +140,40 @@ const DEFAULT_OUTPUT_APPEARANCE: OutputAppearance = {
   toolPreviewLineCount: DEFAULT_OUTPUT_TOOL_PREVIEW_LINE_COUNT,
 };
 
-const outputFontStacks: Record<OutputProseFont, string> = {
+const outputFontStacks: Record<Exclude<OutputProseFont, "webfont">, string> = {
   system: "var(--font-sans)",
   inter: "var(--font-output-inter)",
   "alegreya-sans": "var(--font-output-alegreya-sans)",
   "source-serif-4": "var(--font-output-serif)",
 };
 
-const outputFixedFontStacks: Record<OutputFixedFont, string> = {
+function resolveProseFontStack(
+  font: OutputProseFont,
+  webFont: WebFontConfig,
+): string {
+  if (font === "webfont") return getWebFontStack(webFont);
+  return outputFontStacks[font];
+}
+
+const outputFixedFontStacks: Record<
+  Exclude<OutputFixedFont, "webfont">,
+  string
+> = {
   system: "var(--font-mono-system)",
   iosevka: "var(--font-mono-iosevka)",
   "ibm-plex-mono": "var(--font-mono-ibm-plex)",
   "fira-mono": "var(--font-mono-fira)",
 };
+
+function resolveFixedFontStack(
+  font: OutputFixedFont,
+  webFont: WebFontConfig,
+): string {
+  if (font === "webfont") {
+    return getWebFontStack(webFont, "var(--font-mono-system)");
+  }
+  return outputFixedFontStacks[font];
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -261,12 +310,45 @@ function deriveSourceSerifOpticalSize(fontSizePx: number): number {
   );
 }
 
-function getFontVariationSettings(
+function getProseVariationStyle(
   appearance: OutputAppearance,
   fontSizePx: number,
-): string {
-  if (appearance.font !== "source-serif-4") return "normal";
-  return `"opsz" ${deriveSourceSerifOpticalSize(fontSizePx)}`;
+): { fontVariationSettings: string; fontOpticalSizing: "auto" | "none" } {
+  if (appearance.font === "source-serif-4") {
+    return {
+      fontVariationSettings: `"opsz" ${deriveSourceSerifOpticalSize(fontSizePx)}`,
+      fontOpticalSizing: "none",
+    };
+  }
+  if (appearance.font === "webfont") {
+    const cached = getCachedWebFontResult(
+      appearance.fontWebFont.source,
+      appearance.fontWebFont.italicUrl,
+    );
+    return buildWebFontVariationStyle(
+      appearance.fontWebFont,
+      fontSizePx,
+      cached?.axes,
+    );
+  }
+  return { fontVariationSettings: "normal", fontOpticalSizing: "auto" };
+}
+
+function readStoredWebFont(
+  key: string,
+  fallback: WebFontConfig = DEFAULT_WEBFONT_CONFIG,
+): WebFontConfig {
+  const stored = localStorage.getItem(key);
+  if (!stored) return { ...fallback };
+  try {
+    return normalizeWebFontConfig(JSON.parse(stored), fallback);
+  } catch {
+    return { ...fallback };
+  }
+}
+
+function writeStoredWebFont(key: string, config: WebFontConfig): void {
+  localStorage.setItem(key, JSON.stringify(config));
 }
 
 function readStoredNumber(key: string, fallback: number): number {
@@ -294,11 +376,16 @@ function readStoredVerticalSpacingPercent(fontSizePx: number): number {
 
 function clearStoredOutputAppearance(): void {
   localStorage.removeItem(UI_KEYS.outputProseFont);
+  localStorage.removeItem(UI_KEYS.outputProseWebFont);
   localStorage.removeItem(UI_KEYS.outputUiFont);
+  localStorage.removeItem(UI_KEYS.outputUiWebFont);
+  localStorage.removeItem(UI_KEYS.titleFont);
+  localStorage.removeItem(UI_KEYS.titleWebFont);
   localStorage.removeItem(UI_KEYS.userTurnFontSizeOffset);
   localStorage.removeItem(UI_KEYS.tooltipFontSizeOffset);
   localStorage.removeItem(UI_KEYS.outputProseFontSize);
   localStorage.removeItem(UI_KEYS.outputFixedFont);
+  localStorage.removeItem(UI_KEYS.outputFixedWebFont);
   localStorage.removeItem(UI_KEYS.outputFixedFontSizeOffset);
   localStorage.removeItem(UI_KEYS.outputProseThinkingFontSizeOffset);
   localStorage.removeItem(UI_KEYS.outputProseMathFontSizeOffset);
@@ -309,13 +396,19 @@ function clearStoredOutputAppearance(): void {
 }
 
 function loadOutputAppearance(): OutputAppearance {
+  const storedTitleFont = localStorage.getItem(UI_KEYS.titleFont);
   const fontSizePx = normalizeFontSize(
     readStoredNumber(UI_KEYS.outputProseFontSize, DEFAULT_OUTPUT_FONT_SIZE_PX),
   );
 
   return {
     font: normalizeOutputFont(localStorage.getItem(UI_KEYS.outputProseFont)),
+    fontWebFont: readStoredWebFont(UI_KEYS.outputProseWebFont),
     uiFont: normalizeOutputFont(localStorage.getItem(UI_KEYS.outputUiFont)),
+    uiWebFont: readStoredWebFont(UI_KEYS.outputUiWebFont),
+    titleFont:
+      OUTPUT_PROSE_FONTS.find((font) => font === storedTitleFont) ?? null,
+    titleWebFont: readStoredWebFont(UI_KEYS.titleWebFont),
     userTurnFontSizeOffsetPx: normalizeUserTurnFontSizeOffset(
       readStoredNumber(
         UI_KEYS.userTurnFontSizeOffset,
@@ -331,6 +424,10 @@ function loadOutputAppearance(): OutputAppearance {
     fontSizePx,
     fixedFont: normalizeOutputFixedFont(
       localStorage.getItem(UI_KEYS.outputFixedFont),
+    ),
+    fixedWebFont: readStoredWebFont(
+      UI_KEYS.outputFixedWebFont,
+      DEFAULT_FIXED_WEBFONT_CONFIG,
     ),
     fixedFontSizeOffsetPx: normalizeFixedFontSizeOffset(
       readStoredNumber(
@@ -376,11 +473,91 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     appearance.fontSizePx,
     appearance.thinkingFontSizeOffsetPx,
   );
+  if (appearance.font === "webfont") {
+    void ensureWebFontLoaded(
+      appearance.fontWebFont.source,
+      appearance.fontWebFont.italicUrl,
+    );
+  }
+  if (appearance.uiFont === "webfont") {
+    void ensureWebFontLoaded(
+      appearance.uiWebFont.source,
+      appearance.uiWebFont.italicUrl,
+    );
+  }
+  if (appearance.titleFont === "webfont") {
+    void ensureWebFontLoaded(
+      appearance.titleWebFont.source,
+      appearance.titleWebFont.italicUrl,
+    );
+  }
+  if (appearance.fixedFont === "webfont") {
+    void ensureWebFontLoaded(
+      appearance.fixedWebFont.source,
+      appearance.fixedWebFont.italicUrl,
+    );
+  }
+
   root.style.setProperty(
     "--output-prose-font-family",
-    outputFontStacks[appearance.font],
+    resolveProseFontStack(appearance.font, appearance.fontWebFont),
   );
-  root.style.setProperty("--font-ui", outputFontStacks[appearance.uiFont]);
+  root.style.setProperty(
+    "--font-ui",
+    resolveProseFontStack(appearance.uiFont, appearance.uiWebFont),
+  );
+  const uiVariation =
+    appearance.uiFont === "webfont"
+      ? buildWebFontVariationStyle(
+          appearance.uiWebFont,
+          14,
+          getCachedWebFontResult(
+            appearance.uiWebFont.source,
+            appearance.uiWebFont.italicUrl,
+          )?.axes,
+        )
+      : { fontVariationSettings: "normal", fontOpticalSizing: "auto" as const };
+  root.style.setProperty(
+    "--font-ui-variation-settings",
+    uiVariation.fontVariationSettings,
+  );
+  root.style.setProperty(
+    "--font-ui-optical-sizing",
+    uiVariation.fontOpticalSizing,
+  );
+
+  if (appearance.titleFont) {
+    root.style.setProperty(
+      "--font-title",
+      resolveProseFontStack(appearance.titleFont, appearance.titleWebFont),
+    );
+    const titleVariation =
+      appearance.titleFont === "webfont"
+        ? buildWebFontVariationStyle(
+            appearance.titleWebFont,
+            16,
+            getCachedWebFontResult(
+              appearance.titleWebFont.source,
+              appearance.titleWebFont.italicUrl,
+            )?.axes,
+          )
+        : {
+            fontVariationSettings: "normal",
+            fontOpticalSizing: "auto" as const,
+          };
+    root.style.setProperty(
+      "--font-title-variation-settings",
+      titleVariation.fontVariationSettings,
+    );
+    root.style.setProperty(
+      "--font-title-optical-sizing",
+      titleVariation.fontOpticalSizing,
+    );
+  } else {
+    root.style.removeProperty("--font-title");
+    root.style.removeProperty("--font-title-variation-settings");
+    root.style.removeProperty("--font-title-optical-sizing");
+  }
   root.style.setProperty(
     "--user-turn-font-size-offset",
     `${appearance.userTurnFontSizeOffsetPx}px`,
@@ -395,7 +572,7 @@ function applyOutputAppearance(appearance: OutputAppearance) {
   );
   root.style.setProperty(
     "--font-mono",
-    outputFixedFontStacks[appearance.fixedFont],
+    resolveFixedFontStack(appearance.fixedFont, appearance.fixedWebFont),
   );
   root.style.setProperty(
     "--fixed-font-size-offset",
@@ -409,13 +586,21 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     "--output-prose-line-height-offset",
     `${deriveFontRelativePx(appearance.fontSizePx, appearance.lineSpacingPercent)}px`,
   );
+  const proseVariation = getProseVariationStyle(
+    appearance,
+    appearance.fontSizePx,
+  );
+  const thinkingVariation = getProseVariationStyle(
+    appearance,
+    thinkingFontSizePx,
+  );
   root.style.setProperty(
     "--output-prose-font-optical-sizing",
-    appearance.font === "source-serif-4" ? "none" : "auto",
+    proseVariation.fontOpticalSizing,
   );
   root.style.setProperty(
     "--output-prose-font-variation-settings",
-    getFontVariationSettings(appearance, appearance.fontSizePx),
+    proseVariation.fontVariationSettings,
   );
   root.style.setProperty(
     "--thinking-prose-font-size",
@@ -435,7 +620,7 @@ function applyOutputAppearance(appearance: OutputAppearance) {
   );
   root.style.setProperty(
     "--thinking-prose-font-variation-settings",
-    getFontVariationSettings(appearance, thinkingFontSizePx),
+    thinkingVariation.fontVariationSettings,
   );
   window.dispatchEvent(new Event(OUTPUT_APPEARANCE_CHANGE_EVENT));
 }
@@ -480,10 +665,34 @@ export function useOutputAppearance() {
     setAppearance((current) => ({ ...current, font: normalized }));
   }, []);
 
+  const setOutputWebFont = useCallback((config: WebFontConfig) => {
+    const normalized = normalizeWebFontConfig(config);
+    writeStoredWebFont(UI_KEYS.outputProseWebFont, normalized);
+    setAppearance((current) => ({ ...current, fontWebFont: normalized }));
+  }, []);
+
   const setOutputUiFont = useCallback((font: OutputProseFont) => {
     const normalized = normalizeOutputFont(font);
     localStorage.setItem(UI_KEYS.outputUiFont, normalized);
     setAppearance((current) => ({ ...current, uiFont: normalized }));
+  }, []);
+
+  const setOutputUiWebFont = useCallback((config: WebFontConfig) => {
+    const normalized = normalizeWebFontConfig(config);
+    writeStoredWebFont(UI_KEYS.outputUiWebFont, normalized);
+    setAppearance((current) => ({ ...current, uiWebFont: normalized }));
+  }, []);
+
+  const setTitleFont = useCallback((font: OutputProseFont | null) => {
+    if (font) localStorage.setItem(UI_KEYS.titleFont, font);
+    else localStorage.removeItem(UI_KEYS.titleFont);
+    setAppearance((current) => ({ ...current, titleFont: font }));
+  }, []);
+
+  const setTitleWebFont = useCallback((config: WebFontConfig) => {
+    const normalized = normalizeWebFontConfig(config);
+    writeStoredWebFont(UI_KEYS.titleWebFont, normalized);
+    setAppearance((current) => ({ ...current, titleWebFont: normalized }));
   }, []);
 
   const setUserTurnFontSizeOffsetPx = useCallback((offsetPx: number) => {
@@ -514,6 +723,15 @@ export function useOutputAppearance() {
     const normalized = normalizeOutputFixedFont(font);
     localStorage.setItem(UI_KEYS.outputFixedFont, normalized);
     setAppearance((current) => ({ ...current, fixedFont: normalized }));
+  }, []);
+
+  const setOutputFixedWebFont = useCallback((config: WebFontConfig) => {
+    const normalized = normalizeWebFontConfig(
+      config,
+      DEFAULT_FIXED_WEBFONT_CONFIG,
+    );
+    writeStoredWebFont(UI_KEYS.outputFixedWebFont, normalized);
+    setAppearance((current) => ({ ...current, fixedWebFont: normalized }));
   }, []);
 
   const setOutputFixedFontSizeOffsetPx = useCallback((offsetPx: number) => {
@@ -593,18 +811,85 @@ export function useOutputAppearance() {
     }));
   }, []);
 
+  const restoreOutputAppearance = useCallback(
+    (snapshot: OutputAppearanceSnapshot) => {
+      localStorage.setItem(UI_KEYS.outputProseFont, snapshot.font);
+      writeStoredWebFont(UI_KEYS.outputProseWebFont, snapshot.fontWebFont);
+      localStorage.setItem(UI_KEYS.outputUiFont, snapshot.uiFont);
+      writeStoredWebFont(UI_KEYS.outputUiWebFont, snapshot.uiWebFont);
+      if (snapshot.titleFont) {
+        localStorage.setItem(UI_KEYS.titleFont, snapshot.titleFont);
+      } else {
+        localStorage.removeItem(UI_KEYS.titleFont);
+      }
+      writeStoredWebFont(UI_KEYS.titleWebFont, snapshot.titleWebFont);
+      localStorage.setItem(
+        UI_KEYS.userTurnFontSizeOffset,
+        String(snapshot.userTurnFontSizeOffsetPx),
+      );
+      localStorage.setItem(
+        UI_KEYS.tooltipFontSizeOffset,
+        String(snapshot.tooltipFontSizeOffsetPx),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputProseFontSize,
+        String(snapshot.fontSizePx),
+      );
+      localStorage.setItem(UI_KEYS.outputFixedFont, snapshot.fixedFont);
+      writeStoredWebFont(UI_KEYS.outputFixedWebFont, snapshot.fixedWebFont);
+      localStorage.setItem(
+        UI_KEYS.outputFixedFontSizeOffset,
+        String(snapshot.fixedFontSizeOffsetPx),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputProseThinkingFontSizeOffset,
+        String(snapshot.thinkingFontSizeOffsetPx),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputProseMathFontSizeOffset,
+        String(snapshot.mathFontSizeOffsetPx),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputProseLineSpacingPercent,
+        String(snapshot.lineSpacingPercent),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputProseVerticalSpacingPercent,
+        String(snapshot.verticalSpacingPercent),
+      );
+      localStorage.setItem(
+        UI_KEYS.outputToolPreviewLineCount,
+        String(snapshot.toolPreviewLineCount),
+      );
+      setAppearance({
+        ...snapshot,
+        fontWebFont: { ...snapshot.fontWebFont },
+        uiWebFont: { ...snapshot.uiWebFont },
+        titleWebFont: { ...snapshot.titleWebFont },
+        fixedWebFont: { ...snapshot.fixedWebFont },
+      });
+    },
+    [],
+  );
+
   const resetOutputAppearance = useCallback(() => {
     clearStoredOutputAppearance();
     setAppearance({ ...DEFAULT_OUTPUT_APPEARANCE });
   }, []);
 
   return {
+    outputAppearanceSnapshot: appearance,
     outputFont: appearance.font,
+    outputWebFont: appearance.fontWebFont,
     outputUiFont: appearance.uiFont,
+    outputUiWebFont: appearance.uiWebFont,
+    titleFont: appearance.titleFont,
+    titleWebFont: appearance.titleWebFont,
     userTurnFontSizeOffsetPx: appearance.userTurnFontSizeOffsetPx,
     tooltipFontSizeOffsetPx: appearance.tooltipFontSizeOffsetPx,
     outputFontSizePx: appearance.fontSizePx,
     outputFixedFont: appearance.fixedFont,
+    outputFixedWebFont: appearance.fixedWebFont,
     outputFixedFontSizeOffsetPx: appearance.fixedFontSizeOffsetPx,
     outputThinkingFontSizeOffsetPx: appearance.thinkingFontSizeOffsetPx,
     outputMathFontSizeOffsetPx: appearance.mathFontSizeOffsetPx,
@@ -612,17 +897,23 @@ export function useOutputAppearance() {
     outputVerticalSpacingPercent: appearance.verticalSpacingPercent,
     outputToolPreviewLineCount: appearance.toolPreviewLineCount,
     setOutputFont,
+    setOutputWebFont,
     setOutputUiFont,
+    setOutputUiWebFont,
+    setTitleFont,
+    setTitleWebFont,
     setUserTurnFontSizeOffsetPx,
     setTooltipFontSizeOffsetPx,
     setOutputFontSizePx,
     setOutputFixedFont,
+    setOutputFixedWebFont,
     setOutputFixedFontSizeOffsetPx,
     setOutputThinkingFontSizeOffsetPx,
     setOutputMathFontSizeOffsetPx,
     setOutputLineSpacingPercent,
     setOutputVerticalSpacingPercent,
     setOutputToolPreviewLineCount,
+    restoreOutputAppearance,
     resetOutputAppearance,
   };
 }

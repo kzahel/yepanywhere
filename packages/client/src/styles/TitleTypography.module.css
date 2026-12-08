@@ -1,0 +1,7 @@
+.paneTitle {
+  font-family: var(--font-title);
+  font-variation-settings: var(--font-title-variation-settings);
+  font-optical-sizing: var(--font-title-optical-sizing);
+  font-size: var(--font-size-base);
+  font-weight: 500;
+}

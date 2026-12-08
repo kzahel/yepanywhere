@@ -25,6 +25,7 @@
  * long unbroken title stays inside a narrow card beside its badges.
  */
 .cardTitleText {
+  font-family: var(--font-title);
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -81,6 +82,7 @@
 }
 
 .sessionListItemProviderChildTitle {
+  font-family: var(--font-title);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -135,6 +137,7 @@
 }
 
 .sessionListItemCompact .sessionListItemTitleText {
+  font-family: var(--font-title);
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -543,6 +546,7 @@
 }
 
 .providerChildrenOutlineTitle {
+  font-family: var(--font-title);
   overflow: hidden;
   min-width: 0;
   flex: 1;

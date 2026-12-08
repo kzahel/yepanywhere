@@ -17,7 +17,7 @@
 .breadcrumbCurrent {
   color: var(--text-primary);
   font-weight: 500;
-  font-family: var(--font-ui);
+  font-family: var(--font-title);
   font-size: calc(0.95em - 1pt);
   min-width: 0;
   overflow: hidden;

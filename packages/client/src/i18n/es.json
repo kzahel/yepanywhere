@@ -61,6 +61,7 @@
   "appearanceFontSizeTitle": "Tamaño de interfaz",
   "appearanceOutputFontLabel": "Fuente de texto",
   "appearanceOutputUiFontLabel": "Fuente de interfaz",
+  "appearanceTitleFontLabel": "Usar otra fuente para los títulos",
   "appearanceOutputFontSizeLabel": "Tamaño del contenido",
   "appearanceOutputFixedFontLabel": "Fuente fija",
   "appearanceOutputFixedSizeOffsetLabel": "Desplazamiento de tamaño fijo",

@@ -204,7 +204,7 @@ describe("AppearanceSettings", () => {
       }).value,
     ).toBe("2.5");
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset typography" }));
+    fireEvent.click(screen.getByRole("button", { name: "Factory defaults" }));
     expect(localStorage.getItem(UI_KEYS.tooltipFontSizeOffset)).toBeNull();
     expect(
       document.documentElement.style.getPropertyValue(

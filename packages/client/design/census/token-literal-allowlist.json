@@ -172,7 +172,7 @@
     "reason": "Preserve the 1.25rem standalone file error heading in the move-only file-page pass."
   },
   "pages/GitStatusDiffPreview.module.css": {
-    "count": 8,
+    "count": 7,
     "reason": "Filename/path, hunk and whitespace labels (0.68–0.9rem) and the 1rem skipped-preview heading preserve source-toolbar hierarchy and browser root-font preferences; close with an approved rem-based source typography scale."
   },
   "pages/GitStatusPage.module.css": {
@@ -190,10 +190,6 @@
   "pages/SourceDetail.module.css": {
     "count": 3,
     "reason": "Preserve the 0.78/0.8rem detail hierarchy and 0.75rem count; Chromium rounds its nominally equal pixel token differently at 115%, changing text rasterization."
-  },
-  "pages/SourcePreviewLayout.module.css": {
-    "count": 1,
-    "reason": "Preserve the 0.86rem shared file-preview title; diff toolbar retains its more specific compact override."
   },
   "pages/SourceRows.module.css": {
     "count": 1,

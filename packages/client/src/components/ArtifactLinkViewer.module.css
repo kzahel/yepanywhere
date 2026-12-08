@@ -21,10 +21,10 @@
 }
 
 .title {
+  composes: paneTitle from "../styles/TitleTypography.module.css";
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--font-size-sm);
 }
 
 .frame {

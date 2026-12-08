@@ -3,10 +3,7 @@ import thinkingStyles from "../../components/blocks/ThinkingBlock.module.css";
 import listStyles from "../../components/MessageList.module.css";
 import promptStyles from "../../components/blocks/UserPromptBlock.module.css";
 import textStyles from "../../components/blocks/TextBlock.module.css";
-import {
-  OUTPUT_FONT_CLASSES,
-  FIXED_FONT_CLASSES,
-} from "./appearanceFontClasses";
+import { AppearanceFontPicker } from "./AppearanceFontPicker";
 import {
   getSettingsIconStyleLabel,
   getQuoteReplyButtonModeLabel,
@@ -68,7 +65,6 @@ import {
   OUTPUT_FIXED_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_FIXED_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_FIXED_FONT_SIZE_OFFSET_STEP_PX,
-  OUTPUT_FIXED_FONTS,
   OUTPUT_FONT_SIZE_MAX_PX,
   OUTPUT_FONT_SIZE_MIN_PX,
   OUTPUT_FONT_SIZE_PRESETS,
@@ -79,7 +75,6 @@ import {
   OUTPUT_MATH_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_MATH_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_MATH_FONT_SIZE_OFFSET_STEP_PX,
-  OUTPUT_PROSE_FONTS,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_STEP_PX,
@@ -122,8 +117,6 @@ import { THEMES, useTheme } from "../../hooks/useTheme";
 import { SUPPORTED_LOCALES, useI18n } from "../../i18n";
 import {
   getLocaleLabel,
-  getOutputFixedFontLabel,
-  getOutputProseFontLabel,
   getSidebarSpacingLabel,
   getTabSizeLabel,
   getThemeLabel,
@@ -178,12 +171,18 @@ export function AppearanceSettings() {
   const { fontSizePercent, setFontSizePercent } = useFontSize();
   const { sidebarSpacing, setSidebarSpacing } = useSidebarSpacing();
   const {
+    outputAppearanceSnapshot,
     outputFont,
+    outputWebFont,
     outputUiFont,
+    outputUiWebFont,
+    titleFont,
+    titleWebFont,
     userTurnFontSizeOffsetPx,
     tooltipFontSizeOffsetPx,
     outputFontSizePx,
     outputFixedFont,
+    outputFixedWebFont,
     outputFixedFontSizeOffsetPx,
     outputThinkingFontSizeOffsetPx,
     outputMathFontSizeOffsetPx,
@@ -191,19 +190,34 @@ export function AppearanceSettings() {
     outputVerticalSpacingPercent,
     outputToolPreviewLineCount,
     setOutputFont,
+    setOutputWebFont,
     setOutputUiFont,
+    setOutputUiWebFont,
+    setTitleFont,
+    setTitleWebFont,
     setUserTurnFontSizeOffsetPx,
     setTooltipFontSizeOffsetPx,
     setOutputFontSizePx,
     setOutputFixedFont,
+    setOutputFixedWebFont,
     setOutputFixedFontSizeOffsetPx,
     setOutputThinkingFontSizeOffsetPx,
     setOutputMathFontSizeOffsetPx,
     setOutputLineSpacingPercent,
     setOutputVerticalSpacingPercent,
     setOutputToolPreviewLineCount,
+    restoreOutputAppearance,
     resetOutputAppearance,
   } = useOutputAppearance();
+
+  const [typographyCheckpoint, setTypographyCheckpoint] = useState(() => ({
+    fontSizePercent,
+    output: outputAppearanceSnapshot,
+  }));
+  const typographyMatchesCheckpoint =
+    fontSizePercent === typographyCheckpoint.fontSizePercent &&
+    JSON.stringify(outputAppearanceSnapshot) ===
+      JSON.stringify(typographyCheckpoint.output);
   const { tabSize, setTabSize } = useTabSize();
   const { contentMaxWidth, setContentMaxWidth } = useContentMaxWidth();
   const {
@@ -333,13 +347,18 @@ export function AppearanceSettings() {
     undoEntry(fontSizePercent, setFontSizePercent),
     undoEntry(sidebarSpacing, setSidebarSpacing),
     undoEntry(outputFont, setOutputFont),
+    undoEntry(outputWebFont, setOutputWebFont),
     undoEntry(outputUiFont, setOutputUiFont),
+    undoEntry(outputUiWebFont, setOutputUiWebFont),
+    undoEntry(titleFont, setTitleFont),
+    undoEntry(titleWebFont, setTitleWebFont),
     undoEntry(userTurnFontSizeOffsetPx, setUserTurnFontSizeOffsetPx),
     undoEntry(tooltipFontSizeOffsetPx, setTooltipFontSizeOffsetPx),
     undoEntry(outputFontSizePx, setOutputFontSizePx, (value) =>
       setOutputFontSizeDraft(formatNumberSetting(value)),
     ),
     undoEntry(outputFixedFont, setOutputFixedFont),
+    undoEntry(outputFixedWebFont, setOutputFixedWebFont),
     undoEntry(
       outputFixedFontSizeOffsetPx,
       setOutputFixedFontSizeOffsetPx,
@@ -1299,6 +1318,7 @@ export function AppearanceSettings() {
           label={t("appearanceOutputTypographyTitle")}
           keywords={[
             t("appearanceOutputUiFontLabel"),
+            t("appearanceTitleFontLabel"),
             t("appearanceFontSizeTitle"),
             t("appearanceUserTurnSizeOffsetLabel"),
             t("appearanceTooltipSizeOffsetLabel"),
@@ -1320,22 +1340,21 @@ export function AppearanceSettings() {
               <div className={rowsStyles.itemInfo} data-settings-info>
                 <strong>{t("appearanceOutputTypographyTitle")}</strong>
               </div>
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputUiFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputUiFontLabel")}
-                  options={OUTPUT_PROSE_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputProseFontLabel(font, translate),
-                    className: OUTPUT_FONT_CLASSES[font],
-                  }))}
-                  value={outputUiFont}
-                  onChange={setOutputUiFont}
-                />
-              </div>
+              <AppearanceFontPicker
+                label={t("appearanceOutputUiFontLabel")}
+                value={outputUiFont}
+                onChange={setOutputUiFont}
+                webFont={outputUiWebFont}
+                onWebFontChange={setOutputUiWebFont}
+              />
+              <AppearanceFontPicker
+                label={t("appearanceTitleFontLabel")}
+                value={titleFont}
+                onChange={setTitleFont}
+                onClear={() => setTitleFont(null)}
+                webFont={titleWebFont}
+                onWebFontChange={setTitleWebFont}
+              />
 
               <label className={styles.control} htmlFor="ui-font-scale">
                 <span className={styles.label}>
@@ -1397,22 +1416,13 @@ export function AppearanceSettings() {
                   onCommit={setTooltipFontSizeOffsetPx}
                 />
               </label>
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputFontLabel")}
-                  options={OUTPUT_PROSE_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputProseFontLabel(font, translate),
-                    className: OUTPUT_FONT_CLASSES[font],
-                  }))}
-                  value={outputFont}
-                  onChange={setOutputFont}
-                />
-              </div>
+              <AppearanceFontPicker
+                label={t("appearanceOutputFontLabel")}
+                value={outputFont}
+                onChange={setOutputFont}
+                webFont={outputWebFont}
+                onWebFontChange={setOutputWebFont}
+              />
 
               <label className={styles.control} htmlFor="output-font-size">
                 <span className={styles.label}>
@@ -1509,22 +1519,14 @@ export function AppearanceSettings() {
                 </span>
               </label>
 
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputFixedFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputFixedFontLabel")}
-                  options={OUTPUT_FIXED_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputFixedFontLabel(font, translate),
-                    className: FIXED_FONT_CLASSES[font],
-                  }))}
-                  value={outputFixedFont}
-                  onChange={setOutputFixedFont}
-                />
-              </div>
+              <AppearanceFontPicker
+                kind="fixed"
+                label={t("appearanceOutputFixedFontLabel")}
+                value={outputFixedFont}
+                onChange={setOutputFixedFont}
+                webFont={outputFixedWebFont}
+                onWebFontChange={setOutputFixedWebFont}
+              />
 
               <label
                 className={styles.control}
@@ -1707,9 +1709,39 @@ export function AppearanceSettings() {
                 <span className={styles.specimenLabel}>
                   {t("appearanceOutputSpecimenLabel")}
                 </span>
-                <Button onClick={resetOutputAppearance}>
-                  {t("appearanceOutputTypographyReset")}
-                </Button>
+                <div className={styles.specimenActions}>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={typographyMatchesCheckpoint}
+                    onClick={() =>
+                      setTypographyCheckpoint({
+                        fontSizePercent,
+                        output: outputAppearanceSnapshot,
+                      })
+                    }
+                  >
+                    {t("appearanceOutputTypographyCheckpoint")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={typographyMatchesCheckpoint}
+                    onClick={() => {
+                      setFontSizePercent(typographyCheckpoint.fontSizePercent);
+                      restoreOutputAppearance(typographyCheckpoint.output);
+                    }}
+                  >
+                    {t("appearanceOutputTypographyRevert")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    onClick={resetOutputAppearance}
+                  >
+                    {t("appearanceOutputTypographyReset")}
+                  </Button>
+                </div>
               </div>
               <div
                 className={styles.preview}
@@ -1770,7 +1802,7 @@ export function AppearanceSettings() {
                 </div>
                 <div className={styles.outputPreviewUi} aria-hidden="true">
                   <div className={styles.outputPreviewUiTitle}>
-                    Session title — uses the UI font and size
+                    Session title
                   </div>
                   <div className={styles.outputPreviewUiComposer}>
                     Composer: type a message to the agent…

@@ -67,6 +67,8 @@ export interface SegmentedControlProps<T extends SegmentedValue> {
   /** The selected value; `null`/`undefined` selects nothing. */
   value: T | null | undefined;
   onChange: (value: T) => void;
+  /** Optional preferences can clear when the selected option is activated again. */
+  onClear?: () => void;
   variant?: "segmented" | "cards";
   layout?: "inline" | "fill" | "stack";
   size?: "default" | "small";
@@ -102,6 +104,7 @@ export function SegmentedControl<T extends SegmentedValue>({
   options,
   value,
   onChange,
+  onClear,
   variant = "segmented",
   layout = "inline",
   size = "default",
@@ -187,6 +190,7 @@ export function SegmentedControl<T extends SegmentedValue>({
             if (!enabled(index)) return;
             if (activation === "manual") setFocused(index);
             if (option.value !== value) onChange(option.value);
+            else onClear?.();
           }}
           onKeyDown={(event) => handleKeyDown(event, index)}
         />
