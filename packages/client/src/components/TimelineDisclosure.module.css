@@ -43,27 +43,32 @@
   color: var(--timeline-dot-warning);
 }
 
-.toggle > span {
+.glyph,
+.ring {
+  grid-area: 1 / 1;
+  translate: 0.5px 0.5px;
+}
+
+.glyph {
   position: relative;
   /* Odd-sized ink stays symmetric around a single whole-pixel stem. */
   inline-size: 9px;
   block-size: 9px;
-  translate: 0.5px 0.5px;
   font-size: 0;
 }
 
-.toggle > span::before,
-.toggle[aria-expanded="false"] > span::after {
+.glyph::before,
+.toggle[aria-expanded="false"] > .glyph::after {
   content: "";
   position: absolute;
   background: currentColor;
 }
 
-.toggle > span::before {
+.glyph::before {
   inset: 4px 0;
 }
 
-.toggle[aria-expanded="false"] > span::after {
+.toggle[aria-expanded="false"] > .glyph::after {
   inset: 0 4px;
 }
 

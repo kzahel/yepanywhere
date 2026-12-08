@@ -12,6 +12,17 @@ function Fixture() {
   return (
     <main style={{ maxWidth: 760, margin: "20px auto", padding: "0 16px" }}>
       <h2>Tool display contracts</h2>
+      <section aria-label="Pending Exec">
+        <ToolCallRow
+          id="pending-exec"
+          toolName="Exec"
+          toolInput={{
+            source: "text(await tools.clock__curr_time({}))",
+            calls: [],
+          }}
+          status="pending"
+        />
+      </section>
       <ToolCallRow
         id="valid"
         toolName="Write"

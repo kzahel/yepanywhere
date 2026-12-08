@@ -1227,7 +1227,9 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
             : undefined
         }
       >
-        {status === "pending" && <Spinner size="small" label="Running" />}
+        {status === "pending" && !showDotBtn && (
+          <Spinner size="small" label="Running" />
+        )}
         {status === "aborted" && (
           <span
             className={styles.toolAbortedIcon}

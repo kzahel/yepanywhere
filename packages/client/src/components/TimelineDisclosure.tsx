@@ -1,6 +1,7 @@
 import type { MouseEventHandler } from "react";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import { ButtonBase } from "./ui/Button";
+import { Spinner } from "./ui/Spinner";
 import styles from "./TimelineDisclosure.module.css";
 
 export function TimelineDisclosure({
@@ -28,7 +29,12 @@ export function TimelineDisclosure({
       title={label}
       data-status={status}
     >
-      <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+      <span className={styles.glyph} aria-hidden="true">
+        {expanded ? "−" : "+"}
+      </span>
+      {inline && status === "pending" && (
+        <Spinner className={styles.ring} label="Running" />
+      )}
     </ButtonBase>
   );
 }
