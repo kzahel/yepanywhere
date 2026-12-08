@@ -1,12 +1,12 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-12-07",
+  "updated": "2026-12-08",
   "files": {
     "packages/client/src/api/client.ts": {
       "maxLines": 1846
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1691
+      "maxLines": 1684
     },
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2462
@@ -61,7 +61,7 @@
       "maxLines": 3549
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
-      "maxLines": 1798
+      "maxLines": 1741
     },
     "packages/server/src/app.ts": {
       "maxLines": 4340

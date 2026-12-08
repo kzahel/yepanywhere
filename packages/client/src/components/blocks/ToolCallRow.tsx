@@ -840,6 +840,11 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
   // Header toggles dotExpanded for preview-first inline result rows.
   const hasHeaderDotToggle = canInlineExpandToolResult;
   const hasPreviewHeaderToggle = hasPreviewToggle && shouldHydrateRichContent;
+  const headerIsInteractive =
+    hasDeferredInteractiveShell ||
+    hasPreviewHeaderToggle ||
+    hasHeaderDotToggle ||
+    !isNonExpandable;
 
   const handleDotClick = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -1210,22 +1215,8 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
                   ? undefined
                   : (e) => e.key === "Enter" && handleToggle()
         }
-        role={
-          hasDeferredInteractiveShell ||
-          hasPreviewHeaderToggle ||
-          hasHeaderDotToggle ||
-          !isNonExpandable
-            ? "button"
-            : "presentation"
-        }
-        tabIndex={
-          hasDeferredInteractiveShell ||
-          hasPreviewHeaderToggle ||
-          hasHeaderDotToggle ||
-          !isNonExpandable
-            ? 0
-            : undefined
-        }
+        role={headerIsInteractive ? "button" : "presentation"}
+        tabIndex={headerIsInteractive ? 0 : undefined}
       >
         {status === "pending" && !showDotBtn && (
           <Spinner size="small" label="Running" />

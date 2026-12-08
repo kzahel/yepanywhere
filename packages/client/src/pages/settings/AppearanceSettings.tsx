@@ -1,9 +1,6 @@
 import { undoEntry } from "./appearanceUndo";
-import thinkingStyles from "../../components/blocks/ThinkingBlock.module.css";
-import listStyles from "../../components/MessageList.module.css";
-import promptStyles from "../../components/blocks/UserPromptBlock.module.css";
-import textStyles from "../../components/blocks/TextBlock.module.css";
 import { AppearanceFontPicker } from "./AppearanceFontPicker";
+import { TypographySpecimen } from "./TypographySpecimen";
 import {
   getSettingsIconStyleLabel,
   getQuoteReplyButtonModeLabel,
@@ -12,13 +9,10 @@ import { settingsIconStyleClasses } from "./SettingsCategoryIcons";
 import rowsStyles from "./SettingsRows.module.css";
 import iconsStyles from "./SettingsCategoryIcons.module.css";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ThinkingText } from "../../components/ThinkingText";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Select, TextInput } from "../../components/ui/Field";
-import tooltipStyles from "../../components/ui/TooltipLayer.module.css";
-import { renderFixedFontMath } from "../../components/ui/FixedFontMathToggle";
 import {
   DEFAULT_CONTENT_MAX_WIDTH_PX,
   MAX_CONTENT_MAX_WIDTH_PX,
@@ -127,7 +121,6 @@ import {
 } from "./SettingsCategoryIcons";
 import styles from "./AppearanceSettings.module.css";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
-import { InnerHtml } from "../../components/ui/InnerHtml";
 import { CommittedRangeNumberInput } from "../../components/ui/CommittedRangeNumberInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SelectionActionButton } from "../../components/ui/SelectionActionCluster";
@@ -157,7 +150,6 @@ import {
   useGlobalProjectPathLinkSettings,
 } from "../../lib/projectPathLinkPreferences";
 import { useVersion } from "../../hooks/useVersion";
-const OUTPUT_INLINE_MATH_SAMPLE = "$E=mc^2$";
 
 function formatNumberSetting(value: number): string {
   return Number.isInteger(value) ? String(value) : String(value);
@@ -334,10 +326,6 @@ export function AppearanceSettings() {
   const { composerBeaconEnabled, setComposerBeaconEnabled } =
     useComposerBeaconPreference();
   const { showConnectionBars, setShowConnectionBars } = useDeveloperMode();
-  const outputInlineMathHtml = useMemo(
-    () => renderFixedFontMath(OUTPUT_INLINE_MATH_SAMPLE).html,
-    [],
-  );
   // Header undo: snapshot every appearance value at pane open; restore sets
   // each preference and re-syncs its draft field where one exists. Each row
   // pairs a value with its setter so the snapshot, change detection, and
@@ -1743,84 +1731,7 @@ export function AppearanceSettings() {
                   </Button>
                 </div>
               </div>
-              <div
-                className={styles.preview}
-                role="region"
-                aria-label={t("appearanceOutputPreviewLabel")}
-              >
-                <div className={tooltipStyles.specimen} data-tooltip-specimen>
-                  {t("appearanceTooltipPreview")}
-                </div>
-                <div className={styles.outputPreviewSystem}>
-                  <span className={styles.outputPreviewSystemIcon}>ok</span>
-                  <span>System note: applied after reconnect.</span>
-                </div>
-                <div className={styles.outputPreviewProse}>
-                  <p>
-                    Inline code like <code>codex update</code> stays fixed
-                    width; prose wraps at phone width.
-                  </p>
-                  <pre className={styles.outputPreviewFixed}>
-                    <code>
-                      {
-                        "f0 = (x: 0) => ({ ok: x + 1 });\nfn S(v) -> { return v[0] ?? false }"
-                      }
-                    </code>
-                  </pre>
-                  <p>
-                    Inline math:{" "}
-                    {/* KaTeX output from a static settings preview sample. */}
-                    <InnerHtml
-                      as="span"
-                      className={styles.outputPreviewMath}
-                      data-output-preview-math
-                      trustedHtml={outputInlineMathHtml}
-                    />
-                  </p>
-                  <ul>
-                    <li>
-                      Tokens: <code>fixed width</code>
-                    </li>
-                    <li>Math uses a TeX-like face.</li>
-                  </ul>
-                </div>
-                <div
-                  className={thinkingStyles.thinkingContent}
-                  data-thinking-content
-                >
-                  <ThinkingText text="**Spacing** — thinking text stays quieter and smaller." />
-                </div>
-                <div className={styles.outputPreviewDiff} aria-hidden="true">
-                  <div>
-                    <span className={styles.outputPreviewDiffGutter}>+</span>
-                    <span>Diff prose follows the prose font.</span>
-                  </div>
-                  <div>
-                    <span className={styles.outputPreviewDiffGutter}>-</span>
-                    <span>Paragraph space can be dialed down.</span>
-                  </div>
-                </div>
-                <div className={styles.outputPreviewUi} aria-hidden="true">
-                  <div className={styles.outputPreviewUiTitle}>
-                    Session title
-                  </div>
-                  <div className={styles.outputPreviewUiComposer}>
-                    Composer: type a message to the agent…
-                  </div>
-                  <div
-                    className={`${listStyles.message} ${promptStyles.messageUserPrompt}`}
-                    data-message
-                    data-message-user-prompt
-                  >
-                    <div className={textStyles.textBlock} data-text-block>
-                      {t("appearanceUserTurnPreview")}
-                    </div>
-                  </div>
-                  <div className={styles.outputPreviewUiCaption}>
-                    Caption · updated 2m ago · 3 files
-                  </div>
-                </div>
-              </div>
+              <TypographySpecimen />
             </div>
           </div>
         </SettingsItem>
