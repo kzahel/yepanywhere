@@ -118,6 +118,11 @@
   min-width: 0;
 }
 
+.segment .label {
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
+}
+
 .description {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
