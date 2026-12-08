@@ -17,7 +17,11 @@ import {
 } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Readable, Transform } from "node:stream";
+import {
+  Readable,
+  Transform,
+  pipeline as pipelineStreams,
+} from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import { enforceOwnerOnlyPathPermissionsStrict } from "../utils/filePermissions.js";
@@ -494,15 +498,19 @@ export class PublicShareRevisionRepository {
         callback(null, bytes);
       },
     });
-    return createReadStream(sessionPath, {
-      highWaterMark: PUBLIC_SHARE_REVISION_STREAM_CHUNK_MAX_BYTES,
-    })
-      .pipe(
-        createGunzip({
-          chunkSize: PUBLIC_SHARE_REVISION_STREAM_CHUNK_MAX_BYTES,
-        }),
-      )
-      .pipe(decompressedMeter);
+    // pipeline() forwards a read or gunzip error (a truncated or corrupt
+    // session.json.gz) to the returned stream, where the caller's iteration
+    // rejects, instead of leaving an unhandled 'error' on an inner stream.
+    return pipelineStreams(
+      createReadStream(sessionPath, {
+        highWaterMark: PUBLIC_SHARE_REVISION_STREAM_CHUNK_MAX_BYTES,
+      }),
+      createGunzip({
+        chunkSize: PUBLIC_SHARE_REVISION_STREAM_CHUNK_MAX_BYTES,
+      }),
+      decompressedMeter,
+      () => {},
+    );
   }
 
   async getRevisionSessionChunks(
@@ -1025,8 +1033,10 @@ export class PublicShareRevisionRepository {
 
     const integrityHash = createHash("sha256");
     let snapshotBytes = 0;
-    for await (const chunk of createReadStream(sessionPath).pipe(
+    for await (const chunk of pipelineStreams(
+      createReadStream(sessionPath),
       createGunzip(),
+      () => {},
     )) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       snapshotBytes += bytes.length;
