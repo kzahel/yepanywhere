@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { SlashCommand } from "@yep-anywhere/shared";
 import {
   type AntigravitySubagentCall,
   formatSpawnAgentResult,
@@ -10,6 +12,19 @@ import {
   ANTIGRAVITY_LIVE_CUT_NOTICE,
 } from "./antigravity-live-projection.js";
 import type { AntigravityUpdate } from "./antigravity-runtime.js";
+
+export function antigravityCommandsChanged(
+  sessionId: string,
+  commands: SlashCommand[],
+): SDKMessage {
+  return {
+    type: "system",
+    subtype: "commands_changed",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    slash_command_inventory: commands,
+  };
+}
 
 /** Calls a live transcript remembers. */
 const LIVE_CALLS = 256;

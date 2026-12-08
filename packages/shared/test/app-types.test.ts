@@ -112,6 +112,10 @@ describe("isAppMessage", () => {
       "a provider completion without session identity",
       { type: "system", subtype: "turn_complete" },
     ],
+    [
+      "a command inventory without its commands",
+      { type: "system", subtype: "command_inventory", session_id: "session-1" },
+    ],
     ["a summary without its leaf", { type: "summary", summary: "Recap" }],
     [
       "a summary without text",
@@ -177,6 +181,22 @@ describe("isAppMessage", () => {
       }),
     ).toBe(true);
   });
+
+  it.each(["command_inventory", "commands_changed"])(
+    "accepts persisted Antigravity %s messages",
+    (subtype) => {
+      expect(
+        isAppMessage({
+          type: "system",
+          subtype,
+          session_id: "session-1",
+          slash_command_inventory: [
+            { name: "compact", description: "Compact" },
+          ],
+        }),
+      ).toBe(true);
+    },
+  );
 });
 
 describe("isAppSession", () => {

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { AntigravityTranscript } from "../../../src/sdk/providers/antigravity-transcript.js";
+import { isAppMessage } from "@yep-anywhere/shared";
+import {
+  AntigravityTranscript,
+  antigravityCommandsChanged,
+} from "../../../src/sdk/providers/antigravity-transcript.js";
 
 describe("AntigravityTranscript", () => {
+  it("publishes command changes that shared viewers can read", () => {
+    const message = antigravityCommandsChanged("session-1", []);
+    expect(message.subtype).toBe("commands_changed");
+    expect(isAppMessage(message)).toBe(true);
+  });
+
   it("settles an open reply without splitting it when more chunks arrive", () => {
     const transcript = new AntigravityTranscript("session-1", "live");
 

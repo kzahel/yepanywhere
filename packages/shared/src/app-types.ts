@@ -1128,6 +1128,11 @@ function isAppSystemEntry(value: Record<string, unknown>): boolean {
       );
     case "codex_tool_orphans":
       return Array.isArray(value.orphanedToolUseIds);
+    case "command_inventory":
+      return (
+        typeof value.session_id === "string" &&
+        Array.isArray(value.slash_command_inventory)
+      );
     case "commands_changed":
       return (
         typeof value.session_id === "string" &&

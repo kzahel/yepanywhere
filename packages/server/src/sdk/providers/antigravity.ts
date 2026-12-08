@@ -69,7 +69,10 @@ import {
   type AntigravityLiveProjection,
   EMPTY_ANTIGRAVITY_LOG,
 } from "./antigravity-live-projection.js";
-import { AntigravityTranscript } from "./antigravity-transcript.js";
+import {
+  AntigravityTranscript,
+  antigravityCommandsChanged,
+} from "./antigravity-transcript.js";
 import { AntigravityVersionError } from "./antigravity-version.js";
 import {
   resumeAntigravitySession,
@@ -1100,13 +1103,7 @@ export class AntigravityProvider implements AgentProvider {
           changed();
         }
         if (observeCommands(update))
-          publish({
-            type: "system",
-            subtype: "command_inventory",
-            uuid: randomUUID(),
-            session_id: id,
-            slash_command_inventory: controls.commands,
-          });
+          publish(antigravityCommandsChanged(id, controls.commands));
         background.observe(update, !!foregroundUpdate || compacting);
         if (foregroundUpdate) {
           foregroundUpdate(update);
