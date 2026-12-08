@@ -12,6 +12,7 @@ import { TextInput } from "../../components/ui/Field";
 import { useI18n } from "../../i18n";
 import { portableBrowserSettings } from "../../lib/limitedUserBrowserDefaults";
 import styles from "./LimitedUserBrowserDefaults.module.css";
+import { SettingsPanel } from "./SettingsPanel";
 
 type Operation = "fetching" | "saving" | null;
 
@@ -97,12 +98,14 @@ export function LimitedUserBrowserDefaults() {
         : t("usersBrowserDefaultsNone");
 
   return (
-    <section
+    <SettingsPanel
       className={styles.panel}
-      aria-label={t("usersBrowserDefaultsTitle")}
+      descriptionClassName={styles.hint}
+      id="limited-user-browser-defaults"
+      title={t("usersBrowserDefaultsTitle")}
+      description={t("usersBrowserDefaultsDescription")}
+      keywords={[t("usersBrowserDefaultsLoad"), t("usersBrowserDefaultsSave")]}
     >
-      <h3>{t("usersBrowserDefaultsTitle")}</h3>
-      <p className={styles.hint}>{t("usersBrowserDefaultsDescription")}</p>
       <div className={styles.actions}>
         <Button
           disabled={operation !== null || !backup}
@@ -179,6 +182,6 @@ export function LimitedUserBrowserDefaults() {
           </ul>
         </details>
       )}
-    </section>
+    </SettingsPanel>
   );
 }

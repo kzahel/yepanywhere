@@ -38,6 +38,31 @@ for (const viewport of [
   { width: 1000, height: 600 },
   { width: 375, height: 812 },
 ]) {
+  test(`find the Router panel and jump to its controls at ${viewport.width}px`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.skip(process.platform === "win32", "The local router requires Unix.");
+    await page.setViewportSize(viewport);
+    await page.goto(`${baseURL}/settings`);
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await search.pressSequentially("router");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("router");
+    const panel = page.getByRole("region", { name: "Agent Auth Router" });
+    await expect(
+      page.getByRole("link", { name: "Sign in to Codex" }),
+    ).toHaveCount(0);
+    await expect(panel.locator("strong mark").first()).toHaveText("Router");
+    await expect(
+      panel.getByRole("button", { name: "Check status" }),
+    ).toBeVisible();
+    await recordUiCapture(page, `settings-search-router-${viewport.width}`);
+    await panel.locator("[data-settings-origin]").click();
+    await expect(page).toHaveURL(/\/settings\/providers$/);
+    await expect(panel).toHaveAttribute("data-settings-jump-flash", "");
+  });
+
   test(`search results save and navigate safely at ${viewport.width}px`, async ({
     page,
     baseURL,

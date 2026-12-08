@@ -27,7 +27,7 @@ export interface SettingsItemProps {
    * their checkbox (the search jump link stays safe inside a label: clicks
    * on interactive descendants do not activate the labeled control).
    */
-  as?: "div" | "label" | "form";
+  as?: "div" | "label" | "form" | "section";
   /** Native tooltip on the row container (rarely needed). */
   title?: string;
   /** Plain-text row title; searchable and rendered bold. */

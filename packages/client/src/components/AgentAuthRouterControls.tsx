@@ -13,7 +13,7 @@ import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { api } from "../api/client";
 import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
-import { SettingsDocLink } from "../pages/settings/SettingsDocLink";
+import { SettingsPanel } from "../pages/settings/SettingsPanel";
 import styles from "./AgentAuthRouterControls.module.css";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
@@ -190,16 +190,24 @@ function RouterSettingsForSource() {
     ? new Date(recovery.checkedAt).toLocaleTimeString()
     : null;
   return (
-    <section
+    <SettingsPanel
+      heading="strong"
       className={styles.panel}
-      aria-label={t("routerTitle")}
-      aria-busy={busy}
+      id="agent-auth-router"
+      title={t("routerTitle")}
+      description={t("routerDescription")}
+      doc="site/src/content/docs/agent-auth-router.md#connect-a-router"
+      keywords={[
+        "AAR",
+        t("routerSocket"),
+        t("routerCheckStatus"),
+        ...(supportsHosted
+          ? [t("routerHostedUrl"), t("routerConnectionKind")]
+          : []),
+        ...(supportsPools ? [t("routerPoolsTitle")] : []),
+      ]}
+      busy={busy}
     >
-      <strong>{t("routerTitle")}</strong>
-      <p>
-        {t("routerDescription")}{" "}
-        <SettingsDocLink doc="site/src/content/docs/agent-auth-router.md#connect-a-router" />
-      </p>
       <div className={styles.status} role="status">
         <strong>
           {!loaded
@@ -423,6 +431,6 @@ function RouterSettingsForSource() {
             )}
           </div>
         ))}
-    </section>
+    </SettingsPanel>
   );
 }

@@ -15,6 +15,7 @@ import {
   type InstructionBlockDraft,
 } from "./InstructionBlocks";
 import styles from "./InstructionBlocks.module.css";
+import { SettingsPanel } from "./SettingsPanel";
 
 export function SharedLimitedUserInstructions({
   value,
@@ -49,11 +50,12 @@ export function SharedLimitedUserInstructions({
     }
   }
   return (
-    <section
+    <SettingsPanel
       className={styles.panel}
-      aria-label={t("usersSharedInstructionsTitle")}
+      id="shared-limited-user-instructions"
+      title={t("usersSharedInstructionsTitle")}
+      keywords={[t("usersInstructionsDefault"), t("usersInstructionsPreview")]}
     >
-      <h3>{t("usersSharedInstructionsTitle")}</h3>
       <Checkbox
         label={t("usersInstructionsDefault")}
         checked={startFromDefault}
@@ -112,7 +114,7 @@ export function SharedLimitedUserInstructions({
       )}
       <p className={styles.hint}>{t("usersInstructionsTiming")}</p>
       <p className={styles.restriction}>{t("usersInstructionsMcp")}</p>
-    </section>
+    </SettingsPanel>
   );
 }
 
