@@ -15,6 +15,7 @@ import {
   lineLength,
   SourceChanged,
   UnknownLog,
+  unreadableRecord,
 } from "./antigravity-log-source.js";
 import { openPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
 import {
@@ -73,6 +74,8 @@ export type AntigravityLogWindow =
       firstStep?: number;
       /** For a latest page: the last record it read to. */
       last?: AntigravityLogBoundary;
+      /** Steps of unreadable records shown in place of their content. */
+      unreadable?: number[];
       /** The file the window was read from; none for an empty boundary. */
       source?: { dev: number; ino: number };
       bytesRead: number;
@@ -142,6 +145,8 @@ const show = (line: LogLine): Entry => ({ line, show: true });
 
 /** Enough of a record to observe it: observed records show nothing. */
 function stub(head: AntigravityLogHead): AntigravityLogRecord {
+  if (head.unreadable !== undefined)
+    return unreadableRecord(head, head.unreadable);
   const base = { step: head.step, createdAt: head.createdAt ?? "" };
   switch (head.type) {
     case "USER_INPUT":
@@ -151,7 +156,9 @@ function stub(head: AntigravityLogHead): AntigravityLogRecord {
         ...base,
         type: "GENERIC",
         status:
-          head.status === "ERROR" || head.status === "RUNNING"
+          head.status === "ERROR" ||
+          head.status === "RUNNING" ||
+          head.status === "CANCELED"
             ? head.status
             : "DONE",
         content: "",
@@ -282,8 +289,10 @@ class WindowRead {
       let record: AntigravityLogRecord;
       if (head.type === "GENERIC") {
         const group = groupBytes[index]!;
+        // A canceled result is read even when only observed: its content
+        // decides whether its call was interrupted.
         record =
-          covered || !show
+          covered || !(show || head.status === "CANCELED")
             ? stub(head)
             : group > ANTIGRAVITY_LOG_RECORD_BYTES &&
                 lineLength(line) > ANTIGRAVITY_LOG_GROUP_RESULT_BYTES
@@ -297,6 +306,9 @@ class WindowRead {
           head.type === "ERROR_MESSAGE"
             ? await this.source.record(line)
             : stub(head);
+        // An unreadable record's results are covered, as an oversized
+        // planner's are: never read.
+        covered ||= record.type === "UNREADABLE";
       }
       this.source.release(line);
       if (!(show ? projection.add(record) : projection.observe(record))) return;
@@ -315,7 +327,14 @@ class WindowRead {
     if (result.status === "unknown") return result;
     const messages = cut ? cut(result.messages) : result.messages;
     if (!messages) return this.missed();
-    return { status: "known", messages, ...shape };
+    return {
+      status: "known",
+      messages,
+      ...shape,
+      ...(projection.unreadable.length
+        ? { unreadable: projection.unreadable }
+        : {}),
+    };
   }
 
   private missed(): Read {

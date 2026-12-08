@@ -6,6 +6,7 @@ import {
   type AntigravityLogRecord,
   antigravityHeadIsReminder,
   antigravityPlaceholderRecord,
+  antigravityUnreadableRecord,
   decodeAntigravityLogLine,
   parseAntigravityLogHead,
   parseAntigravityLogRecord,
@@ -49,11 +50,6 @@ export const lineLength = (line: LogLine) => line.end - line.start;
 export const isOversized = (line: LogLine) =>
   lineLength(line) > ANTIGRAVITY_LOG_RECORD_BYTES;
 
-function parsed(record: AntigravityLogRecord | { unknown: string }) {
-  if ("unknown" in record) throw new UnknownLog(record.unknown);
-  return record;
-}
-
 /**
  * The first prompt among the first complete lines of a file's start, if
  * one is there: a title never reads past this bounded start.
@@ -66,11 +62,51 @@ export function firstPromptIn(start: Buffer): string | undefined {
     const record = parseAntigravityLogRecord(
       start.subarray(from, newline).toString("utf8"),
     );
-    if ("unknown" in record) return undefined;
-    if (record.type === "USER_INPUT") return record.text;
+    if ("unknown" in record) {
+      // An unreadable record holds its place; a title can lie past it.
+      const placed =
+        !("error" in record) &&
+        antigravityUnreadableRecord(
+          start.subarray(from, newline).toString("latin1"),
+          record.unknown,
+        );
+      if (!placed) return undefined;
+    } else if (record.type === "USER_INPUT") return record.text;
     from = newline + 1;
   }
   return undefined;
+}
+
+/**
+ * An unreadable record's head: a `GENERIC` keeps its type, so page and
+ * group boundaries fall where they would for a readable one.
+ */
+function unreadableHead(
+  record: AntigravityLogRecord,
+): AntigravityLogHead | undefined {
+  if (record.type !== "UNREADABLE") return undefined;
+  return {
+    step: record.step,
+    source: "",
+    type: record.generic ? "GENERIC" : "UNREADABLE",
+    status: "",
+    ...(record.createdAt ? { createdAt: record.createdAt } : {}),
+    unreadable: record.reason,
+  };
+}
+
+/** The record an unreadable head stands for. */
+export function unreadableRecord(
+  head: AntigravityLogHead,
+  reason: string,
+): AntigravityLogRecord {
+  return {
+    step: head.step,
+    createdAt: head.createdAt ?? "",
+    type: "UNREADABLE",
+    generic: head.type === "GENERIC",
+    reason,
+  };
 }
 
 export class LogSource {
@@ -308,7 +344,7 @@ export class LogSource {
       const body = line.body;
       const record = await this.record(line);
       if (body) this.hold(line, body);
-      head = {
+      head = unreadableHead(record) ?? {
         step: record.step,
         source: "",
         type: record.type,
@@ -316,10 +352,12 @@ export class LogSource {
         createdAt: record.createdAt,
       };
     }
-    if (!head)
-      throw new UnknownLog(
+    head ??= unreadableHead(
+      this.unreadable(
+        text,
         "a record too large to read does not begin as observed",
-      );
+      ),
+    )!;
     this.heads.set(line.start, head);
     return head;
   }
@@ -342,6 +380,8 @@ export class LogSource {
     if (isOversized(line) || group !== undefined) {
       const head = await this.head(line);
       this.release(line);
+      if (head.unreadable !== undefined)
+        return unreadableRecord(head, head.unreadable);
       return antigravityPlaceholderRecord(
         head,
         this.prefixes.get(line.start) ?? "",
@@ -352,10 +392,28 @@ export class LogSource {
     if (!line.body)
       this.hold(line, await this.read(line.start, lineLength(line)));
     const decoded = decodeAntigravityLogLine(line.body!);
+    // The same bytes `head` reads, so both place an unreadable line alike.
+    const prefix = line
+      .body!.subarray(0, ANTIGRAVITY_LOG_HEAD_BYTES)
+      .toString("latin1");
     this.release(line);
-    if (decoded.invalidUtf8) throw new UnknownLog("a line is not valid UTF-8");
     if (!decoded.text) throw new UnknownLog("the log has an empty line");
-    return parsed(parseAntigravityLogRecord(decoded.text));
+    if (decoded.invalidUtf8)
+      return this.unreadable(prefix, "a line is not valid UTF-8");
+    const record = parseAntigravityLogRecord(decoded.text);
+    if (!("unknown" in record)) return record;
+    if ("error" in record) throw new UnknownLog(record.unknown);
+    return this.unreadable(prefix, record.unknown);
+  }
+
+  /**
+   * A line that is not a record YA reads, holding its place; the log is
+   * unknown when not even its step can be read.
+   */
+  private unreadable(prefix: string, reason: string): AntigravityLogRecord {
+    const record = antigravityUnreadableRecord(prefix, reason);
+    if (!record) throw new UnknownLog(reason);
+    return record;
   }
 
   /** The first prompt, from a bounded read of the file's start. */

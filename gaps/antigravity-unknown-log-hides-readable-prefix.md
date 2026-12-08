@@ -1,41 +1,35 @@
-# An unreadable Antigravity log hides the readable records around it
+# A structurally unknown Antigravity log hides the readable records around it
 
-Since plan 195 step 8, a stopped conversation's brain log is read a page
-at a time and each page is validated on its own
-([contract](../topics/antigravity.md#history-ya-cannot-show)). Pages that
-do not read an unknown record are served normally. The page that reads it
-is answered with one row saying the history cannot be shown, and no
-older-page cursor, so paging back stops there. The window reader
-([`antigravity-log-window.ts`](../packages/server/src/sessions/antigravity-log-window.ts))
-returns no partial result, so the readable records on that page are
-hidden: those before the bad record, those after it, and every older page
-behind it. When the bad record is inside the latest page, the
-conversation shows only the row, including turns a resumed owner took
-after it once that owner stops.
+Since 2026-12-08 a record YA cannot read but whose `step_index` reads holds
+its place, and the records around it are shown
+([contract](../topics/antigravity.md#history-ya-cannot-show)). What remains:
+a page is still validated as a whole for the shapes that break the log's
+structure, and the page that reads one is answered with one row saying the
+history cannot be shown, and no older-page cursor, so paging back stops
+there. The readable records on that page, and every older page behind it,
+are hidden. When the bad record is inside the latest page, the conversation
+shows only the row. Those shapes are:
 
-Not fixed in step 8 because the only cause real `agy` produced is a second
-`agy` writing the same conversation, which plan 195 does not design for;
-its duplicate step indexes start near the end of the log. No other unknown
-shape was seen on `agy` 1.5.13 or 1.5.14
-([measured](../topics/antigravity-native-storage.md#the-replay-fallback--plan-195-step-8)).
-A future `agy` that changes the record format would make this matter for
-every conversation it writes.
+- a `step_index` that does not increase, which is what a second `agy`
+  writing the same conversation produces near the end of the log
+  ([measured](../topics/antigravity-native-storage.md#the-replay-fallback--plan-195-step-8));
+- a line whose step cannot be read (not beginning `{"step_index":<n>,`, or
+  empty);
+- a record the tool-group rule allows nowhere: a result no group owns, more
+  results than calls, or another record inside a group's calls.
 
-A second real cause appeared on 2026-12-05 with `agy` 1.5.25: a network
-outage cut a model stream off after it had begun a tool call. `agy` logged
-the planner record with `status: "ERROR"` and the call it never ran,
-followed by its retries as `ERROR_MESSAGE` records. The projection read the
-first retry as a record inside the call's group and hid the whole
-conversation once its owner stopped. A failed planner's unanswered calls
-are now closed as interrupted, so that shape reads normally. Any other
-unknown record still hides everything as described above.
+Not fixed with unreadable records because these break what places a record:
+the step order that `findStep`'s binary search, page cursors and message IDs
+rely on, or the group a result belongs to. Showing the records after a break
+needs a placement for them (by byte offset, say) that every window computes
+alike, and the resume point and live join would have to accept a page that
+is known only around a break.
 
-A fix would let the projection stop at the unknown record and return the
-messages on either side of it with the notice row at the break, so the
-latest page and "Load older" both serve the records before and after it
-and paging continues past it: the window reader's page selection, the
-resume point and the live join all assume a page is known or unknown as a
-whole.
+The real causes so far: a second `agy` (not designed for by plan 195); a
+1.5.25 network outage that put retries inside a failed planner's group
+(fixed 2026-12-05 by closing a failed planner's calls); and a 1.5.26
+`CANCELED` result, an unrecognized status (fixed 2026-12-08: a known shape,
+and any other unreadable record now holds its place).
 
 Found 2026-11-23 while removing the Antigravity ACP replay fallback (plan
 195 step 8).

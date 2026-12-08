@@ -612,9 +612,10 @@ describe.skipIf(!providers.includes("antigravity"))(
         ).toBe(notice(prompted));
         expect(stopped?.transcriptComplete).toBe(false);
 
-        // A record shape the projection does not know: unreadable.
+        // A step that does not increase (a second writer's shape): unknown.
+        // An unrecognized record shape alone is shown in its place.
         const lines = (await readFile(logOf(prompted), "utf8")).split("\n");
-        lines[0] = JSON.stringify({ ...JSON.parse(lines[0]!), novel: 1 });
+        lines.splice(1, 0, lines[0]!);
         await writeFile(logOf(prompted), lines.join("\n"));
         await resume(prompted, "UNKNOWN", {
           earlier: "unknown",

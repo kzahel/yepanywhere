@@ -18,7 +18,10 @@ import {
   antigravityLogLines,
   projectAntigravityLog,
 } from "../../src/sessions/antigravity-log-projection.js";
-import { LogSource } from "../../src/sessions/antigravity-log-source.js";
+import {
+  firstPromptIn,
+  LogSource,
+} from "../../src/sessions/antigravity-log-source.js";
 import {
   type AntigravityLogWindowOptions,
   antigravityMessageStep,
@@ -343,6 +346,98 @@ describe("Antigravity log windows", () => {
         ? m.message.content.slice(0, 40)
         : (m.uuid ?? ""),
     );
+
+  it("pages past unreadable records, each shown in its place, and a call agy canceled", async () => {
+    const result = (step: number, status: string, content = `R${step}`) => ({
+      ...head(step, "GENERIC", "MODEL"),
+      status,
+      content,
+    });
+    const call = (name: string) => ({
+      tool_calls: [{ name, args: { Path: "/p" } }],
+    });
+    await put([
+      prompt(0),
+      reply(1, "A", {
+        tool_calls: [
+          { name: "read_file", args: { Path: "/a" } },
+          { name: "read_file", args: { Path: "/b" } },
+        ],
+      }),
+      // Unreadable from its head (a status YA does not know).
+      result(2, "PAUSED"),
+      // A head YA reads over a body it does not: observed from the head,
+      // shown from the body, alike in every window.
+      { ...result(3, "DONE"), novel: 1 },
+      // A planner YA cannot read covers the results after it.
+      reply(4, "B", { ...call("read_file"), novel: 1 }),
+      result(5, "DONE"),
+      { ...prompt(6), novel: 1 },
+      reply(7, "C", call("run_command")),
+      // A canceled call that had output: shown, as an error.
+      result(8, "CANCELED", `Created At: ${at}\nPARTIAL`),
+      // Real 1.5.26 tail: a question nobody answered before the stop.
+      reply(9, "Q", call("ask_question")),
+      result(10, "CANCELED", `Created At: ${at}\nStep was canceled`),
+    ]);
+    const all = await whole();
+    expect(textOf(all)).toEqual([
+      "PROMPT_0",
+      "A",
+      `${ID}:step-1:tool-0:call`,
+      `${ID}:step-1:tool-1:call`,
+      `${ID}:step-1:tool-0:result`,
+      `${ID}:step-1:tool-1:result`,
+      `${ID}:step-4`,
+      `${ID}:step-6`,
+      "C",
+      `${ID}:step-7:tool-0:call`,
+      `${ID}:step-7:tool-0:result`,
+      "Q",
+      `${ID}:step-9:tool-0:call`,
+    ]);
+    const partial = all.find((m) => m.uuid === `${ID}:step-7:tool-0:result`);
+    expect(partial?.message?.content).toEqual([
+      expect.objectContaining({ content: "PARTIAL", is_error: true }),
+    ]);
+    expect(all.at(-1)!.orphanedToolUseIds).toEqual([`${ID}:step-9:tool-0`]);
+    expect((await known({ kind: "complete" })).messages).toEqual(all);
+    const latest = await known({ kind: "latest", compactions: 2 });
+    expect(latest.messages).toEqual(all);
+    expect(latest.unreadable).toEqual([2, 3, 4, 6]);
+    // Pages that start at, end at and straddle the unreadable records.
+    for (const pageBytes of [1, 200, 400, 700])
+      expect((await pageAll(pageBytes)).messages).toEqual(all);
+    // Cursors on the rows that stand for unreadable records.
+    for (const messageId of [
+      `${ID}:step-1:tool-0:result`,
+      `${ID}:step-1:tool-1:result`,
+      `${ID}:step-4`,
+      `${ID}:step-6`,
+    ]) {
+      const index = all.findIndex((m) => m.uuid === messageId);
+      const before = await known({ kind: "before", messageId, compactions: 2 });
+      expect(before.anchor, messageId).toBe("found");
+      expect(before.messages, messageId).toEqual(all.slice(0, index));
+      const after = await known({ kind: "after", messageId, compactions: 2 });
+      expect(after.anchor, messageId).toBe("found");
+      expect(after.messages, messageId).toEqual(
+        all.slice(all.length - after.messages.length),
+      );
+      expect(ids(after.messages), messageId).toContain(messageId);
+    }
+  });
+
+  it("finds the title past an unreadable first record, not past an unplaceable line", () => {
+    const lines = (...records: unknown[]) =>
+      Buffer.from(records.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    expect(
+      firstPromptIn(lines({ ...head(0, "BROWSER_STEP", "SYSTEM") }, prompt(1))),
+    ).toBe("PROMPT_1");
+    expect(
+      firstPromptIn(Buffer.from(`{"x":1}\n${JSON.stringify(prompt(1))}\n`)),
+    ).toBeUndefined();
+  });
 
   it("shows a 12 MiB record on the page before a short reply", async () => {
     await put([
@@ -764,21 +859,22 @@ describe("Antigravity log windows", () => {
     });
   });
 
-  it("reads an oversized record whose status is not followed by a comma or brace as unknown", async () => {
+  it("shows an oversized record whose status is not followed by a comma or brace as unreadable in its place", async () => {
     await mkdir(join(logPath, ".."), { recursive: true });
     const oversized = (separator: string) =>
       `{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE"${separator}"created_at":"${at}","content":"${"z".repeat(17 * MiB)}"}\n`;
-    for (const [separator, status] of [
-      [",", "known"],
-      ["x", "unknown"],
-      ["", "unknown"],
+    for (const [separator, unreadable] of [
+      [",", undefined],
+      ["x", [5]],
+      ["", [5]],
     ] as const) {
       await writeFile(
         logPath,
         `${JSON.stringify(prompt(0))}\n${oversized(separator)}${JSON.stringify(reply(6, "LATE"))}\n`,
       );
-      const window = await read({ kind: "complete" });
-      expect(window.status, JSON.stringify(separator)).toBe(status);
+      const window = await known({ kind: "complete" });
+      expect(window.unreadable, JSON.stringify(separator)).toEqual(unreadable);
+      expect(textOf(window.messages).at(-1)).toBe("LATE");
     }
   });
 

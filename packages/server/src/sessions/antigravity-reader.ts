@@ -310,6 +310,11 @@ export class AntigravitySessionReader implements ISessionReader {
         { conversationId: id, reason: window.reason, error: window.error },
         "Antigravity log unknown; its history is not shown",
       );
+    else if (window.status === "known" && window.unreadable)
+      getLogger().info(
+        { conversationId: id, steps: window.unreadable },
+        "Antigravity log has unreadable records; shown in place",
+      );
     if (
       window.status === "known" &&
       antigravityLogSpawnCalls(window.messages)

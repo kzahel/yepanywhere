@@ -110,14 +110,26 @@ export type AntigravityLogRecord = {
     }
   | {
       type: "GENERIC";
-      status: "DONE" | "ERROR" | "RUNNING";
+      status: AntigravityResultStatus;
       content: string;
     }
+  /**
+   * A line whose step is readable but whose record is not. It keeps the
+   * place a record of its type would have (`generic`: a tool result), so
+   * the records around it are still shown.
+   */
+  | { type: "UNREADABLE"; generic: boolean; reason: string }
   /** The text inside the `<SYSTEM_MESSAGE>` wrapper. */
   | { type: "SYSTEM_MESSAGE"; content: string }
   | { type: "CHECKPOINT"; content: string }
   | { type: "ERROR_MESSAGE"; error: string }
 );
+
+/**
+ * `CANCELED` (`agy` 1.5.26): a call cut off when the turn stopped, such as
+ * an `ask_question` nobody answered; its content is only "Step was canceled".
+ */
+export type AntigravityResultStatus = "DONE" | "ERROR" | "RUNNING" | "CANCELED";
 
 type RecordType = AntigravityLogRecord["type"];
 interface Shape {
@@ -190,7 +202,7 @@ const SHAPES = new Map<string, Shape>([
     "GENERIC",
     {
       source: "MODEL",
-      statuses: ["DONE", "ERROR", "RUNNING"],
+      statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
       required: "content",
       keys: ["error", "media"],
     },
@@ -300,6 +312,8 @@ const SYSTEM_OPEN =
   "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n";
 const SYSTEM_CLOSE = "\n</SYSTEM_MESSAGE>";
 
+/** All a `CANCELED` result holds after its time lines (1.5.26). */
+const CANCELED_CONTENT = "Step was canceled";
 /** `agy`'s inbox delivery, as a wake and a notice begin. */
 const INBOX_MESSAGE = "[Message] ";
 /** The time lines `agy` puts before a tool's output; the step has its time. */
@@ -328,13 +342,15 @@ function describe(value: unknown): string {
  */
 export function parseAntigravityLogRecord(
   line: string,
-): AntigravityLogRecord | { unknown: string } {
+): AntigravityLogRecord | { unknown: string; error?: unknown } {
   try {
     return parseRecord(line);
   } catch (error) {
-    // A bug, not a record shape; callers still fall back.
+    // A bug, not a record shape: callers still fall back, but never show
+    // the line as an unreadable record in place.
     return {
       unknown: `the projection failed: ${error instanceof Error ? error.message : describe(error)}`,
+      error,
     };
   }
 }
@@ -442,7 +458,7 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
       return {
         ...base,
         type: "GENERIC",
-        status: status as "DONE" | "ERROR" | "RUNNING",
+        status: status as AntigravityResultStatus,
         content: text("content")!,
       };
     case "SYSTEM_MESSAGE": {
@@ -499,6 +515,8 @@ export interface AntigravityLogHead {
   /** Absent when an error too long for the head comes first. */
   createdAt?: string;
   error?: string;
+  /** Why the line is not a record YA reads; it holds its place. */
+  unreadable?: string;
 }
 
 /**
@@ -538,6 +556,35 @@ export function parseAntigravityLogHead(
     status: match[4]!,
     ...(match[6] === undefined ? {} : { createdAt: match[6] }),
     ...(error === undefined ? {} : { error }),
+  };
+}
+
+/**
+ * The leading fields of a line that is not a record YA reads, as far as
+ * they are in the observed order. Only `step_index` is required.
+ */
+const UNREADABLE_HEAD =
+  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}])?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
+
+/**
+ * An unreadable line as a record that holds its place, from its first bytes
+ * (`prefix`), or undefined when not even its step can be read: every record
+ * `agy` writes begins with its `step_index`, and the step is what places
+ * the line among the others and names its message.
+ */
+export function antigravityUnreadableRecord(
+  prefix: string,
+  reason: string,
+): AntigravityLogRecord | undefined {
+  const match = UNREADABLE_HEAD.exec(prefix);
+  const step = Number(match?.[1]);
+  if (!match || !Number.isSafeInteger(step)) return undefined;
+  return {
+    step,
+    createdAt: match[3] ?? "",
+    type: "UNREADABLE",
+    generic: match[2] === "GENERIC",
+    reason,
   };
 }
 
@@ -596,7 +643,7 @@ export function antigravityPlaceholderRecord(
       return {
         ...base,
         type: "GENERIC",
-        status: head.status as "DONE" | "ERROR" | "RUNNING",
+        status: head.status as AntigravityResultStatus,
         content: notice,
       };
     case "SYSTEM_MESSAGE":
@@ -655,6 +702,8 @@ interface OpenGroup {
  */
 export class AntigravityLogProjection {
   readonly messages: Message[] = [];
+  /** Steps of the unreadable records this projection showed. */
+  readonly unreadable: number[] = [];
   records = 0;
   private previous?: number;
   private group?: OpenGroup;
@@ -689,7 +738,10 @@ export class AntigravityLogProjection {
   addLine(line: AntigravityLogLine): boolean {
     return this.guard(() => {
       if (!line.terminated) return true;
-      const prefix = line.text.slice(0, ANTIGRAVITY_LOG_HEAD_BYTES);
+      // The head's bytes, as the log source reads them.
+      const prefix = Buffer.from(line.text)
+        .subarray(0, ANTIGRAVITY_LOG_HEAD_BYTES)
+        .toString("latin1");
       const head =
         line.end - line.start > ANTIGRAVITY_LOG_RECORD_BYTES
           ? parseAntigravityLogHead(prefix)
@@ -707,9 +759,14 @@ export class AntigravityLogProjection {
             : !line.text
               ? { unknown: "the log has an empty line" }
               : parseAntigravityLogRecord(line.text);
-      return "unknown" in record
-        ? this.fail(record.unknown)
-        : this.take(record, true);
+      if (!("unknown" in record)) return this.take(record, true);
+      const unreadable =
+        "error" in record
+          ? undefined
+          : antigravityUnreadableRecord(prefix, record.unknown);
+      return unreadable
+        ? this.take(unreadable, true)
+        : this.fail(record.unknown);
     });
   }
 
@@ -770,7 +827,10 @@ export class AntigravityLogProjection {
     const group = this.group;
     if (group && !group.opaque && step > group.step + group.seen.length)
       this.closeGroup();
-    if (record.type === "GENERIC") {
+    if (
+      record.type === "GENERIC" ||
+      (record.type === "UNREADABLE" && record.generic)
+    ) {
       const owner = this.group;
       if (!owner)
         return this.fail(
@@ -782,7 +842,20 @@ export class AntigravityLogProjection {
       if (owner.opaque) return true;
       const index = step - owner.step - 1;
       owner.seen[index] = true;
-      if (project) {
+      if (
+        record.type === "GENERIC" &&
+        record.status === "CANCELED" &&
+        record.content.replace(RESULT_TIMES, "") === CANCELED_CONTENT
+      ) {
+        // Never ran to a result: interrupted, as a call the log ends before.
+        // A canceled record with any other content shows it, as an error.
+        const call = owner.calls?.[index];
+        if (call) {
+          const [block] = call.message!.content as Array<{ id: string }>;
+          call.orphanedToolUseIds = [block!.id];
+        }
+      } else if (project) {
+        if (record.type === "UNREADABLE") this.unreadable.push(step);
         const id = antigravityStepToolId(
           this.conversationId,
           owner.step,
@@ -798,8 +871,14 @@ export class AntigravityLogProjection {
               {
                 type: "tool_result",
                 tool_use_id: id,
-                content: record.content.replace(RESULT_TIMES, ""),
-                is_error: record.status === "ERROR",
+                content:
+                  record.type === "GENERIC"
+                    ? record.content.replace(RESULT_TIMES, "")
+                    : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`,
+                is_error:
+                  record.type === "UNREADABLE" ||
+                  record.status === "ERROR" ||
+                  record.status === "CANCELED",
               },
             ],
           },
@@ -826,7 +905,12 @@ export class AntigravityLogProjection {
       const index = this.messages.lastIndexOf(plannerError.message);
       if (index >= 0) this.messages.splice(index, 1);
     }
-    if (record.type === "PLANNER_RESPONSE" && record.opaque)
+    // An unreadable record may have been a planner: whatever results follow
+    // it are covered, as a planner placeholder's are.
+    if (
+      (record.type === "PLANNER_RESPONSE" && record.opaque) ||
+      record.type === "UNREADABLE"
+    )
       this.group = { step, seen: [], opaque: true };
     else if (record.type === "PLANNER_RESPONSE" && record.calls.length)
       this.group = {
@@ -967,6 +1051,18 @@ export class AntigravityLogProjection {
           uuid: id(),
           timestamp,
           error: record.error,
+        });
+        return;
+      case "UNREADABLE":
+        this.unreadable.push(record.step);
+        this.push({
+          type: "system",
+          subtype: "informational",
+          uuid: id(),
+          timestamp,
+          content:
+            "This step cannot be shown: YA cannot read its record in Antigravity's log.",
+          details: [`Why: ${record.reason}.`],
         });
         return;
       default:

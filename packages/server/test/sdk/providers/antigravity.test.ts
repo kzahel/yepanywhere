@@ -806,10 +806,20 @@ describe("Antigravity native process boundary", () => {
           "logs",
         );
         await mkdir(logs, { recursive: true });
-        // A field no observed agy writes makes the log unknown.
+        // A step that does not increase (a second agy writing the same
+        // conversation) makes the log unknown.
+        const record = (content: string) =>
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-22T08:00:00Z",
+            content,
+          });
         await writeFile(
           join(logs, "transcript_full.jsonl"),
-          `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-11-22T08:00:00Z", content: "Saved answer", novel: 1 })}\n`,
+          `${record("Saved answer")}\n${record("Other answer")}\n`,
         );
       }
       const scope = await realpath(conversations);

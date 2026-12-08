@@ -488,11 +488,12 @@ serves cold history.
 | --- | --- |
 | `USER_INPUT` | `<id>:step-<n>`: user text, the `<USER_REQUEST>` block's content without the newlines that wrap it. Literal tags inside the text are kept. The `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` blocks after it are dropped, as ACP replay drops them. |
 | `PLANNER_RESPONSE` | `<id>:step-<n>:thinking`, then `<id>:step-<n>:text`, each present only when non-empty, both with the record's `model`. Then call *i*'s `tool_use`, ID `<id>:step-<n>:tool-<i>`, in message `<tool id>:call`, under `agy`'s tool name and its `args` as input; `invoke_subagent` becomes `spawn_agent` with the input YA already normalizes for it. An `error` field adds an `error` message `<id>:step-<n>:error`, unless the next record that is not a `GENERIC` is an `ERROR_MESSAGE`, which reports the same failure (a 1.5.14 cancel); a window ending at the planner reads that record to decide. |
-| `GENERIC` | `<tool id>:result`: a `tool_result` for its call, with the record's `content` after its leading `Created At:` and `Completed At:` lines with `agy`'s RFC 3339 timestamps (step 4; often two pairs; other text starting with those words stays), and `is_error` for status `ERROR`. A `RUNNING` launch is a normal result. |
+| `GENERIC` | `<tool id>:result`: a `tool_result` for its call, with the record's `content` after its leading `Created At:` and `Completed At:` lines with `agy`'s RFC 3339 timestamps (step 4; often two pairs; other text starting with those words stays), and `is_error` for status `ERROR`. A `RUNNING` launch is a normal result. A `CANCELED` result (`agy` 1.5.26 logs one, content "Step was canceled", for a call cut off when the turn stopped, such as an `ask_question` nobody answered) adds no message: the call is interrupted, as a missing result step is. A `CANCELED` result with any other content is shown, with `is_error`. |
 | Missing result step | No message. The call's `tool_use` message carries `orphanedToolUseIds` with its ID, which clients show as an incomplete call whose result is unavailable. |
 | `SYSTEM_MESSAGE` | An inbox delivery, whose text inside `<SYSTEM_MESSAGE>` begins `[Message] ` (a task's wake, a notice): `<id>:step-<n>`, an `informational` system message labelled "System message" with that text as its detail. Any other system message, such as the reminder that accompanies most user turns, adds no message (step 4). |
 | `CHECKPOINT` | `<id>:step-<n>`: a `compact_boundary` with the record's content as `compactSummaryText`, as Codex readers mark compaction. |
 | `ERROR_MESSAGE` | `<id>:step-<n>`: an `error` message with the record's `error`. |
+| Unreadable record | A line YA cannot read as a record (any of the shapes below that make a record unknown) but whose first bytes give its `step_index`. One whose `type` reads as `GENERIC` stands in its call's result position: `<tool id>:result`, a `tool_result` with `is_error` saying the result cannot be shown and why. Any other: `<id>:step-<n>`, an `informational` system message saying the step cannot be shown, with the reason as its detail; the results after it are covered, as a planner placeholder's are, since it may have been a planner. It obeys the group rule as a readable record of its type would: an unreadable `GENERIC` no group owns, or another unreadable record inside a group's calls, still makes the log unknown. |
 
 Every message has the record's `created_at` as its timestamp and the
 conversation ID as `session_id`. IDs depend only on step indexes, which
@@ -500,16 +501,14 @@ skip steps, so a page has the same IDs however it was reached. They differ
 from today's cold IDs, which count replayed messages and use ACP's random
 tool call IDs.
 
-The log is **unknown** on:
+A record is **unreadable**, and shown in place as above, when its line
+begins `{"step_index":<n>,` and it has:
 
-- a complete line that is not valid UTF-8, is not JSON, or is empty. An
-  unterminated final line is an append in progress, not a record, even
-  when it ends inside a character;
-- a `step_index` that does not increase;
+- a complete line that is not valid UTF-8 or is not JSON;
 - a type, source, status, field or field type outside the table in
   [brain log](#brain-log): an explicit `null` is not an absent field
-  (`tool_calls: null` is unknown), and `truncated_fields` is unknown, so
-  the shortened log is never projected;
+  (`tool_calls: null` is unreadable), and `truncated_fields` is
+  unreadable, so the shortened log is never projected;
 - a wrapper outside the observed forms. A `USER_INPUT` is
   `<USER_REQUEST>\n…\n</USER_REQUEST>` followed by at most an
   `<ADDITIONAL_METADATA>` block and then a `<USER_SETTINGS_CHANGE>` block.
@@ -518,8 +517,24 @@ The log is **unknown** on:
   ending the content. All 39 user inputs and 202 system messages in this
   host's 12 logs, and those of the native case on both versions, have
   these forms. A prompt `agy` clipped is accepted only in the
-  [measured clipped form](#clipped-prompts);
-- any tool-group shape the [group rule](#reading-a-tool-group) calls unknown.
+  [measured clipped form](#clipped-prompts).
+
+Since 2026-12-08 one such record no longer hides the records around it
+(`agy` 1.5.26's `CANCELED` result, the third real shape after a second
+writer's and an outage's, made whole conversations show only the notice
+row). A window never reads the body of a `SYSTEM_MESSAGE` whose head shows
+a reminder, so an unreadable reminder with a readable head is skipped
+there, as every reminder is, while the whole-log oracle shows its row.
+
+The log is **unknown** on:
+
+- a line whose step cannot be read that way, including an empty line. An
+  unterminated final line is an append in progress, not a record, even
+  when it ends inside a character;
+- a `step_index` that does not increase;
+- any tool-group shape the [group rule](#reading-a-tool-group) calls
+  unknown, including an unreadable record that a readable one of its type
+  could not stand in for.
 
 No record content can make the projection throw: fields are read as own
 keys with their types checked first, and diagnostics coerce no value. Its
@@ -581,9 +596,16 @@ notice. Any other length, notice or opening stays unknown. The step 6 review (ro
 A window is a run of records the caller projects. Records outside it are
 observed: they update the group state and checks, and produce no messages.
 A caller that parses lines itself, for the window, for `observe` or for
-the context read backward, must treat a line with `invalidUtf8` as an
-unknown log before parsing it: `parseAntigravityLogRecord(line.text)`
-cannot tell a real U+FFFD from a replaced byte. `addLine` does this.
+the context read backward, must treat a line with `invalidUtf8` as
+unreadable before parsing it: `parseAntigravityLogRecord(line.text)`
+cannot tell a real U+FFFD from a replaced byte. `addLine` and the log
+source do this, and turn an unreadable line into its place-holding record
+with `antigravityUnreadableRecord`, from the line's first 512 bytes read
+as Latin-1, as the head is read, so a window that reads a record's head
+and one that reads its body place it alike. A head that reads over a body
+that does not is observed from the head (its group state is the same) and
+shown from the body; a `CANCELED` result's body is read even when only
+observed, since its content decides whether its call was interrupted.
 Following the [group rule for parts](#reading-a-tool-group), a window that
 does not start the file observes the records from the last non-`GENERIC`
 record before it, and a window that ends inside a group it projected

@@ -366,6 +366,26 @@ describe("proving an Antigravity split candidate", () => {
           : { ...page(20), omittedPrefix: false, anchor: "missed" as const },
     );
     expect(missed).toBe(false);
+    // A record in the span shown only as unreadable would replace the rows
+    // the owner holds for it; one before the span is already cold.
+    for (const [step, known] of [
+      [5, false],
+      [1, true],
+    ] as const)
+      expect(
+        await spanKnown(
+          scope,
+          ID,
+          { step: 1, end: 10 },
+          { step: 40, end: 1000 },
+          () => true,
+          async () => ({
+            ...page(0),
+            omittedPrefix: false,
+            unreadable: [step],
+          }),
+        ),
+      ).toBe(known);
   });
 
   it("leaves a candidate pending until the prompt's input is logged", async () => {

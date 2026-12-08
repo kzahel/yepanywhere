@@ -274,10 +274,10 @@ describe("Antigravity reader over the log", () => {
         content: expect.stringContaining(gap),
       }),
     ];
-    // A record with a field no observed agy writes: an unknown log, with
-    // the reason behind the row.
+    // A step that does not increase (a second agy writing): an unknown
+    // log, with the reason behind the row.
     const unknown = reader(
-      await store("unknown", prompt("Ask") + line({ step_index: 1, novel: 1 })),
+      await store("unknown", prompt("Ask") + prompt("Ask again")),
     );
     for (const after of [undefined, `${ID}:history-unavailable`]) {
       const read = await unknown.getSession(ID, projectId, after, {

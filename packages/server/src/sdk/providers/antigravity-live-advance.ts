@@ -209,6 +209,9 @@ export async function spanKnown(
       boundary: to,
     });
     if (!alive() || page.status !== "known") return false;
+    // A record shown only as unreadable would replace the rows the owner
+    // holds for it.
+    if (page.unreadable?.some((step) => step > from.step)) return false;
     // A cursor that did not resolve proves nothing.
     if (page.anchor === "missed") return false;
     if (!page.omittedPrefix) return true;

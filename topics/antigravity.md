@@ -579,16 +579,28 @@ was added.
   - Adjacent byte-identical copies of a tool result within the record size
     limit show as one result. Conflicting copies at the same step still
     make the page unreadable.
-  - An unknown log: each page is validated on its own, so pages that do
-    not read the bad record are served normally. The page that reads it
-    is the row alone, with no older-page cursor, so paging back stops
-    there; the readable records on that page, before and after the bad
-    one, are not shown (the window reader has no partial result). When
-    the bad record is inside the latest page, that is all the
-    conversation shows, including turns an owner resumed over it took
-    once that owner stops. A second `agy` writing the same conversation
-    can put conflicting records near the end
-    ([gap](../gaps/antigravity-unknown-log-hides-readable-prefix.md)).
+  - An unreadable record (a shape, field, status or wrapper YA does not
+    know, or invalid UTF-8) whose `step_index` still reads holds its
+    place, and the records around it are shown on every page:
+    [what it becomes](antigravity-native-storage.md#what-each-record-becomes).
+    A record in a tool result's position is that call's result, an error
+    saying it cannot be shown and why; any other is one informational row
+    at its step's ID, "This step cannot be shown: YA cannot read its
+    record in Antigravity's log.", with the reason in its details, which
+    also covers the results after it (it may have been a planner). Paging
+    continues past it. A reminder `SYSTEM_MESSAGE` whose head reads is
+    skipped without its body being read, so an unreadable one shows
+    nothing, as every reminder does.
+  - An unknown log (a line whose step cannot be read, a `step_index` that
+    does not increase, or a record where the tool-group rule allows none):
+    each page is validated on its own, so pages that do not read the bad
+    record are served normally. The page that reads it is the row alone,
+    with no older-page cursor, so paging back stops there; the readable
+    records on that page are not shown. When the bad record is inside the
+    latest page, that is all the conversation shows, including turns an
+    owner resumed over it took once that owner stops. A second `agy`
+    writing the same conversation can put conflicting records near the
+    end ([gap](../gaps/antigravity-unknown-log-hides-readable-prefix.md)).
   - No log, or no complete record: the row, unless the summaries index's
     `step_count` for the conversation is 0. `agy` 1.5.13 and 1.5.14 report
     0 for a conversation created and never prompted, and a positive count
