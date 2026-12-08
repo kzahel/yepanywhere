@@ -4437,6 +4437,45 @@ describe("NewSessionForm", () => {
     ]);
   });
 
+  it("shows up to 50 scrollable recent projects in the project chooser", () => {
+    const manyProjects = Array.from({ length: 60 }, (_, index) => ({
+      id: `project-${index + 1}`,
+      name: `Project ${String(index + 1).padStart(2, "0")}`,
+      path: `/tmp/project-${index + 1}`,
+      sessionCount: 1,
+      activeOwnedCount: 0,
+      activeExternalCount: 0,
+      lastActivity: null,
+    }));
+    const recentIds = Array.from(
+      { length: 25 },
+      (_, index) => `project-${60 - index}`,
+    );
+
+    const { container } = render(
+      <NewSessionForm projects={manyProjects} recentProjectIds={recentIds} />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /newSessionProjectDetached/i }),
+    );
+
+    const optionNames = Array.from(
+      container.querySelectorAll(
+        "[data-new-session-project-suggestions] [data-new-session-project-option-name]",
+      ),
+      (element) => element.textContent,
+    );
+
+    // Detached option + 50 projects (25 recent first, then 25 remaining).
+    expect(optionNames).toHaveLength(51);
+    expect(optionNames[0]).toBe("newSessionProjectDetached");
+    expect(optionNames[1]).toBe("Project 60");
+    expect(optionNames[25]).toBe("Project 36");
+    expect(optionNames[26]).toBe("Project 01");
+    expect(optionNames[50]).toBe("Project 25");
+  });
+
   it("keeps attachment quality out of the bottom composer row", () => {
     render(<NewSessionForm projects={[...chooserProjects]} />);
 

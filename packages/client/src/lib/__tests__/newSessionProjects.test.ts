@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Project } from "../../types";
 import {
   findProjectByInput,
+  matchesProjectQuery,
   normalizeProjectInput,
   sortProjectsForChooser,
 } from "../newSessionProjects";
@@ -51,5 +52,47 @@ describe("new session project helpers", () => {
     expect(findProjectByInput(projects, "alpha")?.id).toBe("alpha");
     expect(findProjectByInput(projects, "shared")).toBeNull();
     expect(findProjectByInput(projects, " ")).toBeNull();
+  });
+
+  it("matches ~/ paths against home-directory project paths", () => {
+    const pixel = project("pixel", "pixel", "/home/graehl/pixel", null);
+    const other = project("other", "other", "/work/other", null);
+
+    expect(matchesProjectQuery(pixel, "~/pixel")).toBe(true);
+    expect(matchesProjectQuery(pixel, "~/pix")).toBe(true);
+    expect(matchesProjectQuery(other, "~/pixel")).toBe(false);
+    expect(findProjectByInput([pixel, other], "~/pixel")?.id).toBe("pixel");
+    expect(findProjectByInput([pixel, other], "~/pixel/")?.id).toBe("pixel");
+
+    // Ambiguous across two home directories stays unresolved on exact match.
+    const secondHome = project("pixel-2", "pixel", "/home/other/pixel", null);
+    expect(findProjectByInput([pixel, secondHome], "~/pixel")).toBeNull();
+  });
+
+  it("matches displayPath and resolvedPath in search and exact input", () => {
+    const linkedDisplay = {
+      ...project("ya", "yepanywhere", "/local/graehl/yepanywhere", null),
+      displayPath: "/home/graehl/ya",
+    };
+    const legacyLink = {
+      ...project("pixel", "pixel", "/home/graehl/pixel", null),
+      resolvedPath: "/local/graehl/pixel",
+    };
+
+    expect(matchesProjectQuery(linkedDisplay, "~/ya")).toBe(true);
+    expect(
+      matchesProjectQuery(linkedDisplay, "/local/graehl/yepanywhere"),
+    ).toBe(true);
+    expect(findProjectByInput([linkedDisplay, legacyLink], "~/ya")?.id).toBe(
+      "ya",
+    );
+    expect(
+      findProjectByInput([linkedDisplay, legacyLink], "/home/graehl/ya")?.id,
+    ).toBe("ya");
+    expect(matchesProjectQuery(legacyLink, "/local/graehl/pixel")).toBe(true);
+    expect(
+      findProjectByInput([linkedDisplay, legacyLink], "/local/graehl/pixel")
+        ?.id,
+    ).toBe("pixel");
   });
 });

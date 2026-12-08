@@ -28,7 +28,7 @@
       }
     },
     "packages/client/src/components/NewSessionForm.tsx": {
-      "maxLines": 2661
+      "maxLines": 2659
     },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "maxLines": 1562
@@ -76,7 +76,7 @@
       "maxLines": 1741
     },
     "packages/server/src/projects/scanner.ts": {
-      "maxLines": 1563
+      "maxLines": 1546
     },
     "packages/server/src/review/ReviewCommentService.ts": {
       "maxLines": 1660

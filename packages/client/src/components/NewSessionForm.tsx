@@ -95,10 +95,12 @@ import {
 } from "../lib/sessionComposerAttachments";
 import { materializeComposerAttachmentsForSubmission } from "../lib/sessionComposerSubmission";
 import {
-  PROJECT_SUGGESTION_COUNT,
-  QUICK_PROJECT_COUNT,
   findProjectByInput,
+  matchesProjectQuery,
   normalizeProjectInput,
+  PROJECT_SUGGESTION_COUNT,
+  projectDisplayPath,
+  QUICK_PROJECT_COUNT,
   sortProjectsForChooser,
 } from "../lib/newSessionProjects";
 import {
@@ -600,7 +602,7 @@ export function NewSessionForm({
   );
   const normalizedProjectInput = normalizeProjectInput(projectInput);
   const normalizedSelectedProjectPath = normalizeProjectInput(
-    selectedProject?.path ?? requestedProjectPath,
+    projectDisplayPath(selectedProject) ?? requestedProjectPath,
   );
   const isProjectInputCommittedSelection =
     Boolean(normalizedProjectInput) &&
@@ -618,13 +620,9 @@ export function NewSessionForm({
       return sortedProjects;
     }
 
-    const query = activeProjectSearchQuery.toLowerCase();
-    return sortedProjects.filter((project) => {
-      return (
-        project.name.toLowerCase().includes(query) ||
-        project.path.toLowerCase().includes(query)
-      );
-    });
+    return sortedProjects.filter((project) =>
+      matchesProjectQuery(project, activeProjectSearchQuery),
+    );
   }, [activeProjectSearchQuery, sortedProjects]);
   const projectSuggestions = useMemo(() => {
     const source = activeProjectSearchQuery ? projectMatches : quickProjects;
@@ -633,7 +631,7 @@ export function NewSessionForm({
   const projectSuggestionOptions = useMemo(
     () =>
       projectSuggestions.map((project) => (
-        <option key={project.id} value={project.path}>
+        <option key={project.id} value={projectDisplayPath(project)}>
           {project.name}
         </option>
       )),
@@ -797,7 +795,7 @@ export function NewSessionForm({
         : t("newSessionProjectDetached"));
   const projectSummaryMeta = newProjectPanelShown
     ? (newProjectTarget?.path ?? "")
-    : (currentProjectSelection?.path ??
+    : (projectDisplayPath(currentProjectSelection) ??
       (projectPending ? "" : t("newSessionProjectDetachedHint")));
   const displayedProjectSummaryMeta =
     newProjectPanelShown || currentProjectSelection
@@ -805,7 +803,7 @@ export function NewSessionForm({
       : projectSummaryMeta;
   const handleProjectOptionSelect = useCallback(
     (project: Project) => {
-      setProjectInput(project.path);
+      setProjectInput(projectDisplayPath(project));
       lastSyncedProjectIdRef.current = project.id;
       onProjectChange?.(project.id);
       setNewProjectOpen(false);
@@ -912,7 +910,7 @@ export function NewSessionForm({
             undefined
           }
           onClick={() => handleProjectOptionSelect(project)}
-          title={project.path}
+          title={projectDisplayPath(project)}
         >
           <span
             className={styles.newSessionProjectOptionName}
@@ -921,7 +919,7 @@ export function NewSessionForm({
             {project.name}
           </span>
           <span className={styles.newSessionProjectOptionPath}>
-            {shortenPath(project.path)}
+            {shortenPath(projectDisplayPath(project))}
           </span>
         </button>
       )),
@@ -957,7 +955,7 @@ export function NewSessionForm({
     lastSyncedProjectIdRef.current = nextProjectId;
     setProjectInput((prev) =>
       !prev || prev === requestedProjectPath
-        ? (selectedProject?.path ?? "")
+        ? (projectDisplayPath(selectedProject) ?? "")
         : prev,
     );
   }, [projectId, requestedProjectPath, selectedProject]);

@@ -31,6 +31,14 @@ function displayProject(value: unknown): Project | null {
   return {
     id: value.id as string,
     path: value.path as string,
+    ...(typeof value.resolvedPath === "string" &&
+    value.resolvedPath.length <= 4096
+      ? { resolvedPath: value.resolvedPath }
+      : {}),
+    ...(typeof value.displayPath === "string" &&
+    value.displayPath.length <= 4096
+      ? { displayPath: value.displayPath }
+      : {}),
     name: value.name as string,
     ...(typeof value.codeName === "string" && value.codeName.length <= 4096
       ? { codeName: value.codeName }

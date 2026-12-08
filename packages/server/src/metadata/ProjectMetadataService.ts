@@ -31,6 +31,8 @@ export type { ProjectCodeNameMetadata } from "./ProjectCodeNameRegistry.js";
 export interface ProjectMetadata {
   /** The absolute path to the project directory */
   path: string;
+  /** Originally entered path when the project was added through a symlink. */
+  displayPath?: string;
   /** When the project was added */
   addedAt: string;
   /**
@@ -78,6 +80,19 @@ export interface ProjectMetadataState {
 }
 
 const CURRENT_VERSION = 4;
+
+/** A stored display path when distinct from the canonical project path. */
+function displayPathField(
+  displayPath: unknown,
+  canonicalPath: string,
+): { displayPath?: string } {
+  if (typeof displayPath !== "string" || !displayPath.trim()) return {};
+  const normalized = canonicalizeProjectPath(displayPath);
+  return getProjectIdentityKey(normalized) !==
+    getProjectIdentityKey(canonicalPath)
+    ? { displayPath: normalized }
+    : {};
+}
 
 /** A stored owner as an entry field; anything but a nonempty name is none. */
 function ownerField(ownerUsername: unknown): { ownerUsername?: string } {
@@ -332,12 +347,18 @@ export class ProjectMetadataService {
     projectId: string,
     projectPath: string,
     ownerUsername?: string,
+    options?: { displayPath?: string },
   ): Promise<void> {
     this.codeNamesReconciled = false;
     this.discoveryRevision++;
     const canonicalPath = canonicalizeProjectPath(projectPath);
     const canonicalProjectId = encodeProjectId(canonicalPath);
     const owner = ownerUsername ?? this.getProjectOwner(canonicalPath);
+    const existingDisplayPath = this.getProjectDisplayPath(canonicalPath);
+    const displayPath = displayPathField(
+      options?.displayPath ?? existingDisplayPath,
+      canonicalPath,
+    );
     if (projectId !== canonicalProjectId) {
       delete this.state.projects[projectId];
       const legacyCodeName = this.state.projectCodeNames?.[projectId];
@@ -351,10 +372,29 @@ export class ProjectMetadataService {
     this.deleteHiddenProjectsByIdentity(canonicalPath);
     this.state.projects[canonicalProjectId] = {
       path: canonicalPath,
+      ...displayPath,
       addedAt: new Date().toISOString(),
       ...(owner ? { ownerUsername: owner } : {}),
     };
     await this.save();
+  }
+
+  /**
+   * Originally entered path for a project added through a symlink, if any.
+   */
+  getProjectDisplayPath(projectPath: string): string | undefined {
+    const targetIdentity = getProjectIdentityKey(
+      canonicalizeProjectPath(projectPath),
+    );
+    for (const metadata of Object.values(this.state.projects)) {
+      if (
+        metadata.displayPath &&
+        getProjectIdentityKey(metadata.path) === targetIdentity
+      ) {
+        return metadata.displayPath;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -506,6 +546,7 @@ export class ProjectMetadataService {
           projectId: canonicalProjectId,
           metadata: {
             path: canonicalPath,
+            ...displayPathField(metadata.displayPath, canonicalPath),
             addedAt: metadata.addedAt,
             ...ownerField(metadata.ownerUsername),
           },

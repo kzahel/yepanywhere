@@ -1,6 +1,9 @@
 import { realpath } from "node:fs/promises";
 import type { UrlProjectId } from "@yep-anywhere/shared";
+import type { ProjectMetadata } from "../metadata/ProjectMetadataService.js";
+import type { Project } from "../supervisor/types.js";
 import {
+  canonicalizeProjectPath,
   encodeProjectId,
   getProjectIdentityKey,
   isProjectFolder,
@@ -56,6 +59,52 @@ export async function launchProject(
   return getProjectIdentityKey(projectPath) === getProjectIdentityKey(selected)
     ? kept
     : { projectPath, projectId: encodeProjectId(projectPath) };
+}
+
+/**
+ * Attach metadata-owned fields (`ownerUsername`, `displayPath`) and resolved
+ * physical paths (`resolvedPath`, when `project.path` is a symlink) in one
+ * pass over a finished project list.
+ */
+export async function enrichProjectPaths(
+  projects: Project[],
+  projectMetadataService?: {
+    getAllProjects(): Record<string, ProjectMetadata>;
+  } | null,
+): Promise<void> {
+  if (projectMetadataService) {
+    const ownerByIdentity = new Map<string, string>();
+    const displayPathByIdentity = new Map<string, string>();
+    for (const metadata of Object.values(
+      projectMetadataService.getAllProjects(),
+    )) {
+      const identity = getProjectIdentityKey(
+        canonicalizeProjectPath(metadata.path),
+      );
+      if (metadata.ownerUsername)
+        ownerByIdentity.set(identity, metadata.ownerUsername);
+      if (metadata.displayPath)
+        displayPathByIdentity.set(identity, metadata.displayPath);
+    }
+    for (const project of projects) {
+      const identity = getProjectIdentityKey(project.path);
+      const owner = ownerByIdentity.get(identity);
+      if (owner) project.ownerUsername = owner;
+      const displayPath = displayPathByIdentity.get(identity);
+      if (displayPath) project.displayPath = displayPath;
+    }
+  }
+
+  await Promise.all(
+    projects.map(async (project) => {
+      const resolved = await physicalProjectPath(project.path);
+      if (
+        getProjectIdentityKey(resolved) !== getProjectIdentityKey(project.path)
+      ) {
+        project.resolvedPath = resolved;
+      }
+    }),
+  );
 }
 
 /**

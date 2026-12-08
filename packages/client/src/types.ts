@@ -119,6 +119,10 @@ export interface AgentSession {
 export interface Project {
   id: string;
   path: string;
+  /** Resolved physical path (realpath) when `path` is a symlink; absent on older servers. */
+  resolvedPath?: string;
+  /** Originally entered path when the project was added through a symlink; absent on older servers. */
+  displayPath?: string;
   name: string;
   /** Server-owned unique shorthand; absent on older servers. */
   codeName?: string;

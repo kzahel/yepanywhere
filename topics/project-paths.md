@@ -26,8 +26,18 @@ afterward.
 
 - **Adding a project** registers the folder the given path names. Adding
   `~/work` when it is a link to `/Volumes/ext/work` adds the project
-  `/Volumes/ext/work`; the link is not listed as a project. The response
-  carries that project, and the client continues with its id.
+  `/Volumes/ext/work`; the link is not listed as a second project. The response
+  carries that project, and the client continues with its id. The originally
+  entered path (with `~` expanded to the home directory) is preserved as
+  `displayPath` in project metadata so UI labels and copyable paths show the
+  path the user recognizes, while harness launches continue to use the resolved
+  physical folder as `cwd`.
+- **Resolved path as a secondary lookup key.** When a stored project's `path`
+  is itself a symlink (such as a pre-2026-11-14, provider-discovered, or
+  limited-user project), discovery records its `realpath` as `resolvedPath`
+  and indexes `resolved_identity_key` in `project_discovery_facts`. Project
+  lookups and New Session path search check `path`, `displayPath`, and
+  `resolvedPath` (as well as `~/`-shortened forms).
 - **Starting a session from the UI** in any project starts it in the folder
   that project's path names now, and saves it under that folder's project.
   The creation receipt names that project. For a project that is a folder

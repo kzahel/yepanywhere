@@ -267,8 +267,11 @@ export function ProjectCard({
           </IconButton>
         </div>
         <div className={styles.meta}>
-          <span className={styles.path} title={project.path}>
-            <bdi>{shortenPath(project.path)}</bdi>
+          <span
+            className={styles.path}
+            title={project.displayPath ?? project.path}
+          >
+            <bdi>{shortenPath(project.displayPath ?? project.path)}</bdi>
           </span>
           <span className={styles.stats}>
             <span className={styles.sessions}>

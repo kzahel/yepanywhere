@@ -5,6 +5,7 @@ import {
   mkdtemp,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -603,3 +604,47 @@ it("membership lookup uses the file path as its leading SQL search key", async (
     plan.finalize();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "indexes resolved_identity_key in project_discovery_facts for symlinked projects",
+  async () => {
+    const world = await setup();
+    const targetDir = join(root, "physical-target");
+    const linkDir = join(root, "symlink-alias");
+    await mkdir(targetDir, { recursive: true });
+    await symlink(targetDir, linkDir, "dir");
+
+    // Seed a legacy/provider project whose stored path is the symlink.
+    const linkCodexFile = join(
+      root,
+      "codex",
+      "rollout-2026-04-02T10-00-00-22222222-2222-4222-8222-222222222222.jsonl",
+    );
+    await writeFile(
+      linkCodexFile,
+      `${JSON.stringify({
+        type: "session_meta",
+        timestamp: "2026-04-02T10:00:00.000Z",
+        payload: {
+          id: "22222222-2222-4222-8222-222222222222",
+          cwd: linkDir,
+          timestamp: "2026-04-02T10:00:00.000Z",
+        },
+      })}\n`,
+    );
+    world.observationEpoch(2);
+    scanner.invalidateCache();
+    await scanner.refreshRetainedProjects();
+    await collections.refresh();
+    const listed = await scanner.listProjects();
+    const linkProject = listed.find((p) => p.path === linkDir);
+    expect(linkProject?.resolvedPath).toBe(targetDir);
+
+    // Lookup by the resolved target's projectId finds the symlinked project via SQLite.
+    const foundByResolved = await scanner.getProject(
+      encodeProjectId(targetDir),
+    );
+    expect(foundByResolved?.path).toBe(linkDir);
+    expect(foundByResolved?.resolvedPath).toBe(targetDir);
+  },
+);

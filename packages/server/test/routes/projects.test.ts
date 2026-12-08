@@ -448,12 +448,14 @@ describe("Projects Routes", () => {
         expect((await added.json()).project).toMatchObject({
           id: toUrlProjectId(folder),
           path: folder,
+          displayPath: link,
         });
         // One project: the link never becomes a second card.
         expect(metadata.isAddedProject(toUrlProjectId(folder))).toBe(true);
         expect(metadata.isAddedProject(toUrlProjectId(link))).toBe(false);
         const listed = (await (await routes.request("/")).json()).projects;
         expect(listed.map((p: { path: string }) => p.path)).toEqual([folder]);
+        expect(listed[0]?.displayPath).toBe(link);
       } finally {
         await rm(dataDir, { recursive: true, force: true });
         await rm(root, { recursive: true, force: true });

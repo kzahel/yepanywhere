@@ -209,10 +209,15 @@ export class ProjectDiscoveryFacts {
     } catch {
       return undefined;
     }
-    const row = this.query(
-      "SELECT payload FROM project_discovery_facts WHERE identity_key=?",
-      (statement) => statement.get<{ payload: string }>(key),
-    );
+    const row =
+      this.query(
+        "SELECT payload FROM project_discovery_facts WHERE identity_key=?",
+        (statement) => statement.get<{ payload: string }>(key),
+      ) ??
+      this.query(
+        "SELECT payload FROM project_discovery_facts WHERE resolved_identity_key=? ORDER BY position LIMIT 1",
+        (statement) => statement.get<{ payload: string }>(key),
+      );
     if (!row) return undefined;
     try {
       return parseProjectDiscoveryFact(row.payload);
@@ -236,7 +241,7 @@ export class ProjectDiscoveryFacts {
         (statement) => statement.run(this.sourceKey()),
       );
       this.query(
-        "INSERT INTO project_discovery_facts(identity_key,project_id,position,payload) VALUES(?,?,?,?)",
+        "INSERT INTO project_discovery_facts(identity_key,project_id,position,payload,resolved_identity_key) VALUES(?,?,?,?,?)",
         (statement) => {
           for (const [position, project] of projects.entries())
             statement.run(
@@ -244,6 +249,9 @@ export class ProjectDiscoveryFacts {
               project.id,
               position,
               JSON.stringify(project),
+              project.resolvedPath
+                ? getProjectIdentityKey(project.resolvedPath)
+                : null,
             );
         },
       );
@@ -424,14 +432,17 @@ export function projectInSnapshot(
   snapshot: {
     byId: ReadonlyMap<string, Project>;
     byIdentityKey: ReadonlyMap<string, Project>;
+    byResolvedIdentityKey?: ReadonlyMap<string, Project>;
   },
   id: string,
 ): Project | undefined {
   const exact = snapshot.byId.get(id);
   if (exact) return exact;
   try {
-    return snapshot.byIdentityKey.get(
-      getProjectIdentityKey(decodeProjectId(id as UrlProjectId)),
+    const key = getProjectIdentityKey(decodeProjectId(id as UrlProjectId));
+    return (
+      snapshot.byIdentityKey.get(key) ??
+      snapshot.byResolvedIdentityKey?.get(key)
     );
   } catch {
     return undefined;
@@ -445,6 +456,10 @@ export function isProjectDiscoveryFact(value: unknown): value is Project {
   return (
     typeof project.id === "string" &&
     typeof project.path === "string" &&
+    (project.resolvedPath === undefined ||
+      typeof project.resolvedPath === "string") &&
+    (project.displayPath === undefined ||
+      typeof project.displayPath === "string") &&
     typeof project.name === "string" &&
     typeof project.sessionDir === "string" &&
     typeof project.sessionCount === "number" &&
@@ -486,6 +501,7 @@ export interface ProjectSnapshot {
   projects: Project[];
   byId: Map<string, Project>;
   byIdentityKey: Map<string, Project>;
+  byResolvedIdentityKey: Map<string, Project>;
   bySessionDirSuffix: Map<string, Project>;
   timestamp: number;
 }
@@ -497,11 +513,18 @@ export function projectDiscoverySnapshot(
 ): ProjectSnapshot {
   const byId = new Map<string, Project>();
   const byIdentityKey = new Map<string, Project>();
+  const byResolvedIdentityKey = new Map<string, Project>();
   const bySessionDirSuffix = new Map<string, Project>();
 
   for (const project of projects) {
     byId.set(project.id, project);
     byIdentityKey.set(getProjectIdentityKey(project.path), project);
+    if (project.resolvedPath) {
+      const resolvedKey = getProjectIdentityKey(project.resolvedPath);
+      if (!byResolvedIdentityKey.has(resolvedKey)) {
+        byResolvedIdentityKey.set(resolvedKey, project);
+      }
+    }
 
     const primarySuffix = sessionDirSuffix(project.sessionDir);
     if (primarySuffix) {
@@ -520,6 +543,7 @@ export function projectDiscoverySnapshot(
     projects,
     byId,
     byIdentityKey,
+    byResolvedIdentityKey,
     bySessionDirSuffix,
     timestamp,
   };

@@ -46,6 +46,7 @@ import type { Project } from "../supervisor/types.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
 import { CODEX_SESSIONS_DIR, CodexSessionScanner } from "./codex-scanner.js";
 import { GEMINI_TMP_DIR, GeminiSessionScanner } from "./gemini-scanner.js";
+import { enrichProjectPaths } from "./launch-project.js";
 import {
   CLAUDE_PROJECTS_DIR,
   canonicalizeProjectPath,
@@ -980,10 +981,15 @@ export class ProjectScanner {
     sandboxDirs = this.sandboxSessionDirs(),
   ): Promise<Project> {
     const read = this.cloneProject(project, sandboxDirs);
-    if (this.projectMetadataService)
+    if (this.projectMetadataService) {
       read.ownerUsername = this.projectMetadataService.getProjectOwner(
         project.path,
       );
+      const displayPath = this.projectMetadataService.getProjectDisplayPath(
+        project.path,
+      );
+      if (displayPath) read.displayPath = displayPath;
+    }
     const scanned = new Set([
       project.sessionDir,
       ...(project.mergedSessionDirs ?? []),
@@ -1287,30 +1293,7 @@ export class ProjectScanner {
       });
     }
 
-    // One pass over the finished list rather than per discovery branch: a
-    // project a limited user added is also found by the session-directory
-    // scans once it has sessions, and its owner must survive that.
-    // topics/limited-users.md § Delivery v1 — Project creation.
-    if (this.projectMetadataService) {
-      const ownerByIdentity = new Map<string, string>();
-      for (const metadata of Object.values(
-        this.projectMetadataService.getAllProjects(),
-      )) {
-        if (!metadata.ownerUsername) continue;
-        ownerByIdentity.set(
-          getProjectIdentityKey(canonicalizeProjectPath(metadata.path)),
-          metadata.ownerUsername,
-        );
-      }
-      if (ownerByIdentity.size > 0) {
-        for (const project of projects) {
-          const owner = ownerByIdentity.get(
-            getProjectIdentityKey(project.path),
-          );
-          if (owner) project.ownerUsername = owner;
-        }
-      }
-    }
+    await enrichProjectPaths(projects, this.projectMetadataService);
 
     return projects;
   }

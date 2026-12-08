@@ -773,10 +773,16 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
           403,
         );
       }
+      const enteredDisplayPath =
+        getProjectIdentityKey(normalizedPath) !==
+        getProjectIdentityKey(projectPath)
+          ? normalizedPath
+          : undefined;
       await deps.projectMetadataService.addProject(
         projectId,
         projectPath,
         owner?.username,
+        enteredDisplayPath ? { displayPath: enteredDisplayPath } : undefined,
       );
       // A name equal to the path's own is no override at all.
       if (chosenName !== null && chosenName !== getProjectName(projectPath)) {

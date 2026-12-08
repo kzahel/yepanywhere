@@ -46,7 +46,7 @@ const ProjectAppViewer = lazy(() =>
   })),
 );
 
-const RECENT_PROJECT_SESSION_LIMIT = 30;
+const RECENT_PROJECT_SESSION_LIMIT = 100;
 const DETACHED_PROJECT_PARAM = "detached";
 
 function parsePreferredThinking(
