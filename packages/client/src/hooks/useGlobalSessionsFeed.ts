@@ -272,6 +272,8 @@ function sessionCreatedEventToGlobalSessionItem(
 
   return {
     id: event.session.id,
+    nativeSessionId: event.session.nativeSessionId,
+    nativeSessionFamily: event.session.nativeSessionFamily,
     title: event.session.title,
     fullTitle: event.session.fullTitle,
     createdAt: event.session.createdAt,

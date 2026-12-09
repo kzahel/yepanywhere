@@ -7,6 +7,8 @@ export const NO_OBSERVATION = Number.NEGATIVE_INFINITY;
 // or lose together on the group's observation timestamp.
 const REMAP_MERGE_GROUPS = {
   contentObservedAt: [
+    "nativeSessionId",
+    "nativeSessionFamily",
     "title",
     "fullTitle",
     "createdAt",

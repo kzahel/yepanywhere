@@ -176,6 +176,28 @@ describe("SessionMenu CSS module contracts", () => {
     ).toBeTruthy();
   });
 
+  it("copies family/nativeSessionId when both native fields are present", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderMenu({
+      sessionId: "ya-123",
+      nativeSessionFamily: "antigravity",
+      nativeSessionId: "agy-456",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Session options" }));
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Copy session id" }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledWith("antigravity/agy-456");
+  });
+
   describe("closing after a copied session id", () => {
     afterEach(() => {
       vi.useRealTimers();

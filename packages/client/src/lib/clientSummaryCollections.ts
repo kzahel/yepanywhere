@@ -41,6 +41,8 @@ export type SessionCollectionObservationSource =
 export interface SessionCollectionRecord {
   nonHumanUserTurn?: GlobalSessionItem["nonHumanUserTurn"];
   id: string;
+  nativeSessionId?: string;
+  nativeSessionFamily?: string;
   title?: string | null;
   fullTitle?: string | null;
   createdAt?: string;
@@ -348,3 +350,63 @@ export const EMPTY_RECOVERED_SESSION_QUEUES: readonly ProjectQueueRecoveredSessi
 export const RUNNING_PROJECT_QUEUE_DISPATCH_STATE: ProjectQueueDispatchState = {
   status: "running",
 };
+
+/** Apply observed native viewer fields onto a session collection record. */
+export function applyObservedNativeViewerFields(
+  record: Pick<
+    SessionCollectionRecord,
+    "nativeSessionId" | "nativeSessionFamily"
+  >,
+  fields: Pick<
+    SessionCollectionRecord,
+    "nativeSessionId" | "nativeSessionFamily"
+  >,
+  canApply: <T>(current: T | undefined, next: T | undefined) => boolean,
+): Pick<SessionCollectionRecord, "nativeSessionId" | "nativeSessionFamily"> {
+  return {
+    ...(canApply(record.nativeSessionId, fields.nativeSessionId)
+      ? { nativeSessionId: fields.nativeSessionId }
+      : {}),
+    ...(canApply(record.nativeSessionFamily, fields.nativeSessionFamily)
+      ? { nativeSessionFamily: fields.nativeSessionFamily }
+      : {}),
+  };
+}
+
+/** Extract the content-group fields shared by global rows and creation events. */
+export function pickSessionCollectionContentFields(
+  source: Pick<
+    SessionCollectionRecord,
+    | "nativeSessionId"
+    | "nativeSessionFamily"
+    | "title"
+    | "fullTitle"
+    | "createdAt"
+    | "updatedAt"
+    | "messageCount"
+    | "provider"
+    | "model"
+    | "initialPrompt"
+    | "lastAgentText"
+    | "lastHumanTurnAt"
+    | "asyncQuestions"
+    | "providerChildren"
+  >,
+) {
+  return {
+    nativeSessionId: source.nativeSessionId,
+    nativeSessionFamily: source.nativeSessionFamily,
+    title: source.title,
+    fullTitle: source.fullTitle,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
+    messageCount: source.messageCount,
+    provider: source.provider,
+    model: source.model,
+    initialPrompt: source.initialPrompt,
+    lastAgentText: source.lastAgentText,
+    lastHumanTurnAt: source.lastHumanTurnAt,
+    asyncQuestions: source.asyncQuestions,
+    providerChildren: source.providerChildren,
+  };
+}

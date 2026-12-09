@@ -902,6 +902,8 @@ export function SessionHeader({
           {!loading && (
             <SessionMenu
               sessionId={sessionId}
+              nativeSessionId={session?.nativeSessionId}
+              nativeSessionFamily={session?.nativeSessionFamily}
               projectId={projectId}
               isStarred={isStarred}
               isArchived={isArchived}

@@ -11,6 +11,8 @@ export function sessionCollectionRecordToGlobalSessionItem(
 
   return {
     id: record.id,
+    nativeSessionId: record.nativeSessionId,
+    nativeSessionFamily: record.nativeSessionFamily,
     title: record.title ?? null,
     fullTitle: record.fullTitle ?? null,
     createdAt: record.createdAt,

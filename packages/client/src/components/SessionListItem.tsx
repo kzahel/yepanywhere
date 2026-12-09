@@ -79,6 +79,7 @@ import { Checkbox } from "./ui/Checkbox";
 import { TextInput } from "./ui/Field";
 import { SessionAppBadge } from "./SessionAppBadge";
 import { useSessionNewTabOpener } from "../hooks/useSessionNewTabOpener";
+import { useSessionRowIdentity } from "../hooks/useSessionRowIdentity";
 import { relayRouteHostHref } from "../lib/relayRouteHost";
 
 export interface SessionNavigationIntent {
@@ -91,6 +92,8 @@ export interface SessionNavigationIntent {
 export interface SessionListItemProps {
   // Core (required)
   sessionId: string;
+  nativeSessionId?: string;
+  nativeSessionFamily?: string;
   projectId: string;
   title: string | null;
   titleContent?: ReactNode;
@@ -252,6 +255,8 @@ function CurrentSourceSessionListItem(props: SessionListItemProps) {
 function SessionListItemRow({
   // Core
   sessionId,
+  nativeSessionId,
+  nativeSessionFamily,
   projectId,
   title,
   titleContent,
@@ -730,7 +735,16 @@ function SessionListItemRow({
     .filter(Boolean)
     .join(" ");
 
-  const plainSessionHref = `${basePath}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;
+  const { plainSessionHref, rememberNativeViewer, handleSessionContextMenu } =
+    useSessionRowIdentity({
+      basePath,
+      projectId,
+      sessionId,
+      nativeSessionId,
+      nativeSessionFamily,
+      showToast,
+      t,
+    });
   const nonHumanTurnHref = nonHumanUserTurn
     ? `${plainSessionHref}?nonHumanTurn=${encodeURIComponent(nonHumanUserTurn.messageId)}`
     : plainSessionHref;
@@ -813,6 +827,7 @@ function SessionListItemRow({
         return;
       }
 
+      rememberNativeViewer();
       onSessionNavigate?.({
         event: e,
         href: sessionHref,
@@ -827,6 +842,7 @@ function SessionListItemRow({
       onSessionNavigate,
       openInNewTab,
       projectId,
+      rememberNativeViewer,
       sessionHref,
       sessionId,
     ],
@@ -834,18 +850,9 @@ function SessionListItemRow({
 
   const handleSessionMouseDown = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
-      if (e.button === 1) {
-        e.preventDefault();
-      }
+      if (e.button === 1) e.preventDefault();
     },
     [],
-  );
-
-  const handleSessionContextMenu = useCallback(
-    (event: React.MouseEvent<HTMLAnchorElement>) => {
-      if (showHoverCard) event.preventDefault();
-    },
-    [showHoverCard],
   );
 
   // A touch long press on the row opens its ... menu. Mouse presses keep the
@@ -1278,6 +1285,8 @@ function SessionListItemRow({
           <SessionMenu
             controlRef={menuControlRef}
             sessionId={sessionId}
+            nativeSessionId={nativeSessionId}
+            nativeSessionFamily={nativeSessionFamily}
             projectId={projectId}
             isStarred={isStarred ?? false}
             isArchived={isArchived ?? false}

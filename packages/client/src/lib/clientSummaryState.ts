@@ -28,7 +28,9 @@ import type {
 } from "./activityBus";
 import {
   ALL_PROJECTS_QUERY_KEY,
+  applyObservedNativeViewerFields,
   EMPTY_PROJECT_QUEUE_ITEMS,
+  pickSessionCollectionContentFields,
   EMPTY_RECOVERED_SESSION_QUEUES,
   RUNNING_PROJECT_QUEUE_DISPATCH_STATE,
   type ClientSummaryState,
@@ -952,6 +954,8 @@ function canApplyObservedField<T>(
 function withContentFields(
   record: SessionCollectionRecord,
   fields: {
+    nativeSessionId?: string;
+    nativeSessionFamily?: string;
     title?: string | null;
     fullTitle?: string | null;
     createdAt?: string;
@@ -974,6 +978,9 @@ function withContentFields(
 
   return {
     ...record,
+    ...applyObservedNativeViewerFields(record, fields, (current, next) =>
+      canApplyObservedField(current, next, isFresh),
+    ),
     ...(canApplyObservedField(record.title, fields.title, isFresh)
       ? { title: fields.title }
       : {}),
@@ -1310,20 +1317,7 @@ function snapshotRecord(
 
   record = withContentFields(
     record,
-    {
-      title: row.title,
-      fullTitle: row.fullTitle,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      messageCount: row.messageCount,
-      provider: row.provider,
-      model: row.model,
-      initialPrompt: row.initialPrompt,
-      lastAgentText: row.lastAgentText,
-      lastHumanTurnAt: row.lastHumanTurnAt,
-      asyncQuestions: row.asyncQuestions,
-      providerChildren: row.providerChildren,
-    },
+    pickSessionCollectionContentFields(row),
     observation,
   );
 
@@ -1513,6 +1507,8 @@ export function applySessionCollectionTitleSnapshot(
   record = withContentFields(
     record,
     {
+      nativeSessionId: session.nativeSessionId,
+      nativeSessionFamily: session.nativeSessionFamily,
       title: session.title,
       fullTitle: session.fullTitle,
     },
@@ -1878,20 +1874,7 @@ export function applySessionCollectionCreated(
 
   record = withContentFields(
     record,
-    {
-      title: session.title,
-      fullTitle: session.fullTitle,
-      createdAt: session.createdAt,
-      updatedAt: session.updatedAt,
-      messageCount: session.messageCount,
-      provider: session.provider,
-      model: session.model,
-      initialPrompt: session.initialPrompt,
-      lastAgentText: session.lastAgentText,
-      lastHumanTurnAt: session.lastHumanTurnAt,
-      asyncQuestions: session.asyncQuestions,
-      providerChildren: session.providerChildren,
-    },
+    pickSessionCollectionContentFields(session),
     observation,
   );
 

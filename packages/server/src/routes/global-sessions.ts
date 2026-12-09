@@ -17,8 +17,10 @@ import { creationCollectionRows } from "../sessions/session-creation-view.js";
 import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import {
   isUrlProjectId,
+  isYaSessionId,
   fromUrlProjectId,
   ALL_PROVIDERS,
+  type NativeSessionFamily,
   type ProviderChildSessionSummary,
   type ProviderName,
   type NonHumanUserTurn,
@@ -116,6 +118,8 @@ export interface GlobalSessionsDeps {
 export interface GlobalSessionItem {
   // From cache (cheap)
   id: string;
+  nativeSessionId?: string;
+  nativeSessionFamily?: NativeSessionFamily;
   title?: string | null;
   fullTitle?: string | null;
   createdAt?: string;
@@ -840,6 +844,11 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
         // every project is walked either way.
         const item: GlobalSessionItem = {
           id: overlaidSession.id,
+          ...(isYaSessionId(overlaidSession.id)
+            ? deps.sessionMetadataService?.identities?.viewerFields(
+                overlaidSession.id,
+              )
+            : undefined),
           title: overlaidSession.title,
           fullTitle: overlaidSession.fullTitle,
           createdAt: overlaidSession.createdAt,

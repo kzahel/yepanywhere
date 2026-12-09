@@ -170,3 +170,64 @@ export function pickNativeViewerFields(
         nativeSessionFamily: source.nativeSessionFamily,
       };
 }
+
+/**
+ * Record the native viewer mapping when bound to a distinct native id, so
+ * clicking a native link resolves to the YA session without a server round trip.
+ */
+export function rememberDistinctNativeViewer(
+  projectId: string,
+  sessionId: string,
+  native?: NativeViewerFields,
+): void {
+  if (
+    native?.nativeSessionId &&
+    native.nativeSessionFamily &&
+    isNativeFamily(native.nativeSessionFamily) &&
+    native.nativeSessionId !== sessionId
+  ) {
+    rememberNativeViewerSession(
+      projectId,
+      native.nativeSessionFamily,
+      native.nativeSessionId,
+      sessionId,
+    );
+  }
+}
+
+/**
+ * Direct viewer link for a session row: uses `/sessions/<family>/<native id>`
+ * immediately when bound to a distinct native id so clicking avoids a
+ * post-navigation URL replace, otherwise `/sessions/<ya id>`.
+ */
+export function sessionViewerHref(
+  basePath: string,
+  projectId: string,
+  sessionId: string,
+  native?: NativeViewerFields,
+): string {
+  const prefix = `${basePath}/projects/${encodeURIComponent(projectId)}/sessions/`;
+  if (
+    native?.nativeSessionId &&
+    native.nativeSessionFamily &&
+    isNativeFamily(native.nativeSessionFamily) &&
+    native.nativeSessionId !== sessionId
+  ) {
+    return `${prefix}${native.nativeSessionFamily}/${encodeURIComponent(native.nativeSessionId)}`;
+  }
+  return `${prefix}${encodeURIComponent(sessionId)}`;
+}
+
+/**
+ * Session identifier copied to the clipboard: `<family>/<native id>` when YA
+ * has both bound native fields, otherwise the YA session id.
+ */
+export function formatSessionCopyId(
+  sessionId: string,
+  native?: NativeViewerFields,
+): string {
+  if (native?.nativeSessionFamily && native.nativeSessionId) {
+    return `${native.nativeSessionFamily}/${native.nativeSessionId}`;
+  }
+  return sessionId;
+}

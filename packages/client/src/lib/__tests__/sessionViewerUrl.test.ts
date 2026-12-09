@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatSessionCopyId,
   nativeSessionViewerUrl,
   readSessionViewerPath,
+  sessionViewerHref,
   sessionViewerResourceHref,
 } from "../sessionViewerUrl";
 
@@ -52,5 +54,35 @@ describe("session viewer URLs", () => {
       nativeSessionViewerUrl(`${base}/other`, "", "", "ya3", "n3", "codex"),
     ).toBeUndefined();
     expect(readSessionViewerPath(`${base}/ya1/agents`, "")).toBeNull();
+  });
+
+  it("builds direct native viewer links and family/id copy strings", () => {
+    expect(
+      sessionViewerHref("", "P", "ya1", {
+        nativeSessionFamily: "antigravity",
+        nativeSessionId: "n1",
+      }),
+    ).toBe("/projects/P/sessions/antigravity/n1");
+    expect(
+      sessionViewerHref("/remote", "P", "same", {
+        nativeSessionFamily: "claude",
+        nativeSessionId: "same",
+      }),
+    ).toBe("/remote/projects/P/sessions/same");
+    expect(sessionViewerHref("", "P", "ya1")).toBe("/projects/P/sessions/ya1");
+
+    expect(
+      formatSessionCopyId("ya1", {
+        nativeSessionFamily: "antigravity",
+        nativeSessionId: "n1",
+      }),
+    ).toBe("antigravity/n1");
+    expect(
+      formatSessionCopyId("same", {
+        nativeSessionFamily: "claude",
+        nativeSessionId: "same",
+      }),
+    ).toBe("claude/same");
+    expect(formatSessionCopyId("ya1")).toBe("ya1");
   });
 });

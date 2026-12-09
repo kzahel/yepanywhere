@@ -124,10 +124,9 @@ export interface PaginationInfo {
 
 export type { InboxItem, InboxResponse } from "./inbox";
 
-/**
- * An item in the global sessions list.
- */
-export interface GlobalSessionItem {
+/** An item in the global sessions list. */
+export interface GlobalSessionItem
+  extends Pick<AppSessionSummary, "nativeSessionId" | "nativeSessionFamily"> {
   creationProvenance?: SessionCreationProvenance;
   nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
   asyncQuestions?: AppSessionSummary["asyncQuestions"];

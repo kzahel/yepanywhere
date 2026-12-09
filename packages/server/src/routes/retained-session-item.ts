@@ -50,6 +50,8 @@ export function retainedNativeItem(
   const fullTitle = row.title ?? undefined;
   return {
     id: row.sessionId,
+    nativeSessionId: row.nativeSessionId,
+    nativeSessionFamily: row.catalogFamily,
     ...(row.title !== undefined
       ? {
           title: row.title === null ? null : truncateSessionTitle(row.title),

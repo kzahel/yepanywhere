@@ -14,6 +14,7 @@ import {
 } from "react";
 import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
+import { formatSessionCopyId } from "../lib/sessionViewerUrl";
 import styles from "./SessionMenu.module.css";
 import { type ButtonSize, IconButton } from "./ui/Button";
 import { TextInput } from "./ui/Field";
@@ -21,6 +22,8 @@ import { Menu, MenuGroup, MenuItem, useMenuTrigger } from "./ui/Menu";
 
 export interface SessionMenuProps {
   sessionId: string;
+  nativeSessionId?: string;
+  nativeSessionFamily?: string;
   projectId: string;
   isStarred: boolean;
   isArchived: boolean;
@@ -106,6 +109,8 @@ export interface SessionMenuHandle {
 
 export function SessionMenu({
   sessionId,
+  nativeSessionId,
+  nativeSessionFamily,
   isStarred,
   isArchived,
   hasUnread,
@@ -233,7 +238,12 @@ export function SessionMenu({
 
   const handleCopySessionId = async () => {
     const opening = openingRef.current;
-    const copied = await writeClipboardText(sessionId);
+    const copied = await writeClipboardText(
+      formatSessionCopyId(sessionId, {
+        nativeSessionId,
+        nativeSessionFamily,
+      }),
+    );
     if (openingRef.current !== opening) return;
     setCopiedSessionId(copied ? "ok" : "failed");
   };

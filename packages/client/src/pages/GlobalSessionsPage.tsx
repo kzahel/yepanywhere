@@ -972,6 +972,8 @@ function SessionSearchPage() {
               <SessionListItem
                 key={session.id}
                 sessionId={session.id}
+                nativeSessionId={session.nativeSessionId}
+                nativeSessionFamily={session.nativeSessionFamily}
                 projectId={session.projectId}
                 title={getSessionDisplayTitle(session)}
                 titleContent={

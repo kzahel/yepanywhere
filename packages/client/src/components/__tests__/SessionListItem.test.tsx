@@ -1481,4 +1481,43 @@ describe("SessionListItem links", () => {
       sessionLink.getAttribute("href"),
     );
   });
+
+  it("links directly to the native viewer URL and copies family/id on right-click", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <ul>
+            <SessionListItem
+              sessionId="ya-900"
+              nativeSessionFamily="antigravity"
+              nativeSessionId="agy-5f8"
+              projectId="project-1"
+              title="Madlad work"
+              provider="antigravity"
+              mode="compact"
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const sessionLink = screen.getByRole("link", { name: /Madlad work/i });
+    expect(sessionLink.getAttribute("href")).toBe(
+      "/projects/project-1/sessions/antigravity/agy-5f8",
+    );
+
+    const contextEvent = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(sessionLink, contextEvent);
+    expect(contextEvent.defaultPrevented).toBe(true);
+    expect(writeText).toHaveBeenCalledWith("antigravity/agy-5f8");
+  });
 });

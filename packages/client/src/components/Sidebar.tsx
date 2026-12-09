@@ -817,6 +817,8 @@ export function Sidebar({
       <SessionListItem
         key={session.id}
         sessionId={session.id}
+        nativeSessionId={session.nativeSessionId}
+        nativeSessionFamily={session.nativeSessionFamily}
         projectId={session.projectId}
         title={getSessionDisplayTitle(session)}
         fullTitle={session.fullTitle ?? getSessionDisplayTitle(session)}
