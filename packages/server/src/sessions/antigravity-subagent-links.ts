@@ -797,6 +797,10 @@ export interface AntigravityTurnScope {
   promptOffset: number;
   /** Exact user prompt text submitted for this prompt. */
   promptText: string;
+  /** YA input UUID for this live prompt, used to upgrade its durable saved ID. */
+  inputId?: string;
+  /** ISO timestamp emitted on the initial live user echo for this prompt. */
+  inputTimestamp?: string;
   /** Transcript byte offset (and inode identity) captured before this prompt was submitted. */
   startByte?: number;
   startDev?: number;

@@ -14,30 +14,41 @@ type NavigationOptions = Omit<
   MessageNavigationOptions,
   "target" | "enabled" | "onResolved" | "onError"
 > & {
-  onError(kind: "unavailable" | "acknowledgement"): void;
+  onError(kind: "unavailable" | "acknowledgement", dismiss?: () => void): void;
 };
 
 export function useNonHumanUserTurnNavigation(options: NavigationOptions) {
   const location = useLocation();
   const { version } = useVersion();
+  const target = new URLSearchParams(location.search).get("nonHumanTurn");
+  const acknowledge = async (messageId: string) => {
+    const seen = await api.markSessionSeen(
+      options.sessionId!,
+      undefined,
+      messageId,
+      messageId,
+    );
+    // The server keeps a receipt it could not match, so a false answer is
+    // the acknowledgement failure this hook reports.
+    if (seen.acknowledged === false) {
+      throw new Error(`Delivered turn ${messageId} was not acknowledged`);
+    }
+  };
   useSessionMessageNavigation({
     ...options,
-    target: new URLSearchParams(location.search).get("nonHumanTurn"),
+    target,
     enabled: serverHasCapability(version, NON_HUMAN_USER_TURN_CAPABILITY),
-    onResolved: async (target) => {
-      const seen = await api.markSessionSeen(
-        options.sessionId!,
-        undefined,
-        target,
-        target,
-      );
-      // The server keeps a receipt it could not match, so a false answer is
-      // the acknowledgement failure this hook reports.
-      if (seen.acknowledged === false) {
-        throw new Error(`Delivered turn ${target} was not acknowledged`);
+    onResolved: acknowledge,
+    onError: (kind) => {
+      if (kind === "unavailable" && target && options.sessionId) {
+        options.onError("unavailable", () => {
+          void acknowledge(target).catch(() => {
+            options.onError("acknowledgement");
+          });
+        });
+        return;
       }
+      options.onError(kind === "completion" ? "acknowledgement" : kind);
     },
-    onError: (kind) =>
-      options.onError(kind === "completion" ? "acknowledgement" : kind),
   });
 }

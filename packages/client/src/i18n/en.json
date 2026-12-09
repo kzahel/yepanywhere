@@ -354,6 +354,7 @@
   "sourceEditorTooLarge": "This HTML is too large for direct text editing (1 MiB limit). Choose a mapped original source to edit instead.",
   "nonHumanUserTurnFlag": "Open message from another session",
   "nonHumanUserTurnUnavailable": "Another session sent a message here. YA couldn’t locate it in the transcript.",
+  "nonHumanUserTurnDismiss": "Dismiss",
   "nonHumanUserTurnAcknowledgeFailed": "Couldn’t mark this message as seen. Open it again to retry.",
   "newSessionMachineControlTitle": "Machine Control",
   "machineControlSessionScope": "Use the installed app’s desktop and browser commands. Machine Control approves and stops access; closing this session does not revoke it.",

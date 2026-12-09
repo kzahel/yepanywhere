@@ -1300,6 +1300,7 @@ export class AntigravityProvider implements AgentProvider {
           activePromptScope = subagents?.beginPrompt(
             promptText,
             promptStartPosition,
+            { inputId },
           );
           if (activePromptScope) turnPromptScopes.push(activePromptScope);
           activePromptCallIds = new Set<string>();

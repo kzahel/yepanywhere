@@ -1,4 +1,8 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
+import {
+  buildNonHumanUserTurn,
+  observeProviderUserTurn,
+} from "./non-human-user-turn.js";
 import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -3668,21 +3672,13 @@ export class Process {
   }
 
   private emitNonHumanUserTurn(message: UserMessage, uuid: string): void {
-    const sourceSessionId = message.metadata?.sourceSessionId;
-    if (
-      !sourceSessionId ||
-      sourceSessionId === this._sessionId ||
-      isHiddenInjectedMessage(message)
-    )
-      return;
-    this.emit({
-      type: "non-human-user-turn",
-      turn: {
-        messageId: uuid,
-        sourceSessionId,
-        timestamp: new Date().toISOString(),
-      },
-    });
+    const turn = buildNonHumanUserTurn(
+      this._sessionId,
+      message,
+      uuid,
+      isHiddenInjectedMessage(message),
+    );
+    if (turn) this.emit({ type: "non-human-user-turn", turn });
   }
 
   /**
@@ -5411,18 +5407,21 @@ export class Process {
         // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
         const isProviderUserTurn =
           message.type === "user" && !isProviderToolResult(message);
-        if (isProviderUserTurn && this.activeSteerEchoes.size > 0) {
-          if (message.uuid) this.activeSteerEchoes.delete(message.uuid);
-          for (const id of Array.isArray(message.inputMessageIds)
-            ? message.inputMessageIds
-            : [])
-            if (typeof id === "string") this.activeSteerEchoes.delete(id);
+        const userTurnObservation = isProviderUserTurn
+          ? observeProviderUserTurn(
+              message,
+              [this.currentBucket, this.previousBucket],
+              this.activeSteerEchoes,
+            )
+          : undefined;
+        if (userTurnObservation?.resolvedTurnId) {
+          this.emit({
+            type: "non-human-user-turn-id-resolved",
+            ...userTurnObservation.resolvedTurnId,
+          });
         }
         const isDuplicateUserEcho =
-          isProviderUserTurn &&
-          Boolean(message.uuid) &&
-          (this.currentBucket.some((m) => m.uuid === message.uuid) ||
-            this.previousBucket.some((m) => m.uuid === message.uuid));
+          userTurnObservation?.isDuplicateUserEcho ?? false;
         if (
           shouldEmitMessage(message) &&
           message.type !== "stream_event" &&

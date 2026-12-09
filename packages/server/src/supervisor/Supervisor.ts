@@ -1,4 +1,5 @@
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
+import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
@@ -5649,27 +5650,18 @@ export class Supervisor {
       ) {
         void this.refreshInstructionRestoration(process);
       }
-      if (event.type === "non-human-user-turn") {
-        void this.sessionMetadataService
-          ?.recordNonHumanUserTurn(process.sessionId, event.turn)
-          .then(() => {
-            this.eventBus?.emit({
-              type: "session-metadata-changed",
-              sessionId: process.sessionId,
-              projectId: process.projectId,
-              nonHumanUserTurn:
-                this.sessionMetadataService?.getPendingNonHumanUserTurn(
-                  process.sessionId,
-                ) ?? null,
-              timestamp: new Date().toISOString(),
-            });
-          })
-          .catch((error) => {
-            getLogger().error(
-              { err: error, sessionId: process.sessionId },
-              "Failed to persist non-human user turn",
-            );
-          });
+      if (
+        event.type === "non-human-user-turn" ||
+        event.type === "non-human-user-turn-id-resolved"
+      ) {
+        handleNonHumanUserTurnEvent(
+          {
+            sessionMetadataService: this.sessionMetadataService,
+            eventBus: this.eventBus,
+          },
+          process,
+          event,
+        );
       } else if (event.type === "provider-turn-started") {
         // A provider that never emits a `result` frame would otherwise let one
         // turn's charge run into the next; the new turn's start closes it.

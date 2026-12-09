@@ -175,21 +175,24 @@ client loads older history when needed, scrolls to the rendered turn, then
 acknowledges that exact ID with `nonHumanUserTurnMessageId` on the existing
 mark-seen request. The flag disappears across the sidebar and Inbox together.
 A normal mark-seen request does not acknowledge a delivery; an old-turn acknowledgement
-cannot erase a newer delivery. A missing/unrenderable turn or failed
-acknowledgement keeps the receipt and reports an error. A request that names a
-turn is answered with `acknowledged`, true only when that exact receipt was
-cleared, so a client learns that a stale or unknown id left the flag standing;
-a request that names none omits the field, as does a server predating it. There is no permanent
-quiet flag after acknowledgement and no separate entry for every delivery.
+cannot erase a newer delivery. A missing/unrenderable turn or failed acknowledgement keeps the receipt and
+reports an error; an unavailable-turn toast offers an explicit Dismiss action
+that acknowledges that exact ID so stuck receipts can still be cleared. A
+request that names a turn is answered with `acknowledged`, true only when that
+exact receipt was cleared, so a client learns that a stale or unknown id left
+the flag standing; a request that names none omits the field, as does a server
+predating it. There is no permanent quiet flag after acknowledgement and no
+separate entry for every delivery.
 
 Without the capability, clients show no delivery flag and send no delivery
 acknowledgement field. The server must be updated for delivery tracking;
 surviving provider workers retain their original adapter code until replaced.
 Exact links also depend on stable live-to-saved user-message identity. Claude
-UUIDs and Codex `clientUserMessageId` provide it. Pi's saved node IDs and
-Antigravity's saved step IDs can differ from YA's delivery UUID. A failed
-lookup leaves the receipt pending. See
-[provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
+UUIDs, Codex `clientUserMessageId`, and Antigravity's verified `USER_INPUT`
+step ID (`<conversationId>:step-<n>`, upgraded once the live prompt's step is
+confirmed in `transcript.jsonl`) provide it. Pi's saved node IDs can still
+differ from YA's delivery UUID. A failed lookup leaves the receipt pending until
+dismissed. See [provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
 
 ## Startup Snapshot And Progressive Reconciliation
 

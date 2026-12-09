@@ -1,3 +1,4 @@
+import { antigravityStepMessageId } from "../../sessions/antigravity-log-projection.js";
 import {
   type AntigravityTranscriptPosition,
   type AntigravityTurnScope,
@@ -195,6 +196,7 @@ export class AntigravitySubagentTracker {
   beginPrompt(
     promptText: string,
     startPosition?: AntigravityTranscriptPosition,
+    inputMeta?: { inputId: string; timestamp?: string },
   ): AntigravityTurnScope | undefined {
     // If a pre-submission position already sees a different inode or smaller
     // file than the baseline anchor, invalidate stale scopes immediately.
@@ -221,6 +223,14 @@ export class AntigravitySubagentTracker {
             ...(anchorSize !== undefined ? { anchorSize } : {}),
             promptOffset: this.submittedPromptsSinceBaseline,
             promptText,
+            ...(inputMeta
+              ? {
+                  inputId: inputMeta.inputId,
+                  ...(inputMeta.timestamp
+                    ? { inputTimestamp: inputMeta.timestamp }
+                    : {}),
+                }
+              : {}),
             ...(startPosition !== undefined
               ? {
                   startByte: startPosition.byte,
@@ -353,7 +363,23 @@ export class AntigravitySubagentTracker {
     verifiedSize?: number,
   ): void {
     if (scope.promptOffset < 0 || !this.trackedPromptScopes.has(scope)) return;
+    const wasVerified = scope.verifiedUserStep !== undefined;
     scope.verifiedUserStep = verifiedStep;
+    if (!wasVerified && scope.inputId) {
+      const durableMessageId = antigravityStepMessageId(
+        this.opts.sessionId,
+        verifiedStep,
+      );
+      this.opts.publish({
+        type: "user",
+        uuid: scope.inputId,
+        session_id: this.opts.sessionId,
+        ...(scope.inputTimestamp ? { timestamp: scope.inputTimestamp } : {}),
+        inputMessageIds: [durableMessageId],
+        durableMessageId,
+        message: { role: "user", content: scope.promptText },
+      });
+    }
     if (verifiedDev !== undefined && verifiedIno !== undefined) {
       scope.anchorDev = verifiedDev;
       scope.anchorIno = verifiedIno;

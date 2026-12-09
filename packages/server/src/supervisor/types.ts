@@ -322,6 +322,11 @@ export interface ProcessAbortResult {
 // Process events for subscribers
 export type ProcessEvent =
   | { type: "non-human-user-turn"; turn: NonHumanUserTurn }
+  | {
+      type: "non-human-user-turn-id-resolved";
+      inputMessageId: string;
+      durableMessageId: string;
+    }
   | { type: "message"; message: SDKMessage }
   | { type: "user-turn-accepted"; startedAtMs: number }
   | {

@@ -24,12 +24,17 @@ vi.mock("../useVersion", async () => {
 
 function Harness({
   onError,
+  messages = [{ uuid: "turn-1" }],
 }: {
-  onError: (kind: "unavailable" | "acknowledgement") => void;
+  onError: (
+    kind: "unavailable" | "acknowledgement",
+    dismiss?: () => void,
+  ) => void;
+  messages?: { uuid: string }[];
 }) {
   useNonHumanUserTurnNavigation({
     sessionId: "receiver",
-    messages: [{ uuid: "turn-1" }],
+    messages,
     loading: false,
     loadingOlder: false,
     hasOlder: false,
@@ -41,11 +46,15 @@ function Harness({
 }
 
 function renderNavigation(
-  onError: (kind: "unavailable" | "acknowledgement") => void,
+  onError: (
+    kind: "unavailable" | "acknowledgement",
+    dismiss?: () => void,
+  ) => void,
+  messages?: { uuid: string }[],
 ) {
   render(
     <MemoryRouter initialEntries={["/?nonHumanTurn=turn-1"]}>
-      <Harness onError={onError} />
+      <Harness onError={onError} messages={messages} />
     </MemoryRouter>,
   );
 }
@@ -95,5 +104,47 @@ describe("useNonHumanUserTurnNavigation", () => {
 
     await waitFor(() => expect(markSessionSeen).toHaveBeenCalled());
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("offers a dismiss callback when the delivered turn cannot be located", async () => {
+    markSessionSeen.mockResolvedValue({ marked: true, acknowledged: true });
+    const onError = vi.fn();
+
+    renderNavigation(onError, [{ uuid: "other-turn" }]);
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("unavailable", expect.any(Function)),
+    );
+    expect(markSessionSeen).not.toHaveBeenCalled();
+
+    const dismiss = onError.mock.calls[0]?.[1] as (() => void) | undefined;
+    dismiss?.();
+
+    await waitFor(() =>
+      expect(markSessionSeen).toHaveBeenCalledWith(
+        "receiver",
+        undefined,
+        "turn-1",
+        "turn-1",
+      ),
+    );
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports acknowledgement failure when dismissing an unavailable turn fails", async () => {
+    markSessionSeen.mockResolvedValue({ marked: true, acknowledged: false });
+    const onError = vi.fn();
+
+    renderNavigation(onError, [{ uuid: "other-turn" }]);
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("unavailable", expect.any(Function)),
+    );
+    const dismiss = onError.mock.calls[0]?.[1] as (() => void) | undefined;
+    dismiss?.();
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("acknowledgement"),
+    );
   });
 });

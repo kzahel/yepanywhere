@@ -44,6 +44,10 @@ export interface ContentBlock {
 export interface SDKMessage {
   type: string;
   uuid?: string;
+  /** Authoritative alias IDs (e.g. merged input UUIDs or verified saved step ID). */
+  inputMessageIds?: string[];
+  /** Verified saved transcript ID when it differs from the live input `uuid`. */
+  durableMessageId?: string;
   subtype?: string;
   session_id?: string;
   /** Pinned Claude native reply-to-input evidence, absent on older producers. */

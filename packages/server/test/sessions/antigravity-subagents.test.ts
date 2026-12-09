@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AntigravityProvider } from "../../src/sdk/providers/antigravity.js";
 import { AntigravityBackground } from "../../src/sdk/providers/antigravity-background.js";
 import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
+import type { SDKMessage } from "../../src/sdk/types.js";
 import { AntigravityTranscript } from "../../src/sdk/providers/antigravity-transcript.js";
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
@@ -2309,6 +2310,57 @@ process.exit(0);
       expect(await readFile(rejectedArgvLog, "utf8").catch(() => "")).toBe("");
     } finally {
       await unpinnable.abort();
+    }
+  });
+
+  it("publishes verified durable step message id once a live prompt anchor resolves", async () => {
+    const f = await createSubagentFixture();
+    await f.writeTranscriptLog(PARENT_ID, [
+      { step_index: 0, type: "USER_INPUT", content: "Earlier prompt" },
+    ]);
+    const published: SDKMessage[] = [];
+    const controller = new AbortController();
+    const tracker = new AntigravitySubagentTracker({
+      sessionId: PARENT_ID,
+      storageScope: f.conversationsDir,
+      signal: controller.signal,
+      background: new AntigravityBackground(() => {}),
+      isInTurn: () => true,
+      publish: (msg) => published.push(msg),
+    });
+    try {
+      await tracker.initialize(true);
+      const startPos = await tracker.readStartPosition();
+      const scope = tracker.beginPrompt("Cross-session update", startPos, {
+        inputId: "ya-delivery-uuid-1",
+        timestamp: "2026-12-05T20:01:13.549Z",
+      });
+      expect(scope).toBeDefined();
+      await f.writeTranscriptLog(PARENT_ID, [
+        { step_index: 0, type: "USER_INPUT", content: "Earlier prompt" },
+        {
+          step_index: 354,
+          type: "USER_INPUT",
+          content: "Cross-session update",
+        },
+      ]);
+      tracker.schedulePromptAnchorVerification(scope!);
+      await tracker.drainPending();
+
+      expect(scope?.verifiedUserStep).toBe(354);
+      expect(published).toEqual([
+        {
+          type: "user",
+          uuid: "ya-delivery-uuid-1",
+          session_id: PARENT_ID,
+          timestamp: "2026-12-05T20:01:13.549Z",
+          inputMessageIds: [`${PARENT_ID}:step-354`],
+          durableMessageId: `${PARENT_ID}:step-354`,
+          message: { role: "user", content: "Cross-session update" },
+        },
+      ]);
+    } finally {
+      tracker.close();
     }
   });
 });

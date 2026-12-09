@@ -212,29 +212,11 @@ export interface SessionMetadataServiceOptions {
 }
 
 /** Public projection omits the persisted acknowledgement tombstone. */
-export function pendingNonHumanUserTurn(
-  metadata: SessionMetadata | undefined,
-): NonHumanUserTurn | undefined {
-  const turn = metadata?.nonHumanUserTurn;
-  if (!turn || turn.acknowledged) return undefined;
-  return {
-    messageId: turn.messageId,
-    timestamp: turn.timestamp,
-    sourceSessionId: turn.sourceSessionId,
-  };
-}
-
-/**
- * Session row and event field carrying the pending non-human user turn.
- * Explicit null is the wire value for "no pending turn"; an omitted field
- * means unknown, so a caller without metadata storage still reports null.
- */
-export function nonHumanUserTurnField(
-  service: SessionMetadataService | undefined,
-  sessionId: string,
-): NonHumanUserTurn | null {
-  return pendingNonHumanUserTurn(service?.getMetadata(sessionId)) ?? null;
-}
+import {
+  nonHumanUserTurnField,
+  pendingNonHumanUserTurn,
+} from "./non-human-user-turn.js";
+export { nonHumanUserTurnField, pendingNonHumanUserTurn };
 
 /**
  * Last observed goal command held by a session's metadata, reading the
@@ -466,6 +448,27 @@ export class SessionMetadataService {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
       nonHumanUserTurn: { ...turn, acknowledged: true },
+    }));
+    await this.metadataSaver.flush();
+    return true;
+  }
+
+  async resolveNonHumanUserTurnMessageId(
+    sessionId: string,
+    inputMessageId: string,
+    durableMessageId: string,
+  ): Promise<boolean> {
+    const turn = this.getMetadata(sessionId)?.nonHumanUserTurn;
+    if (
+      !turn ||
+      turn.acknowledged ||
+      turn.messageId !== inputMessageId ||
+      turn.messageId === durableMessageId
+    )
+      return false;
+    this.updateSessionMetadata(sessionId, (metadata) => ({
+      ...metadata,
+      nonHumanUserTurn: { ...turn, messageId: durableMessageId },
     }));
     await this.metadataSaver.flush();
     return true;

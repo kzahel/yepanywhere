@@ -149,7 +149,7 @@ export function useSessionTranscriptJumps({
     olderCursor: pagination?.truncatedBeforeMessageId,
     loadOlder: loadOlderMessages,
     jump: handleGoToRecallTurn,
-    onError: (kind) =>
+    onError: (kind, dismiss) =>
       showToast(
         t(
           kind === "unavailable"
@@ -157,6 +157,9 @@ export function useSessionTranscriptJumps({
             : "nonHumanUserTurnAcknowledgeFailed",
         ),
         "error",
+        kind === "unavailable" && dismiss
+          ? { label: t("nonHumanUserTurnDismiss"), onClick: dismiss }
+          : undefined,
       ),
   });
   const composerTurnRecall = useMemo(
