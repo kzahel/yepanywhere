@@ -107,6 +107,14 @@ for (const mobile of [false, true]) {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         "Continue the Android preview in /Users/project.\n\nKeep test data disposable.",
       );
+      const pastedEmphasis = await page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        const html = await (await item!.getType("text/html")).text();
+        return new DOMParser()
+          .parseFromString(html, "text/html")
+          .querySelector("blockquote p strong")?.textContent;
+      });
+      expect(pastedEmphasis).toBe("Android preview");
       if (mobile) {
         const quote = page.getByRole("button", {
           name: "Quote reply",
@@ -122,6 +130,23 @@ for (const mobile of [false, true]) {
         page,
         `selection-copy-${mobile ? "phone" : "desktop"}`,
       );
+      if (!mobile) {
+        await page
+          .locator('[data-testid="copy-source"] strong')
+          .first()
+          .click({ button: "right" });
+        const rich = page.getByRole("menuitem", {
+          name: "Copy selection as rich text",
+        });
+        await expect(rich).toBeVisible();
+        await recordUiCapture(page, "selection-rich-copy-menu");
+        await rich.click();
+        const copied = await page.evaluate(async () => {
+          const [item] = await navigator.clipboard.read();
+          return (await item!.getType("text/html")).text();
+        });
+        expect(copied).toMatch(/<strong\b[^>]*>Android preview<\/strong>/);
+      }
       // The stored selection must survive native highlight loss during a press.
       await copy.evaluate((button) =>
         button.addEventListener(

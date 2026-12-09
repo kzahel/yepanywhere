@@ -18,7 +18,9 @@ describe("getSemanticHtmlClipboardPayload", () => {
     range.selectNode(paragraph as HTMLParagraphElement);
 
     expect(getSemanticHtmlClipboardPayload(root, [range])).toEqual({
-      html: "<p><strong>Rich</strong> text </p>",
+      html: expect.stringContaining(
+        '<p><strong style="font-weight: 700;">Rich</strong> text </p>',
+      ),
       text: "Rich text ",
     });
 
@@ -51,11 +53,34 @@ describe("getSemanticHtmlClipboardPayload", () => {
         </body>
       </html>`);
 
-    expect(payload?.html).toContain("<h1>Guide</h1>");
-    expect(payload?.html).toContain("<p><strong>Rich</strong> text</p>");
-    expect(payload?.html).not.toMatch(/script|onclick|class=|style=/);
+    expect(payload?.html).toMatch(/<h1[^>]*font-size: 24pt;[^>]*>Guide<\/h1>/);
+    expect(payload?.html).toContain(
+      '<p><strong style="font-weight: 700;">Rich</strong> text</p>',
+    );
+    expect(payload?.html).not.toMatch(/script|onclick|class=|color:/);
     expect(payload?.text).toContain("Guide");
     expect(payload?.text).toContain("Rich text");
+  });
+
+  it("keeps the ancestors and numbering of a partial selection inside a table", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<table><tr><td colspan="2"><ol start="5"><li>First</li><li><h2><a href="https://example.org/doc"><em><b>Selected part</b></em></a></h2></li></ol></td></tr></table>';
+    const text = root.querySelector("b")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.setEnd(text, 6);
+    const payload = getSemanticHtmlClipboardPayload(root, [range])!;
+    const body = new DOMParser().parseFromString(
+      payload.html,
+      "text/html",
+    ).body;
+    expect(
+      body.querySelector(
+        'table tbody tr td[colspan="2"] ol[start="6"] li h2 a[href="https://example.org/doc"] em b',
+      )?.textContent,
+    ).toBe("lect");
+    expect(payload.text).toBe("lect");
   });
 
   it("allows only inert semantic elements and attributes", () => {
@@ -72,9 +97,14 @@ describe("getSemanticHtmlClipboardPayload", () => {
 
     expect(payload?.html).toContain("<a>linked text</a>");
     expect(payload?.html).toContain("Send");
-    expect(payload?.html).toContain(
-      '<table><tbody><tr><th scope="col" colspan="2">Safe</th></tr></tbody></table>',
-    );
+    const body = new DOMParser().parseFromString(
+      payload!.html,
+      "text/html",
+    ).body;
+    expect(
+      body.querySelector('table tbody tr th[scope="col"][colspan="2"]')
+        ?.textContent,
+    ).toBe("Safe");
     expect(payload?.html).not.toMatch(
       /(?:href|src|action|formaction|input|button|iframe|img)=?/i,
     );

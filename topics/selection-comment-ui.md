@@ -199,7 +199,8 @@ menu.
 
    Regression: `packages/client/e2e/selection-during-activity.spec.ts`.
 3. **Context menu over selected text.** Right-clicking inside a non-empty,
-   registered selection opens direct **Copy text**, **Copy Markdown**, **Quote
+   registered selection opens direct **Copy text**, **Copy Markdown**,
+   **Copy selection as rich text**, **Quote
    reply**, and **New session** rows, omitting actions whose destination is not
    available. This full menu does not depend on which compact bubble actions
    are enabled. A right-click outside the selected range retains its ordinary
@@ -407,7 +408,7 @@ The genuinely hard parts already exist for copy-selection-as-markdown and the
   `extractMarkdownSnippetsFromSelection(root)` walks the registered source
   elements and returns per-block snippets plus source elements/ranges.
   Markdown copy and quote-comment consume that projection; ordinary Copy
-  serializes the same ranges as visible text through `getSelectionPlainText`.
+  puts visible text and semantic HTML for the same ranges on the clipboard.
 - **"Two newlines if the composer is non-empty."** `appendComposerTransferDraft`
   in `pages/SessionPage.tsx` *is* this rule, already used by the `/btw`
   transfer. Quote insertion = `appendComposerTransferDraft(getDraft(),

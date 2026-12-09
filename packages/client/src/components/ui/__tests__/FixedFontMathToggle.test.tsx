@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UI_KEYS } from "../../../lib/storageKeys";
+import { getSemanticHtmlClipboardPayloadFromHtml } from "../../../lib/semanticHtmlClipboard";
 import {
   FixedFontMathToggle,
   mayHaveFixedFontRichContent,
@@ -9,6 +10,36 @@ import {
 } from "../FixedFontMathToggle";
 
 describe("FixedFontMathToggle", () => {
+  it.each([true, false])(
+    "copies fixed-font headings and nested lists (diff %s)",
+    (diffAware) => {
+      const lines = [
+        "## Heading",
+        "3. one",
+        "   - child",
+        "4. two",
+        "> Quote",
+        "---",
+      ];
+      const source = lines
+        .map((line) => (diffAware ? "+" + line : line))
+        .join("\n");
+      const { html } = renderFixedFontRichContent(source, { diffAware });
+      const payload = getSemanticHtmlClipboardPayloadFromHtml(html)!;
+      const body = new DOMParser().parseFromString(
+        payload.html,
+        "text/html",
+      ).body;
+      expect(body.querySelector("h2")?.textContent).toContain("Heading");
+      expect(
+        body.querySelector('ol[start="3"] > li > ul > li')?.textContent,
+      ).toContain("child");
+      expect(body.querySelectorAll("ol > li")).toHaveLength(2);
+      expect(body.querySelector("blockquote")?.textContent).toContain("Quote");
+      expect(body.querySelector("hr")).toBeTruthy();
+      expect(body.textContent).not.toContain("•");
+    },
+  );
   it("keeps JSON strings and ACLI declarations out of inferred rich prose", () => {
     for (const source of [
       '{"text":"**bold** and $x$ and [notes](notes.md)"}',
@@ -53,7 +84,7 @@ describe("FixedFontMathToggle", () => {
     expect(setData).toHaveBeenCalledWith("text/plain", "Selected code");
     expect(setData).toHaveBeenCalledWith(
       "text/html",
-      expect.stringContaining("<strong>Selected</strong>"),
+      expect.stringMatching(/<strong\b[^>]*>Selected<\/strong>/),
     );
   });
 

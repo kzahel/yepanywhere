@@ -1113,14 +1113,14 @@ export const FileViewer = memo(function FileViewer({
   );
   const renderedClipboardPayload = useMemo(
     () =>
-      fileData
+      contextMenu && fileData
         ? getRenderedFileClipboardPayload(
             filePath,
             fileData,
             renderedMarkdownHtml ?? undefined,
           )
         : null,
-    [fileData, filePath, renderedMarkdownHtml],
+    [contextMenu, fileData, filePath, renderedMarkdownHtml],
   );
   const highlightedHtml = useMemo(
     () =>
@@ -1407,10 +1407,8 @@ export const FileViewer = memo(function FileViewer({
   }, [filePath, projectId, source]);
   const handleCopyRenderedContentsFromMenu = useCallback(() => {
     if (!renderedClipboardPayload) return;
-    void writeClipboardRichText(
-      renderedClipboardPayload.html,
-      renderedClipboardPayload.text,
-    );
+    const { html, text } = renderedClipboardPayload;
+    void writeClipboardRichText(html, text);
   }, [renderedClipboardPayload]);
 
   const displayPath = useMemo(
@@ -2222,6 +2220,7 @@ export const FileViewer = memo(function FileViewer({
         {!diffActive && content !== undefined && (
           <IconButton
             onClick={handleCopy}
+            onContextMenu={handlePathContextMenu}
             label={copied ? t("fileViewerCopied") : t("fileViewerCopyContent")}
           >
             {copied ? <CheckIcon /> : <CopyIcon />}

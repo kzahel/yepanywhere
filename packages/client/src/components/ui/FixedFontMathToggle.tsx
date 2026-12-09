@@ -719,10 +719,13 @@ function diffClass(prefix: DiffAwareLine["prefix"]): string {
   return "";
 }
 
-function renderDiffGutter(prefix: DiffAwareLine["prefix"]): string {
+function renderDiffGutter(
+  prefix: DiffAwareLine["prefix"],
+  ignoreRichCopy = false,
+): string {
   const visible =
     prefix === "" || prefix === " " ? "&nbsp;" : escapeHtml(prefix);
-  return `<span class="fixed-font-diff-gutter">${visible}</span>`;
+  return `<span class="fixed-font-diff-gutter"${ignoreRichCopy ? " data-rich-copy-ignore" : ""}>${visible}</span>`;
 }
 
 function renderMarkdownTable(
@@ -850,6 +853,7 @@ function renderMarkdownLineContent(
   html: string;
   changed: boolean;
   className?: string;
+  copyAttributes?: string;
   style?: string;
 } {
   const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(content);
@@ -858,12 +862,14 @@ function renderMarkdownLineContent(
       html: renderInlineFixedFontContent(heading[2], options).html,
       changed: true,
       className: `fixed-font-markdown-heading fixed-font-markdown-heading-${heading[1].length}`,
+      copyAttributes: `data-copy-block="h${heading[1].length}"`,
     };
   }
 
   if (/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(content)) {
     return {
       html: '<span class="fixed-font-markdown-rule" aria-hidden="true"></span>',
+      copyAttributes: 'data-copy-block="hr"',
       changed: true,
       className: "",
     };
@@ -875,6 +881,7 @@ function renderMarkdownLineContent(
       html: renderInlineFixedFontContent(blockquote[1] ?? "", options).html,
       changed: true,
       className: "fixed-font-markdown-blockquote",
+      copyAttributes: 'data-copy-block="blockquote"',
     };
   }
 
@@ -886,9 +893,10 @@ function renderMarkdownLineContent(
       ? escapeHtml(listItem[2])
       : "&bull;";
     return {
-      html: `<span class="fixed-font-markdown-list-marker">${markerHtml}</span><span class="fixed-font-markdown-list-body">${renderInlineFixedFontContent(listItem[3], options).html}</span>`,
+      html: `<span class="fixed-font-markdown-list-marker" data-rich-copy-ignore>${markerHtml}</span><span class="fixed-font-markdown-list-body">${renderInlineFixedFontContent(listItem[3], options).html}</span>`,
       changed: true,
       className: "fixed-font-markdown-list-line",
+      copyAttributes: `data-copy-block="li" data-copy-indent="${leadingColumns}" data-copy-marker="${listItem[2]}"`,
       style: `--fixed-font-list-indent-ch:${leadingColumns};--fixed-font-list-marker-ch:${markerColumns};`,
     };
   }
@@ -966,7 +974,8 @@ function renderRichLine(
     .filter(Boolean)
     .join(" ");
   const styleAttr = rendered.style ? ` style="${rendered.style}"` : "";
-  return `<div class="${classes}">${renderDiffGutter(line.prefix)}<div class="fixed-font-rendered-line__content"${styleAttr}>${rendered.html}</div></div>`;
+  const copy = rendered.copyAttributes ? ` ${rendered.copyAttributes}` : "";
+  return `<div class="${classes}"${copy}>${renderDiffGutter(line.prefix, Boolean(copy))}<span class="fixed-font-rendered-line__content"${styleAttr}>${rendered.html}</span></div>`;
 }
 
 function renderDiffAwareMath(sourceText: string): RenderedMathResult {
@@ -1070,7 +1079,9 @@ function renderFixedFontRichContentInner(
     if (diffAware) {
       html += renderRichLine(line, rendered);
     } else {
-      html += rendered.html;
+      html += rendered.copyAttributes
+        ? `<span ${rendered.copyAttributes}>${rendered.html}</span>`
+        : rendered.html;
       if (index < lines.length - 1) html += "\n";
     }
     index += 1;

@@ -329,6 +329,8 @@ copies visible selected text as `text/plain`. Markdown decoration such as
 blockquote prefixes, emphasis delimiters, inline-code backticks and link
 syntax is omitted. Paragraph breaks, code indentation and literal punctuation
 remain intact. Raw source views copy their displayed source verbatim.
+Copying from a Markdown preview or session also supplies `text/html` for
+rich-text editors. This works after **Select all** and across session turns.
 
 The independently configurable blue copy selection action is **Copy Markdown**.
 It preserves the selected span's enclosing block and inline formatting even
@@ -360,19 +362,18 @@ counterpart to the purple rich-selection action. For Markdown it consumes the
 server render result; for static HTML it parses the document in a detached DOM.
 It serializes semantic body HTML and visible plain text as though the rendered
 body had been selected and copied, without visibly opening the preview.
+In the file viewer, right-clicking **Copy content** opens the same menu.
 
-Semantic rich-text copy from Σ-rendered fixed-font/diff views must not carry
-YA's display presentation into the destination. Its handler serializes the
-selected rendered fragment through a positive allowlist of inert structural,
-text, table, and MathML elements and narrowly semantic attributes. URL-bearing
-attributes, forms and controls, event handlers, active embeds, images, scripts,
-styles, and unknown elements cannot enter the clipboard payload; unknown
-containers contribute only their safe descendant text and markup. The handler
-uses the same visible-text `text/plain` fallback as ordinary Copy. It does not rely on
-Chromium's default computed-style clipboard payload, which can transfer only
-part of a foreground/background pair into editors such as Jira. Table headers
-and inline/block code still declare paired themed colors for correct rendering
-inside YA; those declarations never enter the explicit clipboard HTML.
+Rich copy preserves headings, emphasis, code, quotations, list nesting and
+numbering, table cells and spans, and absolute HTTP, HTTPS and mailto links.
+Selecting a few words inside a numbered item keeps the number and the
+formatting of those words. Fixed-font Markdown exports native headings and
+lists. Clipboard HTML carries font weight, italic or oblique text, and heading
+sizes. The destination supplies its own colors and backgrounds.
+
+Only allowlisted elements and attributes enter the HTML. Forms, controls
+and unknown wrappers contribute their safe descendants. Scripts, embedded
+content, images, event handlers and stylesheets are excluded.
 
 KaTeX display output contains both an accessible MathML branch and its styled
 visual HTML branch. Semantic clipboard HTML keeps only the MathML branch before

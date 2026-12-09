@@ -1,12 +1,12 @@
 // @vitest-environment node
 
-import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { launchTestChromium } from "../../../test/launch-test-chromium";
 import katex from "katex";
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
+import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readClientStyles } from "./read-client-styles";
@@ -29,15 +29,12 @@ describe("Markdown preview rich-text copy", () => {
       "../components/MarkdownPreview.module",
       "../components/renderers/CodeOutput.module",
     ).then((css) => css.replace(/:global\(([^()]*)\)/g, "$1"));
-    const semanticClipboardJs = transpileModule(
-      await readFile(semanticClipboardUrl, "utf8"),
-      {
-        compilerOptions: {
-          module: ModuleKind.ES2022,
-          target: ScriptTarget.ES2022,
-        },
-      },
-    ).outputText;
+    const { outputFiles } = await build({
+      entryPoints: [fileURLToPath(semanticClipboardUrl)],
+      bundle: true,
+      format: "esm",
+      write: false,
+    });
     const mathHtml = katex.renderToString("x^2", {
       output: "htmlAndMathml",
       throwOnError: false,
@@ -45,7 +42,7 @@ describe("Markdown preview rich-text copy", () => {
     server = createServer((request, response) => {
       if (request.url === "/semantic-html-clipboard.js") {
         response.setHeader("Content-Type", "text/javascript; charset=utf-8");
-        response.end(semanticClipboardJs);
+        response.end(outputFiles[0]!.text);
         return;
       }
       response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -66,11 +63,13 @@ describe("Markdown preview rich-text copy", () => {
             --text-primary: #eeeeee;
           }
           ${css}
+          .important { font-weight: 650; font-style: italic; color: red; }
         </style>
         <div class="markdownPreview" data-markdown-preview>
           <div class="markdownRendered" data-markdown-rendered>
             <table><thead><tr><th>model</th><th>n</th></tr></thead></table>
             <p>Inline <code>code</code></p>
+            <ol start="5"><li><span class="important">Selected words</span></li></ol>
             <p class="math-preview">Value ${mathHtml}</p>
             <pre><code>block code</code></pre>
           </div>
@@ -152,9 +151,9 @@ describe("Markdown preview rich-text copy", () => {
     });
 
     expect(copied.html).toContain("<table>");
-    expect(copied.html).toContain("<th>model</th>");
+    expect(copied.html).toMatch(/<th\b[^>]*>model<\/th>/);
     expect(copied.html).not.toMatch(
-      /\s(?:background|bgcolor|class|color|fill|style|stroke)=/i,
+      /(?:background|bgcolor|class|color|fill|stroke)\s*[:=]/i,
     );
     expect(copied.text).toContain("model");
 
@@ -163,8 +162,20 @@ describe("Markdown preview rich-text copy", () => {
     const pastedHtml = await page.locator("#paste-target").innerHTML();
     expect(pastedHtml).toContain("<table>");
     expect(pastedHtml).not.toMatch(
-      /\s(?:background|bgcolor|class|color|fill|style|stroke)=/i,
+      /(?:background|bgcolor|class|color|fill|stroke)\s*[:=]/i,
     );
+    expect(copied.html).toMatch(
+      /<strong[^>]+><em>Selected words<\/em><\/strong>/,
+    );
+    const pasted = page
+      .locator("#paste-target ol li")
+      .getByText("Selected words", { exact: true });
+    expect(
+      await pasted.evaluate((node) => getComputedStyle(node).fontWeight),
+    ).toBe("650");
+    expect(
+      await pasted.evaluate((node) => getComputedStyle(node).fontStyle),
+    ).toBe("italic");
 
     const restoredHeader = await page
       .locator("th")
@@ -191,10 +202,10 @@ describe("Markdown preview rich-text copy", () => {
     });
 
     expect(html).toContain("<table>");
-    expect(html).toContain("<th>name</th>");
+    expect(html).toMatch(/<th\b[^>]*>name<\/th>/);
     expect(html).toContain("<td>new</td>");
     expect(html).not.toMatch(
-      /\s(?:background|bgcolor|class|color|fill|style|stroke)=/i,
+      /(?:background|bgcolor|class|color|fill|stroke)\s*[:=]/i,
     );
 
     await page.locator("#paste-target").click();
@@ -202,7 +213,7 @@ describe("Markdown preview rich-text copy", () => {
     const pastedHtml = await page.locator("#paste-target").innerHTML();
     expect(pastedHtml).toContain("<table>");
     expect(pastedHtml).not.toMatch(
-      /\s(?:background|bgcolor|class|color|fill|style|stroke)=/i,
+      /(?:background|bgcolor|class|color|fill|stroke)\s*[:=]/i,
     );
   });
 

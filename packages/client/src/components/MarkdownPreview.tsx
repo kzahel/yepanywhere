@@ -16,6 +16,7 @@ import {
   useCodeFenceRenderers,
 } from "../hooks/useCodeFenceRenderers";
 import { annotateGlossaryHtml } from "../lib/glossary/annotateGlossaryHtml";
+import { copySemanticHtmlSelectionToClipboard } from "../lib/semanticHtmlClipboard";
 import densityStyles from "./FileViewerDensityControls.module.css";
 import { IconButton } from "./ui/Button";
 import { useInlineCodeActions } from "../hooks/useInlineCodeActions";
@@ -201,6 +202,12 @@ export const MarkdownPreview = memo(
         <div
           className={`${styles.markdownRendered} ${codeFenceRootClass}`}
           data-markdown-rendered
+          onCopy={(event) =>
+            copySemanticHtmlSelectionToClipboard(
+              event.nativeEvent,
+              event.currentTarget,
+            )
+          }
           ref={renderedRef}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: server-rendered markdown is sanitized
           dangerouslySetInnerHTML={renderedMarkup}

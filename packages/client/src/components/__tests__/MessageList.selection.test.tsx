@@ -212,7 +212,12 @@ describe("MessageList selection and copy", () => {
 
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy text", "Quote reply", "New session"]);
+    ).toEqual([
+      "Copy text",
+      "Copy selection as rich text",
+      "Quote reply",
+      "New session",
+    ]);
     fireEvent.click(screen.getByRole("menuitem", { name: "New session" }));
     expect(onStartNewSessionFromSelection).toHaveBeenCalledWith(
       "> Selected text",
@@ -407,13 +412,18 @@ describe("MessageList selection and copy", () => {
     expect(nextCodeBlock?.scrollLeft).toBe(73);
   });
 
-  it("copies mixed turn selections as separate source snippets", () => {
+  it("copies a mixed turn selection as visible text and formatted HTML", () => {
     render(
       <MessageList
         messages={[
           userMessage("user-1", "user selected text"),
-          assistantMessage("assistant-1", "assistant selected text"),
+          assistantMessage("assistant-1", "**assistant selected text**"),
         ]}
+        markdownAugments={{
+          "assistant-1": {
+            html: "<p><strong>assistant selected text</strong></p>",
+          },
+        }}
       />,
     );
 
@@ -437,6 +447,12 @@ describe("MessageList selection and copy", () => {
     expect(setData).toHaveBeenCalledWith(
       "text/plain",
       "user selected text\n\nassistant selected text",
+    );
+    const html = setData.mock.calls.find(([type]) => type === "text/html")?.[1];
+    const body = new DOMParser().parseFromString(html ?? "", "text/html").body;
+    expect(body.textContent).toBe("user selected textassistant selected text");
+    expect(body.querySelector("strong")?.textContent).toBe(
+      "assistant selected text",
     );
   });
 
@@ -736,7 +752,12 @@ describe("MessageList selection and copy", () => {
     fireEvent.contextMenu(selectedElement, { clientX: 0, clientY: 0 });
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy text", "Quote reply", "New session"]);
+    ).toEqual([
+      "Copy text",
+      "Copy selection as rich text",
+      "Quote reply",
+      "New session",
+    ]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     selection?.removeAllRanges();
@@ -782,7 +803,7 @@ describe("MessageList selection and copy", () => {
     fireEvent.contextMenu(selectedElement, { clientX: 0, clientY: 0 });
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy text", "New session"]);
+    ).toEqual(["Copy text", "Copy selection as rich text", "New session"]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     selectAgain();

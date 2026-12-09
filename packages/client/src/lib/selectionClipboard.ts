@@ -39,6 +39,13 @@ export function getVisibleSelectionText(fragment: ParentNode & Node): string {
       return { content: node.textContent ?? "", boundary: 0 };
     const element = node instanceof Element ? node : null;
     if (element?.tagName === "BR") return { content: "\n", boundary: 0 };
+    if (element?.tagName === "TR") {
+      const cells = Array.from((element as HTMLTableRowElement).cells);
+      return {
+        content: cells.map((cell) => text(cell).content).join("\t"),
+        boundary: 1,
+      };
+    }
     let content = "";
     let previousBoundary = 0;
     for (const child of node.childNodes) {

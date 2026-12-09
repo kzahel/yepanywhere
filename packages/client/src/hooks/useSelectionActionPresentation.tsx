@@ -282,7 +282,7 @@ export function useSelectionActionPresentation({
         snapshot.ranges,
       );
       if (!payload) return false;
-      void writeClipboardRichText(payload.html, payload.text);
+      void writeClipboardRichText(payload.html, selectionText(snapshot));
       return true;
     },
     [applyQuoteAnchors, capture.dismiss, onStartNewSessionFromSelection],
@@ -305,6 +305,12 @@ export function useSelectionActionPresentation({
             activateSelectionAction("source", snapshot);
           },
         });
+      actions.push({
+        label: t("sessionCopySelectionRich"),
+        onSelect: () => {
+          activateSelectionAction("rich", snapshot);
+        },
+      });
       if (onQuoteSelection && !selectionUsesSessionFileCommentMode(snapshot)) {
         actions.push({
           label: t("sessionQuoteSelection" as never),

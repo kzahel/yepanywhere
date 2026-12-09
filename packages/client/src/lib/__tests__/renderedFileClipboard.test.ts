@@ -27,7 +27,10 @@ describe("getRenderedFileClipboardPayload", () => {
         "docs/guide.md",
         fileResponse({ renderedMarkdownHtml: "<h1>Guide</h1>" }),
       ),
-    ).toEqual({ html: "<h1>Guide</h1>", text: "Guide" });
+    ).toEqual({
+      html: expect.stringMatching(/<h1\b[^>]*>Guide<\/h1>/),
+      text: "Guide",
+    });
   });
 
   it("copies an HTML document body without active content", () => {
@@ -45,7 +48,10 @@ describe("getRenderedFileClipboardPayload", () => {
       }),
     );
 
-    expect(payload).toEqual({ html: "<h1>Report</h1>", text: "Report" });
+    expect(payload).toEqual({
+      html: expect.stringMatching(/<h1\b[^>]*>Report<\/h1>/),
+      text: "Report",
+    });
   });
 
   it("does not offer a rendered payload for source-only files", () => {

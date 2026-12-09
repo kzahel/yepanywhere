@@ -18,6 +18,7 @@ import {
 } from "../lib/markdownSelectionCopy";
 import { createCommentAnchor, type CommentAnchor } from "../lib/commentAnchors";
 import { getSelectionPlainText } from "../lib/selectionClipboard";
+import { getSemanticHtmlClipboardPayload } from "../lib/semanticHtmlClipboard";
 
 const TRANSCRIPT_SELECTION_ACTIVE_ATTRIBUTE =
   "data-session-transcript-selection-active";
@@ -355,6 +356,11 @@ export function useSelectionActionCapture({
       if (selectionRoot) {
         const snippets = extractMarkdownSnippetsFromSelection(selectionRoot);
         if (snippets.length === 0) return;
+        const rich = getSemanticHtmlClipboardPayload(
+          selectionRoot,
+          snippets.map(({ range }) => range),
+        );
+        if (rich) event.clipboardData.setData("text/html", rich.html);
         event.clipboardData.setData(
           "text/plain",
           getSelectionPlainText(snippets),

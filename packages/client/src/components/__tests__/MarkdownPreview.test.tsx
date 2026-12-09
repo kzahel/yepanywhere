@@ -4,7 +4,6 @@ import {
   render as renderComponent,
   screen,
 } from "@testing-library/react";
-import type { ClipboardEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownPreview } from "../MarkdownPreview";
 import { I18nProvider } from "../../i18n";
@@ -46,18 +45,13 @@ describe("MarkdownPreview", () => {
     cleanup();
   });
 
-  it("leaves copy ownership to the containing document viewer", () => {
-    const handleCopy = vi.fn((event: ClipboardEvent) => {
-      expect(event.defaultPrevented).toBe(false);
-    });
+  it("copies the rendered selection as a semantic table", () => {
     render(
-      <div onCopy={handleCopy}>
-        <MarkdownPreview
-          html={
-            '<table class="source-table"><tbody><tr><th style="color: red">Header</th></tr></tbody></table>'
-          }
-        />
-      </div>,
+      <MarkdownPreview
+        html={
+          '<table class="source-table"><tbody><tr><th style="color: red">Header</th></tr></tbody></table>'
+        }
+      />,
     );
     const preview = screen.getByRole("region", { name: "Markdown preview" });
     const rendered = preview.querySelector("[data-markdown-rendered]");
@@ -73,8 +67,13 @@ describe("MarkdownPreview", () => {
       clipboardData: { setData },
     });
 
-    expect(handleCopy).toHaveBeenCalledOnce();
-    expect(setData).not.toHaveBeenCalled();
+    expect(setData).toHaveBeenCalledWith("text/plain", "Header");
+    expect(setData).toHaveBeenCalledWith(
+      "text/html",
+      expect.stringMatching(
+        /<table><tbody><tr><th\b[^>]*>Header<\/th><\/tr><\/tbody><\/table>/,
+      ),
+    );
   });
 
   it("preserves imperatively mounted media when the HTML is unchanged", () => {

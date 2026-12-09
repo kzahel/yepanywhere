@@ -760,7 +760,7 @@ describe("FileViewer", () => {
     fireEvent.contextMenu(selectedLine, { clientX: 0, clientY: 0 });
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy text", "New session"]);
+    ).toEqual(["Copy text", "Copy selection as rich text", "New session"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "New session" }));
 
     expect(getNewSessionPrefill(LOCAL_CLIENT_SUMMARY_SOURCE_KEY)).toBe(
@@ -1209,6 +1209,22 @@ describe("FileViewer", () => {
       fireEvent.mouseMove(copyText);
       expect(document.getSelection()?.toString()).toContain("Title");
       expect(document.getSelection()?.toString()).toContain("Selected text");
+      const setData = vi.fn();
+      fireEvent.copy(selectAll, { clipboardData: { setData } });
+      expect(setData).toHaveBeenCalledWith(
+        "text/plain",
+        "Title\n\nSelected text",
+      );
+      expect(setData).toHaveBeenCalledWith(
+        "text/html",
+        expect.stringMatching(/<h1\b[^>]*>Title<\/h1><p>Selected text<\/p>/),
+      );
+      fireEvent.contextMenu(
+        screen.getByRole("button", { name: "Copy content" }),
+      );
+      expect(
+        screen.getByRole("menuitem", { name: "Copy rendered contents" }),
+      ).toBeTruthy();
     } finally {
       await act(async () => {
         localStorage.removeItem(UI_KEYS.selectionTextCopyActionEnabled);
