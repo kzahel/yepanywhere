@@ -408,4 +408,64 @@ describe("remote recovery ownership", () => {
     });
     expect(sockets).toHaveLength(1);
   });
+
+  it("retries transient server_offline during relay auto-resume before showing HostOfflineModal", async () => {
+    vi.mocked(openRelayClientSocket).mockClear();
+    let offlineRemaining = 1;
+    vi.mocked(openRelayClientSocket).mockImplementation(async () => {
+      if (offlineRemaining > 0) {
+        offlineRemaining -= 1;
+        throw new Error("server_offline");
+      }
+      const socket = new ScriptedResumeSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    });
+
+    render(<App />);
+    await flush();
+    expect(openRelayClientSocket).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("button", { name: "hostOfflineRetry" }),
+    ).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    await flush();
+    expect(openRelayClientSocket).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("attached")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "hostOfflineRetry" }),
+    ).toBeNull();
+  });
+
+  it("surfaces HostOfflineModal after exhausting brief server_offline retries", async () => {
+    vi.mocked(openRelayClientSocket).mockClear();
+    vi.mocked(openRelayClientSocket).mockRejectedValue(
+      new Error("server_offline"),
+    );
+
+    render(<App />);
+    await flush();
+    expect(openRelayClientSocket).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    await flush();
+    expect(openRelayClientSocket).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByRole("button", { name: "hostOfflineRetry" }),
+    ).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    });
+    await flush();
+    expect(openRelayClientSocket).toHaveBeenCalledTimes(3);
+    expect(
+      screen.getByRole("button", { name: "hostOfflineRetry" }),
+    ).toBeTruthy();
+  });
 });

@@ -336,6 +336,42 @@ function getSecureSourceTransport(
   );
 }
 
+/**
+ * Brief delays for retrying transient `server_offline` during relay auto-resume.
+ * A server keeps one waiting socket on the relay; when another client claims it,
+ * re-registration takes ~125-500 ms. Retrying twice (~1.1 s total) absorbs that
+ * refill gap without hiding a genuinely offline host.
+ */
+const AUTO_RESUME_SERVER_OFFLINE_RETRY_DELAYS_MS = [350, 750] as const;
+
+async function openRelaySocketForAutoResume(
+  options: { relayUrl: string; relayUsername: string },
+  isCurrent: () => boolean,
+): Promise<WebSocket> {
+  let attemptIndex = 0;
+  for (;;) {
+    try {
+      return await openRelayClientSocket(options);
+    } catch (err) {
+      const delayMs = AUTO_RESUME_SERVER_OFFLINE_RETRY_DELAYS_MS[attemptIndex];
+      if (
+        delayMs === undefined ||
+        categorizeResumeError(err) !== "server_offline" ||
+        !isCurrent()
+      ) {
+        throw err;
+      }
+      attemptIndex += 1;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, delayMs);
+      });
+      if (!isCurrent()) {
+        throw new ConnectionAttemptSupersededError();
+      }
+    }
+  }
+}
+
 export function RemoteConnectionProvider({ children }: Props) {
   // Load stored credentials synchronously to determine initial state
   const location = useLocation();
@@ -1218,10 +1254,13 @@ export function RemoteConnectionProvider({ children }: Props) {
           setCurrentRelayUrl(relayUrl);
 
           // 1. Connect to the relay and claim the server's waiting socket.
-          const ws = await openRelayClientSocket({
-            relayUrl,
-            relayUsername,
-          });
+          const ws = await openRelaySocketForAutoResume(
+            {
+              relayUrl,
+              relayUsername,
+            },
+            () => isCurrentConnectionAttempt(attempt),
+          );
           if (!isCurrentConnectionAttempt(attempt)) {
             ws.close();
             throw new ConnectionAttemptSupersededError();
