@@ -81,12 +81,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    if (
-      typeof localStorage !== "undefined" &&
-      typeof localStorage.setItem === "function"
-    ) {
-      localStorage.setItem(UI_KEYS.locale, locale);
-    }
     document.documentElement.lang = locale;
   }, [locale]);
 
@@ -108,7 +102,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,
-      setLocale: setLocaleState,
+      setLocale: (next) => {
+        if (
+          typeof localStorage !== "undefined" &&
+          typeof localStorage.setItem === "function"
+        ) {
+          localStorage.setItem(UI_KEYS.locale, next);
+        }
+        setLocaleState(next);
+      },
       t: (key, vars) => {
         const activeMessages = messages[locale] ?? defaultMessages;
         let text = String(activeMessages[key] ?? defaultMessages[key]);

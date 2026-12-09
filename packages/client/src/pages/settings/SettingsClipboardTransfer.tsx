@@ -3,16 +3,12 @@ import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
 import { useI18n } from "../../i18n";
-import {
-  applyBrowserSettingsBackup,
-  captureBrowserSettings,
-} from "../../lib/browserSettingsBackup";
+import { captureBrowserSettings } from "../../lib/browserSettingsBackup";
 import { writeClipboardText } from "../../lib/clipboard";
 import {
   type ClientSettingChange,
   ClientSettingsDocumentError,
-  type ParsedClientSettings,
-  clientSettingsAsBackup,
+  applyClientSettingChanges,
   diffClientSettings,
   formatClientSettingsDocument,
   parseClientSettingsDocument,
@@ -24,7 +20,8 @@ const KEY_PREFIX = "yep-anywhere-";
 /** Where the user must move text by hand because the clipboard is denied. */
 type ManualText = { mode: "copy"; text: string } | { mode: "paste" };
 
-interface Preview extends ParsedClientSettings {
+interface Preview {
+  sourceHost: string;
   changes: ClientSettingChange[];
 }
 
@@ -51,6 +48,7 @@ export function SettingsClipboardTransfer() {
   const [pastedText, setPastedText] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [ignoredKeys, setIgnoredKeys] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const problemMessage = (problem: ClientSettingsDocumentError["problem"]) => {
@@ -67,19 +65,18 @@ export function SettingsClipboardTransfer() {
 
   const review = (text: string) => {
     try {
-      const parsed = parseClientSettingsDocument(text);
-      const changes = diffClientSettings(
-        captureBrowserSettings(),
-        parsed.document.settings,
-      );
+      const current = captureBrowserSettings();
+      const parsed = parseClientSettingsDocument(text, current);
+      const changes = diffClientSettings(current, parsed.document.settings);
       setManual(null);
+      setIgnoredKeys(parsed.ignoredKeys);
       setPastedText("");
       if (changes.length === 0) {
         setPreview(null);
         setStatus(t("settingsClipboardNoChanges"));
         return;
       }
-      setPreview({ ...parsed, changes });
+      setPreview({ sourceHost: parsed.document.sourceHost, changes });
     } catch (caught) {
       if (!(caught instanceof ClientSettingsDocumentError)) throw caught;
       setError(problemMessage(caught.problem));
@@ -88,14 +85,13 @@ export function SettingsClipboardTransfer() {
 
   const handleCopy = async () => {
     setError(null);
+    setIgnoredKeys([]);
     setPreview(null);
     const values = captureBrowserSettings();
     const text = formatClientSettingsDocument(values, window.location.host);
     if (await writeClipboardText(text)) {
       setManual(null);
-      setStatus(
-        t("settingsClipboardCopied", { count: Object.keys(values).length }),
-      );
+      setStatus(t("settingsClipboardCopied"));
       return;
     }
     setManual({ mode: "copy", text });
@@ -104,6 +100,7 @@ export function SettingsClipboardTransfer() {
 
   const handlePaste = async () => {
     setError(null);
+    setIgnoredKeys([]);
     setStatus(null);
     setPreview(null);
     const text = await readClipboardText();
@@ -119,7 +116,7 @@ export function SettingsClipboardTransfer() {
     if (!preview) return;
     setError(null);
     try {
-      applyBrowserSettingsBackup(clientSettingsAsBackup(preview.document));
+      applyClientSettingChanges(preview.changes);
       window.location.reload();
     } catch {
       setError(t("settingsBackupLoadFailed"));
@@ -197,7 +194,7 @@ export function SettingsClipboardTransfer() {
           <span className={styles.status}>
             {t("settingsClipboardPreviewSummary", {
               count: preview.changes.length,
-              source: preview.document.sourceHost || "?",
+              source: preview.sourceHost || "?",
             })}
           </span>
           <ul
@@ -218,13 +215,6 @@ export function SettingsClipboardTransfer() {
               </li>
             ))}
           </ul>
-          {preview.ignoredKeys.length > 0 && (
-            <span className={styles.status}>
-              {t("settingsClipboardIgnored", {
-                count: preview.ignoredKeys.length,
-              })}
-            </span>
-          )}
           <div className={styles.buttons}>
             <Button
               variant="primary"
@@ -242,6 +232,14 @@ export function SettingsClipboardTransfer() {
       {/* Always mounted, so a result after a failed try is announced. */}
       <span className={styles.status} role="status">
         {error ? null : status}
+        {status && ignoredKeys.length > 0 ? " " : null}
+        {ignoredKeys.length > 0 && (
+          <span>
+            {t("settingsClipboardSkippedKeys", {
+              keys: ignoredKeys.map(displayKey).join(", "),
+            })}
+          </span>
+        )}
       </span>
       {error && (
         <Banner tone="error" compact>

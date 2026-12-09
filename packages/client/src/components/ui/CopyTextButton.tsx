@@ -17,7 +17,8 @@ import {
 import styles from "./CopyTextButton.module.css";
 
 interface Props {
-  text: string;
+  text: string | (() => string);
+  onCopyFailed?: (text: string) => void;
   label: string;
   className?: string;
   variant?: ButtonVariant;
@@ -38,6 +39,7 @@ export const CopyTextButton = memo(function CopyTextButton({
   copiedLabel = "Copied message text",
   showTextLabel = false,
   onClick,
+  onCopyFailed,
   ...attributes
 }: Props) {
   const [copied, setCopied] = useState(false);
@@ -56,9 +58,11 @@ export const CopyTextButton = memo(function CopyTextButton({
   const handleCopy = useCallback(
     async (event: ReactMouseEvent<HTMLButtonElement>) => {
       onClick?.(event);
-      const success = await writeClipboardText(text);
+      const value = typeof text === "function" ? text() : text;
+      const success = await writeClipboardText(value);
       if (!success) {
-        console.error(`Failed to copy text for ${label}`);
+        if (onCopyFailed) onCopyFailed(value);
+        else console.error(`Failed to copy text for ${label}`);
         return;
       }
 
@@ -71,7 +75,7 @@ export const CopyTextButton = memo(function CopyTextButton({
         setCopied(false);
       }, 1800);
     },
-    [label, onClick, text],
+    [label, onClick, onCopyFailed, text],
   );
 
   const tooltip = useTextTooltipAttributes(copied ? copiedLabel : label);

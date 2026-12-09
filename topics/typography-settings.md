@@ -55,6 +55,13 @@ while the Appearance pane is open. **Revert** restores it, including each
 row's font source, italic companion and axis values. **Factory defaults**
 resets the typography controls.
 
+The **Copy typography** icon beside the heading copies the four font rows,
+their WebFont sources and axes, size offsets, and spacing. Use **Paste
+settings** on the receiving browser to preview and apply them. An unset
+control takes that browser’s default. Other appearance settings keep their
+values. A WebFont that points to a local device or network stays on that
+device. See the [clipboard contract](settings-ui-placement.md#explicit-browser-settings-transfer).
+
 Browser settings persist across reloads. **Save from this browser** copies
 the preferences into the server slot. **Apply to this browser** restores
 those preferences and reloads the page. The slot stores font URLs and

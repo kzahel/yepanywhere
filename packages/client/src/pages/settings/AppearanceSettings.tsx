@@ -134,6 +134,7 @@ import {
 } from "../../hooks/useTooltipAppearance";
 import { useWiderConversationActivityPreviews } from "../../hooks/useWiderConversationActivityPreviews";
 import { useWorkflowTags } from "../../hooks/useWorkflowTags";
+import { TypographySettingsHeading } from "./TypographySettingsHeading";
 import { FilePreviewSettings } from "./FilePreviewSettings";
 import { duckDbPreview, useDuckDbPreview } from "../../lib/duckDbPreview";
 import { useUnicodeProseMathSetting } from "../../hooks/useUnicodeProseMathSetting";
@@ -1325,9 +1326,7 @@ export function AppearanceSettings() {
         >
           <div className={styles.panel}>
             <div className={styles.controls}>
-              <div className={rowsStyles.itemInfo} data-settings-info>
-                <strong>{t("appearanceOutputTypographyTitle")}</strong>
-              </div>
+              <TypographySettingsHeading />
               <AppearanceFontPicker
                 label={t("appearanceOutputUiFontLabel")}
                 value={outputUiFont}

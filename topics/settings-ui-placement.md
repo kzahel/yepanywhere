@@ -129,8 +129,9 @@ already survive and are not duplicated into the transfer slot.
 
 The client owns an explicit allowlist. Browser identity, relay/auth and speech
 credentials, source-scoped state, drafts, cache contents and runtime
-measurements, hardware device ids, recent-project history, and legacy migration
-keys never enter the server copy. Hosted clients show the controls only when
+measurements, hardware device ids, and recent-project history stay local.
+Legacy keys that still supply a live portable preference travel with its
+current key. Hosted clients show the controls only when
 the connected server advertises `browser-settings-backup`; older servers retain
 the ordinary local settings behavior.
 
@@ -139,21 +140,28 @@ servers. **Copy settings between servers**, beneath the slot controls, moves
 the same allowlisted set as text instead. It is purely client-side, so it
 shows for every resolved principal regardless of server capabilities.
 
-- **Copy settings** writes one JSON document,
-  `{ kind: "ya-client-settings", version: 1, sourceHost, copiedAt, settings }`,
-  to the clipboard. `sourceHost` is the copying page's host, shown only as a
-  label. Where clipboard write is unavailable (plain-HTTP origins), the text
-  appears in a read-only field for manual copying.
-- **Paste settings** reads the clipboard; where reading is unavailable or
-  denied, it opens a text field and **Review changes** instead. Text that is
-  not such a document, or names a newer version, is refused with a message.
-  Keys outside this client's allowlist are dropped, never applied, and
-  counted in the preview; a non-string value refuses the whole document.
-- The preview lists every portable setting whose value would change, with
-  `default` for an unset value. Applying replaces the whole portable set
-  exactly as **Apply to this browser** does, including resetting portable
-  keys the copy lacks, and then reloads. Nothing changes until the user
-  applies, and an already matching copy reports so without a preview.
+- **Copy settings** includes every portable key known to the sender.
+  **Copy typography** uses the same format for the Typography controls.
+  Both write a `ya-client-settings` JSON document with `version: 2`,
+  `sourceHost` (a display label), `copiedAt`, and a `settings` object.
+  If clipboard access fails, copy or paste the text in the field provided.
+- Each string in `settings` is a stored override. An explicit `null` removes
+  the override so the receiving browser uses its own default. An omitted key
+  keeps its current value. This also lets a newer preference survive a full
+  copy from an older client. Version 1 copies contain only stored strings.
+  Paste applies the entries they contain and leaves other preferences alone.
+- Classify each new browser setting as portable or non-portable. The registry
+  test checks coverage. Device and network configuration stays out in both
+  directions, including microphone and host IDs, speech backends, emulator
+  streaming parameters, upload quality and local cache budgets. Clipboard
+  transfer also protects WebFonts with a device-local source or italic URL
+  and their active font selection.
+- **Paste settings** previews changes before applying them and reloading.
+  It names skipped keys even when all recognized settings already match.
+  A newer key, including one set to `null`, leaves the rest of the copy
+  usable. **Switch host** lets the user reconnect through the relay and
+  retry with an updated client. An unsupported document version or an
+  invalid value for a recognized portable key prevents application.
 
 Server-persisted `clientDefaults` and every other server setting stay out of
 the text: they configure one host, and server-settings transfer is not

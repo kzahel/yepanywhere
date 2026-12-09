@@ -13,11 +13,14 @@ import { formatClientSettingsDocument } from "../../../lib/clientSettingsClipboa
 import { BROWSER_LOCAL_KEYS, UI_KEYS } from "../../../lib/storageKeys";
 import { SettingsClipboardTransfer } from "../SettingsClipboardTransfer";
 
+import { TypographySettingsHeading } from "../TypographySettingsHeading";
+
 const reload = vi.fn();
 
 function renderTransfer() {
   return render(
     <I18nProvider>
+      <TypographySettingsHeading />
       <SettingsClipboardTransfer />
     </I18nProvider>,
   );
@@ -54,17 +57,14 @@ describe("SettingsClipboardTransfer", () => {
     renderTransfer();
     fireEvent.click(screen.getByRole("button", { name: "Copy settings" }));
 
-    // I18nProvider stores the locale, which is portable too.
-    expect(
-      await screen.findByText("Copied to the clipboard, settings: 2"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Portable settings copied")).toBeTruthy();
     const copied = JSON.parse(writeText.mock.calls[0]?.[0] as string);
     expect(copied).toMatchObject({
       kind: "ya-client-settings",
-      version: 1,
+      version: 2,
       sourceHost: "linux:3400",
     });
-    expect(copied.settings).toEqual({
+    expect(copied.settings).toMatchObject({
       [UI_KEYS.locale]: localStorage.getItem(UI_KEYS.locale),
       [UI_KEYS.theme]: "verydark",
     });
@@ -92,7 +92,6 @@ describe("SettingsClipboardTransfer", () => {
     renderTransfer();
     const text = formatClientSettingsDocument(
       {
-        [UI_KEYS.locale]: localStorage.getItem(UI_KEYS.locale) ?? "",
         [UI_KEYS.theme]: "verydark",
       },
       "windows:3400",
@@ -120,6 +119,47 @@ describe("SettingsClipboardTransfer", () => {
       "secret",
     );
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("pastes typography alone and reports unknown keys even when nothing else changes", async () => {
+    localStorage.setItem(UI_KEYS.tooltipFontSizeOffset, "2");
+    renderTransfer();
+    fireEvent.click(screen.getByRole("button", { name: "Copy typography" }));
+    const field = await screen.findByLabelText<HTMLTextAreaElement>(
+      "Copied settings text",
+    );
+    const copied = JSON.parse(field.value);
+    expect(copied.settings).toMatchObject({
+      [UI_KEYS.tooltipFontSizeOffset]: "2",
+      [UI_KEYS.titleFont]: null,
+    });
+    expect(copied.settings).not.toHaveProperty(UI_KEYS.theme);
+    copied.settings["future-typography"] = null;
+    copied.settings[UI_KEYS.emulatorMaxWidth] = null;
+    setClipboard({
+      readText: vi.fn().mockResolvedValue(JSON.stringify(copied)),
+    });
+    localStorage.setItem(UI_KEYS.theme, "dark");
+    localStorage.setItem(UI_KEYS.emulatorMaxWidth, "720");
+    localStorage.setItem(UI_KEYS.titleFont, "webfont");
+    localStorage.removeItem(UI_KEYS.tooltipFontSizeOffset);
+    fireEvent.click(screen.getByRole("button", { name: "Paste settings" }));
+    expect(
+      await screen.findByText(/future-typography.*Switch host/),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply to this browser" }),
+    );
+    expect(localStorage.getItem(UI_KEYS.titleFont)).toBeNull();
+    expect(localStorage.getItem(UI_KEYS.tooltipFontSizeOffset)).toBe("2");
+    expect(localStorage.getItem(UI_KEYS.theme)).toBe("dark");
+    expect(localStorage.getItem(UI_KEYS.emulatorMaxWidth)).toBe("720");
+    fireEvent.click(screen.getByRole("button", { name: "Paste settings" }));
+    expect(await screen.findByText(/already match/)).toBeTruthy();
+    expect(screen.getByText(/future-typography.*Switch host/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Apply to this browser" }),
+    ).toBeNull();
   });
 
   it("accepts typed text when clipboard read is denied", async () => {
