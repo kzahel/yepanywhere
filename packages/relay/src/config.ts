@@ -1,5 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_RELAY_WAITING_POOL_SIZE } from "@yep-anywhere/shared";
 import { type TrustedProxy, parseTrustedProxies } from "./client-ip.js";
 import type { LogConfig, LogLevel } from "./logger.js";
 import {
@@ -16,6 +17,9 @@ export interface RelayTelemetryRuntimeConfig {
 
 export const DEFAULT_RELAY_WEBSOCKET_MAX_MESSAGE_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_PAIR_FIRST_MESSAGE_TIMEOUT_MS = 20_000;
+export const DEFAULT_PENDING_CLIENT_TIMEOUT_MS = 2_500;
+export const DEFAULT_PENDING_CLIENT_MAX_PER_KEY = 16;
+export const DEFAULT_RECENT_CLAIM_WINDOW_MS = 5_000;
 
 export interface RelayConfig {
   /** Port for the relay server (default: 4400) */
@@ -32,6 +36,14 @@ export interface RelayConfig {
   pongTimeoutMs: number;
   /** Close a pair whose client sends nothing within this window (0 disables). */
   pairFirstMessageTimeoutMs: number;
+  /** Number of standby waiting sockets accepted per pool-capable server/channel. */
+  waitingPoolSize: number;
+  /** How long to hold a colliding client while a recently-claimed server refills (0 disables). */
+  pendingClientTimeoutMs: number;
+  /** Maximum queued colliding clients per (username, channel). */
+  pendingClientMaxPerKey: number;
+  /** Window after a claim during which a server is treated as actively refilling. */
+  recentClaimWindowMs: number;
   /** Days of inactivity before username can be reclaimed (default: 90) */
   reclaimDays: number;
   /** Pending unauthenticated WebSocket connections allowed per source IP. */
@@ -105,6 +117,22 @@ export function loadConfig(): RelayConfig {
     pairFirstMessageTimeoutMs: getEnvNumber(
       "RELAY_PAIR_FIRST_MESSAGE_TIMEOUT_MS",
       DEFAULT_PAIR_FIRST_MESSAGE_TIMEOUT_MS,
+    ),
+    waitingPoolSize: getEnvNumber(
+      "RELAY_WAITING_POOL_SIZE",
+      DEFAULT_RELAY_WAITING_POOL_SIZE,
+    ),
+    pendingClientTimeoutMs: getEnvNumber(
+      "RELAY_PENDING_CLIENT_TIMEOUT_MS",
+      DEFAULT_PENDING_CLIENT_TIMEOUT_MS,
+    ),
+    pendingClientMaxPerKey: getEnvNumber(
+      "RELAY_PENDING_CLIENT_MAX_PER_KEY",
+      DEFAULT_PENDING_CLIENT_MAX_PER_KEY,
+    ),
+    recentClaimWindowMs: getEnvNumber(
+      "RELAY_RECENT_CLAIM_WINDOW_MS",
+      DEFAULT_RECENT_CLAIM_WINDOW_MS,
     ),
     reclaimDays: getEnvNumber("RELAY_RECLAIM_DAYS", 90),
     unauthenticatedConnectionLimitPerIp: getEnvNumber(

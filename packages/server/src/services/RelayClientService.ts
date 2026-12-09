@@ -12,6 +12,7 @@
 
 import {
   DEFAULT_RELAY_CHANNEL,
+  RELAY_WAITING_POOL_CAPABILITY,
   SPEECH_RELAY_CHANNEL,
   type RelayChannel,
   type RelayServerRegister,
@@ -129,19 +130,27 @@ function readKeepaliveProfile(): RelayKeepaliveProfile {
   throw new Error("YEP_RELAY_KEEPALIVE_PROFILE must be default or battery");
 }
 
+const MAX_WAITING_POOL_SIZE = 4;
+
+interface WaitingSlotKeepalive {
+  pingInterval: ReturnType<typeof setInterval> | null;
+  pongTimeout: ReturnType<typeof setTimeout> | null;
+  lastPingTime: number | null;
+  pendingPong: Buffer | null;
+}
+
 export class RelayClientService {
-  /** WebSocket that has completed registration and is waiting for a client */
-  private waitingWs: WebSocket | null = null;
-  /** WebSocket that is currently connecting/registering (not yet waiting) */
-  private connectingWs: WebSocket | null = null;
+  /** Registered sockets currently waiting on the relay, each with its keepalive state. */
+  private waitingSockets = new Map<WebSocket, WaitingSlotKeepalive>();
+  /** Sockets currently connecting/registering, mapped to any registration deadline timer. */
+  private connectingSockets = new Map<
+    WebSocket,
+    ReturnType<typeof setTimeout> | null
+  >();
+  private targetPoolSize = 1;
   private backoff: ExponentialBackoff;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private registrationTimer: ReturnType<typeof setTimeout> | null = null;
-  private pingInterval: ReturnType<typeof setInterval> | null = null;
-  private pongTimeout: ReturnType<typeof setTimeout> | null = null;
-  private lastPingTime: number | null = null;
   private pingSequence = 0;
-  private pendingPong: Buffer | null = null;
   private state: RelayClientState = {
     status: "disconnected",
     reconnectAttempts: 0,
@@ -182,21 +191,22 @@ export class RelayClientService {
    */
   stop(): void {
     this.enabled = false;
+    this.targetPoolSize = 1;
     this.clearReconnectTimer();
-    this.clearRegistrationTimer();
-    this.stopKeepalive();
 
-    if (this.connectingWs) {
-      if (this.config?.strictPeerHandoff) this.connectingWs.terminate();
-      else this.connectingWs.close();
-      this.connectingWs = null;
+    for (const [ws, timer] of this.connectingSockets.entries()) {
+      if (timer) clearTimeout(timer);
+      if (this.config?.strictPeerHandoff) ws.terminate();
+      else ws.close();
     }
+    this.connectingSockets.clear();
 
-    if (this.waitingWs) {
-      if (this.config?.strictPeerHandoff) this.waitingWs.terminate();
-      else this.waitingWs.close();
-      this.waitingWs = null;
+    for (const [ws, keepalive] of this.waitingSockets.entries()) {
+      this.clearSlotKeepalive(keepalive);
+      if (this.config?.strictPeerHandoff) ws.terminate();
+      else ws.close();
     }
+    this.waitingSockets.clear();
 
     this.updateState({ status: "disconnected", reconnectAttempts: 0 });
   }
@@ -233,10 +243,35 @@ export class RelayClientService {
     this.start({ ...this.config, username });
   }
 
+  private fillPool(): void {
+    if (!this.enabled || !this.config) return;
+    while (
+      this.waitingSockets.size + this.connectingSockets.size <
+      this.targetPoolSize
+    ) {
+      this.connect();
+    }
+  }
+
+  private registrationCapabilities(): string[] | undefined {
+    const configured = this.config?.capabilities;
+    if (this.config?.strictPeerHandoff) {
+      return configured;
+    }
+    if (!configured || configured.length === 0) {
+      return [RELAY_WAITING_POOL_CAPABILITY];
+    }
+    return configured.includes(RELAY_WAITING_POOL_CAPABILITY)
+      ? configured
+      : [...configured, RELAY_WAITING_POOL_CAPABILITY];
+  }
+
   private connect(): void {
     if (!this.enabled || !this.config) return;
 
-    this.updateState({ status: "connecting" });
+    if (this.waitingSockets.size === 0) {
+      this.updateState({ status: "connecting" });
+    }
 
     try {
       const ws = new WebSocket(this.config.relayUrl, {
@@ -249,7 +284,7 @@ export class RelayClientService {
           ? { perMessageDeflate: false, handshakeTimeout: 10_000 }
           : {}),
       });
-      this.connectingWs = ws;
+      this.connectingSockets.set(ws, null);
 
       ws.on("open", () => {
         this.handleOpen(ws);
@@ -277,13 +312,16 @@ export class RelayClientService {
   }
 
   private handleOpen(ws: WebSocket): void {
-    if (ws !== this.connectingWs || !this.config) return;
+    if (!this.connectingSockets.has(ws) || !this.config) return;
 
     console.log(`[RelayClient] Connected to relay: ${this.config.relayUrl}`);
-    this.updateState({ status: "registering" });
+    if (this.waitingSockets.size === 0) {
+      this.updateState({ status: "registering" });
+    }
 
     // Send registration message
     const channel = this.config.channel ?? DEFAULT_RELAY_CHANNEL;
+    const capabilities = this.registrationCapabilities();
     const register =
       channel === SPEECH_RELAY_CHANNEL
         ? ({
@@ -295,7 +333,7 @@ export class RelayClientService {
             resumeProtocolVersion: this.config.resumeProtocolVersion,
             renderProtocolVersion: this.config.renderProtocolVersion,
             remoteCompatibilityLevel: this.config.remoteCompatibilityLevel,
-            capabilities: this.config.capabilities,
+            capabilities,
           } satisfies RelayServerChannelRegister)
         : ({
             type: "server_register",
@@ -305,20 +343,23 @@ export class RelayClientService {
             resumeProtocolVersion: this.config.resumeProtocolVersion,
             renderProtocolVersion: this.config.renderProtocolVersion,
             remoteCompatibilityLevel: this.config.remoteCompatibilityLevel,
-            capabilities: this.config.capabilities,
+            capabilities,
           } satisfies RelayServerRegister);
     if (this.config.strictPeerHandoff) {
-      this.registrationTimer = setTimeout(() => {
-        if (ws === this.connectingWs) ws.terminate();
+      const registrationTimer = setTimeout(() => {
+        if (this.connectingSockets.has(ws)) ws.terminate();
       }, 10_000);
-      this.registrationTimer.unref();
+      registrationTimer.unref();
+      this.connectingSockets.set(ws, registrationTimer);
     }
     ws.send(JSON.stringify(register));
   }
 
   private handleMessage(ws: WebSocket, data: Buffer, isBinary: boolean): void {
-    if (ws !== this.connectingWs && ws !== this.waitingWs) return;
-    if (this.config?.strictPeerHandoff && ws === this.waitingWs) {
+    const isConnecting = this.connectingSockets.has(ws);
+    const isWaiting = this.waitingSockets.has(ws);
+    if (!isConnecting && !isWaiting) return;
+    if (this.config?.strictPeerHandoff && isWaiting) {
       this.handleClaimed(ws, data, isBinary);
       return;
     }
@@ -356,24 +397,42 @@ export class RelayClientService {
 
     // Handle relay protocol responses
     if (isRelayServerRegistered(parsed)) {
-      if (ws !== this.connectingWs) return;
-      this.clearRegistrationTimer();
+      if (!isConnecting) return;
+      this.clearConnectingSlot(ws);
       console.log(
         `[RelayClient] Registered with relay as: ${this.config?.username} (${this.config?.channel ?? DEFAULT_RELAY_CHANNEL})`,
       );
       // Transition from connecting to waiting
-      this.connectingWs = null;
-      this.waitingWs = ws;
+      const keepalive: WaitingSlotKeepalive = {
+        pingInterval: null,
+        pongTimeout: null,
+        lastPingTime: null,
+        pendingPong: null,
+      };
+      this.waitingSockets.set(ws, keepalive);
+      if (
+        !this.config?.strictPeerHandoff &&
+        typeof parsed.waitingPoolSize === "number" &&
+        Number.isInteger(parsed.waitingPoolSize) &&
+        parsed.waitingPoolSize >= 1
+      ) {
+        this.targetPoolSize = Math.min(
+          parsed.waitingPoolSize,
+          MAX_WAITING_POOL_SIZE,
+        );
+      }
       this.backoff.reset();
       this.updateState({ status: "waiting", reconnectAttempts: 0 });
-      // Start keepalive pings for waiting connections
-      this.startKeepalive(ws);
+      // Start keepalive pings for this waiting connection
+      this.startKeepalive(ws, keepalive);
+      // Fill any remaining standby slots advertised by the relay
+      this.fillPool();
       return;
     }
 
     if (isRelayServerRejected(parsed)) {
-      if (ws !== this.connectingWs) return;
-      this.clearRegistrationTimer();
+      if (!isConnecting) return;
+      this.clearConnectingSlot(ws);
       this.handleRejection(ws, parsed);
       return;
     }
@@ -422,7 +481,9 @@ export class RelayClientService {
     firstMessage: Buffer,
     isBinary: boolean,
   ): void {
-    if ((ws !== this.connectingWs && ws !== this.waitingWs) || !this.config) {
+    const isConnecting = this.connectingSockets.has(ws);
+    const keepalive = this.waitingSockets.get(ws);
+    if ((!isConnecting && !keepalive) || !this.config) {
       return;
     }
 
@@ -430,13 +491,14 @@ export class RelayClientService {
       `[RelayClient] Connection claimed by phone client (${this.config.channel ?? DEFAULT_RELAY_CHANNEL}), firstMessage: Buffer(${firstMessage.length}), isBinary: ${isBinary}`,
     );
 
-    // Stop keepalive for this connection (it's being handed off)
-    this.stopKeepalive();
-    this.clearRegistrationTimer();
-
     // Release this connection from registration/waiting ownership before handoff.
-    if (ws === this.connectingWs) this.connectingWs = null;
-    if (ws === this.waitingWs) this.waitingWs = null;
+    if (isConnecting) {
+      this.clearConnectingSlot(ws);
+    }
+    if (keepalive) {
+      this.clearSlotKeepalive(keepalive);
+      this.waitingSockets.delete(ws);
+    }
 
     // Remove all listeners before handoff - the new handler will attach its own
     // This prevents duplicate message processing
@@ -460,27 +522,27 @@ export class RelayClientService {
       }
     } else this.config.onRelayConnection(ws, firstMessage, isBinary);
 
-    // Immediately open a new waiting connection
-    this.connect();
+    // Immediately replenish the waiting pool
+    this.fillPool();
   }
 
   private handleClose(ws: WebSocket, code?: number, reason?: string): void {
     // Only handle close for connections we're managing
     // Claimed connections are handed off and managed elsewhere
-    if (ws === this.connectingWs) {
-      this.clearRegistrationTimer();
+    if (this.connectingSockets.has(ws)) {
+      this.clearConnectingSlot(ws);
       console.log("[RelayClient] Connecting socket closed");
-      this.connectingWs = null;
       this.scheduleReconnect();
       return;
     }
 
-    if (ws === this.waitingWs) {
+    const keepalive = this.waitingSockets.get(ws);
+    if (keepalive) {
       console.log(
         `[RelayClient] Connection closed (code ${code}${reason ? `: ${reason}` : ""})`,
       );
-      this.stopKeepalive();
-      this.waitingWs = null;
+      this.clearSlotKeepalive(keepalive);
+      this.waitingSockets.delete(ws);
       this.scheduleReconnect();
       return;
     }
@@ -490,7 +552,7 @@ export class RelayClientService {
 
   private handleError(ws: WebSocket, error: Error): void {
     // Only log errors for connections we're managing
-    if (ws !== this.waitingWs && ws !== this.connectingWs) return;
+    if (!this.waitingSockets.has(ws) && !this.connectingSockets.has(ws)) return;
 
     console.error("[RelayClient] WebSocket error:", error.message);
     // Close event will trigger reconnection
@@ -507,14 +569,16 @@ export class RelayClientService {
     console.log(
       `[RelayClient] Reconnecting in ${delay}ms (attempt ${attempts})`,
     );
-    this.updateState({
-      status: "disconnected",
-      reconnectAttempts: attempts,
-    });
+    if (this.waitingSockets.size === 0) {
+      this.updateState({
+        status: "disconnected",
+        reconnectAttempts: attempts,
+      });
+    }
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect();
+      this.fillPool();
     }, delay);
   }
 
@@ -524,9 +588,11 @@ export class RelayClientService {
       this.reconnectTimer = null;
     }
   }
-  private clearRegistrationTimer(): void {
-    if (this.registrationTimer) clearTimeout(this.registrationTimer);
-    this.registrationTimer = null;
+
+  private clearConnectingSlot(ws: WebSocket): void {
+    const timer = this.connectingSockets.get(ws);
+    if (timer) clearTimeout(timer);
+    this.connectingSockets.delete(ws);
   }
 
   private updateState(updates: Partial<RelayClientState>): void {
@@ -549,29 +615,30 @@ export class RelayClientService {
    * This is essential for detecting when the connection dies due to
    * network changes (e.g., laptop sleep/wake).
    */
-  private startKeepalive(ws: WebSocket): void {
-    this.stopKeepalive(); // Clear any existing keepalive
+  private startKeepalive(ws: WebSocket, keepalive: WaitingSlotKeepalive): void {
+    this.clearSlotKeepalive(keepalive);
 
-    this.pingInterval = setInterval(() => {
+    keepalive.pingInterval = setInterval(() => {
+      if (!this.waitingSockets.has(ws)) return;
       if (this.keepaliveProfile === "battery") {
         // The pending probe owns its deadline, including a delayed callback.
-        if (!this.pongTimeout) this.sendBatteryPing(ws);
+        if (!keepalive.pongTimeout) this.sendBatteryPing(ws, keepalive);
         return;
       }
       // Check for wall-clock drift (system was likely asleep)
       const now = Date.now();
       if (
-        this.lastPingTime !== null &&
-        now - this.lastPingTime > PING_INTERVAL_MS * 2
+        keepalive.lastPingTime !== null &&
+        now - keepalive.lastPingTime > PING_INTERVAL_MS * 2
       ) {
         console.log(
-          `[RelayClient] Detected clock drift (${now - this.lastPingTime}ms since last ping), connection likely stale`,
+          `[RelayClient] Detected clock drift (${now - keepalive.lastPingTime}ms since last ping), connection likely stale`,
         );
-        this.handleKeepaliveTimeout();
+        this.handleKeepaliveTimeout(ws);
         return;
       }
 
-      this.lastPingTime = now;
+      keepalive.lastPingTime = now;
 
       // Send ping
       try {
@@ -579,89 +646,92 @@ export class RelayClientService {
       } catch {
         // Ping failed, connection is dead
         console.log("[RelayClient] Ping failed, connection dead");
-        this.handleKeepaliveTimeout();
+        this.handleKeepaliveTimeout(ws);
         return;
       }
 
       // Set pong timeout
-      this.pongTimeout = setTimeout(() => {
+      keepalive.pongTimeout = setTimeout(() => {
         console.log("[RelayClient] Pong timeout, connection dead");
-        this.handleKeepaliveTimeout();
+        this.handleKeepaliveTimeout(ws);
       }, PONG_TIMEOUT_MS);
     }, PING_INTERVAL_MS);
   }
 
   /** Probe liveness after a scheduling gap instead of discarding a live socket. */
-  private sendBatteryPing(ws: WebSocket): void {
-    if (ws !== this.waitingWs) return;
+  private sendBatteryPing(
+    ws: WebSocket,
+    keepalive: WaitingSlotKeepalive,
+  ): void {
+    if (!this.waitingSockets.has(ws)) return;
     const sentAt = Date.now();
     const payload = Buffer.from(String(++this.pingSequence));
-    this.pendingPong = payload;
+    keepalive.pendingPong = payload;
     try {
       ws.ping(payload);
     } catch {
-      this.handleKeepaliveTimeout();
+      this.handleKeepaliveTimeout(ws);
       return;
     }
-    this.pongTimeout = setTimeout(() => {
-      this.pongTimeout = null;
+    keepalive.pongTimeout = setTimeout(() => {
+      keepalive.pongTimeout = null;
       if (Date.now() - sentAt > BATTERY_PONG_TIMEOUT_MS * 2) {
         // Sleep/stalls can delay the deadline too. Give a fresh probe its own
         // bounded budget; a pong for the previous probe cannot satisfy it.
-        this.sendBatteryPing(ws);
+        this.sendBatteryPing(ws, keepalive);
         return;
       }
-      this.handleKeepaliveTimeout();
+      this.handleKeepaliveTimeout(ws);
     }, BATTERY_PONG_TIMEOUT_MS);
   }
 
-  /**
-   * Stop the keepalive ping interval.
-   */
-  private stopKeepalive(): void {
-    if (this.pingInterval) {
-      clearInterval(this.pingInterval);
-      this.pingInterval = null;
+  private clearSlotKeepalive(keepalive: WaitingSlotKeepalive): void {
+    if (keepalive.pingInterval) {
+      clearInterval(keepalive.pingInterval);
+      keepalive.pingInterval = null;
     }
-    if (this.pongTimeout) {
-      clearTimeout(this.pongTimeout);
-      this.pongTimeout = null;
+    if (keepalive.pongTimeout) {
+      clearTimeout(keepalive.pongTimeout);
+      keepalive.pongTimeout = null;
     }
-    this.lastPingTime = null;
-    this.pendingPong = null;
+    keepalive.lastPingTime = null;
+    keepalive.pendingPong = null;
   }
 
   /**
    * Handle pong response from the relay.
    */
   private handlePong(ws: WebSocket, data: Buffer): void {
-    // Only handle pong for our waiting connection
-    if (ws !== this.waitingWs) return;
-    if (this.keepaliveProfile === "battery" && !this.pendingPong?.equals(data))
+    // Only handle pong for a waiting connection
+    const keepalive = this.waitingSockets.get(ws);
+    if (!keepalive) return;
+    if (
+      this.keepaliveProfile === "battery" &&
+      !keepalive.pendingPong?.equals(data)
+    )
       return;
 
     // Clear the pong timeout
-    if (this.pongTimeout) {
-      clearTimeout(this.pongTimeout);
-      this.pongTimeout = null;
+    if (keepalive.pongTimeout) {
+      clearTimeout(keepalive.pongTimeout);
+      keepalive.pongTimeout = null;
     }
-    this.pendingPong = null;
+    keepalive.pendingPong = null;
   }
 
   /**
    * Handle keepalive timeout - close and reconnect.
    */
-  private handleKeepaliveTimeout(): void {
-    this.stopKeepalive();
+  private handleKeepaliveTimeout(ws: WebSocket): void {
+    const keepalive = this.waitingSockets.get(ws);
+    if (!keepalive) return;
+    this.clearSlotKeepalive(keepalive);
+    this.waitingSockets.delete(ws);
 
-    if (this.waitingWs) {
-      // Force close the connection
-      try {
-        this.waitingWs.close();
-      } catch {
-        // Ignore close errors
-      }
-      this.waitingWs = null;
+    try {
+      ws.close();
+    } catch {
+      // Ignore close errors
     }
 
     // Reconnect immediately (reset backoff since this wasn't a network error)

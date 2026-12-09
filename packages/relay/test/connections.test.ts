@@ -1,5 +1,9 @@
 import type { SqliteDatabase } from "@yep-anywhere/shared/sqlite";
-import { SPEECH_RELAY_CHANNEL } from "@yep-anywhere/shared";
+import {
+  DEFAULT_RELAY_CHANNEL,
+  RELAY_WAITING_POOL_CAPABILITY,
+  SPEECH_RELAY_CHANNEL,
+} from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
 import { ConnectionManager } from "../src/connections.js";
@@ -436,6 +440,134 @@ describe("ConnectionManager", () => {
       const clientWs2 = createMockWs();
       const connectResult = manager.connectClient(clientWs2, "alice");
       expect(connectResult.status).toBe("connected");
+    });
+
+    it("pools up to waitingPoolSize standby sockets for waiting_pool-capable servers", () => {
+      const serverWs1 = createMockWs();
+      const serverWs2 = createMockWs();
+      const serverWs3 = createMockWs();
+      const poolMeta = { capabilities: [RELAY_WAITING_POOL_CAPABILITY] };
+
+      expect(
+        manager.registerServer(serverWs1, "alice", "install-1", poolMeta),
+      ).toBe("registered");
+      expect(
+        manager.registerServer(serverWs2, "alice", "install-1", poolMeta),
+      ).toBe("registered");
+      expect(manager.getWaitingCount()).toBe(2);
+      expect(serverWs1.close).not.toHaveBeenCalled();
+
+      // Registering a 3rd evicts the oldest (serverWs1)
+      expect(
+        manager.registerServer(serverWs3, "alice", "install-1", poolMeta),
+      ).toBe("registered");
+      expect(manager.getWaitingCount()).toBe(2);
+      expect(serverWs1.close).toHaveBeenCalledWith(
+        1000,
+        "Replaced by new connection",
+      );
+
+      // Two simultaneous clients pair in FIFO order (serverWs2, then serverWs3)
+      const c1 = manager.connectClient(createMockWs(), "alice");
+      const c2 = manager.connectClient(createMockWs(), "alice");
+      expect(c1.status).toBe("connected");
+      expect(c2.status).toBe("connected");
+      if (c1.status === "connected") expect(c1.serverWs).toBe(serverWs2);
+      if (c2.status === "connected") expect(c2.serverWs).toBe(serverWs3);
+      expect(manager.getWaitingCount()).toBe(0);
+    });
+
+    it("queues a colliding client during refill and pairs it on next server_register", () => {
+      vi.useFakeTimers();
+      try {
+        const serverWs1 = createMockWs();
+        const serverWs2 = createMockWs();
+        const clientWs1 = createMockWs();
+        const clientWs2 = createMockWs();
+
+        manager.registerServer(serverWs1, "alice", "install-1");
+        expect(manager.connectClient(clientWs1, "alice").status).toBe(
+          "connected",
+        );
+
+        // Second client collides while alice is refilling
+        const onConnected = vi.fn();
+        const onError = vi.fn();
+        const queued = manager.enqueuePendingClient(
+          {
+            key: clientWs2,
+            close: (code, reason) => clientWs2.close(code, reason),
+            send: (data, isBinary) =>
+              clientWs2.send(data, { binary: isBinary }),
+          },
+          "alice",
+          DEFAULT_RELAY_CHANNEL,
+          { onConnected, onError },
+        );
+        expect(queued).toBe(true);
+        expect(manager.getPendingClientCount()).toBe(1);
+
+        // Server registers replacement socket and drains pending clients
+        manager.registerServer(serverWs2, "alice", "install-1");
+        expect(manager.drainPendingClients("alice")).toBe(1);
+        expect(onConnected).toHaveBeenCalledTimes(1);
+        expect(onConnected.mock.calls[0]?.[0]).toMatchObject({
+          status: "connected",
+          serverWs: serverWs2,
+        });
+        expect(onError).not.toHaveBeenCalled();
+        expect(manager.getPendingClientCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not queue clients for genuinely offline hosts and times out unfilled waiters", () => {
+      vi.useFakeTimers();
+      try {
+        const offlineClient = createMockWs();
+        registry.register("bob", "install-bob");
+        expect(
+          manager.enqueuePendingClient(
+            {
+              key: offlineClient,
+              close: (code, reason) => offlineClient.close(code, reason),
+              send: (data, isBinary) =>
+                offlineClient.send(data, { binary: isBinary }),
+            },
+            "bob",
+            DEFAULT_RELAY_CHANNEL,
+            { onConnected: vi.fn(), onError: vi.fn() },
+          ),
+        ).toBe(false);
+
+        // Recently claimed host queues, then times out with server_offline if no refill arrives
+        const serverWs = createMockWs();
+        const c1 = createMockWs();
+        const c2 = createMockWs();
+        manager.registerServer(serverWs, "alice", "install-1");
+        manager.connectClient(c1, "alice");
+
+        const onError = vi.fn();
+        expect(
+          manager.enqueuePendingClient(
+            {
+              key: c2,
+              close: (code, reason) => c2.close(code, reason),
+              send: (data, isBinary) => c2.send(data, { binary: isBinary }),
+            },
+            "alice",
+            DEFAULT_RELAY_CHANNEL,
+            { onConnected: vi.fn(), onError },
+          ),
+        ).toBe(true);
+
+        vi.advanceTimersByTime(2500);
+        expect(onError).toHaveBeenCalledWith("server_offline");
+        expect(manager.getPendingClientCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

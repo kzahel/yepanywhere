@@ -9,7 +9,10 @@ import { type Server, createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getRequestListener } from "@hono/node-server";
-import { RELAY_CLIENT_MUX_V1_CAPABILITY } from "@yep-anywhere/shared";
+import {
+  DEFAULT_RELAY_WAITING_POOL_SIZE,
+  RELAY_CLIENT_MUX_V1_CAPABILITY,
+} from "@yep-anywhere/shared";
 import type { SqliteDatabase } from "@yep-anywhere/shared/sqlite";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -18,6 +21,9 @@ import { WebSocketServer } from "ws";
 import { getClientIp, parseTrustedProxies } from "./client-ip.js";
 import {
   DEFAULT_PAIR_FIRST_MESSAGE_TIMEOUT_MS,
+  DEFAULT_PENDING_CLIENT_MAX_PER_KEY,
+  DEFAULT_PENDING_CLIENT_TIMEOUT_MS,
+  DEFAULT_RECENT_CLAIM_WINDOW_MS,
   DEFAULT_RELAY_WEBSOCKET_MAX_MESSAGE_BYTES,
   type RelayConfig,
 } from "./config.js";
@@ -57,6 +63,14 @@ export interface RelayServerOptions {
   /** Pong timeout in ms (default: 30000) */
   pongTimeoutMs?: number;
   pairFirstMessageTimeoutMs?: number;
+  /** Number of standby waiting sockets accepted per pool-capable server/channel. */
+  waitingPoolSize?: number;
+  /** How long to hold a colliding client while a recently-claimed server refills (0 disables). */
+  pendingClientTimeoutMs?: number;
+  /** Maximum queued colliding clients per (username, channel). */
+  pendingClientMaxPerKey?: number;
+  /** Window after a claim during which a server is treated as actively refilling. */
+  recentClaimWindowMs?: number;
   /** Days of inactivity before username can be reclaimed (default: 90) */
   reclaimDays?: number;
   /** Disable pretty printing (for tests) */
@@ -150,6 +164,13 @@ export async function createRelayServer(
     pairFirstMessageTimeoutMs:
       options.pairFirstMessageTimeoutMs ??
       DEFAULT_PAIR_FIRST_MESSAGE_TIMEOUT_MS,
+    waitingPoolSize: options.waitingPoolSize ?? DEFAULT_RELAY_WAITING_POOL_SIZE,
+    pendingClientTimeoutMs:
+      options.pendingClientTimeoutMs ?? DEFAULT_PENDING_CLIENT_TIMEOUT_MS,
+    pendingClientMaxPerKey:
+      options.pendingClientMaxPerKey ?? DEFAULT_PENDING_CLIENT_MAX_PER_KEY,
+    recentClaimWindowMs:
+      options.recentClaimWindowMs ?? DEFAULT_RECENT_CLAIM_WINDOW_MS,
     reclaimDays: options.reclaimDays ?? 90,
     unauthenticatedConnectionLimitPerIp:
       options.unauthenticatedConnectionLimitPerIp ??

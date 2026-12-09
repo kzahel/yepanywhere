@@ -13,7 +13,11 @@ import {
 import type { Logger } from "pino";
 import type { RawData, WebSocket } from "ws";
 import type { RelayConfig } from "./config.js";
-import type { ConnectionManager, RelayClientEndpoint } from "./connections.js";
+import type {
+  ConnectedConnectionResult,
+  ConnectionManager,
+  RelayClientEndpoint,
+} from "./connections.js";
 import type { RelayTelemetryRecorder } from "./telemetry.js";
 
 const POLICY_CLOSE_CODE = 1008;
@@ -229,6 +233,7 @@ class RelayMuxCoordinator {
 class RelayMuxSession {
   readonly openAttempts: number[] = [];
   private readonly circuits = new Map<number, MuxCircuit>();
+  private readonly pendingCircuits = new Map<number, object>();
   private circuitOrder: number[] = [];
   private drainCursor = 0;
   private queuedBytes = 0;
@@ -282,6 +287,24 @@ class RelayMuxSession {
       return;
     }
     if (isRelayMuxClose(message)) {
+      const pendingKey = this.pendingCircuits.get(message.circuitId);
+      if (pendingKey) {
+        this.pendingCircuits.delete(message.circuitId);
+        this.connectionManager.cancelPendingClient(pendingKey);
+        this.sendControl({
+          type: "mux_closed",
+          circuitId: message.circuitId,
+          reason: "client_closed",
+        });
+        if (
+          this.circuits.size === 0 &&
+          this.pendingCircuits.size === 0 &&
+          !this.closed
+        ) {
+          this.armIdleTimer();
+        }
+        return;
+      }
       if (!this.circuits.has(message.circuitId)) {
         this.sendError(message.circuitId, "invalid_request");
         this.recordInvalid();
@@ -302,6 +325,10 @@ class RelayMuxSession {
     if (this.closed) return;
     this.closed = true;
     this.clearTimers();
+    for (const pendingKey of this.pendingCircuits.values()) {
+      this.connectionManager.cancelPendingClient(pendingKey);
+    }
+    this.pendingCircuits.clear();
     for (const circuitId of [...this.circuits.keys()]) {
       this.closeCircuit(circuitId, "relay_closed", false, true);
     }
@@ -323,7 +350,7 @@ class RelayMuxSession {
     username: string,
     channel: "app" | "speech",
   ): void {
-    if (this.circuits.has(circuitId)) {
+    if (this.circuits.has(circuitId) || this.pendingCircuits.has(circuitId)) {
       this.sendError(circuitId, "invalid_request", username);
       return;
     }
@@ -340,52 +367,83 @@ class RelayMuxSession {
         this.queueServerFrame(circuitId, data, isBinary),
       close: () => this.closeCircuit(circuitId, "server_closed", true, false),
     };
+    const completeCircuitOpen = (result: ConnectedConnectionResult) => {
+      const circuit: MuxCircuit = {
+        endpoint,
+        id: circuitId,
+        queuedBytes: 0,
+        queue: [],
+        username,
+      };
+      this.circuits.set(circuitId, circuit);
+      this.circuitOrder.push(circuitId);
+      this.coordinator.circuitOpened(this.clientIp);
+      this.clearIdleTimer();
+      this.hooks.onServerClaimed?.(result.serverWs);
+      if (!this.protocolAccepted) {
+        this.protocolAccepted = true;
+        this.hooks.onProtocolAccepted?.(this.ws);
+      }
+
+      this.sendControl({ type: "mux_opened", circuitId });
+      this.telemetry.record({
+        event: "client_connect_success",
+        username,
+        installId: result.server?.installId,
+        appVersion: result.server?.appVersion,
+        resumeProtocolVersion: result.server?.resumeProtocolVersion,
+        renderProtocolVersion: result.server?.renderProtocolVersion,
+        remoteCompatibilityLevel: result.server?.remoteCompatibilityLevel,
+        capabilities: result.server?.capabilities
+          ? [...result.server.capabilities]
+          : undefined,
+      });
+      this.telemetry.record({
+        event: "mux_circuit_opened",
+        clientIp: this.clientIp,
+        circuitId,
+        username,
+      });
+    };
+
     const result = this.connectionManager.connectClientEndpoint(
       endpoint,
       username,
       channel,
     );
-    if (result.status !== "connected") {
-      this.sendError(circuitId, result.status, username);
+    if (result.status === "connected") {
+      completeCircuitOpen(result);
       return;
     }
-
-    const circuit: MuxCircuit = {
-      endpoint,
-      id: circuitId,
-      queuedBytes: 0,
-      queue: [],
-      username,
-    };
-    this.circuits.set(circuitId, circuit);
-    this.circuitOrder.push(circuitId);
-    this.coordinator.circuitOpened(this.clientIp);
-    this.clearIdleTimer();
-    this.hooks.onServerClaimed?.(result.serverWs);
-    if (!this.protocolAccepted) {
-      this.protocolAccepted = true;
-      this.hooks.onProtocolAccepted?.(this.ws);
+    if (
+      result.status === "server_offline" &&
+      this.connectionManager.enqueuePendingClient(endpoint, username, channel, {
+        onConnected: (connected) => {
+          this.pendingCircuits.delete(circuitId);
+          completeCircuitOpen(connected);
+        },
+        onError: (reason) => {
+          this.pendingCircuits.delete(circuitId);
+          this.sendError(circuitId, reason, username);
+          if (
+            this.circuits.size === 0 &&
+            this.pendingCircuits.size === 0 &&
+            !this.closed
+          ) {
+            this.armIdleTimer();
+          }
+        },
+      })
+    ) {
+      this.pendingCircuits.set(circuitId, endpointKey);
+      this.clearIdleTimer();
+      if (!this.protocolAccepted) {
+        this.protocolAccepted = true;
+        this.hooks.onProtocolAccepted?.(this.ws);
+      }
+      return;
     }
-
-    this.sendControl({ type: "mux_opened", circuitId });
-    this.telemetry.record({
-      event: "client_connect_success",
-      username,
-      installId: result.server?.installId,
-      appVersion: result.server?.appVersion,
-      resumeProtocolVersion: result.server?.resumeProtocolVersion,
-      renderProtocolVersion: result.server?.renderProtocolVersion,
-      remoteCompatibilityLevel: result.server?.remoteCompatibilityLevel,
-      capabilities: result.server?.capabilities
-        ? [...result.server.capabilities]
-        : undefined,
-    });
-    this.telemetry.record({
-      event: "mux_circuit_opened",
-      clientIp: this.clientIp,
-      circuitId,
-      username,
-    });
+    this.sendError(circuitId, result.status, username);
   }
 
   private handleData(buffer: Buffer): void {
@@ -549,7 +607,11 @@ class RelayMuxSession {
       username: circuit.username,
       reason,
     });
-    if (this.circuits.size === 0 && !this.closed) {
+    if (
+      this.circuits.size === 0 &&
+      this.pendingCircuits.size === 0 &&
+      !this.closed
+    ) {
       this.armIdleTimer();
     }
   }

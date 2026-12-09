@@ -1670,6 +1670,8 @@ export type {
 
 export {
   DEFAULT_RELAY_CHANNEL,
+  DEFAULT_RELAY_WAITING_POOL_SIZE,
+  RELAY_WAITING_POOL_CAPABILITY,
   SPEECH_RELAY_CHANNEL,
   isRelayServerRegister,
   isRelayServerChannelRegister,

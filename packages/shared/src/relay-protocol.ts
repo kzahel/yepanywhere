@@ -36,6 +36,10 @@ export type RelayNonDefaultChannel = Exclude<RelayChannel, "app">;
 
 export const DEFAULT_RELAY_CHANNEL: RelayChannel = "app";
 export const SPEECH_RELAY_CHANNEL: RelayNonDefaultChannel = "speech";
+/** Server capability advertising support for multiple standby waiting sockets. */
+export const RELAY_WAITING_POOL_CAPABILITY = "waiting_pool";
+/** Default standby waiting socket pool size advertised by the relay. */
+export const DEFAULT_RELAY_WAITING_POOL_SIZE = 2;
 
 /** Yepanywhere server registers with relay, claiming a username */
 export interface RelayServerRegister {
@@ -66,6 +70,8 @@ export interface RelayServerChannelRegister
 /** Relay confirms server registration succeeded */
 export interface RelayServerRegistered {
   type: "server_registered";
+  /** Optional number of standby waiting sockets this relay accepts for this server. */
+  waitingPoolSize?: number;
 }
 
 /** Reasons a server registration can be rejected */

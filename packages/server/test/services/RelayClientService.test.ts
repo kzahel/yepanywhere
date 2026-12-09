@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEVICE_BRIDGE_CAPABILITY,
   GIT_STATUS_CAPABILITY,
+  RELAY_WAITING_POOL_CAPABILITY,
   SPEECH_RELAY_CHANNEL,
 } from "@yep-anywhere/shared";
 
@@ -169,6 +170,7 @@ describe("RelayClientService", () => {
         type: "server_register",
         username: "testuser",
         installId: "install-123",
+        capabilities: [RELAY_WAITING_POOL_CAPABILITY],
       });
 
       // Status should be registering
@@ -184,7 +186,11 @@ describe("RelayClientService", () => {
         resumeProtocolVersion: 2,
         renderProtocolVersion: 1,
         remoteCompatibilityLevel: 10,
-        capabilities: [GIT_STATUS_CAPABILITY, DEVICE_BRIDGE_CAPABILITY],
+        capabilities: [
+          GIT_STATUS_CAPABILITY,
+          DEVICE_BRIDGE_CAPABILITY,
+          RELAY_WAITING_POOL_CAPABILITY,
+        ],
         onRelayConnection: mockOnRelayConnection,
       });
 
@@ -199,7 +205,11 @@ describe("RelayClientService", () => {
         resumeProtocolVersion: 2,
         renderProtocolVersion: 1,
         remoteCompatibilityLevel: 10,
-        capabilities: [GIT_STATUS_CAPABILITY, DEVICE_BRIDGE_CAPABILITY],
+        capabilities: [
+          GIT_STATUS_CAPABILITY,
+          DEVICE_BRIDGE_CAPABILITY,
+          RELAY_WAITING_POOL_CAPABILITY,
+        ],
       });
     });
 
@@ -220,6 +230,7 @@ describe("RelayClientService", () => {
         channel: "speech",
         username: "testuser",
         installId: "install-123",
+        capabilities: [RELAY_WAITING_POOL_CAPABILITY],
       });
     });
 
@@ -762,6 +773,51 @@ describe("RelayClientService", () => {
 
       const lastWs = getSocket(-1);
       expect(readRegistration(lastWs)).toMatchObject({ username: "newuser" });
+    });
+  });
+
+  describe("waiting pool", () => {
+    it("opens a second standby socket when relay advertises waitingPoolSize=2 and replenishes on claim", async () => {
+      const statusChanges: string[] = [];
+      service.start({
+        relayUrl: "wss://relay.example.com/ws",
+        username: "testuser",
+        installId: "install-123",
+        onRelayConnection: mockOnRelayConnection,
+        onStatusChange: (status) => statusChanges.push(status),
+      });
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(MockWebSocketInstances).toHaveLength(1);
+
+      const ws1 = getSocket(0);
+      ws1.simulateMessage(
+        JSON.stringify({ type: "server_registered", waitingPoolSize: 2 }),
+      );
+      expect(service.getState().status).toBe("waiting");
+
+      // Should open the second standby socket automatically
+      expect(MockWebSocketInstances).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(10);
+      const ws2 = getSocket(1);
+      ws2.simulateMessage(
+        JSON.stringify({ type: "server_registered", waitingPoolSize: 2 }),
+      );
+      // Pool is full (2/2)
+      expect(MockWebSocketInstances).toHaveLength(2);
+
+      // Claiming ws1 keeps service in waiting state (ws2 is still waiting) and opens ws3
+      const statusCountBeforeClaim = statusChanges.length;
+      ws1.simulateMessage(Buffer.from('{"type":"srp_hello"}'));
+      expect(mockOnRelayConnection).toHaveBeenCalledTimes(1);
+      expect(service.getState().status).toBe("waiting");
+      expect(statusChanges.length).toBe(statusCountBeforeClaim);
+      expect(MockWebSocketInstances).toHaveLength(3);
+
+      // Stopping closes all remaining sockets
+      service.stop();
+      expect(ws2.readyState).toBe(MockWebSocket.CLOSED);
+      expect(getSocket(2).readyState).toBe(MockWebSocket.CLOSED);
     });
   });
 });

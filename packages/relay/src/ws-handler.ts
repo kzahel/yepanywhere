@@ -1,5 +1,6 @@
 import {
   DEFAULT_RELAY_CHANNEL,
+  RELAY_WAITING_POOL_CAPABILITY,
   type RelayChannel,
   type RelayClientConnected,
   type RelayClientError,
@@ -13,7 +14,10 @@ import {
 import type { Logger } from "pino";
 import type { RawData, WebSocket } from "ws";
 import type { RelayConfig } from "./config.js";
-import type { ConnectionManager } from "./connections.js";
+import type {
+  ConnectedConnectionResult,
+  ConnectionManager,
+} from "./connections.js";
 import type { RelayTelemetryRecorder } from "./telemetry.js";
 
 /** State for each WebSocket connection */
@@ -207,7 +211,14 @@ export function createWsHandler(
           state.channel = channel;
           state.isServer = true;
           hooks.onProtocolAccepted?.(ws);
-          const response: RelayServerRegistered = { type: "server_registered" };
+          const supportsWaitingPool =
+            msg.capabilities?.includes(RELAY_WAITING_POOL_CAPABILITY) === true;
+          const response: RelayServerRegistered = supportsWaitingPool
+            ? {
+                type: "server_registered",
+                waitingPoolSize: connectionManager.getWaitingPoolSize(),
+              }
+            : { type: "server_registered" };
           sendJson(ws, response);
 
           // Start ping interval for waiting connections
@@ -236,6 +247,9 @@ export function createWsHandler(
             },
             "Server registered",
           );
+
+          // Pair any queued client waiting on this host's refill after sending server_registered.
+          connectionManager.drainPendingClients(msg.username, channel);
         } else {
           const response: RelayServerRejected = {
             type: "server_rejected",
@@ -257,13 +271,9 @@ export function createWsHandler(
         const channel = isRelayClientChannelConnect(msg)
           ? msg.channel
           : DEFAULT_RELAY_CHANNEL;
-        const result = connectionManager.connectClientChannel(
-          ws,
-          msg.username,
-          channel,
-        );
-
-        if (result.status === "connected") {
+        const completeClientConnected = (
+          connected: ConnectedConnectionResult,
+        ) => {
           state.username = msg.username;
           state.channel = channel;
           state.isServer = false;
@@ -271,7 +281,7 @@ export function createWsHandler(
           hooks.onProtocolAccepted?.(ws);
 
           // Also mark the server as paired
-          const serverState = getState(result.serverWs);
+          const serverState = getState(connected.serverWs);
           serverState.paired = true;
           serverState.channel = channel;
 
@@ -284,34 +294,70 @@ export function createWsHandler(
           telemetry.record({
             event: "client_connect_success",
             username: msg.username,
-            installId: result.server?.installId,
-            appVersion: result.server?.appVersion,
-            resumeProtocolVersion: result.server?.resumeProtocolVersion,
-            renderProtocolVersion: result.server?.renderProtocolVersion,
-            remoteCompatibilityLevel: result.server?.remoteCompatibilityLevel,
-            capabilities: result.server?.capabilities
-              ? [...result.server.capabilities]
+            installId: connected.server?.installId,
+            appVersion: connected.server?.appVersion,
+            resumeProtocolVersion: connected.server?.resumeProtocolVersion,
+            renderProtocolVersion: connected.server?.renderProtocolVersion,
+            remoteCompatibilityLevel:
+              connected.server?.remoteCompatibilityLevel,
+            capabilities: connected.server?.capabilities
+              ? [...connected.server.capabilities]
               : undefined,
           });
 
           logger.info({ username: msg.username, channel }, "Pair connected");
-        } else {
+        };
+        const completeClientError = (
+          reason: "server_offline" | "unknown_username",
+        ) => {
           const response: RelayClientError = {
             type: "client_error",
-            reason: result.status,
+            reason,
           };
           sendJson(ws, response);
           telemetry.record({
             event: "client_connect_error",
             username: msg.username,
-            reason: result.status,
+            reason,
           });
           logger.info(
-            { username: msg.username, channel, reason: result.status },
+            { username: msg.username, channel, reason },
             "Client connection failed",
           );
           // Close connection after error
-          ws.close(1000, `Connection failed: ${result.status}`);
+          ws.close(1000, `Connection failed: ${reason}`);
+        };
+
+        const result = connectionManager.connectClientChannel(
+          ws,
+          msg.username,
+          channel,
+        );
+
+        if (result.status === "connected") {
+          completeClientConnected(result);
+        } else if (
+          result.status === "server_offline" &&
+          connectionManager.enqueuePendingClient(
+            {
+              key: ws,
+              close: (code, reason) => ws.close(code, reason),
+              send: (data, isBinary) => ws.send(data, { binary: isBinary }),
+            },
+            msg.username,
+            channel,
+            {
+              onConnected: completeClientConnected,
+              onError: completeClientError,
+            },
+          )
+        ) {
+          state.username = msg.username;
+          state.channel = channel;
+          state.isServer = false;
+          hooks.onProtocolAccepted?.(ws);
+        } else {
+          completeClientError(result.status);
         }
         return;
       }

@@ -1,11 +1,18 @@
 import {
   DEFAULT_RELAY_CHANNEL,
+  DEFAULT_RELAY_WAITING_POOL_SIZE,
+  RELAY_WAITING_POOL_CAPABILITY,
   type RelayChannel,
   type RelayServerCompatibilityMetadata,
   isValidRelayUsername,
 } from "@yep-anywhere/shared";
 import type { Logger } from "pino";
 import type { WebSocket } from "ws";
+import {
+  DEFAULT_PENDING_CLIENT_MAX_PER_KEY,
+  DEFAULT_PENDING_CLIENT_TIMEOUT_MS,
+  DEFAULT_RECENT_CLAIM_WINDOW_MS,
+} from "./config.js";
 import type { UsernameRegistry } from "./registry.js";
 import type { RelayTelemetryRecorder } from "./telemetry.js";
 
@@ -14,14 +21,30 @@ export type RegistrationResult =
   | "username_taken"
   | "invalid_username";
 
+export interface ConnectedConnectionResult {
+  status: "connected";
+  serverWs: WebSocket;
+  server: ActiveRelayServer | null;
+}
+
 export type ConnectionResult =
-  | {
-      status: "connected";
-      serverWs: WebSocket;
-      server: ActiveRelayServer | null;
-    }
+  | ConnectedConnectionResult
   | { status: "server_offline" }
   | { status: "unknown_username" };
+
+export interface PendingClientCallbacks {
+  onConnected(result: ConnectedConnectionResult): void;
+  onError(reason: "server_offline"): void;
+}
+
+interface PendingClientWaiter {
+  client: RelayClientEndpoint;
+  username: string;
+  channel: RelayChannel;
+  onConnected: PendingClientCallbacks["onConnected"];
+  onError: PendingClientCallbacks["onError"];
+  timer: ReturnType<typeof setTimeout>;
+}
 
 export type CloseResult =
   | { kind: "waiting_server_closed"; server: ActiveRelayServer | null }
@@ -55,18 +78,36 @@ export interface ConnectionManagerOptions {
   pairFirstMessageTimeoutMs?: number;
   /** Called after a silent pair is closed. */
   onSilentPairClosed?: (username: string) => void;
+  /** Number of standby waiting sockets accepted per pool-capable server/channel. */
+  waitingPoolSize?: number;
+  /** How long to hold a colliding client while a recently-claimed server refills (0 disables). */
+  pendingClientTimeoutMs?: number;
+  /** Maximum queued colliding clients per (username, channel). */
+  pendingClientMaxPerKey?: number;
+  /** Window after a claim during which a server is treated as actively refilling. */
+  recentClaimWindowMs?: number;
 }
 
 export const SILENT_PAIR_CLOSE_REASON = "No data after pairing";
 
 /** Production wiring: time out silent pairs and record each one. */
 export function silentPairOptions(
-  config: { pairFirstMessageTimeoutMs: number },
+  config: {
+    pairFirstMessageTimeoutMs: number;
+    waitingPoolSize?: number;
+    pendingClientTimeoutMs?: number;
+    pendingClientMaxPerKey?: number;
+    recentClaimWindowMs?: number;
+  },
   logger: Logger,
   telemetry: RelayTelemetryRecorder,
 ): ConnectionManagerOptions {
   return {
     pairFirstMessageTimeoutMs: config.pairFirstMessageTimeoutMs,
+    waitingPoolSize: config.waitingPoolSize,
+    pendingClientTimeoutMs: config.pendingClientTimeoutMs,
+    pendingClientMaxPerKey: config.pendingClientMaxPerKey,
+    recentClaimWindowMs: config.recentClaimWindowMs,
     onSilentPairClosed: (username) => {
       telemetry.record({
         event: "pair_disconnected",
@@ -111,8 +152,17 @@ export interface ActiveRelayServerSummary {
  * - Clean up on disconnect
  */
 export class ConnectionManager {
-  /** Waiting server connections by username/channel. */
-  private waiting = new Map<string, WebSocket>();
+  /** Waiting server connections by username/channel (FIFO standby pool). */
+  private waiting = new Map<string, WebSocket[]>();
+  /** Clients briefly queued while a recently-claimed server refills. */
+  private pendingClients = new Map<string, PendingClientWaiter[]>();
+  /** Lookup from logical client key to its queued waiter entry. */
+  private pendingClientLookup = new Map<
+    object,
+    { waitingKey: string; waiter: PendingClientWaiter }
+  >();
+  /** Timestamp of the most recent claim per username/channel. */
+  private recentClaims = new Map<string, number>();
   /** Active server/client pairs */
   private pairs = new Set<Pair>();
   /** Lookup from server WebSocket or logical client identity to its pair. */
@@ -122,6 +172,10 @@ export class ConnectionManager {
   /** Registry for username validation */
   private registry: UsernameRegistry;
   private readonly options: ConnectionManagerOptions;
+  private readonly waitingPoolSize: number;
+  private readonly pendingClientTimeoutMs: number;
+  private readonly pendingClientMaxPerKey: number;
+  private readonly recentClaimWindowMs: number;
 
   constructor(
     registry: UsernameRegistry,
@@ -129,6 +183,23 @@ export class ConnectionManager {
   ) {
     this.registry = registry;
     this.options = options;
+    this.waitingPoolSize = clampWaitingPoolSize(options.waitingPoolSize);
+    this.pendingClientTimeoutMs = Math.max(
+      0,
+      options.pendingClientTimeoutMs ?? DEFAULT_PENDING_CLIENT_TIMEOUT_MS,
+    );
+    this.pendingClientMaxPerKey = Math.max(
+      1,
+      options.pendingClientMaxPerKey ?? DEFAULT_PENDING_CLIENT_MAX_PER_KEY,
+    );
+    this.recentClaimWindowMs = Math.max(
+      0,
+      options.recentClaimWindowMs ?? DEFAULT_RECENT_CLAIM_WINDOW_MS,
+    );
+  }
+
+  getWaitingPoolSize(): number {
+    return this.waitingPoolSize;
   }
 
   /**
@@ -162,20 +233,38 @@ export class ConnectionManager {
     }
 
     const waitingKey = relayWaitKey(username, channel);
+    const supportsWaitingPool =
+      metadata.capabilities?.includes(RELAY_WAITING_POOL_CAPABILITY) === true;
+    const poolLimit = supportsWaitingPool ? this.waitingPoolSize : 1;
+    const queue = this.waiting.get(waitingKey) ?? [];
 
-    // Close existing waiting connection for this username/channel (same installId reconnecting)
-    const existingWaiting = this.waiting.get(waitingKey);
-    if (existingWaiting) {
-      this.activeServers.delete(existingWaiting);
-      try {
-        existingWaiting.close(1000, "Replaced by new connection");
-      } catch {
-        // Ignore close errors
+    if (!supportsWaitingPool) {
+      // Legacy server without waiting_pool capability: replace any existing waiting socket.
+      for (const existingWaiting of queue.splice(0)) {
+        this.activeServers.delete(existingWaiting);
+        try {
+          existingWaiting.close(1000, "Replaced by new connection");
+        } catch {
+          // Ignore close errors
+        }
+      }
+    } else {
+      // Pool-capable server: keep up to poolLimit standby sockets, evicting oldest on overflow.
+      while (queue.length >= poolLimit) {
+        const evicted = queue.shift();
+        if (!evicted) break;
+        this.activeServers.delete(evicted);
+        try {
+          evicted.close(1000, "Replaced by new connection");
+        } catch {
+          // Ignore close errors
+        }
       }
     }
 
     // Store as waiting connection
-    this.waiting.set(waitingKey, ws);
+    queue.push(ws);
+    this.waiting.set(waitingKey, queue);
     this.activeServers.set(ws, {
       username,
       channel,
@@ -233,17 +322,166 @@ export class ConnectionManager {
 
     // Check if server is currently online (has a waiting connection)
     const waitingKey = relayWaitKey(username, channel);
-    const serverWs = this.waiting.get(waitingKey);
+    const serverWs = this.popWaitingSocket(waitingKey);
     if (!serverWs) {
       return { status: "server_offline" };
     }
 
-    // Remove from waiting map (server is now paired)
-    this.waiting.delete(waitingKey);
+    return this.pairWithServer(serverWs, client, username, waitingKey);
+  }
+
+  /**
+   * Hold a client briefly in a FIFO rendezvous queue when the server has no
+   * waiting socket right now but was recently claimed or has an active pair.
+   * Returns false if the server appears genuinely offline or the queue is full.
+   */
+  enqueuePendingClient(
+    client: RelayClientEndpoint,
+    username: string,
+    channel: RelayChannel,
+    callbacks: PendingClientCallbacks,
+  ): boolean {
+    if (this.pendingClientTimeoutMs <= 0) return false;
+    if (!this.registry.isRegistered(username)) return false;
+
+    const waitingKey = relayWaitKey(username, channel);
+    if (!this.isRecentlyActiveForRefill(username, channel, waitingKey)) {
+      return false;
+    }
+    const queue = this.pendingClients.get(waitingKey) ?? [];
+    if (queue.length >= this.pendingClientMaxPerKey) {
+      return false;
+    }
+
+    const waiter: PendingClientWaiter = {
+      client,
+      username,
+      channel,
+      onConnected: callbacks.onConnected,
+      onError: callbacks.onError,
+      timer: setTimeout(() => {
+        if (!this.removePendingClient(client.key)) return;
+        callbacks.onError("server_offline");
+      }, this.pendingClientTimeoutMs),
+    };
+    waiter.timer.unref?.();
+
+    queue.push(waiter);
+    this.pendingClients.set(waitingKey, queue);
+    this.pendingClientLookup.set(client.key, { waitingKey, waiter });
+    return true;
+  }
+
+  /**
+   * Cancel a previously queued client (e.g. if it disconnected before pairing).
+   */
+  cancelPendingClient(clientKey: object): boolean {
+    return this.removePendingClient(clientKey);
+  }
+
+  /**
+   * Pair any queued pending clients with newly registered waiting sockets.
+   * Call after sending `server_registered` so the server observes registration
+   * before any forwarded client frame.
+   */
+  drainPendingClients(
+    username: string,
+    channel: RelayChannel = DEFAULT_RELAY_CHANNEL,
+  ): number {
+    const waitingKey = relayWaitKey(username, channel);
+    let pairedCount = 0;
+
+    for (;;) {
+      const pendingQueue = this.pendingClients.get(waitingKey);
+      if (!pendingQueue || pendingQueue.length === 0) break;
+      const serverWs = this.popWaitingSocket(waitingKey);
+      if (!serverWs) break;
+
+      const waiter = pendingQueue.shift()!;
+      if (pendingQueue.length === 0) {
+        this.pendingClients.delete(waitingKey);
+      }
+      clearTimeout(waiter.timer);
+      this.pendingClientLookup.delete(waiter.client.key);
+
+      const result = this.pairWithServer(
+        serverWs,
+        waiter.client,
+        waiter.username,
+        waitingKey,
+      );
+      waiter.onConnected(result);
+      pairedCount += 1;
+    }
+
+    return pairedCount;
+  }
+
+  getPendingClientCount(): number {
+    return this.pendingClientLookup.size;
+  }
+
+  private popWaitingSocket(waitingKey: string): WebSocket | null {
+    const queue = this.waiting.get(waitingKey);
+    if (!queue || queue.length === 0) return null;
+    const serverWs = queue.shift() ?? null;
+    if (queue.length === 0) {
+      this.waiting.delete(waitingKey);
+    }
+    return serverWs;
+  }
+
+  private isRecentlyActiveForRefill(
+    username: string,
+    channel: RelayChannel,
+    waitingKey: string,
+  ): boolean {
+    const lastClaimAt = this.recentClaims.get(waitingKey);
+    if (
+      lastClaimAt !== undefined &&
+      Date.now() - lastClaimAt <= this.recentClaimWindowMs
+    ) {
+      return true;
+    }
+    for (const server of this.activeServers.values()) {
+      if (
+        server.username === username &&
+        server.channel === channel &&
+        server.state === "paired"
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private removePendingClient(clientKey: object): boolean {
+    const entry = this.pendingClientLookup.get(clientKey);
+    if (!entry) return false;
+    this.pendingClientLookup.delete(clientKey);
+    clearTimeout(entry.waiter.timer);
+    const queue = this.pendingClients.get(entry.waitingKey);
+    if (queue) {
+      const idx = queue.indexOf(entry.waiter);
+      if (idx !== -1) queue.splice(idx, 1);
+      if (queue.length === 0) {
+        this.pendingClients.delete(entry.waitingKey);
+      }
+    }
+    return true;
+  }
+
+  private pairWithServer(
+    serverWs: WebSocket,
+    client: RelayClientEndpoint,
+    username: string,
+    waitingKey: string,
+  ): ConnectedConnectionResult {
     const serverInfo = this.activeServers.get(serverWs);
     if (serverInfo) {
       serverInfo.state = "paired";
     }
+    this.recentClaims.set(waitingKey, Date.now());
 
     // Create pair
     const pair: Pair = { server: serverWs, client };
@@ -300,11 +538,21 @@ export class ConnectionManager {
    * @returns true if a pair was disconnected, false otherwise
    */
   handleClose(ws: WebSocket, username?: string): CloseResult {
+    // Cancel if this was a queued client waiting for a server refill
+    this.removePendingClient(ws);
+
     // Check if this was a waiting connection
     const waitingKey = this.findWaitingKeyForWs(ws, username);
     if (waitingKey) {
       const serverInfo = this.activeServers.get(ws) ?? null;
-      this.waiting.delete(waitingKey);
+      const queue = this.waiting.get(waitingKey);
+      if (queue) {
+        const idx = queue.indexOf(ws);
+        if (idx !== -1) queue.splice(idx, 1);
+        if (queue.length === 0) {
+          this.waiting.delete(waitingKey);
+        }
+      }
       this.activeServers.delete(ws);
       return { kind: "waiting_server_closed", server: serverInfo };
     }
@@ -385,8 +633,8 @@ export class ConnectionManager {
    * Check if a WebSocket is waiting for a client.
    */
   isWaitingWs(ws: WebSocket): boolean {
-    for (const waitingWs of this.waiting.values()) {
-      if (waitingWs === ws) {
+    for (const queue of this.waiting.values()) {
+      if (queue.includes(ws)) {
         return true;
       }
     }
@@ -395,16 +643,16 @@ export class ConnectionManager {
 
   private findWaitingKeyForWs(ws: WebSocket, username?: string): string | null {
     if (username) {
-      for (const [key, waitingWs] of this.waiting.entries()) {
-        if (waitingWs === ws && key.startsWith(`${username}\0`)) {
+      for (const [key, queue] of this.waiting.entries()) {
+        if (key.startsWith(`${username}\0`) && queue.includes(ws)) {
           return key;
         }
       }
       return null;
     }
 
-    for (const [key, waitingWs] of this.waiting.entries()) {
-      if (waitingWs === ws) return key;
+    for (const [key, queue] of this.waiting.entries()) {
+      if (queue.includes(ws)) return key;
     }
     return null;
   }
@@ -416,14 +664,19 @@ export class ConnectionManager {
     username: string,
     channel: RelayChannel = DEFAULT_RELAY_CHANNEL,
   ): boolean {
-    return this.waiting.has(relayWaitKey(username, channel));
+    const queue = this.waiting.get(relayWaitKey(username, channel));
+    return queue !== undefined && queue.length > 0;
   }
 
   /**
    * Get the number of waiting connections.
    */
   getWaitingCount(): number {
-    return this.waiting.size;
+    let total = 0;
+    for (const queue of this.waiting.values()) {
+      total += queue.length;
+    }
+    return total;
   }
 
   /**
@@ -488,6 +741,13 @@ function clearFirstMessageTimer(pair: Pair): void {
   if (!pair.firstMessageTimer) return;
   clearTimeout(pair.firstMessageTimer);
   pair.firstMessageTimer = undefined;
+}
+
+function clampWaitingPoolSize(value: number | undefined): number {
+  if (value === undefined || !Number.isInteger(value)) {
+    return DEFAULT_RELAY_WAITING_POOL_SIZE;
+  }
+  return Math.min(Math.max(1, value), 8);
 }
 
 function relayWaitKey(username: string, channel: RelayChannel): string {
