@@ -268,6 +268,22 @@ function updateCatchupPaginationCounts(
   };
 }
 
+function earliestPersistedTimestampMs(
+  messages: readonly Message[],
+): number | null {
+  let earliest: number | null = null;
+  for (const row of messages) {
+    if (row._source !== "jsonl" || isDurableRecapOverlay(row)) {
+      continue;
+    }
+    const timestampMs = getMessageTimestampMs(row);
+    if (timestampMs !== null && (earliest === null || timestampMs < earliest)) {
+      earliest = timestampMs;
+    }
+  }
+  return earliest;
+}
+
 function replayCoveredByPersisted(
   state: SessionDetailState,
   message: Message,
@@ -276,12 +292,26 @@ function replayCoveredByPersisted(
     getProvider(state.session?.provider).capabilities.usesDurableReplayIdentity
   ) {
     const incomingId = getMessageId(message);
-    return (
+    if (
       incomingId !== "" &&
       state.messages.some(
         (row) => row._source === "jsonl" && getMessageId(row) === incomingId,
       )
-    );
+    ) {
+      return true;
+    }
+    if (state.pagination?.hasOlderMessages) {
+      const timestampMs = getMessageTimestampMs(message);
+      const earliestMs = earliestPersistedTimestampMs(state.messages);
+      if (
+        timestampMs !== null &&
+        earliestMs !== null &&
+        timestampMs < earliestMs
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
   const timestampMs = getMessageTimestampMs(message);
   return timestampMs !== null && timestampMs <= state.maxPersistedTimestampMs;

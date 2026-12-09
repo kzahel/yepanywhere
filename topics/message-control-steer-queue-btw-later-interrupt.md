@@ -275,10 +275,13 @@ Claude queue-operation pairing behind it:
 [stream-durable-id-dedup.md](stream-durable-id-dedup.md) §Claude.
 
 A server-accepted in-turn steer must survive reconnect while the provider is
-still working on that turn. Its optimistic user echo remains in replay through
-the provider turn boundary, even when a long-running tool outlives the ordinary
-15–30-second replay window; the durable transcript remains authoritative once
-the provider writes the turn. Reload must therefore show the accepted steer,
+still working on that turn. Its optimistic user echo remains in replay until
+the provider emits that user turn or the turn boundary ends, even when a
+long-running tool outlives the ordinary 15–30-second replay window; once the
+provider emits the turn (or at the turn boundary), the echo retires to the
+ordinary replay window so long held turns with many steers do not replay
+already-emitted user turns without their intervening assistant replies. The
+durable transcript remains authoritative once the provider writes the turn. Reload must therefore show the accepted steer,
 then reconcile it with the durable row rather than letting a live assistant
 response appear without the user turn it answers.
 Until that durable counterpart arrives or explicit cancellation succeeds, a

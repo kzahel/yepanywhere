@@ -303,6 +303,103 @@ describe("Process", () => {
       }
     });
 
+    it("retires steer echoes from extended replay once the provider emits that user turn", async () => {
+      vi.useFakeTimers();
+      try {
+        let resolveIterator!: (result: IteratorResult<SDKMessage>) => void;
+        const iterator: AsyncIterator<SDKMessage> = {
+          next: () =>
+            new Promise((resolve) => {
+              resolveIterator = resolve;
+            }),
+        };
+        const steeredUuids: string[] = [];
+        const process = new Process(iterator, {
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "sess-1",
+          provider: "antigravity",
+          idleTimeoutMs: 1_000_000,
+          queue: new MessageQueue(),
+          steerFn: vi.fn(async (msg) => {
+            if (msg.uuid) steeredUuids.push(msg.uuid);
+            return true;
+          }),
+        });
+
+        process.queueMessage({
+          text: "first steer",
+          tempId: "temp-steer-1",
+          metadata: { deliveryIntent: "steer" },
+        });
+        await Promise.resolve();
+        expect(steeredUuids).toHaveLength(1);
+
+        // Provider records and echoes the steered user turn while staying in-turn.
+        resolveIterator({
+          done: false,
+          value: {
+            type: "user",
+            uuid: steeredUuids[0],
+            message: { role: "user", content: "first steer" },
+          } as SDKMessage,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // Still available in the ordinary replay window right after emission.
+        expect(
+          process.getMessageHistory().map((message) => message.uuid),
+        ).toContain(steeredUuids[0]);
+
+        // Once ordinary replay buckets expire while the turn stays open,
+        // the already-emitted steer must not linger in extended replay.
+        vi.advanceTimersByTime(31_000);
+        expect(process.getMessageHistory()).toEqual([]);
+
+        // A second steer that waits >30s before the provider emits it stays
+        // replayable while pending, then moves to ordinary replay once emitted.
+        process.queueMessage({
+          text: "delayed steer",
+          tempId: "temp-steer-2",
+          metadata: { deliveryIntent: "steer" },
+        });
+        await Promise.resolve();
+        expect(steeredUuids).toHaveLength(2);
+
+        vi.advanceTimersByTime(31_000);
+        expect(
+          process.getMessageHistory().map((message) => message.uuid),
+        ).toEqual([steeredUuids[1]]);
+
+        resolveIterator({
+          done: false,
+          value: {
+            type: "user",
+            uuid: steeredUuids[1],
+            message: { role: "user", content: "delayed steer" },
+          } as SDKMessage,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // Still replayable for the ordinary flush-gap window.
+        expect(
+          process.getMessageHistory().map((message) => message.uuid),
+        ).toEqual([steeredUuids[1]]);
+
+        // Then expires cleanly even though the turn never ended.
+        vi.advanceTimersByTime(31_000);
+        expect(process.getMessageHistory()).toEqual([]);
+
+        resolveIterator({ done: true, value: undefined });
+        await Promise.resolve();
+        await process.abort();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("cancels a steered message before the provider queue consumes it", async () => {
       let resolveIterator!: () => void;
       const iterator: AsyncIterator<SDKMessage> = {

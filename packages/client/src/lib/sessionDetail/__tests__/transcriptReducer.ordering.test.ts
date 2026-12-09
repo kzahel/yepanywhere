@@ -188,6 +188,50 @@ describe.each(["codex", "antigravity"] as const)(
       });
       expect(state.lastMessageId).toBe("first");
     });
+
+    it("ignores replayed messages predating a truncated persisted tail window", () => {
+      const tailPrompt = message("tail-prompt", "user");
+      const tailReply = {
+        ...message("tail-reply", "assistant"),
+        timestamp: later,
+      };
+      const staleSteer = {
+        ...message("older-steer", "user"),
+        timestamp: earlier,
+      };
+      const newerReplay = {
+        ...message("newer-steer", "user"),
+        timestamp: later,
+      };
+      const state = reduceSessionDetailActions([
+        {
+          type: "loadPersistedTranscript",
+          session: {
+            id: "session-1",
+            projectId: "project-1",
+            provider,
+            title: "Session",
+            createdAt: earlier,
+            updatedAt: later,
+          } as SessionMetadata,
+          messages: [tailPrompt, tailReply],
+          pagination: {
+            hasOlderMessages: true,
+            totalMessageCount: 50,
+            returnedMessageCount: 2,
+            truncatedBeforeMessageId: "tail-prompt",
+            totalCompactions: 1,
+          },
+        },
+        stream({ ...staleSteer, isReplay: true }, true),
+        stream({ ...newerReplay, isReplay: true }, true),
+      ]);
+      expectTranscriptOrder(state, [
+        "tail-prompt",
+        "tail-reply",
+        "newer-steer",
+      ]);
+    });
   },
 );
 

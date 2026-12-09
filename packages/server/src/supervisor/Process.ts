@@ -5408,30 +5408,30 @@ export class Process {
             message.slash_command_inventory as SlashCommand[];
         }
 
-        // Store message in history for replay to late-joining clients.
-        // Exclude stream_event messages - they're transient streaming deltas that
-        // are redundant once the final assistant message arrives. Replaying them
-        // causes flickering as the last message appears to stream in again.
-        // Same-uuid user rows are the provider re-yielding a turn Process
-        // already echoed at queue time.
+        // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
+        const isProviderUserTurn =
+          message.type === "user" && !isProviderToolResult(message);
+        if (isProviderUserTurn && this.activeSteerEchoes.size > 0) {
+          if (message.uuid) this.activeSteerEchoes.delete(message.uuid);
+          for (const id of Array.isArray(message.inputMessageIds)
+            ? message.inputMessageIds
+            : [])
+            if (typeof id === "string") this.activeSteerEchoes.delete(id);
+        }
         const isDuplicateUserEcho =
-          message.type === "user" &&
-          !isProviderToolResult(message) &&
+          isProviderUserTurn &&
           Boolean(message.uuid) &&
           (this.currentBucket.some((m) => m.uuid === message.uuid) ||
             this.previousBucket.some((m) => m.uuid === message.uuid));
-        if (shouldEmitMessage(message) && message.type !== "stream_event") {
-          if (!isDuplicateUserEcho) {
-            this.bufferForReplay(message);
-          }
-        }
+        if (
+          shouldEmitMessage(message) &&
+          message.type !== "stream_event" &&
+          !isDuplicateUserEcho
+        )
+          this.bufferForReplay(message);
 
-        // Capture assistant text for the recap buffer (topics/recaps.md).
-        // Stream_event partials are skipped — we only want completed assistant
-        // turns so the recap input is coherent. A slash command's own output
-        // arrives in the same assistant shape but is neither agent prose nor
-        // agent activity, so it belongs in neither the recap buffer nor the
-        // activity counter.
+        // Capture completed assistant text for recaps (topics/recaps.md),
+        // excluding local slash-command output from recaps and activity counts.
         if (message.type === "assistant" && !isLocalCommandEchoTurn(message)) {
           this._assistantActivityVersion += 1;
           const text = extractMessageText(message);
