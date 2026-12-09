@@ -37,6 +37,7 @@ ignoredBuiltDependencies:
   - "@firebase/util"
   - "@google/genai"
   - esbuild
+  - opencode-ai
   - protobufjs
 
 auditConfig:

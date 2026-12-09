@@ -59,7 +59,7 @@ import type {
   ToolCall,
   ToolCallUpdate,
   ToolKind,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type {
   EffortLevel,
   ModelCatalogStatus,

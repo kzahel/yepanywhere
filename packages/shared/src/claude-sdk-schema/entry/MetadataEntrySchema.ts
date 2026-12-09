@@ -188,6 +188,40 @@ const CostStateEntrySchema = z.object({
 });
 
 export const MetadataEntrySchema = z.union([
+  z.object({
+    type: z.literal("session-owner"),
+    sessionId: SessionIdSchema,
+    accountUuid: z.string(),
+    organizationUuid: z.string(),
+  }),
+  z.object({
+    type: z.literal("tools-used"),
+    sessionId: SessionIdSchema,
+    tools: z.array(z.string()),
+  }),
+  z.object({
+    type: z.literal("api-request"),
+    sessionId: SessionIdSchema,
+    id: z.string(),
+    timestamp: z.string(),
+    shapeHash: z.string(),
+  }),
+  z.object({
+    type: z.literal("api-request-shape"),
+    sessionId: SessionIdSchema,
+    shapeHash: z.string(),
+    timestamp: z.string(),
+  }),
+  z.object({
+    type: z.literal("api-request-route"),
+    sessionId: SessionIdSchema,
+    provider: z.string(),
+  }),
+  z.object({
+    type: z.literal("api-request-blob"),
+    sessionId: SessionIdSchema,
+    hash: z.string(),
+  }),
   CustomTitleEntrySchema,
   AiTitleEntrySchema,
   LastPromptEntrySchema,

@@ -295,7 +295,9 @@ describe.skipIf(!providers.includes("antigravity"))(
         projected.messages
           .filter((message) => message.type === "error")
           .map((message) => message.uuid),
-      ).toEqual([expect.stringMatching(new RegExp(`^${id}:step-\\d+$`))]);
+      ).toEqual([
+        expect.stringMatching(new RegExp(`^${id}:step-\\d+(?::error)?$`)),
+      ]);
       const others = projected.messages.filter(
         (message) => message.type === "system" || message.type === "error",
       );

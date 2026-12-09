@@ -90,10 +90,9 @@ rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
 prompt answers at the reply, and wakes arrive in `background` as described
 under [vanilla execution](#vanilla-execution).
 
-The native test pin is 1.5.21, the current release on 2026-12-02, and the
-floor stays at 1.5.13. The scripted scenarios pass on Linux x64 with both
-versions, except the shared
-[log projection gap](../gaps/antigravity-linux-log-projection-tool-rows-differ.md).
+The native test pin is 1.5.27 as of 2026-12-09. The floor stays at
+1.5.13. The scripted Linux x64 scenarios pass on 1.5.27, including
+comparison of the projected log with ACP replay.
 
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or
@@ -609,9 +608,10 @@ was added.
     A never-prompted conversation shows an empty, complete transcript with
     no row. A missing count is taken as prompted. A count stale at 0 for a
     conversation that has steps would show no row.
-  - A log whose first record is after step 0 (what `agy` writes when it
-    resumes a conversation whose log was lost: it numbers steps from its
-    database) shows the row above its oldest page.
+  - A log whose first record is after step 0 shows the row above its
+    oldest page. Older releases could resume a lost log at the database's
+    next step. Version 1.5.27 can reconstruct it from step 0, including
+    the original exchange.
 - **A live owner.** One that resumed without a readable log shows the row
   above the oldest page it serves (see [resume](#resume-and-the-live-view)).
   One whose log goes missing, is replaced or becomes unreadable while it

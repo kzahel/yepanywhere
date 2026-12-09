@@ -4,8 +4,8 @@
   "private": true,
   "description": "Keep pinned native test tools off the application development PATH.",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@openai/codex": "0.173.0",
-    "opencode-ai": "1.18.9"
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@openai/codex": "0.175.0",
+    "opencode-ai": "1.19.6"
   }
 }

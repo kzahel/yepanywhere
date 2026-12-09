@@ -52,6 +52,11 @@ one effective permission contract and must be selected atomically.
 
 ## Mode Mapping Contract
 
+At thread creation, resume and fork, YA sends `approvalsReviewer: "user"`.
+Codex 0.175.0 can otherwise send requests to its automatic reviewer before
+YA receives them. The YA handler applies standing rules and asks the user
+when the selected mode calls for a decision.
+
 For every new Codex thread and every real `turn/start`, the effective YA mode
 maps as follows:
 

@@ -4,6 +4,7 @@
 import type { AbsolutePathBuf } from "./AbsolutePathBuf.js";
 import type { ImageGenerationFailure } from "./ImageGenerationFailure.js";
 import type { ImageGenerationInputImage } from "./ImageGenerationInputImage.js";
+import type { JsonValue } from "./serde_json/JsonValue.js";
 
 export type ImageGenerationItem = { id: string, status: string, revisedPrompt: string | null, transparentBackground?: boolean, failure: ImageGenerationFailure | null, savedPath?: AbsolutePathBuf,
 /**
@@ -13,4 +14,8 @@ inputImages?: Array<ImageGenerationInputImage>,
 /**
  * Image generation identifier for the generated image, when provided by the image backend.
  */
-generationId: string | null, } & ({ fileId: string, } | { result: string, });
+generationId: string | null,
+/**
+ * Per-image metadata selected by the backend for the receiving surface.
+ */
+imageMetadata?: { [key in string]?: JsonValue }, } & ({ fileId: string, } | { result: string, });

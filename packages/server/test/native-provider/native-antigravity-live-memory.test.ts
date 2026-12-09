@@ -603,14 +603,20 @@ describe.skipIf(!providers.includes("antigravity"))(
           earlier: "missing",
           context: true,
         });
-        expect(missing.log?.[0]).toMatch(/^[1-9]\d*:USER_INPUT$/);
+        expect(missing.log?.[0]).toMatch(/^\d+:USER_INPUT$/);
         expect(missing.boundary.end).toBeGreaterThan(0);
-        // Stopped, the new log starts after step 0: still said, not hidden.
+        // A rebuilt log can include the original exchange after the owner stops.
         const stopped = await viewer.getSession(prompted, projectId);
-        expect(
-          (stopped!.data.session as { messages: Message[] }).messages[0]?.uuid,
-        ).toBe(notice(prompted));
-        expect(stopped?.transcriptComplete).toBe(false);
+        const stoppedRows = (stopped!.data.session as { messages: Message[] })
+          .messages;
+        if (prose(stoppedRows).includes("FIRST_DONE")) {
+          expect(stoppedRows.map((row) => row.uuid)).not.toContain(
+            notice(prompted),
+          );
+        } else {
+          expect(stoppedRows[0]?.uuid).toBe(notice(prompted));
+          expect(stopped?.transcriptComplete).toBe(false);
+        }
 
         // A step that does not increase (a second writer's shape): unknown.
         // An unrecognized record shape alone is shown in its place.

@@ -72,8 +72,7 @@ additionalContext?: { [key in string]?: AdditionalContextEntry } | null,
  * Optional environments for this turn and subsequent turns.
  *
  * Omitted uses the thread sticky environments. Empty disables
- * environment access for this turn. Non-empty selects the first
- * environment as the current turn environment for this turn.
+ * environment access for this turn. Only a sole selection is the default.
  */
 environments?: Array<TurnEnvironmentParams> | null,
 /**

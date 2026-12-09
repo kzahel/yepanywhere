@@ -1,4 +1,5 @@
 import { extractCodexOssUserText } from "./codex-oss-user-text.js";
+import { codexExecPermissionArgs } from "./codex-thread-params.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 /**
  * CodexOSS Provider - Local models via Codex CLI with --oss flag.
@@ -1185,18 +1186,9 @@ export class CodexOSSProvider implements AgentProvider {
     }
     args.push(...this.reasoningEffortArgs(options, route));
 
-    args.push(...this.sandboxArgs(options));
+    args.push(...codexExecPermissionArgs(options.permissionMode));
 
     return args;
-  }
-
-  private sandboxArgs(options: StartSessionOptions): string[] {
-    return [
-      "-s",
-      options.permissionMode === "bypassPermissions"
-        ? "danger-full-access"
-        : "workspace-write",
-    ];
   }
 
   /**
@@ -1216,7 +1208,7 @@ export class CodexOSSProvider implements AgentProvider {
       "exec",
       // Resume reloads configuration rather than inheriting the previous
       // turn's sandbox. Keep the launch policy explicit before the subcommand.
-      ...this.sandboxArgs(options),
+      ...codexExecPermissionArgs(options.permissionMode),
       "resume",
       sessionId,
       "-",

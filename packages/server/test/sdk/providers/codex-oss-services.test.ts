@@ -193,6 +193,8 @@ describe("CodexOSS gateway services", () => {
       "deepseek-v4-flash",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
     ]);
     expect(args).not.toContain("--oss");
 
@@ -200,6 +202,8 @@ describe("CodexOSS gateway services", () => {
       "exec",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
       "resume",
       "thread-1",
       "-",
@@ -220,8 +224,15 @@ describe("CodexOSS gateway services", () => {
         .resumeTurnArgs("deepseek-v4-flash", "thread-1", {
           permissionMode: "bypassPermissions",
         })
-        .slice(0, 4),
-    ).toEqual(["exec", "-s", "danger-full-access", "resume"]);
+        .slice(0, 6),
+    ).toEqual([
+      "exec",
+      "-s",
+      "danger-full-access",
+      "-c",
+      'approval_policy="never"',
+      "resume",
+    ]);
   });
 
   it("keeps an endpoint's routes when a later catalog read fails", async () => {
@@ -505,6 +516,8 @@ describe("CodexOSS gateway services", () => {
       "qwen2.5-coder:32b-32k",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
     ]);
   });
 

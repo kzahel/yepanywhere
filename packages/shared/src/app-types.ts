@@ -1175,6 +1175,33 @@ function isQueueOperationEntry(value: Record<string, unknown>): boolean {
 
 function isMetadataEntry(value: Record<string, unknown>): boolean {
   switch (value.type) {
+    case "session-owner":
+      return hasStringFields(
+        value,
+        "sessionId",
+        "accountUuid",
+        "organizationUuid",
+      );
+    case "tools-used":
+      return (
+        typeof value.sessionId === "string" &&
+        Array.isArray(value.tools) &&
+        value.tools.every((tool) => typeof tool === "string")
+      );
+    case "api-request":
+      return hasStringFields(
+        value,
+        "sessionId",
+        "id",
+        "timestamp",
+        "shapeHash",
+      );
+    case "api-request-shape":
+      return hasStringFields(value, "sessionId", "shapeHash", "timestamp");
+    case "api-request-blob":
+      return hasStringFields(value, "sessionId", "hash");
+    case "api-request-route":
+      return hasStringFields(value, "sessionId", "provider");
     case "custom-title":
       return hasStringFields(value, "sessionId", "customTitle");
     case "ai-title":

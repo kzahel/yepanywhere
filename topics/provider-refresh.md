@@ -87,6 +87,12 @@ its runtime leases, verification, and cache-generation contract.
 
 ## Pi
 
+On 2026-12-09 Pi 1.8.0 passed the installed RPC discovery and effort-retry
+checks. Its new `usage` entry lets extensions record model use outside the
+conversation. YA follows the entry's parent link when walking the active
+branch and displays the surrounding messages. The entry itself adds no
+conversation row.
+
 YA drives the user's installed `pi` binary over RPC. Root `package.json`
 `yepAnywhere.piCli.compatibleThroughVersion` records the latest Pi CLI release
 whose startup flags, consumed RPC shapes, lifecycle events, model fields, and
@@ -204,6 +210,20 @@ accumulators, and the 0.84.2 Windows zero-token probe completed successfully.
 Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
+
+On 2026-12-09 the installed CLI and reference source matched 0.175.0
+(`e238de1bcd`). A no-turn `model/list` returned eleven models, with
+GPT-6.2 Sol selected by default. The generated subset gained
+`PromptWellbeingResult` on assistant moderation and optional image metadata.
+The new experimental `thread/sample/textDelta` belongs to thread sampling,
+which YA does not request. Existing dynamic tool replies can still use
+content items.
+
+Eligible OpenAI workspace sessions now default to automatic approval review.
+YA selects the human reviewer for its supervised threads so that requests
+reach the existing permission handler. The noninteractive OSS provider
+sets `approval_policy="never"` on both initial and resumed exec calls.
+Without it, 0.175.0 recorded `on-request` in both paths.
 
 YA's active Codex backend is the installed `codex` CLI app-server path.
 App-server generated types and JSON-RPC probes are the load-bearing refresh
@@ -1400,6 +1420,24 @@ protocol files had changed.
 
 ## Claude
 
+The 2026-12-09 refresh pairs the user's Claude Code 2.1.340 with exact
+agent SDK 0.3.340 (npm `next` at audit time). The SDK handshake returned
+14 model options and advertised native `goal` and `loop`. The SDK message
+union stayed the same. The new Interrupt hook, permission decision
+classification and optional auto-mode fallback extend other interfaces.
+YA leaves the auto-mode fallback opt-in unset.
+
+Five durable record types previously failed schema validation:
+`session-owner`, `tools-used`, `api-request`, `api-request-shape` and
+`api-request-blob`. The transcript schema now recognizes their metadata.
+The API request records describe wire payloads without adding conversation
+rows. The 2.1.340 native fixture also produced `api-request-route`;
+the schema keeps its provider and session ID. All 40 lines of that
+fixture and all 1,744 lines of the older 2.1.334 transcript validated.
+On resume, the SDK can report a stopped task with reason
+`unfinished_at_resume` even if the current process never saw its start.
+YA handles the terminal notification by task ID.
+
 YA uses the official `@anthropic-ai/claude-agent-sdk` package and its native
 Claude Code executable packages. There is no checked-in generated Claude
 protocol; refresh work is package/API driven plus transcript-schema and model
@@ -2312,6 +2350,14 @@ No checked-in generated Claude protocol needs regeneration.
 
 ## Grok ACP
 
+On 2026-12-09 the stable 1.0.106 executable reported build
+`f5c6f2a85b5a`. Its catalog still lists four models with `grok-4.7`
+as default. YA uses ACP SDK 2.13.2's app API on the v1 wire protocol.
+Extension calls retain the leading underscore in both directions,
+including Grok interjection and user questions. YA advertises no plan
+or subagent update capability. Unsupported reverse requests receive an
+error, and a permission request without a handler is cancelled.
+
 The local installation is the source of truth for the provider YA actually
 launches. The first-party public source is the best implementation reference,
 but its version and `SOURCE_REV` must be checked because it is periodically
@@ -2528,6 +2574,14 @@ public source 0.2.110, subject to the live-prompt coverage gap above.
 
 ## OpenCode
 
+OpenCode 1.19.6 is the installed and pinned 1.x release on 2026-12-09.
+Its live OpenAPI document and the prior test pin (1.18.9) have the same
+162 paths and 472 schemas, including identical message, part and event
+schemas. The test profile disables the native project file watcher.
+Production Stop gives an owned server two seconds to exit after SIGTERM
+before sending SIGKILL. Interrupt uses the session abort endpoint and
+keeps the server available for the next turn.
+
 YA's OpenCode backend currently uses `opencode serve` over HTTP/SSE plus durable
 storage/export readers. The provider dynamically queries `opencode models`, so
 ordinary remote model-catalog changes do not by themselves require a source
@@ -2665,9 +2719,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.325` | `0.3.325` | Active Claude provider dependency |
-| `@agentclientprotocol/sdk` | `0.12.0` | `1.9.0` | Active ACP client dependency for Grok/Gemini |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.340` | `latest` 0.3.337, `next` 0.3.340 | Claude Code 2.1.340 |
+| `@anthropic-ai/sdk` | `1.18.0` | `1.18.0` | Claude SDK peer |
+| `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
+| `@agentclientprotocol/sdk` | `2.13.2` | `2.13.2` | ACP client for Grok/Gemini |
 
-Claude SDK observed 2026-11-14; ACP SDK observed 2026-10-16.
-
-Treat both rows as provider-refresh inputs.
+Versions checked 2026-12-09.

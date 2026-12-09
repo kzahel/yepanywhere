@@ -7184,6 +7184,7 @@ describe("CodexProvider Event Normalization", () => {
 
     expect(start).toMatchObject({
       approvalPolicy: "on-request",
+      approvalsReviewer: "user",
       sandbox: "workspace-write",
       experimentalRawEvents: false,
     });
@@ -7224,6 +7225,7 @@ describe("CodexProvider Event Normalization", () => {
     expect(resume).toMatchObject({
       threadId: "thread-1",
       approvalPolicy: "on-request",
+      approvalsReviewer: "user",
       sandbox: "workspace-write",
     });
     expect(resume.excludeTurns).toBeUndefined();

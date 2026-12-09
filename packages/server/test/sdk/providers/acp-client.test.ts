@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
-import type { Client } from "@agentclientprotocol/sdk";
 import { ACPClient } from "../../../src/sdk/providers/acp/client.js";
 import { getLogger } from "../../../src/logging/logger.js";
 
@@ -60,41 +59,50 @@ describe("ACPClient owned process teardown", () => {
   );
 });
 
-function handlersFor(client: ACPClient): Client {
-  return (
-    client as unknown as {
-      createClientHandlers(): Client;
-    }
-  ).createClientHandlers();
-}
-
 describe("ACPClient extension methods", () => {
-  it("forwards extension requests to the registered callback", async () => {
+  it("round trips the provider's prefixed wire method in both directions", async () => {
     const client = new ACPClient();
     const callback = vi.fn().mockResolvedValue({ outcome: "accepted" });
     client.setExtensionMethodCallback(callback);
-
-    const handlers = handlersFor(client);
-    await expect(
-      handlers.extMethod?.("x.ai/ask_user_question", {
-        sessionId: "session-1",
-      }),
-    ).resolves.toEqual({ outcome: "accepted" });
-    expect(callback).toHaveBeenCalledWith("x.ai/ask_user_question", {
-      sessionId: "session-1",
-    });
-  });
-
-  it("does not claim extension support without a callback", () => {
-    const client = new ACPClient();
-    expect(handlersFor(client).extMethod).toBeUndefined();
+    try {
+      await client.connect({
+        command: process.execPath,
+        args: [
+          "-e",
+          `
+          const send = message => console.log(JSON.stringify({jsonrpc:"2.0", ...message}));
+          let requestId;
+          require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+            const message = JSON.parse(line);
+            if (message.method === "_x.ai/interject") {
+              requestId = message.id;
+              send({ id: "reverse", method: "_x.ai/ask_user_question", params: message.params });
+            } else if (message.id === "reverse") {
+              send({ id: requestId, result: message.result });
+            } else send({ id: message.id, error: { code: -32601, message: "unknown method" } });
+          });
+        `,
+        ],
+        cwd: tmpdir(),
+      });
+      await expect(
+        client.extMethod("x.ai/interject", { sessionId: "s" }),
+      ).resolves.toEqual({ outcome: "accepted" });
+      expect(callback).toHaveBeenCalledWith("x.ai/ask_user_question", {
+        sessionId: "s",
+      });
+    } finally {
+      await client.close();
+    }
   });
 });
 
 describe("ACPClient.loadSession", () => {
   function withFakeConnection(client: ACPClient) {
     const loadSession = vi.fn().mockResolvedValue({});
-    (client as unknown as { connection: unknown }).connection = { loadSession };
+    (client as unknown as { connection: unknown }).connection = {
+      agent: { request: loadSession },
+    };
     return loadSession;
   }
 
@@ -104,7 +112,7 @@ describe("ACPClient.loadSession", () => {
 
     await client.loadSession("session-1", "/repo");
 
-    expect(loadSession).toHaveBeenCalledWith({
+    expect(loadSession).toHaveBeenCalledWith("session/load", {
       sessionId: "session-1",
       cwd: "/repo",
       mcpServers: [],
@@ -117,7 +125,7 @@ describe("ACPClient.loadSession", () => {
 
     await client.loadSession("session-1", "/repo", { noReplay: true });
 
-    expect(loadSession).toHaveBeenCalledWith({
+    expect(loadSession).toHaveBeenCalledWith("session/load", {
       sessionId: "session-1",
       cwd: "/repo",
       mcpServers: [],
@@ -131,7 +139,7 @@ describe("ACPClient.loadSession", () => {
 
     await client.loadSession("session-1", "/repo");
 
-    expect(loadSession.mock.calls[0]?.[0]).not.toHaveProperty("_meta");
+    expect(loadSession.mock.calls[0]?.[1]).not.toHaveProperty("_meta");
   });
 
   it("refuses to load before connect", async () => {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import {
   readHostCapacity,
   readHostSample,
@@ -25,10 +26,15 @@ export async function runNativeQualification(command, env, hostLabel) {
   console.info(JSON.stringify({ [hostLabel]: { capacity, start } }));
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [pnpm, ...command], {
-        stdio: "inherit",
-        env: { ...process.env, ...env },
-      });
+      const script = /\.[cm]?js$/i.test(realpathSync(pnpm));
+      const child = spawn(
+        script ? process.execPath : pnpm,
+        script ? [pnpm, ...command] : command,
+        {
+          stdio: "inherit",
+          env: { ...process.env, ...env },
+        },
+      );
       child.on("error", reject);
       child.on("close", (code) => resolve(code ?? 1));
     });

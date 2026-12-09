@@ -10,6 +10,17 @@ import {
 import { AskUserQuestionResultSchema } from "../src/claude-sdk-schema/tool/ToolResultSchemas.js";
 
 describe("Claude SDK schema", () => {
+  it("projects request route metadata without retaining credential details", () => {
+    const route = {
+      type: "api-request-route",
+      sessionId: "11111111-1111-4111-8111-111111111111",
+      provider: "firstParty",
+    };
+    expect(
+      ClaudeSessionEntrySchema.parse({ ...route, credential: "fixture" }),
+    ).toEqual(route);
+  });
+
   it("parses session_state_changed system entries", () => {
     const result = ClaudeSessionEntrySchema.safeParse({
       type: "system",

@@ -198,6 +198,7 @@ export async function nativeFixture(
       PI_OFFLINE: "1",
       OPENCODE_CONFIG: join(profile, "opencode.json"),
       OPENCODE_DISABLE_MODELS_FETCH: "1",
+      OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "1",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
       DISABLE_TELEMETRY: "1",
       DISABLE_ERROR_REPORTING: "1",

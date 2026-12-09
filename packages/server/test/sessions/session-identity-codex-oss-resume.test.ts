@@ -355,6 +355,8 @@ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:
           "exec",
           "-s",
           "workspace-write",
+          "-c",
+          'approval_policy="never"',
         ]);
         expect(c.argv[resume + 1]).toBe(id);
         // Resume prompts travel over stdin so batch launchers never parse them.

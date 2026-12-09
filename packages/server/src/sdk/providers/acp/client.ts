@@ -13,15 +13,16 @@ import type { ChildProcess } from "node:child_process";
 import { spawnCliProcess } from "../../../utils/cliProcessLaunch.js";
 import { Readable, Writable } from "node:stream";
 import {
-  type Agent,
-  type Client,
-  ClientSideConnection,
+  client,
+  type ClientCapabilities,
+  type ClientConnection,
+  RequestError,
   type InitializeResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionNotification,
   ndJsonStream,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { getLogger } from "../../../logging/logger.js";
 import { stripYaControlPlaneCredentials } from "../env-filter.js";
 import {
@@ -93,7 +94,7 @@ export type PermissionRequestCallback = (
 /**
  * Callback for provider-specific ACP extension requests.
  *
- * The SDK strips the leading `_` from JSON-RPC extension methods before
+ * YA strips the leading `_` from JSON-RPC extension methods before
  * invoking this callback, so `_x.ai/ask_user_question` arrives as
  * `x.ai/ask_user_question`.
  */
@@ -117,12 +118,11 @@ export type ExtensionMethodCallback = (
  */
 export class ACPClient {
   private process: ChildProcess | null = null;
-  private connection: ClientSideConnection | null = null;
+  private connection: ClientConnection | null = null;
   private log = getLogger();
   private disposed = false;
   private processExit: Promise<void> = Promise.resolve();
   private processClosed = true;
-  private readonly pending = new Set<(error: Error) => void>();
   private resolveClosed!: () => void;
   /** Conversation teardown, independently of actual OS child exit. */
   readonly closed = new Promise<void>((resolve) => {
@@ -233,90 +233,28 @@ export class ACPClient {
       Readable.toWeb(this.process.stdout) as ReadableStream<Uint8Array>,
     );
 
-    // Create client handlers
-    const createClient = (_agent: Agent): Client => this.createClientHandlers();
-
-    this.connection = new ClientSideConnection(createClient, stream);
-    void this.connection.closed.then(() => this.close());
-  }
-
-  /**
-   * Create client-side handlers for ACP protocol.
-   * Handles session updates and permission requests.
-   */
-  private createClientHandlers(): Client {
-    this.log.debug(
-      {
-        hasPermissionCallback: !!this.onPermissionRequest,
-        hasExtensionMethodCallback: !!this.onExtensionMethod,
-      },
-      "Creating ACP client handlers",
-    );
-    const client: Client = {
-      sessionUpdate: async (params: SessionNotification) => {
-        this.log.trace({ update: params }, "ACP session update");
+    const app = client()
+      .onNotification("session/update", ({ params }) => {
         this.onSessionUpdate?.(params);
-      },
-      requestPermission: async (
-        params: RequestPermissionRequest,
-      ): Promise<RequestPermissionResponse> => {
-        this.log.debug({ params }, "ACP permission request received");
-
-        if (this.onPermissionRequest) {
-          // Wait for user to decide - no timeout, waits for user response
-          return this.onPermissionRequest(params);
-        }
-
-        // No handler configured - deny by default
-        this.log.warn("No permission handler configured, cancelling");
-        return { outcome: { outcome: "cancelled" } };
-      },
-    };
-
-    const extensionMethod = this.onExtensionMethod;
-    if (extensionMethod) {
-      client.extMethod = async (method, params) => {
-        this.log.debug({ method }, "ACP extension method received");
-        return extensionMethod(method, params);
-      };
-    }
-
-    return client;
-  }
-
-  private request<T>(
-    operation: (connection: ClientSideConnection) => Promise<T>,
-  ): Promise<T> {
-    const connection = this.connection;
-    if (!connection || this.disposed) {
-      return Promise.reject(
-        new Error("ACPClient not connected. Call connect() first."),
+      })
+      .onRequest(
+        "session/request_permission",
+        ({ params }) =>
+          this.onPermissionRequest?.(params) ?? {
+            outcome: { outcome: "cancelled" },
+          },
       );
+    const extension = this.onExtensionMethod;
+    if (extension) {
+      app.onRequest("*", ({ method, params }) => {
+        if (!method.startsWith("_")) throw RequestError.methodNotFound(method);
+        if (!params || typeof params !== "object" || Array.isArray(params))
+          throw RequestError.invalidParams();
+        return extension(method.slice(1), params as Record<string, unknown>);
+      });
     }
-    // This pinned SDK leaves requests pending after EOF/write failure. Track
-    // only in-flight calls; completed calls must not accumulate close listeners.
-    return new Promise<T>((resolve, reject) => {
-      const closed = (error: Error) => {
-        this.pending.delete(closed);
-        reject(error);
-      };
-      this.pending.add(closed);
-      try {
-        operation(connection).then(
-          (value) => {
-            this.pending.delete(closed);
-            resolve(value);
-          },
-          (error) => {
-            this.pending.delete(closed);
-            reject(error);
-          },
-        );
-      } catch (error) {
-        this.pending.delete(closed);
-        reject(error);
-      }
-    });
+    this.connection = app.connect(stream);
+    void this.connection.closed.then(() => this.close());
   }
 
   /**
@@ -324,7 +262,7 @@ export class ACPClient {
    * Must be called after connect() and before newSession().
    */
   async initialize(
-    capabilities: Record<string, boolean> = {},
+    capabilities: ClientCapabilities = {},
   ): Promise<InitializeResponse> {
     if (!this.connection) {
       throw new Error("ACPClient not connected. Call connect() first.");
@@ -332,15 +270,16 @@ export class ACPClient {
 
     this.log.debug({ capabilities }, "Initializing ACP connection");
 
-    const result = await this.request((connection) =>
-      connection.initialize({
+    const result = await this.connection.agent.request<"initialize">(
+      "initialize",
+      {
         protocolVersion: 1,
         clientInfo: {
           name: "yepanywhere",
           version: "1.0.0",
         },
         clientCapabilities: capabilities,
-      }),
+      },
     );
 
     this.log.debug({ result }, "ACP initialization complete");
@@ -358,12 +297,10 @@ export class ACPClient {
 
     this.log.debug({ cwd }, "Creating new ACP session");
 
-    const result = await this.request((connection) =>
-      connection.newSession({
-        cwd,
-        mcpServers: [],
-      }),
-    );
+    const result = await this.connection.agent.request("session/new", {
+      cwd,
+      mcpServers: [],
+    });
 
     this.log.debug({ sessionId: result.sessionId }, "ACP session created");
     return result.sessionId;
@@ -388,14 +325,12 @@ export class ACPClient {
 
     this.log.debug({ sessionId, cwd, meta }, "Loading existing ACP session");
 
-    await this.request((connection) =>
-      connection.loadSession({
-        sessionId,
-        cwd,
-        mcpServers: [],
-        ...(meta ? { _meta: meta } : {}),
-      }),
-    );
+    await this.connection.agent.request("session/load", {
+      sessionId,
+      cwd,
+      mcpServers: [],
+      ...(meta ? { _meta: meta } : {}),
+    });
   }
 
   /**
@@ -410,13 +345,11 @@ export class ACPClient {
 
     this.log.debug({ sessionId, cwd }, "Resuming existing ACP session");
 
-    const result = await this.request((connection) =>
-      connection.unstable_resumeSession({
-        sessionId,
-        cwd,
-        mcpServers: [],
-      }),
-    );
+    const result = await this.connection.agent.request("session/resume", {
+      sessionId,
+      cwd,
+      mcpServers: [],
+    });
 
     this.log.debug({ result }, "ACP session resumed");
     return sessionId;
@@ -439,12 +372,10 @@ export class ACPClient {
       "Sending ACP prompt",
     );
 
-    const result = await this.request((connection) =>
-      connection.prompt({
-        sessionId,
-        prompt: [{ type: "text", text }],
-      }),
-    );
+    const result = await this.connection.agent.request("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text }],
+    });
 
     this.log.debug({ result }, "ACP prompt complete");
     return result;
@@ -452,7 +383,7 @@ export class ACPClient {
 
   /**
    * Send a provider-specific ACP extension request to the agent.
-   * The SDK prefixes `_` on the wire (`x.ai/interject` → `_x.ai/interject`).
+   * ACP extension names carry a leading underscore on the wire.
    */
   async extMethod(
     method: string,
@@ -462,7 +393,10 @@ export class ACPClient {
       throw new Error("ACPClient not connected. Call connect() first.");
     }
     this.log.debug({ method }, "Sending ACP extension method");
-    return this.request((connection) => connection.extMethod(method, params));
+    return this.connection.agent.request<Record<string, unknown>>(
+      `_${method}`,
+      params,
+    );
   }
 
   /**
@@ -478,8 +412,7 @@ export class ACPClient {
   close(): Promise<void> {
     if (this.disposed) return this.processExit;
     this.disposed = true;
-    for (const reject of this.pending) reject(new ACPConnectionClosedError());
-    this.pending.clear();
+    this.connection?.close(new ACPConnectionClosedError());
     if (this.isProcessAlive) {
       this.log.debug("Closing ACP client");
       const child = this.process!;

@@ -41,8 +41,11 @@ transcript writes when the store exists at server startup. Catalog refreshes
 read only the affected session headers. Opening the conversation streams its
 complete JSONL transcript and ignores an unfinished final line.
 
-Discovery and text viewing were checked against the on-disk event shape
-produced by Copilot CLI 1.0.114. The SDK proposal below covers execution.
+Discovery and text viewing were checked against Copilot CLI 1.0.114.
+On 2026-12-09 the 1.0.123 session-event schema still defines string
+`content` on both authoritative message events. The installed 1.0.123
+transcript sample contained startup, model change and shutdown only.
+The SDK proposal below covers execution.
 
 ## Correction recorded (2026-06-21)
 
