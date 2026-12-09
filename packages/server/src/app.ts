@@ -2878,8 +2878,8 @@ export function createApp(options: AppOptions): AppResult {
       agentApiAvailable: ["darwin", "linux", "win32"].includes(
         process.platform,
       ),
-      agentAuthRouterAvailable:
-        process.platform !== "win32" && Boolean(options.sessionMetadataService),
+      // Windows pairs only with a hosted router; local connect refuses there.
+      agentAuthRouterAvailable: Boolean(options.sessionMetadataService),
       getExperimentalConversationAvailable: () =>
         Boolean(conversationSubscriptions),
       getSqliteStatus: () => discoverySqlite.getStatus(),

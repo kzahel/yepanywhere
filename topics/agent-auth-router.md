@@ -1,6 +1,6 @@
 # Agent Auth Router
 
-YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux.
+YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux, and a hosted connection on Windows.
 Router-owned pools offer every selection policy the connected AAR lists
 (currently Manual, Round robin, Most remaining and Weekly pace) for new sessions.
 A pool's policy is its default; New Session can choose another router policy or
@@ -483,8 +483,10 @@ an isolation boundary against that user's own local files.
 - Manual native Claude/Codex creation, streaming, tool approvals, continuation,
   termination and same-account resume. Direct and message-less creation use
   the same pin before provider launch.
-- Local macOS/Linux owner launches only. Windows control transport, remote
-  executors and YA project-write sandboxes are refused.
+- Local owner launches only. Windows connects only to a hosted router: the
+  local control socket refuses there, but YA still advertises the router
+  capability so New Session offers hosted pools. Remote executors and YA
+  project-write sandboxes are refused.
 - Clone and fork copy the parent's account. Menu Clone, turn forks, and
   /btw and question asides make the transcript copy as before, then give the
   copy its own binding: a separate allocation and token for the parent's
