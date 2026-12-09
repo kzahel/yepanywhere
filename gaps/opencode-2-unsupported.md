@@ -28,8 +28,8 @@ Also skip, or run with `--standalone`, the model-catalog subprocess so it
 cannot leave a daemon behind. Name the boundary
 `OPENCODE_V2_MIN_VERSION` per that topic.
 
-**Full support** needs a second adapter, gated on the detected major. Its
-known inputs:
+The [OpenCode 2 client sketch](sketches/opencode-2-client.md) records the
+interface choice for full support. The 2.2.5 probe found these inputs:
 
 - routes: `POST /api/session` (`{location:{directory}, model:{providerID,id,variant}}`),
   asynchronous `POST /api/session/{id}/prompt` (`{text, files}`) that returns
