@@ -4,6 +4,7 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   PUBLIC_SHARE_RELAY_METADATA_FRAME_MAX_BYTES,
+  type PublicShareRelayConnection,
   fetchPublicShareRelayResponse,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
@@ -16,6 +17,7 @@ import {
 
 export { fetchPublicShareV2ViaRelay } from "./publicShareFrozenTransfer";
 export {
+  PublicShareRelayConnection,
   fetchPublicShareRelayResponse,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
@@ -67,6 +69,7 @@ export async function fetchPublicShareBlobViaRelay(
 
 export async function fetchPublicShareViaRelay(options: {
   afterMessageId?: string;
+  connection?: PublicShareRelayConnection;
   relayUrl: string;
   relayUsername: string;
   secret: string;
@@ -74,14 +77,16 @@ export async function fetchPublicShareViaRelay(options: {
   rawJson?: boolean;
   signal?: AbortSignal;
 }): Promise<PublicSessionShareResponse> {
-  return parsePublicShareResponse(
-    await fetchPublicShareRelayResponse({
-      relayUrl: options.relayUrl,
-      relayUsername: options.relayUsername,
-      path: buildPublicShareSessionPath(options),
-      signal: options.signal,
-    }),
-  );
+  const path = buildPublicShareSessionPath(options);
+  const response = options.connection
+    ? await options.connection.request(path)
+    : await fetchPublicShareRelayResponse({
+        relayUrl: options.relayUrl,
+        relayUsername: options.relayUsername,
+        path,
+        signal: options.signal,
+      });
+  return parsePublicShareResponse(response);
 }
 
 export async function fetchPublicShareMetadataViaRelay(options: {

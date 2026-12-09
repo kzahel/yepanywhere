@@ -31,6 +31,7 @@ import { useI18n } from "../i18n";
 import {
   fetchPublicShareV2ViaRelay,
   fetchPublicShareViaRelay,
+  PublicShareRelayConnection,
   PublicShareRelayError,
 } from "../lib/publicShareRelay";
 import type { Message } from "../types";
@@ -362,6 +363,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
       afterMessageId?: string,
       onMetadata?: (metadata: PublicSessionSharePublicMetadata) => void,
       signal?: AbortSignal,
+      connection?: PublicShareRelayConnection,
     ) => {
       if (!secret || !relayUsername) {
         throw new Error(t("publicShareMissingRelay"));
@@ -371,6 +373,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
       }
       if (hints.version === 2 && !afterMessageId) {
         const result = await fetchPublicShareV2ViaRelay({
+          connection,
           relayUrl: relayConfig.url,
           relayUsername,
           secret,
@@ -383,6 +386,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
       return {
         share: await fetchPublicShareViaRelay({
           afterMessageId,
+          connection,
           relayUrl: relayConfig.url,
           relayUsername,
           secret,
@@ -407,6 +411,25 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const abortController = new AbortController();
+    let liveConnection: PublicShareRelayConnection | null = null;
+
+    const closeLiveConnection = () => {
+      liveConnection?.close();
+      liveConnection = null;
+    };
+
+    const ensureLiveConnection = (): PublicShareRelayConnection | undefined => {
+      if (!secret || !relayUsername || relayConfig.error) return undefined;
+      if (!liveConnection || liveConnection.isTerminal()) {
+        liveConnection?.close();
+        liveConnection = new PublicShareRelayConnection(
+          relayConfig.url,
+          relayUsername,
+          abortController.signal,
+        );
+      }
+      return liveConnection;
+    };
 
     const run = async () => {
       try {
@@ -420,6 +443,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
             if (!cancelled) setMetadata(nextMetadata);
           },
           abortController.signal,
+          ensureLiveConnection(),
         );
         if (cancelled) return;
         const response = result.share;
@@ -438,16 +462,22 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
         setRetrying(false);
         if (response.share.mode === "live") {
           timer = setTimeout(run, LIVE_POLL_MS);
+        } else {
+          closeLiveConnection();
         }
       } catch (err) {
         if (cancelled) return;
         setLoading(false);
+        if (liveConnection?.isTerminal()) {
+          closeLiveConnection();
+        }
         if (shouldRetryPublicShareError(err)) {
           setRetrying(true);
           setError(null);
           timer = setTimeout(run, RETRY_POLL_MS);
           return;
         }
+        closeLiveConnection();
         setRetrying(false);
         setError(
           err instanceof Error ? err.message : t("publicShareUnavailable"),
@@ -460,11 +490,12 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
     return () => {
       cancelled = true;
       abortController.abort();
+      closeLiveConnection();
       if (timer) {
         clearTimeout(timer);
       }
     };
-  }, [refresh, t]);
+  }, [refresh, relayConfig.error, relayConfig.url, relayUsername, secret, t]);
 
   useEffect(() => {
     const safeTitle = title ? sanitizeSessionTitle(title) : "";

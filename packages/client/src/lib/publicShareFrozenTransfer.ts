@@ -431,6 +431,7 @@ async function fetchSessionChunks(
 }
 
 export async function fetchPublicShareV2ViaRelay(options: {
+  connection?: PublicShareRelayConnection;
   relayUrl: string;
   relayUsername: string;
   secret: string;
@@ -441,11 +442,14 @@ export async function fetchPublicShareV2ViaRelay(options: {
   metadata: PublicSessionSharePublicMetadata;
   share: PublicSessionShareResponse;
 }> {
-  const connection = new PublicShareRelayConnection(
-    options.relayUrl,
-    options.relayUsername,
-    options.signal,
-  );
+  const ownsConnection = !options.connection;
+  const connection =
+    options.connection ??
+    new PublicShareRelayConnection(
+      options.relayUrl,
+      options.relayUsername,
+      options.signal,
+    );
   try {
     const metadataParams = new URLSearchParams({ viewerId: options.viewerId });
     const metadata = parseNegotiatedPublicShareMetadata(
@@ -489,6 +493,8 @@ export async function fetchPublicShareV2ViaRelay(options: {
     if (!metadata) options.onMetadata?.(effectiveMetadata);
     return { metadata: effectiveMetadata, share };
   } finally {
-    connection.close();
+    if (ownsConnection) {
+      connection.close();
+    }
   }
 }

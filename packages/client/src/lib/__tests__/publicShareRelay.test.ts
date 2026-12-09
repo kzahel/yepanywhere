@@ -19,6 +19,7 @@ import {
   fetchPublicShareMetadataViaRelay,
   fetchPublicShareV2ViaRelay,
   fetchPublicShareViaRelay,
+  PublicShareRelayConnection,
 } from "../publicShareRelay";
 
 interface SentRequest {
@@ -1164,4 +1165,61 @@ describe("publicShareRelay bounded frozen transport", () => {
       expect(FakeWebSocket.instances[0]!.closed).toBe(true);
     },
   );
+
+  it("reuses a caller-owned relay connection across initial load and live polls", async () => {
+    const metadata = metadataFor(10);
+    delete metadata.capabilities;
+    delete metadata.sessionChunks;
+    metadata.mode = "live";
+    const liveShare: PublicSessionShareResponse = {
+      ...rawShare,
+      share: { ...rawShare.share, mode: "live" },
+    };
+    FakeWebSocket.onRequest = (socket, request) => {
+      socket.respond(
+        request,
+        jsonResponse(
+          request.path.includes("/metadata?") ? metadata : liveShare,
+        ),
+      );
+    };
+
+    const connection = new PublicShareRelayConnection(
+      "wss://relay.invalid/ws",
+      "host",
+    );
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    try {
+      await fetchPublicShareV2ViaRelay({
+        connection,
+        relayUrl: "wss://relay.invalid/ws",
+        relayUsername: "host",
+        secret: "bearer-secret",
+        viewerId: "viewer-1234",
+      });
+      await fetchPublicShareViaRelay({
+        afterMessageId: "m1",
+        connection,
+        relayUrl: "wss://relay.invalid/ws",
+        relayUsername: "host",
+        secret: "bearer-secret",
+        viewerId: "viewer-1234",
+        rawJson: true,
+      });
+
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(FakeWebSocket.instances[0]!.closed).toBe(false);
+      expect(
+        FakeWebSocket.instances[0]!.requests.map((request) => request.path),
+      ).toEqual([
+        "/public-api/shares/bearer-secret/metadata?viewerId=viewer-1234",
+        "/public-api/shares/bearer-secret?viewerId=viewer-1234&wire=raw-json",
+        "/public-api/shares/bearer-secret?viewerId=viewer-1234&afterMessageId=m1&wire=raw-json",
+      ]);
+    } finally {
+      connection.close();
+    }
+    expect(FakeWebSocket.instances[0]!.closed).toBe(true);
+  });
 });

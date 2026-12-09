@@ -84,12 +84,14 @@ function hasBoundedRelayResponseHeaders(value: unknown): boolean {
 }
 
 export class PublicShareRelayConnection {
-  private readonly ws: WebSocket;
-  private readonly ready: Promise<void>;
-  private readyResolve!: () => void;
-  private readyReject!: (error: Error) => void;
+  private readonly relayUrl: string;
+  private readonly relayUsername: string;
+  private ws: WebSocket | null = null;
+  private ready: Promise<void> | null = null;
+  private readyResolve: (() => void) | null = null;
+  private readyReject: ((error: Error) => void) | null = null;
   private readySettled = false;
-  private connectTimeout: ReturnType<typeof setTimeout> | null;
+  private connectTimeout: ReturnType<typeof setTimeout> | null = null;
   private pending:
     | {
         id: string;
@@ -107,48 +109,70 @@ export class PublicShareRelayConnection {
   };
 
   constructor(relayUrl: string, relayUsername: string, signal?: AbortSignal) {
+    this.relayUrl = relayUrl;
+    this.relayUsername = relayUsername;
     this.signal = signal;
-    this.ready = new Promise<void>((resolve, reject) => {
-      this.readyResolve = resolve;
-      this.readyReject = reject;
-    });
-    void this.ready.catch(() => undefined);
-    this.ws = new WebSocket(relayUrl);
-    this.connectTimeout = setTimeout(() => {
-      this.fail(new Error("Share request timed out"));
-      this.close();
-    }, PUBLIC_SHARE_RELAY_TIMEOUT_MS);
-
-    this.ws.onopen = () => {
-      this.ws.send(
-        JSON.stringify({ type: "client_connect", username: relayUsername }),
-      );
-    };
-    this.ws.onmessage = (event) => {
-      void this.handleMessage(event);
-    };
-    this.ws.onerror = () => {
-      this.close(new Error("Relay connection failed"));
-    };
-    this.ws.onclose = () => {
-      if (!this.closedIntentionally) {
-        this.failTerminal(new Error("Relay connection closed"));
-      }
-    };
     this.signal?.addEventListener("abort", this.abortListener, { once: true });
     if (this.signal?.aborted) {
       this.abortListener();
     }
   }
 
+  private ensureSocket(): { ws: WebSocket; ready: Promise<void> } {
+    if (this.ws && this.ready) {
+      return { ws: this.ws, ready: this.ready };
+    }
+    if (this.signal?.aborted) throw publicShareAbortError();
+    if (this.terminalError) throw this.terminalError;
+    if (this.closedIntentionally) {
+      throw new Error("Relay connection closed");
+    }
+
+    const ready = new Promise<void>((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    void ready.catch(() => undefined);
+    const ws = new WebSocket(this.relayUrl);
+    this.ws = ws;
+    this.ready = ready;
+    this.connectTimeout = setTimeout(() => {
+      this.fail(new Error("Share request timed out"));
+      this.close();
+    }, PUBLIC_SHARE_RELAY_TIMEOUT_MS);
+
+    ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          type: "client_connect",
+          username: this.relayUsername,
+        }),
+      );
+    };
+    ws.onmessage = (event) => {
+      void this.handleMessage(event);
+    };
+    ws.onerror = () => {
+      this.close(new Error("Relay connection failed"));
+    };
+    ws.onclose = () => {
+      if (!this.closedIntentionally) {
+        this.failTerminal(new Error("Relay connection closed"));
+      }
+    };
+
+    return { ws, ready };
+  }
+
   async request(
     path: string,
     maxResponseBytes = PUBLIC_SHARE_LEGACY_RELAY_FRAME_MAX_BYTES,
   ): Promise<RelayResponse> {
-    await this.ready;
+    const { ws, ready } = this.ensureSocket();
+    await ready;
     if (this.signal?.aborted) throw publicShareAbortError();
     if (this.terminalError) throw this.terminalError;
-    if (this.closedIntentionally || this.ws.readyState >= 2) {
+    if (this.closedIntentionally || ws.readyState >= 2) {
       throw new Error("Relay connection closed");
     }
     if (this.pending) {
@@ -165,7 +189,7 @@ export class PublicShareRelayConnection {
       }, PUBLIC_SHARE_RELAY_TIMEOUT_MS);
       this.pending = { id, resolve, reject, timeout, maxResponseBytes };
       try {
-        this.ws.send(
+        ws.send(
           JSON.stringify({
             type: "request",
             id,
@@ -188,7 +212,7 @@ export class PublicShareRelayConnection {
     return (
       this.terminalError !== undefined ||
       this.closedIntentionally ||
-      this.ws.readyState >= 2
+      (this.ws !== null && this.ws.readyState >= 2)
     );
   }
 
@@ -201,11 +225,13 @@ export class PublicShareRelayConnection {
       clearTimeout(this.connectTimeout);
       this.connectTimeout = null;
     }
-    this.ws.onopen = null;
-    this.ws.onmessage = null;
-    this.ws.onerror = null;
-    this.ws.onclose = null;
-    this.ws.close();
+    if (this.ws) {
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onerror = null;
+      this.ws.onclose = null;
+      this.ws.close();
+    }
   }
 
   private async handleMessage(event: MessageEvent): Promise<void> {
@@ -242,7 +268,7 @@ export class PublicShareRelayConnection {
           clearTimeout(this.connectTimeout);
           this.connectTimeout = null;
         }
-        this.readyResolve();
+        this.readyResolve?.();
       }
       return;
     }
@@ -281,7 +307,7 @@ export class PublicShareRelayConnection {
         clearTimeout(this.connectTimeout);
         this.connectTimeout = null;
       }
-      this.readyReject(error);
+      this.readyReject?.(error);
     }
     if (this.pending) {
       const pending = this.pending;
