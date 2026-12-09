@@ -992,9 +992,12 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
     Antigravity adapter (`antigravity-routed-profile.ts`,
     `antigravity-launch.ts`). The proxy closes when `agy` exits, when its
     startup or a turn fails, and on abort.
-  - *Known limit.* All routed sessions share one profile, so
+  - *Known limits.* All routed sessions share one profile, so
     [one local token opens every running session's proxy](../gaps/routed-antigravity-sessions-share-one-local-token.md)
-    to a process of the same OS user.
+    to a process of the same OS user. Because `--gemini-dir` also moves
+    personal customization discovery away from `~/.gemini`,
+    [routed sessions currently drop `~/.gemini` rules, skills, hooks, plugins, and MCP config](../gaps/routed-antigravity-drops-user-customizations.md)
+    unless linked into `antigravity-home`.
 - **Dual-store native history (Plan 195).** Direct sessions keep `~/.gemini` and
   routed sessions use `<dataDir>/agent-auth-router/antigravity-home`. YA's
   catalog, watcher and merged reader observe both stores independently so direct
