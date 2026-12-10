@@ -44,6 +44,7 @@ import type {
   AgentAuthRouterPoolInput,
   AgentAuthRouterPoolPolicy,
   AgentAuthRouterRecovery,
+  AgentAuthRouterSessionSize,
   AgentAuthRouterStatus,
 } from "@yep-anywhere/shared";
 import type {
@@ -59,6 +60,9 @@ const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
 const ANTIGRAVITY_CONTROL = "antigravity-control-v1";
 /** AAR tracks Codex credits and admits pool sessions that allow them. */
 const CREDITS = "credits-v1";
+/** AAR accepts a fresh pool admission's capacity hint (`sessionSize`). */
+const SESSION_SIZE = "session-size-v1";
+const SESSION_SIZES: readonly string[] = ["small", "standard", "large"];
 
 export interface RouterLaunch {
   models?: ModelInfo[];
@@ -85,6 +89,11 @@ interface Allocation {
   claudeAiConnectors?: boolean;
   /** The session consented to paid Codex credits at pool admission. */
   allowCredits?: true;
+  /**
+   * The capacity hint this fresh pool admission was prepared with. Kept so a
+   * retried prepare repeats the same request identity; never inherited.
+   */
+  sessionSize?: AgentAuthRouterSessionSize;
   cancelled?: boolean;
   /**
    * The router refused this fresh allocation before it was committed, so no
@@ -182,6 +191,7 @@ function withCliModels<T>(overview: T, info: Info): T {
     ...overview,
     serviceTierSelection: info.capabilities.includes("service-tiers-v1"),
     creditsSelection: info.capabilities.includes(CREDITS),
+    sessionSizeSelection: info.capabilities.includes(SESSION_SIZE),
     accounts: accounts.map((account: Record<string, unknown>) => {
       const { cliModels, cliModelsAt, ...rest } = account;
       const rows =
@@ -900,6 +910,9 @@ export class AgentAuthRouter {
           ? { serviceTier: allocation.serviceTier }
           : {}),
         ...(allocation.allowCredits ? { allowCredits: true } : {}),
+        ...(allocation.sessionSize
+          ? { sessionSize: allocation.sessionSize }
+          : {}),
         tokenHash: hash(allocation.token),
       },
     );
@@ -1172,6 +1185,7 @@ export class AgentAuthRouter {
       serviceTier?: string;
       routerClaudeAiConnectors?: boolean;
       routerAllowCredits?: boolean;
+      routerSessionSize?: AgentAuthRouterSessionSize;
     },
   ): Promise<RouterLaunch | undefined> {
     if (
@@ -1181,6 +1195,11 @@ export class AgentAuthRouter {
         provider !== "codex")
     )
       throw new Error("Invalid router credit option");
+    if (
+      settings?.routerSessionSize !== undefined &&
+      (!SESSION_SIZES.includes(settings.routerSessionSize) || !poolId)
+    )
+      throw new Error("Invalid router session size");
     return this.serialize(async () => {
       let existing = this.metadata?.getMetadata(sessionId)?.routerBinding;
       // A retried creation names its selection again. When the router refused
@@ -1235,6 +1254,15 @@ export class AgentAuthRouter {
         throw new RouterUnavailable(
           409,
           "Update AAR to allow Codex credits.",
+          "unsupported",
+        );
+      // A capacity hint shapes only this creation's fresh pool admission.
+      const sessionSize =
+        !existing && poolId ? settings?.routerSessionSize : undefined;
+      if (sessionSize && !info.capabilities.includes(SESSION_SIZE))
+        throw new RouterUnavailable(
+          409,
+          "Update AAR to use session size hints.",
           "unsupported",
         );
       await this.flushCancellations(c);
@@ -1316,6 +1344,7 @@ export class AgentAuthRouter {
             ? { claudeAiConnectors: true }
             : {}),
           ...(allowCredits ? { allowCredits: true as const } : {}),
+          ...(sessionSize ? { sessionSize } : {}),
           token: token("aar_"),
         };
         await this.save({

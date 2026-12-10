@@ -19,6 +19,7 @@ export type CreationLaunchSnapshot = Pick<
   | "routerPolicy"
   | "routerClaudeAiConnectors"
   | "routerAllowCredits"
+  | "routerSessionSize"
   | "machineControl"
   | "globalInstructions"
   | "permissions"
@@ -115,6 +116,16 @@ export function snapshotCreationLaunch(
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
       throw new Error("Invalid saved launch numeric option");
     result[key] = value;
+  }
+  if (input.routerSessionSize !== undefined) {
+    if (
+      !(["small", "standard", "large"] as const).includes(
+        input.routerSessionSize,
+      ) ||
+      !input.routerPoolId
+    )
+      throw new Error("Invalid saved router session size");
+    result.routerSessionSize = input.routerSessionSize;
   }
   if (input.recapMode !== undefined) {
     if (!RECAP_MODES.includes(input.recapMode))

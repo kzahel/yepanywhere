@@ -24,6 +24,7 @@ const overview = {
   quotaFreshSeconds: 60,
   serviceTierSelection: true,
   creditsSelection: true,
+  sessionSizeSelection: true,
   policies: [{ id: "weekly-pace", label: "Weekly pace" }],
   pools: [
     {
@@ -161,6 +162,7 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
   expect(result).toMatchObject({
     available: true,
     creditsSelection: true,
+    sessionSizeSelection: true,
     pools: [{ id: "pool" }],
     accounts: [
       {

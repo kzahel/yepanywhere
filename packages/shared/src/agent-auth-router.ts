@@ -63,6 +63,8 @@ export interface AgentAuthRouterRecovery extends AgentAuthRouterStatus {
  * needs an account.
  */
 export type AgentAuthRouterPoolPolicy = string;
+/** Capacity hint for a fresh pool admission (AAR `session-size-v1`). */
+export type AgentAuthRouterSessionSize = "small" | "standard" | "large";
 /** A router policy with the router's English display name. */
 export interface AgentAuthRouterPolicyInfo {
   id: AgentAuthRouterPoolPolicy;
@@ -95,6 +97,8 @@ export interface AgentAuthRouterOverview {
   claudeAiConnectors?: { login: { email?: string } | null };
   /** AAR (`credits-v1`) admits a pool session that allows paid Codex credits. Absent means unavailable. */
   creditsSelection?: boolean;
+  /** AAR (`session-size-v1`) accepts a fresh pool admission's session size hint. Absent means unavailable. */
+  sessionSizeSelection?: boolean;
   observedAt: string;
   quotaFreshSeconds: number;
   pools: AgentAuthRouterPool[];

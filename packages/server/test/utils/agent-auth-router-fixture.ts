@@ -44,6 +44,7 @@ export async function agentAuthRouterFixture(
     cliModels = false,
     serviceTiers = false,
     credits = false,
+    sessionSizes = false,
     creditsRequired = false,
     loginLapsed = false,
     providerOff = false,
@@ -91,6 +92,7 @@ export async function agentAuthRouterFixture(
             "manual-bindings",
             ...(serviceTiers ? ["service-tiers-v1"] : []),
             ...(credits ? ["credits-v1"] : []),
+            ...(sessionSizes ? ["session-size-v1"] : []),
             ...(pools ? ["pools-v1"] : []),
             ...(mostRemaining
               ? ["most-remaining-v1", "admission-refresh-v1"]
@@ -275,6 +277,10 @@ export async function agentAuthRouterFixture(
     requireCredits: () => {
       credits = true;
       creditsRequired = true;
+    },
+    /** Advertise session-size-v1. */
+    sessionSizes: () => {
+      sessionSizes = true;
     },
     identity: () => {
       routerId = "replacement";

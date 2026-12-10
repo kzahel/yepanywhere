@@ -15,6 +15,7 @@ import {
   hasSessionMessageContent,
   parseOptionalJsonObjectBody,
   permissionModeError,
+  namesRouterSelection,
 } from "./session-launch-request.js";
 import { refusedLaunchResponse } from "./session-launch-refusal.js";
 import {
@@ -214,12 +215,7 @@ export function registerSessionResumeRoutes(
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (
-      body.routerAccountId !== undefined ||
-      body.routerPoolId !== undefined ||
-      body.routerPolicy !== undefined ||
-      body.routerClaudeAiConnectors !== undefined
-    ) {
+    if (namesRouterSelection(body)) {
       return c.json(
         {
           error:

@@ -328,6 +328,7 @@ export function nativeSessionCommandOwner(
                   routerPolicy: request.routerPolicy,
                   routerClaudeAiConnectors: request.routerClaudeAiConnectors,
                   routerAllowCredits: request.routerAllowCredits,
+                  routerSessionSize: request.routerSessionSize,
                 }
               : routed
                 ? routerSelectionFromBinding(routed)

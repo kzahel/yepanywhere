@@ -1847,10 +1847,8 @@ export type {
   AgentAuthRouterIssueCode,
   AgentAuthRouterAccount,
   AgentAuthRouterRecovery,
-} from "./agent-auth-router.js";
-
-export type {
   AgentAuthRouterPoolPolicy,
+  AgentAuthRouterSessionSize,
   AgentAuthRouterPool,
   AgentAuthRouterPoolInput,
   AgentAuthRouterOverview,

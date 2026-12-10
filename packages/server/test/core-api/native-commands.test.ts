@@ -645,11 +645,11 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
         serviceTier: "priority",
         permissionMode: "plan",
         routerAllowCredits: true,
+        routerSessionSize: "large",
       }),
     ).toMatchObject({ state: "accepted" });
-    expect(startSession.mock.calls[0]![3]).not.toHaveProperty(
-      "routerAllowCredits",
-    );
+    for (const inheritedOnly of ["routerAllowCredits", "routerSessionSize"])
+      expect(startSession.mock.calls[0]![3]).not.toHaveProperty(inheritedOnly);
     expect(startSession.mock.calls[1]![2]).toBe("plan");
     expect(startSession.mock.calls[1]![3]).toMatchObject({
       providerName: "codex",
@@ -659,6 +659,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
       effort: "high",
       serviceTier: "priority",
       routerAllowCredits: true,
+      routerSessionSize: "large",
     });
     for (const extra of [
       { provider: "codex", routerAccountId: "acct" },
@@ -674,6 +675,36 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
           ...extra,
         }).success,
       ).toBe(false);
+    const sized = (extra: Record<string, unknown>) =>
+      createSessionRequest.safeParse({
+        requestId: "session-size",
+        projectId: "p",
+        prompt: "work",
+        ...extra,
+      }).success;
+    for (const routerSessionSize of ["small", "standard", "large"])
+      for (const provider of ["claude", "codex", "antigravity"])
+        expect(
+          sized({ provider, routerPoolId: "pool", routerSessionSize }),
+        ).toBe(true);
+    for (const extra of [
+      { provider: "claude", routerPoolId: "pool", routerSessionSize: "huge" },
+      { provider: "claude", routerPoolId: "pool", routerSessionSize: "" },
+      { provider: "claude", routerSessionSize: "small" },
+      {
+        provider: "codex",
+        routerAccountId: "acct",
+        routerSessionSize: "small",
+      },
+      { provider: "codex", routing: "direct", routerSessionSize: "small" },
+      {
+        provider: "codex",
+        routing: "direct",
+        routerPoolId: "pool",
+        routerSessionSize: "small",
+      },
+    ])
+      expect(sized(extra)).toBe(false);
     expect(startSession.mock.calls[1]![3]).not.toHaveProperty(
       "routerAccountId",
       "acct",

@@ -10,7 +10,10 @@ import type { ProjectScanner } from "../src/projects/scanner.js";
 import { createProcessesRoutes } from "../src/routes/processes.js";
 import { createSessionsRoutes } from "../src/routes/sessions.js";
 import { createAgentAuthRouterRoutes } from "../src/routes/agent-auth-router.js";
-import { AgentAuthRouter } from "../src/services/AgentAuthRouter.js";
+import {
+  AgentAuthRouter,
+  routerSelectionFromBinding,
+} from "../src/services/AgentAuthRouter.js";
 import { routerTransport } from "../src/services/agent-auth-router-transport.js";
 import { structuredErrorHandler } from "../src/middleware/error-handler.js";
 import {
@@ -249,6 +252,92 @@ describe.skipIf(process.platform === "win32")(
       ]);
       expect(prepares[2]?.body).toEqual(prepares[1]?.body);
       expect(prepares[1]?.body.id).not.toBe(prepares[0]?.body.id);
+    });
+    it("sends a creation's session size to pool admission, repeats it on retry and never inherits it", async () => {
+      const f = await fixture(true);
+      await f.connector.connect(f.socketPath);
+      const pool = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+      const start = (
+        id: string,
+        routerSessionSize?: unknown,
+        poolId: string | null = pool,
+      ) =>
+        f.connector.launch(
+          id,
+          "codex",
+          "fixture-model",
+          undefined,
+          poolId ?? undefined,
+          poolId ? "round-robin" : undefined,
+          routerSessionSize === undefined
+            ? undefined
+            : { routerSessionSize: routerSessionSize as "large" },
+        );
+      const prepares = () =>
+        f.requests.filter((r) => r.path === "/v1/pools/prepare");
+      await expect(start("old-router", "large")).rejects.toMatchObject({
+        status: 409,
+        code: "unsupported",
+        message: "Update AAR to use session size hints.",
+      });
+      expect(prepares()).toHaveLength(0);
+      expect((await f.connector.selection("codex"))?.sessionSizeSelection).toBe(
+        false,
+      );
+      await expect(start("invalid", "huge")).rejects.toThrow(
+        "Invalid router session size",
+      );
+      await expect(start("no-pool", "small", null)).rejects.toThrow(
+        "Invalid router session size",
+      );
+      f.sessionSizes();
+      expect((await f.connector.selection("codex"))?.sessionSizeSelection).toBe(
+        true,
+      );
+
+      // A lost commit resumes through the persisted allocation, which keeps
+      // the original prepare request, size included.
+      f.loseCommit();
+      await expect(start("sized", "large")).rejects.toThrow();
+      const restarted = new AgentAuthRouter(f.root, f.metadata);
+      const resumed = await restarted.launch("sized", "codex", "fixture-model");
+      expect(resumed?.accountId).toBe("account");
+      expect(prepares().map((r) => r.body.sessionSize)).toEqual([
+        "large",
+        "large",
+      ]);
+      expect(prepares()[1]?.body).toEqual(prepares()[0]?.body);
+
+      // The size stays out of the session's binding and anything derived from it.
+      const ref = f.metadata.getMetadata("sized")?.routerBinding;
+      assert(ref, "Expected the sized session's binding");
+      expect(ref).not.toHaveProperty("sessionSize");
+      expect(routerSelectionFromBinding(ref)).toEqual({
+        routerPoolId: pool,
+        routerPolicy: "round-robin",
+      });
+      await restarted.inheritBinding("sized", "copy");
+      await restarted.launch("copy", "codex", "fixture-model");
+      expect(prepares()[2]?.body).toMatchObject({
+        id: f.metadata.getMetadata("copy")?.routerBinding?.id,
+        policy: "manual",
+      });
+      expect(prepares()[2]?.body).not.toHaveProperty("sessionSize");
+
+      // A creation refused before commit retries afresh with its size again.
+      f.rejectPoolPrepare();
+      await expect(start("refused", "small")).rejects.toThrow(
+        "no eligible pool account",
+      );
+      f.acceptPoolPrepare();
+      await start("refused", "small");
+      const [refused, retried] = prepares().slice(3);
+      expect(refused?.body.sessionSize).toBe("small");
+      expect(retried?.body.sessionSize).toBe("small");
+      expect(retried?.body.id).not.toBe(refused?.body.id);
+
+      await start("unsized");
+      expect(prepares().at(-1)?.body).not.toHaveProperty("sessionSize");
     });
     it("persists requested thinking, returns the pinned model metadata and refuses unsupported changes", async () => {
       const f = await fixture(true, true, true);
@@ -851,20 +940,21 @@ it("refuses account-selection fields on continuation instead of ignoring them", 
   for (const path of [
     "/sessions/session/messages",
     "/projects/L3RtcC9wcm9qZWN0/sessions/session/resume",
-  ]) {
-    const response = await routes.request(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        message: "continue",
-        routerAccountId: "different",
-      }),
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({
-      error: expect.stringContaining("retain their pin"),
-    });
-  }
+  ])
+    for (const field of [
+      { routerAccountId: "different" },
+      { routerSessionSize: "small" },
+    ]) {
+      const response = await routes.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "continue", ...field }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: expect.stringContaining("retain their pin"),
+      });
+    }
 });
 
 describe.skipIf(process.platform === "win32")("pool launch recovery", () => {

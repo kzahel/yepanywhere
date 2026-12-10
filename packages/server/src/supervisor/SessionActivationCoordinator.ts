@@ -2,6 +2,7 @@ import {
   DEFAULT_RECAP_AFTER_SECONDS,
   HELPER_SIDE_MODEL_CHEAPEST,
   isYaSessionId,
+  type AgentAuthRouterSessionSize,
   type EffortLevel,
   type PermissionRules,
   type PromptSuggestionMode,
@@ -38,6 +39,11 @@ export interface ModelSettings {
    * by spending its paid credits. Explicit per creation, never inherited.
    */
   routerAllowCredits?: boolean;
+  /**
+   * Capacity hint for a fresh pool admission. Explicit per creation, never
+   * inherited.
+   */
+  routerSessionSize?: AgentAuthRouterSessionSize;
   /** Explicit installed CLI advertisement for this provider launch. */
   machineControl?: boolean;
   /** Explicit launch opt-in, never inherited by forks or automatic resumes. */

@@ -67,6 +67,12 @@ export const selectionSchema = z.object({
     .describe(
       "The router can admit a Codex pool session that sets routerAllowCredits. Absent or false: that field is refused.",
     ),
+  sessionSizeSelection: z
+    .boolean()
+    .optional()
+    .describe(
+      "The router accepts routerSessionSize (small, standard or large) on a pool session creation. Absent or false: that field is refused.",
+    ),
   policies: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
   pools: z
     .array(

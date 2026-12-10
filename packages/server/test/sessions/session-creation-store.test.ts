@@ -1073,3 +1073,33 @@ it("commits immutable private copy provenance with native binding and retains it
     JSON.stringify(reopened.store.getForSession(saved.sessionId)),
   ).not.toContain("copied-tip");
 });
+
+it("saves a creation's router session size only as a valid pool choice", async () => {
+  const { store } = await fixture();
+  const admit = (requestId: string, launch: Record<string, unknown>) =>
+    store.admit({
+      requestId,
+      context,
+      request: {
+        ...request,
+        launch: {
+          schemaVersion: 1,
+          routerPoolId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          ...launch,
+        } as SavedCreationRequest["launch"],
+      },
+    });
+  admit("sized_0001", { routerSessionSize: "large" });
+  expect(
+    store.get(context.owner, "sized_0001")?.request?.launch?.routerSessionSize,
+  ).toBe("large");
+  expect(() => admit("sized_0002", { routerSessionSize: "huge" })).toThrow(
+    "Invalid saved router session size",
+  );
+  expect(() =>
+    admit("sized_0003", {
+      routerPoolId: undefined,
+      routerSessionSize: "small",
+    }),
+  ).toThrow("Invalid saved router session size");
+});

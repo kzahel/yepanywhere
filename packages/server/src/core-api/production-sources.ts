@@ -232,6 +232,7 @@ export function productionApiSources(deps: {
               observedAt: overview.observedAt,
               serviceTierSelection: overview.serviceTierSelection,
               creditsSelection: overview.creditsSelection,
+              sessionSizeSelection: overview.sessionSizeSelection,
               policies:
                 overview.policies ??
                 overview.supportedPolicies?.map((id) => ({ id, label: id })),

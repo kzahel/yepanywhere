@@ -71,7 +71,7 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors or routerAllowCredits.",
+        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
       ),
     routerPoolId: z
       .string()
@@ -101,6 +101,12 @@ export const createSessionRequest = z
       .optional()
       .describe(
         "Codex with routerPoolId only: let pool admission pick an account whose included usage is used up by spending its paid Codex credits (real money; selection reports accounts[].credits and creditsSelection). Accounts with included usage left are still preferred. Omitted or false refuses such accounts; when credits could continue, the receipt fails with failure.code credits_required. Applies to this creation only; never inherited.",
+      ),
+    routerSessionSize: z
+      .enum(["small", "standard", "large"])
+      .optional()
+      .describe(
+        "routerPoolId only: capacity hint for pool admission (small, standard or large expected work in the short usage window). The router prefers accounts whose remaining capacity fits the size; it never refuses an otherwise eligible account. Omitted keeps the pool policy's default ordering. Requires selection's sessionSizeSelection. Applies to this creation only; never inherited.",
       ),
     apiClient: z
       .string()
@@ -141,12 +147,17 @@ export const createSessionRequest = z
         body.routerAccountId === undefined &&
         body.routerPolicy === undefined &&
         body.routerClaudeAiConnectors === undefined &&
-        body.routerAllowCredits === undefined),
+        body.routerAllowCredits === undefined &&
+        body.routerSessionSize === undefined),
     "Direct routing cannot be combined with router fields",
   )
   .refine(
     (body) => !body.routerPolicy || !!body.routerPoolId,
     "routerPolicy requires routerPoolId",
+  )
+  .refine(
+    (body) => body.routerSessionSize === undefined || !!body.routerPoolId,
+    "routerSessionSize requires routerPoolId",
   )
   .refine(
     (body) =>
