@@ -366,7 +366,25 @@ export class ProjectDiscoveryFacts {
           source_version: string;
         }>(event.provider, event.path),
     );
-    if (rows.length !== 1) return false;
+    if (rows.length !== 1) {
+      // A Codex subagent thread is never catalogued, shares its filename
+      // shape with a session, and is written for as long as it runs. Its
+      // writes say nothing about project membership; rejecting each one
+      // revoked every scanner cache every few seconds. A session that is new
+      // or duplicated still re-enters discovery.
+      if (
+        rows.length === 0 &&
+        event.provider === "codex" &&
+        (
+          await readCodexRolloutMetadata({
+            sessionsDir: this.options.codexSessionsDir,
+            filePath: event.path,
+          })
+        )?.isSubagent
+      )
+        return undefined;
+      return false;
+    }
     const row = rows[0]!;
     const project = this.project(row.project_id);
     if (!project || getProjectIdentityKey(project.path) !== row.project_key)

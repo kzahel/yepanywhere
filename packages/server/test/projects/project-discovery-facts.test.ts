@@ -387,6 +387,39 @@ it("retained consumers do not schedule a delayed full discovery after an accepte
   }
 });
 
+it("a running Codex subagent's writes do not revoke accepted inventory, while a new session still does", async () => {
+  const world = await setup();
+  await scanner.getProject(encodeProjectId(world.path));
+  const revoked = vi.spyOn(scanner, "invalidateCache");
+  const rollout = async (name: string, payload: Record<string, unknown>) => {
+    const file = join(
+      world.codexRoot,
+      `rollout-2026-01-02T00-00-00-${name}.jsonl`,
+    );
+    await writeFile(
+      file,
+      `${JSON.stringify({
+        type: "session_meta",
+        timestamp: "2026-01-02T00:00:00.000Z",
+        payload: { cwd: world.path, ...payload },
+      })}\n`,
+    );
+    world.event("codex", file);
+    await scanner.getProject(encodeProjectId(world.path));
+  };
+
+  await rollout("11111111-1111-4111-8111-111111111111", {
+    id: "11111111-1111-4111-8111-111111111111",
+    source: { subagent: { thread_spawn: { parent_thread_id: id, depth: 1 } } },
+  });
+  expect(revoked).not.toHaveBeenCalled();
+
+  await rollout("22222222-2222-4222-8222-222222222222", {
+    id: "22222222-2222-4222-8222-222222222222",
+  });
+  expect(revoked).toHaveBeenCalled();
+});
+
 it("malformed derived retention rebuilds from native files instead of poisoning initialization", async () => {
   const world = await setup();
   await collections.dispose();
