@@ -1,8 +1,13 @@
 import markdownStyles from "../../src/components/MarkdownPreview.module.css";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "../../src/i18n";
-import { useSelectionActionPresentation } from "../../src/hooks/useSelectionActionPresentation";
+import { useSelectionActions } from "../../src/hooks/useMessageListSelectionQuote";
+import {
+  SessionComposerProvider,
+  useMobileComposerReply,
+} from "../../src/contexts/MobileSelectionReplyContext";
+import { insertComposerTransferText } from "../../src/lib/sessionComposerSubmission";
 import { useQuoteableTextSource } from "../../src/hooks/useQuoteableTextSource";
 import { UserPromptBlock } from "../../src/components/blocks/UserPromptBlock";
 import { ToastProvider } from "../../src/contexts/ToastContext";
@@ -64,18 +69,23 @@ Plain assistant text.`,
     const timer = setInterval(() => setTick((n) => n + 1), 40);
     return () => clearInterval(timer);
   }, []);
-  const actions = useSelectionActionPresentation({
+  const reply = useMobileComposerReply();
+  const insertQuote = useCallback((text: string) => {
+    const draft = insertComposerTransferText(
+      { getDraft: () => composer.current?.value ?? "", setDraft: setValue },
+      text.trimEnd(),
+      "\n",
+    );
+    composer.current?.focus();
+    return draft;
+  }, []);
+  const actions = useSelectionActions({
     containerRef: root,
     inert: false,
     isInteractiveTarget: (target) =>
       target instanceof Element && !!target.closest("textarea, button"),
-    onQuoteSelection: (text) => text,
-    applyQuoteAnchors: (anchors) => {
-      setValue(anchors.map((anchor) => anchor.quotedText).join("\n\n"));
-      composer.current?.focus();
-      return true;
-    },
-    applyQuoteFromSelection: () => false,
+    onQuoteSelection: insertQuote,
+    quoteClearSignal: 0,
   });
   return (
     <main
@@ -125,6 +135,7 @@ Plain assistant text.`,
         {actions.floatingSelectionActions}
       </div>
       <footer
+        {...reply.handlers}
         style={{
           position: "fixed",
           bottom: 0,
@@ -138,6 +149,8 @@ Plain assistant text.`,
         <div data-selection-actions-mobile-slot />
         <textarea
           aria-label="Message"
+          data-composer-input
+          placeholder={reply.placeholder ?? "Message"}
           ref={composer}
           value={value}
           onChange={(event) => setValue(event.target.value)}
@@ -163,7 +176,9 @@ Plain assistant text.`,
 createRoot(document.getElementById("root")!).render(
   <I18nProvider>
     <ToastProvider>
-      <Fixture />
+      <SessionComposerProvider insert={() => {}}>
+        <Fixture />
+      </SessionComposerProvider>
     </ToastProvider>
   </I18nProvider>,
 );

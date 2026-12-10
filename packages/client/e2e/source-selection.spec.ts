@@ -280,6 +280,52 @@ test("keeps a dragged transcript selection copyable after its actions appear", a
   expect(copied).toContain("quote the exact");
 });
 
+test.describe("mobile session composer", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 375, height: 812 },
+    draftSessionIds: ["source-selection-001"],
+  });
+
+  test("appends a selected passage as an undoable quote on tap", async ({
+    page,
+  }) => {
+    await page.goto(`/projects/${projectId}/sessions/source-selection-001`);
+    const field = page.locator("textarea[data-composer-input]");
+    await field.pressSequentially("My draft");
+    const text = "Review the formatted source";
+    await page
+      .locator("[data-message-list]")
+      .getByText(text, { exact: true })
+      .selectText();
+    await field.tap();
+    const quoted = `My draft\n\n> ${text}\n`;
+    await expect(field).toHaveValue(quoted);
+    await expect(field).toBeFocused();
+    expect(
+      await field.evaluate(
+        (node) => (node as HTMLTextAreaElement).selectionStart,
+      ),
+    ).toBe(quoted.length);
+    await field.press("ControlOrMeta+z");
+    await expect(field).toHaveValue("My draft");
+
+    await page.locator('a[data-ya-private-project-file-link="true"]').tap();
+    await selectSourceRange(page, {
+      direction: "forward",
+      startLine: 0,
+      startMarker: "alpha",
+      endLine: 0,
+      endMarker: "alpha",
+    });
+    await field.tap();
+    await expect(field).toHaveValue(
+      /^My draft\n\nre: .*index\.ts:1\n> alpha\n$/,
+    );
+  });
+});
+
 test("keeps a dragged selection in a windowed transcript", async ({
   context,
   page,

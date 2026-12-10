@@ -3,6 +3,7 @@ import { type ComponentProps, lazy, Suspense } from "react";
 import { loadMessageInputModule } from "../lib/sessionRouteModules";
 import { SessionRouteModuleFallback } from "./SessionRouteModuleFallback";
 import { useI18n } from "../i18n";
+import { useMobileComposerReply } from "../contexts/MobileSelectionReplyContext";
 import {
   getSessionCreation,
   pendingSessionCreationPrompt,
@@ -389,6 +390,9 @@ export function SessionComposerFooter({
   uploadProgress,
 }: SessionComposerFooterProps) {
   const { t } = useI18n();
+  const selectionReply = useMobileComposerReply(
+    !mainComposerForAside && !forkSummaryDraft,
+  );
   const footerClassName = `${styles.input} ${chromeSessionComposerFooterStyles["session-input"]}`;
   const showHardwareKeyNotice =
     session &&
@@ -409,7 +413,11 @@ export function SessionComposerFooter({
     );
   }
   return (
-    <footer className={footerClassName} data-session-input>
+    <footer
+      className={footerClassName}
+      data-session-input
+      {...selectionReply.handlers}
+    >
       {creationRecovery?.key === creationKey && (
         <SessionCreationRecovery
           storageKey={creationKey}
@@ -670,15 +678,16 @@ export function SessionComposerFooter({
                         ? "sessionCreationQueueProgress"
                         : "sessionCreationProgress",
                   )
-                : mainComposerForAside
-                  ? "/btw follow-up"
-                  : status.owner === "external"
-                    ? t("sessionPlaceholderExternal")
-                    : processState === "idle"
-                      ? shouldDeferMessages
-                        ? t("sessionPlaceholderQueue")
-                        : t("sessionPlaceholderResume")
-                      : t("sessionPlaceholderQueue")
+                : (selectionReply.placeholder ??
+                  (mainComposerForAside
+                    ? "/btw follow-up"
+                    : status.owner === "external"
+                      ? t("sessionPlaceholderExternal")
+                      : processState === "idle"
+                        ? shouldDeferMessages
+                          ? t("sessionPlaceholderQueue")
+                          : t("sessionPlaceholderResume")
+                        : t("sessionPlaceholderQueue")))
             }
             mode={permissionMode}
             onModeChange={setPermissionMode}

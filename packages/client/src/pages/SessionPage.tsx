@@ -123,7 +123,7 @@ import type { DraftControls } from "../hooks/useDraftPersistence";
 import { applyEarlyComposerTyping } from "../lib/earlyComposerTyping";
 import type { EarlyTypingHandoff } from "../lib/earlyTypingHandoff";
 import { AsyncQuestionsProvider } from "../contexts/AsyncQuestionsContext";
-import { ComposerInsertContext } from "../contexts/ComposerInsertContext";
+import { SessionComposerProvider } from "../contexts/MobileSelectionReplyContext";
 import { useEngagementTracking } from "../hooks/useEngagementTracking";
 import { useBtwAsides } from "../hooks/useBtwAsides";
 import { useGeneratedTitleEnabled } from "../hooks/useGeneratedTitleEnabled";
@@ -3533,7 +3533,7 @@ function SessionPageContent({
       }}
     >
       <RoutedSessionContext value={session?.routerBinding ?? null}>
-        <ComposerInsertContext value={insertQuotedSelection}>
+        <SessionComposerProvider insert={insertQuotedSelection}>
           <SessionIssuesProvider
             key={`${clientSummarySourceKey}:${projectId}:${sessionId}`}
             projectId={projectId}
@@ -3542,7 +3542,7 @@ function SessionPageContent({
           >
             {content}
           </SessionIssuesProvider>
-        </ComposerInsertContext>
+        </SessionComposerProvider>
       </RoutedSessionContext>
     </AsyncQuestionsProvider>
   );

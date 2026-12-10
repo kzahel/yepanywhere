@@ -152,6 +152,15 @@ menu.
    keystroke: appends the selection as a quote block to the composer, moves
    focus to the composer, and that same keystroke becomes the first character
    of the comment typed below the quote.
+
+   On a touch phone, select a transcript passage and tap the session's message
+   field to quote it. An empty field shows “Tap to reply to selection” and a
+   short excerpt. The same gesture works in a session viewer that offers
+   **Quote reply** and leaves the composer visible. Touch-down captures the
+   current range after any handle adjustments. Completing the tap appends the
+   quote to the draft and focuses the field with the caret on the next line.
+   Dismissing the selection or cancelling the tap leaves the draft alone.
+   The gesture follows the **Quote selected text** preference.
 2. **Action cluster near a selection.** Enabled circles appear beside a live
    selection without covering it. The green `>` focuses the composer (raising
    the soft keyboard on touch) and runs the same quote-comment. Optional

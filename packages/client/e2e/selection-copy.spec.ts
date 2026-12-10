@@ -284,6 +284,72 @@ for (const mobile of [false, true]) {
       expect(createdShares).toBe(1);
       releaseStart();
       const input = page.getByRole("textbox", { name: "Message" });
+      const passage = page.getByTestId("plain-selection");
+      await passage.selectText();
+      let expected = "";
+      if (mobile) {
+        await expect(input).toHaveAttribute(
+          "placeholder",
+          "Tap to reply to selection: “Plain assistant text.”",
+        );
+        await page.getByRole("heading", { name: "Session", exact: true }).tap();
+        await input.tap();
+        await expect(input).toHaveValue("");
+        // A native long-press can publish a DOM range while the touch is
+        // still down and take over the pointer without delivering pointerup.
+        await passage.dispatchEvent("pointerdown", {
+          pointerType: "touch",
+          isPrimary: true,
+        });
+        await passage.evaluate((element) => {
+          const range = document.createRange();
+          range.setStart(element.firstChild!, 0);
+          range.setEnd(element.firstChild!, 5);
+          const selection = document.getSelection()!;
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+        });
+        await passage.dispatchEvent("pointercancel", {
+          pointerType: "touch",
+          isPrimary: true,
+        });
+        await expect(input).toHaveAttribute(
+          "placeholder",
+          "Tap to reply to selection: “Plain”",
+        );
+        await input.dispatchEvent("pointerdown", {
+          pointerType: "touch",
+          isPrimary: true,
+        });
+        await input.dispatchEvent("pointercancel", {
+          pointerType: "touch",
+          isPrimary: true,
+        });
+        await input.dispatchEvent("click", { detail: 1 });
+        await expect(input).toHaveValue("");
+        // Move the selection handles after the hint appears. Collapse the
+        // range as the tap focuses the textarea, before click commits it.
+        const adjusted = page.getByText("Earlier response 0.", { exact: true });
+        await adjusted.selectText();
+        await input.evaluate((field) =>
+          field.addEventListener(
+            "pointerdown",
+            () => {
+              document.getSelection()?.removeAllRanges();
+            },
+            { once: true },
+          ),
+        );
+        await input.tap();
+        expected = "> Earlier response 0.\n";
+        await expect(input).toHaveValue(expected);
+        await expect(input).toBeFocused();
+      } else {
+        await expect(input).toHaveAttribute("placeholder", "Message");
+        await input.click();
+        await expect(input).toHaveValue("");
+      }
       // Time each keystroke in the page, from keydown to the frame after its
       // input. Timing the test's own round trips counted CI scheduling: run
       // 37270062285 failed this touch case at 101ms and then 146ms.
@@ -303,7 +369,6 @@ for (const mobile of [false, true]) {
       });
       await input.focus();
       const message = "Continue the preview.";
-      let expected = "";
       for (const character of message) {
         expected += character;
         await page.keyboard.type(character);
@@ -316,6 +381,17 @@ for (const mobile of [false, true]) {
       });
       expect(samples).toHaveLength(message.length);
       expect(Math.max(...samples)).toBeLessThan(100);
+      if (mobile) {
+        await passage.selectText();
+        await input.tap();
+        await expect(input).toHaveValue(
+          expected + "\n\n> Plain assistant text.\n",
+        );
+        await input.tap();
+        await expect(input).toHaveValue(
+          expected + "\n\n> Plain assistant text.\n",
+        );
+      }
       expect(errors).toEqual([]);
     } finally {
       releaseStart();

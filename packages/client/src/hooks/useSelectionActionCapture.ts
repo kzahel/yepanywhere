@@ -568,9 +568,15 @@ export function useSelectionActionCapture({
         });
       }, 0);
     };
-    const handlePointerCancel = () => {
+    const handlePointerCancel = (event: PointerEvent) => {
+      const nativeTouchSelection =
+        selectionPointerStartedRef.current &&
+        event.pointerType === "touch" &&
+        rootDocument.getSelection()?.isCollapsed === false;
       selectionPointerStartedRef.current = false;
       cancelRateLimitedUpdate();
+      // A native long-press can take the pointer after the final range change.
+      if (nativeTouchSelection) scheduleRateLimitedUpdate();
     };
     const updateFromSelectionRange = () => {
       if (selectionPointerStartedRef.current) {

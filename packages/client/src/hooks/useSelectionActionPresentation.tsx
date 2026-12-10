@@ -2,11 +2,13 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { PublishMobileSelectionReply } from "../contexts/MobileSelectionReplyContext";
 import {
   type SourceContextMenuAction,
   useSourceContextMenu,
@@ -20,12 +22,14 @@ import type { CommentAnchor } from "../lib/commentAnchors";
 import { writeClipboardRichText, writeClipboardText } from "../lib/clipboard";
 import { getSemanticHtmlClipboardPayload } from "../lib/semanticHtmlClipboard";
 import { getSelectionPlainText } from "../lib/selectionClipboard";
+import { truncateText } from "../lib/text";
 import { SESSION_FILE_COMMENT_MODE_ATTR } from "../lib/sessionFileComments";
 import { useI18n } from "../i18n";
 import {
   pointIntersectsSelection,
   type SelectionActionSnapshot,
   selectionContextMenuBelongsToBrowser,
+  usesCoarsePrimaryPointer,
   useSelectionActionCapture,
 } from "./useSelectionActionCapture";
 import { useSelectionActionPreferences } from "./useSelectionActionPreferences";
@@ -287,6 +291,46 @@ export function useSelectionActionPresentation({
     },
     [applyQuoteAnchors, capture.dismiss, onStartNewSessionFromSelection],
   );
+
+  const publishReply = useContext(PublishMobileSelectionReply);
+  const excerpt =
+    capture.state?.mobile &&
+    !selectionUsesSessionFileCommentMode(capture.state.snapshot)
+      ? truncateText(
+          capture.state.snapshot.snippets[0]?.selectedText
+            .trim()
+            .replace(/\s+/g, " ") ?? "",
+          80,
+        )
+      : "";
+  useEffect(() => {
+    if (
+      !publishReply ||
+      inert ||
+      !onQuoteSelection ||
+      !selectionQuoteActionEnabled ||
+      !usesCoarsePrimaryPointer(window)
+    )
+      return;
+    publishReply({
+      excerpt,
+      prepare() {
+        const snapshot = capture.captureSnapshot();
+        if (!snapshot || selectionUsesSessionFileCommentMode(snapshot))
+          return null;
+        return () => activateSelectionAction("quote", snapshot);
+      },
+    });
+    return () => publishReply(null);
+  }, [
+    publishReply,
+    inert,
+    onQuoteSelection,
+    selectionQuoteActionEnabled,
+    excerpt,
+    capture.captureSnapshot,
+    activateSelectionAction,
+  ]);
 
   const selectionContextMenuActions = useCallback(
     (snapshot: SelectionActionSnapshot): SourceContextMenuAction[] => {
