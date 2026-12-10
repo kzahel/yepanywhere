@@ -32,6 +32,7 @@ import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type { RetainedSessionCollectionState } from "@yep-anywhere/shared";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import { compareProjectOptions } from "./retained-session-collections.js";
+import { sessionListTiming } from "./session-list-timing.js";
 import { createSessionContentSearchRoutes } from "./session-content-search.js";
 import type { SessionIndexService } from "../indexes/index.js";
 import type { SessionIndexListOptions } from "../indexes/types.js";
@@ -341,6 +342,7 @@ function createEmptyStats(): GlobalSessionStats {
 
 export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
   const routes = new Hono();
+  routes.use("*", sessionListTiming("sessions"));
   routes.route("/", createSessionContentSearchRoutes(deps));
   let cachedStats: { value: GlobalSessionStats; timestamp: number } | null =
     null;

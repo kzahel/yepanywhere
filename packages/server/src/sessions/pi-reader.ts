@@ -135,15 +135,131 @@ function piSourceVersion(stats: {
   return `${stats.dev}:${stats.ino}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}`;
 }
 
+/** `<ISO-ts>_<uuid>.jsonl`: the uuid after the last "_" is the durable id. */
+function piSessionIdFromFilename(filename: string): string | null {
+  const match = filename.match(/_([^_/\\]+)\.jsonl$/);
+  if (match?.[1]) return match[1];
+  // Fall back to a bare <uuid>.jsonl if pi ever drops the ts prefix.
+  const bare = filename.match(/([^_/\\]+)\.jsonl$/);
+  return bare?.[1] ?? null;
+}
+
+const PI_SCAN_TTL_MS = 5000;
+const PI_SCAN_CONCURRENCY = 16;
+
+interface PiSessionsDirScan {
+  startedAt: number;
+  sessions: Promise<PiSessionInfo[]>;
+  /** Last settled result by file path; reuses the header cwd of unchanged files. */
+  byPath: Map<string, PiSessionInfo>;
+}
+
+/**
+ * One enumeration per sessions directory, shared by every reader.
+ *
+ * Readers are per project, but pi stores every project's sessions under one
+ * directory and only a file's header names its cwd. A per-reader walk made a
+ * list over N projects open every session header on the host N times, one
+ * await at a time, so its wall time scaled with event-loop delay rather than
+ * I/O. Keys are configured sessions directories, so the map stays small.
+ */
+const piSessionsDirScans = new Map<string, PiSessionsDirScan>();
+
+async function walkPiSessionsDir(
+  sessionsDir: string,
+  previous: Map<string, PiSessionInfo>,
+): Promise<Map<string, PiSessionInfo>> {
+  const found = new Map<string, PiSessionInfo>();
+  let cwdDirs: string[];
+  try {
+    cwdDirs = await readdir(sessionsDir);
+  } catch {
+    return found;
+  }
+  const candidates: { id: string; filePath: string }[] = [];
+  await Promise.all(
+    cwdDirs.map(async (encoded) => {
+      const cwdDir = join(sessionsDir, encoded);
+      let files: string[];
+      try {
+        files = await readdir(cwdDir);
+      } catch {
+        return; // not a directory (stray file at the root)
+      }
+      for (const file of files) {
+        if (!file.endsWith(".jsonl")) continue;
+        const id = piSessionIdFromFilename(file);
+        if (id) candidates.push({ id, filePath: join(cwdDir, file) });
+      }
+    }),
+  );
+  // Directory order, so a duplicated id resolves the same way on every walk.
+  candidates.sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
+
+  const infos: (PiSessionInfo | undefined)[] = [];
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next++;
+      const candidate = candidates[index];
+      if (!candidate) return;
+      const { id, filePath } = candidate;
+      // The file may vanish between readdir and stat.
+      const st = await stat(filePath).catch(() => null);
+      if (!st) continue;
+      const sourceVersion = piSourceVersion(st);
+      const known = previous.get(filePath);
+      // cwd comes from the session header, the authoritative source — the
+      // encoded directory name is lossy and not reliably reversible.
+      const cwd =
+        known?.sourceVersion === sourceVersion
+          ? known.cwd
+          : await readCwdFromSessionFile(filePath);
+      if (!cwd) continue;
+      infos[index] = {
+        id,
+        filePath,
+        cwd,
+        mtime: st.mtimeMs,
+        size: st.size,
+        sourceVersion,
+      };
+    }
+  };
+  await Promise.all(Array.from({ length: PI_SCAN_CONCURRENCY }, worker));
+  for (const info of infos) if (info) found.set(info.filePath, info);
+  return found;
+}
+
+/**
+ * Every pi session under `sessionsDir`, at most `maxAgeMs` old. Callers that
+ * must see a file written moments ago pass 0.
+ */
+function scanPiSessionsDir(
+  sessionsDir: string,
+  maxAgeMs = PI_SCAN_TTL_MS,
+): Promise<PiSessionInfo[]> {
+  const now = Date.now();
+  const current = piSessionsDirScans.get(sessionsDir);
+  if (current && now - current.startedAt < maxAgeMs) return current.sessions;
+  const scan: PiSessionsDirScan = {
+    startedAt: now,
+    byPath: current?.byPath ?? new Map(),
+    sessions: Promise.resolve([]),
+  };
+  scan.sessions = walkPiSessionsDir(sessionsDir, scan.byPath).then((found) => {
+    scan.byPath = found;
+    return [...found.values()];
+  });
+  piSessionsDirScans.set(sessionsDir, scan);
+  return scan.sessions;
+}
+
 export class PiSessionReader implements ISessionReader {
   private closed = false;
   private sessionsDir: string;
   private projectPath?: string;
   private projectIdentityKey?: string;
-
-  private sessionCache: Map<string, PiSessionInfo> = new Map();
-  private cacheTimestamp = 0;
-  private readonly CACHE_TTL_MS = 5000;
 
   /**
    * Parsed-transcript cache: one current version per file, LRU-bounded.
@@ -166,83 +282,20 @@ export class PiSessionReader implements ISessionReader {
       : undefined;
   }
 
-  private sessionIdFromFilename(filename: string): string | null {
-    // <ISO-ts>_<uuid>.jsonl — the uuid (after the last "_") is the durable id.
-    const match = filename.match(/_([^_/\\]+)\.jsonl$/);
-    if (match?.[1]) return match[1];
-    // Fall back to a bare <uuid>.jsonl if pi ever drops the ts prefix.
-    const bare = filename.match(/([^_/\\]+)\.jsonl$/);
-    return bare?.[1] ?? null;
-  }
-
-  private async scanSessions(): Promise<PiSessionInfo[]> {
+  /** This reader's sessions: the shared directory scan narrowed to its project. */
+  private async scanSessions(
+    maxAgeMs = PI_SCAN_TTL_MS,
+  ): Promise<PiSessionInfo[]> {
     if (this.closed) return [];
-    const now = Date.now();
-    if (
-      now - this.cacheTimestamp < this.CACHE_TTL_MS &&
-      this.sessionCache.size > 0
-    ) {
-      return Array.from(this.sessionCache.values());
-    }
-
-    this.sessionCache.clear();
-
-    let cwdDirs: string[];
-    try {
-      cwdDirs = await readdir(this.sessionsDir);
-    } catch {
-      return [];
-    }
-
+    const all = await scanPiSessionsDir(this.sessionsDir, maxAgeMs);
+    if (this.closed) return [];
     const targetCwd = this.projectIdentityKey;
-
-    for (const encoded of cwdDirs) {
-      if (this.closed) return [];
-      const cwdDir = join(this.sessionsDir, encoded);
-      let files: string[];
-      try {
-        files = await readdir(cwdDir);
-      } catch {
-        continue; // not a directory (stray file at the root)
-      }
-
-      for (const file of files) {
-        if (this.closed) return [];
-        if (!file.endsWith(".jsonl")) continue;
-        const id = this.sessionIdFromFilename(file);
-        if (!id) continue;
-
-        const filePath = join(cwdDir, file);
-        // cwd comes from the session header, the authoritative source — the
-        // encoded directory name is lossy and not reliably reversible.
-        const cwd = await readCwdFromSessionFile(filePath);
-        if (this.closed) return [];
-        if (!cwd) continue;
-
-        const normalized = canonicalizeProjectPath(cwd);
-        if (targetCwd && getProjectIdentityKey(normalized) !== targetCwd) {
-          continue;
-        }
-
-        try {
-          const st = await stat(filePath);
-          if (this.closed) return [];
-          this.sessionCache.set(id, {
-            id,
-            filePath,
-            cwd,
-            mtime: st.mtimeMs,
-            size: st.size,
-            sourceVersion: piSourceVersion(st),
-          });
-        } catch {
-          // file vanished between readdir and stat — skip
-        }
-      }
+    const byId = new Map<string, PiSessionInfo>();
+    for (const info of all) {
+      if (targetCwd && getProjectIdentityKey(info.cwd) !== targetCwd) continue;
+      byId.set(info.id, info);
     }
-
-    this.cacheTimestamp = now;
-    return Array.from(this.sessionCache.values());
+    return [...byId.values()];
   }
 
   private async findSessionInfo(
@@ -255,10 +308,7 @@ export class PiSessionReader implements ISessionReader {
       this.sessionsDir,
     );
     if (this.closed) return undefined;
-    if (
-      forkPath &&
-      this.sessionIdFromFilename(basename(forkPath)) === sessionId
-    ) {
+    if (forkPath && piSessionIdFromFilename(basename(forkPath)) === sessionId) {
       try {
         const line = await readFirstLine(forkPath, 1024 * 1024);
         const header = line ? (JSON.parse(line) as PiRawNode | null) : null;
@@ -280,7 +330,6 @@ export class PiSessionReader implements ISessionReader {
               size: stats.size,
               sourceVersion: piSourceVersion(stats),
             };
-            this.sessionCache.set(sessionId, info);
             return info;
           }
         }
@@ -289,7 +338,10 @@ export class PiSessionReader implements ISessionReader {
         // The provider may have removed or moved the file; use discovery.
       }
     }
-    const info = (await this.scanSessions()).find((s) => s.id === sessionId);
+    const find = async (maxAgeMs?: number) =>
+      (await this.scanSessions(maxAgeMs)).find((s) => s.id === sessionId);
+    // A session started moments ago can postdate the shared scan.
+    const info = (await find()) ?? (await find(0));
     return info ? this.refreshSessionInfo(info) : undefined;
   }
 
@@ -305,7 +357,6 @@ export class PiSessionReader implements ISessionReader {
       size: stats.size,
       sourceVersion: piSourceVersion(stats),
     };
-    this.sessionCache.set(info.id, current);
     return current;
   }
 
@@ -728,7 +779,6 @@ export class PiSessionReader implements ISessionReader {
 
   close(): void {
     this.closed = true;
-    this.sessionCache.clear();
     this.parseCache.clear();
   }
 }

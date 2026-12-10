@@ -94,6 +94,27 @@ describe("PiSessionReader", () => {
       );
   }
 
+  it("finds a session written after the directory scan other readers share", async () => {
+    const otherPath = join(testDir, "other");
+    const header = (id: string, cwd: string) =>
+      `${jsonLine({ type: "session", id, cwd, timestamp: "2026-12-10T00:00:00.000Z" })}\n`;
+    const dir = join(sessionsDir, "--fixture--");
+    await writeFile(join(dir, "t_first.jsonl"), header("first", projectPath));
+
+    const mine = new PiSessionReader({ sessionsDir, projectPath });
+    const other = new PiSessionReader({ sessionsDir, projectPath: otherPath });
+    expect(await other.listSessionFiles(sessionsDir)).toEqual([]);
+    expect(
+      (await mine.listSessionFiles(sessionsDir)).map((s) => s.sessionId),
+    ).toEqual(["first"]);
+
+    await writeFile(join(dir, "t_second.jsonl"), header("second", otherPath));
+    expect(await other.getSessionFilePath("second")).toBe(
+      join(dir, "t_second.jsonl"),
+    );
+    expect(await mine.getSessionFilePath("second")).toBeNull();
+  });
+
   it("discards an accumulated list when retirement interrupts the second real parse", async () => {
     await seedRetirementSessions();
     const reader = new PiSessionReader({ sessionsDir, projectPath });
