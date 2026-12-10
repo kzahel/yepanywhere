@@ -154,8 +154,11 @@ export function openCacheDatabase(options: {
     let reason: string | undefined;
     try {
       database = driver.open(path);
-      // The same bounds as the discovery database (topics/required-sqlite.md).
+      // The same bounds and WAL/NORMAL durability policy as discovery.sqlite
+      // (topics/required-sqlite.md).
       database.exec("PRAGMA busy_timeout = 250");
+      database.exec("PRAGMA journal_mode = WAL");
+      database.exec("PRAGMA synchronous = NORMAL");
       database.exec("PRAGMA cache_spill = OFF");
       reason = prepareCacheDatabase(database, options.steps);
       if (reason === undefined) return database;

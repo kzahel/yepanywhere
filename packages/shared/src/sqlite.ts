@@ -22,6 +22,15 @@ export interface SqliteStatement {
   finalize(): void;
 }
 
+/**
+ * Statement handle backed by the connection's bounded LRU statement cache.
+ * Callers do not finalize it; eviction and database close release native state.
+ */
+export type SqliteCachedStatement = Pick<
+  SqliteStatement,
+  "get" | "all" | "run"
+>;
+
 interface NativeStatement {
   get(...parameters: SqliteValue[]): SqliteRow | null | undefined;
   all(...parameters: SqliteValue[]): SqliteRow[];
@@ -38,8 +47,15 @@ interface NativeDatabase {
 export interface SqliteDatabase {
   exec(sql: string): void;
   prepare(sql: string): SqliteStatement;
-  /** Synchronous callbacks only. Nested transactions are not supported. */
+  /**
+   * Prepare or reuse a statement from the connection's bounded LRU cache.
+   * Evicted statements are finalized automatically (important on Bun).
+   */
+  cached(sql: string): SqliteCachedStatement;
+  /** Synchronous write transaction (`BEGIN IMMEDIATE`). Nested transactions are not supported. */
   transaction<T>(operation: () => T): T;
+  /** Synchronous read transaction (`BEGIN DEFERRED`). Nested transactions are not supported. */
+  readTransaction<T>(operation: () => T): T;
   close(): void;
 }
 
@@ -84,15 +100,70 @@ function ceilingExceeded(live: Map<NativeStatement, string>, ceiling: number) {
   );
 }
 
+const DEFAULT_STATEMENT_CACHE_SIZE = 32;
+
 function wrapDatabase(native: NativeDatabase): SqliteDatabase {
   let closed = false;
   let inTransaction = false;
   // Bun 1.3.14 close(false) leaves prepare() statements alive and close(true)
   // throws while they exist. Finalize them explicitly before releasing the file.
   const statements = new Set<NativeStatement>();
+  const statementCache = new Map<string, NativeStatement>();
   const ceiling = statementCeiling();
   // Tracked on both runtimes when checking, so Node sees Bun's retention.
   const live = new Map<NativeStatement, string>();
+
+  const acquireCached = (sql: string): NativeStatement => {
+    if (closed) throw new Error("SQLite statement is closed");
+    const existing = statementCache.get(sql);
+    if (existing) {
+      statementCache.delete(sql);
+      statementCache.set(sql, existing);
+      return existing;
+    }
+    if (statementCache.size >= DEFAULT_STATEMENT_CACHE_SIZE) {
+      const oldestEntry = statementCache.entries().next().value;
+      if (oldestEntry) {
+        statementCache.delete(oldestEntry[0]);
+        oldestEntry[1].finalize?.();
+      }
+    }
+    const statement = native.prepare(sql);
+    statementCache.set(sql, statement);
+    return statement;
+  };
+
+  const runTransaction = <T>(
+    mode: "IMMEDIATE" | "DEFERRED",
+    operation: () => T,
+  ): T => {
+    if (inTransaction) throw new Error("Nested SQLite transaction");
+    native.exec(`BEGIN ${mode}`);
+    inTransaction = true;
+    try {
+      const result = operation();
+      if (
+        result !== null &&
+        (typeof result === "object" || typeof result === "function") &&
+        "then" in result
+      ) {
+        throw new Error("SQLite transactions require synchronous callbacks");
+      }
+      native.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        native.exec("ROLLBACK");
+      } catch {
+        // SQLite can already have rolled back (e.g. ON CONFLICT ROLLBACK).
+        // Preserve the operation/commit error rather than masking its cause.
+      }
+      throw error;
+    } finally {
+      inTransaction = false;
+    }
+  };
+
   return {
     exec: (sql) => native.exec(sql),
     prepare(sql) {
@@ -126,37 +197,30 @@ function wrapDatabase(native: NativeDatabase): SqliteDatabase {
         },
       };
     },
-    transaction(operation) {
-      if (inTransaction) throw new Error("Nested SQLite transaction");
-      native.exec("BEGIN IMMEDIATE");
-      inTransaction = true;
-      try {
-        const result = operation();
-        if (
-          result !== null &&
-          (typeof result === "object" || typeof result === "function") &&
-          "then" in result
-        ) {
-          throw new Error("SQLite transactions require synchronous callbacks");
-        }
-        native.exec("COMMIT");
-        return result;
-      } catch (error) {
-        try {
-          native.exec("ROLLBACK");
-        } catch {
-          // SQLite can already have rolled back (e.g. ON CONFLICT ROLLBACK).
-          // Preserve the operation/commit error rather than masking its cause.
-        }
-        throw error;
-      } finally {
-        inTransaction = false;
-      }
+    cached(sql) {
+      // Prepare immediately so invalid SQL fails eagerly like `prepare()`.
+      acquireCached(sql);
+      return {
+        get: <Row = SqliteRow>(...parameters: SqliteValue[]) =>
+          (acquireCached(sql).get(...parameters) ?? undefined) as
+            | Row
+            | undefined,
+        all: <Row = SqliteRow>(...parameters: SqliteValue[]) =>
+          acquireCached(sql).all(...parameters) as unknown as Row[],
+        run: (...parameters) => {
+          const result = acquireCached(sql).run(...parameters);
+          return { changes: result?.changes ?? 0 };
+        },
+      };
     },
+    transaction: (operation) => runTransaction("IMMEDIATE", operation),
+    readTransaction: (operation) => runTransaction("DEFERRED", operation),
     close() {
       if (closed) return;
       for (const statement of statements) statement.finalize?.();
       statements.clear();
+      for (const statement of statementCache.values()) statement.finalize?.();
+      statementCache.clear();
       live.clear();
       native.close();
       closed = true;

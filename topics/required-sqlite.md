@@ -167,7 +167,10 @@ Relay and push broker import it directly; one implementation serves all three
 rather than each carrying its own native addon.
 
 The adapter exposes synchronous prepared statements with positional parameters,
-SQL execution, transactions, and idempotent close. Values are strings, null,
+a connection-owned bounded LRU statement cache (`cached(sql)`, auto-finalized
+on eviction and close so callers do not leak statements on Bun), SQL execution,
+write (`transaction`, `BEGIN IMMEDIATE`) and read (`readTransaction`,
+`BEGIN DEFERRED`) transactions, and idempotent close. Values are strings, null,
 byte arrays, and numbers; integer inputs/results must fit JavaScript's safe
 integer range. A missing single row is `undefined` on both runtimes. `run`
 returns the affected `changes` count, which both runtimes report as a number.
@@ -289,10 +292,12 @@ conversion's backup must be a consistent SQLite backup, not a live file copy.
 
 Pending migrations and version advancement run in one immediate transaction.
 Foreign keys are enabled and lock waits are bounded to 250 ms, including the
-migration lock. Cache spill is off, so a transaction larger than the page
-cache also fails within that bound while an outside reader holds a shared
-lock, instead of waiting out the timeout once per spill for as long as the
-reader stays. The default rollback journal remains unchanged. Even a no-op
+journal-mode switch and migration lock. Both `discovery.sqlite` and
+`cache.sqlite` use `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`,
+and `PRAGMA cache_spill = OFF`: startup already refuses network filesystems, so
+WAL + `NORMAL` is corruption-safe on power loss, durable across process
+crashes, allows concurrent readers beside writes, and eliminates per-commit
+`fsync()` stalls from the main event loop. Even a no-op
 startup takes the immediate lock; concurrent mixed-version profile use is not
 supported. Lock contention at startup refuses to start, without data loss.
 

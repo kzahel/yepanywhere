@@ -86,4 +86,50 @@ describe("SQLite statement ceiling", () => {
       /must be a positive integer/,
     );
   });
+
+  it("reuses and evicts bounded cached statements without hitting the prepare ceiling", () => {
+    vi.stubEnv("YEP_SQLITE_STATEMENT_CEILING", "2");
+    const db = open();
+    try {
+      const insert = db.cached("INSERT INTO t VALUES (?, ?)");
+      insert.run("a", 1);
+      // Prepare more than the 32-entry LRU capacity so eviction + re-acquire are exercised.
+      for (let i = 0; i < 40; i++) {
+        const row = db
+          .cached(`SELECT n + ${i} AS v FROM t WHERE id = ?`)
+          .get<{ v: number }>("a");
+        expect(row).toEqual({ v: 1 + i });
+      }
+      // Retained handle still works after eviction from the LRU.
+      insert.run("b", 2);
+      expect(
+        db.readTransaction(() =>
+          db.cached("SELECT COUNT(*) AS c FROM t").get<{ c: number }>(),
+        ),
+      ).toEqual({ c: 2 });
+    } finally {
+      db.close();
+    }
+    expect(() => db.cached("SELECT 1")).toThrow(/closed/);
+  });
+
+  it("supports synchronous readTransaction and rejects nested or async callbacks", () => {
+    const db = open();
+    try {
+      db.cached("INSERT INTO t VALUES (?, ?)").run("x", 7);
+      expect(
+        db.readTransaction(() =>
+          db.cached("SELECT n FROM t WHERE id = ?").get<{ n: number }>("x"),
+        ),
+      ).toEqual({ n: 7 });
+      expect(() =>
+        db.readTransaction(() => db.readTransaction(() => 1)),
+      ).toThrow(/Nested SQLite transaction/);
+      expect(() => db.readTransaction(() => Promise.resolve(1))).toThrow(
+        /synchronous/,
+      );
+    } finally {
+      db.close();
+    }
+  });
 });

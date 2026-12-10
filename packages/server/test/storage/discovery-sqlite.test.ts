@@ -34,7 +34,13 @@ describe("required discovery storage", () => {
             prepare: () => {
               throw new Error("not reached");
             },
+            cached: () => {
+              throw new Error("not reached");
+            },
             transaction: () => {
+              throw new Error("not reached");
+            },
+            readTransaction: () => {
               throw new Error("not reached");
             },
             close,
@@ -79,6 +85,30 @@ describe("required discovery storage", () => {
     });
     expect(service.getStatus()).toEqual({ state: "ready" });
     expect(service.getDatabase()).toBeDefined();
+    expect(
+      service
+        .getDatabase()
+        .cached("PRAGMA journal_mode")
+        .get<{ journal_mode: string }>(),
+    ).toEqual({ journal_mode: "wal" });
+    expect(
+      service
+        .getDatabase()
+        .cached("PRAGMA synchronous")
+        .get<{ synchronous: number }>(),
+    ).toEqual({ synchronous: 1 });
+    expect(
+      service
+        .getCacheDatabase()
+        .cached("PRAGMA journal_mode")
+        .get<{ journal_mode: string }>(),
+    ).toEqual({ journal_mode: "wal" });
+    expect(
+      service
+        .getCacheDatabase()
+        .cached("PRAGMA synchronous")
+        .get<{ synchronous: number }>(),
+    ).toEqual({ synchronous: 1 });
 
     service.close();
     service.close();

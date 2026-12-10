@@ -228,14 +228,15 @@ export function openDiscoveryDatabase(options: {
   let database: SqliteDatabase | undefined;
   try {
     database = driver.open(path);
-    // A short, bounded wait also applies while obtaining the migration lock.
+    // A short, bounded wait also applies while switching journal mode and
+    // obtaining the migration lock.
     database.exec("PRAGMA busy_timeout = 250");
-    // In rollback-journal mode a transaction larger than the page cache
-    // spills pages mid-transaction, which needs the exclusive lock. While an
-    // outside reader holds a shared lock, each spill waits out the busy
-    // timeout and the transaction carries on, so it blocks the event loop
-    // for as long as the reader stays. Without spilling, it fails at COMMIT
-    // within the busy timeout instead, at the cost of holding its pages.
+    // Data directory placement already refuses network filesystems above, so
+    // WAL + NORMAL is local-disk safe: corruption-safe on power loss, durable
+    // across process crashes, lets readers proceed beside writes, and removes
+    // per-commit fsync stalls from the event loop.
+    database.exec("PRAGMA journal_mode = WAL");
+    database.exec("PRAGMA synchronous = NORMAL");
     database.exec("PRAGMA cache_spill = OFF");
     database.exec("PRAGMA foreign_keys = ON");
     migrateDiscoveryDatabase(database);

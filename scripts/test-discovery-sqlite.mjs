@@ -915,31 +915,40 @@ try {
   catalogContract(catalog.getDatabase());
   await projectDiscoveryFactsContract(catalog.getDatabase());
   await collectionCursorContract(catalog.getDatabase());
-  // A transaction larger than the page cache must fail fast, not stall, while
-  // an outside reader holds its shared lock (cache_spill is off).
+  // In WAL mode an outside reader does not block a large write transaction.
   const reader = loadSqliteDriver().open(
     join(temporary, "catalog", "discovery.sqlite"),
   );
   reader.exec("BEGIN");
   reader.prepare("SELECT count(*) FROM session_catalog").get();
+  const largeRows = Array.from({ length: 5000 }, (_, index) => ({
+    catalogFamily: "codex",
+    storeKey: "/store",
+    sessionId: `big-${index}`,
+    projectId: "id",
+    projectPath: "/p",
+    projectIdentityKey: "/p",
+    updatedAt: "2026-11-09T00:00:00.000Z",
+    title: "w".repeat(1000),
+    fidelity: "head",
+    sourceVersion: "v",
+    location: { kind: "file", path: `/store/big-${index}` },
+  }));
+  const catalogStore = new SessionCatalogSqliteStore(catalog.getDatabase());
+  catalogStore.writeGeneration(
+    { epoch: "g", generation: 1, completedAt: "2026-11-09T00:00:00.000Z" },
+    largeRows,
+    [],
+  );
+  reader.exec("ROLLBACK");
+  // An outside writer still blocks writes and must fail fast within busy_timeout.
+  reader.exec("BEGIN IMMEDIATE");
   const started = Date.now();
   assert.throws(
     () =>
-      new SessionCatalogSqliteStore(catalog.getDatabase()).writeGeneration(
-        { epoch: "g", generation: 1, completedAt: "2026-11-09T00:00:00.000Z" },
-        Array.from({ length: 5000 }, (_, index) => ({
-          catalogFamily: "codex",
-          storeKey: "/store",
-          sessionId: `big-${index}`,
-          projectId: "id",
-          projectPath: "/p",
-          projectIdentityKey: "/p",
-          updatedAt: "2026-11-09T00:00:00.000Z",
-          title: "w".repeat(1000),
-          fidelity: "head",
-          sourceVersion: "v",
-          location: { kind: "file", path: `/store/big-${index}` },
-        })),
+      catalogStore.writeGeneration(
+        { epoch: "g", generation: 2, completedAt: "2026-11-09T00:00:00.000Z" },
+        largeRows.slice(0, 10),
         [],
       ),
     /locked|busy/i,

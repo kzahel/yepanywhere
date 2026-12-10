@@ -7,6 +7,7 @@
 export {
   loadSqliteDriver,
   openSqliteOrThrow,
+  type SqliteCachedStatement,
   type SqliteDatabase,
   type SqliteDriver,
   type SqliteRow,
