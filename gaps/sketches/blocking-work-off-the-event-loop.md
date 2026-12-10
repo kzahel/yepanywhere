@@ -1,8 +1,8 @@
 # The server does blocking storage work on its one request thread
 
-Status: sketch; no design chosen and nothing implemented. User-directed,
-2026-12-10: "we will definitely want a fundamental improvement /
-restructuring."
+Status: Shape 1 and local-DB stall fixes landed 2026-12-10; Shapes 2–4
+explicitly deferred pending post-fix stall evidence (user-directed,
+2026-12-10).
 
 ## Problem
 
@@ -107,16 +107,51 @@ CPU bursts but cannot interrupt a call that is asleep on a lock.
 - Long sequential await chains still multiply whatever loop delay remains.
   They need batching where they are found, as the Pi scan did.
 
-## First step, if this is taken up
+## Landed 2026-12-10 (highest-value slice)
 
-Shape 1, measured by the share of main-thread samples inside SQLite in the
-stall profiles and by session-read time for an unchanged transcript, before
-and after, under several catching-up clients. It is the smallest change that
-establishes the worker interface, and it covers the databases whose
-placement YA does not control. Shapes 2–4 are then a choice about how far to
-take the same interface.
+1. **WAL + `synchronous=NORMAL` and SQLite API ergonomics (`9d1087dba`).**
+   `discovery.sqlite` and `cache.sqlite` previously ran in rollback-journal
+   (`DELETE`) + `synchronous=FULL`, taking 2–3 synchronous `fsync()` calls per
+   commit on the event loop. Switching to WAL + `NORMAL` (safe on local disk,
+   which startup already enforces) cut 100 local-disk write transactions from
+   64.0 ms to 0.5 ms (128×). Added connection-owned LRU statement caching
+   (`db.cached(sql)`) and `db.readTransaction()` (`BEGIN DEFERRED`) to
+   `@yep-anywhere/shared/sqlite`.
+2. **Eliminated per-read write churn in `RetainedSessionQuery` and
+   `SessionQueryCheckpoint` (`773d6dfef`).** Unchanged live-session list/inbox
+   reads previously opened a write transaction, ran `api.set` writes, and
+   ran a separate `checkpoint.save` write on every poll, plus awaited
+   `readRow` + `projectCatalogIdentities` serially per live session. Skipping
+   unchanged writes before opening a transaction, skipping unchanged
+   checkpoint saves, caching checkpoint statements, and batching live-session
+   row/identity reads cut 50 unchanged `sidebar()` polls (500 sessions, 20
+   live) from 50 write transactions / 2,050 write statements (248.9 ms) to 0
+   write transactions / 0 write statements (77.4 ms).
+3. **Shape 1 — dedicated provider SQLite worker (`93d9aabef`).** Added
+   `storage/provider-sqlite-worker-host.ts` and `storage/provider-sqlite-worker.mjs`
+   (Node `node:sqlite` + Bun `bun:sqlite`, built-ins only, stall-recycled and
+   idle-retired) and moved request-thread reads for Antigravity
+   (`conversation_summaries.db`, keeping directory scope check + single-snapshot
+   traversal atomic inside the worker), Codex (`state_5.sqlite` change hints
+   and thread locator, `thread_history_1.sqlite` hardware-key status), and
+   OpenCode (`opencode.db`) off the event loop. Under a simulated ~68 ms slow
+   provider query, main-thread 5 ms timer ticks rose from 0 to 15 with 2.1 ms
+   p99 event-loop delay; 5 cold reads of the live NFS Antigravity DB dropped
+   max event-loop delay from 5.1 ms to 2.4 ms.
+4. **Async executable probes (`5fcb100a8`).** Replaced `accessSync` on async
+   Claude and Antigravity PATH/executable checks with `fs.promises.access`,
+   and added a 2 s env-keyed cache for Antigravity runtime resolution.
+
+## Deferred (Shapes 2–4)
+
+Shapes 2 (read worker for YA's own DB), 3 (full async storage service), and 4
+(second process) remain deferred to avoid cross-thread cache-coherency and
+async-transaction complexity while local NVMe reads are sub-millisecond.
+Revisit only if post-restart stall profiles still show YA-local SQLite scans
+or CPU-bound discovery dominating main-thread samples.
 
 Opened 2026-12-10 after profiling slow session reads during a reload
 catch-up.
 
 Contributing-model: claude-fable-5-2
+Contributing-model: 4-neon-high
