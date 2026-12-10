@@ -1,0 +1,77 @@
+import { Hono } from "hono";
+import { expect, it } from "vitest";
+import { recentSupportedCommands } from "../../src/routes/recent-slash-commands.js";
+import { sharedConcurrentGet } from "../../src/routes/shared-concurrent-get.js";
+import type { Process } from "../../src/supervisor/Process.js";
+
+it("runs one read for identical concurrent requests and a new one afterwards", async () => {
+  let runs = 0;
+  const waiting: (() => void)[] = [];
+  const release = () => {
+    for (const resolve of waiting.splice(0)) resolve();
+  };
+  const app = new Hono();
+  app.get(
+    "/detail/:id",
+    sharedConcurrentGet(async (c) => {
+      const run = ++runs;
+      await new Promise<void>((resolve) => {
+        waiting.push(resolve);
+      });
+      c.header("Server-Timing", "ya-total;dur=1");
+      return c.json({
+        id: c.req.param("id"),
+        after: c.req.query("after"),
+        run,
+      });
+    }),
+  );
+
+  const first = app.request("/detail/a?after=1");
+  const second = app.request("/detail/a?after=1");
+  const other = app.request("/detail/a?after=2");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(runs).toBe(2);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  expect(b.headers.get("Server-Timing")).toBe("ya-total;dur=1");
+  expect(await a.json()).toEqual(await b.json());
+
+  const later = app.request("/detail/a?after=1");
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  expect(((await (await later).json()) as { run: number }).run).toBe(3);
+  await other;
+});
+
+it("answers a polled read from the last command inventory and refreshes it behind", async () => {
+  let asked = 0;
+  let pending: (() => void) | undefined;
+  const process = {
+    supportedCommands: async () => {
+      const inventory = [{ name: `skill-${++asked}`, description: "" }];
+      if (asked > 1) await new Promise<void>((resolve) => (pending = resolve));
+      return inventory;
+    },
+  } as unknown as Process;
+  const names = async () =>
+    (await recentSupportedCommands(process))?.map((command) => command.name);
+
+  expect(await names()).toEqual(["skill-1"]);
+  expect(await names()).toEqual(["skill-1"]);
+  expect(asked).toBe(1);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60_000;
+  try {
+    // The provider has not answered the refresh, yet the read returns.
+    expect(await names()).toEqual(["skill-1"]);
+    expect(await names()).toEqual(["skill-1"]);
+    expect(asked).toBe(2);
+    pending?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await names()).toEqual(["skill-2"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
