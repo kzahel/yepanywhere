@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { SessionFilePathLink } from "../SessionFilePathLink";
 import { getFilename } from "../../lib/parseUserPrompt";
 import type { TaskNotificationItem } from "@yep-anywhere/shared/transcript/items";
 import styles from "./TaskNotificationBlock.module.css";
@@ -48,7 +49,12 @@ export const TaskNotificationBlock = memo(function TaskNotificationBlock({
         <span className={styles.summary}>{label}</span>
         {item.outputFile && (
           <span className={styles.output} title={item.outputFile}>
-            {getFilename(item.outputFile)}
+            <SessionFilePathLink
+              filePath={item.outputFile}
+              displayPath={getFilename(item.outputFile)}
+              showCopyButton={false}
+              showVersionControlLinks={false}
+            />
           </span>
         )}
       </div>

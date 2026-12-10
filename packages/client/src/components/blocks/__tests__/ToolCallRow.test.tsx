@@ -97,6 +97,35 @@ function setElementBox(
 }
 
 describe("ToolCallRow", () => {
+  it("opens the saved output from a Claude Bash preview", () => {
+    const content =
+      "<persisted-output>\nOutput too large (38KB). Full output saved to: /tmp/tool-result.txt\n\nPreview (first 2KB):\nfirst line\nsecond line\n</persisted-output>";
+    const { container } = render(
+      <SessionMetadataProvider
+        projectId="project"
+        projectPath="/project"
+        sessionId="session"
+      >
+        <ToolCallRow
+          id="saved-stdout"
+          toolName="Bash"
+          toolInput={{ command: "cat results" }}
+          toolResult={{ content, isError: false }}
+          status="complete"
+        />
+      </SessionMetadataProvider>,
+    );
+    const disclosure = container.querySelector(
+      'summary[aria-label="Output truncated"]',
+    );
+    expect(disclosure).toBeTruthy();
+    fireEvent.click(disclosure!);
+    expect(
+      screen
+        .getByRole("link", { name: "tool-result.txt" })
+        .getAttribute("href"),
+    ).toContain("path=%2Ftmp%2Ftool-result.txt");
+  });
   it("keeps unmatched workflow output out of a matching-lines preview", () => {
     const { container } = render(
       <I18nProvider>

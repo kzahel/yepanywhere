@@ -362,6 +362,36 @@
   display: none;
 }
 
+.toolNotice > summary {
+  position: relative;
+  width: fit-content;
+  padding: 0 8px;
+  list-style: none;
+  line-height: 1.25;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .toolNotice > summary {
+    min-width: 44px;
+    min-height: 24px;
+  }
+}
+
+.toolNotice > summary::-webkit-details-marker {
+  display: none;
+}
+
+.toolNoticeBody {
+  display: grid;
+  gap: 4px;
+  border-left: 2px solid var(--border-color);
+  padding: 4px 12px;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
 .compactBoundaryOutline pre {
   background: var(--bg-code);
   color: var(--text-primary);

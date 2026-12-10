@@ -41,6 +41,8 @@ import { ThinkingBlock } from "./blocks/ThinkingBlock";
 import { ToolCallRow } from "./blocks/ToolCallRow";
 import { UserPromptBlock } from "./blocks/UserPromptBlock";
 import { LinkifiedText } from "./ui/LinkifiedText";
+import { ToolOutputNotice } from "./ToolOutputNotice";
+import { parseToolOutputNotice } from "../lib/toolOutputNotice";
 import { Spinner } from "./ui/Spinner";
 import styles from "./RenderItemComponent.module.css";
 import { WorkflowContext } from "./WorkflowOutput";
@@ -406,6 +408,14 @@ function CollapsibleSystemMessage({
     .filter(({ text }) => Boolean(text));
   const isCompactBoundary = item.subtype === "compact_boundary";
   const isToolOutput = item.subtype === "tool_output";
+  if (
+    (isToolOutput || item.subtype === "informational") &&
+    details.length === 1 &&
+    details[0]
+  ) {
+    const notice = parseToolOutputNotice(details[0].text);
+    if (notice) return <ToolOutputNotice notice={notice} />;
+  }
   const variantClass = isCompactBoundary
     ? styles.systemMessageCompactBoundary
     : styles.systemMessageLocalCommand;

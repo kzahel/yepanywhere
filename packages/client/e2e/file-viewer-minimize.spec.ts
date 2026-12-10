@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
@@ -45,6 +46,52 @@ async function capture(page: Page, name: string) {
     path: join(artifactDir, `${name}.png`),
   });
 }
+
+test("opens a successful task's log from its quiet transcript disclosure", async ({
+  page,
+  baseURL,
+}) => {
+  const transcript = join(
+    e2ePaths.claudeSessionsDir,
+    hostname(),
+    mockProjectPath.replace(/\//g, "-"),
+    `${sessionId}.jsonl`,
+  );
+  const original = readFileSync(transcript, "utf8");
+  const content = 'Task id "session/task-754" finished with result:';
+  const detail = `[Message] sender=session/task-754 content=${content}\nDuration: 18s\nCommand exited with code 0.\n\nCommand output:\nfirst line\nsecond line\n\nLog: ${pathToFileURL(externalReadmePath).href}`;
+  try {
+    appendFileSync(
+      transcript,
+      "\n" +
+        JSON.stringify({
+          type: "system",
+          subtype: "informational",
+          content,
+          details: [detail],
+          uuid: "task-completion-754",
+          timestamp: new Date().toISOString(),
+          parentUuid: "viewer-assistant-1",
+        }) +
+        "\n",
+    );
+    await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
+    await dismissOnboardingIfVisible(page);
+    const glyph = page.locator('summary[aria-label="Command finished"]');
+    await expect(glyph).toHaveText("···");
+    await glyph.click();
+    const event = glyph.locator("..");
+    await expect(event).toContainText("Task 754 · 18s · Exit 0");
+    await event.getByRole("link", { name: "README.md" }).click();
+    await expect(
+      page
+        .locator("[data-file-viewer]")
+        .getByText("Test Project", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    writeFileSync(transcript, original);
+  }
+});
 
 test("recalls the last file after Close and reload only where the margin fits", async ({
   page,

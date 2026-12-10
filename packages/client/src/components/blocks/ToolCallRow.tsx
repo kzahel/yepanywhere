@@ -68,6 +68,8 @@ import {
 } from "./ToolResultMediaRows";
 import { toolRegistry } from "../renderers/tools";
 import { getOutputTailTooltip } from "../renderers/tools/outputPreview";
+import { ToolOutputNotice } from "../ToolOutputNotice";
+import { parseToolOutputNotice } from "../../lib/toolOutputNotice";
 import { shellPollOutcome } from "../renderers/tools/shellPollOutcome";
 import type { RenderContext } from "../renderers/types";
 import { getToolSummary } from "../tools/summaries";
@@ -732,7 +734,12 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
         />
       );
     }
-    return prepared.renderCollapsedPreview(renderContext);
+    const notice = getToolOutputNotice(toolResult);
+    return notice ? (
+      <ToolOutputNotice notice={notice} />
+    ) : (
+      prepared.renderCollapsedPreview(renderContext)
+    );
   }, [
     toolName,
     suppressCollapsedPreview,
@@ -1657,6 +1664,11 @@ function ToolUseExpanded({
     </div>
   );
 }
+function getToolOutputNotice(result?: ToolResultData) {
+  if (result && !result.isError && !result.media?.length)
+    return parseToolOutputNotice(result.content);
+}
+
 function ToolResultExpanded({
   prepared,
   toolResult,
@@ -1672,9 +1684,14 @@ function ToolResultExpanded({
         No result data
       </div>
     );
+  const notice = getToolOutputNotice(toolResult);
   return (
     <div className={styles.toolResultExpanded} data-tool-result-expanded>
-      {prepared.renderToolResult(context)}
+      {notice ? (
+        <ToolOutputNotice notice={notice} expanded />
+      ) : (
+        prepared.renderToolResult(context)
+      )}
     </div>
   );
 }
