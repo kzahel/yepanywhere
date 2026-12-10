@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import {

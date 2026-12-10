@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GlobalSessionItem } from "../../api/client";
 import { selectRecentSessionRecords } from "../clientSummaryQueries";

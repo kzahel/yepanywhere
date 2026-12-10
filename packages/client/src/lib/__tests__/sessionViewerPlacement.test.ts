@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionViewerControllerState } from "../sessionViewerController";
 import { sessionViewerShowsBottomController } from "../sessionViewerPlacement";

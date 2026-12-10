@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { ProviderInfo } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import type { LaunchLock } from "../limitedLaunchLock";

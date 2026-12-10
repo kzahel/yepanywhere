@@ -1,6 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  useNavigate,
+  type NavigateFunction,
+} from "react-router-dom";
 import {
   ClientSummarySourceBinding,
   resolveClientSummarySourceKey,
@@ -214,5 +219,45 @@ describe("ClientSummarySourceBinding", () => {
     expect(screen.getByTestId("source").textContent).toBe(
       "host:host-winnative",
     );
+  });
+
+  it("switches a mounted subscriber's source on navigation without render-phase store updates", () => {
+    saveHost(relayHost("host-macbook", "macbook"));
+    saveHost(relayHost("host-winnative", "winnative"));
+    remoteState = remote({ currentHostId: "host-macbook" });
+
+    let navigate!: NavigateFunction;
+    const effectObservedSources: string[] = [];
+    function NavigationProbe() {
+      navigate = useNavigate();
+      const source = useClientSummarySourceKey();
+      useEffect(() => {
+        effectObservedSources.push(source);
+      }, [source]);
+      return <div data-testid="source">{source}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/-/relay/macbook/sessions"]}>
+        <ClientSummarySourceBinding>
+          <NavigationProbe />
+        </ClientSummarySourceBinding>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("source").textContent).toBe("host:host-macbook");
+    expect(effectObservedSources).toEqual(["host:host-macbook"]);
+
+    act(() => {
+      navigate("/-/relay/winnative/sessions");
+    });
+
+    expect(screen.getByTestId("source").textContent).toBe(
+      "host:host-winnative",
+    );
+    expect(effectObservedSources).toEqual([
+      "host:host-macbook",
+      "host:host-winnative",
+    ]);
   });
 });

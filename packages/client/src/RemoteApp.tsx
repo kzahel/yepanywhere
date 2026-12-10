@@ -411,14 +411,15 @@ export function RemoteApp({ children }: Props) {
   return (
     <ToastProvider>
       <ApplicationConnectionProvider>
-        <ClientSummarySourceBinding />
-        <CurrentSourceRuntimeProvider>
-          <InboxProvider>
-            <SchemaValidationProvider>
-              <RemoteAppInner>{children}</RemoteAppInner>
-            </SchemaValidationProvider>
-          </InboxProvider>
-        </CurrentSourceRuntimeProvider>
+        <ClientSummarySourceBinding>
+          <CurrentSourceRuntimeProvider>
+            <InboxProvider>
+              <SchemaValidationProvider>
+                <RemoteAppInner>{children}</RemoteAppInner>
+              </SchemaValidationProvider>
+            </InboxProvider>
+          </CurrentSourceRuntimeProvider>
+        </ClientSummarySourceBinding>
       </ApplicationConnectionProvider>
     </ToastProvider>
   );

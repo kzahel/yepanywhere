@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {
   CODEX_TOOL_CORRELATION_FIELD,
   createCodexToolCorrelation,

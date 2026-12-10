@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { CONVERSATION_API_REVISION } from "@yep-anywhere/shared/experimental/conversation-protocol";
 import type { ConversationQuery } from "@yep-anywhere/shared/experimental/simple-client.generated";

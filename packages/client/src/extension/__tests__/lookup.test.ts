@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { IssueItem } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { SavedHost } from "../../lib/hostStorage";

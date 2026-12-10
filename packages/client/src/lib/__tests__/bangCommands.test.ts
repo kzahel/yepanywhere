@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Composer bang-draft routing and completion-query parsing.
  * Contract: topics/bang-commands.md.

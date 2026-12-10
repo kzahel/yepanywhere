@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo } from "react";
+import { type ReactNode, useLayoutEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { ClientSummarySourceKeyContext } from "../lib/clientSummarySourceKey";
 import {
   getCurrentClientSummarySourceKey,
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
@@ -107,7 +108,31 @@ export function resolveClientSummarySourceKey(options: {
   return REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY;
 }
 
-export function ClientSummarySourceBinding(): null {
+function ClientSummarySourceSync({
+  sourceKey,
+  transportRegistration,
+}: {
+  sourceKey: ClientSummarySourceKey;
+  transportRegistration: SourceTransportRegistration;
+}): null {
+  useLayoutEffect(() => {
+    getSourceRuntimeRegistry().registerSourceTransport(
+      sourceKey,
+      transportRegistration,
+    );
+    if (getCurrentClientSummarySourceKey() !== sourceKey) {
+      setCurrentClientSummarySourceKey(sourceKey);
+    }
+  }, [sourceKey, transportRegistration]);
+
+  return null;
+}
+
+export function ClientSummarySourceBinding({
+  children,
+}: {
+  children?: ReactNode;
+} = {}): ReactNode {
   const remote = useOptionalRemoteConnection();
   const location = useLocation();
   const hasRemote = remote !== null;
@@ -143,21 +168,22 @@ export function ClientSummarySourceBinding(): null {
   const transportRegistration =
     remote?.nativeSource?.registration ??
     (hasRemote ? SECURE_TRANSPORT_REGISTRATION : LOCAL_TRANSPORT_REGISTRATION);
-  getSourceRuntimeRegistry().registerSourceTransport(
-    sourceKey,
-    transportRegistration,
+
+  const sync = (
+    <ClientSummarySourceSync
+      sourceKey={sourceKey}
+      transportRegistration={transportRegistration}
+    />
   );
-  if (getCurrentClientSummarySourceKey() !== sourceKey) {
-    setCurrentClientSummarySourceKey(sourceKey);
+
+  if (children === undefined) {
+    return sync;
   }
 
-  useLayoutEffect(() => {
-    getSourceRuntimeRegistry().registerSourceTransport(
-      sourceKey,
-      transportRegistration,
-    );
-    setCurrentClientSummarySourceKey(sourceKey);
-  }, [sourceKey, transportRegistration]);
-
-  return null;
+  return (
+    <ClientSummarySourceKeyContext.Provider value={sourceKey}>
+      {sync}
+      {children}
+    </ClientSummarySourceKeyContext.Provider>
+  );
 }

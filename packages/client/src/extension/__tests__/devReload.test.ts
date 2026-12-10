@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { COMPOSE_TAB_KEY } from "../appTab";
 import type { ChromeApi } from "../chrome";

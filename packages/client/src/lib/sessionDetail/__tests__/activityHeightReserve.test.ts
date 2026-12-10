@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   CONVERSATION_ACTIVITY_RESERVE_HOLD_MS,

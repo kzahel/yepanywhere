@@ -92,16 +92,17 @@ export function DemoApp({
   return (
     <ToastProvider>
       <RemoteConnectionContext.Provider value={value}>
-        <ClientSummarySourceBinding />
-        <CurrentSourceRuntimeProvider>
-          <InboxProvider>
-            <SchemaValidationProvider>
-              <HostIdentityProvider>
-                <DemoConnectedContent>{children}</DemoConnectedContent>
-              </HostIdentityProvider>
-            </SchemaValidationProvider>
-          </InboxProvider>
-        </CurrentSourceRuntimeProvider>
+        <ClientSummarySourceBinding>
+          <CurrentSourceRuntimeProvider>
+            <InboxProvider>
+              <SchemaValidationProvider>
+                <HostIdentityProvider>
+                  <DemoConnectedContent>{children}</DemoConnectedContent>
+                </HostIdentityProvider>
+              </SchemaValidationProvider>
+            </InboxProvider>
+          </CurrentSourceRuntimeProvider>
+        </ClientSummarySourceBinding>
       </RemoteConnectionContext.Provider>
     </ToastProvider>
   );

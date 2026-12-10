@@ -9,12 +9,39 @@ const testExecArgv = supportsDisableWarning
   ? ["--disable-warning=ExperimentalWarning"]
   : [];
 
+// Server tests that CI already runs on ubuntu-latest (as well as macOS and
+// Windows) in dedicated jobs (`provider-host-native` and `persistence-native`).
+// Local `pnpm test` runs everything; CI `unit-tests` sets
+// YEP_CI_SKIP_DEDICATED_SERVER_TESTS=1 to avoid repeating ~4 minutes of
+// process-spawning server tests under 4-worker contention.
+const DEDICATED_CI_SERVER_TEST_EXCLUDES = [
+  "test/scripts/provider-process-identity.test.mjs",
+  "test/scripts/dev-reload.test.mjs",
+  "test/scripts/dev-reload-portable.test.mjs",
+  "test/scripts/provider-host-ownership.test.mjs",
+  "test/scripts/provider-host-system.test.mjs",
+  "test/scripts/e2e-host-launch.test.ts",
+  "test/scripts/e2e-offline-runtime.test.ts",
+  "test/sdk/providers/provider-runtime-host.test.ts",
+  "test/sdk/providers/provider-host-status.test.ts",
+  "test/api/codex-compact.test.ts",
+  "test/process.queued-compaction.test.ts",
+  "test/supervisor/queued-compaction.test.ts",
+  "test/agent-tools/**",
+];
+
 export default defineConfig({
   resolve: {
     conditions: ["source"],
   },
   test: {
-    exclude: ["node_modules/**", "dist/**"],
+    exclude: [
+      "node_modules/**",
+      "dist/**",
+      ...(process.env.YEP_CI_SKIP_DEDICATED_SERVER_TESTS === "1"
+        ? DEDICATED_CI_SERVER_TEST_EXCLUDES
+        : []),
+    ],
     env: {
       // Fail a caller that prepares SQLite statements per call instead of
       // reusing one. Node cannot show that leak (StatementSync has no

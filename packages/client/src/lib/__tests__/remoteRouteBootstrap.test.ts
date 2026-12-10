@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 import { primeRemoteRoute } from "../remoteRouteBootstrap";
 import { asClientSummarySourceKey } from "../clientSourceIdentity";

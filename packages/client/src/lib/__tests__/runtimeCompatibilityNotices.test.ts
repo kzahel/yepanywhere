@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ServerRuntimeInfo } from "@yep-anywhere/shared/server-runtime";
 import type { TranslationFn } from "../../i18n";

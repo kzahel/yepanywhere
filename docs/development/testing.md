@@ -56,7 +56,13 @@ count as accelerating a test.
 
 After editing TypeScript or other source files, verify your changes compile
 and pass `pnpm lint`, `pnpm format:check`, `pnpm typecheck` (no emit), and
-`pnpm test`. For UI changes, run the relevant focused browser checks. The full
+`pnpm test`. For a fast targeted check before committing or pushing, run
+`pnpm verify` (`scripts/verify-touched.mjs`), which runs Biome on touched
+files, full workspace `pnpm typecheck`, and unit tests for each touched
+package (`.husky/pre-push` runs the same guard on outgoing commits when the
+working tree has no uncommitted code edits; set `YEP_PRE_PUSH_VERIFY=typecheck`
+or `YEP_PRE_PUSH_VERIFY=0` to narrow or skip without bypassing commit
+attribution checks). For UI changes, run the relevant focused browser checks. The full
 client E2E suite remains a CI gate; run it locally when the affected browser
 scope cannot be bounded reliably. [E2E testing](../../topics/e2e-testing.md)
 owns the decision to add a browser case, choose a cheaper test level, and

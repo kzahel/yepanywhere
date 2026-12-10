@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { useI18n } from "../../i18n";
 import { describeProviderRuntimeStatus } from "../providerRuntimeStatus";

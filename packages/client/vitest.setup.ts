@@ -28,8 +28,24 @@ function createTestStorage(): Storage {
   };
 }
 
-// Do not probe window.localStorage first: Node 25's webstorage getter warns
-// unless --localstorage-file has a valid path.
+// Do not probe globalThis.localStorage first: Node 25's webstorage getter
+// warns unless --localstorage-file has a valid path. Define in-memory test
+// storage in both jsdom and node environments so client utilities that touch
+// localStorage/sessionStorage behave identically across Node versions.
+for (const name of ["localStorage", "sessionStorage"] as const) {
+  const storage = createTestStorage();
+  if (typeof window !== "undefined") {
+    Object.defineProperty(window, name, {
+      configurable: true,
+      value: storage,
+    });
+  }
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    value: storage,
+  });
+}
+
 if (typeof window !== "undefined") {
   // jsdom has no layout engine or resize observer. Structural renderer tests
   // need the browser API to mount; geometry/notification tests supply their
@@ -72,17 +88,6 @@ if (typeof window !== "undefined") {
       };
     },
   });
-  for (const name of ["localStorage", "sessionStorage"] as const) {
-    const storage = createTestStorage();
-    Object.defineProperty(window, name, {
-      configurable: true,
-      value: storage,
-    });
-    Object.defineProperty(globalThis, name, {
-      configurable: true,
-      value: storage,
-    });
-  }
 }
 
 // Client unit tests have no server, yet mounted components still request
@@ -114,10 +119,8 @@ if (realFetch && !realFetch[unansweredFetch]) {
 installUnassertedDiagnosticsGate();
 
 beforeEach(() => {
-  if (typeof window !== "undefined") {
-    window.localStorage.clear();
-    window.sessionStorage.clear();
-  }
+  globalThis.localStorage.clear();
+  globalThis.sessionStorage.clear();
   invalidateLocalStorageValues();
   invalidateSessionApps();
 });

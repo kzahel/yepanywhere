@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { performance as nativePerformance } from "node:perf_hooks";
 import { afterEach, expect, it, vi } from "vitest";
 import {

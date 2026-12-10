@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   THINKING_PREVIEW_MIN_WIDTH_PX,

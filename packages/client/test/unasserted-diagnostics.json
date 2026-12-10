@@ -34,10 +34,6 @@
       "diagnostics": ["act"],
       "note": "Progress shown before the creation request returns."
     },
-    "packages/client/src/contexts/__tests__/RemoteConnection.recovery.test.tsx": {
-      "diagnostics": ["render-update"],
-      "note": "ClientSummarySourceBinding updates Probe while rendering, in the temporary relay scope credentials case."
-    },
     "packages/client/src/hooks/__tests__/useCollectionUpdates.test.tsx": {
       "diagnostics": ["act"],
       "note": "Old stream fenced around REST pagination before resuming."

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ContentBlock } from "../../types";
 import { parseAgentResultFromText } from "@yep-anywhere/shared/transcript/agentResults";

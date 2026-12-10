@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {
   RELAY_RESPONSE_STREAM_WINDOW_BYTES,
   type RelayRequest,

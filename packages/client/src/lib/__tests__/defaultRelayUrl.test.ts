@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { DEFAULT_RELAY_URL } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import {

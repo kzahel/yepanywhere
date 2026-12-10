@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 type StoreListener = () => void;
 
@@ -14,6 +14,11 @@ export {
   REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY,
   type ClientSummarySourceKey,
 } from "./clientSourceIdentity";
+
+export const ClientSummarySourceKeyContext =
+  createContext<ClientSummarySourceKey | null>(null);
+
+const noopSubscribe = () => () => {};
 
 const currentSourceKeyListeners = new Set<StoreListener>();
 let currentClientSummarySourceKey = LOCAL_CLIENT_SUMMARY_SOURCE_KEY;
@@ -32,10 +37,15 @@ export function subscribeClientSummarySourceKey(
 }
 
 export function useClientSummarySourceKey(): ClientSummarySourceKey {
+  const contextSourceKey = useContext(ClientSummarySourceKeyContext);
   return useSyncExternalStore(
-    subscribeClientSummarySourceKey,
-    getCurrentClientSummarySourceKey,
-    getCurrentClientSummarySourceKey,
+    contextSourceKey === null ? subscribeClientSummarySourceKey : noopSubscribe,
+    contextSourceKey === null
+      ? getCurrentClientSummarySourceKey
+      : () => contextSourceKey,
+    contextSourceKey === null
+      ? getCurrentClientSummarySourceKey
+      : () => contextSourceKey,
   );
 }
 

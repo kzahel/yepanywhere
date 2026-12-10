@@ -43,10 +43,16 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
-  const results = await Promise.allSettled([browser?.close(), vite?.close()]);
-  for (const result of results) {
-    if (result.status === "rejected") throw result.reason;
+  // Close Chromium before Vite so Vite's httpServer.close() is not blocked on
+  // open keep-alive sockets from the browser during teardown.
+  let browserError: unknown;
+  try {
+    await browser?.close();
+  } catch (error) {
+    browserError = error;
   }
+  await vite?.close();
+  if (browserError) throw browserError;
 });
 
 it.each([

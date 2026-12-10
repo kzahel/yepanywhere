@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { MockTimers } from "../../connection/__tests__/ConnectionSimulator";
 import { SubscriptionError } from "../../connection/types";

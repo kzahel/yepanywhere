@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../types";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";

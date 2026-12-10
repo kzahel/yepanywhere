@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { BROWSER_SETTINGS_BACKUP_VERSION } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import { applyLimitedUserBrowserDefaults } from "../limitedUserBrowserDefaults";

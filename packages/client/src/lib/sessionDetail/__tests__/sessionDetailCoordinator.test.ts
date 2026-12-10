@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {
   toUrlProjectId,
   type ProviderRuntimeStatus,

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { GitRecentCommit } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import { CommitSearchIndex } from "./commitSearchIndex";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionLivenessSnapshot } from "@yep-anywhere/shared";
 import type { Message } from "../../types";

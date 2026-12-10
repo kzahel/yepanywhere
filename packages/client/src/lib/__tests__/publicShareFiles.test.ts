@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { type FileContentResponse, toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {

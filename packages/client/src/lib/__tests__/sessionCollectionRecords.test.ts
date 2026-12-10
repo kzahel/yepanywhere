@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionCollectionRecord } from "../clientSummaryCollections";
 import { sessionCollectionRecordToGlobalSessionItem } from "../sessionCollectionRecords";

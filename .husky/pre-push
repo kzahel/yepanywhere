@@ -29,3 +29,12 @@ local_guard="$HOME/agents/scripts/pre-push-no-attrib"
 if [ -x "$local_guard" ]; then
 	printf '%s\n' "$refs" | "$local_guard" "$@"
 fi
+
+# Verify touched code changes (Biome + workspace typecheck + touched-package
+# unit tests) before pushing. Set YEP_PRE_PUSH_VERIFY=typecheck for fast
+# typecheck-only checks or YEP_PRE_PUSH_VERIFY=0 to skip without bypassing
+# the attribution guard above.
+verify_script="$(dirname "$0")/../scripts/verify-touched.mjs"
+if [ -f "$verify_script" ]; then
+	printf '%s\n' "$refs" | node "$verify_script" --pre-push
+fi

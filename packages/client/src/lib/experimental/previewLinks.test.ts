@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { previewFullClientPath } from "./previewLinks";
 import type { SavedHost } from "../hostStorage";

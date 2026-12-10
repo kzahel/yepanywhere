@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { CapabilityRestrictionSummary } from "@yep-anywhere/shared/transcript/capabilityRestriction";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { describe, expect, it } from "vitest";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { StagedAttachmentRef, UploadedFile } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { Connection } from "../connection/types";

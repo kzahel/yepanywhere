@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RETAINED_SESSION_COLLECTIONS_CAPABILITY } from "@yep-anywhere/shared";
 import type { VersionInfo } from "../../api/client";

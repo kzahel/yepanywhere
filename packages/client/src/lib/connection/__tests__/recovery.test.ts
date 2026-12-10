@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ConnectionManager } from "../ConnectionManager";
 import { categorizeResumeError, canRetryResume } from "../remoteErrors";

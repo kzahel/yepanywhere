@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import type { PaginationInfo } from "../../../api/client";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {
   HELPER_SIDE_MODEL_CHEAPEST,
   HELPER_SIDE_MODEL_SAME_AS_MAIN,

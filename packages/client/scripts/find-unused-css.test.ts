@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Coverage for the repo-root CSS analyzer (`scripts/find-unused-css.ts`).
  *

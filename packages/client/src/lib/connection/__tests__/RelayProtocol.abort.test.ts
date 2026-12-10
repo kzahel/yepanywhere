@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { RelayRequest, RemoteClientMessage } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { RelayProtocol, type RelayTransport } from "../RelayProtocol";

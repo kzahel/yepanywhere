@@ -41,6 +41,7 @@ pnpm dev              # Open http://localhost:3400
 pnpm lint             # Lint diagnostics
 pnpm format:check     # Non-writing formatter verification
 pnpm typecheck        # TypeScript checking, no emit
+pnpm verify           # Touched-file Biome + typecheck + touched-package tests
 pnpm test             # Non-Android workspace unit tests
 pnpm test:e2e         # Full browser suite; CI runs it, local scope is risk-based
 ```

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createRelayApiError } from "../lib/connection/RelayProtocol";
 import { isHandoffRequiredRefusal } from "./refusal";

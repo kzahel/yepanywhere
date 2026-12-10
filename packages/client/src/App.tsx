@@ -178,24 +178,27 @@ export function App({ children }: Props) {
   return (
     <ToastProvider>
       <AuthProvider>
-        <ClientSummarySourceBinding />
-        <CurrentSourceRuntimeProvider>
-          <HostIdentityProvider>
-            <InboxProvider>
-              <SchemaValidationProvider>
-                <AppContent>{children}</AppContent>
-                <Suspense fallback={null}>
-                  {!disableOnboarding && !isLoading && showWizard && (
-                    <HostOnboardingWizard onComplete={completeOnboarding} />
-                  )}
-                  {!disableCliUpdateNotifications &&
-                    !isLoading &&
-                    (disableOnboarding || !showWizard) && <CodexUpdatePrompt />}
-                </Suspense>
-              </SchemaValidationProvider>
-            </InboxProvider>
-          </HostIdentityProvider>
-        </CurrentSourceRuntimeProvider>
+        <ClientSummarySourceBinding>
+          <CurrentSourceRuntimeProvider>
+            <HostIdentityProvider>
+              <InboxProvider>
+                <SchemaValidationProvider>
+                  <AppContent>{children}</AppContent>
+                  <Suspense fallback={null}>
+                    {!disableOnboarding && !isLoading && showWizard && (
+                      <HostOnboardingWizard onComplete={completeOnboarding} />
+                    )}
+                    {!disableCliUpdateNotifications &&
+                      !isLoading &&
+                      (disableOnboarding || !showWizard) && (
+                        <CodexUpdatePrompt />
+                      )}
+                  </Suspense>
+                </SchemaValidationProvider>
+              </InboxProvider>
+            </HostIdentityProvider>
+          </CurrentSourceRuntimeProvider>
+        </ClientSummarySourceBinding>
       </AuthProvider>
     </ToastProvider>
   );

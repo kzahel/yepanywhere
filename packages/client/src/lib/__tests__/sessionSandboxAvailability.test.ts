@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {
   SESSION_SANDBOXING_CAPABILITY,
   SESSION_SANDBOXING_STATUS_CAPABILITY,

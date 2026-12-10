@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   HISTORY_SEARCH_PAGE_MATCH_LIMIT,
