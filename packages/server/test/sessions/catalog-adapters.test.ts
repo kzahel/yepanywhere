@@ -499,6 +499,130 @@ describe("AntigravitySessionCatalogAdapter", () => {
     await reader.close();
   });
 
+  it("derives freshness and sourceVersion from content rather than SQLite storage mtimes", async () => {
+    const store = join(root, "agy", "antigravity-cli");
+    const directory = join(store, "conversations");
+    const sentinelId = "22222222-3333-4444-5555-666666666666";
+    const t0 = new Date("2026-12-02T10:00:00.000Z");
+    const t1 = new Date("2026-12-02T10:00:30.000Z");
+    const t2 = new Date("2026-12-02T11:05:00.000Z");
+    const t3 = new Date("2026-12-02T11:10:00.000Z");
+    const t4 = new Date("2026-12-02T11:20:00.000Z");
+
+    const logDir = join(store, "brain", id, ".system_generated", "logs");
+    const logPath = join(logDir, "transcript_full.jsonl");
+    const dbPath = join(directory, `${id}.db`);
+    const walPath = join(directory, `${id}.db-wal`);
+    const sentinelDbPath = join(directory, `${sentinelId}.db`);
+    const sentinelWalPath = join(directory, `${sentinelId}.db-wal`);
+
+    await writeAntigravitySummaries(store, [
+      {
+        id,
+        cwd: "/work/agy-only",
+        stepCount: 4,
+        lastModifiedTime: "2026-12-02 10:00:00+00:00",
+      },
+      {
+        id: sentinelId,
+        cwd: "/work/agy-only",
+        stepCount: 0,
+        lastModifiedTime: "0001-01-01 00:00:00+00:00",
+      },
+    ]);
+    await mkdir(logDir, { recursive: true });
+    await writeFile(logPath, '{"step_index":0,"type":"USER_INPUT"}\n');
+    await utimes(logPath, t0, t0);
+    await writeFile(dbPath, "opaque native bytes");
+    await utimes(dbPath, t0, t0);
+    await writeFile(sentinelDbPath, "opaque sentinel bytes");
+    await utimes(sentinelDbPath, t0, t0);
+
+    const adapter = new AntigravitySessionCatalogAdapter({
+      sessionsDir: directory,
+    });
+    const byId = async () =>
+      new Map((await collect(adapter)).rows.map((r) => [r.sessionId, r]));
+
+    const base = await byId();
+    const basePrompted = base.get(id)!;
+    const baseSentinel = base.get(sentinelId)!;
+    expect(basePrompted.updatedAt).toBe(t0.toISOString());
+    expect(baseSentinel.updatedAt).toBe(t0.toISOString());
+
+    // (a) 0-byte .db-wal (reconcile_summaries / idle-reap reopen): stable for both.
+    await writeFile(walPath, "");
+    await utimes(walPath, t2, t2);
+    await writeFile(sentinelWalPath, "");
+    await utimes(sentinelWalPath, t2, t2);
+    const afterEmptyWal = await byId();
+    expect(afterEmptyWal.get(id)?.updatedAt).toBe(t0.toISOString());
+    expect(afterEmptyWal.get(id)?.sourceVersion).toBe(
+      basePrompted.sourceVersion,
+    );
+    expect(afterEmptyWal.get(sentinelId)?.updatedAt).toBe(t0.toISOString());
+    expect(afterEmptyWal.get(sentinelId)?.sourceVersion).toBe(
+      baseSentinel.sourceVersion,
+    );
+
+    // (b) +30 s idle .db checkpoint (WAL removed): prompted row stays stable.
+    await rm(walPath);
+    await utimes(dbPath, t1, t1);
+    const afterCheckpoint = await byId();
+    expect(afterCheckpoint.get(id)?.updatedAt).toBe(t0.toISOString());
+    expect(afterCheckpoint.get(id)?.sourceVersion).toBe(
+      basePrompted.sourceVersion,
+    );
+
+    // (c) Non-empty .db-wal mtime tick: ignored when transcript_full.jsonl exists,
+    //     but still surfaces activity on never-prompted sentinel rows without a log.
+    await writeFile(walPath, "idle wal pages");
+    await utimes(walPath, t3, t3);
+    await writeFile(sentinelWalPath, "first write");
+    await utimes(sentinelWalPath, t3, t3);
+    const afterNonEmptyWal = await byId();
+    expect(afterNonEmptyWal.get(id)?.updatedAt).toBe(t0.toISOString());
+    expect(afterNonEmptyWal.get(id)?.sourceVersion).toBe(
+      basePrompted.sourceVersion,
+    );
+    expect(afterNonEmptyWal.get(sentinelId)?.updatedAt).toBe(t3.toISOString());
+    expect(afterNonEmptyWal.get(sentinelId)?.sourceVersion).not.toBe(
+      baseSentinel.sourceVersion,
+    );
+
+    // (d) Stale conversation_summaries.last_modified_time superseded by transcript_full.jsonl.
+    await writeFile(
+      logPath,
+      '{"step_index":0,"type":"USER_INPUT"}\n{"step_index":1,"type":"PLANNER_RESPONSE"}\n',
+    );
+    await utimes(logPath, t4, t4);
+    const afterLogAppend = await byId();
+    expect(afterLogAppend.get(id)?.updatedAt).toBe(t4.toISOString());
+    expect(afterLogAppend.get(id)?.sourceVersion).not.toBe(
+      basePrompted.sourceVersion,
+    );
+    const logVersion = afterLogAppend.get(id)!.sourceVersion;
+
+    // (e) Unlogged step_count increment still advances sourceVersion without touching log.
+    await writeAntigravitySummaries(store, [
+      {
+        id,
+        cwd: "/work/agy-only",
+        stepCount: 5,
+        lastModifiedTime: "2026-12-02 10:00:00+00:00",
+      },
+      {
+        id: sentinelId,
+        cwd: "/work/agy-only",
+        stepCount: 0,
+        lastModifiedTime: "0001-01-01 00:00:00+00:00",
+      },
+    ]);
+    const afterStepCount = await byId();
+    expect(afterStepCount.get(id)?.updatedAt).toBe(t4.toISOString());
+    expect(afterStepCount.get(id)?.sourceVersion).not.toBe(logVersion);
+  });
+
   it("keeps accepted rows on malformed acquisition and rejects out-of-store aliases", async () => {
     const directory = await seed();
     const adapter = new AntigravitySessionCatalogAdapter({
@@ -513,6 +637,29 @@ describe("AntigravitySessionCatalogAdapter", () => {
     await expect(catalog.reconcile([adapter])).rejects.toThrow();
     expect((await catalog.readRows()).rows).toEqual(before.rows);
     await seed();
+
+    // An out-of-store symlinked transcript_full.jsonl must be safely ignored
+    // rather than spoofing updatedAt or aborting the catalog scan.
+    const tBase = new Date("2026-12-02T10:00:00.000Z");
+    const tFuture = new Date("2026-12-09T10:00:00.000Z");
+    await utimes(join(directory, `${id}.db`), tBase, tBase);
+    const outsideLog = join(root, "outside-transcript.jsonl");
+    await writeFile(outsideLog, '{"step_index":0}\n');
+    await utimes(outsideLog, tFuture, tFuture);
+    const logsDir = join(
+      directory,
+      "..",
+      "brain",
+      id,
+      ".system_generated",
+      "logs",
+    );
+    await mkdir(logsDir, { recursive: true });
+    await symlink(outsideLog, join(logsDir, "transcript_full.jsonl"));
+    const withEscapingLog = await collect(adapter);
+    expect(withEscapingLog.rows).toHaveLength(1);
+    expect(withEscapingLog.rows[0]?.updatedAt).toBe(tBase.toISOString());
+
     await rm(join(directory, `${id}.db`));
     const outside = join(root, "outside.db");
     await writeFile(outside, "opaque");

@@ -13,6 +13,8 @@ import { catalogFileVersion } from "./catalog-adapters/row.js";
 
 /** `agy` writes `0001-01-01 00:00:00+00:00` while a subagent is still running. */
 const MIN_VALID_SUMMARY_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
+export const ANTIGRAVITY_SESSION_ID =
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS = 256;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_DEPTH = 32;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_ROWS = 4_096;

@@ -4,18 +4,29 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.js";
 import { isAbsolutePath } from "../projects/paths.js";
+import { statPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
 import {
+  ANTIGRAVITY_SESSION_ID,
   AntigravitySummariesReader,
   antigravitySummariesVersion,
   type AntigravitySummaryRow,
 } from "./antigravity-summaries.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
 
-export const ANTIGRAVITY_SESSION_ID =
-  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export { ANTIGRAVITY_SESSION_ID };
 export const ANTIGRAVITY_METADATA_LIMIT = 2_000;
 export const ANTIGRAVITY_MODEL_PROBE_PREFIX = "ya-antigravity-models-";
 const MAX_SUMMARY_CACHE_PATHS = 16;
+
+function maxDefined(...values: Array<number | undefined>): number | undefined {
+  let latest: number | undefined;
+  for (const value of values) {
+    if (value !== undefined && (latest === undefined || value > latest)) {
+      latest = value;
+    }
+  }
+  return latest;
+}
 
 /**
  * `AntigravityProvider.readModels()` creates an ephemeral `session/new` in a
@@ -119,7 +130,9 @@ export async function readAntigravityMetadata(
     } = summary;
     if (!isAbsolutePath(cwd))
       throw new Error("Antigravity session has no absolute project path");
-    // SQLite may append to the WAL without touching the database itself.
+    // SQLite may append to the WAL without touching the database itself, and
+    // `reconcile_summaries` / `session/resume` can create 0-byte WAL sidecars
+    // when opening closed DBs in WAL mode without writing conversation content.
     const walPath = `${base}.db-wal`;
     let walInfo: Stats | undefined;
     try {
@@ -130,6 +143,49 @@ export async function readAntigravityMetadata(
       if (!walInfo.isFile()) throw new Error("Invalid Antigravity WAL");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const nonEmptyWalInfo = walInfo && walInfo.size > 0 ? walInfo : undefined;
+    // Prefer provider-content freshness (`conversation_summaries` timestamps +
+    // `transcript_full.jsonl` mtime) over SQLite storage mtimes so 30 s idle
+    // checkpoints, 1 h idle reaps, 0-byte WAL opens, and idle WAL ticks never
+    // flip read sessions back to unread. Fall back to `.db` / non-empty `.db-wal`
+    // mtime only when no content timestamp exists yet (e.g. never-prompted rows).
+    const logInfo = await statPhysicalBrainTranscript(
+      scope,
+      id,
+      "transcript_full.jsonl",
+    );
+    const contentUpdatedAtMs = maxDefined(
+      summary.lastModifiedMs,
+      lastUserInputMs,
+      logInfo?.mtimeMs,
+    );
+    const updatedAtMs =
+      contentUpdatedAtMs ??
+      Math.max(info.mtimeMs, nonEmptyWalInfo?.mtimeMs ?? 0);
+    // When `transcript_full.jsonl` exists, omit `.db` and `.db-wal` from
+    // `sourceVersion` so idle SQLite checkpoints and WAL ticks do not trigger
+    // catalog writes, broadcasts, or IssueIndexer re-queues. Keep `.db` and
+    // non-empty `.db-wal` before the log exists so early activity still versions.
+    const sourceVersionParts = logInfo
+      ? [`log:${catalogFileVersion(logInfo)}`]
+      : [info, ...(nonEmptyWalInfo ? [nonEmptyWalInfo] : [])].map(
+          catalogFileVersion,
+        );
+    if (summary.lastModifiedMs !== undefined) {
+      sourceVersionParts.push(`lmt:${summary.lastModifiedMs}`);
+    }
+    if (lastUserInputMs !== undefined) {
+      sourceVersionParts.push(`lui:${lastUserInputMs}`);
+    }
+    if (stepCount !== undefined) {
+      sourceVersionParts.push(`steps:${stepCount}`);
+    }
+    if (title) {
+      sourceVersionParts.push(`title:${title}`);
+    }
+    if (isChild) {
+      sourceVersionParts.push(`child:${parentConversationId ?? "opaque"}`);
     }
     return {
       scope,
@@ -147,16 +203,8 @@ export async function readAntigravityMetadata(
       // conversation. A filesystem without birth times reports 0.
       createdAtMs: info.birthtimeMs > 0 ? info.birthtimeMs : undefined,
       lastUserInputMs,
-      updatedAtMs: Math.max(
-        info.mtimeMs,
-        walInfo?.mtimeMs ?? 0,
-        summary.lastModifiedMs ?? 0,
-      ),
-      sourceVersion: [info, ...(walInfo ? [walInfo] : [])]
-        .map(catalogFileVersion)
-        .concat(title ? [title] : [])
-        .concat(isChild ? [`child:${parentConversationId ?? "opaque"}`] : [])
-        .join("|"),
+      updatedAtMs,
+      sourceVersion: sourceVersionParts.join("|"),
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;

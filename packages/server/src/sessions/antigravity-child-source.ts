@@ -149,9 +149,9 @@ function indexSnapshotRows(rows: readonly AntigravitySummaryRawRow[]): {
 }
 
 /**
- * Stat `<scopeDir>/<id>.db` and `-wal` without following symlinks so running
- * subagents (whose `last_modified_time` is sentinel `0001-01-01`) report live
- * file recency safely within the physical store.
+ * Stat `<scopeDir>/<id>.db` and non-empty `-wal` without following symlinks so
+ * running subagents (whose `last_modified_time` is sentinel `0001-01-01`)
+ * report live file recency safely within the physical store.
  */
 async function statChildFilesMtime(
   scopeDir: string,
@@ -162,6 +162,7 @@ async function statChildFilesMtime(
     try {
       const info = await fs.promises.lstat(join(scopeDir, `${id}${suffix}`));
       if (!info.isFile()) continue;
+      if (suffix === ".db-wal" && info.size === 0) continue;
       if (latest === undefined || info.mtimeMs > latest) latest = info.mtimeMs;
     } catch {
       // Missing or unreadable sidecar is optional.
@@ -187,6 +188,8 @@ interface ActiveParentEntry {
   /** Previously observed direct/nested child IDs (excludes `parent.id`). */
   previousChildIds: readonly string[];
   childIds: Set<string>;
+  /** Subset of `childIds` whose summary row had no valid `last_modified_time` yet. */
+  runningChildIds: Set<string>;
   /** Structural hash of `parent.id` + current descendants + ancestors (no `related`). */
   structure?: string;
   generation: number;
@@ -481,6 +484,20 @@ export class AntigravityChildSourceOwner {
     if (!(await this.ownsScope(parent.storageScope))) {
       return new Set();
     }
+    for (const [key, entry] of entries) {
+      if (this.active.get(key) !== entry) continue;
+      for (const childId of entry.childIds) {
+        const raw = shared.byId.get(childId);
+        if (!raw) continue;
+        const normalized = normalizeAntigravitySummaryRow(raw);
+        if (!normalized) continue;
+        if (normalized.lastModifiedMs !== undefined) {
+          entry.runningChildIds.delete(childId);
+        } else {
+          entry.runningChildIds.add(childId);
+        }
+      }
+    }
     for (const [id, updatedAt] of activityUpdates) {
       this.activity.remember(id, updatedAt);
     }
@@ -529,6 +546,7 @@ export class AntigravityChildSourceOwner {
     activeStructure: string;
     usedRelated: string[];
     descendantIds: Set<string>;
+    runningDescendantIds: Set<string>;
     aliases: Map<string, string>;
   }> {
     const check = () => {
@@ -630,6 +648,7 @@ export class AntigravityChildSourceOwner {
     //   even when the destination parent has not been opened.
     const validChildren: ParsedRow[] = [];
     const descendantIds = new Set<string>();
+    const runningDescendantIds = new Set<string>();
     for (const row of rows.values()) {
       check();
       if (row.id === parent.id) continue;
@@ -668,6 +687,9 @@ export class AntigravityChildSourceOwner {
       }
       if (reachesParent) {
         descendantIds.add(row.id);
+        if (row.lastModifiedMs === undefined) {
+          runningDescendantIds.add(row.id);
+        }
         validChildren.push(row);
       } else if (relatedSet.has(row.id)) {
         // Explicit reparenting to another valid project-eligible parent.
@@ -675,12 +697,17 @@ export class AntigravityChildSourceOwner {
       }
     }
 
-    // Stat child .db / .db-wal files in bounded batches so running subagents
-    // (sentinel 0001-01-01 last_modified_time) still surface live recency.
+    // Stat child .db / non-empty .db-wal files in bounded batches ONLY for
+    // running subagents whose `last_modified_time` is sentinel `0001-01-01`
+    // (`lastModifiedMs === undefined`), so completed children are never pushed
+    // past their real completion time by idle checkpoints or 0-byte WALs.
     const fileMtimes = new Map<string, number | undefined>();
-    for (let i = 0; i < validChildren.length; i += STAT_BATCH_SIZE) {
+    const needsFileMtime = validChildren.filter(
+      (row) => row.lastModifiedMs === undefined,
+    );
+    for (let i = 0; i < needsFileMtime.length; i += STAT_BATCH_SIZE) {
       check();
-      const batch = validChildren.slice(i, i + STAT_BATCH_SIZE);
+      const batch = needsFileMtime.slice(i, i + STAT_BATCH_SIZE);
       const mtimes = await Promise.all(
         batch.map((row) => statChildFilesMtime(parent.storageScope, row.id)),
       );
@@ -735,10 +762,7 @@ export class AntigravityChildSourceOwner {
     const children: ObservedProviderChild[] = [];
     for (const row of validChildren) {
       const effectiveTitle = row.title || launchTitles.get(row.id);
-      const updatedAtMs = Math.max(
-        row.lastModifiedMs ?? 0,
-        fileMtimes.get(row.id) ?? 0,
-      );
+      const updatedAtMs = row.lastModifiedMs ?? fileMtimes.get(row.id) ?? 0;
       const updatedAt = new Date(updatedAtMs).toISOString();
       this.activity.remember(row.id, updatedAt);
       const nativeParent = nativeSessionRef(
@@ -793,6 +817,7 @@ export class AntigravityChildSourceOwner {
       activeStructure,
       usedRelated,
       descendantIds,
+      runningDescendantIds,
       aliases: physicalAliases,
     };
   }
@@ -808,6 +833,7 @@ export class AntigravityChildSourceOwner {
           activeStructure: string;
           related: string[];
           descendantIds: Set<string>;
+          runningDescendantIds: Set<string>;
           aliases: Map<string, string>;
         }
       | undefined;
@@ -847,10 +873,10 @@ export class AntigravityChildSourceOwner {
         if (!relConv || relConv.includes("/") || relConv.includes("\\")) {
           continue;
         }
-        const match = /^([^.]+)\.(db|db-wal)$/.exec(relConv);
+        const match = /^([^.]+)\.db-wal$/.exec(relConv);
         if (!match) continue;
         const childId = antigravityNativeId(match[1]);
-        if (childId && this.active.get(key)?.childIds.has(childId)) {
+        if (childId && this.active.get(key)?.runningChildIds.has(childId)) {
           return { kind: "child-file", childId, fileName: basename(relConv) };
         }
       }
@@ -879,6 +905,7 @@ export class AntigravityChildSourceOwner {
         activeStructure: result.activeStructure,
         related: result.usedRelated,
         descendantIds: result.descendantIds,
+        runningDescendantIds: result.runningDescendantIds,
         aliases: result.aliases,
       };
       return result.observation;
@@ -899,6 +926,7 @@ export class AntigravityChildSourceOwner {
             users: 0,
             previousChildIds: [],
             childIds: new Set(),
+            runningChildIds: new Set(),
             generation: 0,
           };
           this.active.set(key, entry);
@@ -924,14 +952,14 @@ export class AntigravityChildSourceOwner {
         const matched = matchEvent(event);
         if (!matched || !(await owns())) return false;
         if (matched.kind === "child-file") {
-          if (!this.active.get(key)?.childIds.has(matched.childId)) {
+          if (!this.active.get(key)?.runningChildIds.has(matched.childId)) {
             return false;
           }
           try {
             const info = await fs.promises.lstat(
               join(parent.storageScope, matched.fileName),
             );
-            if (info.isFile()) {
+            if (info.isFile() && info.size > 0) {
               this.activity.remember(
                 matched.childId,
                 new Date(info.mtimeMs).toISOString(),
@@ -995,6 +1023,7 @@ export class AntigravityChildSourceOwner {
           if (currentActive) {
             currentActive.previousChildIds = [...proof.descendantIds];
             currentActive.childIds = proof.descendantIds;
+            currentActive.runningChildIds = proof.runningDescendantIds;
             currentActive.structure = proof.activeStructure;
           }
         }

@@ -401,8 +401,9 @@ inside `conversations/`. Durable child relationships flow through the shared
 `ProviderChildRelationshipService` via `AntigravitySessionReader.getProviderChildSource`
 using bounded read-only `conversation_summaries.db` snapshots; a missing
 summaries index stays unknown rather than publishing an authoritative empty set, and running subagents whose
-`last_modified_time` is the `0001-01-01` sentinel fall back to local `.db`/`.db-wal`
-file mtimes and in-memory activity overlays without churning durable SQL edges.
+`last_modified_time` is the `0001-01-01` sentinel fall back to local `.db`/non-empty `.db-wal`
+file mtimes and in-memory activity overlays without churning durable SQL edges
+(completed children keep `last_modified_time`, and 0-byte `.db-wal` sidecars and `.db` checkpoints are ignored).
 Authorized descendant transcript reads serve children from their own brain
 log's latest page ([children](#cold-history-from-the-log)); a running
 child's log lacks the step in progress, and its missing log is an empty

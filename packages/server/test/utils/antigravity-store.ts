@@ -18,6 +18,8 @@ export async function writeAntigravitySummaries(
     stepCount?: number;
     /** `agy`'s `last_user_input_time` text, e.g. `2026-12-02 03:16:53+00:00`. */
     lastUserInputTime?: string;
+    /** `agy`'s `last_modified_time` text, e.g. `2026-12-02 03:16:53+00:00`. */
+    lastModifiedTime?: string;
   }>,
 ): Promise<void> {
   await mkdir(join(store, "conversations"), { recursive: true });
@@ -26,10 +28,10 @@ export async function writeAntigravitySummaries(
   const db = loadSqliteDriver()!.open(path);
   try {
     db.exec(
-      "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL, step_count INTEGER, last_user_input_time TEXT)",
+      "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL, step_count INTEGER, last_user_input_time TEXT, last_modified_time TEXT)",
     );
     const insert = db.prepare(
-      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)",
     );
     for (const row of rows)
       insert.run(
@@ -38,6 +40,7 @@ export async function writeAntigravitySummaries(
         JSON.stringify([pathToFileURL(row.cwd).href]),
         row.stepCount ?? null,
         row.lastUserInputTime ?? null,
+        row.lastModifiedTime ?? null,
       );
     insert.finalize();
   } finally {

@@ -1141,4 +1141,141 @@ describe("Antigravity durable child relationships", () => {
       snapshotSpy.mockRestore();
     }
   });
+
+  it("ignores 0-byte .db-wal, .db checkpoints, and finished-child WAL ticks for child freshness", async () => {
+    const f = await createFixture();
+    const finishedTime = "2026-11-21T17:02:00.000Z";
+    const runningDbTime = new Date("2026-11-21T17:04:00.000Z");
+    const checkpointTime = new Date("2026-11-21T17:05:30.000Z");
+    const emptyWalTime = new Date("2026-11-21T18:10:00.000Z");
+    const activeWalTime = new Date("2026-11-21T18:15:00.000Z");
+
+    const finishedDb = join(f.conversationsDir, `${LATE_ID}.db`);
+    const finishedWal = join(f.conversationsDir, `${LATE_ID}.db-wal`);
+    const runningDb = join(f.conversationsDir, `${CHILD_ID}.db`);
+    const runningWal = join(f.conversationsDir, `${CHILD_ID}.db-wal`);
+    const activeDb = join(f.conversationsDir, `${OTHER_ID}.db`);
+    const activeWal = join(f.conversationsDir, `${OTHER_ID}.db-wal`);
+
+    await writeFile(finishedDb, "finished-db");
+    await utimes(finishedDb, checkpointTime, checkpointTime);
+    await writeFile(finishedWal, "idle-finished-wal-tick");
+    await utimes(finishedWal, emptyWalTime, emptyWalTime);
+    await writeFile(runningDb, "running-db");
+    await utimes(runningDb, runningDbTime, runningDbTime);
+    await writeFile(runningWal, "");
+    await utimes(runningWal, emptyWalTime, emptyWalTime);
+    await writeFile(activeDb, "active-db");
+    await utimes(activeDb, runningDbTime, runningDbTime);
+
+    f.insertRow(LATE_ID, {
+      title: "Finished child",
+      parentId: PARENT_ID,
+      depth: 1,
+      lastModifiedTime: "2026-11-21 17:02:00+00:00",
+    });
+    f.insertRow(CHILD_ID, {
+      title: "Running child with empty WAL",
+      parentId: PARENT_ID,
+      depth: 1,
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      notFullyIdle: 1,
+      lastModifiedTime: "0001-01-01 00:00:00+00:00",
+    });
+    f.insertRow(OTHER_ID, {
+      title: "Running child with real WAL",
+      parentId: PARENT_ID,
+      depth: 1,
+      status: "CASCADE_RUN_STATUS_RUNNING",
+      notFullyIdle: 1,
+      lastModifiedTime: "0001-01-01 00:00:00+00:00",
+    });
+
+    const baseSource = f.reader.getProviderChildSource(f.parent)!;
+    const handledPaths: string[] = [];
+    const trackedSource = {
+      ...baseSource,
+      handleFileChange: async (event: FileChangeEvent) => {
+        try {
+          return await baseSource.handleFileChange!(event);
+        } finally {
+          handledPaths.push(event.path);
+        }
+      },
+    };
+    f.service.demand(f.parent, { sessionId: "public-parent" }, trackedSource);
+    await f.wait(
+      () => f.service.accepted(f.parent, "public-parent")?.length === 3,
+    );
+
+    const initial = new Map(
+      f.service
+        .accepted(f.parent, "public-parent")!
+        .map((child) => [child.id, child.updatedAt]),
+    );
+    expect(initial.get(LATE_ID)).toBe(finishedTime);
+    expect(initial.get(CHILD_ID)).toBe(runningDbTime.toISOString());
+    expect(initial.get(OTHER_ID)).toBe(runningDbTime.toISOString());
+
+    const makeEvent = (
+      path: string,
+      relativePath: string,
+      timestamp: Date,
+    ): FileChangeEvent => ({
+      type: "file-change",
+      provider: "antigravity",
+      path,
+      relativePath,
+      nativeStorageScope: f.conversationsDir,
+      fileType: "session",
+      changeType: "modify",
+      timestamp: timestamp.toISOString(),
+    });
+
+    // Finished child .db checkpoints and idle .db-wal ticks are not claimed at all.
+    const finishedDbEvent = makeEvent(
+      finishedDb,
+      `${LATE_ID}.db`,
+      checkpointTime,
+    );
+    const finishedWalEvent = makeEvent(
+      finishedWal,
+      `${LATE_ID}.db-wal`,
+      emptyWalTime,
+    );
+    expect(trackedSource.ownsFileChange?.(finishedDbEvent)).toBe(false);
+    expect(trackedSource.ownsFileChange?.(finishedWalEvent)).toBe(false);
+    f.service.notifyNativeFileChange(finishedDbEvent);
+    f.service.notifyNativeFileChange(finishedWalEvent);
+
+    // Running child 0-byte .db-wal is handled and ignored; await completion explicitly.
+    f.service.notifyNativeFileChange(
+      makeEvent(runningWal, `${CHILD_ID}.db-wal`, emptyWalTime),
+    );
+    await f.wait(() => handledPaths.includes(runningWal));
+
+    // Real non-empty WAL write on a running child still advances updatedAt.
+    await writeFile(activeWal, "real-child-wal-write");
+    await utimes(activeWal, activeWalTime, activeWalTime);
+    f.service.notifyNativeFileChange(
+      makeEvent(activeWal, `${OTHER_ID}.db-wal`, activeWalTime),
+    );
+    await f.wait(
+      () =>
+        f.service
+          .accepted(f.parent, "public-parent")
+          ?.find((child) => child.id === OTHER_ID)?.updatedAt ===
+        activeWalTime.toISOString(),
+    );
+
+    const after = new Map(
+      f.service
+        .accepted(f.parent, "public-parent")!
+        .map((child) => [child.id, child.updatedAt]),
+    );
+    expect(after.get(LATE_ID)).toBe(finishedTime);
+    expect(after.get(CHILD_ID)).toBe(runningDbTime.toISOString());
+    expect(after.get(OTHER_ID)).toBe(activeWalTime.toISOString());
+    expect(f.errors).toEqual([]);
+  });
 });

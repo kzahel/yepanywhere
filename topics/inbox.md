@@ -337,11 +337,26 @@ A retained collection read compares last-seen against the catalog row's
 `updatedAt`, and catalog rows are built for exactly the sessions the index
 cannot answer for — any append leaves a session dirty for a beat. A file-backed
 catalog family therefore needs a content-derived timestamp of its own for that
-window: Codex uses its rollout activity time, and Claude uses a bounded tail
-read for the latest `user`/`assistant` row. Storage time is the last resort,
-not the default, because Claude writes a `last-prompt` metadata row at
-shutdown and an idle reap would otherwise publish that moment as content
-recency. See
+window: Codex uses its rollout activity time, Claude uses a bounded tail
+read for the latest `user`/`assistant` row, and Antigravity uses the latest of
+`conversation_summaries.last_modified_time`, `last_user_input_time`, and a
+non-empty `brain/<id>/.system_generated/logs/transcript_full.jsonl` mtime
+(anchored to the physical store, never reading the log). Antigravity ignores
+0-byte `.db-wal` sidecars (which `agy` creates when reopening closed databases
+in WAL mode during startup summary reconciliation, resume, or load) and falls
+back to `.db` or non-empty `.db-wal`
+mtime only when no content timestamp exists yet (such as never-prompted
+`0001-01-01` sentinel rows). Storage time is the last resort, not the default,
+because Claude writes a `last-prompt` metadata row at shutdown and `agy`
+checkpoints `.db` 30 seconds after a turn, ticks idle WAL mtimes, and creates
+0-byte `.db-wal` files on startup; using storage mtime would otherwise publish
+those housekeeping touches as content recency. For Antigravity, an unlogged
+`ERROR_MESSAGE` step (such as `QUOTA_EXHAUSTED`) still advances recency when
+`conversation_summaries.last_modified_time` is current, and `step_count` in
+`sourceVersion` tracks the summary change; if the summary lags behind the log,
+the triggering user prompt in `transcript_full.jsonl` and live
+`Process.lastProviderContentTime` remain the freshness sources rather than
+falling back to SQLite mtimes. See
 [`2026-07-06-claude-idle-reap-mtime-unread.md`](../docs/project/2026-07-06-claude-idle-reap-mtime-unread.md).
 
 ## Project Queue Visibility

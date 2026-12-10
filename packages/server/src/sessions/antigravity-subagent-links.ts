@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { AntigravityUpdate } from "../sdk/providers/antigravity-runtime.js";
-import { ANTIGRAVITY_SESSION_ID } from "./antigravity-metadata.js";
+import { ANTIGRAVITY_SESSION_ID } from "./antigravity-summaries.js";
 import {
   hasCompactTruncationMarker,
   matchesAntigravityUserPrompt,
@@ -243,32 +243,22 @@ function isInsideDir(dir: string, candidate: string): boolean {
     rel !== "" &&
     rel !== ".." &&
     !rel.startsWith(`..${sep}`) &&
-    !rel.startsWith("/")
+    !isAbsolute(rel)
   );
 }
 
-/** Opens a conversation's log read-only, anchored to the physical store. */
-export async function openPhysicalBrainTranscript(
+async function resolvePhysicalBrainTranscriptPath(
   physicalScope: string,
   conversationId: string,
-  filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
+  filename: "transcript.jsonl" | "transcript_full.jsonl",
 ): Promise<
-  | {
-      status: "ok";
-      handle: FileHandle;
-      path: string;
-      size: number;
-      dev: number;
-      ino: number;
-    }
+  | { status: "ok"; transcriptPath: string; physicalTranscript: string }
   | { status: "missing" }
   | { status: "invalid" }
-  /** The file at the path was replaced while it was opened. */
-  | { status: "changed" }
 > {
-  if (!ANTIGRAVITY_SESSION_ID.test(conversationId))
+  if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) {
     return { status: "invalid" };
-  let handle: FileHandle | undefined;
+  }
   try {
     // Anchor BOTH the brain directory and transcript file to the physical
     // native store root so a symlink on `brain/` or `brain/<id>` cannot escape.
@@ -310,6 +300,69 @@ export async function openPhysicalBrainTranscript(
     if (!isInsideDir(physicalConversationBrain, physicalTranscript)) {
       return { status: "invalid" };
     }
+    return { status: "ok", transcriptPath, physicalTranscript };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "invalid" };
+  }
+}
+
+/**
+ * Stat a conversation's brain transcript without reading its content, anchored
+ * to the physical store. Never throws: returns `undefined` if missing, empty,
+ * escaping the store, or unreadable so catalog scans of healthy rows stay safe.
+ */
+export async function statPhysicalBrainTranscript(
+  physicalScope: string,
+  conversationId: string,
+  filename:
+    | "transcript.jsonl"
+    | "transcript_full.jsonl" = "transcript_full.jsonl",
+): Promise<fs.Stats | undefined> {
+  try {
+    const resolved = await resolvePhysicalBrainTranscriptPath(
+      physicalScope,
+      conversationId,
+      filename,
+    );
+    if (resolved.status !== "ok") return undefined;
+    const info = await fs.promises.lstat(resolved.physicalTranscript);
+    if (!info.isFile() || info.size === 0) return undefined;
+    return info;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Opens a conversation's log read-only, anchored to the physical store. */
+export async function openPhysicalBrainTranscript(
+  physicalScope: string,
+  conversationId: string,
+  filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
+): Promise<
+  | {
+      status: "ok";
+      handle: FileHandle;
+      path: string;
+      size: number;
+      dev: number;
+      ino: number;
+    }
+  | { status: "missing" }
+  | { status: "invalid" }
+  /** The file at the path was replaced while it was opened. */
+  | { status: "changed" }
+> {
+  const resolved = await resolvePhysicalBrainTranscriptPath(
+    physicalScope,
+    conversationId,
+    filename,
+  );
+  if (resolved.status !== "ok") return resolved;
+  const { transcriptPath, physicalTranscript } = resolved;
+  let handle: FileHandle | undefined;
+  try {
     const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
     handle = await fs.promises.open(physicalTranscript, openFlags);
     const info = await handle.stat();

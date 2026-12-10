@@ -1127,11 +1127,27 @@ The two versions changed the same files at the same points:
 So a write to one conversation shows in its own database (written at a
 checkpoint, which every writer's close makes) and its WAL growing past
 empty. A 0-byte WAL and the shared memory come from any SQLite open,
-`agy`'s resume and load included, and the summaries index changes for
-every conversation's writer, so neither identifies one conversation's
-writer. Every turn's log append came with a WAL write, so for `agy` the
-database and WAL are enough evidence of a writer; another program that
-appends to the log alone is seen only by the log's own observation.
+`agy`'s resume, load, and startup summary reconciliation included, and the
+summaries index changes for every conversation's writer, so neither identifies
+one conversation's writer. Every turn's log append came with a WAL write, so
+for `agy` the database and WAL are enough evidence of a writer; another program
+that appends to the log alone is seen only by the log's own observation.
+
+**Freshness and catalog versioning.** Because 30 s idle closes advance `.db`
+mtime, idle sessions can tick non-empty `.db-wal` mtimes, and startup summary
+reconciliation creates 0-byte `.db-wal` sidecars on previously closed
+databases, `readAntigravityMetadata()` derives `updatedAtMs` from content
+timestamps — the latest of `conversation_summaries.last_modified_time`,
+`last_user_input_time`, and a physical-store-anchored `lstat` of non-empty
+`transcript_full.jsonl` — falling back to `.db` and non-empty `.db-wal` mtimes
+only when no content timestamp exists yet (e.g., never-prompted `0001-01-01`
+sentinel rows). Once `transcript_full.jsonl` exists, `sourceVersion` tracks
+that log's file version plus summary timestamps, `step_count`, title, and child
+lineage rather than `.db`/`.db-wal` mtimes, so housekeeping checkpoints and
+empty WAL opens do not trigger spurious catalog rewrites or unread flips.
+Child-relationship recency similarly ignores 0-byte `.db-wal` files and `.db`
+checkpoints, using `.db` / non-empty `.db-wal` fallback only for running
+children whose `last_modified_time` is the `0001-01-01` sentinel.
 
 **Two processes on one conversation.** Both `agy` processes accept turns,
 and each numbers steps from its own counter: the log held steps 21 to 23
@@ -1307,7 +1323,7 @@ the brain log; the only protobuf decoding YA performs is the bounded
 
 | Reader | File | Purpose |
 | --- | --- | --- |
-| [Catalog adapter and metadata](../packages/server/src/sessions/antigravity-metadata.ts) | `conversations/<id>.db` and `-wal` file facts | Discovery and source versions. The database is never opened. |
+| [Catalog adapter and metadata](../packages/server/src/sessions/antigravity-metadata.ts) | `conversations/<id>.db`, non-empty `-wal`, and `brain/<id>/.system_generated/logs/transcript_full.jsonl` file facts | Discovery, content freshness, and source versions. Neither the database nor the log's content is read. |
 | [Summaries reader](../packages/server/src/sessions/antigravity-summaries.ts) | `conversation_summaries.db` | Project binding from the workspace, title, lineage and child settlement from bounded columns, and `step_count`, whose 0 marks a conversation with no log as never prompted. A conversation with no workspace row is not listed. |
 | [Log window](../packages/server/src/sessions/antigravity-log-window.ts) | `transcript_full.jsonl` | Cold history: pages, catch-up, children's and complete reads ([step 4](#serving-cold-history--plan-195-step-4)). |
 | [Unlogged DB errors](../packages/server/src/sessions/antigravity-db-errors.ts) | `conversations/<id>.db` (and `-wal`/`-shm` when both exist) | Bounded recovery of unlogged `step_type = 17` (`ERROR_MESSAGE`, e.g. `QUOTA_EXHAUSTED`) rows across page step-index gaps, behind resumed boundaries, past the log tail when `step_count` exceeds the last logged step, and at live turn settlement when no assistant text or ACP error arrived. |
