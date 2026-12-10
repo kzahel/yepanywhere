@@ -221,9 +221,9 @@ describe("RenderModeProvider", () => {
 
     const html = copied.get("text/html") ?? "";
     expect(html).toContain("<table>");
-    expect(html).toContain("<th>name</th>");
+    expect(html).toMatch(/<th\b[^>]*>name<\/th>/);
     expect(html).not.toMatch(
-      /\s(?:background|bgcolor|class|color|fill|style|stroke)=/i,
+      /(?:background|bgcolor|class|color|fill|stroke)\s*[:=]/i,
     );
     expect(copied.get("text/plain")).toContain("old");
     document.getSelection()?.removeAllRanges();

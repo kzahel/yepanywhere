@@ -1,17 +1,22 @@
 import { spawnSync } from "node:child_process";
 
-const picomatchAdvisory = "GHSA-fc5q-39xc-vjpf";
+const documentedExceptions = new Map([
+  ["https://github.com/advisories/GHSA-fc5q-39xc-vjpf", "picomatch"],
+  ["https://github.com/advisories/GHSA-4x64-245j-54h4", "css-what"],
+  ["https://github.com/advisories/GHSA-2xp8-p559-r942", "css-what"],
+  ["https://github.com/advisories/GHSA-9j36-46c5-8qff", "css-what"],
+]);
 const audit = spawnSync("npm", ["audit", "--package-lock-only", "--json"], {
   encoding: "utf8",
   stdio: ["ignore", "pipe", "inherit"],
 });
 
-function hasOnlyExceptedAdvisory(output) {
+function matchedDocumentedExceptions(output) {
   try {
     const report = JSON.parse(output);
-    if (report.error || report.auditReportVersion !== 2) return false;
+    if (report.error || report.auditReportVersion !== 2) return null;
     const findings = Object.entries(report.vulnerabilities);
-    if (findings.length !== report.metadata.vulnerabilities.total) return false;
+    if (findings.length !== report.metadata.vulnerabilities.total) return null;
 
     // npm repeats the finding under every affected parent. Parent links are
     // package names. Only advisory objects identify independent findings.
@@ -19,28 +24,32 @@ function hasOnlyExceptedAdvisory(output) {
     const directAdvisories = advisories.filter(
       (item) => typeof item !== "string",
     );
-    return (
-      directAdvisories.length > 0 &&
-      advisories.every((item) =>
-        typeof item === "string"
-          ? Object.hasOwn(report.vulnerabilities, item)
-          : item?.name === "picomatch" &&
-            item.url === `https://github.com/advisories/${picomatchAdvisory}`,
-      )
-    );
+    if (directAdvisories.length === 0) return null;
+
+    const matched = new Set();
+    for (const item of advisories) {
+      if (typeof item === "string") {
+        if (!Object.hasOwn(report.vulnerabilities, item)) return null;
+        continue;
+      }
+      const expectedPackage = documentedExceptions.get(item?.url);
+      if (!expectedPackage || item?.name !== expectedPackage) return null;
+      matched.add(item.url.split("/").pop());
+    }
+    return [...matched].sort();
   } catch {
-    return false;
+    return null;
   }
 }
 
 if (audit.error) console.error(audit.error.message);
-if (
-  audit.status === 1 &&
-  !audit.error &&
-  hasOnlyExceptedAdvisory(audit.stdout)
-) {
+const matched =
+  audit.status === 1 && !audit.error
+    ? matchedDocumentedExceptions(audit.stdout)
+    : null;
+if (matched) {
   console.log(
-    `Website audit passed with documented exception ${picomatchAdvisory}.`,
+    `Website audit passed with documented exception(s): ${matched.join(", ")}.`,
   );
 } else {
   if (audit.stdout) process.stdout.write(audit.stdout);

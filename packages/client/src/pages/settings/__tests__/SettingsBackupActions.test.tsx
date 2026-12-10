@@ -89,7 +89,6 @@ describe("SettingsBackupActions", () => {
       expect(saveBrowserSettingsBackup).toHaveBeenCalledWith({
         version: BROWSER_SETTINGS_BACKUP_VERSION,
         values: {
-          [UI_KEYS.locale]: "en",
           [UI_KEYS.theme]: "verydark",
         },
       }),

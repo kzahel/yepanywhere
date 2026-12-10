@@ -83,6 +83,8 @@ test("session preview links suppress context menus and preserve link gestures", 
   await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
   await link.hover();
   await link.click({ button: "right" });
-  await expect(link).toHaveAttribute("data-context-menu-prevented", "false");
+  // Right-click on a session row copies its session ID in both tooltip modes
+  // (topics/session-identity.md); native mode still suppresses the hover card.
+  await expect(link).toHaveAttribute("data-context-menu-prevented", "true");
   await expect(card).toHaveCount(0);
 });

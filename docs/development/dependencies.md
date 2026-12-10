@@ -89,6 +89,16 @@ The 2026-12-04 CI audit repair resolves Mermaid's DOMPurify dependency to
 [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
 and [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
 
+The 2026-12-10 CI audit repair resolves `protobufjs` to 7.6.6 within its
+consumers' declared 7.x ranges (`@google-cloud/firestore`, `google-gax`,
+`@grpc/proto-loader`, `proto3-json-serializer`, and `@google/genai`), fixing
+[GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh) and
+[GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)
+without adding an override or audit exclusion. The website's three `css-what`
+advisories (`astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`,
+patched only in `css-what >=8.1.0`) are triaged as build-time-only under
+**Known-unreachable advisories** below.
+
 ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
 Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
 with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
@@ -311,6 +321,7 @@ row means removing the ignore. Re-check when the listed trigger fires.
 | `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove both glob ignores and the `glob@10>minimatch` override |
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
+| `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files; no untrusted selectors reach `svgo` or `css-what`, and the workspace graph does not include `css-what`. Patched `css-what >=8.1.0` is outside `svgo@4.1.0` and `css-select@6.0.0`'s `^7.0.0` range. Allowed in `scripts/audit-site-dependencies.mjs` alongside its npm parent findings. | Update `site/package-lock.json` and remove the three `css-what` exceptions once `astro`/`svgo` accepts `css-what >=8.1.0`, or reassess if untrusted inputs reach the website build. |
 
 Anything not on this list is untriaged — treat a new advisory as actionable.
 

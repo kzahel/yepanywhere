@@ -434,7 +434,8 @@ test("shows a stopped conversation whose log it cannot read as one row saying so
   const unreadableId = "a9a90000-0000-4000-8000-000000000198";
   const { server, projectId, started, store, nextStep } =
     await serve(unreadableId);
-  // A record with a field no observed agy writes: an unknown log.
+  // A step_index that does not increase (e.g. a second agy writing): a
+  // whole-page unknown log (topics/antigravity.md).
   await appendFile(
     join(
       store,
@@ -444,7 +445,7 @@ test("shows a stopped conversation whose log it cannot read as one row saying so
       "logs",
       "transcript_full.jsonl",
     ),
-    `${JSON.stringify({ step_index: nextStep, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-11-23T08:00:00Z", content: "UNSHOWN_REPLY", novel: 1 })}\n`,
+    `${JSON.stringify({ step_index: nextStep - 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-11-23T08:00:00Z", content: "UNSHOWN_REPLY" })}\n`,
   );
   for (const viewport of [
     { name: "desktop" as const, width: 1000, height: 600 },

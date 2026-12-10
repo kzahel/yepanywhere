@@ -207,6 +207,9 @@ test("stays off by default; enabling carries every host over one /mux socket", a
   await expect(page.locator("[data-host-scope-trigger]")).toBeVisible();
 
   // A fresh document proves the pool's own transport: one relay socket.
+  // Unload the settings document first so its in-flight mux discovery cannot
+  // open a socket after observation begins and before /-/inbox commits.
+  await page.goto("about:blank");
   const sockets = observeRelaySockets(page);
   await page.goto(`${remoteClientURL}/-/inbox`);
   await expect(page).toHaveURL(/\/-\/inbox$/);

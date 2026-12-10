@@ -309,6 +309,8 @@ export async function augmentTextBlocks(
     type?: string;
     subtype?: unknown;
     compactSummaryText?: unknown;
+    staysIfReplyIsCut?: unknown;
+    narration_block_indexes?: unknown;
     message?: { content?: unknown };
     content?: unknown;
   }>,

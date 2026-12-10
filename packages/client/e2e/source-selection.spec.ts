@@ -10,7 +10,10 @@ import type { Locator, Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
 // These cases select inside the covering file and activity viewers.
-test.use({ sessionRightPane: false });
+test.use({
+  sessionRightPane: false,
+  draftSessionIds: ["source-selection-001"],
+});
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
@@ -285,7 +288,6 @@ test.describe("mobile session composer", () => {
     hasTouch: true,
     isMobile: true,
     viewport: { width: 375, height: 812 },
-    draftSessionIds: ["source-selection-001"],
   });
 
   test("appends a selected passage as an undoable quote on tap", async ({
