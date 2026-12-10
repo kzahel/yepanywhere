@@ -505,7 +505,9 @@ def command_undo(args: argparse.Namespace) -> None:
 NEVER_KILL = {"systemd", "init", "tmux: server", "tmux", "sshd", "login", "screen"}
 KILL_ROUNDS = 5
 TERM_GRACE_SECONDS = 10.0
-RESPAWN_WATCH_SECONDS = 4.0
+# A supervisor may wait before restarting, and what it restarts counts only
+# once it has opened a database: the YA backend takes about ten seconds.
+RESPAWN_WATCH_SECONDS = 30.0
 
 
 def alive(pid: int) -> bool:
@@ -605,6 +607,10 @@ def command_kill(args: argparse.Namespace) -> None:
             signal_all(stubborn, signal.SIGKILL)
             wait_gone(stubborn, 5.0)
         # Give a supervisor time to restart what it lost before trusting quiet.
+        print(
+            f"round {round_number}: watching {RESPAWN_WATCH_SECONDS:.0f} s for restarts",
+            flush=True,
+        )
         deadline = time.monotonic() + RESPAWN_WATCH_SECONDS
         returned: dict[int, str] = {}
         while time.monotonic() < deadline and not returned:
@@ -616,10 +622,14 @@ def command_kill(args: argparse.Namespace) -> None:
         targets = set(returned)
         for pid, line in returned.items():
             print(f"round {round_number}: still held or restarted: {line}")
-            parent = parent_of(pid)
-            if parent:
-                print(f"  also ending its parent: pid {parent[0]} ({parent[1]})")
+            # Whatever restarted it may sit several launchers up (a wrapper
+            # under a package runner under a shell), so the whole chain goes,
+            # up to the first process that must be spared.
+            child = pid
+            while (parent := parent_of(child)) and not spared(parent[0]):
+                print(f"  also ending its ancestor: pid {parent[0]} ({parent[1]})")
                 targets.add(parent[0])
+                child = parent[0]
     fail(f"processes keep returning after {KILL_ROUNDS} rounds; stop their supervisor")
 
 
