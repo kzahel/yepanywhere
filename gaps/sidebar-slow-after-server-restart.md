@@ -35,4 +35,17 @@ serve. The steered prompt reached the provider during that interval; its missing
 visibility instead came from artifact-viewer transcript freezing. The reconnect
 herd remains a separate, shorter latency source covered by this gap.
 
+On 2026-12-10 (host load average about 40 on 16 cores), a SIGHUP reload
+listened 19 s after the signal: retained-runtime reattachment took 8.9 s for 20
+sessions. The sidebar then showed only one new session, and no starred sessions,
+for about four minutes. During that time about 25 relay clients reconnected at
+once and the cold Codex reader scan took 25 s (1,559 rollouts). Antigravity
+session-detail requests took about 8 s each, split roughly evenly between
+`projectMs` and `readMs`, and repeated about every 30 s. Event-loop stalls
+reached 1.8 s. Three `GET /api/inbox` requests were still pending when the next
+SIGHUP aborted them. No log event records list- or inbox-route latency, so the
+blocking request is inferred rather than measured. Add route timing for
+`/api/inbox` and the global list first. The next reload, under the same load,
+was usable in about 20 s.
+
 Found 2026-09-07 while fixing metadata loss exposing recap-helper duplicates.
