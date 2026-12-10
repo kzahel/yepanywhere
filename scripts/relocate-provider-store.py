@@ -349,33 +349,37 @@ def restore(backup: Path, data_dir: Path, saved: list[str]) -> None:
         shutil.copy2(backup / "files" / relative, data_dir / relative)
 
 
+COPY_PASSES = 3
+
+
 def copy_store(source: Path, target: Path) -> None:
-    command = ["rsync", "-aH", "--numeric-ids", f"{source}/", f"{target}/"]
+    """Make `target` an exact copy, or fail with nothing switched."""
     if shutil.which("rsync") is None:
         fail("rsync is required to copy the store")
-    target.mkdir(parents=True)
-    subprocess.run(command, check=True)
-    # A second pass that would still transfer something means the copy is
-    # not the original (or the original changed underneath it).
-    check = subprocess.run(
-        [
-            *command[:2],
-            "--numeric-ids",
-            "-n",
-            "--delete",
-            "--itemize-changes",
-            *command[3:],
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
+    sync = ["rsync", "-aH", "--numeric-ids", "--delete"]
+    ends = [f"{source}/", f"{target}/"]
+    target.mkdir(parents=True, exist_ok=True)
+    differences = ""
+    for attempt in range(1, COPY_PASSES + 1):
+        started = time.monotonic()
+        subprocess.run([*sync, *ends], check=True)
+        print(f"  pass {attempt}: {time.monotonic() - started:.0f} s", flush=True)
+        # A pass that would still transfer something means the original
+        # changed while it was being copied.
+        differences = subprocess.run(
+            [*sync, "-n", "--itemize-changes", *ends],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        if not differences:
+            return
+    print(differences[:2000], file=sys.stderr)
+    fail(
+        f"{source} keeps changing while it is copied; nothing was switched. "
+        f"Something is still writing to it. The partial copy at {target} is "
+        "kept: stop the writer and run apply again with --resume"
     )
-    if check.stdout.strip():
-        print(check.stdout[:2000], file=sys.stderr)
-        fail(
-            f"copy at {target} differs from {source}; nothing was switched. "
-            f"Remove {target} and retry while the provider is quiet"
-        )
 
 
 def resolve_store(args: argparse.Namespace) -> tuple[Path, Path, Path]:
@@ -405,8 +409,12 @@ def command_apply(args: argparse.Namespace) -> None:
     link, target, data_dir = resolve_store(args)
     if link.is_symlink() or not link.is_dir():
         fail(f"{link} must be a real directory (already moved?)")
-    if target.exists() or target.is_symlink():
-        fail(f"{target} already exists")
+    if target.is_symlink() or (target.exists() and not args.resume):
+        fail(
+            f"{target} already exists. If an earlier apply left it without "
+            "switching, run again with --resume to bring it up to date; "
+            "--resume deletes whatever in it is not in the store"
+        )
     if not target.parent.is_dir():
         fail(f"{target.parent} does not exist")
     old = os.path.realpath(link)
@@ -415,11 +423,18 @@ def command_apply(args: argparse.Namespace) -> None:
         fail("the new location is inside the store")
     require_quiet([Path(old)], data_dir)
 
+    # The copy takes minutes and changes nothing YA can see, so it goes
+    # first; everything after it is quick and happens only if the store and
+    # the databases are still unused once it finishes.
+    print(f"copying {old} -> {new} ...", flush=True)
+    copy_store(Path(old), Path(new))
+    require_quiet([Path(old), Path(new)], data_dir)
+
     rewriter = Rewriter(old, new)
     scan = scan_data_dir(data_dir, rewriter)
     if scan.unreadable:
         report(scan, data_dir)
-        fail("a database could not be scanned; nothing was changed")
+        fail("a database could not be scanned; nothing was switched")
     report(scan, data_dir)
 
     stamp = time.strftime("%Y%m%dT%H%M%S")
@@ -438,8 +453,6 @@ def command_apply(args: argparse.Namespace) -> None:
     (backup / MANIFEST).write_text(json.dumps(manifest, indent=2))
     print(f"backup:   {backup}")
 
-    print(f"copying {old} -> {new} ...", flush=True)
-    copy_store(Path(old), Path(new))
     os.rename(link, aside)
     os.symlink(new, link)
     manifest["switched"] = True
@@ -624,6 +637,11 @@ def main() -> None:
             help="the store directory as the provider names it",
         )
         sub.add_argument("--to", required=True, help="new location; must not exist")
+        sub.add_argument(
+            "--resume",
+            action="store_true",
+            help="reuse the copy an earlier apply left at --to without switching",
+        )
         sub.add_argument("--data-dir", default="~/.yep-anywhere")
         sub.set_defaults(handler=handler)
     sub = commands.add_parser("kill")
