@@ -319,4 +319,41 @@ e_t(y)=(Wh_t+b)_y
     // One batched pre-resolve pass, and `Makefile` never entered it.
     expect(batches[0]).toEqual(["src/server.ts", "runs/absent.json"]);
   });
+
+  it("renders markdown HTML for Claude narration thinking blocks while skipping regular thinking", async () => {
+    const narrationBlock: {
+      _html?: string;
+      thinking: string;
+      type: "thinking";
+    } = {
+      type: "thinking",
+      thinking:
+        "Agreed on the thundering herd: `/api/sessions?limit=50` timed out.",
+    };
+    const regularThinking: {
+      _html?: string;
+      thinking: string;
+      type: "thinking";
+    } = {
+      type: "thinking",
+      thinking: "Internal reasoning about `/api/sessions`.",
+    };
+
+    await augmentTextBlocks([
+      {
+        type: "assistant",
+        staysIfReplyIsCut: true,
+        message: { content: [narrationBlock] },
+      },
+      {
+        type: "assistant",
+        message: { content: [regularThinking] },
+      },
+    ]);
+
+    expect(narrationBlock._html).toContain(
+      "<code>/api/sessions?limit=50</code>",
+    );
+    expect(regularThinking._html).toBeUndefined();
+  });
 });

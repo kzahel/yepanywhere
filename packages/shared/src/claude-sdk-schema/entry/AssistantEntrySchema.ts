@@ -20,6 +20,11 @@ export const AssistantEntrySchema = BaseEntrySchema.extend({
    * `stop_reason` alone appears on other partial records too.
    */
   isAbortedMidStream: z.boolean().optional(),
+  /**
+   * Claude Code stamps this on persisted mid-turn narration blocks (thinking
+   * blocks carrying a server-generated progress summary).
+   */
+  staysIfReplyIsCut: z.boolean().optional(),
 });
 
 export type AssistantEntry = z.infer<typeof AssistantEntrySchema>;

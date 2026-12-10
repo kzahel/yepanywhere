@@ -81,6 +81,31 @@
 }
 
 /*
+ * Claude mid-turn progress summary ("narration" thinking block): keep the
+ * final paragraph inline so the muted hourglass sits cleanly at text-final.
+ */
+.progressSummaryContent > div,
+.progressSummaryContent > div > p:last-child,
+.progressSummaryContent > pre {
+  display: inline;
+}
+
+.progressSummaryMarker {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 0.4em;
+  vertical-align: -0.06em;
+  color: var(--text-muted, #888);
+  opacity: 0.82;
+}
+
+.progressSummaryIcon {
+  width: 0.84em;
+  height: 0.84em;
+  display: block;
+}
+
+/*
  * Sits on its own line after the cut text, flush with the prose column so the
  * marker reads as the end of that text rather than an indented aside.
  */

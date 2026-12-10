@@ -52,6 +52,11 @@ export interface TextItem extends RenderItemBase {
    * where the sentence stops.
    */
   abortedMidStream?: boolean;
+  /**
+   * True when this prose block is a Claude mid-turn progress summary
+   * ("narration" thinking block) rather than ordinary assistant text.
+   */
+  isProgressSummary?: boolean;
   /** Pre-rendered HTML from server (for completed messages) */
   augmentHtml?: string;
   /** Prefix-causal basename targets noticed by the browser replay. */

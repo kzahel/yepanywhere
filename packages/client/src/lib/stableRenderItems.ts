@@ -108,6 +108,8 @@ export function canReuseRenderItem(
         next.type === "text" &&
         previous.text === next.text &&
         previous.isStreaming === next.isStreaming &&
+        previous.abortedMidStream === next.abortedMidStream &&
+        previous.isProgressSummary === next.isProgressSummary &&
         previous.augmentHtml === next.augmentHtml &&
         sameProjectPathLinks(previous.projectPathLinks, next.projectPathLinks)
       );

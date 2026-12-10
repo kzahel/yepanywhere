@@ -71,6 +71,16 @@ export interface Message {
    * generation was cut (see claude-sdk-schema AssistantEntrySchema).
    */
   isAbortedMidStream?: boolean;
+  /**
+   * Claude transcripts only: stamped on persisted mid-turn narration blocks
+   * (server-generated progress summaries emitted as thinking blocks).
+   */
+  staysIfReplyIsCut?: boolean;
+  /**
+   * Claude SDK stream frames only: content block indexes whose thinking block
+   * is a mid-turn progress narration summary.
+   */
+  narration_block_indexes?: number[];
   /** Allow any additional fields from SDK/server */
   [key: string]: unknown;
 }

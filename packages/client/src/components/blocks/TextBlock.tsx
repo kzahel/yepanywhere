@@ -134,6 +134,11 @@ interface Props {
    * to end.
    */
   abortedMidStream?: boolean;
+  /**
+   * Claude mid-turn progress summary ("narration" thinking block). Rendered as
+   * prose with a subtle static trailing hourglass marker.
+   */
+  isProgressSummary?: boolean;
   /** Pre-rendered HTML from server (for completed messages) */
   augmentHtml?: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
@@ -148,6 +153,7 @@ export const TextBlock = memo(function TextBlock({
   text,
   isStreaming = false,
   abortedMidStream = false,
+  isProgressSummary = false,
   augmentHtml,
   projectPathLinks,
   onQuoteBlock,
@@ -468,8 +474,9 @@ export const TextBlock = memo(function TextBlock({
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation remains on the descendant links/controls */}
       <div
         ref={copySourceRef}
-        className={`${styles.textBlockContent} ${codeFenceRootClass}`}
+        className={`${styles.textBlockContent} ${codeFenceRootClass}${isProgressSummary ? ` ${styles.progressSummaryContent}` : ""}`}
         data-text-block-content
+        data-progress-summary={isProgressSummary || undefined}
         onClick={handleContentClick}
         onDoubleClick={inlineCode.handleDoubleClick}
         onContextMenu={(event) => {
@@ -524,6 +531,17 @@ export const TextBlock = memo(function TextBlock({
               </code>
             </pre>
           ))}
+        {isProgressSummary && (
+          <span
+            className={styles.progressSummaryMarker}
+            data-text-block-progress-summary=""
+            title={t("textBlockProgressSummaryTitle")}
+            aria-label={t("textBlockProgressSummaryTitle")}
+            role="img"
+          >
+            <HourglassIcon />
+          </span>
+        )}
         {abortedMidStream && (
           <span
             className={styles.abortedMidStream}
@@ -602,6 +620,26 @@ export const TextBlock = memo(function TextBlock({
     </div>
   );
 });
+
+function HourglassIcon() {
+  return (
+    <svg
+      className={styles.progressSummaryIcon}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 1.75h8M4 14.25h8" />
+      <path d="M5 1.75v2.35c0 1.35 1.25 2.45 3 3.9 1.75-1.45 3-2.55 3-3.9V1.75" />
+      <path d="M5 14.25V11.9c0-1.35 1.25-2.45 3-3.9 1.75 1.45 3 2.55 3 3.9v2.35" />
+      <path d="M6.6 12.75h2.8" strokeWidth="1.45" />
+    </svg>
+  );
+}
 
 function CopyIcon() {
   return (

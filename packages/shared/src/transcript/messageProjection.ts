@@ -27,6 +27,7 @@ import {
   isTaskNotificationMessage,
   parseTaskNotification,
 } from "./parseTaskNotification.js";
+import { isClaudeNarrationBlock } from "./narration.js";
 import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
 import { parseAgentResultFromText } from "./agentResults.js";
@@ -820,7 +821,22 @@ function processMessage(
       }
     } else if (block.type === "thinking") {
       const thinking = block.thinking;
-      if (isDisplayableThinking(thinking)) {
+      if (isClaudeNarrationBlock(msg, block, i)) {
+        if (thinking?.trim()) {
+          const blockHtml = (block as { _html?: string })._html;
+          items.push({
+            type: "text",
+            id: blockId,
+            text: thinking,
+            sourceBlockIndex: i,
+            sourceMessages: [msg],
+            isSubagent: msg.isSubagent,
+            isStreaming: msg._isStreaming && i === lastTextBlockIndex,
+            isProgressSummary: true,
+            augmentHtml: blockHtml ?? augments?.markdown?.[msgId]?.html,
+          });
+        }
+      } else if (isDisplayableThinking(thinking)) {
         items.push({
           type: "thinking",
           id: blockId,

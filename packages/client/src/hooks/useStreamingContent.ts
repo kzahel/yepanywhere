@@ -449,6 +449,12 @@ export function useStreamingContent(
               block.thinking = (block.thinking ?? "") + delta.thinking;
               changed = delta.thinking.length > 0;
             } else if (
+              deltaType === "signature_delta" &&
+              typeof delta.signature === "string"
+            ) {
+              block.signature = (block.signature ?? "") + delta.signature;
+              changed = delta.signature.length > 0;
+            } else if (
               deltaType === "input_json_delta" &&
               typeof delta.partial_json === "string"
             ) {

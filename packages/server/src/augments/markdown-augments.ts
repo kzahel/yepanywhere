@@ -7,6 +7,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isClaudeNarrationBlock } from "@yep-anywhere/shared/transcript/narration";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import {
   type AugmentGenerator,
@@ -358,16 +359,24 @@ export async function augmentTextBlocks(
 
     if (!Array.isArray(content)) return;
 
-    // Process all text blocks in the message
-    const blockPromises = content.map(async (block) => {
-      if (
-        block?.type === "text" &&
-        typeof block.text === "string" &&
-        block.text.trim() !== ""
-      ) {
+    // Process all text blocks (and Claude narration thinking blocks) in the message
+    const blockPromises = content.map(async (block, blockIndex) => {
+      const textToRender =
+        block?.type === "text" && typeof block.text === "string"
+          ? block.text
+          : block &&
+              isClaudeNarrationBlock(
+                msg as Record<string, unknown>,
+                block as Record<string, unknown>,
+                blockIndex,
+              ) &&
+              typeof (block as { thinking?: unknown }).thinking === "string"
+            ? (block as { thinking: string }).thinking
+            : null;
+      if (textToRender && textToRender.trim() !== "") {
         try {
           const html = await renderMarkdownToHtml(
-            block.text,
+            textToRender,
             safeMarkdownOptions,
           );
           (block as { _html?: string })._html = html;
