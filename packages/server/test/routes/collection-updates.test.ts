@@ -199,8 +199,9 @@ it.each([false, true])(
     ).toBe(false);
     expect(inbox.nextTransitionAt).toBe(now + 60_001);
     const prepare = retained.queryDatabase.prepare.bind(retained.queryDatabase);
+    const cached = retained.queryDatabase.cached.bind(retained.queryDatabase);
     const plans: string[] = [];
-    vi.spyOn(retained.queryDatabase, "prepare").mockImplementation((query) => {
+    vi.spyOn(retained.queryDatabase, "cached").mockImplementation((query) => {
       if (
         query.startsWith("SELECT updated_ms") &&
         query.includes("ORDER BY updated_ms ASC")
@@ -216,7 +217,7 @@ it.each([false, true])(
           explain.finalize();
         }
       }
-      return prepare(query);
+      return cached(query);
     });
     await retainedSessionQuery(retained, {}).inbox({
       accessibleProjectIds: [projectId],

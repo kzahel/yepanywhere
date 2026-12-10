@@ -334,6 +334,43 @@ it("uses one SQL owner for list and Inbox polls and touches only changed metadat
   expect(reads.mock.calls.length).toBeLessThan(20);
 });
 
+it("computes identical waiting list reads once and a later read afresh", async () => {
+  const f = await fixture(8);
+  await f.get();
+  const reads = vi.spyOn(f.collections, "readChanges");
+  const sidebar = async () => {
+    const response = await createGlobalSessionsRoutes(f.deps).request(
+      "/sidebar",
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    return response.json();
+  };
+  // The first read starts at once; the rest arrive while it runs and share
+  // the one run queued behind it. A different window is its own read.
+  const herd = await Promise.all([
+    ...Array.from({ length: 6 }, () => f.get()),
+    f.get("?summaryMode=retained&limit=3"),
+  ]);
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(3);
+  for (const page of herd.slice(0, 6)) expect(page).toEqual(herd[0]);
+  expect(herd[6].sessions).toHaveLength(3);
+
+  reads.mockClear();
+  const windows = await Promise.all(Array.from({ length: 6 }, sidebar));
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+  for (const snapshot of windows) expect(snapshot).toEqual(windows[0]);
+
+  // Nothing is retained once delivered: a later read sees a later change.
+  await f.metadata.setStarred(f.id(2), true);
+  reads.mockClear();
+  const later = await f.get();
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(
+    later.sessions.find((s: { id: string }) => s.id === f.id(2)).isStarred,
+  ).toBe(true);
+});
+
 it("leaves a live session's row alone on a read that projects it unchanged", async () => {
   const f = await fixture(8);
   f.processes.set(f.id(1), {

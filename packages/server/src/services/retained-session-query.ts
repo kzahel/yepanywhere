@@ -128,6 +128,11 @@ export class RetainedSessionQuery {
   /** The working index's project rows, read again only after they change. */
   private projectRows?: ReturnType<SessionCollectionSql["sourceProjects"]>;
   private chain: Promise<void> = Promise.resolve();
+  /** Identical list reads still waiting their turn on `chain`, by request. */
+  private readonly waitingReads = new Map<
+    string,
+    { task: Promise<unknown>; relationships: unknown }
+  >();
   private disposed = false;
   private readonly unsubscribers: Array<() => void> = [];
   constructor(
@@ -217,6 +222,33 @@ export class RetainedSessionQuery {
       () => undefined,
       () => undefined,
     );
+    return task;
+  }
+  /**
+   * Share one run among identical list reads that are waiting their turn, so
+   * a reconnect herd asking for the same view computes it once. A read leaves
+   * the waiting set when it starts: every caller's answer is computed after
+   * that caller asked, and nothing is retained once it is delivered.
+   */
+  private runShared<T>(
+    request: string,
+    relationships: unknown,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const waiting = this.waitingReads.get(request);
+    if (waiting && waiting.relationships === relationships)
+      return waiting.task as Promise<T>;
+    const started = () => {
+      if (this.waitingReads.get(request)?.task === task)
+        this.waitingReads.delete(request);
+    };
+    const task: Promise<T> = this.run(() => {
+      started();
+      return read();
+    });
+    this.waitingReads.set(request, { task, relationships });
+    // A retired or aborted owner rejects before the read starts.
+    task.catch(started);
     return task;
   }
   private cutoff(now: number) {
@@ -802,10 +834,14 @@ export class RetainedSessionQuery {
     query: CollectionPageQuery,
     relationships?: RetainedItemsDeps["providerChildRelationships"],
   ) {
-    return this.run(async () => {
-      await this.synchronize(Date.now());
-      return this.pageResult(query, relationships);
-    });
+    return this.runShared(
+      JSON.stringify(["page", query]),
+      relationships,
+      async () => {
+        await this.synchronize(Date.now());
+        return this.pageResult(query, relationships);
+      },
+    );
   }
   /** One fresh SQL read boundary; no per-session membership patches or result cache. */
   sidebar(
@@ -813,7 +849,8 @@ export class RetainedSessionQuery {
     accessibleProjectIds?: readonly string[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
   ) {
-    return this.run(async () => {
+    const request = JSON.stringify(["sidebar", limits, accessibleProjectIds]);
+    return this.runShared(request, relationships, async () => {
       const start = performance.now();
       await this.synchronize(Date.now());
       const synchronized = performance.now();

@@ -344,6 +344,18 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
   const routes = new Hono();
   routes.use("*", sessionListTiming("sessions"));
   routes.route("/", createSessionContentSearchRoutes(deps));
+  // Identical retained list reads share one result object, so callers of the
+  // same answer also share its serialization.
+  const serializedResults = new WeakMap<object, string>();
+  const sharedJsonBody = (result: object): string => {
+    let body = serializedResults.get(result);
+    if (body === undefined) {
+      body = JSON.stringify(result);
+      serializedResults.set(result, body);
+    }
+    return body;
+  };
+  const JSON_HEADERS = { "Content-Type": "application/json" };
   let cachedStats: { value: GlobalSessionStats; timestamp: number } | null =
     null;
   let statsDirty = true;
@@ -602,7 +614,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       deps.providerChildRelationships,
     );
     const serialize = performance.now();
-    const response = c.json(snapshot);
+    const response = c.body(sharedJsonBody(snapshot), 200, JSON_HEADERS);
     response.headers.set(
       "Server-Timing",
       [
@@ -639,20 +651,24 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     // post-walk value would certify rows the response does not contain.
     const generation = collectionGeneration.current;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
-      return c.json(
-        await retainedSessionQuery(deps.retainedCollections, deps).page(
-          {
-            filterProjectId,
-            searchQuery,
-            afterCursor,
-            includeArchived,
-            starredOnly,
-            categorizedOnly,
-            limit,
-            accessibleProjectIds,
-          },
-          deps.providerChildRelationships,
+      return c.body(
+        sharedJsonBody(
+          await retainedSessionQuery(deps.retainedCollections, deps).page(
+            {
+              filterProjectId,
+              searchQuery,
+              afterCursor,
+              includeArchived,
+              starredOnly,
+              categorizedOnly,
+              limit,
+              accessibleProjectIds,
+            },
+            deps.providerChildRelationships,
+          ),
         ),
+        200,
+        JSON_HEADERS,
       );
     }
 
