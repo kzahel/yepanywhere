@@ -142,6 +142,14 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     expect(f.reader.readRelationshipSnapshot([PARENT_ID]).hasParentIds).toBe(
       false,
     );
+    // While the database files stand unchanged, the same question is answered
+    // without another read transaction; the commits below must end that.
+    const traversal = vi.spyOn(
+      f.reader as unknown as { traverseRelationships(): unknown },
+      "traverseRelationships",
+    );
+    expect(f.reader.readRelationshipSnapshot([PARENT_ID]).rows).toHaveLength(1);
+    expect(traversal).not.toHaveBeenCalled();
 
     // Commit a WAL-only schema upgrade and insert descendants on the live writer.
     f.db.exec(`

@@ -17,6 +17,8 @@ export const ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS = 256;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_DEPTH = 32;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_ROWS = 4_096;
 export const ANTIGRAVITY_RELATIONSHIP_MAX_SCAN_ROWS = 8_192;
+/** Distinct relationship questions kept per unchanged database state. */
+const RELATIONSHIP_SNAPSHOT_ANSWERS = 64;
 
 export interface AntigravitySummaryRow {
   conversationId: string;
@@ -347,6 +349,10 @@ export class AntigravitySummariesReader {
   private db: SqliteDatabase | null | undefined = undefined;
   private dbStamp: string | undefined;
   private fileStateStamp: string | undefined;
+  private relationshipSnapshots: {
+    state: string | undefined;
+    answers: Map<string, AntigravityRelationshipSnapshot>;
+  } = { state: undefined, answers: new Map() };
   private closed = false;
   private schemaVersionStmt: SqliteStatement | undefined;
   private dataVersionStmt: SqliteStatement | undefined;
@@ -621,6 +627,55 @@ export class AntigravitySummariesReader {
     const db = this.ensureDb(true);
     if (!db)
       throw new Error("Antigravity native relationship store unavailable");
+    // `ensureDb` has just read the identity, size and times of the database
+    // and its WAL, which every commit changes. While they stand, the last
+    // answer to the same question is the answer SQLite would give, and
+    // returning it touches no database lock. On a network filesystem each
+    // read transaction otherwise blocks the event loop on that lock, and
+    // every Antigravity session read asks this.
+    const state = this.fileStateStamp;
+    if (this.relationshipSnapshots.state !== state)
+      this.relationshipSnapshots = { state, answers: new Map() };
+    const question = JSON.stringify([parentIds, relatedIds, limits]);
+    const known = this.relationshipSnapshots.answers.get(question);
+    if (known) return { ...known, rows: [...known.rows] };
+
+    // The schema probe joins the traversal's transaction: on its own it is a
+    // second read transaction, and so a second round of locking.
+    let snapshot: AntigravityRelationshipSnapshot;
+    db.exec("BEGIN");
+    try {
+      snapshot = this.traverseRelationships(db, parentIds, relatedIds, limits);
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        this.closeHandle();
+      }
+      throw error;
+    }
+    const { answers } = this.relationshipSnapshots;
+    if (state !== undefined && this.relationshipSnapshots.state === state) {
+      if (answers.size >= RELATIONSHIP_SNAPSHOT_ANSWERS)
+        answers.delete(answers.keys().next().value!);
+      answers.set(question, snapshot);
+    }
+    return { ...snapshot, rows: [...snapshot.rows] };
+  }
+
+  /** The caller holds the read transaction that pins schema and data. */
+  private traverseRelationships(
+    db: SqliteDatabase,
+    parentIds: readonly string[],
+    relatedIds: readonly string[],
+    limits: {
+      maxSeeds?: number;
+      maxDepth?: number;
+      maxRows?: number;
+      maxScanRows?: number;
+    },
+  ): AntigravityRelationshipSnapshot {
     const columns = this.readColumns(db);
     if (!columns.has("conversation_id") || !columns.has("workspace_uris"))
       throw new Error("Antigravity native relationship schema unavailable");
@@ -669,152 +724,44 @@ export class AntigravitySummariesReader {
 
     const byIdsStmt = this.useSlot(db, this.byIdsSlot, byIdsSql);
 
-    let inTransaction = false;
-    db.exec("BEGIN");
-    inTransaction = true;
-    try {
-      // Load parent seeds first: `BEGIN` is deferred and `EXPLAIN QUERY PLAN`
-      // alone does not establish a WAL read snapshot, so running the seed read
-      // first pins both schema and data for the planner probe and traversal.
-      if (boundedParents.length > 0) {
-        const parents = byIdsStmt.all<AntigravitySummaryRawRow>(
-          JSON.stringify(boundedParents),
-          maxRows + 1,
-        );
-        if (parents.length > maxRows) truncated = true;
-        addRows(parents);
-      }
+    // Load parent seeds first: `EXPLAIN QUERY PLAN` alone does not
+    // establish a WAL read snapshot, so the schema probe and this seed read
+    // pin both schema and data for the planner probe and traversal.
+    if (boundedParents.length > 0) {
+      const parents = byIdsStmt.all<AntigravitySummaryRawRow>(
+        JSON.stringify(boundedParents),
+        maxRows + 1,
+      );
+      if (parents.length > maxRows) truncated = true;
+      addRows(parents);
+    }
 
-      if (hasParentIds && boundedParents.length > 0) {
-        const hasParentIndex = this.planUsesParentIndex(
-          db,
-          childrenSql,
-          boundedParents,
-          maxRows + 1,
-        );
-        const childrenStmt = hasParentIndex
-          ? this.useSlot(db, this.childrenByParentsSlot, childrenSql)
-          : undefined;
-        const allChildrenStmt = !hasParentIndex
-          ? this.useSlot(db, this.allChildrenSlot, allChildrenSql)
-          : undefined;
-        if (childrenStmt) {
-          // Indexed parent_conversation_id: bounded BFS wave by wave.
-          let frontier = [...boundedParents];
-          const expandedParents = new Set<string>();
-          for (let depth = 0; frontier.length > 0 && !truncated; depth++) {
-            const toExpand = frontier.filter((id) => !expandedParents.has(id));
-            if (!toExpand.length) break;
-            for (const id of toExpand) expandedParents.add(id);
-            const remaining = maxRows - visited.size;
-            const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
-            const batch = childrenStmt.all<AntigravitySummaryRawRow>(
-              JSON.stringify(toExpand),
-              JSON.stringify([...visited.keys()]),
-              probeLimit,
-            );
-            if (depth >= maxDepth) {
-              if (batch.length > 0) truncated = true;
-              break;
-            }
-            if (batch.length > remaining) truncated = true;
-            frontier = addRows(batch);
-          }
-        } else if (allChildrenStmt) {
-          // Unindexed schema (agy 1.5.x): read at most maxScanRows + 1 source
-          // rows before filtering so large root-heavy tables stay bounded.
-          const scanned = allChildrenStmt.all<
-            AntigravitySummaryRawRow & { _overflow?: unknown }
-          >(maxScanRows + 1, maxScanRows);
-          const byParent = new Map<string, AntigravitySummaryRawRow[]>();
-          for (const { _overflow, ...row } of scanned) {
-            if (_overflow === 1) {
-              truncated = true;
-              continue;
-            }
-            if (
-              typeof row.parent_conversation_id !== "string" ||
-              !row.parent_conversation_id
-            )
-              continue;
-            let list = byParent.get(row.parent_conversation_id);
-            if (!list) {
-              list = [];
-              byParent.set(row.parent_conversation_id, list);
-            }
-            list.push(row);
-          }
-          let frontier = [...boundedParents];
-          const expandedParents = new Set<string>();
-          for (let depth = 0; frontier.length > 0; depth++) {
-            const toExpand = frontier.filter((id) => !expandedParents.has(id));
-            if (!toExpand.length) break;
-            for (const id of toExpand) expandedParents.add(id);
-            const nextBatch: AntigravitySummaryRawRow[] = [];
-            for (const parentId of toExpand) {
-              for (const child of byParent.get(parentId) ?? []) {
-                if (
-                  typeof child.conversation_id === "string" &&
-                  !visited.has(child.conversation_id)
-                ) {
-                  nextBatch.push(child);
-                }
-              }
-            }
-            if (depth >= maxDepth) {
-              if (nextBatch.length > 0) truncated = true;
-              break;
-            }
-            frontier = addRows(nextBatch);
-            if (visited.size >= maxRows && nextBatch.length > frontier.length) {
-              truncated = true;
-              break;
-            }
-          }
-        }
-      }
-
-      // Load relatedIds that were not already visited by descendant traversal
-      // (e.g. moved/deleted children), applying maxSeeds only to those missing
-      // IDs so large unchanged child trees never exhaust the seed budget. When
-      // missingRelated exceeds maxSeeds, still load the bounded subset and its
-      // ancestors while keeping `truncated = true` so callers treat it as partial.
-      const missingRelated = uniqueRelated.filter((id) => !visited.has(id));
-      if (missingRelated.length > maxSeeds) truncated = true;
-      const boundedMissingRelated = missingRelated.slice(0, maxSeeds);
-      if (boundedMissingRelated.length > 0 && visited.size < maxRows) {
-        const remaining = maxRows - visited.size;
-        const related = byIdsStmt.all<AntigravitySummaryRawRow>(
-          JSON.stringify(boundedMissingRelated),
-          remaining + 1,
-        );
-        if (related.length > remaining) truncated = true;
-        addRows(related);
-      }
-
-      if (hasParentIds && visited.size < maxRows) {
-        // Bounded ancestor walk starting at hop 0 independently of descendant depth.
-        let pendingParents = new Set<string>();
-        for (const row of visited.values()) {
-          if (
-            typeof row.parent_conversation_id === "string" &&
-            row.parent_conversation_id &&
-            !visited.has(row.parent_conversation_id)
-          ) {
-            pendingParents.add(row.parent_conversation_id);
-          }
-        }
-        for (let depth = 0; pendingParents.size > 0; depth++) {
-          const ids = [...pendingParents];
-          pendingParents = new Set<string>();
+    if (hasParentIds && boundedParents.length > 0) {
+      const hasParentIndex = this.planUsesParentIndex(
+        db,
+        childrenSql,
+        boundedParents,
+        maxRows + 1,
+      );
+      const childrenStmt = hasParentIndex
+        ? this.useSlot(db, this.childrenByParentsSlot, childrenSql)
+        : undefined;
+      const allChildrenStmt = !hasParentIndex
+        ? this.useSlot(db, this.allChildrenSlot, allChildrenSql)
+        : undefined;
+      if (childrenStmt) {
+        // Indexed parent_conversation_id: bounded BFS wave by wave.
+        let frontier = [...boundedParents];
+        const expandedParents = new Set<string>();
+        for (let depth = 0; frontier.length > 0 && !truncated; depth++) {
+          const toExpand = frontier.filter((id) => !expandedParents.has(id));
+          if (!toExpand.length) break;
+          for (const id of toExpand) expandedParents.add(id);
           const remaining = maxRows - visited.size;
-          if (remaining <= 0) {
-            truncated = true;
-            break;
-          }
           const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
-          const batch = byIdsStmt.all<AntigravitySummaryRawRow>(
-            JSON.stringify(ids),
+          const batch = childrenStmt.all<AntigravitySummaryRawRow>(
+            JSON.stringify(toExpand),
+            JSON.stringify([...visited.keys()]),
             probeLimit,
           );
           if (depth >= maxDepth) {
@@ -822,32 +769,123 @@ export class AntigravitySummariesReader {
             break;
           }
           if (batch.length > remaining) truncated = true;
-          const added = addRows(batch);
-          for (const id of added) {
-            const row = visited.get(id);
-            if (
-              row &&
-              typeof row.parent_conversation_id === "string" &&
-              row.parent_conversation_id &&
-              !visited.has(row.parent_conversation_id)
-            ) {
-              pendingParents.add(row.parent_conversation_id);
+          frontier = addRows(batch);
+        }
+      } else if (allChildrenStmt) {
+        // Unindexed schema (agy 1.5.x): read at most maxScanRows + 1 source
+        // rows before filtering so large root-heavy tables stay bounded.
+        const scanned = allChildrenStmt.all<
+          AntigravitySummaryRawRow & { _overflow?: unknown }
+        >(maxScanRows + 1, maxScanRows);
+        const byParent = new Map<string, AntigravitySummaryRawRow[]>();
+        for (const { _overflow, ...row } of scanned) {
+          if (_overflow === 1) {
+            truncated = true;
+            continue;
+          }
+          if (
+            typeof row.parent_conversation_id !== "string" ||
+            !row.parent_conversation_id
+          )
+            continue;
+          let list = byParent.get(row.parent_conversation_id);
+          if (!list) {
+            list = [];
+            byParent.set(row.parent_conversation_id, list);
+          }
+          list.push(row);
+        }
+        let frontier = [...boundedParents];
+        const expandedParents = new Set<string>();
+        for (let depth = 0; frontier.length > 0; depth++) {
+          const toExpand = frontier.filter((id) => !expandedParents.has(id));
+          if (!toExpand.length) break;
+          for (const id of toExpand) expandedParents.add(id);
+          const nextBatch: AntigravitySummaryRawRow[] = [];
+          for (const parentId of toExpand) {
+            for (const child of byParent.get(parentId) ?? []) {
+              if (
+                typeof child.conversation_id === "string" &&
+                !visited.has(child.conversation_id)
+              ) {
+                nextBatch.push(child);
+              }
             }
+          }
+          if (depth >= maxDepth) {
+            if (nextBatch.length > 0) truncated = true;
+            break;
+          }
+          frontier = addRows(nextBatch);
+          if (visited.size >= maxRows && nextBatch.length > frontier.length) {
+            truncated = true;
+            break;
           }
         }
       }
+    }
 
-      db.exec("COMMIT");
-      inTransaction = false;
-    } catch (error) {
-      if (inTransaction) {
-        try {
-          db.exec("ROLLBACK");
-        } catch {
-          this.closeHandle();
+    // Load relatedIds that were not already visited by descendant traversal
+    // (e.g. moved/deleted children), applying maxSeeds only to those missing
+    // IDs so large unchanged child trees never exhaust the seed budget. When
+    // missingRelated exceeds maxSeeds, still load the bounded subset and its
+    // ancestors while keeping `truncated = true` so callers treat it as partial.
+    const missingRelated = uniqueRelated.filter((id) => !visited.has(id));
+    if (missingRelated.length > maxSeeds) truncated = true;
+    const boundedMissingRelated = missingRelated.slice(0, maxSeeds);
+    if (boundedMissingRelated.length > 0 && visited.size < maxRows) {
+      const remaining = maxRows - visited.size;
+      const related = byIdsStmt.all<AntigravitySummaryRawRow>(
+        JSON.stringify(boundedMissingRelated),
+        remaining + 1,
+      );
+      if (related.length > remaining) truncated = true;
+      addRows(related);
+    }
+
+    if (hasParentIds && visited.size < maxRows) {
+      // Bounded ancestor walk starting at hop 0 independently of descendant depth.
+      let pendingParents = new Set<string>();
+      for (const row of visited.values()) {
+        if (
+          typeof row.parent_conversation_id === "string" &&
+          row.parent_conversation_id &&
+          !visited.has(row.parent_conversation_id)
+        ) {
+          pendingParents.add(row.parent_conversation_id);
         }
       }
-      throw error;
+      for (let depth = 0; pendingParents.size > 0; depth++) {
+        const ids = [...pendingParents];
+        pendingParents = new Set<string>();
+        const remaining = maxRows - visited.size;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
+        const batch = byIdsStmt.all<AntigravitySummaryRawRow>(
+          JSON.stringify(ids),
+          probeLimit,
+        );
+        if (depth >= maxDepth) {
+          if (batch.length > 0) truncated = true;
+          break;
+        }
+        if (batch.length > remaining) truncated = true;
+        const added = addRows(batch);
+        for (const id of added) {
+          const row = visited.get(id);
+          if (
+            row &&
+            typeof row.parent_conversation_id === "string" &&
+            row.parent_conversation_id &&
+            !visited.has(row.parent_conversation_id)
+          ) {
+            pendingParents.add(row.parent_conversation_id);
+          }
+        }
+      }
     }
 
     const rows = [...visited.values()].sort((a, b) =>
