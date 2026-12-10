@@ -235,7 +235,7 @@ class SharedPhysicalStore {
     return work;
   }
 
-  private runSharedProbe(): SharedProbeSnapshot {
+  private async runSharedProbe(): Promise<SharedProbeSnapshot> {
     const parentIds = new Set<string>();
     for (const owner of this.owners) {
       owner.collectActiveParentIds(this.scope, parentIds);
@@ -266,7 +266,13 @@ class SharedPhysicalStore {
         offset,
         offset + ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS,
       );
-      const snapshot = this.reader.readRelationshipSnapshot(chunk, []);
+      const snapshot = await this.reader.readRelationshipSnapshotAsync(
+        chunk,
+        [],
+      );
+      if (!snapshot) {
+        throw new Error("Antigravity native relationship store unavailable");
+      }
       hasParentIds &&= snapshot.hasParentIds;
       truncated ||= snapshot.truncated;
       for (const row of snapshot.rows) {
@@ -368,10 +374,13 @@ export class AntigravityChildSourceOwner {
     if (!(await this.ownsScope(storageScope))) {
       throw new Error("Antigravity native namespace unavailable");
     }
-    return this.acquireStore(storageScope).reader.readRelationshipSnapshot(
-      parentIds,
-      relatedIds,
-    );
+    const snapshot = await this.acquireStore(
+      storageScope,
+    ).reader.readRelationshipSnapshotAsync(parentIds, relatedIds);
+    if (!snapshot) {
+      throw new Error("Antigravity native relationship store unavailable");
+    }
+    return snapshot;
   }
 
   private probeChanges(
@@ -1009,9 +1018,10 @@ export class AntigravityChildSourceOwner {
         ) {
           return false;
         }
-        const snapshot = this.acquireStore(
+        const snapshot = await this.acquireStore(
           parent.storageScope,
-        ).reader.readRelationshipSnapshot([parent.id], proof.related);
+        ).reader.readRelationshipSnapshotAsync([parent.id], proof.related);
+        if (!snapshot) return false;
         const current =
           !o.isRetired() &&
           proof.generation === (this.active.get(key)?.generation ?? 0) &&

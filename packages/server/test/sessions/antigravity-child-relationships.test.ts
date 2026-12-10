@@ -879,7 +879,7 @@ describe("Antigravity durable child relationships", () => {
     const commitsBefore = f.commits();
     const snapshotSpy = vi.spyOn(
       AntigravitySummariesReader.prototype,
-      "readRelationshipSnapshot",
+      "readRelationshipSnapshotAsync",
     );
     const fs = await import("node:fs");
     const realpathCalls: string[] = [];
@@ -1063,7 +1063,7 @@ describe("Antigravity durable child relationships", () => {
 
     const snapshotSpy = vi.spyOn(
       AntigravitySummariesReader.prototype,
-      "readRelationshipSnapshot",
+      "readRelationshipSnapshotAsync",
     );
     try {
       // Activity-only change: 1 shared probe, 0 SQL commits, live overlay updated.

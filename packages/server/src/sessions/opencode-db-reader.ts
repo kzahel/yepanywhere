@@ -1,11 +1,10 @@
-import { statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
 import {
-  loadSqliteDriver,
-  type SqliteDatabase,
-  type SqliteStatement,
-} from "../storage/sqlite.js";
+  getProviderSqliteWorker,
+  type ProviderSqliteBatchQueryResult,
+  type ProviderSqliteBatchStep,
+} from "../storage/provider-sqlite-worker-host.js";
 import type {
   OpenCodeMessage,
   OpenCodeSessionEntry,
@@ -27,14 +26,11 @@ import type {
  * absence/lock/old-schema returns null so callers fall through to the export and
  * file-tree readers.
  *
- * Mechanism: the common Node/Bun SQLite adapter opens the native file read-only.
+ * Mechanism: queries run read-only inside the dedicated provider SQLite worker
+ * thread so network filesystem locks never block the request event loop.
  * SQL statements are reused per handle and released on replacement or close.
  * No transcript-store write, checkpoint, or fallback file creation is allowed.
  */
-
-interface ReadQueries {
-  prepare(sql: string): Pick<SqliteStatement, "get" | "all">;
-}
 
 /**
  * Global opt-out for the direct opencode.db reader (default **on**). Set
@@ -99,102 +95,99 @@ interface DbRow {
 }
 
 export class OpenCodeDbReader {
-  private db: SqliteDatabase | null | undefined = undefined;
-  /** inode+mtime of the db file at open, to reopen if the file is replaced. */
+  /** inode+mtime of the db file at last query, to invalidate local caches if replaced. */
   private dbStamp: string | undefined;
   private closed = false;
   /** Positive project ids only, valid until this native handle is replaced. */
   private projectIdCache = new Map<string, string>();
-  // The reader has a fixed set of SQL strings, never SQL keyed by a session.
-  private readonly statements = new Map<string, SqliteStatement>();
-  private readonly queries: ReadQueries = {
-    prepare: (sql) => {
-      const existing = this.statements.get(sql);
-      if (existing) return existing;
-      if (!this.db) throw new Error("OpenCode database reader is closed");
-      const statement = this.db.prepare(sql);
-      this.statements.set(sql, statement);
-      return statement;
-    },
-  };
   private sessionColumns: Set<string> | undefined;
-  private relationshipStatement: SqliteStatement | undefined;
-  private relationshipSql: string | undefined;
 
   constructor(private databasePath: string) {}
 
-  /**
-   * Lazily open (and cache) a read-only handle. Re-stats the db file so a
-   * replaced database (different inode/mtime) reopens rather than reading a
-   * stale handle. Returns null when the file is absent or sqlite is unavailable.
-   */
-  private ensureDb(): SqliteDatabase | null {
-    if (this.closed) return null;
-    // Global opt-out (default on). When off, never touch the file or
-    // node:sqlite — every query returns null and callers fall back.
-    if (!openCodeDbReaderEnabled()) return null;
+  private resetCaches(): void {
+    this.projectIdCache.clear();
+    this.sessionColumns = undefined;
+    this.dbStamp = undefined;
+  }
 
-    let stamp: string;
-    try {
-      const st = statSync(this.databasePath);
-      stamp = `${st.dev}:${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
-    } catch {
-      // File absent/unreadable: drop any cached handle and report unavailable.
-      this.closeHandle();
-      return null;
-    }
-
-    if (this.db && this.dbStamp === stamp) return this.db;
-    if (this.db && this.dbStamp !== stamp) this.closeHandle();
-
-    const driver = loadSqliteDriver();
-    if (!driver) {
-      this.db = null;
+  private async batch(
+    steps: readonly ProviderSqliteBatchStep[],
+    options: { transactional?: boolean; strict?: boolean } = {},
+  ): Promise<unknown[] | null> {
+    if (this.closed || !openCodeDbReaderEnabled()) {
+      if (options.strict) {
+        throw new Error("OpenCode native relationship store unavailable");
+      }
       return null;
     }
     try {
-      this.db = driver.open(this.databasePath, { readOnly: true });
-      this.dbStamp = stamp;
-      return this.db;
-    } catch {
-      this.db = null;
-      this.dbStamp = undefined;
+      const reply =
+        await getProviderSqliteWorker().run<ProviderSqliteBatchQueryResult>({
+          op: "batchQuery",
+          path: this.databasePath,
+          steps,
+          transactional: options.transactional,
+          keepOpen: true,
+        });
+      if (reply.unavailable || !reply.results) {
+        this.resetCaches();
+        if (options.strict) {
+          throw new Error("OpenCode native relationship store unavailable");
+        }
+        return null;
+      }
+      if (this.dbStamp !== reply.stamp) {
+        this.projectIdCache.clear();
+        this.sessionColumns = undefined;
+        this.dbStamp = reply.stamp;
+      }
+      return reply.results;
+    } catch (error) {
+      if (options.strict) throw error;
       return null;
     }
   }
 
-  private closeHandle(): void {
-    this.relationshipStatement?.finalize();
-    this.relationshipStatement = undefined;
-    this.relationshipSql = undefined;
-    for (const statement of this.statements.values()) statement.finalize();
-    this.statements.clear();
-    this.projectIdCache.clear();
-    if (this.db) {
-      try {
-        this.db.close();
-      } catch {
-        // ignore
-      }
-    }
-    this.db = undefined;
-    this.dbStamp = undefined;
-    this.sessionColumns = undefined;
+  private async getSessionColumns(
+    options: { fresh?: boolean; strict?: boolean } = {},
+  ): Promise<Set<string> | null> {
+    if (!options.fresh && this.sessionColumns) return this.sessionColumns;
+    const results = await this.batch(
+      [{ sql: "PRAGMA table_info(session)", mode: "all" }],
+      { strict: options.strict },
+    );
+    if (!results) return null;
+    const rows = (results[0] as DbRow[] | undefined) ?? [];
+    const columns = new Set(
+      rows.flatMap((row) => (typeof row.name === "string" ? [row.name] : [])),
+    );
+    this.sessionColumns = columns;
+    return columns;
+  }
+
+  private directoryExpressionFor(columns: Set<string>): string {
+    return columns.has("directory")
+      ? "COALESCE(NULLIF(s.directory, ''), p.worktree)"
+      : "p.worktree";
   }
 
   /** project.id for a worktree path, cached. Null when no DB / no such project. */
   async getProjectId(worktree: string): Promise<string | null> {
-    return this.run((db) => {
-      const cached = this.projectIdCache.get(worktree);
-      if (cached !== undefined) return cached;
-      const row = db
-        .prepare("SELECT id FROM project WHERE worktree = ?")
-        .get(worktree) as DbRow | undefined;
-      const id = row?.id;
-      if (typeof id !== "string") return null;
-      this.projectIdCache.set(worktree, id);
-      return id;
-    });
+    if (this.closed || !openCodeDbReaderEnabled()) return null;
+    const cached = this.projectIdCache.get(worktree);
+    if (cached !== undefined) return cached;
+    const results = await this.batch([
+      {
+        sql: "SELECT id FROM project WHERE worktree = ?",
+        params: [worktree],
+        mode: "get",
+      },
+    ]);
+    const row = results?.[0] as DbRow | undefined;
+    const id = row?.id;
+    if (typeof id !== "string") return null;
+    this.projectIdCache.set(worktree, id);
+    return id;
   }
 
   async hasProject(scope: OpenCodeProjectScope): Promise<boolean> {
@@ -206,15 +199,16 @@ export class OpenCodeDbReader {
     )
       return true;
     const aliases = JSON.stringify([...(await this.directoryAliases(scope))]);
-    return Boolean(
-      await this.run((db) =>
-        db
-          .prepare(
-            `SELECT 1 AS found FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpression(db)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) LIMIT 1`,
-          )
-          .get(aliases, aliases),
-      ),
-    );
+    const columns = await this.getSessionColumns();
+    if (!columns) return false;
+    const results = await this.batch([
+      {
+        sql: `SELECT 1 AS found FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpressionFor(columns)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) LIMIT 1`,
+        params: [aliases, aliases],
+        mode: "get",
+      },
+    ]);
+    return Boolean(results?.[0]);
   }
 
   /**
@@ -233,23 +227,25 @@ export class OpenCodeDbReader {
     scope: OpenCodeProjectScope,
   ): Promise<ReadonlySet<string>> {
     if (scope.directorySpellings !== undefined) return scope.directorySpellings;
-    const paths =
-      (await this.run((db) =>
-        db
-          .prepare(
-            this.sessionTableHasColumn(db, "directory")
+    const columns = await this.getSessionColumns();
+    const results = columns
+      ? await this.batch([
+          {
+            sql: columns.has("directory")
               ? "SELECT directory AS path FROM session WHERE directory IS NOT NULL AND directory != '' GROUP BY directory UNION SELECT worktree AS path FROM project"
               : "SELECT DISTINCT worktree AS path FROM project",
-          )
-          .all<DbRow>(),
-      )) ?? [];
+            mode: "all",
+          },
+        ])
+      : null;
+    const paths = (results?.[0] as DbRow[] | undefined) ?? [];
     const matches = new Set([
       scope.directory,
       scope.canonicalDirectory ?? scope.directory,
     ]);
     for (let offset = 0; offset < paths.length && !this.closed; offset += 5) {
       const batch = paths.slice(offset, offset + 5);
-      const results = await Promise.all(
+      const matched = await Promise.all(
         batch.map(async (row) =>
           typeof row.path === "string" &&
           (await this.belongsToDirectory(row.path, scope))
@@ -257,15 +253,9 @@ export class OpenCodeDbReader {
             : null,
         ),
       );
-      for (const path of results) if (path) matches.add(path);
+      for (const path of matched) if (path) matches.add(path);
     }
     return matches;
-  }
-
-  private directoryExpression(db: ReadQueries): string {
-    return this.sessionTableHasColumn(db, "directory")
-      ? "COALESCE(NULLIF(s.directory, ''), p.worktree)"
-      : "p.worktree";
   }
 
   private async belongsToDirectory(
@@ -300,34 +290,40 @@ export class OpenCodeDbReader {
     sessionId: string,
     scope: OpenCodeProjectScope,
   ): Promise<OpenCodeDbSessionRow | null> {
-    const result = await this.run((db) => {
-      const row = db
-        .prepare(
-          `SELECT s.id, s.title, s.model, s.time_created, s.time_updated, ${this.directoryExpression(db)} AS directory, p.worktree AS worktree FROM session s JOIN project p ON p.id = s.project_id WHERE s.id = ?`,
-        )
-        .get(sessionId) as DbRow | undefined;
-      if (!row || typeof row.id !== "string") return null;
-
-      const count = db
-        .prepare("SELECT count(*) AS c FROM message WHERE session_id = ?")
-        .get(sessionId) as DbRow | undefined;
-
-      return {
-        directory: row.directory,
-        worktree: row.worktree,
-        row: {
-          id: row.id,
-          title: typeof row.title === "string" ? row.title : null,
-          model: parseModel(row.model),
-          timeCreated: numberOrNull(row.time_created),
-          timeUpdated: numberOrNull(row.time_updated),
-          messageCount: numberOrNull(count?.c) ?? 0,
+    const columns = await this.getSessionColumns();
+    if (!columns) return null;
+    const results = await this.batch(
+      [
+        {
+          sql: `SELECT s.id, s.title, s.model, s.time_created, s.time_updated, ${this.directoryExpressionFor(columns)} AS directory, p.worktree AS worktree FROM session s JOIN project p ON p.id = s.project_id WHERE s.id = ?`,
+          params: [sessionId],
+          mode: "get",
         },
-      };
-    });
-    return result &&
-      ((await this.belongsToDirectory(result.directory, scope)) ||
-        (await this.belongsToDirectory(result.worktree, scope)))
+        {
+          sql: "SELECT count(*) AS c FROM message WHERE session_id = ?",
+          params: [sessionId],
+          mode: "get",
+        },
+      ],
+      { transactional: true },
+    );
+    const row = results?.[0] as DbRow | undefined;
+    if (!row || typeof row.id !== "string") return null;
+    const count = results?.[1] as DbRow | undefined;
+    const result = {
+      directory: row.directory,
+      worktree: row.worktree,
+      row: {
+        id: row.id,
+        title: typeof row.title === "string" ? row.title : null,
+        model: parseModel(row.model),
+        timeCreated: numberOrNull(row.time_created),
+        timeUpdated: numberOrNull(row.time_updated),
+        messageCount: numberOrNull(count?.c) ?? 0,
+      },
+    };
+    return (await this.belongsToDirectory(result.directory, scope)) ||
+      (await this.belongsToDirectory(result.worktree, scope))
       ? result.row
       : null;
   }
@@ -336,17 +332,20 @@ export class OpenCodeDbReader {
   async getSessionProjects(
     sessionId: string,
   ): Promise<{ directory: string; worktree: string } | null> {
-    return this.run((db) => {
-      const row = db
-        .prepare(
-          `SELECT ${this.directoryExpression(db)} AS directory, p.worktree AS worktree FROM session s JOIN project p ON p.id = s.project_id WHERE s.id = ?`,
-        )
-        .get<DbRow>(sessionId);
-      return typeof row?.directory === "string" &&
-        typeof row.worktree === "string"
-        ? { directory: row.directory, worktree: row.worktree }
-        : null;
-    });
+    const columns = await this.getSessionColumns();
+    if (!columns) return null;
+    const results = await this.batch([
+      {
+        sql: `SELECT ${this.directoryExpressionFor(columns)} AS directory, p.worktree AS worktree FROM session s JOIN project p ON p.id = s.project_id WHERE s.id = ?`,
+        params: [sessionId],
+        mode: "get",
+      },
+    ]);
+    const row = results?.[0] as DbRow | undefined;
+    return typeof row?.directory === "string" &&
+      typeof row.worktree === "string"
+      ? { directory: row.directory, worktree: row.worktree }
+      : null;
   }
 
   /** Lightweight freshness probe: latest `time_updated` + message count. */
@@ -367,25 +366,26 @@ export class OpenCodeDbReader {
     scope: OpenCodeProjectScope,
   ): Promise<{ id: string; timeUpdated: number }[]> {
     const aliases = JSON.stringify([...(await this.directoryAliases(scope))]);
-    return (
-      (await this.run((db) => {
-        const rows = db
-          .prepare(
-            `SELECT s.id, s.time_updated FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpression(db)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) ORDER BY s.time_updated DESC`,
-          )
-          .all(aliases, aliases) as DbRow[];
-        const out: { id: string; timeUpdated: number }[] = [];
-        for (const row of rows) {
-          if (typeof row.id === "string") {
-            out.push({
-              id: row.id,
-              timeUpdated: numberOrNull(row.time_updated) ?? 0,
-            });
-          }
-        }
-        return out;
-      })) ?? []
-    );
+    const columns = await this.getSessionColumns();
+    if (!columns) return [];
+    const results = await this.batch([
+      {
+        sql: `SELECT s.id, s.time_updated FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpressionFor(columns)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) ORDER BY s.time_updated DESC`,
+        params: [aliases, aliases],
+        mode: "all",
+      },
+    ]);
+    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
+    const out: { id: string; timeUpdated: number }[] = [];
+    for (const row of rows) {
+      if (typeof row.id === "string") {
+        out.push({
+          id: row.id,
+          timeUpdated: numberOrNull(row.time_updated) ?? 0,
+        });
+      }
+    }
+    return out;
   }
 
   /**
@@ -395,35 +395,33 @@ export class OpenCodeDbReader {
    * caller multiplies by the project count.
    */
   async listAllSessionRows(): Promise<OpenCodeDbCatalogRow[]> {
-    return (
-      (await this.run((db) => {
-        const rows = db
-          .prepare(
-            `SELECT s.id AS id, s.title AS title, s.time_created AS time_created, s.time_updated AS time_updated, ${this.directoryExpression(db)} AS directory, CASE WHEN p.id = 'global' THEN ${this.directoryExpression(db)} ELSE p.worktree END AS worktree FROM session s JOIN project p ON p.id = s.project_id`,
-          )
-          .all() as DbRow[];
-        const out: OpenCodeDbCatalogRow[] = [];
-        for (const row of rows) {
-          if (typeof row.id !== "string") continue;
-          if (
-            typeof row.directory !== "string" ||
-            !isAbsolutePath(row.directory)
-          ) {
-            continue;
-          }
-          out.push({
-            id: row.id,
-            worktree:
-              typeof row.worktree === "string" ? row.worktree : row.directory,
-            directory: row.directory,
-            title: typeof row.title === "string" ? row.title : null,
-            timeCreated: numberOrNull(row.time_created),
-            timeUpdated: numberOrNull(row.time_updated),
-          });
-        }
-        return out;
-      })) ?? []
-    );
+    const columns = await this.getSessionColumns();
+    if (!columns) return [];
+    const dirExpr = this.directoryExpressionFor(columns);
+    const results = await this.batch([
+      {
+        sql: `SELECT s.id AS id, s.title AS title, s.time_created AS time_created, s.time_updated AS time_updated, ${dirExpr} AS directory, CASE WHEN p.id = 'global' THEN ${dirExpr} ELSE p.worktree END AS worktree FROM session s JOIN project p ON p.id = s.project_id`,
+        mode: "all",
+      },
+    ]);
+    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
+    const out: OpenCodeDbCatalogRow[] = [];
+    for (const row of rows) {
+      if (typeof row.id !== "string") continue;
+      if (typeof row.directory !== "string" || !isAbsolutePath(row.directory)) {
+        continue;
+      }
+      out.push({
+        id: row.id,
+        worktree:
+          typeof row.worktree === "string" ? row.worktree : row.directory,
+        directory: row.directory,
+        title: typeof row.title === "string" ? row.title : null,
+        timeCreated: numberOrNull(row.time_created),
+        timeUpdated: numberOrNull(row.time_updated),
+      });
+    }
+    return out;
   }
 
   /**
@@ -435,17 +433,17 @@ export class OpenCodeDbReader {
     parentSessionId: string,
   ): Promise<OpenCodeDbChildSessionRow[]> {
     const aliases = JSON.stringify([...(await this.directoryAliases(scope))]);
-    return (
-      (await this.run((db) => {
-        if (!this.sessionTableHasParentId(db)) return [];
-        const rows = db
-          .prepare(
-            `SELECT s.id, s.parent_id, s.title, s.agent, s.time_updated FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpression(db)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) AND s.parent_id = ?`,
-          )
-          .all(aliases, aliases, parentSessionId) as DbRow[];
-        return parseChildSessionRows(rows);
-      })) ?? []
-    );
+    const columns = await this.getSessionColumns();
+    if (!columns?.has("parent_id")) return [];
+    const results = await this.batch([
+      {
+        sql: `SELECT s.id, s.parent_id, s.title, s.agent, s.time_updated FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpressionFor(columns)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) AND s.parent_id = ?`,
+        params: [aliases, aliases, parentSessionId],
+        mode: "all",
+      },
+    ]);
+    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
+    return parseChildSessionRows(rows);
   }
 
   /**
@@ -459,19 +457,10 @@ export class OpenCodeDbReader {
     relatedSessionIds: readonly string[] = [],
     additionalParentIds: readonly string[] = [],
   ): Promise<OpenCodeRelationshipSnapshot> {
-    const db = this.ensureDb();
-    if (!db) throw new Error("OpenCode native relationship store unavailable");
-    // Schema reads are constant-sized and fresh, including WAL-only migrations.
-    // The generated SELECT has one replaceable statement slot, not a cache
-    // entry for every optional-column combination encountered over its lifetime.
-    const columns = new Set(
-      this.queries
-        .prepare("PRAGMA table_info(session)")
-        .all<DbRow>()
-        .flatMap((row) => (typeof row.name === "string" ? [row.name] : [])),
-    );
-    if (!columns.has("id") || !columns.has("project_id"))
+    const columns = await this.getSessionColumns({ fresh: true, strict: true });
+    if (!columns?.has("id") || !columns.has("project_id")) {
       throw new Error("OpenCode native relationship schema unavailable");
+    }
     const hasParentIds = columns.has("parent_id");
     const optional = (column: string, limit: number) =>
       columns.has(column)
@@ -502,18 +491,23 @@ export class OpenCodeDbReader {
         ${updated} AS time_updated
       FROM session s LEFT JOIN project p ON p.id = s.project_id
       WHERE s.id IN (SELECT id FROM lineage)`;
-    if (this.relationshipSql !== sql) {
-      this.relationshipStatement?.finalize();
-      this.relationshipStatement = undefined;
-      this.relationshipSql = undefined;
-      this.relationshipStatement = db.prepare(sql);
-      this.relationshipSql = sql;
-    }
+    const results = await this.batch(
+      [
+        {
+          sql,
+          params: [
+            JSON.stringify([
+              ...new Set([parentSessionId, ...additionalParentIds]),
+            ]),
+            JSON.stringify(relatedSessionIds),
+          ],
+          mode: "all",
+        },
+      ],
+      { strict: true },
+    );
     return {
-      rows: this.relationshipStatement!.all<DbRow>(
-        JSON.stringify([...new Set([parentSessionId, ...additionalParentIds])]),
-        JSON.stringify(relatedSessionIds),
-      ),
+      rows: (results?.[0] as DbRow[] | undefined) ?? [],
       hasParentIds,
     };
   }
@@ -526,29 +520,26 @@ export class OpenCodeDbReader {
     const aliases = scope
       ? JSON.stringify([...(await this.directoryAliases(scope))])
       : undefined;
-    return (
-      (await this.run((db) => {
-        if (!this.sessionTableHasParentId(db)) return [];
-        const rows = (
-          scope
-            ? db
-                .prepare(
-                  `SELECT s.id FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpression(db)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) AND s.parent_id IS NOT NULL AND s.parent_id != ''`,
-                )
-                .all(aliases!, aliases!)
-            : db
-                .prepare(
-                  "SELECT id FROM session WHERE parent_id IS NOT NULL AND parent_id != ''",
-                )
-                .all()
-        ) as DbRow[];
-        const ids: string[] = [];
-        for (const row of rows) {
-          if (typeof row.id === "string") ids.push(row.id);
-        }
-        return ids;
-      })) ?? []
-    );
+    const columns = await this.getSessionColumns();
+    if (!columns?.has("parent_id")) return [];
+    const results = await this.batch([
+      scope
+        ? {
+            sql: `SELECT s.id FROM session s JOIN project p ON p.id = s.project_id WHERE (${this.directoryExpressionFor(columns)} IN (SELECT value FROM json_each(?)) OR p.worktree IN (SELECT value FROM json_each(?))) AND s.parent_id IS NOT NULL AND s.parent_id != ''`,
+            params: [aliases!, aliases!],
+            mode: "all",
+          }
+        : {
+            sql: "SELECT id FROM session WHERE parent_id IS NOT NULL AND parent_id != ''",
+            mode: "all",
+          },
+    ]);
+    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
+    const ids: string[] = [];
+    for (const row of rows) {
+      if (typeof row.id === "string") ids.push(row.id);
+    }
+    return ids;
   }
 
   /**
@@ -558,113 +549,101 @@ export class OpenCodeDbReader {
   async listTaskChildMappings(
     parentSessionId: string,
   ): Promise<{ toolUseId: string; agentId: string }[]> {
-    return (
-      (await this.run((db) => {
-        let rows: DbRow[];
-        try {
-          rows = db
-            .prepare(
-              "SELECT id, data FROM part WHERE session_id = ? AND json_extract(data, '$.tool') = 'task'",
-            )
-            .all(parentSessionId) as DbRow[];
-        } catch {
-          rows = db
-            .prepare("SELECT id, data FROM part WHERE session_id = ?")
-            .all(parentSessionId) as DbRow[];
-        }
-        const mappings: { toolUseId: string; agentId: string }[] = [];
-        const seen = new Set<string>();
-        for (const row of rows) {
-          const part = parseJson(row.data);
-          if (part?.tool !== "task") continue;
-          const agentId = childSessionIdFromTaskPart(part);
-          if (!agentId) continue;
-          const toolUseIds = [stringOrNull(part.callID), stringOrNull(row.id)];
-          for (const toolUseId of toolUseIds) {
-            if (!toolUseId) continue;
-            const key = `${toolUseId}\0${agentId}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            mappings.push({ toolUseId, agentId });
-          }
-        }
-        return mappings;
-      })) ?? []
-    );
-  }
-
-  private sessionTableHasColumn(db: ReadQueries, column: string): boolean {
-    if (!this.sessionColumns) {
-      try {
-        this.sessionColumns = new Set(
-          db
-            .prepare("PRAGMA table_info(session)")
-            .all<DbRow>()
-            .flatMap((row) => (typeof row.name === "string" ? [row.name] : [])),
-        );
-      } catch {
-        this.sessionColumns = new Set();
+    let results = await this.batch([
+      {
+        sql: "SELECT id, data FROM part WHERE session_id = ? AND json_extract(data, '$.tool') = 'task'",
+        params: [parentSessionId],
+        mode: "all",
+      },
+    ]);
+    if (!results) {
+      results = await this.batch([
+        {
+          sql: "SELECT id, data FROM part WHERE session_id = ?",
+          params: [parentSessionId],
+          mode: "all",
+        },
+      ]);
+    }
+    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
+    const mappings: { toolUseId: string; agentId: string }[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const part = parseJson(row.data);
+      if (part?.tool !== "task") continue;
+      const agentId = childSessionIdFromTaskPart(part);
+      if (!agentId) continue;
+      const toolUseIds = [stringOrNull(part.callID), stringOrNull(row.id)];
+      for (const toolUseId of toolUseIds) {
+        if (!toolUseId) continue;
+        const key = `${toolUseId}\0${agentId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        mappings.push({ toolUseId, agentId });
       }
     }
-    return this.sessionColumns.has(column);
-  }
-
-  private sessionTableHasParentId(db: ReadQueries): boolean {
-    return this.sessionTableHasColumn(db, "parent_id");
+    return mappings;
   }
 
   /** First user message's first text part — the title fallback. */
   async loadFirstUserText(sessionId: string): Promise<string | null> {
-    return this.run((db) => {
-      const messages = db
-        .prepare(
-          "SELECT id, data FROM message WHERE session_id = ? ORDER BY id LIMIT 10",
-        )
-        .all(sessionId) as DbRow[];
-      for (const m of messages) {
-        const info = parseJson(m.data);
-        if (info?.role !== "user") continue;
-        const messageId = m.id;
-        if (typeof messageId !== "string") continue;
-        const parts = db
-          .prepare("SELECT data FROM part WHERE message_id = ? ORDER BY id")
-          .all(messageId) as DbRow[];
-        for (const p of parts) {
-          const part = parseJson(p.data);
-          if (
-            part?.type === "text" &&
-            typeof part.text === "string" &&
-            part.text.trim()
-          ) {
-            return part.text.trim();
-          }
+    const results = await this.batch([
+      {
+        sql: "SELECT id, data FROM message WHERE session_id = ? ORDER BY id LIMIT 10",
+        params: [sessionId],
+        mode: "all",
+      },
+    ]);
+    const messages = (results?.[0] as DbRow[] | undefined) ?? [];
+    for (const m of messages) {
+      const info = parseJson(m.data);
+      if (info?.role !== "user") continue;
+      const messageId = m.id;
+      if (typeof messageId !== "string") continue;
+      const partResults = await this.batch([
+        {
+          sql: "SELECT data FROM part WHERE message_id = ? ORDER BY id",
+          params: [messageId],
+          mode: "all",
+        },
+      ]);
+      const parts = (partResults?.[0] as DbRow[] | undefined) ?? [];
+      for (const p of parts) {
+        const part = parseJson(p.data);
+        if (
+          part?.type === "text" &&
+          typeof part.text === "string" &&
+          part.text.trim()
+        ) {
+          return part.text.trim();
         }
-        return null; // first user message had no text part
       }
-      return null;
-    });
+      return null; // first user message had no text part
+    }
+    return null;
   }
 
   /** Tokens from the most recent assistant message (current context fill). */
   async loadLastAssistantTokens(
     sessionId: string,
   ): Promise<OpenCodeMessage["tokens"] | null> {
-    return this.run((db) => {
-      const messages = db
-        .prepare(
-          "SELECT data FROM message WHERE session_id = ? ORDER BY id DESC LIMIT 30",
-        )
-        .all(sessionId) as DbRow[];
-      for (const m of messages) {
-        const info = parseJson(m.data);
-        if (info?.role !== "assistant") continue;
-        const tokens = info.tokens;
-        if (tokens && typeof tokens === "object") {
-          return tokens as OpenCodeMessage["tokens"];
-        }
+    const results = await this.batch([
+      {
+        sql: "SELECT data FROM message WHERE session_id = ? ORDER BY id DESC LIMIT 30",
+        params: [sessionId],
+        mode: "all",
+      },
+    ]);
+    const messages = (results?.[0] as DbRow[] | undefined) ?? [];
+    for (const m of messages) {
+      const info = parseJson(m.data);
+      if (info?.role !== "assistant") continue;
+      const tokens = info.tokens;
+      if (tokens && typeof tokens === "object") {
+        return tokens as OpenCodeMessage["tokens"];
       }
-      return null;
-    });
+    }
+    return null;
   }
 
   /**
@@ -678,66 +657,56 @@ export class OpenCodeDbReader {
     sessionId: string,
     afterMessageId?: string,
   ): Promise<OpenCodeSessionEntry[] | null> {
-    return this.run((db) => {
-      const messageRows = db
-        .prepare(
-          "SELECT id, data FROM message WHERE session_id = ? ORDER BY id",
-        )
-        .all(sessionId) as DbRow[];
-
-      // Parts grouped by message. part.id is a chronological ULID, so a single
-      // session-scoped query ordered by id keeps per-message part order without
-      // an N+1 query per message.
-      const partRows = db
-        .prepare(
-          "SELECT id, message_id, data FROM part WHERE session_id = ? ORDER BY id",
-        )
-        .all(sessionId) as DbRow[];
-      const partsByMessage = new Map<string, OpenCodeStoredPart[]>();
-      for (const row of partRows) {
-        const messageId = row.message_id;
-        const partId = row.id;
-        if (typeof messageId !== "string" || typeof partId !== "string")
-          continue;
-        const part = asStoredPart(row.data, partId, sessionId, messageId);
-        if (!part) continue;
-        const list = partsByMessage.get(messageId);
-        if (list) list.push(part);
-        else partsByMessage.set(messageId, [part]);
-      }
-
-      const entries: OpenCodeSessionEntry[] = [];
-      let found = !afterMessageId;
-      for (const row of messageRows) {
-        const messageId = row.id;
-        if (typeof messageId !== "string") continue;
-        if (!found) {
-          if (messageId === afterMessageId) found = true;
-          continue;
-        }
-        const message = asMessage(row.data, messageId, sessionId);
-        if (!message) continue;
-        entries.push({ message, parts: partsByMessage.get(messageId) ?? [] });
-      }
-      return entries;
-    });
-  }
-
-  /** Run a query callback against the handle, mapping any failure to null. */
-  private async run<T>(fn: (db: ReadQueries) => T): Promise<T | null> {
-    const db = this.ensureDb();
-    if (!db) return null;
-    try {
-      return fn(this.queries);
-    } catch {
-      // A locked/old-schema/corrupt read must fall through, never throw.
-      return null;
+    const results = await this.batch(
+      [
+        {
+          sql: "SELECT id, data FROM message WHERE session_id = ? ORDER BY id",
+          params: [sessionId],
+          mode: "all",
+        },
+        {
+          sql: "SELECT id, message_id, data FROM part WHERE session_id = ? ORDER BY id",
+          params: [sessionId],
+          mode: "all",
+        },
+      ],
+      { transactional: true },
+    );
+    if (!results) return null;
+    const messageRows = (results[0] as DbRow[] | undefined) ?? [];
+    const partRows = (results[1] as DbRow[] | undefined) ?? [];
+    const partsByMessage = new Map<string, OpenCodeStoredPart[]>();
+    for (const row of partRows) {
+      const messageId = row.message_id;
+      const partId = row.id;
+      if (typeof messageId !== "string" || typeof partId !== "string") continue;
+      const part = asStoredPart(row.data, partId, sessionId, messageId);
+      if (!part) continue;
+      const list = partsByMessage.get(messageId);
+      if (list) list.push(part);
+      else partsByMessage.set(messageId, [part]);
     }
+
+    const entries: OpenCodeSessionEntry[] = [];
+    let found = !afterMessageId;
+    for (const row of messageRows) {
+      const messageId = row.id;
+      if (typeof messageId !== "string") continue;
+      if (!found) {
+        if (messageId === afterMessageId) found = true;
+        continue;
+      }
+      const message = asMessage(row.data, messageId, sessionId);
+      if (!message) continue;
+      entries.push({ message, parts: partsByMessage.get(messageId) ?? [] });
+    }
+    return entries;
   }
 
   close(): void {
     this.closed = true;
-    this.closeHandle();
+    this.resetCaches();
+    void getProviderSqliteWorker().closePath(this.databasePath);
   }
 }
 

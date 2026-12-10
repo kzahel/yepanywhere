@@ -8,6 +8,7 @@ import {
   type SqliteDatabase,
   type SqliteStatement,
 } from "../storage/sqlite.js";
+import { getProviderSqliteWorker } from "../storage/provider-sqlite-worker-host.js";
 import type { ProviderSessionWatcherSpec } from "../watcher/ProviderSessionWatcherRegistry.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
 
@@ -1268,8 +1269,98 @@ export class AntigravitySummariesReader {
     this.fileStateStamp = undefined;
   }
 
+  /**
+   * Off-thread strict point read via the provider SQLite worker so NFS locks
+   * and stat/realpath calls never block the request event loop.
+   */
+  async readRowStrictAsync(
+    conversationId: string,
+    options: { keepOpen?: boolean } = {},
+  ): Promise<AntigravitySummaryRow | undefined> {
+    if (this.closed) {
+      throw new Error("Antigravity summaries database unavailable");
+    }
+    const raw = await getProviderSqliteWorker().run<
+      AntigravitySummaryRawRow | undefined
+    >({
+      op: "antigravity.readRow",
+      databasePath: this.databasePath,
+      conversationId,
+      keepOpen: options.keepOpen,
+    });
+    return raw ? normalizeAntigravitySummaryRow(raw) : undefined;
+  }
+
+  /**
+   * Off-thread bounded full-table read for catalog scans via the provider
+   * SQLite worker.
+   */
+  async readAllRowsAsync(
+    limit: number,
+    options: { keepOpen?: boolean } = {},
+  ): Promise<{
+    rows: Map<string, AntigravitySummaryRow>;
+    complete: boolean;
+  }> {
+    if (this.closed) {
+      throw new Error("Antigravity summaries database unavailable");
+    }
+    const { rawRows, complete } = await getProviderSqliteWorker().run<{
+      rawRows: AntigravitySummaryRawRow[];
+      complete: boolean;
+    }>({
+      op: "antigravity.readAllRows",
+      databasePath: this.databasePath,
+      limit,
+      keepOpen: options.keepOpen,
+    });
+    const rows = new Map<string, AntigravitySummaryRow>();
+    for (const raw of rawRows) {
+      const normalized = normalizeAntigravitySummaryRow(raw);
+      if (normalized) rows.set(normalized.conversationId, normalized);
+    }
+    return { rows, complete };
+  }
+
+  /**
+   * Off-thread single-transaction lineage snapshot via the provider SQLite
+   * worker. Optional `expectedScopeDir` runs the directory `realpath` check
+   * synchronously beside the SQLite read inside the worker, returning `null`
+   * on scope mismatch.
+   */
+  async readRelationshipSnapshotAsync(
+    parentIds: readonly string[],
+    relatedIds: readonly string[] = [],
+    limits: {
+      maxSeeds?: number;
+      maxDepth?: number;
+      maxRows?: number;
+      maxScanRows?: number;
+    } = {},
+    options: {
+      expectedScopeDir?: { directory: string; scope: string };
+      keepOpen?: boolean;
+    } = {},
+  ): Promise<AntigravityRelationshipSnapshot | null> {
+    if (this.closed) {
+      throw new Error("Antigravity native relationship store unavailable");
+    }
+    return getProviderSqliteWorker().run<AntigravityRelationshipSnapshot | null>(
+      {
+        op: "antigravity.readRelationshipSnapshot",
+        databasePath: this.databasePath,
+        parentIds,
+        relatedIds,
+        limits,
+        expectedScopeDir: options.expectedScopeDir,
+        keepOpen: options.keepOpen,
+      },
+    );
+  }
+
   close(): void {
     this.closed = true;
     this.closeHandle();
+    void getProviderSqliteWorker().closePath(this.databasePath);
   }
 }

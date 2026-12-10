@@ -7,7 +7,7 @@ import { codexRootFileIndex } from "./codex-root-file-index.js";
 import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
 import {
   createCodexRolloutPathMapper,
-  openCodexStateQuery,
+  queryCodexStateOffThread,
 } from "./codex-thread-index.js";
 import { getForkedSessionFile } from "./fork-discovery.js";
 
@@ -130,19 +130,14 @@ async function readThreadRow(
   readMeta: (filePath: string) => Promise<CodexSessionFile | null>,
 ): Promise<{ session: CodexSessionFile } | { reason: CodexThreadFallback }> {
   if (!THREAD_ID.test(threadId)) return { reason: "unsupported-id" };
-  const lease = await openCodexStateQuery(sessionsDir, ROLLOUT_PATH);
-  if (!lease) return { reason: "unavailable" };
-  let rolloutPath: unknown;
-  try {
-    rolloutPath = lease.query.get<{ rolloutPath: unknown }>(
-      threadId,
-    )?.rolloutPath;
-  } catch {
-    // Busy or locked: the synchronous adapter sets no busy timeout.
-    return { reason: "unavailable" };
-  } finally {
-    lease.close();
-  }
+  const result = await queryCodexStateOffThread<{ rolloutPath: unknown }>(
+    sessionsDir,
+    ROLLOUT_PATH,
+    [threadId],
+    "get",
+  );
+  if (!result) return { reason: "unavailable" };
+  const rolloutPath = result.value?.rolloutPath;
   if (typeof rolloutPath !== "string") return { reason: "missing-row" };
   try {
     const located =

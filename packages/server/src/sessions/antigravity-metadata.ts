@@ -72,9 +72,11 @@ async function cliSummary(
   let cached = summaryCache.get(path);
   if (cached?.version !== version) {
     const reader = new AntigravitySummariesReader(path);
-    let snapshot: ReturnType<AntigravitySummariesReader["readAllRows"]>;
+    let snapshot: Awaited<
+      ReturnType<AntigravitySummariesReader["readAllRowsAsync"]>
+    >;
     try {
-      snapshot = reader.readAllRows(bulkLimit);
+      snapshot = await reader.readAllRowsAsync(bulkLimit, { keepOpen: false });
     } finally {
       reader.close();
     }
@@ -92,7 +94,7 @@ async function cliSummary(
   // so callers preserve prior catalog state instead of promoting a child.
   const reader = new AntigravitySummariesReader(path);
   try {
-    return reader.readRowStrict(id);
+    return await reader.readRowStrictAsync(id, { keepOpen: false });
   } finally {
     reader.close();
   }

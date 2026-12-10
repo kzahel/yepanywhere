@@ -5,7 +5,12 @@ import {
   loadSqliteDriver,
   type SqliteDatabase,
   type SqliteStatement,
+  type SqliteValue,
 } from "../storage/sqlite.js";
+import {
+  getProviderSqliteWorker,
+  type ProviderSqliteQueryResult,
+} from "../storage/provider-sqlite-worker-host.js";
 import { findCodexRolloutRepresentation } from "../utils/codexRolloutFiles.js";
 import type { FileWatcherChangeHints } from "../watcher/FileWatcher.js";
 import type { ProviderSessionWatcherSpec } from "../watcher/ProviderSessionWatcherRegistry.js";
@@ -28,6 +33,54 @@ export interface CodexStateQueryLease {
   /** The opened file is still the database the native path names. */
   isCurrent(): Promise<boolean>;
   close(): void;
+}
+
+/**
+ * Run a one-shot read-only query against Codex's state database off the main
+ * event loop, verifying canonical path and inode identity inside the worker
+ * before and after the query so NFS locks never stall the request thread.
+ * Returns `undefined` when unavailable, missing, replaced, or unsupported.
+ */
+export async function queryCodexStateOffThread<Row>(
+  sessionsDir: string,
+  sql: string,
+  params: readonly SqliteValue[],
+  mode: "get",
+  databasePath?: string,
+): Promise<{ found: true; value: Row | undefined } | undefined>;
+export async function queryCodexStateOffThread<Row>(
+  sessionsDir: string,
+  sql: string,
+  params: readonly SqliteValue[],
+  mode: "all",
+  databasePath?: string,
+): Promise<{ found: true; value: Row[] } | undefined>;
+export async function queryCodexStateOffThread<Row>(
+  sessionsDir: string,
+  sql: string,
+  params: readonly SqliteValue[],
+  mode: "get" | "all",
+  databasePath?: string,
+): Promise<{ found: true; value: Row | Row[] | undefined } | undefined> {
+  const path = databasePath ?? codexStateDatabasePath(sessionsDir);
+  if (!path) return undefined;
+  try {
+    const reply = await getProviderSqliteWorker().run<
+      ProviderSqliteQueryResult<Row | Row[]>
+    >({
+      op: "query",
+      path,
+      verifyPath: path,
+      sql,
+      params,
+      mode,
+      keepOpen: false,
+    });
+    if (reply.unavailable) return undefined;
+    return { found: true, value: reply.value };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -224,20 +277,22 @@ export function createCodexThreadChangeHints(
     );
   };
 
-  const readRows = (sinceMs: number): ChangedThreadRow[] => {
-    const driver = loadSqliteDriver();
-    if (!driver || !databasePath) throw new Error("SQLite unavailable");
-    const database = driver.open(databasePath, { readOnly: true });
-    try {
-      const query = database.prepare(CHANGED_THREADS);
-      try {
-        return query.all<ChangedThreadRow>(Math.floor(sinceMs / 1000));
-      } finally {
-        query.finalize();
-      }
-    } finally {
-      database.close();
+  const readRows = async (sinceMs: number): Promise<ChangedThreadRow[]> => {
+    if (!databasePath) throw new Error("SQLite unavailable");
+    const reply = await getProviderSqliteWorker().run<
+      ProviderSqliteQueryResult<ChangedThreadRow[]>
+    >({
+      op: "query",
+      path: databasePath,
+      sql: CHANGED_THREADS,
+      params: [Math.floor(sinceMs / 1000)],
+      mode: "all",
+      keepOpen: false,
+    });
+    if (reply.unavailable || !Array.isArray(reply.value)) {
+      throw new Error("Codex state database unavailable");
     }
+    return reply.value;
   };
 
   return {
@@ -261,7 +316,7 @@ export function createCodexThreadChangeHints(
         if (highWaterMs !== undefined && next === stamp) return [];
         const baseline = highWaterMs === undefined;
         const sinceMs = (highWaterMs ?? Date.now()) - OVERLAP_MS;
-        const rows = readRows(sinceMs);
+        const rows = await readRows(sinceMs);
         let maxMs = highWaterMs ?? sinceMs;
         const changed: string[] = [];
         let foreign = false;

@@ -3,7 +3,7 @@ import type {
   NativeSessionRef,
   ProviderRuntimeStatus,
 } from "@yep-anywhere/shared";
-import { openCodexStateQuery } from "./codex-thread-index.js";
+import { queryCodexStateOffThread } from "./codex-thread-index.js";
 
 const LATEST_TURN = `SELECT turn_id, status, completed_at,
   CASE WHEN length(error_json) <= 4096 THEN error_json END AS error_json
@@ -17,19 +17,21 @@ export async function readCodexHardwareKeyStatus(
   const root = native.storageScope;
   if (native.family !== "codex" || basename(root).toLowerCase() !== "sessions")
     return null;
-  const lease = await openCodexStateQuery(
+  const result = await queryCodexStateOffThread<{
+    turn_id: string;
+    status: string;
+    completed_at: number | null;
+    error_json: string | null;
+  }>(
     root,
     LATEST_TURN,
+    [native.id],
+    "get",
     join(dirname(root), "thread_history_1.sqlite"),
   );
-  if (!lease) return null;
+  if (!result) return null;
   try {
-    const turn = lease.query.get<{
-      turn_id: string;
-      status: string;
-      completed_at: number | null;
-      error_json: string | null;
-    }>(native.id);
+    const turn = result.value;
     if (turn?.status !== "failed" || !turn.error_json || !turn.completed_at)
       return null;
     const error: { codexErrorInfo?: unknown; message?: unknown } = JSON.parse(
@@ -52,7 +54,5 @@ export async function readCodexHardwareKeyStatus(
     };
   } catch {
     return null;
-  } finally {
-    lease.close();
   }
 }

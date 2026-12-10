@@ -570,10 +570,8 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
 
     // A point-read failure on a capped cache miss must propagate, never default to root.
     const pointSpy = vi
-      .spyOn(AntigravitySummariesReader.prototype, "readRowStrict")
-      .mockImplementationOnce(() => {
-        throw new Error("simulated sqlite point-read failure");
-      });
+      .spyOn(AntigravitySummariesReader.prototype, "readRowStrictAsync")
+      .mockRejectedValueOnce(new Error("simulated sqlite point-read failure"));
     try {
       await expect(
         readAntigravityMetadata(f.conversationsDir, CHILD_ID, {

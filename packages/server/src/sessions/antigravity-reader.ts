@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 
 import {
@@ -343,7 +342,9 @@ export class AntigravitySessionReader implements ISessionReader {
       antigravityLogSpawnCalls(window.messages)
     ) {
       const children = new Set<string>();
-      for (const row of this.readVerifiedDescendantsSync(scope, id).values())
+      for (const row of (
+        await this.readVerifiedDescendants(scope, id)
+      ).values())
         if (row.parentConversationId === id) children.add(row.conversationId);
       linkAntigravityLogChildren(window.messages, children);
     }
@@ -362,63 +363,71 @@ export class AntigravitySessionReader implements ISessionReader {
     return reader;
   }
 
-  private resolveProjectKeySync(pathValue: string): string {
+  private async resolveProjectKey(pathValue: string): Promise<string> {
     try {
-      return getProjectIdentityKey(realpathSync(pathValue));
+      return getProjectIdentityKey(await realpath(pathValue));
     } catch {
       return getProjectIdentityKey(pathValue);
     }
   }
 
   /**
-   * Synchronously verify scope, project membership, and cycle-free descendant
-   * lineage against a single SQLite read snapshot with ZERO intervening awaits,
-   * eliminating TOCTOU windows between authorization and return.
+   * Verify scope, project membership, and cycle-free descendant lineage
+   * against a single SQLite read snapshot off the main event loop. The scope
+   * realpath check travels with the read inside the worker so no await slips
+   * between verifying storage scope and taking the SQLite snapshot.
    */
-  private readVerifiedDescendantsSync(
+  private async readVerifiedDescendants(
     scope: string,
     parentId: string,
-  ): Map<string, AntigravitySummaryRow> {
+  ): Promise<Map<string, AntigravitySummaryRow>> {
     const out = new Map<string, AntigravitySummaryRow>();
-    if (this.closed) return out;
-    let currentScope: string;
-    try {
-      currentScope = realpathSync(this.directory);
-    } catch {
-      return out;
-    }
     if (
-      currentScope !== scope ||
+      this.closed ||
       (this.nativeStorageScope && this.nativeStorageScope !== scope)
     ) {
       return out;
     }
-    let snapshot: ReturnType<
-      AntigravitySummariesReader["readRelationshipSnapshot"]
+    let snapshot: Awaited<
+      ReturnType<AntigravitySummariesReader["readRelationshipSnapshotAsync"]>
     >;
     try {
-      snapshot = this.getSummariesReader(scope).readRelationshipSnapshot([
-        parentId,
-      ]);
+      snapshot = await this.getSummariesReader(
+        scope,
+      ).readRelationshipSnapshotAsync(
+        [parentId],
+        [],
+        {},
+        { expectedScopeDir: { directory: this.directory, scope } },
+      );
     } catch {
       return out;
     }
+    if (!snapshot || this.closed) return out;
     const rows = new Map<string, AntigravitySummaryRow>();
     for (const raw of snapshot.rows) {
       const row = normalizeAntigravitySummaryRow(raw);
       if (!row || !ANTIGRAVITY_SESSION_ID.test(row.conversationId)) continue;
       rows.set(row.conversationId, row);
     }
-    const expectedKey = this.resolveProjectKeySync(this.projectPath);
+    const expectedKey = await this.resolveProjectKey(this.projectPath);
+    if (this.closed) return out;
+    const uniqueCwds = new Set<string>();
+    for (const row of rows.values()) {
+      if (row.cwd && isAbsolutePath(row.cwd)) uniqueCwds.add(row.cwd);
+    }
     const eligibleByCwd = new Map<string, boolean>();
-    const cwdBelongsToProject = (cwd: string | undefined): boolean => {
-      if (!cwd || !isAbsolutePath(cwd)) return false;
-      const cached = eligibleByCwd.get(cwd);
-      if (cached !== undefined) return cached;
-      const ok = this.resolveProjectKeySync(cwd) === expectedKey;
-      eligibleByCwd.set(cwd, ok);
-      return ok;
-    };
+    await Promise.all(
+      [...uniqueCwds].map(async (cwd) => {
+        eligibleByCwd.set(
+          cwd,
+          (await this.resolveProjectKey(cwd)) === expectedKey,
+        );
+      }),
+    );
+    if (this.closed) return out;
+    const cwdBelongsToProject = (cwd: string | undefined): boolean =>
+      Boolean(cwd && eligibleByCwd.get(cwd));
     const root = rows.get(parentId);
     if (!root || !cwdBelongsToProject(root.cwd)) return out;
     // Detect cycles touching parentId so cyclic ancestors cannot pass as children.
@@ -466,12 +475,12 @@ export class AntigravitySessionReader implements ISessionReader {
     return out;
   }
 
-  private authorizeDescendantSync(
+  private async authorizeDescendant(
     scope: string,
     parentId: string,
     agentId: string,
-  ): AntigravitySummaryRow | undefined {
-    return this.readVerifiedDescendantsSync(scope, parentId).get(agentId);
+  ): Promise<AntigravitySummaryRow | undefined> {
+    return (await this.readVerifiedDescendants(scope, parentId)).get(agentId);
   }
 
   /**
@@ -704,7 +713,7 @@ export class AntigravitySessionReader implements ISessionReader {
     if (this.nativeStorageScope && this.nativeStorageScope !== metadata.scope) {
       return [];
     }
-    const descendants = this.readVerifiedDescendantsSync(
+    const descendants = await this.readVerifiedDescendants(
       metadata.scope,
       parentSessionId,
     );
@@ -896,7 +905,7 @@ export class AntigravitySessionReader implements ISessionReader {
       return null;
     }
     const authorize = () =>
-      this.authorizeDescendantSync(scope, parentSessionId, agentId);
+      this.authorizeDescendant(scope, parentSessionId, agentId);
     const status = (row: AntigravitySummaryRow) =>
       row.killed
         ? "failed"
@@ -906,7 +915,7 @@ export class AntigravitySessionReader implements ISessionReader {
 
     // Strictly authorize `agentId` as a cycle-free, project-eligible descendant
     // of `parentSessionId` BEFORE touching child files.
-    const childRow = authorize();
+    const childRow = await authorize();
     if (!childRow) return null;
 
     // A child's view is its log's latest page. While it runs its owner is
@@ -935,10 +944,9 @@ export class AntigravitySessionReader implements ISessionReader {
       ).catch(() => []);
       launchMeta = launches.find((l) => l.childId === agentId);
     }
-    // Final synchronous lineage verification immediately before returning
-    // (zero awaits before return).
-    const finalRow = authorize();
-    if (!finalRow) return null;
+    // Final lineage verification before returning (scope + snapshot atomic in worker).
+    const finalRow = await authorize();
+    if (!finalRow || this.closed) return null;
     const summarizeFirstLine = (
       text: string | undefined,
     ): string | undefined => {
