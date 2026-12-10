@@ -226,11 +226,14 @@ export async function projectCatalogIdentityResult(
       // is the saved session whatever the link names today: a retargeted or
       // missing link is not a second claim on it. The observed folder never
       // re-homes the session; only the saved project is published.
-      const savedClaudeProject =
-        row.catalogFamily === "claude" &&
+      // Antigravity likewise records the spelling its process was given, so
+      // a session saved under the resolved folder is observed under the link.
+      const savedBoundProject =
+        (row.catalogFamily === "claude" ||
+          row.catalogFamily === "antigravity") &&
         bound !== undefined &&
         bound.projectId !== row.projectId;
-      if (savedClaudeProject) projectId = bound.projectId;
+      if (savedBoundProject) projectId = bound.projectId;
       if (
         row.catalogFamily === "opencode" &&
         bound &&
@@ -262,7 +265,7 @@ export async function projectCatalogIdentityResult(
       ) {
         const projected = project(position, bound);
         // OpenCode overrides depend on the filesystem; they are not kept.
-        if (projectId === row.projectId || savedClaudeProject)
+        if (projectId === row.projectId || savedBoundProject)
           cached.set(row, Object.freeze(projected));
         continue;
       }

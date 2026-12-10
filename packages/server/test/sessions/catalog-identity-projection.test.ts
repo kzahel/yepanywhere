@@ -209,6 +209,29 @@ it("keeps a bound Claude session under its saved project whatever its link names
   expect(unlinked.catalog.refreshError).toBeUndefined();
 });
 
+it("keeps a bound Antigravity session under its saved project when observed under a link spelling", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ya-agy-alias-")));
+  dirs.push(dir);
+  const metadata = createTestSessionMetadataService(dir);
+  await metadata.initialize();
+  const saved = join(dir, "physical");
+  const antigravity = (projectPath: string) =>
+    row("55555555-5555-4555-8555-555555555555", projectPath, {
+      catalogFamily: "antigravity",
+      provider: "antigravity",
+    });
+  await projectCatalogIdentities([antigravity(saved)], metadata);
+
+  const observed = await projectCatalogIdentityResult(
+    [antigravity(join(dir, "alias"))],
+    metadata,
+  );
+  expect(observed.conflicts).toEqual([]);
+  expect(observed.rows).toEqual([
+    expect.objectContaining({ projectId: toUrlProjectId(saved) }),
+  ]);
+});
+
 it("withholds an OpenCode row whose bound project link changed and rechecks it", async () => {
   const dir = await realpath(
     await mkdtemp(join(tmpdir(), "ya-opencode-alias-")),
