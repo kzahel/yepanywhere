@@ -99,8 +99,20 @@ export function useRetainedClientQuery<T>({
     [revalidateEventsKey],
   );
 
-  const [loading, setLoading] = useState(enabled && !hasData);
-  const [error, setError] = useState<Error | null>(null);
+  const [loading, setLoadingState] = useState(enabled && !hasData);
+  const [error, setErrorState] = useState<Error | null>(null);
+  const loadingRef = useRef(loading);
+  const errorRef = useRef<Error | null>(error);
+  const setLoading = useCallback((next: boolean) => {
+    if (loadingRef.current === next) return;
+    loadingRef.current = next;
+    setLoadingState(next);
+  }, []);
+  const setError = useCallback((next: Error | null) => {
+    if (errorRef.current === next) return;
+    errorRef.current = next;
+    setErrorState(next);
+  }, []);
   const hasSuccessfulFetchRef = useRef(hasData);
   const mountedRef = useRef(true);
   const runSequenceRef = useRef(0);
@@ -134,7 +146,15 @@ export function useRetainedClientQuery<T>({
     setLoading(enabled && !hasData);
     // A pending debounce is the owner's, and releasing this subscriber on a
     // source/query change already drops it when nobody else wants it.
-  }, [enabled, hasData, sourceKey, queryKey, coverageKey]);
+  }, [
+    enabled,
+    hasData,
+    sourceKey,
+    queryKey,
+    coverageKey,
+    setError,
+    setLoading,
+  ]);
 
   useEffect(() => {
     if (!enabled) {
@@ -200,7 +220,16 @@ export function useRetainedClientQuery<T>({
         }
       }
     },
-    [enabled, ready, sourceKey, queryKey, coverageKey, staleTimeMs],
+    [
+      enabled,
+      ready,
+      sourceKey,
+      queryKey,
+      coverageKey,
+      staleTimeMs,
+      setError,
+      setLoading,
+    ],
   );
 
   // Event listening and the debounce timer belong to the shared

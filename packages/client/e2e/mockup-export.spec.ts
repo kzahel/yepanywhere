@@ -76,6 +76,9 @@ test("exports matching source states, a complete bundle, and a working direct YA
       for (const state of states) {
         await page.goto(`http://127.0.0.1:${address.port}/${state.entry}`);
         try {
+          await expect(page.getByRole("heading").first()).toBeVisible({
+            timeout: 20_000,
+          });
           await checkMockup(page, state.name);
         } catch (error) {
           throw new Error(
@@ -229,12 +232,12 @@ test("exports matching source states, a complete bundle, and a working direct YA
       );
       await page
         .getByRole("button", { name: "Run full HTML/CSS/JavaScript preview" })
-        .click();
+        .click({ timeout: 20_000 });
       await expect(
         page
           .frameLocator("iframe")
           .getByRole("heading", { name: "Project review", exact: true }),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: 20_000 });
       const child = page.frames().find((frame) => frame.url().includes("/a/"));
       if (!child) throw new Error("Missing artifact frame");
       await checkMockup(child, "default");

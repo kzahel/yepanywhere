@@ -12,7 +12,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type Page } from "@playwright/test";
+import { type Browser, chromium, type Page } from "@playwright/test";
 import type {
   ArtifactViewerGrant,
   ArtifactViewerStatus,
@@ -61,6 +61,12 @@ export interface CaptureOptions {
     page: Page;
     viewport: (typeof captureViewports)[number];
   }) => Promise<void>;
+  /** Optional caller-owned browser to reuse across captures (not closed by captureArtifact). */
+  browser?: Browser;
+  /** Optional viewport subset; defaults to captureViewports (desktop + phone). */
+  viewports?: readonly (typeof captureViewports)[number][];
+  /** Optional navigation waitUntil override; defaults to networkidle (or domcontentloaded with interact). */
+  waitUntil?: "load" | "domcontentloaded" | "networkidle";
 }
 
 export type ArtifactDelivery =
@@ -244,13 +250,7 @@ export async function captureArtifact(options: CaptureOptions) {
   await mkdir(output);
   // Before the browser starts, so emoji in the page render as themselves.
   const emojiFont = await ensureColorEmojiFont();
-  // Agent-authored pages are untrusted, so they render in the system's
-  // auto-updated Chrome rather than Playwright's pinned build, which lags
-  // Chrome security fixes, and inside Chrome's sandbox.
-  const browser = await chromium.launch({
-    channel: "chrome",
-    chromiumSandbox: true,
-  });
+  let ownedBrowser: Browser | undefined;
   const screenshots: {
     name: string;
     width: number;
@@ -268,12 +268,23 @@ export async function captureArtifact(options: CaptureOptions) {
           expiresAt: null,
         }
       : await createDelivery(options, file!);
+    // Agent-authored pages are untrusted, so they render in the system's
+    // auto-updated Chrome rather than Playwright's pinned build, which lags
+    // Chrome security fixes, and inside Chrome's sandbox. Launch only after
+    // delivery negotiation succeeds so early delivery errors never boot Chrome.
+    const browser =
+      options.browser ??
+      (ownedBrowser = await chromium.launch({
+        channel: "chrome",
+        chromiumSandbox: true,
+      }));
     const url =
       delivery.status === "skipped"
         ? `${localOrigin}/${encodeURIComponent(basename(file!))}`
         : delivery.url;
     const origin = new URL(url).origin;
-    for (const viewport of captureViewports) {
+    const viewports = options.viewports ?? captureViewports;
+    for (const viewport of viewports) {
       const problems = new Set<string>();
       const context = await browser.newContext({
         viewport,
@@ -357,7 +368,9 @@ export async function captureArtifact(options: CaptureOptions) {
           if (message.type() === "error") problems.add(message.text());
         });
         await page.goto(url, {
-          waitUntil: options.interact ? "domcontentloaded" : "networkidle",
+          waitUntil:
+            options.waitUntil ??
+            (options.interact ? "domcontentloaded" : "networkidle"),
         });
         await options.interact?.({ page, viewport });
         if (options.readySelector)
@@ -406,7 +419,7 @@ export async function captureArtifact(options: CaptureOptions) {
     }
     throw error;
   } finally {
-    await browser.close();
+    await ownedBrowser?.close();
   }
 }
 

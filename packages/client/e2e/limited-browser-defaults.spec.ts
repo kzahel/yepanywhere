@@ -6,6 +6,10 @@ import { expect, test } from "@playwright/test";
 import { BROWSER_SETTINGS_BACKUP_VERSION } from "@yep-anywhere/shared";
 import { createTestViteServer } from "./support/vite-server";
 import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics";
 import { createApp } from "../../server/test/setup/create-app";
 import { createFrontendProxy } from "../../server/src/frontend/proxy";
 import { ScriptedClaudeProvider } from "../../server/test/support/scripted-provider.js";
@@ -33,6 +37,7 @@ let users: LimitedUsersService;
 let defaults: BrowserSettingsBackupService;
 
 test.beforeAll(async () => {
+  test.setTimeout(60_000);
   const scratch = resolve(
     clientRoot,
     "../../.artifacts/limited-browser-defaults-browser",
@@ -121,7 +126,7 @@ test.afterAll(async () => {
 
 test("superuser publishes defaults that a limited user's browser takes once", async ({
   browser,
-}) => {
+}, testInfo) => {
   const admin = await browser.newContext({
     viewport: { width: 1200, height: 600 },
   });
@@ -135,6 +140,7 @@ test("superuser publishes defaults that a limited user's browser takes once", as
   });
   await expect(panel.getByRole("status")).toHaveText(
     "No limited user settings saved",
+    { timeout: 20_000 },
   );
   await panel
     .getByRole("button", { name: "Load from my saved settings" })
@@ -147,12 +153,55 @@ test("superuser publishes defaults that a limited user's browser takes once", as
   await expect(theme).toHaveValue("light");
   await panel.getByRole("button", { name: "Remove font-size" }).click();
   await theme.fill("");
+  await theme.focus();
+  await expect(theme).toBeFocused();
+  const recordTyping = await startTypingDiagnostics(theme);
+  await theme.evaluate((element) => {
+    const field = element as HTMLInputElement & {
+      acks: { value: string; latency: number }[];
+    };
+    field.acks = [];
+    field.addEventListener("keydown", (event) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          field.acks.push({
+            value: field.value,
+            latency: performance.now() - event.timeStamp,
+          }),
+        ),
+      ),
+    );
+  });
+  const prefixes: string[] = [];
   let typed = "";
   for (const character of "light") {
-    await theme.pressSequentially(character);
     typed += character;
-    await expect(theme).toHaveValue(typed, { timeout: 100 });
+    await page.keyboard.type(character);
+    await expect(theme).toHaveValue(typed);
+    prefixes.push(typed);
+    await expect
+      .poll(() =>
+        theme.evaluate(
+          (element) =>
+            (
+              element as HTMLInputElement & { acks: { value: string }[] }
+            ).acks.at(-1)?.value,
+        ),
+      )
+      .toBe(typed);
   }
+  const acks = await theme.evaluate(
+    (element) =>
+      (
+        element as HTMLInputElement & {
+          acks: { value: string; latency: number }[];
+        }
+      ).acks,
+  );
+  expect(acks.map((ack) => ack.value)).toEqual(prefixes);
+  const slowest = Math.max(...acks.map((ack) => ack.latency));
+  await recordTyping(testInfo, "limited-browser-defaults", acks, slowest);
+  expect(slowest).toBeLessThan(typingAckLimitMs);
   await panel.scrollIntoViewIfNeeded();
   await recordUiCapture(page, "browser-defaults-desktop", {
     width: 1200,

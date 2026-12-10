@@ -11,7 +11,11 @@ const repoRoot = path.resolve(import.meta.dirname, "../../..");
 // renamed or deleted file would otherwise stay forever.
 describe("unasserted diagnostics allowlist", () => {
   it("names existing test files and known diagnostic kinds", () => {
-    for (const [file, entry] of Object.entries(allowlist.files)) {
+    const files = allowlist.files as Record<
+      string,
+      { diagnostics: string[]; note: string }
+    >;
+    for (const [file, entry] of Object.entries(files)) {
       expect(existsSync(path.join(repoRoot, file)), file).toBe(true);
       expect(entry.diagnostics.length, file).toBeGreaterThan(0);
       for (const kind of entry.diagnostics) {

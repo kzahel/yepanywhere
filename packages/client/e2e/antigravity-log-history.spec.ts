@@ -104,14 +104,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const text = m.params.prompt[0].text;
     logStep('USER_INPUT', 'USER_EXPLICIT', { content: '<USER_REQUEST>\\n' + text + '\\n</USER_REQUEST>' });
     // A BIG_ prompt gets a reply of about 1.2 MB named after it; a SLOW_
-    // prompt streams a short reply for about 50 s.
+    // prompt streams a short reply across the shortened replay/split window.
     const big = text.startsWith('BIG_');
     const slow = text.startsWith('SLOW_');
     const first = big || slow ? text + '_REPLY' : 'RESUMED_REPLY';
     const last = big || slow ? ' ' + text + '_DONE' : ' RESUMED_REPLY_DONE';
     const body = big ? ' ' + 'x'.repeat(40000) : ' streamed';
-    const chunks = big ? 30 : slow ? 50 : 60;
-    const pause = slow ? 1000 : 100;
+    const chunks = big ? 30 : slow ? 40 : 60;
+    const pause = big ? 20 : slow ? 250 : 100;
     let sent = 0;
     const chunk = () => {
       if (sent++ < chunks) {
@@ -137,7 +137,12 @@ async function serve(
   nativeId: string,
   options: { resumable?: boolean; hosted?: boolean } = {},
 ) {
-  const env: NodeJS.ProcessEnv = { ENABLED_PROVIDERS: "antigravity" };
+  const env: NodeJS.ProcessEnv = {
+    ENABLED_PROVIDERS: "antigravity",
+    // Keep Process replay bucket rotation and live-memory split-age coherent
+    // while exercising real timer-driven rotation without 45s real-time waits.
+    YEP_TEST_PROCESS_REPLAY_BUCKET_MS: "2000",
+  };
   let projectId = "";
   let started = "";
   let store = "";

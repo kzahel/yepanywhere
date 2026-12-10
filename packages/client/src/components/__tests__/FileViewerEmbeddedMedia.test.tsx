@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { pdfjsRendererSetting } from "../../lib/pdfjsRenderer";
@@ -39,6 +45,7 @@ function loadFrameWith(frame: HTMLIFrameElement, document: Document | null) {
 }
 
 afterEach(() => {
+  cleanup();
   pdfjsRendererSetting.set(false);
   pdfjs.open.mockReset();
 });

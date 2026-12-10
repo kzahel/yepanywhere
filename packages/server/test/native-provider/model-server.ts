@@ -556,14 +556,38 @@ export async function modelServer(
     auxiliaryRequests,
     failures,
     blockedConnections,
-    next(): Promise<Exchange> {
+    next(timeoutMs?: number): Promise<Exchange> {
       if (failures.length) return Promise.reject(Error(failures.join("; ")));
       if (closed)
         return Promise.reject(Error("Owned model listener is closed"));
       const value = buffered.shift();
-      return value
-        ? Promise.resolve(value)
-        : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+      if (value) return Promise.resolve(value);
+      return new Promise((resolve, reject) => {
+        const entry = {
+          resolve: (exchange: Exchange) => {
+            if (timer) clearTimeout(timer);
+            resolve(exchange);
+          },
+          reject: (error: Error) => {
+            if (timer) clearTimeout(timer);
+            reject(error);
+          },
+        };
+        const timer =
+          timeoutMs && timeoutMs > 0
+            ? setTimeout(() => {
+                const index = waiting.indexOf(entry);
+                if (index >= 0) waiting.splice(index, 1);
+                reject(
+                  Error(
+                    `Timed out after ${timeoutMs}ms waiting for next model request (${requests.length} received so far)`,
+                  ),
+                );
+              }, timeoutMs)
+            : undefined;
+        timer?.unref();
+        waiting.push(entry);
+      });
     },
     async close() {
       closed = true;

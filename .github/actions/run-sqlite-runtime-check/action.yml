@@ -7,35 +7,69 @@ inputs:
   node-version:
     description: Supported Node.js version to verify
     required: true
+  skip-build:
+    description: Reuse existing workspace install and dist/npm-package bundle from an earlier step on this runner
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      if: inputs.skip-build != 'true'
       with:
         node-version: ${{ inputs.node-version }}
         cache: pnpm
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      if: inputs.skip-build == 'true'
+      with:
+        node-version: ${{ inputs.node-version }}
     # Only core ships this feature. Relay/push-broker's separate native
     # better-sqlite3 dependency must not require a compiler for this matrix.
-    - shell: bash
+    - if: inputs.skip-build != 'true'
+      shell: bash
       run: pnpm --filter yep-anywhere --filter @yep-anywhere/server... --filter @yep-anywhere/client... install --frozen-lockfile
-    - name: Verify fixture deletion under both runtimes
+    - name: Reset npm staging symlink before reusing bundle
+      if: inputs.skip-build == 'true'
+      shell: bash
+      run: >-
+        node -e "
+        const fs = require('node:fs');
+        for (const f of ['shared-runtime.sqlite', 'shared-runtime.sqlite-wal', 'shared-runtime.sqlite-shm', 'dist/npm-package/node_modules']) {
+          fs.rmSync(f, { recursive: true, force: true });
+        }
+        "
+    - name: Verify fixture deletion under Node and Bun
+      if: inputs.skip-build != 'true'
       shell: bash
       run: |
         node scripts/test-fixture-directory-cleanup.mjs
         bun scripts/test-fixture-directory-cleanup.mjs
-    - shell: bash
+    - name: Verify fixture deletion under Node
+      if: inputs.skip-build == 'true'
+      shell: bash
+      run: node scripts/test-fixture-directory-cleanup.mjs
+    - if: inputs.skip-build != 'true'
+      shell: bash
       run: pnpm build:bundle
     - name: Check public entry-point runtime preflight
       shell: bash
       run: node scripts/test-runtime-preflight.mjs
     - name: Clean npm installation and full startup
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.skip-build != 'true'
       shell: bash
       run: node scripts/agent-self-package-smoke.mjs --startup --bun-runtime="$(command -v bun)"
+    - name: Clean npm installation and Node startup
+      if: runner.os != 'Windows' && inputs.skip-build == 'true'
+      shell: bash
+      run: node scripts/agent-self-package-smoke.mjs --startup
     - name: Clean Windows npm installation and full startup
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.skip-build != 'true'
       shell: pwsh
       run: node scripts/agent-self-package-smoke.mjs --startup --bun-runtime="$((Get-Command bun).Source)"
+    - name: Clean Windows npm installation and Node startup
+      if: runner.os == 'Windows' && inputs.skip-build == 'true'
+      shell: pwsh
+      run: node scripts/agent-self-package-smoke.mjs --startup
     - name: Attach locked runtime dependencies to npm distribution
       # Exercise the published modules with the repository's tested dependency
       # versions, rather than re-resolving npm ranges to unrelated newer deps.
@@ -62,11 +96,14 @@ runs:
       shell: bash
       run: node scripts/test-sqlite-startup.mjs ready
     - name: Bun distribution startup
+      if: inputs.skip-build != 'true'
       shell: bash
       run: bun scripts/test-sqlite-startup.mjs ready
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      if: inputs.skip-build != 'true'
       with:
         node-version: 20.12.2
     - name: Reject an actual unsupported runtime before loading the app
+      if: inputs.skip-build != 'true'
       shell: bash
       run: node scripts/test-runtime-preflight.mjs dist/npm-package --reject

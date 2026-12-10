@@ -1,4 +1,7 @@
-import { PROCESS_REPLAY_RETENTION_MS } from "../../supervisor/replay-window.js";
+import {
+  PROCESS_REPLAY_BUCKET_MS,
+  PROCESS_REPLAY_RETENTION_MS,
+} from "../../supervisor/replay-window.js";
 import type { ContextUsage } from "../../supervisor/types.js";
 import type { SDKMessage } from "../types.js";
 import type { AntigravityLogBoundary } from "./antigravity-owners.js";
@@ -33,7 +36,8 @@ const limits = {
    * replay buckets rotate on a timer, so every row before it has left them
    * by then unless the event loop stalled that long.
    */
-  splitAgeMs: PROCESS_REPLAY_RETENTION_MS + 5_000,
+  splitAgeMs:
+    PROCESS_REPLAY_RETENTION_MS + Math.min(5_000, PROCESS_REPLAY_BUCKET_MS),
 };
 const DEFAULT_LIMITS = { ...limits };
 

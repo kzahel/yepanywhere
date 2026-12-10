@@ -81,36 +81,36 @@ new identity, authorization or protocol boundary.
 
 ## Remaining
 
-1. **First-attempt failures are common.** Five comparison runs failed 5–11
-   cases each; most passed on retry. Recurring cases:
-   `limited-instructions.spec.ts:103`,
-   `session-creation-remote-qualification.spec.ts:232`,
-   `session-creation-recovery.spec.ts:47`, `session-page-fork-paths.spec.ts:349`,
-   `explored-group-containment.spec.ts:154`, `acli-commentary.spec.ts:223`,
-   `limited-browser-defaults.spec.ts:118`, `new-session-draft-windows.spec.ts:86`,
-   `mockup-export.spec.ts:35`. Several also fail locally under four or eight
-   workers and pass alone, so CPU load exposes them. Each retry adds its
-   timeout and a replacement worker's 3.4s server startup.
-2. **Session creation is the largest area**: 13 specs and 22% of local case
-   time. Standalone servers now share tsx's compile cache and six cases serve
-   the built client (together about 25% off those specs' case time). The
-   2026-11-09 audit's remaining proposals, largest first:
-   - Drop or make HTTP-only the hosted variant of
-     `codex-session-creation.spec.ts` (about 32 case-seconds). Hosted bind,
-     restart and continuation stay covered by `session-creation-callers`
-     (`:19`, `:293`) and `session-creation-recovery` (`:111`, `:167`), but it
-     is the only case combining an auto-started host with the New Session form.
-   - Move `opencode-session-creation.spec.ts:212` (HTTP-only refusals, about
-     16s) beside `packages/server/test/sessions/session-identity-opencode-resume.test.ts`.
-   - Drop the hosted variant of `project-queue-session-creation.spec.ts:15`
-     (HTTP-only, 14s); queue promotion enters `supervisor.startSession` like
-     every other caller.
-   - Move the three Pi native-file layout cases (`pi-session-creation.spec.ts`,
-     HTTP-only, about 14s) to a server test of the `pi.ts` store check, which
-     has no lower-level coverage today.
-   - Make the hosted Pi variant HTTP-only, and share one remote-client Vite
-     server across `session-creation-remote-qualification.spec.ts`.
-   The hosted variants are a coverage judgment for the maintainer; the moves
-   need new server tests that keep the saved-prompt and replay assertions.
+1. **First-attempt reliability under hosted load (ongoing verification).**
+   - 2026-12-10 follow-up: Rebalanced `shard-durations.json` from green CI run
+     `48640845774` (`703s × 4` exact shard split). Fixed remaining test-side
+     timing/typing cliffs across `limited-instructions.spec.ts` (added 60s
+     file/`beforeAll` timeouts, 20s cold-load expect, browser-side
+     `startTypingDiagnostics`/`typingAckLimitMs`),
+     `limited-browser-defaults.spec.ts` (`beforeAll` timeout, 20s cold-load
+     expect, browser-side typing diagnostics),
+     `session-creation-remote-qualification.spec.ts` (shared one remote-client
+     Vite server across both cases and replaced controller-IPC typing checks
+     with `startTypingDiagnostics`/`typingAckLimitMs`), `mockup-export.spec.ts`
+     (20s cold Vite button/heading waits), `session-creation-recovery.spec.ts`
+     (15s post-recovery waits), `acli-commentary.spec.ts` (20s cold-load wait),
+     and `new-session-draft-windows.spec.ts` (15s sibling-tab sync waits).
+   - Accelerated `antigravity-log-history.spec.ts` live-memory move cases via a
+     coherent test-only `YEP_TEST_PROCESS_REPLAY_BUCKET_MS=2000` override
+     (cutting the two 50s real-time waits to 20.5s local / 32.6s Provider Host).
+   - Hosted repeat reliability across multiple CI runs remains to be observed.
+2. **Session creation consolidations (most completed 2026-12-10):**
+   - Done: moved `opencode-session-creation.spec.ts` HTTP-only refusal/fileless
+     cases into `packages/server/test/sessions/session-identity-opencode-creation-refusal.test.ts`,
+     moved the 3 Pi native-file layout cases into
+     `packages/server/test/sessions/session-identity-pi-store-layout.test.ts`,
+     dropped the duplicate hosted HTTP-only variant in
+     `project-queue-session-creation.spec.ts`, made the hosted Pi variant
+     HTTP-only, and shared one remote-client Vite server in
+     `session-creation-remote-qualification.spec.ts`.
+   - Remaining maintainer judgment: whether to drop or make HTTP-only the
+     hosted variant of `codex-session-creation.spec.ts` (~32 case-seconds; the
+     only remaining case pairing an auto-started provider host with the browser
+     New Session form).
 
 Found 2026-11-08 while answering why a full local E2E run could take two hours.

@@ -2,7 +2,13 @@ import {
   PUBLIC_FILE_SHARES_CAPABILITY,
   SERVER_CAPABILITIES,
 } from "@yep-anywhere/shared";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { useLocalResourceClick } from "../LocalMediaModal";
@@ -52,13 +58,14 @@ function Harness() {
   );
 }
 
-function openMenu() {
+async function openMenu() {
   render(
     <I18nProvider>
       <Harness />
     </I18nProvider>,
   );
   fireEvent.contextMenu(screen.getByText(FILE_PATH));
+  await act(async () => {});
   expect(screen.getByText("Copy viewer link")).toBeTruthy();
 }
 
@@ -85,9 +92,9 @@ afterEach(() => {
   cleanup();
 });
 
-it("hides Copy public URL when public shares cannot be created", () => {
+it("hides Copy public URL when public shares cannot be created", async () => {
   state.shareStatus = { canCreate: false };
-  openMenu();
+  await openMenu();
   expect(screen.queryByText("Copy public URL")).toBeNull();
 });
 
@@ -95,7 +102,7 @@ it("reuses an existing live file share for Copy public URL", async () => {
   state.getPublicFileShares.mockResolvedValue({
     items: [{ shareId: "s1", url: "https://ya.example/share/abc/files" }],
   });
-  openMenu();
+  await openMenu();
   fireEvent.click(screen.getByText("Copy public URL"));
   await vi.waitFor(() =>
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
@@ -111,7 +118,7 @@ it("mints a public file share when none exists", async () => {
   state.createPublicFileShare.mockResolvedValue({
     url: "https://ya.example/share/new/files",
   });
-  openMenu();
+  await openMenu();
   fireEvent.click(screen.getByText("Copy public URL"));
   await vi.waitFor(() =>
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
@@ -135,13 +142,14 @@ it("prefers the project app's public file link over a YA file share", async () =
       baseUrl: "https://app.example/?ya_access=tok",
     },
   });
-  openMenu();
-  await vi.waitFor(() =>
-    expect(runtime.transport.fetch).toHaveBeenCalledWith(
-      `/projects/${PROJECT_ID}/app`,
-    ),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await openMenu();
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(runtime.transport.fetch).toHaveBeenCalledWith(
+        `/projects/${PROJECT_ID}/app`,
+      ),
+    );
+  });
   fireEvent.click(screen.getByText("Copy public URL"));
   await vi.waitFor(() =>
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(

@@ -97,7 +97,9 @@ test("a background sibling tab never saves over the tab being typed in", async (
     if (isDraftWrite(request)) siblingWrites.push(request.postData() ?? "");
   });
   await sibling.goto(`${baseURL}/new-session`);
-  await expect(sibling.locator(composer)).toHaveValue("Typed here.");
+  await expect(sibling.locator(composer)).toHaveValue("Typed here.", {
+    timeout: 15_000,
+  });
   await sibling.locator("body").click({ position: { x: 5, y: 5 } });
   await page.bringToFront();
 
@@ -107,6 +109,7 @@ test("a background sibling tab never saves over the tab being typed in", async (
   ).toEqual([]);
   await expect(sibling.locator(composer)).toHaveValue(
     await page.locator(composer).inputValue(),
+    { timeout: 15_000 },
   );
   // Opening may save the shared text once, and under load that save can
   // land after typing begins. Typing mid-line changes the text at once, so

@@ -318,11 +318,16 @@ it("fences an old stream around REST pagination and widens shared coverage befor
   await flush(() => expect(requests).toHaveLength(1));
   requests[0]!.send(initial("first"));
   await flush(() => expect(accepted).toHaveLength(1));
-  const resume = pauseCollectionUpdates(runtime, key);
+  let resume!: (rows?: number) => void;
+  act(() => {
+    resume = pauseCollectionUpdates(runtime, key);
+  });
   requests[0]!.send(
     diffCollectionView(path, 2, document("first"), document("obsolete"))!,
   );
-  resume(200);
+  act(() => {
+    resume(200);
+  });
   await flush(() => expect(requests).toHaveLength(2));
   const queries = JSON.parse(
     new URL(requests[1]!.path, "http://source").searchParams.get("queries")!,
@@ -331,8 +336,13 @@ it("fences an old stream around REST pagination and widens shared coverage befor
   expect(accepted).toHaveLength(1);
   requests[1]!.send(initial("fresh page", "/sessions?limit=200"));
   await flush(() => expect(accepted).toHaveLength(2));
-  const release = pauseCollectionUpdates(runtime, key);
-  release(600);
+  let release!: (rows?: number) => void;
+  act(() => {
+    release = pauseCollectionUpdates(runtime, key);
+  });
+  act(() => {
+    release(600);
+  });
   await flush(() => expect(requests[1]!.signal.aborted).toBe(true));
   expect(collectionQueryIsLive(runtime, key)).toBe(false);
 });

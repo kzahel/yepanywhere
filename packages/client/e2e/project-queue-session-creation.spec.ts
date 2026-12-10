@@ -9,63 +9,59 @@ test.skip(
   "Owned native fixture is a POSIX executable",
 );
 test.afterAll(() => presentUiCaptures());
-for (const hosted of [false, true])
-  test(`Project Queue ${hosted ? "hosted" : "local"} creation hands off stable identity and cold history`, async () => {
-    const owned = await createCodexCreationFixture(hosted);
-    try {
-      const enqueue = await owned.request(
-        `/projects/${owned.projectId}/queue`,
-        {
-          target: {
-            type: "new-session",
-            provider: "codex",
-            model: "gpt-6.1-sol",
-          },
-          message: { text: "OWNED_DURABLE_PROJECT_QUEUE" },
-        },
-      );
-      expect(enqueue.status).toBe(201);
-      const item = (await enqueue.json()).item;
-      const promoted = await owned.request(
-        `/project-queue/${owned.projectId}/promote-now`,
-        { itemId: item.id, force: true },
-      );
-      expect(promoted.status).toBe(200);
-      const result = (await promoted.json()).promoteResult;
-      expect(result.promoted).toBe(true);
-      expect(result.sessionId).toBeTruthy();
-      const path = `/projects/${owned.projectId}/sessions/${result.sessionId}`;
-      const detail = async () => await (await owned.request(path)).json();
-      expect((await detail()).session.initialPrompt).toBe(
-        "OWNED_DURABLE_PROJECT_QUEUE",
-      );
-      expect((await detail()).session.creation.delivery).not.toBe("consumed");
-      await owned.releaseAck();
-      await owned.releaseReply();
-      await expect
-        .poll(async () => (await detail()).session.creation.delivery)
-        .toBe("consumed");
-      await expect
-        .poll(async () => JSON.stringify((await detail()).messages))
-        .toContain("OWNED_CODEX_CREATION_REPLY");
-      await owned.restart();
-      expect(JSON.stringify((await detail()).messages)).toContain(
-        "OWNED_CODEX_CREATION_REPLY",
-      );
-      const rows = await owned.requests();
-      expect(rows.filter((r) => r.method === "thread/start")).toHaveLength(1);
-      expect(rows.filter((r) => r.method === "turn/start")).toHaveLength(1);
-      expect(
-        (
-          await (
-            await owned.request(`/projects/${owned.projectId}/queue`)
-          ).json()
-        ).items,
-      ).toHaveLength(0);
-    } finally {
-      await owned.close();
-    }
-  });
+// Hosted bind, restart, and continuation are covered by session-creation-callers
+// and session-creation-recovery; queue promotion enters supervisor.startSession
+// identically for local and hosted runtimes.
+test("Project Queue local creation hands off stable identity and cold history", async () => {
+  const owned = await createCodexCreationFixture(false);
+  try {
+    const enqueue = await owned.request(`/projects/${owned.projectId}/queue`, {
+      target: {
+        type: "new-session",
+        provider: "codex",
+        model: "gpt-6.1-sol",
+      },
+      message: { text: "OWNED_DURABLE_PROJECT_QUEUE" },
+    });
+    expect(enqueue.status).toBe(201);
+    const item = (await enqueue.json()).item;
+    const promoted = await owned.request(
+      `/project-queue/${owned.projectId}/promote-now`,
+      { itemId: item.id, force: true },
+    );
+    expect(promoted.status).toBe(200);
+    const result = (await promoted.json()).promoteResult;
+    expect(result.promoted).toBe(true);
+    expect(result.sessionId).toBeTruthy();
+    const path = `/projects/${owned.projectId}/sessions/${result.sessionId}`;
+    const detail = async () => await (await owned.request(path)).json();
+    expect((await detail()).session.initialPrompt).toBe(
+      "OWNED_DURABLE_PROJECT_QUEUE",
+    );
+    expect((await detail()).session.creation.delivery).not.toBe("consumed");
+    await owned.releaseAck();
+    await owned.releaseReply();
+    await expect
+      .poll(async () => (await detail()).session.creation.delivery)
+      .toBe("consumed");
+    await expect
+      .poll(async () => JSON.stringify((await detail()).messages))
+      .toContain("OWNED_CODEX_CREATION_REPLY");
+    await owned.restart();
+    expect(JSON.stringify((await detail()).messages)).toContain(
+      "OWNED_CODEX_CREATION_REPLY",
+    );
+    const rows = await owned.requests();
+    expect(rows.filter((r) => r.method === "thread/start")).toHaveLength(1);
+    expect(rows.filter((r) => r.method === "turn/start")).toHaveLength(1);
+    expect(
+      (await (await owned.request(`/projects/${owned.projectId}/queue`)).json())
+        .items,
+    ).toHaveLength(0);
+  } finally {
+    await owned.close();
+  }
+});
 
 test("failed Queue creation links to its saved session and does not expose an edit that would change admitted input", async ({
   browser,

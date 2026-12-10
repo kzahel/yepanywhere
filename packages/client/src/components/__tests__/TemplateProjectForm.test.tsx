@@ -16,6 +16,9 @@ import type { TemplateCreationRequest } from "../../api/projectTemplatesClient";
 vi.mock("../../hooks/useActingPrincipal", () => ({
   useActingPrincipal: () => ({ principal: { username: null }, resolved: true }),
 }));
+vi.mock("../../hooks/useVersion", () => ({
+  useVersion: () => ({ version: null }),
+}));
 
 afterEach(() => {
   cleanup();

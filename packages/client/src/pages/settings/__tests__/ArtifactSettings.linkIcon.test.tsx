@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,11 +24,12 @@ vi.mock("../../../hooks/useVersion", () => ({
   }),
   useRetainedVersionInfo: () => ({ artifactViewer: mock.status }),
 }));
+const runtime = {
+  sourceKey: "test",
+  transport: { fetch: mock.fetch, capabilities: { sameOriginUrls: true } },
+};
 vi.mock("../../../contexts/SourceRuntimeContext", () => ({
-  useCurrentSourceRuntime: () => ({
-    sourceKey: "test",
-    transport: { fetch: mock.fetch, capabilities: { sameOriginUrls: true } },
-  }),
+  useCurrentSourceRuntime: () => runtime,
 }));
 vi.mock("../../../hooks/useVhostAccess", () => ({
   useVhostAccess: () => ({
@@ -59,7 +61,7 @@ const status: ArtifactViewerStatus = {
   vhostSites: [{ name: "site", path: "/p/site/index.html" }],
 };
 
-function renderSettings() {
+async function renderSettings() {
   mock.status = status;
   mock.fetch.mockResolvedValue({
     sites: [{ name: "site", path: "/p/site/index.html", kind: "file" }],
@@ -69,11 +71,15 @@ function renderSettings() {
       <ArtifactSettings />
     </I18nProvider>,
   );
+  await waitFor(() =>
+    expect(mock.fetch).toHaveBeenCalledWith("/artifacts/vhost-sites"),
+  );
+  await act(async () => {});
   return within(screen.getByRole("table", { name: "Hosted apps" }));
 }
 
-it("links each saved row to its service in a new tab, with its access token", () => {
-  const table = renderSettings();
+it("links each saved row to its service in a new tab, with its access token", async () => {
+  const table = await renderSettings();
   const app = table.getByRole("link", { name: /Open app in a new tab/ });
   expect(app.getAttribute("href")).toBe(
     "https://app.example.org/?ya_access=tok",
@@ -87,7 +93,7 @@ it("links each saved row to its service in a new tab, with its access token", ()
 });
 
 it("offers Open and Copy link on right-click", async () => {
-  const table = renderSettings();
+  const table = await renderSettings();
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const app = table.getByRole("link", { name: /Open app in a new tab/ });
   fireEvent.contextMenu(app);
@@ -109,7 +115,7 @@ it("offers Open and Copy link on right-click", async () => {
 });
 
 it("links a file row's path to the file viewer", async () => {
-  const table = renderSettings();
+  const table = await renderSettings();
   fireEvent.click(table.getByRole("button", { name: /site/ }));
   const viewer = await screen.findByRole("link", {
     name: /Open in the file viewer/,
@@ -120,8 +126,8 @@ it("links a file row's path to the file viewer", async () => {
   expect(href.searchParams.get("mode")).toBe("interactive");
 });
 
-it("expands a row from any of its cells but not from its link", () => {
-  const table = renderSettings();
+it("expands a row from any of its cells but not from its link", async () => {
+  const table = await renderSettings();
   const toggle = table.getByRole("button", { name: /^app\b/ });
   fireEvent.click(table.getByRole("link", { name: /Open app in a new tab/ }));
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -131,8 +137,8 @@ it("expands a row from any of its cells but not from its link", () => {
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("offers no link for an unsaved row", () => {
-  const table = renderSettings();
+it("offers no link for an unsaved row", async () => {
+  const table = await renderSettings();
   fireEvent.click(screen.getByRole("button", { name: "Add vhost" }));
   expect(table.getAllByRole("link")).toHaveLength(2);
 });

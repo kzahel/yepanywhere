@@ -389,7 +389,9 @@ describe("LocalAccessSettings", () => {
         name: "localAccessAgentServerAccessTitle",
       });
       expect(toggle).toHaveProperty("checked", false);
-      fireEvent.click(toggle);
+      await act(async () => {
+        fireEvent.click(toggle);
+      });
       expect(mockUpdateSetting).toHaveBeenCalledWith(
         "agentServerAccessEnabled",
         true,

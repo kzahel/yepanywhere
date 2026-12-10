@@ -1,8 +1,10 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
@@ -21,11 +23,12 @@ vi.mock("../../../hooks/useVersion", () => ({
     refetch: async () => {},
   }),
 }));
+const runtime = {
+  sourceKey: "test",
+  transport: { fetch: mock.fetch },
+};
 vi.mock("../../../contexts/SourceRuntimeContext", () => ({
-  useCurrentSourceRuntime: () => ({
-    sourceKey: "test",
-    transport: { fetch: mock.fetch },
-  }),
+  useCurrentSourceRuntime: () => runtime,
 }));
 vi.mock("../../../hooks/useVhostAccess", () => ({
   useVhostAccess: () => ({ supported: false, refresh: () => {} }),
@@ -99,6 +102,10 @@ it("sorts full served paths in both directions without changing saved order", as
       <ArtifactSettings />
     </I18nProvider>,
   );
+  await waitFor(() =>
+    expect(mock.fetch).toHaveBeenCalledWith("/artifacts/vhost-sites"),
+  );
+  await act(async () => {});
   const table = within(screen.getByRole("table", { name: "Hosted apps" }));
   const rows = () =>
     table

@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MessageKey } from "../../i18n";
 import {
@@ -28,6 +34,7 @@ const closeButton = () =>
 
 describe("session viewer toolbar close action", () => {
   afterEach(() => {
+    cleanup();
     clearCurrentSessionViewer();
   });
 

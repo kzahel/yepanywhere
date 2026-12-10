@@ -15,6 +15,10 @@ import {
   unregisterProcess,
 } from "./support/process-registry.js";
 import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 
 test.setTimeout(90_000);
 test.skip(
@@ -22,14 +26,17 @@ test.skip(
   "Controlled provider uses a POSIX executable fixture",
 );
 let relay: WorkerRelay,
+  frontend: Awaited<ReturnType<typeof remoteVite>>,
   root = "";
 const previousRun = process.env.YEP_E2E_RUN_DIR;
 test.beforeAll(async () => {
+  test.setTimeout(90_000);
   root = createE2ERunDirectory();
-  relay = await startWorkerRelay();
+  [relay, frontend] = await Promise.all([startWorkerRelay(), remoteVite()]);
 });
 test.afterAll(async () => {
   await presentUiCaptures();
+  if (frontend) await frontend.vite.close();
   if (relay) {
     await terminateChildProcess(
       relay.process,
@@ -88,7 +95,6 @@ test("phone-width relay interruption recovers the accepted session without a sec
   browser,
 }) => {
   const owned = await createCodexCreationFixture(false);
-  let frontend: Awaited<ReturnType<typeof remoteVite>> | undefined;
   const context = await browser.newContext({
     serviceWorkers: "block",
     viewport: { width: 375, height: 812 },
@@ -103,7 +109,6 @@ test("phone-width relay interruption recovers the accepted session without a sec
       owned,
       `creation-${randomUUID().slice(0, 8)}`,
     );
-    frontend = await remoteVite();
     const page = await context.newPage();
     await page.routeWebSocket(
       (url) => url.port === String(relay.port),
@@ -224,23 +229,20 @@ test("phone-width relay interruption recovers the accepted session without a sec
   } finally {
     dropReplies = false;
     await context.close();
-    await frontend?.vite.close();
     await owned.close();
   }
 });
 
 test("a delayed accepted reply cannot navigate or clear another relay host's draft", async ({
   browser,
-}) => {
+}, testInfo) => {
   const first = await createCodexCreationFixture(false),
     second = await createCodexCreationFixture(false);
-  let frontend: Awaited<ReturnType<typeof remoteVite>> | undefined;
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
   try {
     const a = await configure(first, `creation-a-${randomUUID().slice(0, 8)}`),
       b = await configure(second, `creation-b-${randomUUID().slice(0, 8)}`);
-    frontend = await remoteVite();
     await page.goto(frontend.origin);
     await page.evaluate(
       async (inputs) => {
@@ -306,19 +308,23 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
       dispatchEvent(new PopStateEvent("popstate"));
     }, formB);
     await expect(composer).toHaveValue("");
-    // The connection gate can replace the form while B connects, so observe
-    // the document's real key/input events rather than one textarea instance.
+    await composer.focus();
+    await expect(composer).toBeFocused();
+    const recordTyping = await startTypingDiagnostics(composer);
     await page.evaluate(() => {
-      const samples: number[] = [];
-      (window as typeof window & { creationTyping?: number[] }).creationTyping =
-        samples;
+      const acks: { value: string; latency: number }[] = [];
+      (
+        window as typeof window & {
+          creationTyping?: { value: string; latency: number }[];
+        }
+      ).creationTyping = acks;
       document.addEventListener(
         "keydown",
         (event) => {
           const field = event.target as HTMLTextAreaElement;
           if (!field.matches?.("textarea[data-new-session-form-textarea]"))
             return;
-          const started = performance.now();
+          const started = event.timeStamp;
           field.addEventListener(
             "input",
             () => {
@@ -327,7 +333,12 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
                   window as typeof window & { releaseCreation?: () => void }
                 ).releaseCreation?.();
               requestAnimationFrame(() =>
-                samples.push(performance.now() - started),
+                requestAnimationFrame(() =>
+                  acks.push({
+                    value: field.value,
+                    latency: performance.now() - started,
+                  }),
+                ),
               );
             },
             { once: true },
@@ -336,29 +347,50 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
         true,
       );
     });
+    const prefixes: string[] = [];
     let typed = "";
     for (const character of "OWNED_SOURCE_B_UNSENT") {
       typed += character;
-      await composer.pressSequentially(character);
-      await expect(composer).toHaveValue(typed, { timeout: 100 });
+      await page.keyboard.type(character);
+      await expect(composer).toHaveValue(typed);
+      prefixes.push(typed);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as typeof window & {
+                  creationTyping: { value: string }[];
+                }
+              ).creationTyping.at(-1)?.value,
+          ),
+        )
+        .toBe(typed);
     }
     await expect
       .poll(() =>
         page.evaluate(
           () =>
-            (window as typeof window & { creationTyping: number[] })
-              .creationTyping.length,
+            (
+              window as typeof window & {
+                creationTyping: { value: string; latency: number }[];
+              }
+            ).creationTyping.length,
         ),
       )
       .toBe(typed.length);
-    const acknowledgementMs = await page.evaluate(
+    const acks = await page.evaluate(
       () =>
-        (window as typeof window & { creationTyping: number[] }).creationTyping,
+        (
+          window as typeof window & {
+            creationTyping: { value: string; latency: number }[];
+          }
+        ).creationTyping,
     );
-    expect(
-      Math.max(...acknowledgementMs),
-      JSON.stringify(acknowledgementMs),
-    ).toBeLessThanOrEqual(100);
+    expect(acks.map((ack) => ack.value)).toEqual(prefixes);
+    const slowest = Math.max(...acks.map((ack) => ack.latency));
+    await recordTyping(testInfo, "remote-creation-handoff", acks, slowest);
+    expect(slowest, JSON.stringify(acks)).toBeLessThanOrEqual(typingAckLimitMs);
     await expect
       .poll(() =>
         page.evaluate(
@@ -420,7 +452,6 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
       )
       .catch(() => {});
     await context.close();
-    await frontend?.vite.close();
     await Promise.all([first.close(), second.close()]);
   }
 });

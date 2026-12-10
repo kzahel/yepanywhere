@@ -77,6 +77,8 @@ interface FixtureOptions {
   openCodeNestedTasks?: boolean;
 }
 
+const verifiedExecutableVersions = new Map<string, string>();
+
 export async function nativeFixture(
   provider: NativeProvider,
   mode: SteeringMode = "gentle",
@@ -492,17 +494,22 @@ export async function nativeFixture(
       );
     }
     const script = provider === "pi";
-    const version = (
-      await exec(
-        script ? process.execPath : executable,
-        [...(script ? [executable] : []), "--version"],
-        { cwd: project, env: environment, timeout: 5000 },
-      )
-    ).stdout.trim();
-    if (!version.split(/\s+/).includes(expectedVersion))
-      throw Error(
-        `Native ${provider} version mismatch: expected ${expectedVersion}; got ${version}`,
-      );
+    const versionCacheKey = `${provider}\0${executable}\0${expectedVersion}`;
+    let version = verifiedExecutableVersions.get(versionCacheKey);
+    if (version === undefined) {
+      version = (
+        await exec(
+          script ? process.execPath : executable,
+          [...(script ? [executable] : []), "--version"],
+          { cwd: project, env: environment, timeout: 10_000 },
+        )
+      ).stdout.trim();
+      if (!version.split(/\s+/).includes(expectedVersion))
+        throw Error(
+          `Native ${provider} version mismatch: expected ${expectedVersion}; got ${version}`,
+        );
+      verifiedExecutableVersions.set(versionCacheKey, version);
+    }
     if (provider === "claude") adapter = new ClaudeProvider();
     else if (provider === "claude-ollama") {
       ClaudeOllamaProvider.setOllamaUrl(model.url);

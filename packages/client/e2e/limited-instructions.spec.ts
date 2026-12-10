@@ -9,6 +9,10 @@ import {
 } from "@yep-anywhere/shared";
 import { createTestViteServer } from "./support/vite-server";
 import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics";
 import { createApp } from "../../server/test/setup/create-app";
 import { createFrontendProxy } from "../../server/src/frontend/proxy";
 import { ScriptedClaudeProvider } from "../../server/test/support/scripted-provider.js";
@@ -16,6 +20,8 @@ import { ServerSettingsService } from "../../server/src/services/ServerSettingsS
 import { LimitedUsersService } from "../../server/src/auth/LimitedUsersService";
 import { AuthService } from "../../server/src/auth/AuthService";
 import { SESSION_COOKIE_NAME } from "../../server/src/auth/routes";
+
+test.setTimeout(60_000);
 
 const clientRoot = resolve(import.meta.dirname, "..");
 const require = createRequire(join(clientRoot, "../server/package.json"));
@@ -30,6 +36,7 @@ let settings: ServerSettingsService;
 let users: LimitedUsersService;
 
 test.beforeAll(async () => {
+  test.setTimeout(60_000);
   const scratch = resolve(
     clientRoot,
     "../../.artifacts/limited-instructions-browser",
@@ -102,7 +109,7 @@ test.beforeEach(async ({ context }) => {
 
 test("edits and persists ordered instructions while concurrent updates retain every keystroke", async ({
   page,
-}) => {
+}, testInfo) => {
   // HTTP LAN pages lack randomUUID; block identity must work there too.
   await page.addInitScript(() => {
     Object.defineProperty(crypto, "randomUUID", { value: undefined });
@@ -116,7 +123,9 @@ test("edits and persists ordered instructions while concurrent updates retain ev
     name: "Instruction 1",
     exact: true,
   });
-  await expect(first).toHaveValue(DEFAULT_LIMITED_USER_INSTRUCTION);
+  await expect(first).toHaveValue(DEFAULT_LIMITED_USER_INSTRUCTION, {
+    timeout: 20_000,
+  });
   await shared.scrollIntoViewIfNeeded();
   await recordUiCapture(page, "instructions-shared-phone", {
     width: 375,
@@ -143,12 +152,55 @@ test("edits and persists ordered instructions while concurrent updates retain ev
   const before = Number(
     await page.getByTestId("background-updates").getAttribute("data-updates"),
   );
+  await added.focus();
+  await expect(added).toBeFocused();
+  const recordTyping = await startTypingDiagnostics(added);
+  await added.evaluate((element) => {
+    const field = element as HTMLTextAreaElement & {
+      acks: { value: string; latency: number }[];
+    };
+    field.acks = [];
+    field.addEventListener("keydown", (event) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          field.acks.push({
+            value: field.value,
+            latency: performance.now() - event.timeStamp,
+          }),
+        ),
+      ),
+    );
+  });
+  const prefixes: string[] = [];
   let typed = "";
   for (const character of "Keep responses concise.") {
-    await added.pressSequentially(character);
     typed += character;
-    await expect(added).toHaveValue(typed, { timeout: 100 });
+    await page.keyboard.type(character);
+    await expect(added).toHaveValue(typed);
+    prefixes.push(typed);
+    await expect
+      .poll(() =>
+        added.evaluate(
+          (element) =>
+            (
+              element as HTMLTextAreaElement & { acks: { value: string }[] }
+            ).acks.at(-1)?.value,
+        ),
+      )
+      .toBe(typed);
   }
+  const acks = await added.evaluate(
+    (element) =>
+      (
+        element as HTMLTextAreaElement & {
+          acks: { value: string; latency: number }[];
+        }
+      ).acks,
+  );
+  expect(acks.map((ack) => ack.value)).toEqual(prefixes);
+  const slowest = Math.max(...acks.map((ack) => ack.latency));
+  await recordTyping(testInfo, "limited-instructions", acks, slowest);
+  expect(slowest).toBeLessThan(typingAckLimitMs);
   expect(
     Number(
       await page.getByTestId("background-updates").getAttribute("data-updates"),
@@ -160,7 +212,9 @@ test("edits and persists ordered instructions while concurrent updates retain ev
   await shared
     .getByRole("button", { name: "Remove instruction 1", exact: true })
     .click();
-  await expect(first).toHaveValue(DEFAULT_LIMITED_USER_INSTRUCTION);
+  await expect(first).toHaveValue(DEFAULT_LIMITED_USER_INSTRUCTION, {
+    timeout: 20_000,
+  });
   await shared
     .getByRole("button", { name: "Save shared instructions" })
     .click();

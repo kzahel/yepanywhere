@@ -82,20 +82,21 @@ test("lost HTTP acceptance reply recovers read-only and submits the initial prom
     await page
       .getByRole("button", { name: "Start session", exact: true })
       .click();
-    await expect.poll(() => acceptedId).not.toBe("");
+    await expect.poll(() => acceptedId, { timeout: 15_000 }).not.toBe("");
     await expect(page).toHaveURL(
       `${origin}/projects/${owned.projectId}/sessions/${acceptedId}`,
+      { timeout: 15_000 },
     );
     expect(recoveryReads).toBe(1);
     await owned.releaseAck();
     await owned.releaseReply();
     await expect(
       page.getByText("OWNED_CODEX_CREATION_REPLY", { exact: true }).first(),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
     await page.reload();
     await expect(
       page.getByText("OWNED_CODEX_CREATION_REPLY", { exact: true }).first(),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
     expect(posts).toBe(1);
     expect(
       (await owned.requests()).filter(

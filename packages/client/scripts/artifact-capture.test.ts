@@ -10,21 +10,41 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { launchTestChromium } from "../test/launch-test-chromium";
+import { type Browser, chromium } from "@playwright/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   captureArtifact as runCaptureArtifact,
+  captureViewports,
   markdownLink,
   writeCapturePreview,
 } from "./artifact-capture";
 
+const singleViewport = captureViewports.slice(0, 1);
 const directories: string[] = [];
 const servers: Server[] = [];
 const captures: ReturnType<typeof runCaptureArtifact>[] = [];
+let sharedBrowser: Browser;
+beforeAll(async () => {
+  sharedBrowser = await chromium.launch({
+    channel: "chrome",
+    chromiumSandbox: true,
+  });
+}, 30_000);
+afterAll(async () => {
+  await sharedBrowser?.close();
+});
 function captureArtifact(options: Parameters<typeof runCaptureArtifact>[0]) {
   const capture = runCaptureArtifact(options);
   captures.push(capture);
   return capture;
+}
+function fastCapture(options: Parameters<typeof runCaptureArtifact>[0]) {
+  return captureArtifact({
+    browser: sharedBrowser,
+    waitUntil: "load",
+    viewports: singleViewport,
+    ...options,
+  });
 }
 afterEach(async () => {
   // The capture owns Chromium until its finally closes it. A test timeout
@@ -180,7 +200,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     async (options) => {
       const files = await fixture();
       const server = await serverFixture(options);
-      const result = await captureArtifact({ ...files, yaUrl: server.yaUrl });
+      const result = await fastCapture({ ...files, yaUrl: server.yaUrl });
       expect(result.delivery.status).toBe("skipped");
       expect(server.requests.map((item) => item.path)).toEqual([
         "/api/version",
@@ -191,7 +211,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("takes the session's announced artifact origin without asking the server", async () => {
     const files = await fixture();
     const server = await serverFixture({ capable: false, available: false });
-    const result = await captureArtifact({
+    const result = await fastCapture({
       ...files,
       yaUrl: server.yaUrl,
       artifactOrigin: server.artifactUrl,
@@ -210,10 +230,11 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const server = await serverFixture();
     // An origin sharing the YA hostname is not the isolated origin the viewer
     // needs. That costs the interactive link, never the images.
-    const result = await captureArtifact({
+    const result = await fastCapture({
       ...files,
       yaUrl: server.yaUrl,
       artifactOrigin: server.yaUrl,
+      viewports: captureViewports,
     });
     expect(result.delivery).toMatchObject({ status: "skipped" });
     expect(result.markdown).toContain("isolated origin");
@@ -223,7 +244,11 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("never probes the configured origin for reachability", async () => {
     const files = await fixture();
     const server = await serverFixture({ healthy: false });
-    const result = await captureArtifact({ ...files, yaUrl: server.yaUrl });
+    const result = await fastCapture({
+      ...files,
+      yaUrl: server.yaUrl,
+      viewports: captureViewports,
+    });
     // Enabled or not is the whole decision, and the grant request answers it.
     // Whether the origin resolves belongs to the browser, which maps
     // `*.localhost` to loopback on its own.
@@ -235,7 +260,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("captures through a configured grant without leaking YA headers, and retains the delivered grant", async () => {
     const files = await fixture();
     const server = await serverFixture();
-    const result = await captureArtifact({
+    const result = await fastCapture({
       ...files,
       yaUrl: server.yaUrl,
       yaHeaders: { Cookie: "session=private", Authorization: "private" },
@@ -261,7 +286,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const files = await fixture();
     const server = await serverFixture({ broken: true });
     await expect(
-      captureArtifact({ ...files, yaUrl: server.yaUrl }),
+      fastCapture({ ...files, yaUrl: server.yaUrl }),
     ).rejects.toThrow("HTTP 404");
     expect(
       server.requests.some(
@@ -275,7 +300,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const files = await fixture();
     const server = await serverFixture({ broken: true, reused: true });
     await expect(
-      captureArtifact({ ...files, yaUrl: server.yaUrl, ownArtifact: false }),
+      fastCapture({ ...files, yaUrl: server.yaUrl, ownArtifact: false }),
     ).rejects.toThrow("HTTP 404");
     expect(server.requests.some((item) => item.method === "DELETE")).toBe(
       false,
@@ -286,7 +311,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const files = await fixture();
     const server = await serverFixture();
     await expect(
-      captureArtifact({
+      fastCapture({
         ...files,
         yaUrl: server.yaUrl,
         interact: async () => {
@@ -302,11 +327,11 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
 
   it("packages an existing driven page without replacing its screenshots or owning its browser", async () => {
     const files = await fixture();
-    const browser = await launchTestChromium();
+    const context = await sharedBrowser.newContext({
+      viewport: { width: 375, height: 812 },
+    });
     try {
-      const page = await browser.newPage({
-        viewport: { width: 375, height: 812 },
-      });
+      const page = await context.newPage();
       await page.setContent(
         "<button onclick=\"this.textContent='Expanded'\">Expand</button>",
       );
@@ -343,14 +368,14 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
         }),
       ).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      await browser.close();
+      await context.close();
     }
   });
 
   it("captures an existing URL without creating or renewing a grant", async () => {
     const files = await fixture();
     const server = await serverFixture();
-    const result = await captureArtifact({
+    const result = await fastCapture({
       input: `${server.artifactUrl}/a/token/index.html`,
       out: files.out,
     });
@@ -370,7 +395,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
       join(files.directory, "secret.js"),
       "throw new Error('must never run');",
     );
-    await expect(captureArtifact(files)).rejects.toThrow(
+    await expect(fastCapture(files)).rejects.toThrow(
       "outside the HTML entry directory",
     );
   });
@@ -378,7 +403,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("blocks external requests unless explicitly allowed", async () => {
     const server = await serverFixture();
     const files = await fixture(`<img src="${server.yaUrl}/private.png">`);
-    await expect(captureArtifact(files)).rejects.toThrow(
+    await expect(fastCapture(files)).rejects.toThrow(
       "Blocked external request",
     );
     expect(server.requests).toHaveLength(0);
@@ -387,7 +412,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("does not substitute a configured local origin for an unconfigured public origin", async () => {
     const files = await fixture();
     const server = await serverFixture();
-    const result = await captureArtifact({
+    const result = await fastCapture({
       ...files,
       yaUrl: server.yaUrl,
       audience: "public",
@@ -402,7 +427,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
   it("reports a missing readiness target within the configured deadline", async () => {
     const files = await fixture();
     await expect(
-      captureArtifact({ ...files, readySelector: "#missing", timeoutMs: 750 }),
+      fastCapture({ ...files, readySelector: "#missing", timeoutMs: 750 }),
     ).rejects.toThrow("Timeout");
   });
 
@@ -410,7 +435,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const files = await fixture(
       '<h1>Ready</h1><script>console.warn("Example warning")</script>',
     );
-    const result = await captureArtifact(files);
+    const result = await fastCapture(files);
     expect(result.warnings).toEqual(["Example warning"]);
     expect(result.markdown).toContain("> **Browser warnings**");
     expect(result.markdown).toContain("> - Example warning");
@@ -421,7 +446,7 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
       // The wording Chromium logs for the CSP the artifact origin serves.
       '<h1>Ready</h1><script>console.warn("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing.")</script>',
     );
-    const result = await captureArtifact(files);
+    const result = await fastCapture(files);
     expect(result.warnings).toEqual([]);
     expect(result.markdown).not.toContain("Browser warnings");
   });
@@ -430,14 +455,14 @@ describe("portable artifact capture", { timeout: 45000 }, () => {
     const files = await fixture(
       '<script>console.error("Broken artifact")</script>',
     );
-    await expect(captureArtifact(files)).rejects.toThrow("Broken artifact");
+    await expect(fastCapture(files)).rejects.toThrow("Broken artifact");
   });
 
   it("does not expose invalid authentication headers in errors", async () => {
     const files = await fixture();
     const server = await serverFixture();
     await expect(
-      captureArtifact({
+      fastCapture({
         ...files,
         yaUrl: server.yaUrl,
         yaHeaders: { Authorization: "private\ninvalid" },

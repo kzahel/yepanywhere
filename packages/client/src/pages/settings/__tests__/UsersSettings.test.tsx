@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -271,6 +272,8 @@ describe("Settings → Users", () => {
     fireEvent.change(screen.getByLabelText("Alpha"), {
       target: { value: "none" },
     });
+    await waitFor(() => expect(mockUpdateUser).toHaveBeenCalledTimes(1));
+    await act(async () => {});
     expect(screen.getByLabelText("Alpha")).toBeTruthy();
 
     fireEvent.click(

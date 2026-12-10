@@ -114,10 +114,22 @@ export function ParagraphQuoteRail({
 }) {
   const { t } = useI18n();
   const paragraphBlocksRef = useRef<HTMLElement[]>([]);
-  const [paragraphTargets, setParagraphTargets] = useState<ParagraphTarget[]>(
-    [],
-  );
-  const [onlyMermaid, setOnlyMermaid] = useState(false);
+  const [paragraphTargets, setParagraphTargetsState] = useState<
+    ParagraphTarget[]
+  >([]);
+  const paragraphTargetsRef = useRef<ParagraphTarget[]>([]);
+  const [onlyMermaid, setOnlyMermaidState] = useState(false);
+  const onlyMermaidRef = useRef(false);
+  const setParagraphTargets = useCallback((next: ParagraphTarget[]) => {
+    if (paragraphTargetsEqual(paragraphTargetsRef.current, next)) return;
+    paragraphTargetsRef.current = next;
+    setParagraphTargetsState(next);
+  }, []);
+  const setOnlyMermaid = useCallback((next: boolean) => {
+    if (onlyMermaidRef.current === next) return;
+    onlyMermaidRef.current = next;
+    setOnlyMermaidState(next);
+  }, []);
 
   useEffect(() => {
     void layoutKey;
@@ -143,9 +155,7 @@ export function ParagraphQuoteRail({
       paragraphBlocksRef.current = targets.map((target) =>
         getParagraphBlock(blocks, target.blockIndex),
       );
-      setParagraphTargets((previous) =>
-        paragraphTargetsEqual(previous, targets) ? previous : targets,
-      );
+      setParagraphTargets(targets);
     };
     const scheduleMeasure = () => {
       if (frameId !== 0) return;
@@ -219,9 +229,7 @@ export function ParagraphQuoteRail({
       setOnlyMermaid(collected.onlyMermaid);
       if (!paragraphQuoteCirclesEnabled) {
         paragraphBlocksRef.current = [];
-        setParagraphTargets((previous) =>
-          previous.length > 0 ? [] : previous,
-        );
+        setParagraphTargets([]);
         return;
       }
       blocks = collected.blocks;
@@ -257,7 +265,14 @@ export function ParagraphQuoteRail({
       if (frameId !== 0) cancelAnimationFrame(frameId);
       window.clearTimeout(resizeTimer);
     };
-  }, [contentRef, layoutKey, paragraphQuoteCirclesEnabled, surfaceRef]);
+  }, [
+    contentRef,
+    layoutKey,
+    paragraphQuoteCirclesEnabled,
+    setOnlyMermaid,
+    setParagraphTargets,
+    surfaceRef,
+  ]);
 
   const handleQuoteBlock = useCallback(() => {
     const sourceElement = sourceRef.current;

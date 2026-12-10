@@ -249,7 +249,7 @@ test("renders through the endpoint and keeps context outside transcript geometry
     await page.goto(`${base}/e2e/fixtures/acli-commentary.html`);
     await expect(
       page.getByRole("button", { name: "Open tool output" }),
-    ).toHaveCount(1);
+    ).toHaveCount(1, { timeout: 20_000 });
     await expect(page.locator(".katex")).toHaveCount(1);
     await expect(page.getByRole("link", { name: "Report" })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -460,7 +460,7 @@ test("workflow tags compose with rich commentary and recover original records", 
     ).toHaveCount(2);
     await expect(
       page.getByRole("button", { name: "Open tool output" }),
-    ).toHaveCount(1);
+    ).toHaveCount(1, { timeout: 20_000 });
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: join(archive, `${name}.png`) });
     expect(
@@ -552,7 +552,7 @@ test("shell commentary lines preserve stdout context and unsequenced stderr", as
     ).toHaveCount(1);
     await expect(
       page.getByRole("button", { name: "Open tool output" }),
-    ).toHaveCount(1);
+    ).toHaveCount(1, { timeout: 20_000 });
     await expect(
       page.getByText("Run completed; this stderr note is unsequenced."),
     ).toBeVisible();

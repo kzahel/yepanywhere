@@ -135,6 +135,7 @@ async function runAndOpenMenu(projectId?: string) {
     name: "Stop interactive preview",
   });
   fireEvent.contextMenu(stop, { clientX: 20, clientY: 20 });
+  await act(async () => {});
   return stop;
 }
 

@@ -12,7 +12,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -96,30 +95,45 @@ const evidencePage: IssueEvidenceResult = {
   nextOffset: null,
 };
 
-function renderPage() {
-  return render(
+async function flushMicrotasks() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+async function flushDebouncedSearch() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(150);
+  });
+}
+
+async function renderPage() {
+  const view = render(
     <I18nProvider>
       <MemoryRouter>
         <IssuesPage />
       </MemoryRouter>
     </I18nProvider>,
   );
+  await flushDebouncedSearch();
+  return view;
 }
 
 async function selectIssue(index: number) {
   fireEvent.click(
-    await screen.findByRole("button", {
+    screen.getByRole("button", {
       name: new RegExp(`^AUTOTEST-${index}`),
     }),
   );
+  await flushMicrotasks();
 }
 
 async function expandFirstIssueSession() {
   await selectIssue(1);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /more mentions/i }),
-  );
-  expect(await screen.findByText("mention 2")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /more mentions/i }));
+  await flushMicrotasks();
+  expect(screen.getByText("mention 2")).toBeTruthy();
 }
 
 function searchReads() {
@@ -129,20 +143,21 @@ function searchReads() {
 }
 
 /**
- * Click a control that changes the issue search, and wait for the search read
- * the page debounces after it. Without the wait a test can finish first, and
- * the late answer re-renders the page outside act().
+ * Click a control that changes the issue search, and advance past the search
+ * debounce inside act() so its fetch settles cleanly.
  */
 async function clickAndAwaitSearch(control: HTMLElement) {
   const before = searchReads();
   fireEvent.click(control);
-  await waitFor(() => expect(searchReads()).toBeGreaterThan(before));
+  await flushDebouncedSearch();
+  expect(searchReads()).toBeGreaterThan(before);
 }
 
 const refreshButton = () => screen.getByRole("button", { name: "Refresh" });
 
 describe("IssuesPage associated sessions", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     state.fetch.mockReset();
     state.fetch.mockImplementation((path: string) => {
       if (path.startsWith("/issues/sessions")) return Promise.resolve(sessions);
@@ -151,21 +166,24 @@ describe("IssuesPage associated sessions", () => {
       return Promise.resolve(search);
     });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   it("keeps an expanded row's loaded mentions across a refresh", async () => {
-    renderPage();
+    await renderPage();
     await expandFirstIssueSession();
 
     await clickAndAwaitSearch(refreshButton());
     expect(
-      await screen.findByRole("button", { name: /fewer mentions/i }),
+      screen.getByRole("button", { name: /fewer mentions/i }),
     ).toBeTruthy();
     expect(screen.getByText("mention 2")).toBeTruthy();
   });
 
   it("shows a refreshed first mention below the ones already loaded", async () => {
-    renderPage();
+    await renderPage();
     await expandFirstIssueSession();
 
     const renamed = { ...evidence(1), excerpt: "mention 1 (edited)" };
@@ -181,7 +199,7 @@ describe("IssuesPage associated sessions", () => {
     });
     await clickAndAwaitSearch(refreshButton());
 
-    expect(await screen.findByText("mention 1 (edited)")).toBeTruthy();
+    expect(screen.getByText("mention 1 (edited)")).toBeTruthy();
     expect(screen.getByText("mention 2")).toBeTruthy();
   });
 
@@ -206,24 +224,21 @@ describe("IssuesPage associated sessions", () => {
         );
       return Promise.resolve(search);
     });
-    renderPage();
+    await renderPage();
     const filter = screen.getByRole("checkbox", {
       name: "Include dismissed associations",
     });
-    fireEvent.click(filter);
+    await clickAndAwaitSearch(filter);
     await selectIssue(1);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /more mentions/i }),
-    );
-    expect(await screen.findByText("dismissed mention")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /more mentions/i }));
+    await flushMicrotasks();
+    expect(screen.getByText("dismissed mention")).toBeTruthy();
 
     state.fetch.mockClear();
     await clickAndAwaitSearch(filter);
 
-    expect(await screen.findByText("mention 3")).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByText("dismissed mention")).toBeNull(),
-    );
+    expect(screen.getByText("mention 3")).toBeTruthy();
+    expect(screen.queryByText("dismissed mention")).toBeNull();
     const reloads = state.fetch.mock.calls
       .map(([path]) => path as string)
       .filter((path) => path.startsWith("/issues/evidence"));
@@ -233,7 +248,7 @@ describe("IssuesPage associated sessions", () => {
   });
 
   it("shows a refreshed row's loaded range in the server's current order", async () => {
-    renderPage();
+    await renderPage();
     await expandFirstIssueSession();
 
     // After the refresh the server orders the later mentions 3, 4, 5.
@@ -267,15 +282,17 @@ describe("IssuesPage associated sessions", () => {
         (path as string).includes("limit="),
       ).length;
     await clickAndAwaitSearch(refreshButton());
-    expect(await screen.findByText("mention 3")).toBeTruthy();
+    expect(screen.getByText("mention 3")).toBeTruthy();
     expect(screen.queryByText("mention 2")).toBeNull();
 
     // A page requested before a refresh cannot land in the reloaded list.
     fireEvent.click(screen.getByRole("button", { name: /more evidence/i }));
     await clickAndAwaitSearch(refreshButton());
-    await waitFor(() => expect(reloads()).toBe(2));
-    answerMore({ evidence: [evidence(2)], nextOffset: null });
-    await screen.findByRole("button", { name: /more evidence/i });
+    expect(reloads()).toBe(2);
+    await act(async () => {
+      answerMore({ evidence: [evidence(2)], nextOffset: null });
+    });
+    expect(screen.getByRole("button", { name: /more evidence/i })).toBeTruthy();
     expect(screen.queryByText("mention 2")).toBeNull();
     expect(screen.getAllByText("mention 3")).toHaveLength(1);
   });
@@ -296,21 +313,23 @@ describe("IssuesPage associated sessions", () => {
         return Promise.resolve(evidencePage);
       return Promise.resolve(search);
     });
-    renderPage();
+    await renderPage();
     await selectIssue(1);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /more mentions/i }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /more mentions/i }));
     await clickAndAwaitSearch(refreshButton());
 
-    expect(await screen.findByText("mention 2")).toBeTruthy();
-    answerFirstPage({ evidence: [evidence(9)], nextOffset: null });
-    await screen.findByRole("button", { name: /fewer mentions/i });
+    expect(screen.getByText("mention 2")).toBeTruthy();
+    await act(async () => {
+      answerFirstPage({ evidence: [evidence(9)], nextOffset: null });
+    });
+    expect(
+      screen.getByRole("button", { name: /fewer mentions/i }),
+    ).toBeTruthy();
     expect(screen.queryByText("mention 9")).toBeNull();
   });
 
   it("empties the pane when another issue is picked", async () => {
-    renderPage();
+    await renderPage();
     await expandFirstIssueSession();
 
     let answerSessions: (result: IssueSessionsResult) => void = () => {};
@@ -323,7 +342,7 @@ describe("IssuesPage associated sessions", () => {
     });
     await selectIssue(2);
 
-    expect(await screen.findByText("Loading sessions…")).toBeTruthy();
+    expect(screen.getByText("Loading sessions…")).toBeTruthy();
     expect(screen.queryByText("mention 2")).toBeNull();
     await act(async () => answerSessions({ sessions: [], nextOffset: null }));
   });
