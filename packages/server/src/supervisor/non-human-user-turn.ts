@@ -105,6 +105,48 @@ export function observeProviderUserTurn(
   };
 }
 
+/** Bounded memory of recently resolved `(sessionId, inputMessageId) -> durableMessageId` per metadata service. */
+const MAX_RESOLVED_TURN_IDS = 128;
+const resolvedTurnIdsByService = new WeakMap<
+  SessionMetadataService,
+  Map<string, string>
+>();
+
+function resolvedTurnKey(sessionId: string, inputMessageId: string): string {
+  return `${sessionId}\0${inputMessageId}`;
+}
+
+function rememberResolvedTurnId(
+  service: SessionMetadataService,
+  sessionId: string,
+  inputMessageId: string,
+  durableMessageId: string,
+): void {
+  let map = resolvedTurnIdsByService.get(service);
+  if (!map) {
+    map = new Map();
+    resolvedTurnIdsByService.set(service, map);
+  }
+  const key = resolvedTurnKey(sessionId, inputMessageId);
+  map.delete(key);
+  map.set(key, durableMessageId);
+  while (map.size > MAX_RESOLVED_TURN_IDS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function lookupResolvedTurnId(
+  service: SessionMetadataService,
+  sessionId: string,
+  inputMessageId: string,
+): string | undefined {
+  return resolvedTurnIdsByService
+    .get(service)
+    ?.get(resolvedTurnKey(sessionId, inputMessageId));
+}
+
 /**
  * Persist and broadcast non-human user-turn receipts and durable-ID upgrades
  * emitted by a supervised provider process.
@@ -117,21 +159,26 @@ export function handleNonHumanUserTurnEvent(
   process: { sessionId: string; projectId: UrlProjectId },
   event: NonHumanUserTurnProcessEvent,
 ): void {
+  const service = deps.sessionMetadataService;
   const emitMetadataChanged = () => {
     deps.eventBus?.emit({
       type: "session-metadata-changed",
       sessionId: process.sessionId,
       projectId: process.projectId,
       nonHumanUserTurn:
-        deps.sessionMetadataService?.getPendingNonHumanUserTurn(
-          process.sessionId,
-        ) ?? null,
+        service?.getPendingNonHumanUserTurn(process.sessionId) ?? null,
       timestamp: new Date().toISOString(),
     });
   };
   if (event.type === "non-human-user-turn") {
-    void deps.sessionMetadataService
-      ?.recordNonHumanUserTurn(process.sessionId, event.turn)
+    const resolvedId = service
+      ? lookupResolvedTurnId(service, process.sessionId, event.turn.messageId)
+      : undefined;
+    const turn = resolvedId
+      ? { ...event.turn, messageId: resolvedId }
+      : event.turn;
+    void service
+      ?.recordNonHumanUserTurn(process.sessionId, turn)
       .then(emitMetadataChanged)
       .catch((error) => {
         getLogger().error(
@@ -141,7 +188,15 @@ export function handleNonHumanUserTurnEvent(
       });
     return;
   }
-  void deps.sessionMetadataService
+  if (service) {
+    rememberResolvedTurnId(
+      service,
+      process.sessionId,
+      event.inputMessageId,
+      event.durableMessageId,
+    );
+  }
+  void service
     ?.resolveNonHumanUserTurnMessageId(
       process.sessionId,
       event.inputMessageId,

@@ -53,6 +53,7 @@ export class AntigravityTranscript {
   // Its most recent calls (a passive transcript lasts until the next prompt).
   private tools = new Map<string, SDKMessage>();
   private subagents = new Map<string, AntigravitySubagentCall>();
+  private hasTrailingAssistantText = false;
 
   /** Message IDs are `<prefix>:<n>`, numbered in arrival order. */
   constructor(
@@ -78,6 +79,16 @@ export class AntigravityTranscript {
     if (!this.text || this.text.settled) return undefined;
     this.text.settled = true;
     return this.copy(this.text);
+  }
+
+  /** Whether the turn emitted assistant text after any tool calls or steers. */
+  get endedWithAssistantText(): boolean {
+    return this.hasTrailingAssistantText;
+  }
+
+  /** Reset trailing assistant-text tracking when a new steer starts mid-turn. */
+  resetTrailingAssistantText(): void {
+    this.hasTrailingAssistantText = false;
   }
 
   /** Commits the open text block: the same id without `_isStreaming`. */
@@ -158,6 +169,9 @@ export class AntigravityTranscript {
         typeof content.text !== "string"
       )
         return [];
+      if (kind === "agent_message_chunk" && content.text.length > 0) {
+        this.hasTrailingAssistantText = true;
+      }
       const out: SDKMessage[] = [];
       if (this.text?.kind !== kind) {
         const committed = this.close();
@@ -204,6 +218,7 @@ export class AntigravityTranscript {
       return out;
     }
     if (kind !== "tool_call" && kind !== "tool_call_update") return [];
+    this.hasTrailingAssistantText = false;
     const committed = this.close();
     const out = committed ? [committed] : [];
     const id = update.toolCallId;

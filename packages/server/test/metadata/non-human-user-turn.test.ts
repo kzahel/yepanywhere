@@ -1,11 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
 import {
   extractDurableUserTurnIdentity,
+  handleNonHumanUserTurnEvent,
   mergeBufferedUserInputIds,
 } from "../../src/supervisor/non-human-user-turn.js";
 import {
@@ -140,4 +142,46 @@ it("extracts durable user turn identity and merges aliases onto buffered user ec
   });
   expect(mergeBufferedUserInputIds([buffered], update)).toBe(true);
   expect(buffered[0]?.inputMessageIds).toEqual(["conv-1:step-354"]);
+});
+
+it("preserves durable id across out-of-order resolution and duplicate steer yield events", async () => {
+  const proc = {
+    sessionId: "ya-session-1",
+    projectId: toUrlProjectId("/tmp/proj"),
+  };
+  // Case 1: durable-id resolution arrives before recordNonHumanUserTurn.
+  handleNonHumanUserTurnEvent({ sessionMetadataService: service }, proc, {
+    type: "non-human-user-turn-id-resolved",
+    inputMessageId: "ya-input-1",
+    durableMessageId: "native-conv:step-0",
+  });
+  handleNonHumanUserTurnEvent({ sessionMetadataService: service }, proc, {
+    type: "non-human-user-turn",
+    turn: {
+      messageId: "ya-input-1",
+      sourceSessionId: "sender-1",
+      timestamp: "2026-12-10T09:00:00.000Z",
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(service.getPendingNonHumanUserTurn(proc.sessionId)).toEqual({
+    messageId: "native-conv:step-0",
+    sourceSessionId: "sender-1",
+    timestamp: "2026-12-10T09:00:00.000Z",
+  });
+
+  // Case 2: duplicate late yield (e.g. acknowledgeNativeSteer at end_turn) must
+  // NOT clobber the already-upgraded durable id back to the ephemeral UUID.
+  handleNonHumanUserTurnEvent({ sessionMetadataService: service }, proc, {
+    type: "non-human-user-turn",
+    turn: {
+      messageId: "ya-input-1",
+      sourceSessionId: "sender-1",
+      timestamp: "2026-12-10T09:00:05.000Z",
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(service.getPendingNonHumanUserTurn(proc.sessionId)?.messageId).toBe(
+    "native-conv:step-0",
+  );
 });

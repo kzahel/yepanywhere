@@ -76,6 +76,12 @@ export type AntigravityLogWindow =
       last?: AntigravityLogBoundary;
       /** Steps of unreadable records shown in place of their content. */
       unreadable?: number[];
+      /**
+       * Strictly-increasing `[prevStep, nextStep]` pairs where consecutive
+       * logged records on this page skip one or more step indexes (e.g., an
+       * unlogged database-only `ERROR_MESSAGE`). Absent when contiguous.
+       */
+      stepGaps?: Array<[number, number]>;
       /** The file the window was read from; none for an empty boundary. */
       source?: { dev: number; ino: number };
       bytesRead: number;
@@ -142,6 +148,17 @@ interface Entry {
 }
 const observe = (line: LogLine): Entry => ({ line, show: false });
 const show = (line: LogLine): Entry => ({ line, show: true });
+
+class StepGapTracker {
+  private prev: number | undefined;
+  readonly ranges: Array<[number, number]> = [];
+  observe(step: number): void {
+    if (this.prev !== undefined && step > this.prev + 1) {
+      this.ranges.push([this.prev, step]);
+    }
+    this.prev = step;
+  }
+}
 
 /** Enough of a record to observe it: observed records show nothing. */
 function stub(head: AntigravityLogHead): AntigravityLogRecord {
@@ -255,6 +272,7 @@ class WindowRead {
   private async project(
     projection: AntigravityLogProjection,
     lines: Entry[],
+    gaps: StepGapTracker,
   ): Promise<void> {
     const heads: AntigravityLogHead[] = [];
     const entries: Entry[] = [];
@@ -311,6 +329,7 @@ class WindowRead {
         covered ||= record.type === "UNREADABLE";
       }
       this.source.release(line);
+      if (show) gaps.observe(head.step);
       if (!(show ? projection.add(record) : projection.observe(record))) return;
     }
   }
@@ -354,19 +373,24 @@ class WindowRead {
   /** One tool group's lines at a time. */
   private async complete(): Promise<Read> {
     const projection = new AntigravityLogProjection(this.conversationId);
+    const gaps = new StepGapTracker();
     let group: LogLine[] = [];
     for (let start = 0; start < this.end && !projection.unknown; ) {
       const line = await this.source.lineFrom(start, this.end);
       this.bound(line);
       start = line.end + 1;
       if ((await this.source.head(line)).type !== "GENERIC") {
-        await this.project(projection, group.map(show));
+        await this.project(projection, group.map(show), gaps);
         group = [];
       }
       group.push(line);
     }
-    if (!projection.unknown) await this.project(projection, group.map(show));
-    return this.finish(projection, { omittedPrefix: false });
+    if (!projection.unknown)
+      await this.project(projection, group.map(show), gaps);
+    return this.finish(projection, {
+      omittedPrefix: false,
+      ...(gaps.ranges.length ? { stepGaps: gaps.ranges } : {}),
+    });
   }
 
   /**
@@ -385,13 +409,15 @@ class WindowRead {
     const anchor = cutAt ? { anchor: "found" as const } : {};
     for (;;) {
       const projection = new AntigravityLogProjection(this.conversationId);
-      await this.project(projection, [...page.lines.map(show), ...next]);
+      const gaps = new StepGapTracker();
+      await this.project(projection, [...page.lines.map(show), ...next], gaps);
       const cut = at;
       const read = this.finish(
         projection,
         {
           omittedPrefix: page.start > 0,
           ...(page.start > 0 && page.cut ? { cut: page.cut } : {}),
+          ...(gaps.ranges.length ? { stepGaps: gaps.ranges } : {}),
           ...anchor,
         },
         cut
@@ -528,9 +554,11 @@ class WindowRead {
       at = line.end + 1;
     }
     const projection = new AntigravityLogProjection(this.conversationId);
-    await this.project(projection, lines.map(show));
+    const gaps = new StepGapTracker();
+    await this.project(projection, lines.map(show), gaps);
     const read = this.finish(projection, {
       omittedPrefix: start > 0,
+      ...(gaps.ranges.length ? { stepGaps: gaps.ranges } : {}),
       anchor: "found",
     });
     if (
@@ -629,6 +657,8 @@ export async function readAntigravityLogWindow(
             read.firstStep = await window.firstStep();
           const last =
             options.request.kind === "latest" ||
+            options.request.kind === "complete" ||
+            options.request.kind === "after" ||
             (options.request.kind === "head" && !options.boundary)
               ? await window.last()
               : undefined;

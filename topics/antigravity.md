@@ -380,7 +380,9 @@ effects. Rejected native resume never falls back to `session/new` or replays
 queued input into another conversation.
 
 History comes from native file facts and `agy`'s brain log, with no ACP
-replay, YA shadow transcript or protobuf decoder. Resume uses ACP
+replay or YA shadow transcript; only unlogged `ERROR_MESSAGE` database rows
+(`step_type = 17`, such as `QUOTA_EXHAUSTED`) are decoded from
+`conversations/<id>.db`. Resume uses ACP
 `session/resume`, so a resumed session's earlier history is read from the
 log as well. Session summaries take their title from the summaries index, or
 for an untitled row from the log's first prompt, and start no `agy` (before
@@ -518,12 +520,19 @@ It never reads the shortened `transcript.jsonl`.
   `ERROR_MESSAGE` whose text contains it, as on a 1.5.14 cancel ("context
   canceled by user", then "API error (attempt 1): context canceled by
   user"), which shows one error. Any other pair shows both.
-- **What it no longer shows.** Steps that exist only in the conversation
-  database, which ACP replay showed: replies cut off when the owner was
-  stopped mid-response (1.5.14) and some quota errors. The step 3 census
-  found six such steps in five of twelve local conversations
-  ([census](antigravity-native-storage.md#comparison-with-acp-replay)). This
-  is the accepted cost of reading the log without decoding the database.
+- **What it no longer shows.** Database-only partial replies cut off when
+  the owner was stopped mid-response (1.5.14, `status` 6), which ACP replay
+  showed. Unlogged `ERROR_MESSAGE` (`step_type = 17`, e.g. HTTP 429
+  `QUOTA_EXHAUSTED`) steps are recovered read-only from `conversations/<id>.db`
+  (opened with `immutable=1` unless both `-wal` and `-shm` exist so cold reads
+  create no sidecars) across page step-index gaps (including behind a resumed
+  owner's boundary) and past the log's last step when `summary.stepCount`
+  indicates unlogged trailing steps, projected as `<id>:step-<n>` error rows
+  (deduplicated against logged rows and immediately preceding matching planner
+  errors), as well as at live turn settlement when `agy` ends a turn with no
+  trailing assistant text and no ACP error; missing, locked, or malformed
+  database payloads degrade to no recovered rows without failing the transcript
+  read.
 - **Children.** An `invoke_subagent` result is shown as the `spawn_agent`
   `{agent_id}` result that makes the row expandable with Open only when the
   child it names is a direct child of the conversation in the summaries

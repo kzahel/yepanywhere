@@ -88,6 +88,7 @@ import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
 import { AntigravityModeControl } from "./antigravity-permission-mode.js";
 import { AntigravitySubagentTracker } from "./antigravity-subagent-tracker.js";
+import { publishUnloggedAntigravityTurnErrors } from "../../sessions/antigravity-db-errors.js";
 import { readAntigravityMetadata } from "../../sessions/antigravity-metadata.js";
 import type {
   AntigravityTranscriptPosition,
@@ -1296,11 +1297,13 @@ export class AntigravityProvider implements AgentProvider {
             const previous = transcript.close();
             if (previous) publish(previous, activeTurnModel);
             activeTurnModel = resolvedModel;
+            transcript.resetTrailingAssistantText();
           }
+          const inputTimestamp = new Date().toISOString();
           activePromptScope = subagents?.beginPrompt(
             promptText,
             promptStartPosition,
-            { inputId },
+            { inputId, timestamp: inputTimestamp },
           );
           if (activePromptScope) turnPromptScopes.push(activePromptScope);
           activePromptCallIds = new Set<string>();
@@ -1309,7 +1312,7 @@ export class AntigravityProvider implements AgentProvider {
             type: "user",
             uuid: inputId,
             session_id: id,
-            timestamp: new Date().toISOString(),
+            timestamp: inputTimestamp,
             message: { role: "user", content: promptText },
           });
           // A turn's first prompt is sent only while idle: a split candidate.
@@ -1402,37 +1405,27 @@ export class AntigravityProvider implements AgentProvider {
           }
         }
         foregroundUpdate = undefined;
-        await subagents.drainPending();
-        // Retry any completed (non-failed) invoke_subagent call whose
-        // transcript.jsonl entry had not flushed yet when tool_call_update arrived.
-        for (const call of transcript.listSubagentCalls()) {
-          if (
-            call.completed &&
-            !call.failed &&
-            !subagents.isCallResolved(call.toolUseId)
-          ) {
-            const binding = callScopes.get(call.toolUseId);
-            subagents.resolveCall(
-              transcript,
-              call.toolUseId,
-              activeTurnModel,
-              true,
-              [],
-              binding?.scope ?? activePromptScope,
-              binding?.callIds,
-            );
-          }
+        await subagents.settleTurn(
+          transcript,
+          activeTurnModel,
+          activePromptScope,
+          callScopes,
+          turnPromptScopes,
+        );
+        if (
+          !failure &&
+          !signal.aborted &&
+          !transcript.endedWithAssistantText &&
+          controls.interrupts === interrupts
+        ) {
+          await publishUnloggedAntigravityTurnErrors(
+            namespace.storageScope,
+            id,
+            turnPromptScopes,
+            live,
+            publish,
+          );
         }
-        await subagents.drainPending();
-        // Verify and advance the anchor for every prompt submitted in this turn
-        // (including ordinary prompts with zero subagent calls) before cleanup.
-        for (const promptScope of turnPromptScopes) {
-          if (promptScope.verifiedUserStep === undefined) {
-            subagents.schedulePromptAnchorVerification(promptScope);
-          }
-        }
-        await subagents.drainPending();
-        subagents.releasePromptScopes(turnPromptScopes);
         await checkpoint?.settle(publish);
         while (updates.length) yield updates.shift()!;
         background.foregroundSettled(failure ? undefined : promptStartedAt);

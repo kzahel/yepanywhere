@@ -255,6 +255,49 @@ export class AntigravitySubagentTracker {
     }
   }
 
+  /**
+   * Drain pending subagent lookups, retry completed calls whose log entry
+   * flushed late, verify any remaining prompt anchors, and release scopes.
+   */
+  async settleTurn(
+    transcript: AntigravityTranscript,
+    activeTurnModel: string | undefined,
+    activePromptScope: AntigravityTurnScope | undefined,
+    callScopes: ReadonlyMap<
+      string,
+      { scope: AntigravityTurnScope | undefined; callIds: Set<string> }
+    >,
+    turnPromptScopes: readonly AntigravityTurnScope[],
+  ): Promise<void> {
+    await this.drainPending();
+    for (const call of transcript.listSubagentCalls()) {
+      if (
+        call.completed &&
+        !call.failed &&
+        !this.isCallResolved(call.toolUseId)
+      ) {
+        const binding = callScopes.get(call.toolUseId);
+        this.resolveCall(
+          transcript,
+          call.toolUseId,
+          activeTurnModel,
+          true,
+          [],
+          binding?.scope ?? activePromptScope,
+          binding?.callIds,
+        );
+      }
+    }
+    await this.drainPending();
+    for (const scope of turnPromptScopes) {
+      if (scope.verifiedUserStep === undefined) {
+        this.schedulePromptAnchorVerification(scope);
+      }
+    }
+    await this.drainPending();
+    this.releasePromptScopes(turnPromptScopes);
+  }
+
   isCallResolved(toolCallId: string): boolean {
     return this.resolvedSubagentToolCalls.has(toolCallId);
   }

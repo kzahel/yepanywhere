@@ -4,6 +4,7 @@ import {
   normalizeInvokeSubagentInput,
   summarizeFirstLine,
 } from "./antigravity-subagent-links.js";
+import { parseAntigravityUserRequest } from "./antigravity-user-request.js";
 
 /**
  * Projects `agy`'s brain log (`transcript_full.jsonl`) into the normalized
@@ -231,82 +232,6 @@ const SHAPES = new Map<string, Shape>([
   ],
 ]);
 const STRING_KEYS = new Set(["model", "content", "thinking", "error"]);
-const USER_OPEN = "<USER_REQUEST>\n";
-const USER_CLOSE = "\n</USER_REQUEST>";
-/** The blocks observed after a request, each at most once. */
-const USER_TRAILER =
-  /^(?:\n<ADDITIONAL_METADATA>\n(?:(?!<\/?ADDITIONAL_METADATA>)[\s\S])*\n<\/ADDITIONAL_METADATA>)?(?:\n<USER_SETTINGS_CHANGE>\n(?:(?!<\/?USER_SETTINGS_CHANGE>)[\s\S])*\n<\/USER_SETTINGS_CHANGE>)?$/;
-/**
- * How `agy` 1.5.13 and 1.5.14 end a prompt they clip in the log: they keep
- * the first 192,000 UTF-8 bytes of the wrapped request (cut at a character
- * boundary) and append this with the count of bytes dropped
- * (topics/antigravity-native-storage.md, "Clipped prompts").
- */
-const CLIP_BYTES = 192_000;
-const CLIP_MARK =
-  /\n<truncated ([1-9]\d{0,15}) bytes>\n\nNOTE: The output was truncated because it was too long\. Use a more targeted query or a smaller range to get the information you need\.$/;
-const TRAILER_BLOCKS = ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"];
-/**
- * The most that may follow a real close in a clipped record: the longest
- * trailer measured was 387 characters (metadata and settings blocks).
- */
-const CLIP_TRAILER_CHARS = 512;
-
-/**
- * Whether `rest`, what follows a closed request, is the start of the
- * observed trailer: whole blocks, then at most one cut inside a block.
- */
-function trailerStart(rest: string): boolean {
-  let at = 0;
-  for (const name of TRAILER_BLOCKS) {
-    const open = `\n<${name}>\n`;
-    const close = `\n</${name}>`;
-    const tail = rest.slice(at);
-    if (open.startsWith(tail)) return true;
-    if (!tail.startsWith(open)) continue;
-    const end = tail.indexOf(close, open.length);
-    const body = tail.slice(open.length, end < 0 ? undefined : end);
-    if (body.includes(`<${name}>`) || body.includes(`</${name}>`)) return false;
-    if (end < 0) return true;
-    at += end + close.length;
-  }
-  return at === rest.length;
-}
-
-/** A prompt `agy` clipped, in the measured form, or undefined. */
-function clippedRequest(
-  content: string,
-): { text: string; clipped?: number } | undefined {
-  const mark = CLIP_MARK.exec(content);
-  if (!mark) return undefined;
-  const kept = content.slice(0, mark.index);
-  const bytes = Buffer.byteLength(kept, "utf8");
-  if (
-    !kept.startsWith(USER_OPEN) ||
-    bytes > CLIP_BYTES ||
-    bytes < CLIP_BYTES - 3
-  )
-    return undefined;
-  // The request closed before the cut (only its trailer was clipped) when
-  // the last close is followed by no more than a trailer and reads as one;
-  // any other close is part of the pasted text.
-  const close = kept.lastIndexOf(USER_CLOSE);
-  const rest = close < 0 ? "" : kept.slice(close + USER_CLOSE.length);
-  if (
-    close >= USER_OPEN.length - 1 &&
-    rest.length <= CLIP_TRAILER_CHARS &&
-    trailerStart(rest)
-  )
-    return { text: kept.slice(USER_OPEN.length, close) };
-  // Cut inside the request, or inside its closing marker.
-  let text = kept.slice(USER_OPEN.length);
-  for (let length = USER_CLOSE.length - 1; length >= 2; length--)
-    if (text.endsWith(USER_CLOSE.slice(0, length))) {
-      text = text.slice(0, -length);
-      break;
-    }
-  return { text, clipped: Number(mark[1]) };
-}
 
 const SYSTEM_OPEN =
   "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n";
@@ -409,23 +334,10 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
   switch (type as RecordType) {
     case "USER_INPUT": {
       const content = text("content")!;
-      const clip = clippedRequest(content);
-      if (clip) return { ...base, type: "USER_INPUT", ...clip };
-      const close = content.lastIndexOf(USER_CLOSE);
-      if (
-        !content.startsWith(USER_OPEN) ||
-        close < USER_OPEN.length - 1 ||
-        !USER_TRAILER.test(content.slice(close + USER_CLOSE.length))
-      )
+      const parsed = parseAntigravityUserRequest(content);
+      if (!parsed)
         return { unknown: `${at} is not a USER_REQUEST in the observed form` };
-      return {
-        ...base,
-        type: "USER_INPUT",
-        text: content.slice(
-          USER_OPEN.length,
-          Math.max(close, USER_OPEN.length),
-        ),
-      };
+      return { ...base, type: "USER_INPUT", ...parsed };
     }
     case "PLANNER_RESPONSE": {
       const calls = (field("tool_calls") as unknown[] | undefined) ?? [];

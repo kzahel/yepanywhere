@@ -89,11 +89,17 @@ async function createSubagentFixture() {
   const writeTranscriptLog = async (
     parentId: string,
     lines: object[],
-    { replace = false } = {},
+    {
+      replace = false,
+      filename = "transcript.jsonl",
+    }: {
+      replace?: boolean;
+      filename?: "transcript.jsonl" | "transcript_full.jsonl";
+    } = {},
   ) => {
     const logsDir = join(brainDir, parentId, ".system_generated", "logs");
     await mkdir(logsDir, { recursive: true });
-    const transcriptPath = join(logsDir, "transcript.jsonl");
+    const transcriptPath = join(logsDir, filename);
     // Allocate the replacement while the original still owns its inode.
     const writePath = replace ? `${transcriptPath}.next` : transcriptPath;
     await writeFile(
@@ -2362,5 +2368,227 @@ process.exit(0);
     } finally {
       tracker.close();
     }
+  });
+
+  it("unwraps real agy USER_REQUEST envelopes with metadata and settings trailers when verifying live prompt anchors", async () => {
+    const f = await createSubagentFixture();
+    const promptText =
+      "Check status of worker session\nand include literal </USER_REQUEST> text";
+    const wrapped = [
+      "<USER_REQUEST>",
+      promptText,
+      "</USER_REQUEST>",
+      "<ADDITIONAL_METADATA>",
+      "The current local time is: 2026-12-10T09:29:27+01:00.",
+      "</ADDITIONAL_METADATA>",
+      "<USER_SETTINGS_CHANGE>",
+      "The user changed setting `Model Selection` from None to Gemini 4 Neon (High).",
+      "</USER_SETTINGS_CHANGE>",
+    ].join("\n");
+
+    const published: SDKMessage[] = [];
+    const controller = new AbortController();
+    const tracker = new AntigravitySubagentTracker({
+      sessionId: PARENT_ID,
+      storageScope: f.conversationsDir,
+      signal: controller.signal,
+      background: new AntigravityBackground(() => {}),
+      isInTurn: () => true,
+      publish: (msg) => published.push(msg),
+    });
+    try {
+      await tracker.initialize(false);
+      const startPos = await tracker.readStartPosition();
+      const scope = tracker.beginPrompt(promptText, startPos, {
+        inputId: "ya-delivery-uuid-real",
+        timestamp: "2026-12-10T08:29:27.000Z",
+      });
+      expect(scope).toBeDefined();
+      await f.writeTranscriptLog(PARENT_ID, [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:29:27Z",
+          content: wrapped,
+        },
+      ]);
+      tracker.schedulePromptAnchorVerification(scope!);
+      await tracker.drainPending();
+
+      expect(scope?.verifiedUserStep).toBe(0);
+      expect(published).toEqual([
+        {
+          type: "user",
+          uuid: "ya-delivery-uuid-real",
+          session_id: PARENT_ID,
+          timestamp: "2026-12-10T08:29:27.000Z",
+          inputMessageIds: [`${PARENT_ID}:step-0`],
+          durableMessageId: `${PARENT_ID}:step-0`,
+          message: { role: "user", content: promptText },
+        },
+      ]);
+    } finally {
+      tracker.close();
+    }
+  });
+
+  it("verifies compact-truncated USER_INPUT records via transcript_full.jsonl, including 192 KB clipped prompts", async () => {
+    const f = await createSubagentFixture();
+    // 1) Compact middle-truncation (>4 KiB) resolved against transcript_full.jsonl.
+    const longPrompt = `Start of long prompt:\n${"x".repeat(6_000)}\nEnd of long prompt.`;
+    const fullWrapped = `<USER_REQUEST>\n${longPrompt}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>`;
+    const compactContent = `${fullWrapped.slice(0, 2000)}\n<truncated ${Buffer.byteLength(fullWrapped) - 4000} bytes>\n${fullWrapped.slice(-2000)}`;
+
+    await f.writeTranscriptLog(PARENT_ID, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-10T08:30:00Z",
+        content: compactContent,
+        truncated_fields: ["content"],
+      },
+    ]);
+    await f.writeTranscriptLog(
+      PARENT_ID,
+      [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:30:00Z",
+          content: fullWrapped,
+        },
+      ],
+      { filename: "transcript_full.jsonl" },
+    );
+
+    const verifiedCompact = await readAntigravityTurnSubagentLaunches(
+      f.conversationsDir,
+      PARENT_ID,
+      {
+        afterStepExclusive: -1,
+        promptOffset: 0,
+        promptText: longPrompt,
+      },
+    );
+    expect(verifiedCompact.verifiedUserStep).toBe(0);
+
+    // 2) >192 KB clipped prompt in transcript_full.jsonl verified via prefix match.
+    const hugePrompt = `Huge prompt header\n${"z".repeat(195_000)}\nTail dropped by agy`;
+    const hugeWrapped = `<USER_REQUEST>\n${hugePrompt}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>`;
+    const kept192k = Buffer.from(hugeWrapped, "utf8")
+      .subarray(0, 192_000)
+      .toString("utf8");
+    const droppedBytes = Buffer.byteLength(hugeWrapped, "utf8") - 192_000;
+    const clippedFullContent = `${kept192k}\n<truncated ${droppedBytes} bytes>\n\nNOTE: The output was truncated because it was too long. Use a more targeted query or a smaller range to get the information you need.`;
+    const clippedCompactContent = `${clippedFullContent.slice(0, 2000)}\n<truncated 188000 bytes>\n${clippedFullContent.slice(-2000)}`;
+
+    await f.writeTranscriptLog(
+      PARENT_ID,
+      [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:30:00Z",
+          content: compactContent,
+          truncated_fields: ["content"],
+        },
+        {
+          step_index: 4,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:31:00Z",
+          content: clippedCompactContent,
+          truncated_fields: ["content"],
+        },
+      ],
+      { replace: true },
+    );
+    await f.writeTranscriptLog(
+      PARENT_ID,
+      [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:30:00Z",
+          content: fullWrapped,
+        },
+        {
+          step_index: 4,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-10T08:31:00Z",
+          content: clippedFullContent,
+        },
+      ],
+      { replace: true, filename: "transcript_full.jsonl" },
+    );
+
+    const verifiedClipped = await readAntigravityTurnSubagentLaunches(
+      f.conversationsDir,
+      PARENT_ID,
+      {
+        afterStepExclusive: 0,
+        promptOffset: 0,
+        promptText: hugePrompt,
+      },
+    );
+    expect(verifiedClipped.verifiedUserStep).toBe(4);
+  });
+
+  it("still rejects mismatched or malformed wrapped USER_INPUT prompts", async () => {
+    const f = await createSubagentFixture();
+    await f.writeTranscriptLog(PARENT_ID, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-10T08:32:00Z",
+        content:
+          "<USER_REQUEST>\nDifferent prompt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>",
+      },
+      {
+        step_index: 2,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-10T08:33:00Z",
+        content: "<USER_REQUEST>\nMissing closing tag",
+      },
+    ]);
+
+    const mismatched = await readAntigravityTurnSubagentLaunches(
+      f.conversationsDir,
+      PARENT_ID,
+      {
+        afterStepExclusive: -1,
+        promptOffset: 0,
+        promptText: "Expected prompt",
+      },
+    );
+    expect(mismatched.verifiedUserStep).toBeUndefined();
+
+    const malformed = await readAntigravityTurnSubagentLaunches(
+      f.conversationsDir,
+      PARENT_ID,
+      {
+        afterStepExclusive: 0,
+        promptOffset: 0,
+        promptText: "Missing closing tag",
+      },
+    );
+    expect(malformed.verifiedUserStep).toBeUndefined();
   });
 });

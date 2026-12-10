@@ -21,8 +21,10 @@ Recheck this document when qualifying a new `agy`.
 read-only census of the same host's store. Those numbers come from one macOS
 arm64 host too.
 
-Nothing here was learned by decoding protobuf. Statements about protobuf
-content are taken from T3's source and marked as such.
+Except for the narrow `step_type = 17` (`ERROR_MESSAGE`) wire layout documented
+under [What YA reads today](#what-ya-reads-today), nothing here was learned by
+decoding protobuf; other statements about protobuf content are taken from T3's
+source and marked as such.
 
 ## The layers
 
@@ -1299,13 +1301,16 @@ that group was a requirement of the standalone 1.4.5 bootstrap only.
 ## What YA reads today
 
 YA opens native files read-only, resolves them against the physical store
-root, and refuses a symlink that leaves it. It decodes no protobuf.
+root, and refuses a symlink that leaves it. Normal history comes solely from
+the brain log; the only protobuf decoding YA performs is the bounded
+`step_type = 17` (`ERROR_MESSAGE`) recovery in `antigravity-db-errors.ts`.
 
 | Reader | File | Purpose |
 | --- | --- | --- |
 | [Catalog adapter and metadata](../packages/server/src/sessions/antigravity-metadata.ts) | `conversations/<id>.db` and `-wal` file facts | Discovery and source versions. The database is never opened. |
 | [Summaries reader](../packages/server/src/sessions/antigravity-summaries.ts) | `conversation_summaries.db` | Project binding from the workspace, title, lineage and child settlement from bounded columns, and `step_count`, whose 0 marks a conversation with no log as never prompted. A conversation with no workspace row is not listed. |
 | [Log window](../packages/server/src/sessions/antigravity-log-window.ts) | `transcript_full.jsonl` | Cold history: pages, catch-up, children's and complete reads ([step 4](#serving-cold-history--plan-195-step-4)). |
+| [Unlogged DB errors](../packages/server/src/sessions/antigravity-db-errors.ts) | `conversations/<id>.db` (and `-wal`/`-shm` when both exist) | Bounded recovery of unlogged `step_type = 17` (`ERROR_MESSAGE`, e.g. `QUOTA_EXHAUSTED`) rows across page step-index gaps, behind resumed boundaries, past the log tail when `step_count` exceeds the last logged step, and at live turn settlement when no assistant text or ACP error arrived. |
 | `readAntigravityResumePoint` (log window) | `transcript_full.jsonl` | A resume's resume point: the latest page's last record when the page reads as known; for an unknown log, its last complete line when that line's head reads ([step 5](#resuming-from-the-log--plan-195-step-5), [step 8](#the-replay-fallback--plan-195-step-8)). |
 | [Split check](../packages/server/src/sdk/providers/antigravity-live-advance.ts) | `transcript_full.jsonl` | A live owner's stat at a prompt and, when it needs a move, bounded reads at that offset and the retired span's pages that prove a split point ([step 6](#live-memory--plan-195-step-6)). |
 | [Writer evidence](../packages/server/src/sessions/antigravity-writer-evidence.ts) | `conversations/<id>.db` and `-wal` file facts from the watcher; `transcript_full.jsonl` size and time from an open page's focused watch | Whether another program wrote a conversation ([step 7](#writers--plan-195-step-7)). Never opens the database or reads the log's content. |
@@ -1377,8 +1382,22 @@ The existing readers follow these constraints, and a new reader should too:
   [upgrade checks](native-provider-testing.md#checking-an-antigravity-upgrade-candidate)
   compare the projection with what `agy` replays, and catch that change
   before a version is qualified.
-- No protobuf decoding. The [provider contract](antigravity.md#identity-and-history)
-  rules it out, and field numbers would tie YA to one runtime's schema.
+- **Narrow `ERROR_MESSAGE` recovery.** Normal history stays log-only with no
+  general database decoder. The one bounded exception is unlogged
+  `step_type = 17` (`ERROR_MESSAGE`, e.g. HTTP 429 `QUOTA_EXHAUSTED`) rows in
+  `conversations/<id>.db`. Observed on two `QUOTA_EXHAUSTED` conversations
+  (2026-12-10, `steps` rows `idx = 29` and `idx = 26`, both `step_type = 17`,
+  `status = 3`), `conversation_summaries.step_count` included the unlogged step
+  (`30` and `27`) while `transcript_full.jsonl` stopped at the preceding step
+  (`28` and `25`); `step_payload` carries `f1 = 17`, `f4 = 3`, `f5.f1`
+  (protobuf `Timestamp` seconds/nanos, also present in `metadata.f1`), and
+  `f24.f3` (`f1` short message, `f2` full `RESOURCE_EXHAUSTED (code 429): ...`,
+  `f7 = 429`, `f9` fallback short error). YA opens `<id>.db` read-only with
+  `immutable=1` unless both `-wal` and `-shm` exist so cold reads never create
+  SQLite sidecars; if another writer opens the database concurrently while
+  `immutable=1` is in use, SQLite may fail the read or miss uncheckpointed WAL
+  frames, in which case YA degrades to `[]` (logging unexpected SQLite errors
+  once) without failing the log read.
 
 ## Open questions
 
