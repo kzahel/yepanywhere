@@ -898,5 +898,32 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       { requireTerminalStep: true },
     );
     expect(recoveredPublished).toEqual([]);
+
+    // User-cancelled trailing step_type=17 rows must not surface as terminal runtime status.
+    for (const cancelText of [
+      "API error (attempt 1): context canceled by user",
+      "The stream was interrupted.",
+    ]) {
+      const cancelFixture = await createConversationFixture({ stepCount: 2 });
+      cancelFixture.insertStep(
+        1,
+        17,
+        3,
+        buildErrorStepPayload({
+          stepType: 17,
+          status: 3,
+          seconds: 1796920800,
+          fullMsg: cancelText,
+        }),
+      );
+      cancelFixture.closeConvDb();
+      expect(
+        readAntigravityLatestTerminalStatus({
+          family: "antigravity",
+          id: parseNativeSessionId(CONV_ID),
+          storageScope: cancelFixture.conversationsDir,
+        }),
+      ).toBeNull();
+    }
   });
 });

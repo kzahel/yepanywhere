@@ -813,7 +813,7 @@ describe("Process", () => {
       controller.finish();
     });
 
-    it("normalizes Antigravity overloaded and network errors without structured RPC fields", async () => {
+    it("normalizes Antigravity overloaded (including HTTP 429 capacity) and network errors and ignores user cancels", async () => {
       vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
       const controller = createControllableIterator();
       const process = new Process(controller.iterator, {
@@ -825,10 +825,14 @@ describe("Process", () => {
         idleTimeoutMs: 100,
       });
 
+      // Google capacity errors can arrive as HTTP 429 + RESOURCE_EXHAUSTED + MODEL_CAPACITY_EXHAUSTED.
       controller.push({
         type: "error",
         session_id: "sess-agy-2",
-        error: "HTTP 503 MODEL_CAPACITY_EXHAUSTED",
+        error: "RESOURCE_EXHAUSTED (code 429): Model capacity exhausted",
+        antigravityHttpStatus: 429,
+        antigravityRpcStatus: "RESOURCE_EXHAUSTED",
+        antigravityRpcReason: "MODEL_CAPACITY_EXHAUSTED",
       });
       await waitFor(() => {
         expect(process.getInfo().providerRuntimeStatus?.reason).toBe(
@@ -847,6 +851,29 @@ describe("Process", () => {
       await waitFor(() => {
         expect(process.getInfo().providerRuntimeStatus?.reason).toBe("network");
       });
+
+      // Next user turn clears status; a subsequent user-cancel error must not set terminal status.
+      controller.push({
+        type: "user",
+        session_id: "sess-agy-2",
+        message: { role: "user", content: "retry" },
+      });
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus).toBeNull();
+      });
+      controller.push({
+        type: "error",
+        session_id: "sess-agy-2",
+        error: "API error (attempt 1): context canceled by user",
+      });
+      controller.push({
+        type: "result",
+        session_id: "sess-agy-2",
+      });
+      await waitFor(() => {
+        expect(process.state.type).toBe("idle");
+      });
+      expect(process.getInfo().providerRuntimeStatus).toBeNull();
 
       controller.finish();
     });

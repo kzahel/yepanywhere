@@ -383,37 +383,52 @@ export interface AntigravityTerminalErrorFields {
   quotaResetDelay?: string;
 }
 
+function isAntigravityUserCancelError(
+  fields: AntigravityTerminalErrorFields,
+): boolean {
+  if (fields.rpcStatus === "CANCELLED" || fields.rpcReason === "CANCELLED") {
+    return true;
+  }
+  const text = fields.shortMessage ?? fields.error;
+  return (
+    /\bcontext canceled by user\b|(?:\bError:\s*)?The stream was interrupted\.?$/i.test(
+      text,
+    ) ||
+    /\bcontext canceled by user\b|(?:\bError:\s*)?The stream was interrupted\.?$/i.test(
+      fields.error,
+    )
+  );
+}
+
 function normalizeAntigravityTerminalReason(
   fields: AntigravityTerminalErrorFields,
 ): ProviderRuntimeReason {
   const { httpStatus, rpcStatus, rpcReason, error } = fields;
-  if (
-    httpStatus === 429 ||
-    httpStatus === 402 ||
-    rpcReason === "QUOTA_EXHAUSTED" ||
-    rpcReason === "RATE_LIMIT_EXCEEDED" ||
-    rpcStatus === "RESOURCE_EXHAUSTED"
-  ) {
+  // Check specific Google RPC reasons before generic HTTP/RPC status because
+  // capacity exhaustion can arrive with HTTP 429 + RESOURCE_EXHAUSTED.
+  if (rpcReason === "MODEL_CAPACITY_EXHAUSTED") {
+    return "overloaded";
+  }
+  if (rpcReason === "QUOTA_EXHAUSTED" || rpcReason === "RATE_LIMIT_EXCEEDED") {
     return "rate_limit";
   }
   if (
     httpStatus === 529 ||
     httpStatus === 503 ||
-    rpcReason === "MODEL_CAPACITY_EXHAUSTED" ||
     rpcStatus === "UNAVAILABLE" ||
     rpcStatus === "OVERLOADED"
   ) {
     return "overloaded";
   }
-  if (httpStatus !== undefined && httpStatus >= 500) {
-    return "server_error";
-  }
   if (
-    /\bQUOTA_EXHAUSTED\b|\bRESOURCE_EXHAUSTED\b|\b(?:code|HTTP)\s+429\b|Individual quota reached/i.test(
-      error,
-    )
+    httpStatus === 429 ||
+    httpStatus === 402 ||
+    rpcStatus === "RESOURCE_EXHAUSTED"
   ) {
     return "rate_limit";
+  }
+  if (httpStatus !== undefined && httpStatus >= 500) {
+    return "server_error";
   }
   if (
     /\bMODEL_CAPACITY_EXHAUSTED\b|\b(?:code|HTTP)\s+(?:503|529)\b|\boverloaded\b/i.test(
@@ -421,6 +436,13 @@ function normalizeAntigravityTerminalReason(
     )
   ) {
     return "overloaded";
+  }
+  if (
+    /\bQUOTA_EXHAUSTED\b|\bRESOURCE_EXHAUSTED\b|\b(?:code|HTTP)\s+429\b|Individual quota reached/i.test(
+      error,
+    )
+  ) {
+    return "rate_limit";
   }
   if (/\b(?:code|HTTP)\s+5\d\d\b|\bINTERNAL\b/i.test(error)) {
     return "server_error";
@@ -453,7 +475,10 @@ export function buildAntigravityTerminalStatusFromFields(
   fields: AntigravityTerminalErrorFields,
   source: string,
   fallbackOccurredAt: string,
-): ProviderRuntimeTerminalStatus {
+): ProviderRuntimeTerminalStatus | null {
+  if (isAntigravityUserCancelError(fields)) {
+    return null;
+  }
   const displayMessage = fields.shortMessage ?? fields.error;
   const details = buildAntigravityTerminalDetails(fields, displayMessage);
   const occurredAt =

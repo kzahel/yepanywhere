@@ -448,37 +448,11 @@ export function readAntigravityDbErrorSteps(
     }
   }
 
-  let dbPath: string;
-  let hasWal: boolean;
-  let hasShm: boolean;
-  try {
-    const physicalScope = realpathSync(scope);
-    dbPath = join(physicalScope, `${conversationId}.db`);
-    if (!assertConversationFileInStoreSync(physicalScope, dbPath, false)) {
-      return [];
-    }
-    hasWal = assertConversationFileInStoreSync(
-      physicalScope,
-      `${dbPath}-wal`,
-      false,
-    );
-    hasShm = assertConversationFileInStoreSync(
-      physicalScope,
-      `${dbPath}-shm`,
-      false,
-    );
-  } catch {
-    return [];
-  }
-
   let db: SqliteDatabase | undefined;
   let stmt: SqliteStatement | undefined;
   try {
-    const driver = loadSqliteDriver();
-    if (!driver) return [];
-    const target =
-      hasWal && hasShm ? dbPath : `${pathToFileURL(dbPath).href}?immutable=1`;
-    db = driver.open(target, { readOnly: true });
+    db = openAntigravityConversationDbReadOnly(scope, conversationId);
+    if (!db) return [];
     stmt = db.prepare(
       `SELECT idx, step_payload, metadata
        FROM steps
@@ -586,7 +560,9 @@ function openAntigravityConversationDbReadOnly(
 /**
  * O(1) tail check on `conversations/<conversationId>.db`: returns the decoded
  * error step only when the latest recorded step in the conversation is a
- * `step_type = 17` (`ERROR_MESSAGE`) row. Never creates `-wal`/`-shm` sidecars.
+ * `step_type = 17` (`ERROR_MESSAGE`) row. Uses `CASE` so non-error payloads
+ * are never copied into JS, and opens cold DBs with `immutable=1` to avoid
+ * creating `-wal`/`-shm` sidecars.
  */
 export function readAntigravityLatestStepError(
   scope: string,
@@ -598,7 +574,9 @@ export function readAntigravityLatestStepError(
     db = openAntigravityConversationDbReadOnly(scope, conversationId);
     if (!db) return undefined;
     stmt = db.prepare(
-      `SELECT idx, step_type, step_payload, metadata
+      `SELECT idx, step_type,
+         CASE WHEN step_type = ? AND length(step_payload) <= ? THEN step_payload END AS step_payload,
+         CASE WHEN step_type = ? AND length(metadata) <= ? THEN metadata END AS metadata
        FROM steps
        ORDER BY idx DESC
        LIMIT 1`,
@@ -608,7 +586,12 @@ export function readAntigravityLatestStepError(
       step_type?: unknown;
       step_payload?: unknown;
       metadata?: unknown;
-    }>();
+    }>(
+      STEP_TYPE_ERROR_MESSAGE,
+      MAX_STEP_PAYLOAD_BYTES,
+      STEP_TYPE_ERROR_MESSAGE,
+      MAX_METADATA_BYTES,
+    );
     if (
       !row ||
       row.step_type !== STEP_TYPE_ERROR_MESSAGE ||
@@ -623,7 +606,14 @@ export function readAntigravityLatestStepError(
       row.metadata instanceof Uint8Array ? row.metadata : undefined,
     );
     return decoded ? { step: row.idx, ...decoded } : undefined;
-  } catch {
+  } catch (error) {
+    if (!loggedUnexpectedDbError) {
+      loggedUnexpectedDbError = true;
+      getLogger().warn(
+        { err: error, conversationId },
+        "Failed to read latest Antigravity DB error step",
+      );
+    }
     return undefined;
   } finally {
     try {

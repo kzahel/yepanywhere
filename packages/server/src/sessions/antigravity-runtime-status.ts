@@ -16,10 +16,10 @@ export function readAntigravityLatestTerminalStatus(
 ): ProviderRuntimeStatus {
   if (native.family !== "antigravity") return null;
   const step = readAntigravityLatestStepError(native.storageScope, native.id);
-  if (!step) return null;
+  if (!step?.timestamp) return null;
   return buildAntigravityTerminalStatusFromFields(
     step,
     "antigravity.db.error_step",
-    new Date().toISOString(),
+    step.timestamp,
   );
 }
