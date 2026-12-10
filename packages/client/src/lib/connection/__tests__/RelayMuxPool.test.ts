@@ -1,4 +1,3 @@
-// @vitest-environment node
 import {
   RELAY_CLIENT_MUX_V1_CAPABILITY,
   decodeRelayMuxDataFrame,
