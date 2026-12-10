@@ -68,6 +68,12 @@
   color: inherit;
 }
 
+.sectionHeaderAction {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
 /* A circled "?", so the control reads as help rather than stray text. */
 .sectionHelpMark {
   display: inline-grid;

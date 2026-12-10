@@ -209,7 +209,7 @@ across Read/Edit/ViewImage/WriteStdin and review-comment locations.
 `FileActionButton` supplies the wrapping mono link defaults for edit summaries.
 `size="inline"` keeps gallery chips at 0.78em without growing prose line boxes;
 `inline-icon` draws an 11 px path-copy icon. Both retain invisible 44 px coarse
-hit areas. `subdued` starts at 40% opacity and reveals on hover/focus/copy success.
+hit areas. `subdued` starts at 40% opacity and reveals on hover, focus, menu-open (`aria-expanded="true"`), or copy success.
 `CopyTextButton` uses Button/IconButton; success-outline feedback lasts 1.8 s.
 Prompt action slots and measured controls agree at 26 px fine / 36 px coarse,
 independent of prompt width. Math/render toggles use an opaque elevated surface

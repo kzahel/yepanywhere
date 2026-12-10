@@ -230,6 +230,7 @@ describe("MultiHostInboxPage", () => {
       active: [
         inboxItem("s1", {
           sessionTitle: "Alpha working",
+          updatedAt: new Date().toISOString(),
           activity: "in-turn",
           isStarred: true,
           providerPhase: {
@@ -301,6 +302,7 @@ describe("MultiHostInboxPage", () => {
       needsAttention: [
         inboxItem("s1", {
           sessionTitle: "Alpha s1",
+          updatedAt: new Date().toISOString(),
           nonHumanUserTurn: deliveredTurn,
           asyncQuestions: askedQuestions,
         }),
@@ -683,6 +685,89 @@ describe("MultiHostInboxPage", () => {
     );
     expect(screen.getByTestId("location").textContent).toBe("/-/inbox");
     open.mockRestore();
+  });
+
+  it("routes multi-select bulk actions and row menu metadata writes to each row's own host", async () => {
+    const alpha = makeHostState("alpha");
+    const beta = makeHostState("beta");
+    reportInbox(alpha, {
+      unread8h: [
+        inboxItem("shared-id", {
+          sessionTitle: "Alpha unread",
+          hasUnread: true,
+        }),
+      ],
+    });
+    reportInbox(beta, {
+      unread8h: [
+        inboxItem("shared-id", {
+          sessionTitle: "Beta unread",
+          hasUnread: true,
+        }),
+      ],
+    });
+
+    const currentFetch = vi.spyOn(
+      getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
+      "fetch",
+    );
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockResolvedValue({ marked: true, updated: true });
+    const betaFetch = vi
+      .spyOn(beta.runtime!.transport, "fetch")
+      .mockResolvedValue({ marked: true, updated: true });
+
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha, beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+
+    // Single-row menu Star writes to beta's runtime, never the current source.
+    const betaRow = hostRow("host-beta", "shared-id");
+    fireEvent.click(within(betaRow).getByLabelText("Session options"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Star" }));
+    });
+    expect(betaFetch).toHaveBeenCalledWith(
+      "/sessions/shared-id/metadata",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ starred: true }),
+      }),
+    );
+    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(currentFetch).not.toHaveBeenCalled();
+
+    // Multi-select both colliding rows via tier Select and bulk Mark read.
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select tier" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Mark read" }));
+    });
+    expect(alphaFetch).toHaveBeenCalledWith(
+      "/sessions/shared-id/mark-seen",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(betaFetch).toHaveBeenCalledWith(
+      "/sessions/shared-id/mark-seen",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(currentFetch).not.toHaveBeenCalled();
+
+    // Undo restores unread on both hosts independently.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    });
+    expect(alphaFetch).toHaveBeenCalledWith(
+      "/sessions/shared-id/mark-seen",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(betaFetch).toHaveBeenCalledWith(
+      "/sessions/shared-id/mark-seen",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(currentFetch).not.toHaveBeenCalled();
   });
 });
 

@@ -3,6 +3,7 @@ import pageStyles from "../layouts/PageLayout.module.css";
 import { useCallback, useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MULTI_HOST_STATUS_KEYS } from "../components/ActiveHostsDialog";
+import { BulkActionBar } from "../components/BulkActionBar";
 import {
   MultiHostHostMarker,
   MultiHostStatusDot,
@@ -10,6 +11,7 @@ import {
 import {
   InboxSessionRow,
   InboxTierSection,
+  InboxTierSelectButton,
   InboxTiers,
   TIER_CONFIGS,
   type TierConfig,
@@ -21,6 +23,10 @@ import { Banner } from "../components/ui/Banner";
 import { Button, buttonClassName } from "../components/ui/Button";
 import { useMultiHostWorkspace } from "../contexts/MultiHostWorkspaceContext";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
+import {
+  type SelectableInboxRow,
+  useInboxSelection,
+} from "../hooks/useInboxSelection";
 import { useMultiHostHostActions } from "../hooks/useMultiHostHostActions";
 import {
   useMultiHostInboxSources,
@@ -44,6 +50,7 @@ import {
   selectDefaultWorkspaceHost,
   setMultiHostSessionUnread,
   sharedMultiHostRelayUsernames,
+  updateMultiHostSessionMetadata,
 } from "../lib/multiHostInbox";
 import { relayRouteHostState } from "../lib/relayRouteHost";
 import {
@@ -64,14 +71,22 @@ function MultiHostInboxSessionRow({
   config,
   runtime,
   sharedRelayUsername,
+  isSelected,
+  isSelectionMode,
+  onSelect,
+  onStartSelect,
 }: {
   item: MultiHostInboxItem;
   config: TierConfig;
   runtime: YaSourceRuntime | null;
   /** Another saved host has this row's relay username. */
   sharedRelayUsername: boolean;
+  isSelected: boolean;
+  isSelectionMode: boolean;
+  onSelect: (key: string, selected: boolean, shiftKey?: boolean) => void;
+  onStartSelect: (key: string) => void;
 }) {
-  const { hostId, sessionId } = item;
+  const { hostId, sessionId, key } = item;
   const linkState = useMemo(() => relayRouteHostState(hostId), [hostId]);
   const source = useMemo(() => multiHostInboxRowSource(item), [item]);
   const onSetUnread = useMemo(
@@ -81,6 +96,26 @@ function MultiHostInboxSessionRow({
             setMultiHostSessionUnread(runtime, sessionId, unread)
         : undefined,
     [runtime, sessionId],
+  );
+  const onUpdateMetadata = useMemo(
+    () =>
+      runtime
+        ? (updates: {
+            title?: string;
+            archived?: boolean;
+            starred?: boolean;
+          }) => updateMultiHostSessionMetadata(runtime, sessionId, updates)
+        : undefined,
+    [runtime, sessionId],
+  );
+  const handleSelect = useCallback(
+    (_sessionId: string, selected: boolean, shiftKey?: boolean) =>
+      onSelect(key, selected, shiftKey),
+    [key, onSelect],
+  );
+  const handleStartSelect = useCallback(
+    () => onStartSelect(key),
+    [key, onStartSelect],
   );
   const onNavigate = useCallback(
     () => recordLastActiveWorkspaceHost(hostId),
@@ -103,6 +138,11 @@ function MultiHostInboxSessionRow({
       hostInLinks={sharedRelayUsername}
       source={source}
       onSetUnread={onSetUnread}
+      onUpdateMetadata={onUpdateMetadata}
+      isSelected={isSelected}
+      isSelectionMode={isSelectionMode}
+      onSelect={runtime ? handleSelect : undefined}
+      onStartSelect={runtime ? handleStartSelect : undefined}
       onNavigate={onNavigate}
       rowAttributes={{
         "data-multi-host-row": item.key,
@@ -141,6 +181,72 @@ function MultiHostInboxContent() {
   );
   const totals = useMemo(() => countMultiHostInbox(sources), [sources]);
   const shownCount = countMultiHostSections(sections);
+
+  const selectableRows = useMemo((): Array<
+    SelectableInboxRow & { item: MultiHostInboxItem; runtime: YaSourceRuntime }
+  > => {
+    const rows: Array<
+      SelectableInboxRow & {
+        item: MultiHostInboxItem;
+        runtime: YaSourceRuntime;
+      }
+    > = [];
+    for (const config of TIER_CONFIGS) {
+      const isActive =
+        config.key === "needsAttention" ||
+        config.key === "active" ||
+        config.key === "background";
+      for (const item of sections[config.key]) {
+        const runtime = runtimeByHostId.get(item.hostId);
+        if (!runtime) continue;
+        rows.push({
+          key: item.key,
+          item,
+          runtime,
+          hasUnread: item.hasUnread,
+          isStarred: item.isStarred,
+          isActive,
+        });
+      }
+    }
+    return rows;
+  }, [runtimeByHostId, sections]);
+
+  const setMultiHostUnread = useCallback(
+    async (
+      row: SelectableInboxRow & {
+        item: MultiHostInboxItem;
+        runtime: YaSourceRuntime;
+      },
+      unread: boolean,
+    ) => {
+      await setMultiHostSessionUnread(row.runtime, row.item.sessionId, unread);
+    },
+    [],
+  );
+
+  const updateMultiHostMetadata = useCallback(
+    async (
+      row: SelectableInboxRow & {
+        item: MultiHostInboxItem;
+        runtime: YaSourceRuntime;
+      },
+      updates: { starred?: boolean; archived?: boolean },
+    ) => {
+      await updateMultiHostSessionMetadata(
+        row.runtime,
+        row.item.sessionId,
+        updates,
+      );
+    },
+    [],
+  );
+
+  const selection = useInboxSelection({
+    orderedItems: selectableRows,
+    setUnread: setMultiHostUnread,
+    updateMetadata: updateMultiHostMetadata,
+  });
 
   const setFilter = useCallback(
     (hostId: string | null) => {
@@ -185,7 +291,11 @@ function MultiHostInboxContent() {
 
   return (
     <main className={pageStyles.pageScrollContainer} data-page-scroll-container>
-      <div className={`${pageStyles.pageContentInner} ${styles.root}`}>
+      <div
+        className={`${pageStyles.pageContentInner} ${styles.root} ${
+          selection.selectedItems.length > 0 ? styles.withBulkBar : ""
+        }`}
+      >
         <div className={styles.toolbar}>
           <fieldset
             className={styles.chips}
@@ -241,6 +351,26 @@ function MultiHostInboxContent() {
             })}
           </fieldset>
           <div className={styles.toolbarActions}>
+            <Button
+              size="small"
+              variant={selection.selectionMode ? "primary" : "secondary"}
+              aria-pressed={selection.selectionMode}
+              disabled={
+                selection.pending ||
+                (!selection.selectionMode && selectableRows.length === 0)
+              }
+              onClick={() => {
+                if (selection.selectionMode) {
+                  selection.exitSelectionMode();
+                } else {
+                  selection.enterSelectionMode();
+                }
+              }}
+            >
+              {selection.selectionMode
+                ? t("inboxSelectDone")
+                : t("inboxSelect")}
+            </Button>
             <Button
               size="small"
               variant="ghost"
@@ -328,6 +458,40 @@ function MultiHostInboxContent() {
           </Banner>
         )}
 
+        {selection.actionError && (
+          <Banner
+            tone="error"
+            compact
+            className={styles.actionBanner}
+            onDismiss={selection.dismissError}
+            dismissLabel={t("inboxUndoDismiss")}
+          >
+            {selection.actionError}
+          </Banner>
+        )}
+
+        {selection.undoState && (
+          <Banner
+            tone="info"
+            compact
+            className={styles.actionBanner}
+            actions={
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={selection.pending}
+                onClick={() => void selection.runUndo()}
+              >
+                {t("inboxUndo")}
+              </Button>
+            }
+            onDismiss={selection.dismissUndo}
+            dismissLabel={t("inboxUndoDismiss")}
+          >
+            {selection.undoState.message}
+          </Banner>
+        )}
+
         {snapshot.hosts.length === 0 ? (
           <div className={styles.empty} data-multi-host-inbox-empty>
             <h3>{t("multiHostInboxNoHostsTitle")}</h3>
@@ -353,12 +517,25 @@ function MultiHostInboxContent() {
           <InboxTiers>
             {TIER_CONFIGS.map((config) => {
               const items = sections[config.key];
+              const tierKeys = items
+                .filter((item) => runtimeByHostId.has(item.hostId))
+                .map((item) => item.key);
               return (
                 <InboxTierSection
                   key={config.key}
                   config={config}
                   count={items.length}
                   sectionAttributes={{ "data-multi-host-section": config.key }}
+                  headerAction={
+                    selection.selectionMode && tierKeys.length > 0 ? (
+                      <InboxTierSelectButton
+                        tierKeys={tierKeys}
+                        selectedKeys={selection.selectedKeys}
+                        onToggleTier={selection.toggleTier}
+                        disabled={selection.pending}
+                      />
+                    ) : undefined
+                  }
                 >
                   {items.map((item) => (
                     <MultiHostInboxSessionRow
@@ -369,6 +546,10 @@ function MultiHostInboxContent() {
                       sharedRelayUsername={sharedRelayUsernames.has(
                         item.relayUsername,
                       )}
+                      isSelected={selection.selectedKeys.has(item.key)}
+                      isSelectionMode={selection.selectionMode}
+                      onSelect={selection.toggleItem}
+                      onStartSelect={selection.enterSelectionWith}
                     />
                   ))}
                 </InboxTierSection>
@@ -377,6 +558,24 @@ function MultiHostInboxContent() {
           </InboxTiers>
         )}
       </div>
+      <BulkActionBar
+        prioritizeMarkRead
+        selectedCount={selection.selectedItems.length}
+        onArchive={() => selection.applyAction("archive")}
+        onUnarchive={async () => {}}
+        onStar={() => selection.applyAction("star")}
+        onUnstar={() => selection.applyAction("unstar")}
+        onMarkRead={() => selection.applyAction("read")}
+        onMarkUnread={() => selection.applyAction("unread")}
+        onClearSelection={selection.exitSelectionMode}
+        isPending={selection.pending}
+        canArchive={selection.selectedItems.length > 0}
+        canUnarchive={false}
+        canStar={selection.selectedItems.some((item) => !item.isStarred)}
+        canUnstar={selection.selectedItems.some((item) => item.isStarred)}
+        canMarkRead={selection.selectedItems.some((item) => item.hasUnread)}
+        canMarkUnread={selection.selectedItems.some((item) => !item.hasUnread)}
+      />
     </main>
   );
 }

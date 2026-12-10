@@ -29,6 +29,10 @@ const {
   mockUseProjectQueues,
   mockUseProjectQueuedSessionIds,
   mockListReviewInbox,
+  mockMarkSessionSeen,
+  mockMarkSessionUnread,
+  mockUpdateSessionMetadata,
+  mockConfirmDialog,
   projectQueueItems,
   queuedSessionIds,
   versionState,
@@ -41,6 +45,18 @@ const {
   mockUseProjectQueues: vi.fn(),
   mockUseProjectQueuedSessionIds: vi.fn(),
   mockListReviewInbox: vi.fn(),
+  mockMarkSessionSeen: vi.fn<
+    (...args: unknown[]) => Promise<{ marked: boolean }>
+  >(async () => ({ marked: true })),
+  mockMarkSessionUnread: vi.fn<
+    (...args: unknown[]) => Promise<{ marked: boolean }>
+  >(async () => ({ marked: true })),
+  mockUpdateSessionMetadata: vi.fn<
+    (...args: unknown[]) => Promise<{ updated: boolean }>
+  >(async () => ({ updated: true })),
+  mockConfirmDialog: vi.fn<(...args: unknown[]) => Promise<boolean>>(
+    async () => true,
+  ),
   versionState: {
     version: { capabilities: [] as string[] } as {
       capabilities?: string[];
@@ -70,11 +86,19 @@ const {
 vi.mock("../../api/client", () => ({
   api: {
     listReviewInbox: (...args: unknown[]) => mockListReviewInbox(...args),
+    markSessionSeen: (...args: unknown[]) => mockMarkSessionSeen(...args),
+    markSessionUnread: (...args: unknown[]) => mockMarkSessionUnread(...args),
+    updateSessionMetadata: (...args: unknown[]) =>
+      mockUpdateSessionMetadata(...args),
   },
 }));
 
 vi.mock("../../lib/activityBus", () => ({
-  activityBus: { on: () => () => {} },
+  activityBus: { on: () => () => {}, emitLocal: vi.fn() },
+}));
+
+vi.mock("../ui/ConfirmDialog", () => ({
+  confirmDialog: (...args: unknown[]) => mockConfirmDialog(...args),
 }));
 
 vi.mock("../../contexts/InboxContext", () => ({
@@ -163,7 +187,11 @@ vi.mock("../SessionListItem", () => ({
     hasCustomTitle,
     hasDraft,
     hasProjectQueue,
+    isSelected,
+    isSelectionMode,
     isStarred,
+    onSelect,
+    onStartSelect,
     sessionId,
     showActivityIndicator,
     title,
@@ -172,12 +200,34 @@ vi.mock("../SessionListItem", () => ({
     hasCustomTitle?: boolean;
     hasDraft?: boolean;
     hasProjectQueue?: boolean;
+    isSelected?: boolean;
+    isSelectionMode?: boolean;
     isStarred?: boolean;
+    onSelect?: (id: string, checked: boolean, shiftKey?: boolean) => void;
+    onStartSelect?: (id: string) => void;
     sessionId: string;
     showActivityIndicator?: boolean;
     title: string;
   }) => (
-    <li data-testid={`session-${sessionId}`}>
+    <li
+      data-testid={`session-${sessionId}`}
+      data-selected={isSelected ? "true" : undefined}
+    >
+      {isSelectionMode && onSelect ? (
+        <input
+          type="checkbox"
+          aria-label={`Select ${title}`}
+          checked={Boolean(isSelected)}
+          onChange={(e) => onSelect(sessionId, e.target.checked)}
+        />
+      ) : null}
+      {!isSelectionMode && onStartSelect ? (
+        <button
+          type="button"
+          aria-label={`Start select ${sessionId}`}
+          onClick={() => onStartSelect(sessionId)}
+        />
+      ) : null}
       {title}
       {showActivityIndicator && activity === "in-turn" ? (
         <span data-testid={`thinking-${sessionId}`}>Thinking</span>
@@ -680,5 +730,161 @@ describe("InboxContent", () => {
         .getByRole("link", { name: "sourceReviewOutcomeSession" })
         .getAttribute("href"),
     ).toBe("/projects/project-1/sessions/session-1");
+  });
+
+  it("supports tier selection, bulk Mark read with Undo, and active-archive confirmation", async () => {
+    mockMarkSessionSeen.mockClear();
+    mockMarkSessionUnread.mockClear();
+    mockUpdateSessionMetadata.mockClear();
+    mockConfirmDialog.mockClear();
+    mockRefresh.mockClear();
+
+    inboxState.active = [
+      { ...makeInboxItem("act-1", "project-1"), activity: "in-turn" },
+    ];
+    inboxState.unread8h = [
+      makeInboxItem("u1", "project-1"),
+      makeInboxItem("u2", "project-1"),
+    ];
+
+    renderInbox(<InboxContent projects={[makeProject("project-1")]} />);
+
+    // Enter selection mode from toolbar and select the entire Unread (8h) tier.
+    fireEvent.click(screen.getByRole("button", { name: "inboxSelect" }));
+    const selectTierButtons = screen.getAllByRole("button", {
+      name: "inboxSelectTier",
+    });
+    // Second Select tier button belongs to Unread (8h) (first is Active).
+    fireEvent.click(selectTierButtons[1]!);
+
+    expect(screen.getByText("bulkSelectedCount")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "bulkMarkRead" }));
+    });
+
+    expect(mockMarkSessionSeen).toHaveBeenCalledWith("u1");
+    expect(mockMarkSessionSeen).toHaveBeenCalledWith("u2");
+    expect(mockRefresh).toHaveBeenCalled();
+    // Selection exits and Undo banner appears.
+    expect(
+      screen.queryByRole("button", { name: "inboxSelectDone" }),
+    ).toBeNull();
+    expect(screen.getByText("inboxBulkMarkedReadMany")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "inboxUndo" }));
+    });
+    expect(mockMarkSessionUnread).toHaveBeenCalledWith("u1");
+    expect(mockMarkSessionUnread).toHaveBeenCalledWith("u2");
+
+    // Archiving an active session prompts for confirmation and aborts on cancel.
+    mockConfirmDialog.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Start select act-1" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "bulkArchive" }));
+    });
+    expect(mockConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSessionMetadata).not.toHaveBeenCalled();
+  });
+
+  it("prunes vanished rows from selection when the project filter hides them", async () => {
+    mockMarkSessionSeen.mockClear();
+    inboxState.unread8h = [
+      makeInboxItem("p1-s1", "project-1"),
+      makeInboxItem("p2-s1", "project-2"),
+    ];
+
+    const view = renderInbox(
+      <InboxContent
+        projects={[makeProject("project-1"), makeProject("project-2")]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "inboxSelect" }));
+    fireEvent.click(screen.getByRole("button", { name: "inboxSelectTier" }));
+
+    // Narrow to project-1: p2-s1 disappears and must not be mutated.
+    view.rerender(
+      <MemoryRouter>
+        <InboxContent
+          projectId="project-1"
+          projects={[makeProject("project-1"), makeProject("project-2")]}
+        />
+      </MemoryRouter>,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "bulkMarkRead" }));
+    });
+
+    expect(mockMarkSessionSeen).toHaveBeenCalledTimes(1);
+    expect(mockMarkSessionSeen).toHaveBeenCalledWith("p1-s1");
+  });
+
+  it("records Undo for succeeded rows on partial failure and keeps pruned keys cleared on return", async () => {
+    mockMarkSessionSeen.mockClear();
+    mockMarkSessionUnread.mockClear();
+    inboxState.unread8h = [
+      makeInboxItem("ok-1", "project-1"),
+      makeInboxItem("fail-2", "project-2"),
+    ];
+
+    const view = renderInbox(
+      <InboxContent
+        projects={[makeProject("project-1"), makeProject("project-2")]}
+      />,
+    );
+
+    // Select both, hide fail-2 via project filter, then restore all projects:
+    // fail-2 must remain pruned rather than resurrecting as selected.
+    fireEvent.click(screen.getByRole("button", { name: "inboxSelect" }));
+    fireEvent.click(screen.getByRole("button", { name: "inboxSelectTier" }));
+    view.rerender(
+      <MemoryRouter>
+        <InboxContent
+          projectId="project-1"
+          projects={[makeProject("project-1"), makeProject("project-2")]}
+        />
+      </MemoryRouter>,
+    );
+    view.rerender(
+      <MemoryRouter>
+        <InboxContent
+          projects={[makeProject("project-1"), makeProject("project-2")]}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByTestId("session-fail-2").getAttribute("data-selected"),
+    ).toBeNull();
+
+    // Now select both again and fail only fail-2: ok-1 still gets Undo and fail-2 stays selected.
+    fireEvent.click(
+      screen.getByRole("button", { name: "inboxSelectTierRest" }),
+    );
+    mockMarkSessionSeen.mockImplementation(async (id: unknown) => {
+      if (id === "fail-2") throw new Error("disk busy");
+      return { marked: true };
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "bulkMarkRead" }));
+    });
+
+    expect(screen.getByText("inboxBulkMarkedReadOne")).toBeTruthy();
+    expect(screen.getByText("inboxBulkActionPartialFailed")).toBeTruthy();
+    expect(
+      screen.getByTestId("session-fail-2").getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("session-ok-1").getAttribute("data-selected"),
+    ).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "inboxUndo" }));
+    });
+    expect(mockMarkSessionUnread).toHaveBeenCalledTimes(1);
+    expect(mockMarkSessionUnread).toHaveBeenCalledWith("ok-1");
   });
 });

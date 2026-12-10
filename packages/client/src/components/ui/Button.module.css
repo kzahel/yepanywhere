@@ -349,7 +349,12 @@
 .button.subdued {
   opacity: 0.4;
 }
-.button.subdued:is(:hover, :focus-visible, .successOutline) {
+.button.subdued:is(
+  :hover,
+  :focus-visible,
+  [aria-expanded="true"],
+  .successOutline
+) {
   opacity: 1;
 }
 .elevated.attentionOutline {

@@ -1520,4 +1520,135 @@ describe("SessionListItem links", () => {
     expect(contextEvent.defaultPrevented).toBe(true);
     expect(writeText).toHaveBeenCalledWith("antigravity/agy-5f8");
   });
+
+  it("renders quiet top-right card actions with tucked mail flag and supports hover/menu/long-press selection", async () => {
+    vi.useFakeTimers();
+    const observe = vi.spyOn(turnHook, "useNonHumanUserTurn").mockReturnValue({
+      messageId: "turn-9",
+      timestamp: "2026-12-09T12:00:00.000Z",
+      sourceSessionId: "sender-1",
+    });
+    const onStartSelect = vi.fn();
+    const onSelect = vi.fn();
+
+    try {
+      const { rerender } = render(
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/inbox"]}>
+            <Routes>
+              <Route
+                path="/inbox"
+                element={
+                  <ul>
+                    <SessionListItem
+                      sessionId="card-1"
+                      projectId="project-1"
+                      title="Inbox card without provider"
+                      hasUnread
+                      mode="card"
+                      onStartSelect={onStartSelect}
+                    />
+                  </ul>
+                }
+              />
+              <Route path="*" element={<LocationProbe />} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      // Menu renders in card mode even when provider is omitted, and mail flag
+      // sits inside the top-right action cluster rather than outside the card.
+      const actions = document.querySelector("[data-session-card-actions]");
+      expect(actions).toBeTruthy();
+      expect(
+        actions?.querySelector('[aria-label="Session options"]'),
+      ).toBeTruthy();
+      expect(
+        actions?.querySelector(
+          'a[aria-label="Open message from another session"]',
+        ),
+      ).toBeTruthy();
+
+      // Hover-revealed select button enters selection mode for this card.
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Select Inbox card without provider",
+        }),
+      );
+      expect(onStartSelect).toHaveBeenCalledWith("card-1");
+
+      // Menu also offers Select.
+      fireEvent.click(screen.getByLabelText("Session options"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Select" }));
+      expect(onStartSelect).toHaveBeenCalledTimes(2);
+
+      // Touch long-press on a card with onStartSelect enters selection mode
+      // instead of navigating.
+      const link = screen.getByRole("link", {
+        name: /Inbox card without provider/,
+      });
+      fireEvent.pointerDown(link, {
+        pointerType: "touch",
+        button: 0,
+        clientX: 20,
+        clientY: 20,
+      });
+      act(() => {
+        vi.advanceTimersByTime(550);
+      });
+      fireEvent.pointerUp(link, { pointerType: "touch" });
+      fireEvent.click(link);
+      expect(onStartSelect).toHaveBeenCalledTimes(3);
+
+      // In selection mode, clicking anywhere on the card toggles selection and
+      // forwards Shift for range select without navigating.
+      rerender(
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/inbox"]}>
+            <Routes>
+              <Route
+                path="/inbox"
+                element={
+                  <ul>
+                    <SessionListItem
+                      sessionId="card-1"
+                      projectId="project-1"
+                      title="Inbox card without provider"
+                      hasUnread
+                      mode="card"
+                      isSelectionMode
+                      isSelected={false}
+                      onSelect={onSelect}
+                      onStartSelect={onStartSelect}
+                    />
+                  </ul>
+                }
+              />
+              <Route path="*" element={<LocationProbe />} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      fireEvent.click(
+        screen.getByRole("link", { name: /Inbox card without provider/ }),
+        { shiftKey: true },
+      );
+      expect(onSelect).toHaveBeenCalledWith("card-1", true, true);
+      expect(screen.queryByLabelText("location")).toBeNull();
+
+      // Clicking the tucked mail envelope in selection mode also toggles instead
+      // of navigating away and discarding the selection.
+      fireEvent.click(
+        screen.getByRole("link", {
+          name: "Open message from another session",
+        }),
+      );
+      expect(onSelect).toHaveBeenCalledWith("card-1", true, false);
+      expect(screen.queryByLabelText("location")).toBeNull();
+    } finally {
+      observe.mockRestore();
+    }
+  });
 });

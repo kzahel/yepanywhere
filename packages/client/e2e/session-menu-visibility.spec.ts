@@ -40,11 +40,13 @@ for (const touch of [false, true]) {
     try {
       await page.goto(`${base}e2e/fixtures/session-menu.html`);
       const rows = page.locator("[data-session-list-item]");
-      const menus = page.locator("[data-session-menu]");
+      const compactRows = page.locator("[data-session-list-item--compact]");
+      const compactMenus = compactRows.locator("[data-session-menu]");
       await expect(rows).toHaveCount(17);
+      await expect(compactRows).toHaveCount(16);
       await expect
         .poll(() =>
-          menus.evaluateAll((elements) =>
+          compactMenus.evaluateAll((elements) =>
             elements.every(
               (element) => getComputedStyle(element).opacity === "0",
             ),
@@ -56,9 +58,9 @@ for (const touch of [false, true]) {
         `session-menu-${testInfo.project.name}-${touch ? "phone" : "desktop"}`,
       );
 
-      const first = rows.first();
+      const first = compactRows.first();
       const firstMenu = first.locator("[data-session-menu]");
-      const secondMenu = rows.nth(1).locator("[data-session-menu]");
+      const secondMenu = compactRows.nth(1).locator("[data-session-menu]");
       if (touch) {
         // Keyboard-style focus reveals the row's menu without emulated hover.
         await first.locator("[data-session-list-item__link]").focus();
@@ -77,23 +79,28 @@ for (const touch of [false, true]) {
       await page.mouse.move(350, 10);
       await expect(firstMenu).toHaveCSS("opacity", "0");
 
-      const target = rows.nth(1).locator("[data-session-list-item__link]");
+      const target = compactRows
+        .nth(1)
+        .locator("[data-session-list-item__link]");
       if (touch) await target.tap({ position: { x: 40, y: 20 } });
       else await target.click({ position: { x: 40, y: 20 } });
       await expect(page.getByLabel("Opened session")).toHaveText(
         "/projects/project/sessions/session-1",
       );
-      // Focus on the card's own trigger keeps it revealed. (WebKit's default
-      // Tab traversal skips links and buttons, and it does not treat a
-      // programmatic link focus after a pointer press as focus-visible, so
-      // focus the trigger directly in both engines.)
-      const cardTrigger = rows.last().locator("[data-session-menu-trigger]");
-      await cardTrigger.focus();
-      await expect(cardTrigger).toBeFocused();
-      await expect(rows.last().locator("[data-session-menu]")).toHaveCSS(
+      // Card rows keep their top-right menu trigger visibly tappable at rest.
+      const cardRow = page.locator("[data-session-list-item--card]");
+      const cardTrigger = cardRow.locator("[data-session-menu-trigger]");
+      await expect(cardTrigger).toBeVisible();
+      await expect(cardRow.locator("[data-session-menu]")).toHaveCSS(
         "opacity",
         "1",
       );
+      await cardTrigger.click();
+      await expect(cardRow.locator("[data-session-menu]")).toHaveAttribute(
+        "data-session-menu-open",
+        "true",
+      );
+      await expect(page.getByRole("menu")).toBeVisible();
       expect(errors).toEqual([]);
     } finally {
       await context.close();

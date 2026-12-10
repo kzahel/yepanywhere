@@ -32,16 +32,17 @@ export interface SessionMenuProps {
   provider?: string;
   /** Process ID if session has an active process (enables terminate option) */
   processId?: string;
-  onToggleStar: () => void | Promise<void>;
+  onToggleStar?: () => void | Promise<void>;
   /** The session's current sidebar category, if any. */
   sidebarCategory?: string;
   /** Existing categories to offer, besides creating a new one. */
   sidebarCategoryNames?: readonly string[];
   /** File the session under a category, or none with null. Omit to hide. */
   onSetSidebarCategory?: (category: string | null) => void | Promise<void>;
-  onToggleArchive: () => void | Promise<void>;
+  onToggleArchive?: () => void | Promise<void>;
   onToggleRead?: () => void | Promise<void>;
-  onRename: () => void;
+  onSelectSession?: () => void;
+  onRename?: () => void;
   /** Open Session Info directly, without visiting model configuration. */
   onShowInfo?: () => void;
   /** Generate and apply a title through the provider helper flow. */
@@ -93,6 +94,8 @@ export interface SessionMenuProps {
   additionalItems?: (close: () => void) => ReactNode;
   triggerClassName?: string;
   triggerSize?: ButtonSize;
+  /** Render the trigger at quiet subdued contrast until hovered/focused/open. */
+  triggerSubdued?: boolean;
   /** Additional class for the wrapper */
   className?: string;
   /** Remove the trigger from layout so its caller can overlay it on a row. */
@@ -121,6 +124,7 @@ export function SessionMenu({
   onSetSidebarCategory,
   onToggleArchive,
   onToggleRead,
+  onSelectSession,
   onRename,
   onShowInfo,
   onGenerateTitle,
@@ -146,6 +150,7 @@ export function SessionMenu({
   additionalItems,
   triggerClassName,
   triggerSize = "small",
+  triggerSubdued = false,
   useEllipsisIcon = false,
   className = "",
   overlayTrigger = false,
@@ -276,6 +281,7 @@ export function SessionMenu({
       <IconButton
         {...menu.triggerProps}
         size={triggerSize}
+        subdued={triggerSubdued}
         label={t("sessionMenuOptions")}
         className={["", triggerClassName].filter(Boolean).join(" ")}
         data-session-menu-trigger=""
@@ -347,24 +353,49 @@ export function SessionMenu({
             {t("sessionInfoShortcut")}
           </MenuItem>
         )}
-        <MenuItem
-          icon={
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill={isStarred ? "currentColor" : "none"}
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-            </svg>
-          }
-          onSelect={() => handleAction(onToggleStar)}
-        >
-          {isStarred ? t("sessionMenuUnstar") : t("sessionMenuStar")}
-        </MenuItem>
+        {onSelectSession && (
+          <MenuItem
+            icon={
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <polyline points="8 12 11 15 16 9" />
+              </svg>
+            }
+            onSelect={() => handleAction(onSelectSession)}
+          >
+            {t("sessionMenuSelect")}
+          </MenuItem>
+        )}
+        {onToggleStar && (
+          <MenuItem
+            icon={
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill={isStarred ? "currentColor" : "none"}
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+              </svg>
+            }
+            onSelect={() => handleAction(onToggleStar)}
+          >
+            {isStarred ? t("sessionMenuUnstar") : t("sessionMenuStar")}
+          </MenuItem>
+        )}
         {onSetSidebarCategory && (
           <>
             <MenuItem
@@ -481,25 +512,27 @@ export function SessionMenu({
             )}
           </>
         )}
-        <MenuItem
-          icon={
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-            </svg>
-          }
-          onSelect={() => handleAction(onRename)}
-        >
-          {t("sessionMenuRename")}
-        </MenuItem>
+        {onRename && (
+          <MenuItem
+            icon={
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            }
+            onSelect={() => handleAction(onRename)}
+          >
+            {t("sessionMenuRename")}
+          </MenuItem>
+        )}
         {onOpenNewTab && (
           <MenuItem
             icon={
@@ -803,26 +836,28 @@ export function SessionMenu({
           </MenuItem>
         )}
         {additionalItems?.(closeMenu)}
-        <MenuItem
-          icon={
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <polyline points="21 8 21 21 3 21 3 8" />
-              <rect x="1" y="3" width="22" height="5" />
-              <line x1="10" y1="12" x2="14" y2="12" />
-            </svg>
-          }
-          onSelect={() => handleAction(onToggleArchive)}
-        >
-          {isArchived ? t("sessionMenuUnarchive") : t("sessionMenuArchive")}
-        </MenuItem>
+        {onToggleArchive && (
+          <MenuItem
+            icon={
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+                <line x1="10" y1="12" x2="14" y2="12" />
+              </svg>
+            }
+            onSelect={() => handleAction(onToggleArchive)}
+          >
+            {isArchived ? t("sessionMenuUnarchive") : t("sessionMenuArchive")}
+          </MenuItem>
+        )}
         {onToggleRead && (
           <MenuItem
             icon={

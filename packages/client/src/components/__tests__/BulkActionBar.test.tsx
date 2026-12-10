@@ -13,6 +13,14 @@ vi.mock("../../i18n", () => ({
         bulkClearSelection: "Clear selection",
         bulkArchiveSelected: "Archive selected",
         bulkArchive: "Archive",
+        bulkStarSelected: "Star selected",
+        bulkStar: "Star",
+        bulkUnstarSelected: "Unstar selected",
+        bulkUnstar: "Unstar",
+        bulkMarkReadTitle: "Mark as read",
+        bulkMarkRead: "Mark read",
+        bulkMarkUnreadTitle: "Mark as unread",
+        bulkMarkUnread: "Mark unread",
       };
       return (strings[key] ?? key).replace(
         "{count}",
@@ -88,5 +96,33 @@ describe("BulkActionBar", () => {
     );
 
     expect(onArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("prioritizes Mark read and collapses Star/Unstar in Inbox mode", () => {
+    const onMarkRead = vi.fn(async () => {});
+    const onStar = vi.fn(async () => {});
+
+    renderBulkActionBar({
+      selectedCount: 3,
+      prioritizeMarkRead: true,
+      canMarkRead: true,
+      canStar: true,
+      canUnstar: true,
+      canArchive: true,
+      onMarkRead,
+      onStar,
+    });
+
+    const buttons = screen
+      .getAllByRole("button")
+      .filter((btn) => btn.getAttribute("aria-label") !== "Clear selection");
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      "Mark read",
+      "Star",
+      "Archive",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark read" }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
   });
 });

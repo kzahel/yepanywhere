@@ -15,6 +15,10 @@ import {
   type InboxCreationFilter,
   useInboxCreationFilter,
 } from "../hooks/useInboxCreationFilter";
+import {
+  type SelectableInboxRow,
+  useInboxSelection,
+} from "../hooks/useInboxSelection";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
@@ -28,13 +32,16 @@ import {
 } from "../lib/clientSummaryStore";
 import { activityBus } from "../lib/activityBus";
 import { splitInboxSections } from "../lib/inboxSections";
+import { setSessionUnread } from "../lib/sessionReadActions";
 
 import type { Project } from "../types";
+import { BulkActionBar } from "./BulkActionBar";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import styles from "./InboxContent.module.css";
 import {
   InboxSessionRow,
   InboxTierSection,
+  InboxTierSelectButton,
   InboxTiers,
   REVIEW_OUTCOMES_TIER,
   TIER_CONFIGS,
@@ -125,6 +132,12 @@ interface InboxSectionProps {
   publicShareCreationReady: boolean;
   /** Whether direct public-share management is supported. */
   publicShareManagementAvailable: boolean;
+  selectionMode: boolean;
+  selectedKeys: ReadonlySet<string>;
+  selectionPending: boolean;
+  onSelect: (sessionId: string, selected: boolean, shiftKey?: boolean) => void;
+  onStartSelect: (sessionId: string) => void;
+  onToggleTier: (keys: readonly string[]) => void;
 }
 
 interface InboxProjectQueueItemProps {
@@ -199,12 +212,29 @@ function InboxSection({
   projectQueuedSessionIds,
   publicShareCreationReady,
   publicShareManagementAvailable,
+  selectionMode,
+  selectedKeys,
+  selectionPending,
+  onSelect,
+  onStartSelect,
+  onToggleTier,
 }: InboxSectionProps) {
   const { t } = useI18n();
+  const tierKeys = items.map((item) => item.sessionId);
   return (
     <InboxTierSection
       config={config}
       count={items.length + projectQueueItems.length}
+      headerAction={
+        selectionMode && tierKeys.length > 0 ? (
+          <InboxTierSelectButton
+            tierKeys={tierKeys}
+            selectedKeys={selectedKeys}
+            onToggleTier={onToggleTier}
+            disabled={selectionPending}
+          />
+        ) : undefined
+      }
     >
       {projectQueueItems.map((item) => (
         <InboxProjectQueueItem
@@ -229,6 +259,10 @@ function InboxSection({
           hasProjectQueue={projectQueuedSessionIds.has(item.sessionId)}
           publicShareCreationReady={publicShareCreationReady}
           publicShareManagementAvailable={publicShareManagementAvailable}
+          isSelected={selectedKeys.has(item.sessionId)}
+          isSelectionMode={selectionMode}
+          onSelect={onSelect}
+          onStartSelect={onStartSelect}
         />
       ))}
     </InboxTierSection>
@@ -375,21 +409,29 @@ export function InboxContent({
     error,
     warning,
     refresh,
+    refetch,
   } = useInboxContext();
 
-  const needsAttention = filterSessions(
-    allNeedsAttention,
-    projectId,
-    createdVia,
+  const needsAttention = useMemo(
+    () => filterSessions(allNeedsAttention, projectId, createdVia),
+    [allNeedsAttention, projectId, createdVia],
   );
-  const active = filterSessions(allActive, projectId, createdVia);
-  const recentActivity = filterSessions(
-    allRecentActivity,
-    projectId,
-    createdVia,
+  const active = useMemo(
+    () => filterSessions(allActive, projectId, createdVia),
+    [allActive, projectId, createdVia],
   );
-  const unread8h = filterSessions(allUnread8h, projectId, createdVia);
-  const unread24h = filterSessions(allUnread24h, projectId, createdVia);
+  const recentActivity = useMemo(
+    () => filterSessions(allRecentActivity, projectId, createdVia),
+    [allRecentActivity, projectId, createdVia],
+  );
+  const unread8h = useMemo(
+    () => filterSessions(allUnread8h, projectId, createdVia),
+    [allUnread8h, projectId, createdVia],
+  );
+  const unread24h = useMemo(
+    () => filterSessions(allUnread24h, projectId, createdVia),
+    [allUnread24h, projectId, createdVia],
+  );
 
   const totalSessionItems =
     needsAttention.length +
@@ -443,12 +485,75 @@ export function InboxContent({
 
   // Background-held sessions leave Active for their own section; every other
   // count and lookup keeps treating them as Active rows.
-  const tierData = splitInboxSections({
-    needsAttention,
-    active,
-    recentActivity,
-    unread8h,
-    unread24h,
+  const tierData = useMemo(
+    () =>
+      splitInboxSections({
+        needsAttention,
+        active,
+        recentActivity,
+        unread8h,
+        unread24h,
+      }),
+    [needsAttention, active, recentActivity, unread8h, unread24h],
+  );
+
+  const selectableRows = useMemo((): Array<
+    SelectableInboxRow & { sessionId: string }
+  > => {
+    const rows: Array<SelectableInboxRow & { sessionId: string }> = [];
+    for (const config of TIER_CONFIGS) {
+      const isActive =
+        config.key === "needsAttention" ||
+        config.key === "active" ||
+        config.key === "background";
+      for (const item of tierData[config.key]) {
+        rows.push({
+          key: item.sessionId,
+          sessionId: item.sessionId,
+          hasUnread: item.hasUnread,
+          isStarred: item.isStarred,
+          isActive,
+        });
+      }
+    }
+    return rows;
+  }, [tierData]);
+
+  const setInboxRowUnread = useCallback(
+    async (
+      row: SelectableInboxRow & { sessionId: string },
+      unread: boolean,
+    ) => {
+      await setSessionUnread(row.sessionId, unread);
+    },
+    [],
+  );
+
+  const updateInboxRowMetadata = useCallback(
+    async (
+      row: SelectableInboxRow & { sessionId: string },
+      updates: { starred?: boolean; archived?: boolean },
+    ) => {
+      await api.updateSessionMetadata(row.sessionId, updates);
+      activityBus.emitLocal("session-metadata-changed", {
+        type: "session-metadata-changed",
+        sessionId: row.sessionId,
+        ...updates,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    [],
+  );
+
+  const onAfterBulkMutate = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+
+  const selection = useInboxSelection({
+    orderedItems: selectableRows,
+    setUnread: setInboxRowUnread,
+    updateMetadata: updateInboxRowMetadata,
+    onAfterMutate: onAfterBulkMutate,
   });
 
   const visibleSessionProjectIds = useMemo(
@@ -543,7 +648,9 @@ export function InboxContent({
   return (
     <main className={pageStyles.pageScrollContainer} data-page-scroll-container>
       <div
-        className={`${pageStyles.pageContentInner} ${styles.root}`}
+        className={`${pageStyles.pageContentInner} ${styles.root} ${
+          selection.selectedItems.length > 0 ? styles.withBulkBar : ""
+        }`}
         data-page-content-inner
       >
         <div
@@ -587,6 +694,23 @@ export function InboxContent({
             />
           )}
           <Button
+            variant={selection.selectionMode ? "primary" : "secondary"}
+            aria-pressed={selection.selectionMode}
+            disabled={
+              selection.pending ||
+              (!selection.selectionMode && totalSessionItems === 0)
+            }
+            onClick={() => {
+              if (selection.selectionMode) {
+                selection.exitSelectionMode();
+              } else {
+                selection.enterSelectionMode();
+              }
+            }}
+          >
+            {selection.selectionMode ? t("inboxSelectDone") : t("inboxSelect")}
+          </Button>
+          <Button
             onClick={handleRefresh}
             disabled={refreshing || loading}
             busy={refreshing}
@@ -626,6 +750,40 @@ export function InboxContent({
 
         {warning && (
           <Banner tone="warning">{t("inboxIncompleteWarning")}</Banner>
+        )}
+
+        {selection.actionError && (
+          <Banner
+            tone="error"
+            compact
+            className={styles.actionBanner}
+            onDismiss={selection.dismissError}
+            dismissLabel={t("inboxUndoDismiss")}
+          >
+            {selection.actionError}
+          </Banner>
+        )}
+
+        {selection.undoState && (
+          <Banner
+            tone="info"
+            compact
+            className={styles.actionBanner}
+            actions={
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={selection.pending}
+                onClick={() => void selection.runUndo()}
+              >
+                {t("inboxUndo")}
+              </Button>
+            }
+            onDismiss={selection.dismissUndo}
+            dismissLabel={t("inboxUndoDismiss")}
+          >
+            {selection.undoState.message}
+          </Banner>
         )}
 
         {!pageLoading && !error && !warning && isEmpty && (
@@ -685,11 +843,35 @@ export function InboxContent({
                 projectQueuedSessionIds={projectQueuedSessionIds}
                 publicShareCreationReady={publicShareCreationReady}
                 publicShareManagementAvailable={publicShareManagementAvailable}
+                selectionMode={selection.selectionMode}
+                selectedKeys={selection.selectedKeys}
+                selectionPending={selection.pending}
+                onSelect={selection.toggleItem}
+                onStartSelect={selection.enterSelectionWith}
+                onToggleTier={selection.toggleTier}
               />
             ))}
           </InboxTiers>
         )}
       </div>
+      <BulkActionBar
+        prioritizeMarkRead
+        selectedCount={selection.selectedItems.length}
+        onArchive={() => selection.applyAction("archive")}
+        onUnarchive={async () => {}}
+        onStar={() => selection.applyAction("star")}
+        onUnstar={() => selection.applyAction("unstar")}
+        onMarkRead={() => selection.applyAction("read")}
+        onMarkUnread={() => selection.applyAction("unread")}
+        onClearSelection={selection.exitSelectionMode}
+        isPending={selection.pending}
+        canArchive={selection.selectedItems.length > 0}
+        canUnarchive={false}
+        canStar={selection.selectedItems.some((item) => !item.isStarred)}
+        canUnstar={selection.selectedItems.some((item) => item.isStarred)}
+        canMarkRead={selection.selectedItems.some((item) => item.hasUnread)}
+        canMarkUnread={selection.selectedItems.some((item) => !item.hasUnread)}
+      />
     </main>
   );
 }

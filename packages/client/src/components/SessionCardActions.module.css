@@ -1,0 +1,86 @@
+/*
+ * Top-right action cluster for card-mode session rows (Inbox and All Sessions).
+ * Anchors cleanly to the title line so the bottom metadata/model row keeps
+ * full width, and tucks the cross-session delivery envelope beside the menu
+ * trigger so cards keep a uniform right edge.
+ */
+
+.cluster {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Search rows omit card link padding, so pin flush with the title line. */
+.flush {
+  top: 0;
+  right: 0;
+}
+
+/* Hover-revealed quick-select button on fine pointers (binary opacity for controls:check). */
+.hoverSelect {
+  display: inline-flex;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.hoverSelect:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-session-list-item--card]:hover .hoverSelect {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.mailFlag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.mailFlag:hover,
+.mailFlag:focus-visible {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+@media (pointer: coarse) {
+  .mailFlag {
+    position: relative;
+  }
+
+  .mailFlag::before {
+    content: "";
+    position: absolute;
+    inset: -9px;
+  }
+}
+
+@media (width <= 600px) {
+  .cluster {
+    top: 6px;
+    right: 6px;
+  }
+
+  .flush {
+    top: 0;
+    right: 0;
+  }
+}

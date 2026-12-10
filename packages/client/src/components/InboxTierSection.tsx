@@ -9,7 +9,7 @@ import styles from "./InboxTierSection.module.css";
 import { SessionListItem } from "./SessionListItem";
 import type { SessionListItemSource } from "./sessionListItemSource";
 import { Badge, type BadgeTone } from "./ui/Badge";
-import { IconButton } from "./ui/Button";
+import { Button, IconButton } from "./ui/Button";
 import { Popover } from "./ui/Popover";
 
 /**
@@ -147,6 +147,37 @@ export function InboxTiers({ children }: { children: ReactNode }) {
   return <div className={styles.tiers}>{children}</div>;
 }
 
+export function InboxTierSelectButton({
+  tierKeys,
+  selectedKeys,
+  onToggleTier,
+  disabled = false,
+}: {
+  tierKeys: readonly string[];
+  selectedKeys: ReadonlySet<string>;
+  onToggleTier: (keys: readonly string[]) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  if (tierKeys.length === 0) return null;
+  const allSelected = tierKeys.every((key) => selectedKeys.has(key));
+  const someSelected = tierKeys.some((key) => selectedKeys.has(key));
+  return (
+    <Button
+      size="small"
+      variant="ghost"
+      disabled={disabled}
+      onClick={() => onToggleTier(tierKeys)}
+    >
+      {allSelected
+        ? t("inboxDeselectTier")
+        : someSelected
+          ? t("inboxSelectTierRest")
+          : t("inboxSelectTier")}
+    </Button>
+  );
+}
+
 /**
  * One tier: colored header with its count and optional help, then its rows
  * (list items) or an empty-section note.
@@ -156,6 +187,7 @@ export function InboxTierSection({
   count,
   listClassName = listStyles.list,
   sectionAttributes,
+  headerAction,
   children,
 }: {
   config: InboxTierAppearance;
@@ -163,6 +195,8 @@ export function InboxTierSection({
   listClassName?: string;
   /** Surface-owned `data-*` hooks on the section element. */
   sectionAttributes?: Readonly<Record<`data-${string}`, string | undefined>>;
+  /** Optional right-aligned header control (e.g. tier select-all). */
+  headerAction?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -181,6 +215,9 @@ export function InboxTierSection({
         </Badge>
         {config.helpKey && (
           <InboxSectionHelp title={title} text={t(config.helpKey as never)} />
+        )}
+        {headerAction && (
+          <span className={styles.sectionHeaderAction}>{headerAction}</span>
         )}
       </h2>
       {isEmpty ? (
@@ -210,6 +247,15 @@ export interface InboxSessionRowProps {
   /** Row data from the row's own source; see SessionListItemSource. */
   source?: SessionListItemSource;
   onSetUnread?: (unread: boolean) => Promise<void>;
+  onUpdateMetadata?: (updates: {
+    title?: string;
+    archived?: boolean;
+    starred?: boolean;
+  }) => Promise<void>;
+  isSelected?: boolean;
+  isSelectionMode?: boolean;
+  onSelect?: (sessionId: string, selected: boolean, shiftKey?: boolean) => void;
+  onStartSelect?: (sessionId: string) => void;
   onNavigate?: () => void;
   rowAttributes?: Readonly<Record<`data-${string}`, string | undefined>>;
 }
@@ -229,6 +275,11 @@ export function InboxSessionRow({
   hostInLinks,
   source,
   onSetUnread,
+  onUpdateMetadata,
+  isSelected = false,
+  isSelectionMode = false,
+  onSelect,
+  onStartSelect,
   onNavigate,
   rowAttributes,
 }: InboxSessionRowProps) {
@@ -272,6 +323,11 @@ export function InboxSessionRow({
       hostInLinks={hostInLinks}
       source={source}
       onSetUnread={onSetUnread}
+      onUpdateMetadata={onUpdateMetadata}
+      isSelected={isSelected}
+      isSelectionMode={isSelectionMode}
+      onSelect={isSelectionMode ? onSelect : undefined}
+      onStartSelect={onStartSelect}
       onNavigate={onNavigate}
       rowAttributes={rowAttributes}
       hasDraft={hasDraft}

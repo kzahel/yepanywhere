@@ -216,6 +216,24 @@ export async function setMultiHostSessionUnread(
   }
 }
 
+/**
+ * Explicit metadata mutation (star, archive, rename) for a merged row, written
+ * directly to the row's own host transport.
+ */
+export async function updateMultiHostSessionMetadata(
+  runtime: Pick<YaSourceRuntime, "transport">,
+  sessionId: string,
+  updates: { title?: string; archived?: boolean; starred?: boolean },
+): Promise<void> {
+  await runtime.transport.fetch(
+    `/sessions/${encodeURIComponent(sessionId)}/metadata`,
+    {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    },
+  );
+}
+
 function timestampMs(value: string | undefined): number {
   const ms = value ? Date.parse(value) : Number.NaN;
   return Number.isFinite(ms) ? ms : 0;

@@ -8,6 +8,14 @@
   padding-top: var(--space-2);
 }
 
+.withBulkBar {
+  padding-bottom: 92px;
+}
+
+.actionBanner {
+  margin-bottom: var(--space-3);
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

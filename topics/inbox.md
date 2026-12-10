@@ -360,3 +360,46 @@ Projects page with that item highlighted, and labels `New session` beside the
 
 These client-side queue rows and decorations make Inbox more informative, but
 they do not change the server tiering contract.
+
+## Card Actions And Multi-Select
+
+Card-mode session rows across single-host Inbox, merged Multi-Host Inbox, and
+All Sessions place their row actions in a quiet top-right cluster aligned with
+the title line, keeping the bottom metadata/model row at full width:
+
+- The `⋯` row menu trigger stays visibly tappable at subdued contrast on both
+  desktop and touch (turning full-contrast on hover, focus, or while open),
+  including on older servers that omit `modelConfig`. Compact sidebar rows keep
+  their hover-only overlay and touch long-press menu behavior.
+- Cross-session delivery envelopes (`nonHumanUserTurn`) on card rows sit inside
+  that top-right cluster beside `⋯` rather than outside the card, so cards keep
+  a uniform right edge.
+- Single-host and merged Multi-Host Inbox support on-demand multi-select via a
+  toolbar **Select** / **Done** toggle, a desktop hover-revealed select button
+  beside `⋯` (two-step triage, no one-click mark-read button), the `⋯` menu's
+  **Select** item, or a touch long-press on a session card. Mouse long-press is
+  not used, and native link right-click remains untouched.
+- While selection mode is active, checkboxes appear on selectable session rows
+  (non-session Project Queue and Review Outcome items remain unselectable),
+  clicking or tapping a card toggles its selection (with Shift-click range
+  selection on desktop), Escape exits selection mode when no dialog or menu is
+  open, and each tier header exposes **Select tier** / **Select rest** /
+  **Deselect tier**.
+- Live updates or filter changes prune vanished or hidden rows from the active
+  selection so bulk actions never mutate out-of-view sessions.
+- The bottom `BulkActionBar` prioritizes **Mark read** as the primary action on
+  Inbox and collapses Star/Unstar into one toggle so narrow mobile viewports
+  stay uncrowded. Marking sessions read removes rows whose tier requires unread
+  state (`Unread (8h)`, `Unread (24h)`) while keeping `Recent Activity`,
+  `Active`, `Background`, and `Needs Attention` rows in place with read styling.
+- Completing a bulk action clears selection, exits selection mode, and presents
+  a persistent dismissible **Undo** `Banner` above the tiers (used instead of a
+  timed toast so the undo action stays reachable after rows disappear from the
+  page) that restores the succeeded sessions' prior read, star, or archive
+  state. Partial batch failures retain only failed rows selected, still record
+  Undo for every session that succeeded, and report the failure count. Bulk
+  archiving a selection that includes any `Needs Attention`, `Active`, or
+  `Background` session asks for confirmation first because archiving aborts
+  running provider processes.
+- On merged Multi-Host Inbox, per-row menu writes and bulk actions dispatch to
+  each row's own host runtime rather than the shell's current source.

@@ -11,6 +11,7 @@
   min-width: 0;
   padding: 1rem;
   background: var(--bg-secondary);
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
   text-decoration: none;
   color: inherit;
@@ -53,6 +54,33 @@
   gap: var(--space-2);
   font-weight: 600;
   font-size: var(--font-size-base);
+}
+
+/* Reserve top-right space on the title line only so the bottom metadata row keeps full width. */
+.cardTitleWithAction {
+  padding-right: 34px;
+}
+
+.cardTitleWithTwoActions {
+  padding-right: 68px;
+}
+
+.cardTitleWithHoverAction {
+  padding-right: 34px;
+}
+
+.cardTitleWithHoverTwoActions {
+  padding-right: 68px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cardTitleWithHoverAction {
+    padding-right: 68px;
+  }
+
+  .cardTitleWithHoverTwoActions {
+    padding-right: 100px;
+  }
 }
 
 .sessionListItemCard .sessionListItemMeta {
@@ -164,6 +192,17 @@
 .searchRow .sessionListItemLink {
   padding: 0;
   min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.sessionListItemCard[data-selected="true"] .sessionListItemLink {
+  background: var(--bg-selected);
+  border-color: var(--app-yep-green);
+}
+
+.searchRow[data-selected="true"] .sessionListItemLink {
+  border: 0;
   background: transparent;
 }
 
@@ -237,9 +276,6 @@
     -webkit-touch-callout: none;
     user-select: none;
   }
-}
-.sessionListItemCard:hover .sessionListItemMenu {
-  background: linear-gradient(to right, transparent, var(--bg-hover) 1rem);
 }
 /* The fade must end in the row's own wash, or a hovered row shows a pale
    block behind the trigger. */
