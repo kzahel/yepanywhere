@@ -48,4 +48,26 @@ blocking request is inferred rather than measured. Add route timing for
 `/api/inbox` and the global list first. The next reload, under the same load,
 was usable in about 20 s.
 
+The second 2026-12-10 backend (same load) shows where list recovery goes
+after listening. Session-index background validation runs one scope at a
+time, and each `pi::<sessionsDir>::<projectPath>` scope took 5–15 s while
+indexing zero or one session: about 20 such scopes ran back to back for
+over three minutes. `PiSessionReader.scanSessions`
+(`packages/server/src/sessions/pi-reader.ts`) is per project, yet each
+call opens the header of every Pi session file on the host (90 files) in
+a sequential await chain, then discards those not in its project. Reading
+all 90 headers from a shell took 0.58 s, so the cost is not I/O: with the
+event loop's mean delay near 30 ms, each of several hundred sequential
+awaits waits a loop turn. Its 5 s TTL cache also never holds an empty
+result (`sessionCache.size > 0`), so a project with no Pi sessions
+rescans on every call. One shared, concurrent header scan per sessions
+directory, with empty results cached, removes the per-project multiplier.
+The same amplification applies to any long sequential await chain here,
+which is why a loaded host degrades list recovery by minutes, not by the
+2× its CPU contention suggests. `GET /api/inbox` exceeded 60 s twice
+during that window and returned in 20 s once it had mostly drained; that
+it waits on this chain is inferred from timing, not traced. The Codex
+scanner also re-walked all 1,559 rollouts 11 times in two minutes
+(0.5–5 s each).
+
 Found 2026-09-07 while fixing metadata loss exposing recap-helper duplicates.
