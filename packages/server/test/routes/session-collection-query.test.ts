@@ -341,15 +341,18 @@ it("leaves a live session's row alone on a read that projects it unchanged", asy
     getPendingInputRequest: () => null,
   });
   await f.getInbox();
-  // Counts every row change on the connection, trigger-made ones included.
+  // Counts every row change on the connection, trigger-made ones included,
+  // and verifies unchanged polls take zero write transactions or checkpoint saves.
   const changes = () =>
     f.collections.queryDatabase
       .prepare("SELECT total_changes() AS changes")
       .get<{ changes: number }>()!.changes;
+  const txSpy = vi.spyOn(f.collections.queryDatabase, "transaction");
   const settled = changes();
   expect((await f.getInbox()).active[0].sessionId).toBe(f.id(1));
   await f.get();
   expect(changes()).toBe(settled);
+  expect(txSpy).not.toHaveBeenCalled();
 
   // A live change that no catalog or metadata event announces still lands.
   f.processes.set(f.id(1), {
@@ -359,6 +362,8 @@ it("leaves a live session's row alone on a read that projects it unchanged", asy
   const inbox = await f.getInbox();
   expect(inbox.needsAttention[0].sessionId).toBe(f.id(1));
   expect(changes()).toBeGreaterThan(settled);
+  expect(txSpy).toHaveBeenCalled();
+  txSpy.mockRestore();
 });
 
 it("keeps delivery receipts out of SQL attention while preserving pending questions and approvals", async () => {

@@ -39,6 +39,20 @@ export class SessionApiCollection {
     private readonly prepare: (sql: string) => SqliteStatement,
   ) {}
 
+  matches(row: SessionApiIndexRow | undefined, id: string): boolean {
+    const stored = this.prepare(
+      `SELECT project_id,native_key,creator,updated_ms FROM ${this.table} WHERE id=?`,
+    ).get<Omit<SessionApiIndexRow, "id">>(id);
+    if (!row) return !stored;
+    return (
+      !!stored &&
+      stored.project_id === row.project_id &&
+      stored.native_key === row.native_key &&
+      stored.creator === row.creator &&
+      stored.updated_ms === row.updated_ms
+    );
+  }
+
   set(row: SessionApiIndexRow) {
     this.prepare(
       `INSERT INTO ${this.table} VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET

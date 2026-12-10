@@ -285,6 +285,48 @@ export class SessionCollectionSql {
   remove(id: string) {
     this.prepare(`DELETE FROM ${this.prefix}_rows WHERE id=?`).run(id);
   }
+  matchesRow(
+    id: string,
+    item: GlobalSessionItem | undefined,
+    nativeKey: string | null,
+    ordinal: number,
+    automatic: boolean,
+    live: boolean,
+    cutoff?: number,
+    parentJson: string | null = null,
+    attention?: boolean,
+  ): boolean {
+    if (this.building) return false;
+    const stored = this.prepare(
+      `SELECT item,archived,automatic,attention,live,native_key,ordinal,parent_json FROM ${this.prefix}_rows WHERE id=?`,
+    ).get<{
+      item: string;
+      archived: number;
+      automatic: number;
+      attention: number;
+      live: number;
+      native_key: string | null;
+      ordinal: number;
+      parent_json: string | null;
+    }>(id);
+    if (!item) return !stored;
+    if (!stored) return false;
+    const ms = Date.parse(item.updatedAt);
+    const archived = automatic
+      ? cutoff !== undefined && Number.isFinite(ms) && ms < cutoff
+      : Boolean(item.isArchived);
+    return (
+      stored.archived === Number(archived) &&
+      stored.automatic === Number(automatic) &&
+      stored.attention ===
+        Number(attention ?? Boolean(item.pendingInputType)) &&
+      stored.live === Number(live) &&
+      stored.native_key === nativeKey &&
+      stored.ordinal === ordinal &&
+      stored.parent_json === parentJson &&
+      stored.item === JSON.stringify(item)
+    );
+  }
   put(
     item: GlobalSessionItem,
     nativeKey: string | null,
@@ -371,7 +413,11 @@ export class SessionCollectionSql {
     );
   }
   /** Time changes only rows crossing an archive boundary, never a timer per row. */
-  async expire(cutoff: number | undefined, signal: AbortSignal) {
+  async expire(
+    cutoff: number | undefined,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    let changed = false;
     for (const archived of [0, 1]) {
       const op = archived ? " >=" : " <";
       for (;;) {
@@ -383,6 +429,7 @@ export class SessionCollectionSql {
           ...(cutoff === undefined ? [] : [cutoff]),
         );
         if (!rows.length) break;
+        changed = true;
         // Hydration overlays the flag. Heavy response/search JSON never moves.
         this.db.transaction(() =>
           this.prepare(
@@ -392,6 +439,7 @@ export class SessionCollectionSql {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
+    return changed;
   }
   stats(accessible?: readonly string[]): GlobalSessionStats {
     // Grouped in SQL: the table holds a row per project, and every list read
