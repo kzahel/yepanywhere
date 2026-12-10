@@ -357,6 +357,8 @@ export class AntigravitySummariesReader {
     answers: Map<string, AntigravityRelationshipSnapshot>;
   } = { state: undefined, answers: new Map() };
   private closed = false;
+  /** Whether this reader asked the provider SQLite worker to keep a handle. */
+  private workerHandleKept = false;
   private schemaVersionStmt: SqliteStatement | undefined;
   private dataVersionStmt: SqliteStatement | undefined;
   private tableInfoStmt: SqliteStatement | undefined;
@@ -1280,6 +1282,7 @@ export class AntigravitySummariesReader {
     if (this.closed) {
       throw new Error("Antigravity summaries database unavailable");
     }
+    this.workerHandleKept ||= options.keepOpen === true;
     const raw = await getProviderSqliteWorker().run<
       AntigravitySummaryRawRow | undefined
     >({
@@ -1305,6 +1308,7 @@ export class AntigravitySummariesReader {
     if (this.closed) {
       throw new Error("Antigravity summaries database unavailable");
     }
+    this.workerHandleKept ||= options.keepOpen === true;
     const { rawRows, complete } = await getProviderSqliteWorker().run<{
       rawRows: AntigravitySummaryRawRow[];
       complete: boolean;
@@ -1345,6 +1349,8 @@ export class AntigravitySummariesReader {
     if (this.closed) {
       throw new Error("Antigravity native relationship store unavailable");
     }
+    // The worker keeps this op's handle unless told otherwise.
+    this.workerHandleKept ||= options.keepOpen !== false;
     return getProviderSqliteWorker().run<AntigravityRelationshipSnapshot | null>(
       {
         op: "antigravity.readRelationshipSnapshot",
@@ -1361,6 +1367,9 @@ export class AntigravitySummariesReader {
   close(): void {
     this.closed = true;
     this.closeHandle();
-    void getProviderSqliteWorker().closePath(this.databasePath);
+    // The worker's handle is shared per database path: a reader that never
+    // kept one must not evict the handle and snapshots other readers use.
+    if (this.workerHandleKept)
+      void getProviderSqliteWorker().closePath(this.databasePath);
   }
 }
