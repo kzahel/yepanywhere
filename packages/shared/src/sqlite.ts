@@ -100,7 +100,9 @@ function ceilingExceeded(live: Map<NativeStatement, string>, ceiling: number) {
   );
 }
 
-const DEFAULT_STATEMENT_CACHE_SIZE = 32;
+// Above the session collection query's fixed statement vocabulary, so a
+// list read reuses every statement instead of re-preparing evicted ones.
+const DEFAULT_STATEMENT_CACHE_SIZE = 128;
 
 function wrapDatabase(native: NativeDatabase): SqliteDatabase {
   let closed = false;

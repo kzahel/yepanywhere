@@ -1,7 +1,10 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionCreationProjection } from "../sessions/SessionCreationStore.js";
-import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
+import type {
+  SqliteCachedStatement,
+  SqliteDatabase,
+} from "../storage/sqlite.js";
 
 export interface ProjectCardGroup {
   provider: ProviderName;
@@ -83,7 +86,7 @@ export class ProjectCardCounts {
   constructor(
     private readonly prefix: string,
     db: SqliteDatabase,
-    private readonly prepare: (sql: string) => SqliteStatement,
+    private readonly prepare: (sql: string) => SqliteCachedStatement,
   ) {
     const p = prefix;
     db.exec(`CREATE TEMP TABLE ${p}_cards(key TEXT PRIMARY KEY, session_id TEXT NOT NULL,

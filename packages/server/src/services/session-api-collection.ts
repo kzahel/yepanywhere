@@ -1,5 +1,5 @@
 import type { ApiSession } from "../core-api/contracts.js";
-import type { SqliteStatement, SqliteValue } from "../storage/sqlite.js";
+import type { SqliteCachedStatement, SqliteValue } from "../storage/sqlite.js";
 
 export interface SessionApiPageQuery {
   offset: number;
@@ -36,7 +36,7 @@ export function apiTimestamp(value: string) {
 export class SessionApiCollection {
   constructor(
     private readonly table: string,
-    private readonly prepare: (sql: string) => SqliteStatement,
+    private readonly prepare: (sql: string) => SqliteCachedStatement,
   ) {}
 
   matches(row: SessionApiIndexRow | undefined, id: string): boolean {

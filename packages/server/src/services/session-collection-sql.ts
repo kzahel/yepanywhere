@@ -13,7 +13,7 @@ import type {
 } from "../routes/global-sessions.js";
 import type {
   SqliteDatabase,
-  SqliteStatement,
+  SqliteCachedStatement,
   SqliteValue,
 } from "../storage/sqlite.js";
 
@@ -54,14 +54,14 @@ export interface CollectionSource {
 let nextOwner = 0;
 
 /** Rebuildable SQL working index. Its tables and statements die with the owner.
- * Only the fixed SQL vocabulary/boolean query shapes are prepared (LRU 8).
+ * Only the fixed SQL vocabulary/boolean query shapes are prepared, through
+ * the connection's statement cache.
  * Heavy row/search JSON is outside covering page indexes and decoded on-page.
  */
 export class SessionCollectionSql {
   readonly cards: ProjectCardCounts;
   readonly api: SessionApiCollection;
   readonly prefix = `collection_query_${++nextOwner}`;
-  private readonly statements = new Map<string, SqliteStatement>();
   constructor(readonly db: SqliteDatabase) {
     const p = this.prefix;
     this.cards = db.transaction(() => {
@@ -145,19 +145,8 @@ export class SessionCollectionSql {
     });
     this.building = false;
   }
-  private prepare(sql: string): SqliteStatement {
-    let statement = this.statements.get(sql);
-    if (statement) this.statements.delete(sql);
-    else {
-      if (this.statements.size >= 8) {
-        const [key, oldest] = this.statements.entries().next().value!;
-        oldest.finalize();
-        this.statements.delete(key);
-      }
-      statement = this.db.prepare(sql);
-    }
-    this.statements.set(sql, statement);
-    return statement;
+  private prepare(sql: string): SqliteCachedStatement {
+    return this.db.cached(sql);
   }
   source(key: string) {
     return this.prepare(
@@ -348,34 +337,8 @@ export class SessionCollectionSql {
       live: Number(live),
     };
     const json = JSON.stringify(item);
-    if (!this.building) {
-      // Every read projects each live session again, and most projections
-      // equal the stored row. Every other column derives from `item`, so an
-      // equal row is left alone: replacing it would fire the count, option
-      // and durable-mirror triggers to arrive at the same state.
-      const stored = this.prepare(
-        `SELECT item,archived,automatic,attention,live,native_key,ordinal,parent_json FROM ${this.prefix}_rows WHERE id=?`,
-      ).get<
-        typeof flags &
-          Pick<
-            CollectionStoredRow,
-            "item" | "native_key" | "ordinal" | "parent_json"
-          >
-      >(item.id);
-      if (
-        stored &&
-        stored.item === json &&
-        stored.archived === flags.archived &&
-        stored.automatic === flags.automatic &&
-        stored.attention === flags.attention &&
-        stored.live === flags.live &&
-        stored.native_key === nativeKey &&
-        stored.ordinal === ordinal &&
-        stored.parent_json === parentJson
-      )
-        return;
-      if (stored) this.remove(item.id);
-    }
+    // Callers write only rows `matchesRow` reported as changed.
+    if (!this.building) this.remove(item.id);
     this.prepare(
       `INSERT INTO ${this.prefix}_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
@@ -648,8 +611,6 @@ export class SessionCollectionSql {
       this.prepare(`DELETE FROM ${this.prefix}_${table}`).run();
   }
   dispose() {
-    for (const statement of this.statements.values()) statement.finalize();
-    this.statements.clear();
     for (const suffix of [
       "rows",
       "sources",
