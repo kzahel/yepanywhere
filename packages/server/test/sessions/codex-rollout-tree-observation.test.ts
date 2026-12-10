@@ -418,4 +418,34 @@ describe("watcher-trusted Codex rollout enumeration", () => {
     advanceClock(2 * PAST_UNTRUSTED_TTL_MS);
     expect(await sessionCount()).toBe(2);
   });
+
+  it("a discovery handover keeps only an enumeration the watcher covered", async () => {
+    const { sessionsDir, watcher } = await watchedTree();
+    await writeRollout(sessionsDir, "01");
+    const scanner = new CodexSessionScanner({
+      sessionsDir,
+      slowLogThresholdMs: 60_000,
+    });
+    const sessionCount = async () =>
+      (await scanner.listProjects())[0]?.sessionCount ?? 0;
+
+    expect(await sessionCount()).toBe(1);
+    // Withheld from the scanner, so only a fresh walk can find it.
+    await writeRollout(sessionsDir, "02");
+    scanner.invalidateUnlessObserved();
+    expect(await sessionCount()).toBe(1);
+
+    // A walk already running under the same observation is kept too.
+    scanner.invalidateCache();
+    const walking = sessionCount();
+    scanner.invalidateUnlessObserved();
+    expect(await walking).toBe(2);
+    await writeRollout(sessionsDir, "03");
+    expect(await sessionCount()).toBe(2);
+
+    // Once the watcher stops, the enumeration is no longer covered.
+    watcher.stop();
+    scanner.invalidateUnlessObserved();
+    expect(await sessionCount()).toBe(3);
+  });
 });

@@ -106,6 +106,46 @@ export function createCodexRolloutDiscoveryStats(): CodexRolloutDiscoveryStats {
   };
 }
 
+/**
+ * Read rollout metadata for a whole enumeration, in file order, fifty at a
+ * time as `CodexSessionScanner` does. Awaiting one rollout at a time costs an
+ * event-loop turn per file, which on a loaded host turned a one-second walk of
+ * 1,568 rollouts into twenty. Each file counts its own stats, summed into
+ * `total`, so a window skip is told apart from a failed read.
+ */
+export async function readCodexRolloutsInBatches<Session>(
+  files: readonly string[],
+  read: (
+    filePath: string,
+    stats: CodexRolloutDiscoveryStats,
+  ) => Promise<Session | null>,
+  total?: CodexRolloutDiscoveryStats,
+): Promise<
+  Array<{ filePath: string; session: Session | null; skippedByWindow: boolean }>
+> {
+  const BATCH_SIZE = 50;
+  const results = [];
+  for (let offset = 0; offset < files.length; offset += BATCH_SIZE) {
+    results.push(
+      ...(await Promise.all(
+        files.slice(offset, offset + BATCH_SIZE).map(async (filePath) => {
+          const stats = createCodexRolloutDiscoveryStats();
+          const session = await read(filePath, stats);
+          if (total)
+            for (const key of Object.keys(stats) as Array<keyof typeof stats>)
+              total[key] += stats[key];
+          return {
+            filePath,
+            session,
+            skippedByWindow: stats.activeWindowSkips > 0,
+          };
+        }),
+      )),
+    );
+  }
+  return results;
+}
+
 export async function readCodexRolloutMetadata(
   options: ReadCodexRolloutMetadataOptions,
 ): Promise<CodexDiscoveredSession | null> {

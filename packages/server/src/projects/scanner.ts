@@ -610,7 +610,7 @@ export class ProjectScanner {
     const handover = this.projectFacts?.observationHandover(proof);
     if (handover) {
       if (handover === "changed") this.catalogProjects?.invalidate?.();
-      this.codexScanner?.invalidateCache();
+      this.codexScanner?.invalidateUnlessObserved();
       this.geminiScanner?.invalidateCache();
     }
     const reuseUnchangedProviders =

@@ -72,19 +72,25 @@ scanner also re-walked all 1,559 rollouts 11 times in two minutes
 
 A third 2026-12-10 backend (load average 41–49) measures the cold Codex
 reader scan itself: 20.9 s for 1,568 rollouts with 1,568 stat calls, 1,568
-discovery-index hits and no file read, so the whole cost is the directory
-walk and one stat per rollout, about 13 ms each on the NFS home under that
-load. A second full walk (9.8 s) followed ten seconds later after an
-invalidation, and the project scanner's own walk of the same tree recurred
-every 20–60 s for the next seven minutes at 0.3–8 s each. Nothing persists
-a per-store "last observed" mark, so a restart cannot tell which rollouts
-changed while it was down and every walk covers the whole store. Codex's
-`threads` table can name the rollouts updated since a time
-(`createCodexThreadChangeHints`), but its high-water mark is in memory and
-feeds only the watcher's periodic rescan, not these scans. Persisting it and
-letting a scan skip the stat for rollouts the table reports unchanged would
-make the Codex walk proportional to change; Claude, Pi and Gemini stores
-have no such index, so a mark cannot spare them the stat pass. Retained
+discovery-index hits and no file read. The project scanner made the same
+1,568 stats in 0.7–1.3 s, so the stats were not the cost: the reader
+awaited one rollout at a time, an event-loop turn each, where the scanner
+reads fifty at once. The reader now batches the same way
+(`readCodexRolloutsInBatches`). A second full reader walk (9.8 s) followed
+ten seconds later after an invalidation, and the project scanner's walk
+recurred 13 times in seven minutes at 0.3–8 s each. That repetition was a
+livelock: a project discovery is discarded when a session file changes
+while it runs, and until one is accepted each attempt dropped the Codex
+enumeration and walked the store again, which about twenty live sessions
+kept from settling. A discovery handover now keeps an enumeration the
+watcher has covered (`CodexSessionScanner.invalidateUnlessObserved`); the
+discarded project discovery itself, and its Claude directory listing,
+still repeat. Nothing persists a per-store "last observed" mark, so a
+restart walks each store once. With the walk near a second, a persisted
+Codex mark (resuming `createCodexThreadChangeHints` from a saved
+high-water mark to skip unchanged rollouts' stats) would save about that
+second at the cost of trusting rows never stat'ed; it is not worth building
+on this evidence. Retained
 list and sidebar reads now share one run among identical waiting requests
 (`RetainedSessionQuery.runShared`), which bounds the reconnect herd on those
 two routes.

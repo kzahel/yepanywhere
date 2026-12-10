@@ -128,6 +128,8 @@ export class CodexSessionScanner {
   private changedFiles = new Set<string>();
   private scanEpoch = 0;
   private inFlightScan: Promise<CodexSessionInfo[]> | null = null;
+  /** The tree observation epoch the in-flight scan will be accepted under. */
+  private inFlightEpoch: number | null = null;
 
   constructor(options: CodexScannerOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? CODEX_SESSIONS_DIR;
@@ -155,6 +157,22 @@ export class CodexSessionScanner {
     this.scanEpoch += 1;
     this.cachedScan = null;
     this.changedFiles.clear();
+  }
+
+  /**
+   * Drop the enumeration unless it was walked, or is being walked, under the
+   * tree's current observation epoch. A caller that cannot vouch for the
+   * enumeration itself (a new project discovery observer) must not discard
+   * one the watcher has covered since before its walk: on a host whose
+   * sessions change faster than a discovery completes, doing so re-walks the
+   * whole store for every attempt. Reported changes stay queued either way.
+   */
+  invalidateUnlessObserved(): void {
+    const epoch = this.inFlightScan
+      ? this.inFlightEpoch
+      : this.cachedScan?.epoch;
+    if (isCodexRolloutTreeEnumerationTrusted(this.sessionsDir, epoch)) return;
+    this.invalidateCache();
   }
 
   getLastScanMetrics(): CodexScannerMetrics | null {
@@ -352,6 +370,7 @@ export class CodexSessionScanner {
       }
     })();
     this.inFlightScan = scan;
+    this.inFlightEpoch = observationEpoch;
     try {
       return await scan;
     } finally {
