@@ -104,6 +104,8 @@ export type AntigravityLogRecord = {
       thinking?: string;
       calls: ToolCall[];
       error?: string;
+      /** Interrupted mid-response (`agy` 1.5.28 logs `status: "CANCELED"`). */
+      canceled?: true;
       /** The model call's tokens, in the nested message's usage shape. */
       usage?: AntigravityStepUsage;
       /** Its calls are unknown; the results after it are not shown. */
@@ -188,7 +190,7 @@ const SHAPES = new Map<string, Shape>([
     "PLANNER_RESPONSE",
     {
       source: "MODEL",
-      statuses: ["DONE", "ERROR"],
+      statuses: ["DONE", "ERROR", "CANCELED"],
       keys: [
         "model",
         "content",
@@ -363,6 +365,7 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
         ...optional("content"),
         ...optional("thinking"),
         ...optional("error"),
+        ...(status === "CANCELED" ? { canceled: true as const } : {}),
         ...stepUsage(field),
       };
     }
@@ -689,7 +692,7 @@ export class AntigravityLogProjection {
    * report a spent read budget as the end of the log.
    */
   finish(options: { ownerLive: boolean }): AntigravityLogProjectionResult {
-    if (!options.ownerLive)
+    if (!options.ownerLive || this.group?.failed)
       this.guard(() => {
         this.closeGroup();
         return true;
@@ -828,7 +831,7 @@ export class AntigravityLogProjection {
       this.group = {
         step,
         seen: record.calls.map(() => false),
-        ...(record.error ? { failed: true as const } : {}),
+        ...(record.error || record.canceled ? { failed: true as const } : {}),
         ...(project ? { calls: [] } : {}),
       };
     if (project) this.project(record);

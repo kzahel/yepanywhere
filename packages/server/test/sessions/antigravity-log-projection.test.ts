@@ -377,6 +377,29 @@ describe("Antigravity log projection", () => {
       ],
     },
     {
+      name: "a cancel on 1.5.28: partial thinking/text/calls CANCELED, then next turn",
+      records: [
+        user(0, "C"),
+        planner(
+          1,
+          {
+            thinking: "THOUGHT",
+            content: "PARTIAL",
+            ...calls("read_file"),
+          },
+          "CANCELED",
+        ),
+        user(2, "Continue"),
+      ],
+      expected: [
+        "step-0 user C",
+        "step-1:thinking thinking THOUGHT",
+        "step-1:text assistant PARTIAL",
+        "step-1:tool-0:call call Read (interrupted)",
+        "step-2 user Continue",
+      ],
+    },
+    {
       name: "a planner error and a different error after it: both shown",
       records: [
         user(0, "C"),
@@ -524,6 +547,39 @@ describe("Antigravity log projection", () => {
     expect(stopped.status === "known" && shown(stopped.messages)[1]).toBe(
       "step-0:tool-1:call call run_command (interrupted)",
     );
+  });
+
+  it("closes a CANCELED or ERROR planner's unanswered calls as interrupted even under a live owner", async () => {
+    const canceled = await project(
+      [
+        user(0, "C"),
+        planner(
+          1,
+          { content: "PARTIAL", ...calls("read_file", "run_command") },
+          "CANCELED",
+        ),
+      ],
+      { ownerLive: true },
+    );
+    expect(canceled.status === "known" && shown(canceled.messages)).toEqual([
+      "step-0 user C",
+      "step-1:text assistant PARTIAL",
+      "step-1:tool-0:call call Read (interrupted)",
+      "step-1:tool-1:call call run_command (interrupted)",
+    ]);
+
+    const errored = await project(
+      [
+        user(0, "E"),
+        planner(1, { error: "stream failed", ...calls("read_file") }, "ERROR"),
+      ],
+      { ownerLive: true },
+    );
+    expect(errored.status === "known" && shown(errored.messages)).toEqual([
+      "step-0 user E",
+      "step-1:tool-0:call call Read (interrupted)",
+      "step-1:error error stream failed",
+    ]);
   });
 
   it.each([

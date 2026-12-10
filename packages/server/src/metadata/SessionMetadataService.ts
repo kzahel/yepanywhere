@@ -955,6 +955,11 @@ export class SessionMetadataService {
     return this.getMetadata(sessionId)?.effectiveLaunchSettings;
   }
 
+  /** Whether this session has uncommitted in-memory metadata mutations. */
+  hasPendingMetadataWrite(sessionId: string): boolean {
+    return this.dirtySessionIds.has(sessionId);
+  }
+
   /**
    * Record one complete, successfully applied launch-settings snapshot.
    * Identical snapshots are no-ops so reload-safe host reattachment does not

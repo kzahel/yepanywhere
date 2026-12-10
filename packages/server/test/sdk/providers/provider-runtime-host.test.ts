@@ -1644,6 +1644,147 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("test complete");
   });
 
+  it("refreshes claimable detached attach deadlines once on new registerServer, not on list/claim or unbound workers", async () => {
+    const runtimeRoot = await mkdtemp(
+      join(runtimeTmpDir, "provider-host-test-"),
+    );
+    temporaryPaths.push(runtimeRoot);
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: join(runtimeRoot, "host.sock"),
+      token: "test-token",
+      attachTimeoutMs: 5_000,
+      workerPath: fixtureWorker,
+    });
+    await host.start();
+    const ownerOne = { destroy() {} };
+    const ownerTwo = { destroy() {} };
+    host.registeredServers.set("one", ownerOne);
+
+    const launchRuntime = async (sessionId?: string) => {
+      const launched = await host.handleRequest(
+        {
+          token: "test-token",
+          protocolVersion: 3,
+          op: "launch",
+          generation: "one",
+          providerName: "claude",
+          projectPath: runtimeRoot,
+          ...(sessionId ? { sessionId } : {}),
+          options: { cwd: runtimeRoot },
+        },
+        ownerOne,
+      );
+      if (sessionId) {
+        host.confirmAttach({
+          runtimeId: launched.runtimeId,
+          generation: "one",
+        });
+      }
+      return launched;
+    };
+
+    const claimableA = await launchRuntime("session-a");
+    const claimableB = await launchRuntime("session-b");
+    const unbound = await launchRuntime();
+    expect(unbound.providerSessionId).toBeUndefined();
+
+    const terminateSpy = vi
+      .spyOn(host, "terminateRuntime")
+      .mockResolvedValue(undefined);
+    try {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      host.detachGeneration("one");
+      host.registeredServers.delete("one");
+
+      vi.advanceTimersByTime(3_000);
+      expect(terminateSpy).not.toHaveBeenCalled();
+
+      // Registering a new generation refreshes claimable detached runtimes
+      // once (preserving their detach reason), but not unbound runtimes.
+      await host.handleRequest(
+        {
+          token: "test-token",
+          protocolVersion: 3,
+          op: "registerServer",
+          generation: "two",
+        },
+        ownerTwo,
+      );
+      host.registeredServers.set("two", ownerTwo);
+
+      // Past the original 5_000 ms deadline (t = 5_500 ms): unbound reaps,
+      // while claimableA and claimableB survive thanks to registerServer.
+      vi.advanceTimersByTime(2_500);
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+      expect(terminateSpy).toHaveBeenCalledWith(
+        unbound.runtimeId,
+        "server owner disconnected",
+      );
+
+      // Repeated list, sibling claim, and re-registering the same generation
+      // must NOT extend claimableB's deadline past registerServer + 5_000 ms.
+      const listed = await host.handleRequest(
+        {
+          token: "test-token",
+          protocolVersion: 3,
+          op: "list",
+          generation: "two",
+        },
+        ownerTwo,
+      );
+      expect(
+        listed.map((entry: { sessionId: string }) => entry.sessionId).sort(),
+      ).toEqual(["session-a", "session-b"]);
+
+      const claimedA = host.claim({
+        generation: "two",
+        sessionId: "session-a",
+      });
+      expect(claimedA?.runtimeId).toBe(claimableA.runtimeId);
+      host.confirmAttach({
+        runtimeId: claimableA.runtimeId,
+        generation: "two",
+      });
+
+      await host.handleRequest(
+        {
+          token: "test-token",
+          protocolVersion: 3,
+          op: "registerServer",
+          generation: "two",
+        },
+        ownerTwo,
+      );
+      await host.handleRequest(
+        {
+          token: "test-token",
+          protocolVersion: 3,
+          op: "list",
+          generation: "two",
+        },
+        ownerTwo,
+      );
+
+      // Still inside the registerServer window (t = 7_500 ms < 8_000 ms).
+      vi.advanceTimersByTime(2_000);
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+
+      // Past registerServer + 5_000 ms (t = 8_500 ms): unclaimed claimableB
+      // reaps with its original detach reason; attached claimableA stays live.
+      vi.advanceTimersByTime(1_000);
+      expect(terminateSpy).toHaveBeenCalledTimes(2);
+      expect(terminateSpy).toHaveBeenCalledWith(
+        claimableB.runtimeId,
+        "server owner disconnected",
+      );
+    } finally {
+      vi.useRealTimers();
+      terminateSpy.mockRestore();
+      await host.shutdown("test complete");
+    }
+  });
+
   it("reaps all workers on terminal host shutdown", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-test-"),

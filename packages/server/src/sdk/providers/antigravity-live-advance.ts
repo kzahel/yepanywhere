@@ -293,7 +293,10 @@ export function antigravitySplitCheck(
       const record = parseAntigravityLogRecord(decoded.text);
       const terminal =
         "type" in record &&
-        ((record.type === "PLANNER_RESPONSE" && !record.calls.length) ||
+        ((record.type === "PLANNER_RESPONSE" &&
+          (!record.calls.length ||
+            Boolean(record.canceled) ||
+            Boolean(record.error))) ||
           record.type === "ERROR_MESSAGE");
       if (!terminal || record.step < boundary.step || head.step <= record.step)
         return undefined;

@@ -7,6 +7,8 @@ import {
 import type { QueueRestartHandoff } from "./services/QueueRestartHandoff.js";
 import type { Supervisor } from "./supervisor/Supervisor.js";
 
+const REATTACH_CONCURRENCY = 6;
+
 export async function reattachProviderRuntimes(
   supervisor: Pick<Supervisor, "reactivateSession">,
   sessionMetadataService: Pick<
@@ -38,46 +40,57 @@ export async function reattachProviderRuntimes(
       return [[runtime, link] as const];
     }),
   );
-  for (const runtime of hostedProviderRuntimes) {
-    if (!runtime.sessionId) {
-      held.get(runtime)?.end("unattached");
-      continue;
-    }
-    try {
-      await supervisor.reactivateSession(
-        runtime.projectPath,
-        runtime.sessionId,
-        sessionMetadataService.getEffectiveLaunchSettings(runtime.sessionId)
-          ?.permissionMode ?? runtime.reattach.permissionMode,
-        {
-          permissions: handoff?.permissionRulesForSession(
+  let nextIndex = 0;
+  const workerCount = Math.min(
+    REATTACH_CONCURRENCY,
+    hostedProviderRuntimes.length,
+  );
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < hostedProviderRuntimes.length) {
+        const runtime = hostedProviderRuntimes[nextIndex++]!;
+        if (!runtime.sessionId) {
+          held.get(runtime)?.end("unattached");
+          continue;
+        }
+        try {
+          await supervisor.reactivateSession(
+            runtime.projectPath,
             runtime.sessionId,
-            undefined,
-          ),
-          providerName: runtime.providerName,
-          model: runtime.reattach.model,
-          serviceTier: runtime.reattach.serviceTier,
-          thinking: runtime.reattach.thinking,
-          effort: runtime.reattach.effort,
-          clientName: runtime.reattach.clientName,
-          executor: runtime.reattach.executor,
-          sandboxLevel: runtime.reattach.sandboxLevel,
-          sandboxNetworkFirewall: runtime.reattach.sandboxNetworkFirewall,
-          sandboxStateKey: runtime.reattach.sandboxStateKey,
-        },
-      );
-      console.log(
-        `[ProviderRuntimeHost] Reattached ${runtime.providerName} session ${runtime.sessionId}`,
-      );
-    } catch (error) {
-      complete = false;
-      held.get(runtime)?.end("unattached");
-      console.error(
-        `[ProviderRuntimeHost] Failed to reattach session ${runtime.sessionId}:`,
-        error,
-      );
-    }
-  }
+            sessionMetadataService.getEffectiveLaunchSettings(runtime.sessionId)
+              ?.permissionMode ?? runtime.reattach.permissionMode,
+            {
+              permissions: handoff?.permissionRulesForSession(
+                runtime.sessionId,
+                undefined,
+              ),
+              providerName: runtime.providerName,
+              model: runtime.reattach.model,
+              serviceTier: runtime.reattach.serviceTier,
+              thinking: runtime.reattach.thinking,
+              effort: runtime.reattach.effort,
+              clientName: runtime.reattach.clientName,
+              executor: runtime.reattach.executor,
+              sandboxLevel: runtime.reattach.sandboxLevel,
+              sandboxNetworkFirewall: runtime.reattach.sandboxNetworkFirewall,
+              sandboxStateKey: runtime.reattach.sandboxStateKey,
+            },
+            { retainedRuntimeOnly: true },
+          );
+          console.log(
+            `[ProviderRuntimeHost] Reattached ${runtime.providerName} session ${runtime.sessionId}`,
+          );
+        } catch (error) {
+          complete = false;
+          held.get(runtime)?.end("unattached");
+          console.error(
+            `[ProviderRuntimeHost] Failed to reattach session ${runtime.sessionId}:`,
+            error,
+          );
+        }
+      }
+    }),
+  );
   return complete;
 }
 

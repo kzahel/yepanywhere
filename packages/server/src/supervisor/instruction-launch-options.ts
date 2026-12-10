@@ -65,6 +65,7 @@ export async function instructionLaunchOptions(
   isolated: boolean,
   modelSettings: ModelSettings | undefined,
   createdSessionId: string | undefined,
+  skipReadHistory = false,
 ): Promise<
   Pick<
     StartSessionOptions,
@@ -92,8 +93,9 @@ export async function instructionLaunchOptions(
   return {
     ...launch,
     instructionRestoration: settings,
-    instructionReadHistory: sessionId
-      ? await deps.readInstructionHistory?.(sessionId, projectId, provider)
-      : undefined,
+    instructionReadHistory:
+      sessionId && !skipReadHistory
+        ? await deps.readInstructionHistory?.(sessionId, projectId, provider)
+        : undefined,
   };
 }

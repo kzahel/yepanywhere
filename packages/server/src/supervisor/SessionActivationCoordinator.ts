@@ -118,6 +118,8 @@ export interface SessionReactivationOverrides {
 export interface SessionReactivationOptions {
   preempt?: boolean;
   requestedOverrides?: SessionReactivationOverrides;
+  /** Reattach only to an already-live hosted runtime; never cold-launch. */
+  retainedRuntimeOnly?: boolean;
 }
 
 export class SessionConfigurationConflictError extends Error {
@@ -523,6 +525,31 @@ export class SessionActivationCoordinator {
       await this.persistProcessLaunchSettings(process);
       await this.options.sessionMetadataService?.flushPendingWrites();
     });
+  }
+
+  /**
+   * Whether durably committed launch settings already match the live process.
+   * Used when `prepareForServerReload` times out or fails so reload never
+   * detaches a worker under stale permission policy.
+   */
+  hasMatchingPersistedLaunchSettings(process: Process): boolean {
+    const service = this.options.sessionMetadataService;
+    if (!service || service.hasPendingMetadataWrite?.(process.sessionId)) {
+      return false;
+    }
+    const persisted = service.getEffectiveLaunchSettings(process.sessionId);
+    if (!persisted) return false;
+    const live = this.processLaunchSettings(process);
+    return (
+      persisted.permissionMode === live.permissionMode &&
+      persisted.requestedModel === live.requestedModel &&
+      persisted.serviceTier === live.serviceTier &&
+      thinkingConfigsEqual(
+        persisted.thinking ?? undefined,
+        live.thinking ?? undefined,
+      ) &&
+      persisted.effort === live.effort
+    );
   }
 
   private async flushPendingProcessLaunchSettings(

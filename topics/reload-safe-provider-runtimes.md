@@ -434,12 +434,23 @@ resolution files. A changed imported provider module therefore requires a host
 restart instead of silently attaching current Hono code to a stale owner.
 
 Intentional Hono detach, controller-socket loss, and an unconfirmed claim each
-start a bounded replacement attach deadline. Claiming alone does not clear the
-deadline: the replacement must finish the worker attach and explicitly confirm
-it to the host. A claimed worker is also subject to YA's ordinary verified-idle
-policy through its `Process`; if no replacement completes the attach, the host
-deadline is authoritative. An empty host has no per-session polling or retry
-loop.
+start a bounded replacement attach deadline. When a new replacement server
+generation registers, the host refreshes the attach deadline once for each
+claimable non-auxiliary detached runtime (preserving its detach reason) so
+multi-session reattachment gets a fresh window instead of sharing one deadline
+with teardown and startup. Routine `list`/`inventory` or `claim` calls and
+re-registrations of the same generation do not extend detached deadlines, and
+unbound runtimes without a `providerSessionId` are not refreshed, so orphaned
+or unclaimable workers are still reaped once the deadline expires. Claiming
+alone does not clear the deadline: the replacement must finish the worker
+attach and explicitly confirm it to the host. Startup reattachment runs with
+bounded concurrency in retained-runtime-only mode (without capacity
+preemption): if a listed worker is no longer claimable when reached, reattach
+marks startup incomplete rather than cold-launching a fresh worker, and skips
+cold transcript reads that only cold launches consume. A claimed worker is also
+subject to YA's ordinary verified-idle policy through its `Process`; if no
+replacement completes the attach, the host deadline is authoritative. An empty
+host has no per-session polling or retry loop.
 
 Terminal cleanup is layered:
 
@@ -475,11 +486,20 @@ The retained Codex setting does not participate in this decision. A runtime
 keeps the owner selected when it launched until it reaches terminal cleanup.
 
 Before an eligible Hono detaches, it serializes and flushes the current standing
-permission mode and launch settings. Failure aborts that session rather than
-retaining a callback under stale policy. Reattachment prefers the durable
-standing permission mode over the worker's original launch mode. The attached
-worker snapshot also supplies its active-turn state, so acknowledged activity
-does not disappear into a transient idle controller after replacement.
+permission mode and launch settings within a short bounded timeout (4 s) on
+`SIGHUP`. If that preparation times out or fails for a reload-detachable hosted
+runtime, shutdown marks the reload non-orderly (`orderly = false`, skipping
+queue-handoff commit) and proceeds to detach only when durably committed launch
+settings already match live policy; otherwise it aborts that session rather
+than retaining a callback under stale policy. If explicit detach fails after
+being attempted for a hosted runtime on `SIGHUP`, shutdown likewise marks the
+reload non-orderly without calling `abort`, allowing controller disconnect to
+detach the generation. Non-`SIGHUP` stops and non-hosted or non-detachable
+sessions keep the abort fallback on preparation failure. Reattachment prefers
+the durable standing permission mode over the worker's original launch mode.
+The attached worker snapshot also supplies its active-turn state, so
+acknowledged activity does not disappear into a transient idle controller after
+replacement.
 
 ## macOS source runtime boundary
 

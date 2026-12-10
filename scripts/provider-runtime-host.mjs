@@ -558,6 +558,9 @@ export class ProviderRuntimeHost {
             `Server generation ${generation} is already registered`,
           );
         }
+        if (!current) {
+          this.refreshDetachedAttachDeadlines();
+        }
         return { generation, protocolVersion: HOST_PROTOCOL_VERSION };
       }
       case "projectService": {
@@ -1157,6 +1160,7 @@ export class ProviderRuntimeHost {
             : {},
         workerMetadata: undefined,
         attachTimer: null,
+        attachDeadlineReason: null,
         terminationPromise: null,
         activeSubmissionId: undefined,
         auxiliaryIdleTimeoutMs:
@@ -1733,10 +1737,12 @@ export class ProviderRuntimeHost {
   clearAttachDeadline(entry) {
     if (entry.attachTimer) clearTimeout(entry.attachTimer);
     entry.attachTimer = null;
+    entry.attachDeadlineReason = null;
   }
 
   armAttachDeadline(entry, reason, timeoutMs = this.attachTimeoutMs) {
     this.clearAttachDeadline(entry);
+    entry.attachDeadlineReason = reason;
     entry.attachTimer = setTimeout(() => {
       void this.terminateRuntime(entry.runtimeId, reason).catch((error) => {
         process.stderr.write(
@@ -1744,6 +1750,23 @@ export class ProviderRuntimeHost {
         );
       });
     }, timeoutMs);
+  }
+
+  refreshDetachedAttachDeadlines() {
+    if (this.shuttingDown) return;
+    for (const entry of this.runtimes.values()) {
+      if (
+        entry.state !== "detached" ||
+        entry.auxiliaryOwned ||
+        !entry.providerSessionId
+      ) {
+        continue;
+      }
+      this.armAttachDeadline(
+        entry,
+        entry.attachDeadlineReason ?? "replacement server did not attach",
+      );
+    }
   }
 
   async handleRuntimeExit(runtimeId) {

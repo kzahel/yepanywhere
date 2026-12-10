@@ -133,7 +133,7 @@
       "maxLines": 6192
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6847
+      "maxLines": 6846
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1903,
