@@ -70,4 +70,25 @@ it waits on this chain is inferred from timing, not traced. The Codex
 scanner also re-walked all 1,559 rollouts 11 times in two minutes
 (0.5–5 s each).
 
+A third 2026-12-10 backend (load average 41–49) measures the cold Codex
+reader scan itself: 20.9 s for 1,568 rollouts with 1,568 stat calls, 1,568
+discovery-index hits and no file read, so the whole cost is the directory
+walk and one stat per rollout, about 13 ms each on the NFS home under that
+load. A second full walk (9.8 s) followed ten seconds later after an
+invalidation, and the project scanner's own walk of the same tree recurred
+every 20–60 s for the next seven minutes at 0.3–8 s each. Nothing persists
+a per-store "last observed" mark, so a restart cannot tell which rollouts
+changed while it was down and every walk covers the whole store. Codex's
+`threads` table can name the rollouts updated since a time
+(`createCodexThreadChangeHints`), but its high-water mark is in memory and
+feeds only the watcher's periodic rescan, not these scans. Persisting it and
+letting a scan skip the stat for rollouts the table reports unchanged would
+make the Codex walk proportional to change; Claude, Pi and Gemini stores
+have no such index, so a mark cannot spare them the stat pass. Retained
+list and sidebar reads now share one run among identical waiting requests
+(`RetainedSessionQuery.runShared`), which bounds the reconnect herd on those
+two routes.
+
+Contributing-model: fable-5.2
+
 Found 2026-09-07 while fixing metadata loss exposing recap-helper duplicates.
