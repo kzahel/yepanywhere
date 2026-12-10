@@ -556,9 +556,16 @@ def command_kill(args: argparse.Namespace) -> None:
         except (OSError, IndexError, ValueError):
             break
 
+    def spared(pid: int) -> bool:
+        # The rest of this command's own pipeline (`... kill | tee log`).
+        try:
+            return pid in own or os.getpgid(pid) == os.getpgrp()
+        except OSError:
+            return False
+
     def current() -> dict[int, str]:
         lines = {int(line.split()[1]): line for line in holders(paths)}
-        return {pid: line for pid, line in lines.items() if pid not in own}
+        return {pid: line for pid, line in lines.items() if not spared(pid)}
 
     found = current()
     if not found:
