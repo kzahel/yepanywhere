@@ -23,6 +23,12 @@ Run `apply` and `undo` only with the YA server stopped and the provider
 quiet; both refuse while any process holds a file open under the store or
 has one of YA's databases open. `plan` changes nothing and is safe any time.
 
+    relocate-provider-store.py kill --from ~/.gemini
+
+`kill` ends every process that would make `apply` refuse: SIGTERM, then
+SIGKILL, and again with its parent for anything that is restarted. Stop
+things in an orderly way first; this is for what remains.
+
 `apply` backs up every file it will rewrite, copies the store, renames the
 original aside (it is not deleted), links the old path to the copy, then
 rewrites references. `undo` restores the backed-up files and puts the
@@ -37,6 +43,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -480,6 +487,122 @@ def command_undo(args: argparse.Namespace) -> None:
     undo(backup)
 
 
+# Killing a supervisor is how a restarted process is stopped for good, but
+# these own far more than YA or the provider.
+NEVER_KILL = {"systemd", "init", "tmux: server", "tmux", "sshd", "login", "screen"}
+KILL_ROUNDS = 5
+TERM_GRACE_SECONDS = 10.0
+RESPAWN_WATCH_SECONDS = 4.0
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state != "Z"
+
+
+def parent_of(pid: int) -> tuple[int, str] | None:
+    """A process's parent, unless that parent must never be killed."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        parent = int(fields[1])
+        name = Path(f"/proc/{parent}/comm").read_text().strip()
+    except (OSError, IndexError, ValueError):
+        return None
+    try:
+        terminal = os.readlink(f"/proc/{parent}/fd/0").startswith(
+            ("/dev/pts", "/dev/tty")
+        )
+    except OSError:
+        terminal = False
+    # A shell reading a terminal is someone's session, not a supervisor.
+    shell = name in {"bash", "zsh", "fish", "sh", "dash"}
+    if parent <= 1 or name in NEVER_KILL or (shell and terminal):
+        return None
+    return parent, name
+
+
+def signal_all(pids: set[int], signal_number: int) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, signal_number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def wait_gone(pids: set[int], seconds: float) -> set[int]:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and any(alive(p) for p in pids):
+        time.sleep(0.2)
+    return {p for p in pids if alive(p)}
+
+
+def command_kill(args: argparse.Namespace) -> None:
+    link = Path(os.path.abspath(os.path.expanduser(args.source)))
+    data_dir = Path(os.path.realpath(os.path.expanduser(args.data_dir)))
+    paths = [Path(os.path.realpath(link)), *data_files(data_dir, ".sqlite")]
+
+    # The shell this runs from, and whatever started it, are not targets even
+    # when their working directory is under the store.
+    own: set[int] = set()
+    ancestor = os.getpid()
+    while ancestor > 1 and ancestor not in own:
+        own.add(ancestor)
+        try:
+            stat = Path(f"/proc/{ancestor}/stat").read_text()
+            ancestor = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+
+    def current() -> dict[int, str]:
+        lines = {int(line.split()[1]): line for line in holders(paths)}
+        return {pid: line for pid, line in lines.items() if pid not in own}
+
+    found = current()
+    if not found:
+        print("nothing holds the store or YA's databases")
+        return
+    print("\n".join(found.values()))
+    print(
+        f"\nTHIS ENDS ALL {len(found)} PROCESSES ABOVE: the YA server, every"
+        " session it hosts, every provider process, and any job whose working"
+        f" directory or open file is under {paths[0]}. Unsaved work in them is"
+        " LOST. A process that is restarted is killed again together with"
+        " whatever restarted it. Each gets SIGTERM, then SIGKILL after"
+        f" {TERM_GRACE_SECONDS:.0f} s.\n"
+    )
+    if not args.yes and input('type "kill" to proceed: ').strip() != "kill":
+        fail("not confirmed; nothing was signalled")
+
+    targets = set(found)
+    for round_number in range(1, KILL_ROUNDS + 1):
+        signal_all(targets, signal.SIGTERM)
+        stubborn = wait_gone(targets, TERM_GRACE_SECONDS)
+        if stubborn:
+            print(f"round {round_number}: SIGKILL {sorted(stubborn)}")
+            signal_all(stubborn, signal.SIGKILL)
+            wait_gone(stubborn, 5.0)
+        # Give a supervisor time to restart what it lost before trusting quiet.
+        deadline = time.monotonic() + RESPAWN_WATCH_SECONDS
+        returned: dict[int, str] = {}
+        while time.monotonic() < deadline and not returned:
+            time.sleep(0.5)
+            returned = current()
+        if not returned:
+            print(f"quiet after round {round_number}")
+            return
+        targets = set(returned)
+        for pid, line in returned.items():
+            print(f"round {round_number}: still held or restarted: {line}")
+            parent = parent_of(pid)
+            if parent:
+                print(f"  also ending its parent: pid {parent[0]} ({parent[1]})")
+                targets.add(parent[0])
+    fail(f"processes keep returning after {KILL_ROUNDS} rounds; stop their supervisor")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -496,6 +619,11 @@ def main() -> None:
         sub.add_argument("--to", required=True, help="new location; must not exist")
         sub.add_argument("--data-dir", default="~/.yep-anywhere")
         sub.set_defaults(handler=handler)
+    sub = commands.add_parser("kill")
+    sub.add_argument("--from", dest="source", required=True)
+    sub.add_argument("--data-dir", default="~/.yep-anywhere")
+    sub.add_argument("--yes", action="store_true", help="do not ask to confirm")
+    sub.set_defaults(handler=command_kill)
     sub = commands.add_parser("undo")
     sub.add_argument("backup", help="backup directory printed by apply")
     sub.set_defaults(handler=command_undo)
