@@ -32,17 +32,35 @@ only `antigravity-cli` would start `agy` in a profile directory that lacks
 the rest of `~/.gemini`. The whole `~/.gemini` has to move together (17 GB
 here).
 
-## What is needed
+## What exists
 
-A server-owned relocation step that, with the server stopped or at startup,
-proves the old scope now resolves to the new one and rewrites every stored
-scope and path for that family in one transaction, with the database backed
-up first. Then the filesystem move is a short script: refuse while any `agy`
-process or job under the store is running, copy, verify, rename the
-original aside, link.
+`scripts/relocate-provider-store.py` (`plan`, `apply`, `undo`) does the move
+and the rewrite together, with the server and provider stopped. It names no
+table: it scans every text column of every database and every JSON file
+under the data directory, rewrites values where the old directory starts a
+path (a whole value, a part of a composite key, or a whole JSON string), and
+leaves prose that mentions it. It backs up each file it rewrites, keeps the
+original directory beside the link, and `undo` restores both.
 
-Until that exists, the move trades slow reads for sessions that cannot be
-resumed and may be duplicated or withheld in lists.
+Smoked 2026-12-10 on snapshot copies of this host's databases and a
+stand-in store: 1,084 references rewritten in 19 columns of two databases
+and one JSON file, none left; `undo` restored all three files to their
+prior checksums; `apply` refused while a process held a file in the store.
+
+## What is still unproven
+
+- The real move has not been run, so nothing shows YA starting and resuming
+  an Antigravity session afterwards.
+- A scan cannot find a reference stored as a hash of the path. None is
+  known.
+- Values that record the configured spelling rather than the physical path
+  (the Gemini directory in `project_discovery_state.source_key` and
+  `indexes/project-scanner-cache.json`) are rewritten too. That is the safe
+  direction: the mismatch makes YA rediscover once.
+- Hosted provider runtimes outlive a server stop and keep the store open;
+  `apply` refuses until they are stopped as well.
+- Whether this belongs in the server, as a startup step that recognizes a
+  relocated store, is undecided.
 
 Opened 2026-12-10.
 
