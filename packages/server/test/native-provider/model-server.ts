@@ -319,6 +319,20 @@ export class Exchange {
   }
 
   fail(status: number, message: string, headers: Record<string, string> = {}) {
+    this.failJson(
+      status,
+      {
+        error: { type: "invalid_request_error", code: "owned_error", message },
+      },
+      headers,
+    );
+  }
+
+  failJson(
+    status: number,
+    payload: unknown,
+    headers: Record<string, string> = {},
+  ) {
     if (this.started)
       throw Error("Cannot replace a started stream with an HTTP error");
     this.finished = true;
@@ -326,11 +340,7 @@ export class Exchange {
       "Content-Type": "application/json",
       ...headers,
     });
-    this.response.end(
-      JSON.stringify({
-        error: { type: "invalid_request_error", code: "owned_error", message },
-      }),
-    );
+    this.response.end(JSON.stringify(payload));
   }
 
   private end() {

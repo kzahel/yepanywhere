@@ -4,6 +4,7 @@ import {
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
 import {
+  buildAntigravityTerminalStatus,
   buildClaudeApiRetryStatus,
   buildClaudeApiTerminalStatus,
   buildClaudeGatewayCompactionQuotaStatus,
@@ -1689,6 +1690,16 @@ export class Process {
     );
     if (terminalStatus) {
       this.setProviderRuntimeStatus(terminalStatus);
+      return;
+    }
+
+    const antigravityTerminalStatus = buildAntigravityTerminalStatus(
+      this.provider,
+      message,
+      receivedAt,
+    );
+    if (antigravityTerminalStatus) {
+      this.setProviderRuntimeStatus(antigravityTerminalStatus);
       return;
     }
 

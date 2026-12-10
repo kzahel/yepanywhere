@@ -1,4 +1,7 @@
+import { join } from "node:path";
+import { parseNativeSessionId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { readAntigravityLatestTerminalStatus } from "../../src/sessions/antigravity-runtime-status.js";
 import { nativeFixture } from "./fixture.js";
 import { providers } from "./selection.js";
 
@@ -81,3 +84,106 @@ describe.each(providers)("native retry: %s", (provider) => {
     expect(f.model.failures).toEqual([]);
   });
 });
+
+describe.runIf(providers.includes("antigravity"))(
+  "native terminal quota exhaustion: antigravity",
+  () => {
+    it("surfaces HTTP 429 QUOTA_EXHAUSTED as terminal rate_limit live and on cold DB recovery, then clears on follow-up", {
+      timeout: 30_000,
+    }, async () => {
+      const f = await nativeFixture("antigravity");
+      fixture = f;
+      // Turn 1 succeeds normally: must not set terminal runtime status.
+      const first = await f.model.next();
+      first.finish("FIRST_TURN_OK");
+      await f.output("FIRST_TURN_OK");
+      await f.idle();
+      expect(f.proc.getInfo().providerRuntimeStatus).toBeNull();
+      const native = {
+        family: "antigravity" as const,
+        id: parseNativeSessionId(f.nativeId()),
+        storageScope: join(
+          f.environment.GEMINI_HOME!,
+          "antigravity-cli",
+          "conversations",
+        ),
+      };
+      expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+
+      // Turn 2 hits Google RPC HTTP 429 QUOTA_EXHAUSTED.
+      const resetAt = "2026-12-16T07:12:47Z";
+      const quotaMsg =
+        "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 134h34m6s.";
+      expect(f.proc.queueMessage({ text: "DO_WORK" }).success).toBe(true);
+      const exhausted = await f.model.next();
+      exhausted.failJson(429, {
+        error: {
+          code: 429,
+          message: quotaMsg,
+          status: "RESOURCE_EXHAUSTED",
+          details: [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              reason: "QUOTA_EXHAUSTED",
+              domain: "cloudcode-pa.googleapis.com",
+              metadata: {
+                model: "gemini-3.8-flash-high",
+                quotaResetDelay: "134h34m6s",
+                quotaResetTimeStamp: resetAt,
+                uiMessage: "true",
+              },
+            },
+            {
+              "@type": "type.googleapis.com/google.rpc.RetryInfo",
+              retryDelay: "484446s",
+            },
+          ],
+        },
+      });
+
+      await f.idle();
+
+      const liveStatus = f.proc.getInfo().providerRuntimeStatus;
+      expect(liveStatus).toMatchObject({
+        kind: "terminal",
+        provider: "antigravity",
+        reason: "rate_limit",
+        source: "antigravity.db.error_step",
+        message: quotaMsg,
+      });
+      expect(
+        liveStatus?.kind === "terminal" ? liveStatus.details : "",
+      ).toContain(`Quota resets at ${resetAt}`);
+
+      const coldStatus = readAntigravityLatestTerminalStatus(native);
+      expect(coldStatus).toMatchObject({
+        kind: "terminal",
+        provider: "antigravity",
+        reason: "rate_limit",
+        source: "antigravity.db.error_step",
+        message: quotaMsg,
+      });
+      expect(
+        coldStatus?.kind === "terminal" ? coldStatus.details : "",
+      ).toContain(`Quota resets at ${resetAt}`);
+
+      // Turn 3 ("continue") clears terminal runtime status both live and in the native DB.
+      const queued = f.proc.queueMessage({
+        text: "continue, we just used a rate limit reset",
+      });
+      expect(queued.success).toBe(true);
+      const recovered = await f.model.next();
+      recovered.finish("QUOTA_RECOVERED");
+      await f.output("QUOTA_RECOVERED");
+      await f.idle();
+
+      expect(f.proc.getInfo().providerRuntimeStatus).toBeNull();
+      await f.stop();
+      expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+
+      await f.close();
+      expect(f.errors).toEqual([]);
+      expect(f.model.failures).toEqual([]);
+    });
+  },
+);

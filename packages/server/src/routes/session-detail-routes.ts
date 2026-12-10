@@ -37,6 +37,7 @@ import type { ClearloopService } from "../services/ClearloopService.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { BoundSessionReads } from "../sessions/bound-session-reader.js";
+import { readAntigravityLatestTerminalStatus } from "../sessions/antigravity-runtime-status.js";
 import { readCodexHardwareKeyStatus } from "../sessions/codex-hardware-key-status.js";
 import type { NestedHarnessRelationshipService } from "../sessions/NestedHarnessRelationshipService.js";
 import {
@@ -720,10 +721,13 @@ export function registerSessionDetailRoute(
       deps.supervisor.getProviderRuntimeStatusForSession?.(sessionId) ??
       process?.getProviderRuntimeStatus() ??
       (!publicShare &&
-      session?.provider === "codex" &&
       nativeSource?.native &&
       (!process || process.state.type === "idle")
-        ? await readCodexHardwareKeyStatus(nativeSource.native)
+        ? session?.provider === "codex"
+          ? await readCodexHardwareKeyStatus(nativeSource.native)
+          : session?.provider === "antigravity"
+            ? readAntigravityLatestTerminalStatus(nativeSource.native)
+            : null
         : null);
 
     // Get available slash commands (for "/" button and typed slash menu)

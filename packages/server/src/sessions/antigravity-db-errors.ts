@@ -47,9 +47,15 @@ let loggedUnexpectedDbError = false;
 interface DecodedAntigravityDbError {
   error: string;
   timestamp?: string;
+  shortMessage?: string;
+  httpStatus?: number;
+  rpcStatus?: string;
+  rpcReason?: string;
+  quotaResetAt?: string;
+  quotaResetDelay?: string;
 }
 
-interface AntigravityDbErrorStep extends DecodedAntigravityDbError {
+export interface AntigravityDbErrorStep extends DecodedAntigravityDbError {
   step: number;
 }
 
@@ -186,27 +192,146 @@ function decodeMetadataTimestamp(bytes: Uint8Array): string | undefined {
   return timestamp;
 }
 
-function decodeErrorDetails(bytes: Uint8Array): string | undefined {
+interface DecodedErrorDetails {
+  error: string;
+  shortMessage?: string;
+  httpStatus?: number;
+  rpcStatus?: string;
+  rpcReason?: string;
+  quotaResetAt?: string;
+  quotaResetDelay?: string;
+}
+
+function readValidHttpStatus(value: unknown): number | undefined {
+  if (typeof value === "bigint") {
+    const num = toSafeInt(value);
+    return num !== undefined && num >= 100 && num <= 599 ? num : undefined;
+  }
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 100 &&
+    value <= 599
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+function readCleanString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractRpcDetailFields(
+  detail: unknown,
+  out: {
+    rpcReason?: string;
+    quotaResetAt?: string;
+    quotaResetDelay?: string;
+  },
+): void {
+  if (!detail || typeof detail !== "object") return;
+  const record = detail as Record<string, unknown>;
+  out.rpcReason ??= readCleanString(record.reason);
+  const metadata = record.metadata;
+  if (metadata && typeof metadata === "object") {
+    const meta = metadata as Record<string, unknown>;
+    const resetTs = readCleanString(meta.quotaResetTimeStamp);
+    if (resetTs && !Number.isNaN(Date.parse(resetTs))) {
+      out.quotaResetAt ??= resetTs;
+    }
+    out.quotaResetDelay ??= readCleanString(meta.quotaResetDelay);
+  }
+}
+
+function decodeErrorDetails(
+  bytes: Uint8Array,
+): DecodedErrorDetails | undefined {
   let shortMsg: string | undefined;
   let fullMsg: string | undefined;
   let altMsg: string | undefined;
+  let rawJsonBody: string | undefined;
+  let httpStatus: number | undefined;
+  let rpcStatus: string | undefined;
+  const rpcMeta: {
+    rpcReason?: string;
+    quotaResetAt?: string;
+    quotaResetDelay?: string;
+  } = {};
+
   walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (field === 7 && wireType === 0) {
+      httpStatus ??= readValidHttpStatus(value);
+      return;
+    }
     if (wireType !== 2 || !(value instanceof Uint8Array)) return;
     if (field === 1) shortMsg ??= decodeUtf8Bounded(value);
     else if (field === 2) fullMsg ??= decodeUtf8Bounded(value);
+    else if (field === 5) rawJsonBody ??= decodeUtf8Bounded(value);
     else if (field === 9) altMsg ??= decodeUtf8Bounded(value);
-  });
-  return fullMsg ?? shortMsg ?? altMsg;
-}
-
-function decodeErrorMessageContainer(bytes: Uint8Array): string | undefined {
-  let error: string | undefined;
-  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
-    if (field === 3 && wireType === 2 && value instanceof Uint8Array) {
-      error ??= decodeErrorDetails(value);
+    else if (field === 10) {
+      const detailJson = decodeUtf8Bounded(value);
+      if (detailJson) {
+        try {
+          extractRpcDetailFields(JSON.parse(detailJson), rpcMeta);
+        } catch {
+          // Ignore malformed detail entries.
+        }
+      }
     }
   });
-  return error;
+
+  if (rawJsonBody) {
+    try {
+      const parsed = JSON.parse(rawJsonBody) as {
+        error?: {
+          code?: unknown;
+          status?: unknown;
+          details?: unknown[];
+        };
+      };
+      const errObj = parsed?.error;
+      if (errObj && typeof errObj === "object") {
+        httpStatus ??= readValidHttpStatus(errObj.code);
+        rpcStatus ??= readCleanString(errObj.status);
+        if (Array.isArray(errObj.details)) {
+          for (const detail of errObj.details) {
+            extractRpcDetailFields(detail, rpcMeta);
+          }
+        }
+      }
+    } catch {
+      // Ignore non-JSON response bodies.
+    }
+  }
+
+  const error = fullMsg ?? shortMsg ?? altMsg;
+  if (!error) return undefined;
+  return {
+    error,
+    ...(shortMsg ? { shortMessage: shortMsg } : {}),
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    ...(rpcStatus ? { rpcStatus } : {}),
+    ...(rpcMeta.rpcReason ? { rpcReason: rpcMeta.rpcReason } : {}),
+    ...(rpcMeta.quotaResetAt ? { quotaResetAt: rpcMeta.quotaResetAt } : {}),
+    ...(rpcMeta.quotaResetDelay
+      ? { quotaResetDelay: rpcMeta.quotaResetDelay }
+      : {}),
+  };
+}
+
+function decodeErrorMessageContainer(
+  bytes: Uint8Array,
+): DecodedErrorDetails | undefined {
+  let details: DecodedErrorDetails | undefined;
+  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (field === 3 && wireType === 2 && value instanceof Uint8Array) {
+      details ??= decodeErrorDetails(value);
+    }
+  });
+  return details;
 }
 
 /**
@@ -226,7 +351,7 @@ export function decodeAntigravityErrorStepPayload(
   }
   let mismatchedType = false;
   let timestamp: string | undefined;
-  let error: string | undefined;
+  let details: DecodedErrorDetails | undefined;
   walkProtobufFields(
     stepPayload,
     0,
@@ -241,11 +366,11 @@ export function decodeAntigravityErrorStepPayload(
         wireType === 2 &&
         value instanceof Uint8Array
       ) {
-        error ??= decodeErrorMessageContainer(value);
+        details ??= decodeErrorMessageContainer(value);
       }
     },
   );
-  if (mismatchedType || !error) return undefined;
+  if (mismatchedType || !details) return undefined;
   if (
     !timestamp &&
     metadata instanceof Uint8Array &&
@@ -255,7 +380,7 @@ export function decodeAntigravityErrorStepPayload(
     timestamp = decodeMetadataTimestamp(metadata);
   }
   return {
-    error,
+    ...details,
     ...(timestamp ? { timestamp } : {}),
   };
 }
@@ -423,6 +548,97 @@ export function readAntigravityDbErrorSteps(
   }
 }
 
+function openAntigravityConversationDbReadOnly(
+  scope: string,
+  conversationId: string,
+): SqliteDatabase | undefined {
+  if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return undefined;
+  let dbPath: string;
+  let hasWal: boolean;
+  let hasShm: boolean;
+  try {
+    const physicalScope = realpathSync(scope);
+    dbPath = join(physicalScope, `${conversationId}.db`);
+    if (!assertConversationFileInStoreSync(physicalScope, dbPath, false)) {
+      return undefined;
+    }
+    hasWal = assertConversationFileInStoreSync(
+      physicalScope,
+      `${dbPath}-wal`,
+      false,
+    );
+    hasShm = assertConversationFileInStoreSync(
+      physicalScope,
+      `${dbPath}-shm`,
+      false,
+    );
+  } catch {
+    return undefined;
+  }
+
+  const driver = loadSqliteDriver();
+  if (!driver) return undefined;
+  const target =
+    hasWal && hasShm ? dbPath : `${pathToFileURL(dbPath).href}?immutable=1`;
+  return driver.open(target, { readOnly: true });
+}
+
+/**
+ * O(1) tail check on `conversations/<conversationId>.db`: returns the decoded
+ * error step only when the latest recorded step in the conversation is a
+ * `step_type = 17` (`ERROR_MESSAGE`) row. Never creates `-wal`/`-shm` sidecars.
+ */
+export function readAntigravityLatestStepError(
+  scope: string,
+  conversationId: string,
+): AntigravityDbErrorStep | undefined {
+  let db: SqliteDatabase | undefined;
+  let stmt: SqliteStatement | undefined;
+  try {
+    db = openAntigravityConversationDbReadOnly(scope, conversationId);
+    if (!db) return undefined;
+    stmt = db.prepare(
+      `SELECT idx, step_type, step_payload, metadata
+       FROM steps
+       ORDER BY idx DESC
+       LIMIT 1`,
+    );
+    const row = stmt.get<{
+      idx?: unknown;
+      step_type?: unknown;
+      step_payload?: unknown;
+      metadata?: unknown;
+    }>();
+    if (
+      !row ||
+      row.step_type !== STEP_TYPE_ERROR_MESSAGE ||
+      typeof row.idx !== "number" ||
+      !Number.isSafeInteger(row.idx) ||
+      row.idx < 0
+    ) {
+      return undefined;
+    }
+    const decoded = decodeAntigravityErrorStepPayload(
+      row.step_payload instanceof Uint8Array ? row.step_payload : undefined,
+      row.metadata instanceof Uint8Array ? row.metadata : undefined,
+    );
+    return decoded ? { step: row.idx, ...decoded } : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      stmt?.finalize();
+    } catch {
+      // Ignore cleanup errors.
+    }
+    try {
+      db?.close();
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+}
+
 function antigravityDbErrorMessage(
   conversationId: string,
   row: AntigravityDbErrorStep,
@@ -433,6 +649,16 @@ function antigravityDbErrorMessage(
     session_id: conversationId,
     ...(row.timestamp ? { timestamp: row.timestamp } : {}),
     error: row.error,
+    ...(row.httpStatus !== undefined
+      ? { antigravityHttpStatus: row.httpStatus }
+      : {}),
+    ...(row.rpcStatus ? { antigravityRpcStatus: row.rpcStatus } : {}),
+    ...(row.rpcReason ? { antigravityRpcReason: row.rpcReason } : {}),
+    ...(row.shortMessage ? { antigravityShortMessage: row.shortMessage } : {}),
+    ...(row.quotaResetAt ? { antigravityQuotaResetAt: row.quotaResetAt } : {}),
+    ...(row.quotaResetDelay
+      ? { antigravityQuotaResetDelay: row.quotaResetDelay }
+      : {}),
   };
 }
 
@@ -656,6 +882,7 @@ export async function publishUnloggedAntigravityTurnErrors(
     "opened" | "boundary" | "has" | "retired"
   >,
   publish: (message: SDKMessage) => void,
+  options?: { requireTerminalStep?: boolean },
 ): Promise<void> {
   const verifiedSteps = turnPromptScopes
     .map((s) => s.verifiedUserStep)
@@ -683,11 +910,16 @@ export async function publishUnloggedAntigravityTurnErrors(
     live.boundary.step,
     lastLoggedStep,
   );
-  const dbErrors = readAntigravityDbErrorSteps({
-    scope,
-    conversationId: sessionId,
-    afterStep,
-  });
+  const dbErrors = options?.requireTerminalStep
+    ? (() => {
+        const latest = readAntigravityLatestStepError(scope, sessionId);
+        return latest && latest.step > afterStep ? [latest] : [];
+      })()
+    : readAntigravityDbErrorSteps({
+        scope,
+        conversationId: sessionId,
+        afterStep,
+      });
   for (const row of dbErrors) {
     const message = antigravityDbErrorMessage(sessionId, row) as SDKMessage;
     if (

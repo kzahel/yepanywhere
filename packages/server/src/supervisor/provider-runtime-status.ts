@@ -372,6 +372,143 @@ export function buildCodexTerminalStatus(
   };
 }
 
+export interface AntigravityTerminalErrorFields {
+  error: string;
+  timestamp?: string;
+  shortMessage?: string;
+  httpStatus?: number;
+  rpcStatus?: string;
+  rpcReason?: string;
+  quotaResetAt?: string;
+  quotaResetDelay?: string;
+}
+
+function normalizeAntigravityTerminalReason(
+  fields: AntigravityTerminalErrorFields,
+): ProviderRuntimeReason {
+  const { httpStatus, rpcStatus, rpcReason, error } = fields;
+  if (
+    httpStatus === 429 ||
+    httpStatus === 402 ||
+    rpcReason === "QUOTA_EXHAUSTED" ||
+    rpcReason === "RATE_LIMIT_EXCEEDED" ||
+    rpcStatus === "RESOURCE_EXHAUSTED"
+  ) {
+    return "rate_limit";
+  }
+  if (
+    httpStatus === 529 ||
+    httpStatus === 503 ||
+    rpcReason === "MODEL_CAPACITY_EXHAUSTED" ||
+    rpcStatus === "UNAVAILABLE" ||
+    rpcStatus === "OVERLOADED"
+  ) {
+    return "overloaded";
+  }
+  if (httpStatus !== undefined && httpStatus >= 500) {
+    return "server_error";
+  }
+  if (
+    /\bQUOTA_EXHAUSTED\b|\bRESOURCE_EXHAUSTED\b|\b(?:code|HTTP)\s+429\b|Individual quota reached/i.test(
+      error,
+    )
+  ) {
+    return "rate_limit";
+  }
+  if (
+    /\bMODEL_CAPACITY_EXHAUSTED\b|\b(?:code|HTTP)\s+(?:503|529)\b|\boverloaded\b/i.test(
+      error,
+    )
+  ) {
+    return "overloaded";
+  }
+  if (/\b(?:code|HTTP)\s+5\d\d\b|\bINTERNAL\b/i.test(error)) {
+    return "server_error";
+  }
+  if (
+    /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH)\b|network issue connecting to the server/i.test(
+      error,
+    )
+  ) {
+    return "network";
+  }
+  return "unknown";
+}
+
+function buildAntigravityTerminalDetails(
+  fields: AntigravityTerminalErrorFields,
+  displayMessage: string,
+): string | undefined {
+  const parts: string[] = [];
+  if (fields.quotaResetAt) {
+    parts.push(`Quota resets at ${fields.quotaResetAt}`);
+  }
+  if (fields.error !== displayMessage) {
+    parts.push(fields.error);
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+export function buildAntigravityTerminalStatusFromFields(
+  fields: AntigravityTerminalErrorFields,
+  source: string,
+  fallbackOccurredAt: string,
+): ProviderRuntimeTerminalStatus {
+  const displayMessage = fields.shortMessage ?? fields.error;
+  const details = buildAntigravityTerminalDetails(fields, displayMessage);
+  const occurredAt =
+    fields.timestamp && !Number.isNaN(Date.parse(fields.timestamp))
+      ? fields.timestamp
+      : fallbackOccurredAt;
+  return {
+    kind: "terminal",
+    provider: "antigravity",
+    reason: normalizeAntigravityTerminalReason(fields),
+    message: displayMessage,
+    occurredAt,
+    source,
+    ...(details ? { details } : {}),
+  };
+}
+
+export function buildAntigravityTerminalStatus(
+  provider: ProviderName,
+  message: SDKMessage,
+  receivedAt: Date,
+): ProviderRuntimeTerminalStatus | null {
+  if (provider !== "antigravity" || message.type !== "error") {
+    return null;
+  }
+  const error = readNonEmptyString(message.error) ?? "Antigravity turn failed";
+  const httpStatus = readPositiveInteger(message.antigravityHttpStatus);
+  const rpcStatus = readNonEmptyString(message.antigravityRpcStatus);
+  const rpcReason = readNonEmptyString(message.antigravityRpcReason);
+  const shortMessage = readNonEmptyString(message.antigravityShortMessage);
+  const quotaResetAt = readNonEmptyString(message.antigravityQuotaResetAt);
+  const quotaResetDelay = readNonEmptyString(
+    message.antigravityQuotaResetDelay,
+  );
+  const timestamp = readNonEmptyString(message.timestamp);
+  const source =
+    typeof message.uuid === "string" && /:step-\d+$/.test(message.uuid)
+      ? "antigravity.db.error_step"
+      : "antigravity.error";
+  return buildAntigravityTerminalStatusFromFields(
+    {
+      error,
+      ...(timestamp ? { timestamp } : {}),
+      ...(shortMessage ? { shortMessage } : {}),
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      ...(rpcStatus ? { rpcStatus } : {}),
+      ...(rpcReason ? { rpcReason } : {}),
+      ...(quotaResetAt ? { quotaResetAt } : {}),
+      ...(quotaResetDelay ? { quotaResetDelay } : {}),
+    },
+    source,
+    receivedAt.toISOString(),
+  );
+}
+
 export function providerRuntimeStatusesEqual(
   a: ProviderRuntimeStatus,
   b: ProviderRuntimeStatus,

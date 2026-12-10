@@ -147,6 +147,23 @@ it records terminal `rate_limit` status with the payload's message. Arbitrary
 local-command output containing quota-like text does not qualify. This failed
 turn does not imply that the retained provider process crashed.
 
+Antigravity (`agy acp`) records terminal provider errors (such as HTTP 429
+`RESOURCE_EXHAUSTED` / `QUOTA_EXHAUSTED`) as `step_type = 17` (`ERROR_MESSAGE`)
+steps in `conversations/<id>.db`, even when `agy` also streams a `⚠ ...`
+warning as an `agent_message_chunk` and settles `session/prompt` without a
+JSON-RPC error. At turn end, YA checks for a trailing `step_type = 17` error
+row past the logged boundary (requiring the latest DB step to be `step_type = 17`
+when assistant text streamed, so recovered mid-turn errors do not trigger false
+positives) and emits a structured `error` message. `Process` normalizes
+Antigravity error messages into terminal `ProviderRuntimeStatus` (`429`/`402`,
+`QUOTA_EXHAUSTED`, `RATE_LIMIT_EXCEEDED`, `RESOURCE_EXHAUSTED` -> `rate_limit`;
+`503`/`529`, `MODEL_CAPACITY_EXHAUSTED`, `UNAVAILABLE`, `OVERLOADED` ->
+`overloaded`; other `5xx` -> `server_error`; connection/network failures ->
+`network`; otherwise `unknown`), preserving reset timestamps in `details`. For
+cold or post-restart idle Antigravity sessions, session detail recovers that
+terminal status from an O(1) read-only tail check of `conversations/<id>.db`
+without creating `-wal`/`-shm` sidecars; any subsequent turn supersedes it.
+
 ## Codex 0.149.0 source audit
 
 The findings in this section were checked against the official Codex source at

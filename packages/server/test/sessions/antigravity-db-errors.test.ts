@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AntigravityLiveProjection,
@@ -23,6 +23,7 @@ import {
   publishUnloggedAntigravityTurnErrors,
   readAntigravityDbErrorSteps,
 } from "../../src/sessions/antigravity-db-errors.js";
+import { readAntigravityLatestTerminalStatus } from "../../src/sessions/antigravity-runtime-status.js";
 import { readAntigravityResumePoint } from "../../src/sessions/antigravity-log-window.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
@@ -71,8 +72,10 @@ function buildErrorStepPayload(opts: {
   nanos?: number;
   shortMsg?: string;
   fullMsg?: string;
+  rawJsonBody?: string;
   altMsg?: string;
   httpCode?: number;
+  rpcDetails?: string[];
 }): Uint8Array {
   const parts: Uint8Array[] = [];
   if (opts.stepType !== undefined) {
@@ -95,11 +98,17 @@ function buildErrorStepPayload(opts: {
   if (opts.fullMsg !== undefined) {
     detailParts.push(encodeFieldBytes(2, opts.fullMsg));
   }
+  if (opts.rawJsonBody !== undefined) {
+    detailParts.push(encodeFieldBytes(5, opts.rawJsonBody));
+  }
   if (opts.httpCode !== undefined) {
     detailParts.push(encodeFieldVarint(7, opts.httpCode));
   }
   if (opts.altMsg !== undefined) {
     detailParts.push(encodeFieldBytes(9, opts.altMsg));
+  }
+  for (const rpcDetail of opts.rpcDetails ?? []) {
+    detailParts.push(encodeFieldBytes(10, rpcDetail));
   }
   if (detailParts.length > 0) {
     parts.push(
@@ -227,9 +236,32 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       fullMsg: quotaFull,
       altMsg: quotaFull,
       httpCode: 429,
+      rawJsonBody: JSON.stringify({
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
+          message: quotaShort,
+        },
+      }),
+      rpcDetails: [
+        JSON.stringify({
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: "QUOTA_EXHAUSTED",
+          metadata: {
+            quotaResetDelay: "92h12m47s",
+            quotaResetTimeStamp: "2026-12-13T06:56:06Z",
+          },
+        }),
+      ],
     });
     expect(decodeAntigravityErrorStepPayload(payload)).toEqual({
       error: quotaFull,
+      shortMessage: quotaShort,
+      httpStatus: 429,
+      rpcStatus: "RESOURCE_EXHAUSTED",
+      rpcReason: "QUOTA_EXHAUSTED",
+      quotaResetAt: "2026-12-13T06:56:06Z",
+      quotaResetDelay: "92h12m47s",
       timestamp: new Date(1796812999 * 1000 + 635).toISOString(),
     });
 
@@ -244,6 +276,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
     });
     expect(decodeAntigravityErrorStepPayload(shortOnly, metaOnly)).toEqual({
       error: quotaShort,
+      shortMessage: quotaShort,
       timestamp: new Date(1796813154 * 1000).toISOString(),
     });
 
@@ -739,5 +772,131 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       `${CONV_ID}.db`,
       `${CONV_ID}.db-wal`,
     ]);
+  });
+
+  it("recovers terminal status only when step_type=17 is the latest DB step and ignores recovered mid-turn errors", async () => {
+    const f = await createConversationFixture({ stepCount: 2 });
+    const quotaShort =
+      "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 134h34m6s.";
+    const quotaFull = `RESOURCE_EXHAUSTED (code 429): ${quotaShort}`;
+    await f.writeFullLog([
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-10T16:38:00Z",
+        content: "<USER_REQUEST>\nDo work\n</USER_REQUEST>",
+      },
+    ]);
+    f.insertStep(
+      1,
+      17,
+      3,
+      buildErrorStepPayload({
+        stepType: 17,
+        status: 3,
+        seconds: 1796920720,
+        shortMsg: quotaShort,
+        fullMsg: quotaFull,
+        httpCode: 429,
+        rpcDetails: [
+          JSON.stringify({
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "QUOTA_EXHAUSTED",
+            metadata: {
+              quotaResetDelay: "134h34m6s",
+              quotaResetTimeStamp: "2026-12-16T07:12:47Z",
+            },
+          }),
+        ],
+      }),
+    );
+    f.closeConvDb();
+
+    const native = {
+      family: "antigravity" as const,
+      id: parseNativeSessionId(CONV_ID),
+      storageScope: f.conversationsDir,
+    };
+    const terminalStatus = readAntigravityLatestTerminalStatus(native);
+    expect(terminalStatus).toEqual({
+      kind: "terminal",
+      provider: "antigravity",
+      reason: "rate_limit",
+      message: quotaShort,
+      details: `Quota resets at 2026-12-16T07:12:47Z\n${quotaFull}`,
+      occurredAt: new Date(1796920720 * 1000).toISOString(),
+      source: "antigravity.db.error_step",
+    });
+    // Immutable read must not create -wal or -shm sidecars on a cold DB.
+    expect((await readdir(f.conversationsDir)).sort()).toEqual([
+      `${CONV_ID}.db`,
+    ]);
+
+    // requireTerminalStep publishes when step_type=17 is the final step
+    // (as when agy streams a `⚠ ...` assistant warning before settling).
+    const live = new AntigravityLiveProjection(EMPTY_ANTIGRAVITY_LOG);
+    const published: SDKMessage[] = [];
+    await publishUnloggedAntigravityTurnErrors(
+      f.conversationsDir,
+      CONV_ID,
+      [
+        {
+          afterStepExclusive: -1,
+          promptOffset: 0,
+          promptText: "Do work",
+          verifiedUserStep: 0,
+        },
+      ],
+      live,
+      (msg) => {
+        live.record(msg);
+        published.push(msg);
+      },
+      { requireTerminalStep: true },
+    );
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      type: "error",
+      uuid: `${CONV_ID}:step-1`,
+      antigravityHttpStatus: 429,
+      antigravityRpcReason: "QUOTA_EXHAUSTED",
+      antigravityQuotaResetAt: "2026-12-16T07:12:47Z",
+    });
+
+    // Once a subsequent step (e.g. a recovered PLANNER_RESPONSE or new USER_INPUT)
+    // lands after step_type=17, neither cold recovery nor requireTerminalStep fires.
+    const driver = loadSqliteDriver();
+    const convDb = driver!.open(f.convDbPath);
+    try {
+      convDb
+        .prepare(
+          "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, NULL, NULL)",
+        )
+        .run(2, 15, 3);
+    } finally {
+      convDb.close();
+    }
+    expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+
+    const recoveredLive = new AntigravityLiveProjection(EMPTY_ANTIGRAVITY_LOG);
+    const recoveredPublished: SDKMessage[] = [];
+    await publishUnloggedAntigravityTurnErrors(
+      f.conversationsDir,
+      CONV_ID,
+      [
+        {
+          afterStepExclusive: -1,
+          promptOffset: 0,
+          promptText: "Do work",
+          verifiedUserStep: 0,
+        },
+      ],
+      recoveredLive,
+      (msg) => recoveredPublished.push(msg),
+      { requireTerminalStep: true },
+    );
+    expect(recoveredPublished).toEqual([]);
   });
 });

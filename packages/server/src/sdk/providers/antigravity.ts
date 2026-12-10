@@ -1412,20 +1412,7 @@ export class AntigravityProvider implements AgentProvider {
           callScopes,
           turnPromptScopes,
         );
-        if (
-          !failure &&
-          !signal.aborted &&
-          !transcript.endedWithAssistantText &&
-          controls.interrupts === interrupts
-        ) {
-          await publishUnloggedAntigravityTurnErrors(
-            namespace.storageScope,
-            id,
-            turnPromptScopes,
-            live,
-            publish,
-          );
-        }
+        const endedWithAssistantText = transcript.endedWithAssistantText;
         await checkpoint?.settle(publish);
         while (updates.length) yield updates.shift()!;
         background.foregroundSettled(failure ? undefined : promptStartedAt);
@@ -1435,6 +1422,17 @@ export class AntigravityProvider implements AgentProvider {
         if (last) {
           publish(last, activeTurnModel);
           yield updates.shift()!;
+        }
+        if (!failure && !signal.aborted && controls.interrupts === interrupts) {
+          await publishUnloggedAntigravityTurnErrors(
+            namespace.storageScope,
+            id,
+            turnPromptScopes,
+            live,
+            publish,
+            { requireTerminalStep: endedWithAssistantText },
+          );
+          while (updates.length) yield updates.shift()!;
         }
         if (failure) throw failure;
         runtime.endingTurn();

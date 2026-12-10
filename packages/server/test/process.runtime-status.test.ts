@@ -751,5 +751,104 @@ describe("Process", () => {
       controller.finish();
       await abortPromise;
     });
+
+    it("records terminal Antigravity quota exhaustion until the next user turn", async () => {
+      vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+      const controller = createControllableIterator();
+      const process = new Process(controller.iterator, {
+        queue: new MessageQueue(),
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-agy-1",
+        provider: "antigravity",
+        idleTimeoutMs: 100,
+      });
+
+      const quotaShort =
+        "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 134h34m6s.";
+      const quotaFull = `RESOURCE_EXHAUSTED (code 429): ${quotaShort}`;
+
+      controller.push({
+        type: "error",
+        uuid: "6f0e7a6c-9022-4ffc-972c-2814b9011b0f:step-101",
+        session_id: "sess-agy-1",
+        timestamp: "2026-12-10T16:38:40.415Z",
+        error: quotaFull,
+        antigravityHttpStatus: 429,
+        antigravityRpcStatus: "RESOURCE_EXHAUSTED",
+        antigravityRpcReason: "QUOTA_EXHAUSTED",
+        antigravityShortMessage: quotaShort,
+        antigravityQuotaResetAt: "2026-12-16T07:12:47Z",
+      });
+      controller.push({
+        type: "result",
+        session_id: "sess-agy-1",
+      });
+
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus?.kind).toBe("terminal");
+      });
+
+      expect(process.getInfo().providerRuntimeStatus).toEqual({
+        kind: "terminal",
+        provider: "antigravity",
+        reason: "rate_limit",
+        message: quotaShort,
+        details: `Quota resets at 2026-12-16T07:12:47Z\n${quotaFull}`,
+        occurredAt: "2026-12-10T16:38:40.415Z",
+        source: "antigravity.db.error_step",
+      });
+
+      // Next user turn clears the terminal status.
+      controller.push({
+        type: "user",
+        session_id: "sess-agy-1",
+        message: { role: "user", content: "continue" },
+      });
+
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus).toBeNull();
+      });
+
+      controller.finish();
+    });
+
+    it("normalizes Antigravity overloaded and network errors without structured RPC fields", async () => {
+      vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+      const controller = createControllableIterator();
+      const process = new Process(controller.iterator, {
+        queue: new MessageQueue(),
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-agy-2",
+        provider: "antigravity",
+        idleTimeoutMs: 100,
+      });
+
+      controller.push({
+        type: "error",
+        session_id: "sess-agy-2",
+        error: "HTTP 503 MODEL_CAPACITY_EXHAUSTED",
+      });
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus?.reason).toBe(
+          "overloaded",
+        );
+      });
+      expect(process.getInfo().providerRuntimeStatus?.source).toBe(
+        "antigravity.error",
+      );
+
+      controller.push({
+        type: "error",
+        session_id: "sess-agy-2",
+        error: "There was a network issue connecting to the server.",
+      });
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus?.reason).toBe("network");
+      });
+
+      controller.finish();
+    });
   });
 });
