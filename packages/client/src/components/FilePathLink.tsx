@@ -36,7 +36,7 @@ import {
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
-import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/markdownSelectionCopy";
+import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/quoteSelectionRootAttribute";
 import { requireRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";

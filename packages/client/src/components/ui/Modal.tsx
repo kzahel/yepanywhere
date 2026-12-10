@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n";
-import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../../lib/markdownSelectionCopy";
+import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../../lib/quoteSelectionRootAttribute";
 import { programmaticFocus } from "../../lib/programmaticFocus";
 import { IconButton } from "./Button";
 import { computePopoverPosition } from "./Popover";

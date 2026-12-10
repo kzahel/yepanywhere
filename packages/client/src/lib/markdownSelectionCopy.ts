@@ -3,14 +3,10 @@ import {
   type SourceOffsetRange,
 } from "./sourceOffsetDom";
 import { getVisibleSelectionText } from "./selectionClipboard";
+import { QUOTE_SELECTION_ROOT_ATTR } from "./quoteSelectionRootAttribute";
 
 const MARKDOWN_COPY_SOURCE_ATTR = "data-markdown-copy-source";
-const QUOTE_SELECTION_ROOT_ATTR = "data-quote-selection-root";
 const MARKDOWN_COPY_IGNORE_SELECTOR = '[data-markdown-copy-ignore="true"]';
-
-export const QUOTE_SELECTION_ROOT_ATTRIBUTES = {
-  [QUOTE_SELECTION_ROOT_ATTR]: "true",
-} as const;
 
 interface SourceLine {
   text: string;

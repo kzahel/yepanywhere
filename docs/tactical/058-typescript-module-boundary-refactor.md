@@ -341,6 +341,7 @@ and props stable.
 | 2.50 | Done 2026-11-09 | Shared composer draft attachments, Project Queue editor | Put the Project Queue inline editor's attachments on the shared hook ([plan 188](188-shared-composer-draft-attachments.md) slice 3). | Not move-only: under plan 188. `ProjectQueueAttachmentEditor.tsx` (386 -> 262 lines) passes no saved draft, its item's files read once, an owned-files rule (only files added here are deleted), and its inline error. It keeps its save and its close-time delete. `uploadComposerAttachmentFile`, whose direct-upload branch no caller used, is deleted. The editor's only behavior change is plan 188 item 10 (a finished image is cached for its preview). Tier 2, then Tier 3 once at the plan's tip. |
 | 2.51 | Implemented 2026-11-10 under [plan 191](191-css-ownership-and-leak-closure.md), step 2 | Follow and tool-header copy controls | Extract `MessageFollowButton` and `ToolHeaderCopyButton` from frozen render hubs before adding shared elevation and keyboard activation ownership. | Presentation seams only; follow receives the existing click handler and output state, while copy retains its local clipboard feedback. Deliberate look/key changes belong to plan 191. Budgets: `MessageList.tsx` 5,701 → 5,676; `ToolCallRow.tsx` 1,927 → 1,859. Workspace checks and focused browser coverage, including native Tab/Enter and typing during updates. |
 | 2.52 | Done 2026-12-08 | Appearance typography specimen | Move the preview and its static math sample into `TypographySpecimen`. The pane still owns the controls and checkpoint. | The preview reads translations and inherits the pane's font variables. The appearance tests and WebFont browser cases exercise it in place. |
+| 2.53 | Done 2026-12-10 | Modal quote-selection marker | Let dialogs mark selectable content without loading the Markdown range mapper at startup. | See the production build sizes in the landing note. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -490,6 +491,15 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.53 — Quote-selection root attribute (2026-12-10)
+
+`Modal`, `FilePathLink`, `SessionManagedViewer` and `SessionHoverCard` now
+import the same DOM marker from `lib/quoteSelectionRootAttribute.ts`.
+With mobile quote replies enabled, moving the marker reduced the main
+production bundle from 750.54 kB to 738.06 kB. The 750 kB limit is unchanged.
+The client and remote production builds, modal and selection tests, and a
+mobile browser test quoting from a session file cover this import change.
 
 ### Slice 4.15 — Provider Host proxy queue, snapshots and worker protocol (Landed 2026-11-23, this commit)
 

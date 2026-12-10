@@ -7,7 +7,7 @@ import type { PendingInputType, SessionStatus } from "../types";
 import { DEFAULT_HOVERCARD_MAX_HEIGHT_PX } from "../hooks/useHoverCardAppearance";
 import { useQuoteableTextSource } from "../hooks/useQuoteableTextSource";
 import { parseCommandTurn } from "@yep-anywhere/shared/transcript/commandTurn";
-import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/markdownSelectionCopy";
+import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/quoteSelectionRootAttribute";
 import { estimateHoverCardPromptLines } from "./sessionHoverCardLines";
 import { ProviderBadge } from "./ProviderBadge";
 import { SessionStatusBadge } from "./StatusBadge";

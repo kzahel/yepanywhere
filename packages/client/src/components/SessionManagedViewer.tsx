@@ -10,7 +10,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/markdownSelectionCopy";
+import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/quoteSelectionRootAttribute";
 import styles from "./SessionManagedViewer.module.css";
 import headerStyles from "./ViewerHeader.module.css";
 import { useSessionRightPaneSetting } from "../hooks/useSessionRightPaneSetting";
