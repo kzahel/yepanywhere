@@ -1,11 +1,15 @@
 import { join } from "node:path";
-import type { Locator, Page, Route } from "@playwright/test";
+import { type Locator, type Page, type Route, test } from "@playwright/test";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
 import { e2ePaths, expect } from "../fixtures.js";
 import { routeWithDrain } from "./managed-routes.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./typing-diagnostics.js";
 
 /**
  * Opens the seeded `mock-session-001` session with its transcript, owner and
@@ -291,36 +295,71 @@ export type SessionPageHarness = Awaited<ReturnType<typeof openSessionPage>>;
 /**
  * Types `text` into an empty `field` one key at a time, calling `between`
  * before each key (to deliver a live update), and checks every key shows in
- * the field within 100 ms of its keydown, painted (AGENTS.md).
+ * the field within the typing acknowledgement budget (100 ms target locally;
+ * 500 ms shared-CI ceiling with target-miss annotation per AGENTS.md).
  */
 export async function typeEachKeyWithin100ms(
   field: Locator,
   text: string,
   between: (typedSoFar: string) => void = () => {},
 ) {
+  const page = field.page();
+  await field.focus();
+  await expect(field).toBeFocused();
+  const recordTyping = await startTypingDiagnostics(field);
   await field.evaluate((element) => {
-    element.addEventListener("keydown", () => performance.mark("pin-key"));
-    element.addEventListener("input", () => {
-      requestAnimationFrame(() => performance.measure("pin-ack", "pin-key"));
+    performance.clearMarks("pin-key");
+    performance.clearMeasures("pin-ack");
+    const target = element as HTMLElement & {
+      __pinTypingAbort?: AbortController;
+    };
+    target.__pinTypingAbort?.abort();
+    const controller = new AbortController();
+    target.__pinTypingAbort = controller;
+    element.addEventListener("keydown", () => performance.mark("pin-key"), {
+      signal: controller.signal,
     });
+    element.addEventListener(
+      "input",
+      () => {
+        requestAnimationFrame(() => performance.measure("pin-ack", "pin-key"));
+      },
+      { signal: controller.signal },
+    );
   });
   let typed = "";
-  for (const character of text) {
-    between(typed);
-    await field.pressSequentially(character);
-    typed += character;
-    await expect(field).toHaveValue(typed, { timeout: 100 });
+  try {
+    for (const character of text) {
+      between(typed);
+      await page.keyboard.type(character);
+      typed += character;
+      await expect(field).toHaveValue(typed);
+    }
+    await expect
+      .poll(() =>
+        page.evaluate(() => performance.getEntriesByName("pin-ack").length),
+      )
+      .toBe(text.length);
+  } finally {
+    await field
+      .evaluate((element) => {
+        (
+          element as HTMLElement & { __pinTypingAbort?: AbortController }
+        ).__pinTypingAbort?.abort();
+      })
+      .catch(() => {});
   }
-  const page = field.page();
-  await expect
-    .poll(() =>
-      page.evaluate(() => performance.getEntriesByName("pin-ack").length),
-    )
-    .toBe(text.length);
   const acknowledgementMs = await page.evaluate(() =>
     performance.getEntriesByName("pin-ack").map((entry) => entry.duration),
   );
-  expect(Math.max(...acknowledgementMs)).toBeLessThan(100);
+  const slowest = Math.max(...acknowledgementMs);
+  await recordTyping(
+    test.info(),
+    "session-harness-typing",
+    acknowledgementMs,
+    slowest,
+  );
+  expect(slowest).toBeLessThan(typingAckLimitMs);
 }
 
 /**

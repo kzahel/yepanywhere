@@ -114,6 +114,7 @@ The observations come from changing revisions.
 | Local Access hostname field during an independent settings save (phone) | Three December 1 CI executions | 236.5 ms |
 | Composer recall drawer with concurrent transcript updates (250 ms ceiling) | [December 3 CI run](https://github.com/kzahel/yepanywhere/actions/runs/47072113951/job/144133897607) | 108.2 ms |
 | Late relationship publication, desktop | [December 6 CI run](https://github.com/kzahel/yepanywhere/actions/runs/47710115628/job/146273593309) | 107.6 ms |
+| Session harness typing (`non-human-user-turn.spec.ts`, composer after history jump) | [December 10 CI run](https://github.com/kzahel/yepanywhere/actions/runs/48661124042/job/149562006691) | 100.9 ms |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The
