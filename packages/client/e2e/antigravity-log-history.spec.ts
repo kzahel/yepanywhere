@@ -110,8 +110,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const first = big || slow ? text + '_REPLY' : 'RESUMED_REPLY';
     const last = big || slow ? ' ' + text + '_DONE' : ' RESUMED_REPLY_DONE';
     const body = big ? ' ' + 'x'.repeat(40000) : ' streamed';
-    const chunks = big ? 30 : slow ? 40 : 60;
-    const pause = big ? 20 : slow ? 250 : 100;
+    const chunks = big ? 30 : slow ? 14 : 60;
+    const pause = slow ? 1000 : 100;
     let sent = 0;
     const chunk = () => {
       if (sent++ < chunks) {
@@ -141,7 +141,7 @@ async function serve(
     ENABLED_PROVIDERS: "antigravity",
     // Keep Process replay bucket rotation and live-memory split-age coherent
     // while exercising real timer-driven rotation without 45s real-time waits.
-    YEP_TEST_PROCESS_REPLAY_BUCKET_MS: "2000",
+    YEP_TEST_PROCESS_REPLAY_BUCKET_MS: "3000",
   };
   let projectId = "";
   let started = "";

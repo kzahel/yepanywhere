@@ -272,12 +272,14 @@ export async function captureArtifact(options: CaptureOptions) {
     // auto-updated Chrome rather than Playwright's pinned build, which lags
     // Chrome security fixes, and inside Chrome's sandbox. Launch only after
     // delivery negotiation succeeds so early delivery errors never boot Chrome.
-    const browser =
-      options.browser ??
-      (ownedBrowser = await chromium.launch({
+    let browser = options.browser;
+    if (!browser) {
+      ownedBrowser = await chromium.launch({
         channel: "chrome",
         chromiumSandbox: true,
-      }));
+      });
+      browser = ownedBrowser;
+    }
     const url =
       delivery.status === "skipped"
         ? `${localOrigin}/${encodeURIComponent(basename(file!))}`
