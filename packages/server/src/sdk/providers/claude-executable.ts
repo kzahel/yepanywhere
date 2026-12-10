@@ -12,6 +12,7 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, extname, join, win32 } from "node:path";
@@ -39,21 +40,36 @@ function isExecutableFile(filePath: string | undefined): filePath is string {
   }
 }
 
+async function isExecutableFileAsync(
+  filePath: string | undefined,
+): Promise<boolean> {
+  if (!filePath) return false;
+  try {
+    await access(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface ResolvePathExecutableOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   isExecutable?: (filePath: string) => boolean;
 }
 
-export function resolvePathExecutable(
-  command: string,
-  options: ResolvePathExecutableOptions = {},
-): string | undefined {
-  if (!command.trim()) return undefined;
+interface ResolvePathExecutableAsyncOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  isExecutable?: (filePath: string) => Promise<boolean> | boolean;
+}
 
-  const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
-  const executable = options.isExecutable ?? isExecutableFile;
+function candidatePathExecutables(
+  command: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  if (!command.trim()) return [];
   const windows = platform === "win32";
   const pathApi = windows ? win32 : { extname, join };
   const hasPath = command.includes("/") || command.includes("\\");
@@ -63,7 +79,7 @@ export function resolvePathExecutable(
     commandExtension &&
     !/^\.(?:com|exe)$/i.test(commandExtension)
   ) {
-    return undefined;
+    return [];
   }
   const commandNames =
     windows && !commandExtension
@@ -76,14 +92,38 @@ export function resolvePathExecutable(
   const directories = hasPath
     ? [""]
     : (env.PATH ?? "").split(windows ? ";" : delimiter);
-
+  const candidates: string[] = [];
   for (const dir of directories) {
     for (const commandName of commandNames) {
-      const candidate = dir ? pathApi.join(dir, commandName) : commandName;
-      if (executable(candidate)) {
-        return candidate;
-      }
+      candidates.push(dir ? pathApi.join(dir, commandName) : commandName);
     }
+  }
+  return candidates;
+}
+
+export function resolvePathExecutable(
+  command: string,
+  options: ResolvePathExecutableOptions = {},
+): string | undefined {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const executable = options.isExecutable ?? isExecutableFile;
+  for (const candidate of candidatePathExecutables(command, platform, env)) {
+    if (executable(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/** Async PATH probe using `fs.promises.access` so NFS PATH entries do not block the loop. */
+export async function resolvePathExecutableAsync(
+  command: string,
+  options: ResolvePathExecutableAsyncOptions = {},
+): Promise<string | undefined> {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const executable = options.isExecutable ?? isExecutableFileAsync;
+  for (const candidate of candidatePathExecutables(command, platform, env)) {
+    if (await executable(candidate)) return candidate;
   }
   return undefined;
 }
@@ -271,8 +311,8 @@ function findClaudeDesktopExecutables(): string[] {
     .map((candidate) => candidate.path);
 }
 
-function hasShellClaudeCommand(): boolean {
-  return resolvePathExecutable("claude") !== undefined;
+async function hasShellClaudeCommand(): Promise<boolean> {
+  return (await resolvePathExecutableAsync("claude")) !== undefined;
 }
 
 async function isUsableClaudeExecutable(path: string): Promise<boolean> {
@@ -290,7 +330,7 @@ async function isUsableClaudeExecutable(path: string): Promise<boolean> {
 async function findPreferredClaudeLoginExecutable(): Promise<
   string | undefined
 > {
-  if (hasShellClaudeCommand()) {
+  if (await hasShellClaudeCommand()) {
     return undefined;
   }
 
@@ -313,7 +353,7 @@ export async function resolveClaudeLoginExecutable(): Promise<
   string | undefined
 > {
   return (
-    resolvePathExecutable("claude") ??
+    (await resolvePathExecutableAsync("claude")) ??
     (await findPreferredClaudeLoginExecutable())
   );
 }

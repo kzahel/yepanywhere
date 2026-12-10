@@ -83,7 +83,7 @@ import {
   getClaudeLoginCommand,
   resolveClaudeLoginExecutable,
   resolveLocalClaudeCodeExecutable,
-  resolvePathExecutable,
+  resolvePathExecutableAsync,
 } from "./claude-executable.js";
 import {
   fallbackModelCatalog,
@@ -829,7 +829,7 @@ export class ClaudeProvider implements AgentProvider {
     // Recheck the captured path before admitting a saved startup attempt.
     return (
       executable !== undefined &&
-      resolvePathExecutable(executable) !== undefined
+      (await resolvePathExecutableAsync(executable)) !== undefined
     );
   }
 

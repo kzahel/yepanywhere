@@ -1,6 +1,7 @@
 import {
   antigravityCandidatePaths,
   describeAntigravityCandidate,
+  describeAntigravityCandidateAsync,
 } from "./antigravity-launch.js";
 import { getCliInstallationService } from "../cli-installation-context.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -252,20 +253,67 @@ export interface AntigravityRuntimeCommand {
   args: string[];
 }
 
+const RUNTIME_CACHE_TTL_MS = 2_000;
+let runtimeCache:
+  | { key: string; expiresAt: number; value: AntigravityRuntimeCommand | null }
+  | undefined;
+
+function runtimeCacheKey(explicit: string | undefined): string {
+  return JSON.stringify([
+    explicit ?? "",
+    process.env.PATH ?? "",
+    process.env.CLOUD_CODE_URL ?? "",
+    process.env.GEMINI_HOME ?? "",
+  ]);
+}
+
 /** Synchronous so the store path can be derived wherever it is needed. */
 export function resolveAntigravityRuntime(): AntigravityRuntimeCommand | null {
   const explicit =
     process.env.ANTIGRAVITY_ACP_PATH ??
     getCliInstallationService()?.selectedPath("antigravity");
+  const key = runtimeCacheKey(explicit);
+  const now = Date.now();
+  if (runtimeCache && runtimeCache.key === key && now < runtimeCache.expiresAt)
+    return runtimeCache.value;
+  let resolved: AntigravityRuntimeCommand | null = null;
   for (const candidate of antigravityCandidatePaths(explicit)) {
     const descriptor = describeAntigravityCandidate(candidate);
-    if (!descriptor.error) return descriptor.launch;
+    if (!descriptor.error) {
+      resolved = descriptor.launch;
+      break;
+    }
   }
-  return null;
+  runtimeCache = {
+    key,
+    expiresAt: now + RUNTIME_CACHE_TTL_MS,
+    value: resolved,
+  };
+  return resolved;
 }
 
 export async function findAntigravityRuntime(): Promise<AntigravityRuntimeCommand | null> {
-  return resolveAntigravityRuntime();
+  const explicit =
+    process.env.ANTIGRAVITY_ACP_PATH ??
+    getCliInstallationService()?.selectedPath("antigravity");
+  const key = runtimeCacheKey(explicit);
+  const now = Date.now();
+  if (runtimeCache && runtimeCache.key === key && now < runtimeCache.expiresAt)
+    return runtimeCache.value;
+  let resolved: AntigravityRuntimeCommand | null = null;
+  for (const candidate of antigravityCandidatePaths(explicit)) {
+    const descriptor = await describeAntigravityCandidateAsync(candidate);
+    if (!descriptor.error) {
+      resolved = descriptor.launch;
+      break;
+    }
+  }
+  runtimeCache = {
+    key,
+    expiresAt: Date.now() + RUNTIME_CACHE_TTL_MS,
+    value: resolved,
+  };
+  return resolved;
 }
 
 /** A JSON-RPC error response: the runtime is an ACP peer. */

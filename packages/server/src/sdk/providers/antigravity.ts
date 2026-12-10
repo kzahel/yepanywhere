@@ -210,7 +210,7 @@ export class AntigravityProvider implements AgentProvider {
     models: readonly ModelInfo[],
   ): Promise<ProviderSubscriptionUsage | null> {
     if (!canProbeAntigravityUsage()) return null;
-    const runtime = resolveAntigravityRuntime();
+    const runtime = await findAntigravityRuntime();
     if (runtime?.args.length !== 1) return null;
 
     if (!this.usageRead) {

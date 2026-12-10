@@ -1,12 +1,14 @@
 import {
   antigravityCandidatePaths,
   describeAntigravityCandidate,
+  describeAntigravityCandidateAsync,
 } from "./providers/antigravity-launch.js";
 import {
   antigravityCliVersionRefusal,
   readAgyVersion,
 } from "./providers/antigravity-version.js";
 import { existsSync, realpathSync, readFileSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type {
@@ -169,12 +171,26 @@ export const antigravityInstallationAdapter: CliInstallationAdapter = {
   contextKey: () =>
     JSON.stringify([process.platform, process.arch, process.env.PATH]),
   async discover(explicit) {
-    const paths = antigravityCandidatePaths(explicit).filter(
-      (path) => explicit || existsSync(path),
+    const rawPaths = [...new Set(antigravityCandidatePaths(explicit))];
+    let paths: string[];
+    if (explicit) {
+      paths = rawPaths;
+    } else {
+      const present = await Promise.all(
+        rawPaths.map(async (path) =>
+          (await access(path).then(
+            () => true,
+            () => false,
+          ))
+            ? path
+            : undefined,
+        ),
+      );
+      paths = present.filter((path): path is string => path !== undefined);
+    }
+    const candidates = await Promise.all(
+      paths.slice(0, 64).map(describeAntigravityCandidateAsync),
     );
-    const candidates = [...new Set(paths)]
-      .slice(0, 64)
-      .map(describeAntigravityCandidate);
     await Promise.all(
       candidates.map(async (candidate) => {
         if (candidate.error) return;
