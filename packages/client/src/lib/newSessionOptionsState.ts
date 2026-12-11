@@ -115,7 +115,7 @@ export type NewSessionOptionsAction =
       effortOptions: readonly { value: EffortLevel }[];
     }
   | { type: "toggleSandbox"; enabled: boolean }
-  | { type: "chooseRouter"; selection: RouterSelection | null }
+  | { type: "chooseRouter"; selection: RouterSelection | null; model?: string }
   | {
       [K in SingleFieldChoice]: {
         type: "choose";
@@ -171,6 +171,7 @@ export function newSessionOptionsReducer(
       return applyPatch(state, {
         routerSelectionCustomized: true,
         routerPreference: action.selection,
+        ...(action.model !== undefined ? { selectedModel: action.model } : {}),
       });
     case "choose":
       return applyPatch(state, { [action.field]: action.value });

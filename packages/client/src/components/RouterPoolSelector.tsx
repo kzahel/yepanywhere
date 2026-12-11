@@ -253,6 +253,39 @@ export function routerPoolMembers(
   );
 }
 
+/**
+ * When the form holds the synthetic `"default"` placeholder (which direct
+ * providers use, but AAR accounts do not advertise unless resolved via CLI
+ * aliases), pick a concrete model this pool can run along with its compatible
+ * members so the user can choose the pool first instead of hitting a dead end.
+ */
+export function routerPoolFallbackModel(
+  data: AgentAuthRouterOverview | null,
+  poolId: string,
+  provider: string | null,
+  thinking: ThinkingOption,
+  serviceTier?: string | null,
+): { model: ModelInfo; members: OverviewAccount[] } | undefined {
+  const poolModels = routedModels(data, provider, poolId);
+  if (!poolModels.length) return undefined;
+  const ordered = [
+    ...poolModels.filter((m) => m.isDefault),
+    ...poolModels.filter((m) => !m.isDefault),
+  ];
+  for (const candidate of ordered) {
+    const members = routerPoolMembers(
+      data,
+      poolId,
+      provider,
+      candidate.id,
+      thinking,
+      serviceTier,
+    );
+    if (members.length) return { model: candidate, members };
+  }
+  return undefined;
+}
+
 export interface RouterAccountIssue {
   /** A blocking issue makes the account unselectable; advice does not. */
   blocking: boolean;
@@ -392,6 +425,7 @@ export function poolReason(
   concreteModel: string | undefined,
   thinking: ThinkingOption,
   serviceTier?: string | null,
+  { canChangeModel = false }: { canChangeModel?: boolean } = {},
 ): string {
   const enabled = accounts.filter((a) => a.enabled);
   if (!enabled.length) return t("routerReasonNoEnabledAccounts");
@@ -399,8 +433,31 @@ export function poolReason(
   const offering = enabled.filter((a) =>
     a.models.some((m) => m.id === concreteModel),
   );
-  if (!offering.length)
-    return t("routerReasonNoAccountOffers", { model: modelLabel });
+  if (!offering.length) {
+    if (
+      canChangeModel &&
+      model === "default" &&
+      enabled.some((a) => a.models.length > 0)
+    ) {
+      const anySupportsThinking = enabled.some((a) =>
+        a.models.some((m) => routerModelSupportsThinking(m, thinking)),
+      );
+      if (!anySupportsThinking) {
+        return t("routerReasonNoAccountSupportsEffort", {
+          effort: effortLabel(t, thinking),
+        });
+      }
+      if (serviceTier) {
+        return t("routerReasonSpeedUnsupported");
+      }
+    }
+    return t(
+      canChangeModel
+        ? "routerReasonNoAccountOffersTryAnotherModel"
+        : "routerReasonNoAccountOffers",
+      { model: modelLabel },
+    );
+  }
   if (
     offering.some((a) =>
       routerModelSupportsThinking(
@@ -631,6 +688,7 @@ export function routerPoolOption(
     best,
     policyLabel,
     disabled,
+    switchesModel = false,
   }: {
     compatible: number;
     modelLabel: string;
@@ -640,6 +698,8 @@ export function routerPoolOption(
     best: number | null;
     policyLabel?: string;
     disabled: boolean;
+    /** True when selecting this pool replaces the placeholder `"default"` model. */
+    switchesModel?: boolean;
   },
 ): FilterOption<string> {
   return {
@@ -648,11 +708,16 @@ export function routerPoolOption(
     description: [
       policyLabel,
       compatible
-        ? t("routerPoolCompatibleAccounts", {
-            count: compatible,
-            total: pool.accountIds.length,
-            model: modelLabel,
-          })
+        ? t(
+            switchesModel
+              ? "routerPoolSwitchesModel"
+              : "routerPoolCompatibleAccounts",
+            {
+              count: compatible,
+              total: pool.accountIds.length,
+              model: modelLabel,
+            },
+          )
         : reason,
       best !== null &&
         t("routerPoolBestRemaining", { percent: Math.round(best) }),
@@ -715,7 +780,10 @@ export function RouterPoolSelector({
   model: string | null;
   thinking: ThinkingOption;
   value: RouterSelection | null;
-  onChange: (value: RouterSelection | null) => void;
+  onChange: (
+    value: RouterSelection | null,
+    options?: { model?: string },
+  ) => void;
   sourceKey: string;
   busy: boolean;
   restorePending?: boolean;
@@ -748,10 +816,18 @@ export function RouterPoolSelector({
   const describePool = (poolId: string) => {
     const accounts = routerPoolAccounts(data, poolId, provider);
     const poolModels = routedModels(data, provider, poolId);
-    const concreteModel = resolveRouterModel(model, poolModels);
+    const concreteModel = resolveRouterModel(
+      model,
+      poolModels,
+      routerAliasTargets(routedAccounts(data, provider, poolId)),
+    );
     const modelLabel =
       poolModels.find((m) => m.id === concreteModel)?.name ?? model ?? "";
-    return { accounts, concreteModel, modelLabel };
+    const fallback =
+      model === "default" && !concreteModel && value?.poolId !== poolId
+        ? routerPoolFallbackModel(data, poolId, provider, thinking, serviceTier)
+        : undefined;
+    return { accounts, concreteModel, modelLabel, fallback };
   };
   const poolAccounts = pool ? describePool(pool.id) : null;
   // Any pool offers its default, the router's other automatic policies, and
@@ -848,21 +924,24 @@ export function RouterPoolSelector({
               ? [routerHeldOption(value.poolId, t("routerPoolUnavailable"))]
               : []),
             ...pools.map((p) => {
-              const { accounts, concreteModel, modelLabel } = describePool(
-                p.id,
-              );
-              const compatible = routerPoolMembers(
-                data,
-                p.id,
-                provider,
-                model,
-                thinking,
-                serviceTier,
-              );
+              const { accounts, concreteModel, modelLabel, fallback } =
+                describePool(p.id);
+              const compatible =
+                fallback?.members ??
+                routerPoolMembers(
+                  data,
+                  p.id,
+                  provider,
+                  model,
+                  thinking,
+                  serviceTier,
+                );
+              const effectiveConcrete = fallback?.model.id ?? concreteModel;
               return routerPoolOption(t, p, {
                 policyLabel: routerPolicyLabel(data, p.policy),
                 compatible: compatible.length,
-                modelLabel,
+                modelLabel: fallback?.model.name ?? modelLabel,
+                switchesModel: Boolean(fallback),
                 reason: poolReason(
                   t,
                   accounts,
@@ -871,8 +950,9 @@ export function RouterPoolSelector({
                   concreteModel,
                   thinking,
                   serviceTier,
+                  { canChangeModel: true },
                 ),
-                best: bestRemaining(compatible, () => concreteModel),
+                best: bestRemaining(compatible, () => effectiveConcrete),
                 disabled,
               });
             }),
@@ -882,11 +962,18 @@ export function RouterPoolSelector({
           onChange={([poolId]) => {
             if (disabled || poolId === undefined) return;
             const selected = pools.find((p) => p.id === poolId);
-            onChange(
-              selected
-                ? { sourceKey, poolId: selected.id, accountId: "" }
-                : null,
-            );
+            if (!selected) return onChange(null);
+            const nextSelection = {
+              sourceKey,
+              poolId: selected.id,
+              accountId: "",
+            };
+            const { fallback } = describePool(selected.id);
+            if (fallback) {
+              onChange(nextSelection, { model: fallback.model.id });
+            } else {
+              onChange(nextSelection);
+            }
           }}
           multiSelect={false}
           fullWidth

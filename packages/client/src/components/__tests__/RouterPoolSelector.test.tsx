@@ -15,6 +15,7 @@ import {
   RouterPoolSelector,
   formatReset,
   observationAge,
+  poolReason,
   routerAccountIssue,
   routerBindingChip,
   routerPoolMembers,
@@ -223,7 +224,7 @@ it("lists Direct first and every pool with its policy and compatible count, disa
   expect(options.map((o) => o.title)).toEqual([
     "routerDirectDescription",
     "Most remaining · routerPoolCompatibleAccounts",
-    "Round robin · routerReasonNoAccountOffers",
+    "Round robin · routerReasonNoAccountOffersTryAnotherModel",
   ]);
   expect(options.map((o) => (o as HTMLButtonElement).disabled)).toEqual([
     false,
@@ -818,4 +819,172 @@ it("scopes Antigravity quota windows by model family with Pro Argon fallback and
     windows: agyAccount.windows.filter((w) => w.scope !== "gemini-argon"),
   };
   expect(tightestRemaining(proAccount, "gemini-4-argon")).toBe(75);
+});
+
+it("lets a pool be chosen from the synthetic default model by switching to a concrete pool model", () => {
+  const agyData: AgentAuthRouterOverview = {
+    ...overview(),
+    pools: [
+      {
+        id: "agy-pool",
+        name: "personal-antigravity",
+        provider: "antigravity",
+        policy: "weekly-pace",
+        revision: 1,
+        bindings: [],
+        accountIds: ["agy-a"],
+      },
+    ],
+    accounts: [
+      {
+        id: "agy-a",
+        provider: "antigravity",
+        enabled: true,
+        renewal: "manual",
+        freshness: "fresh",
+        models: [
+          {
+            id: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            supportsEffort: true,
+            supportedReasoningEfforts: [
+              { reasoningEffort: "high", description: "High" },
+            ],
+          },
+          {
+            id: "claude-opus-5-5",
+            name: "Claude Opus 5.5",
+            isDefault: true,
+            supportsEffort: true,
+            supportedReasoningEfforts: [
+              { reasoningEffort: "high", description: "High" },
+            ],
+          },
+        ],
+        catalogAt: null,
+        attemptedAt: null,
+        error: null,
+        quota: null,
+        windows: [
+          {
+            bucket: "gemini-5h",
+            windowMinutes: 300,
+            usedPercent: 10,
+            remainingPercent: 90,
+            resetsAt: null,
+            scope: "gemini",
+          },
+          {
+            bucket: "3p-5h",
+            windowMinutes: 300,
+            usedPercent: 40,
+            remainingPercent: 60,
+            resetsAt: null,
+            scope: "3p",
+          },
+        ],
+      },
+    ],
+  };
+  const change = vi.fn();
+  const baseProps = {
+    data: agyData,
+    provider: "antigravity",
+    model: "default",
+    thinking: "on:high" as const,
+    value: null as {
+      sourceKey: string;
+      poolId: string;
+      accountId: string;
+    } | null,
+    onChange: change,
+    sourceKey: "local",
+    busy: false,
+    error: false,
+    retry: vi.fn(),
+    disabled: false,
+  };
+
+  const view = render(<RouterPoolSelector {...baseProps} />);
+  const poolBtn = () =>
+    dropdown("routerPool").getByRole("button", {
+      name: "personal-antigravity",
+    }) as HTMLButtonElement;
+  expect(poolBtn().disabled).toBe(false);
+  expect(poolBtn().title).toBe(
+    "Weekly pace · routerPoolSwitchesModel · routerPoolBestRemaining",
+  );
+
+  fireEvent.click(poolBtn());
+  expect(change).toHaveBeenLastCalledWith(
+    { sourceKey: "local", poolId: "agy-pool", accountId: "" },
+    { model: "claude-opus-5-5" },
+  );
+
+  // If no model in the pool supports the chosen effort, explain the effort mismatch.
+  view.rerender(<RouterPoolSelector {...baseProps} thinking="on:max" />);
+  expect(poolBtn().disabled).toBe(true);
+  expect(poolBtn().title).toBe(
+    "Weekly pace · routerReasonNoAccountSupportsEffort",
+  );
+
+  // Live-session callers (canChangeModel=false) keep the non-actionable copy and
+  // do not blame effort when "default" is unresolved.
+  expect(
+    poolReason(
+      (key) => key,
+      agyData.accounts,
+      "default",
+      "default",
+      undefined,
+      "on:max",
+    ),
+  ).toBe("routerReasonNoAccountOffers");
+
+  // Already-selected pool stays unavailable instead of claiming to switch away.
+  view.rerender(
+    <RouterPoolSelector
+      {...baseProps}
+      value={{ sourceKey: "local", poolId: "agy-pool", accountId: "" }}
+    />,
+  );
+  expect(poolBtn().disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toBe(
+    "routerSelectionUnavailable",
+  );
+
+  // Explicit concrete models that the pool does not offer stay disabled.
+  view.rerender(<RouterPoolSelector {...baseProps} model="gemini-unknown" />);
+  expect(poolBtn().disabled).toBe(true);
+  expect(poolBtn().title).toBe(
+    "Weekly pace · routerReasonNoAccountOffersTryAnotherModel",
+  );
+
+  // When an account's CLI aliases resolve "default" directly, keep single-arg onChange.
+  const aliasedData = overview();
+  for (const account of aliasedData.accounts) {
+    account.cliModels = [
+      { id: "default", name: "Default", resolvedModel: "claude-opus-4-8" },
+    ];
+  }
+  change.mockClear();
+  view.rerender(
+    <RouterPoolSelector
+      {...baseProps}
+      data={aliasedData}
+      provider="claude"
+      model="default"
+    />,
+  );
+  const workBtn = dropdown("routerPool").getByRole("button", {
+    name: "Work",
+  }) as HTMLButtonElement;
+  expect(workBtn.disabled).toBe(false);
+  expect(workBtn.title).toBe("Most remaining · routerPoolCompatibleAccounts");
+  fireEvent.click(workBtn);
+  expect(change).toHaveBeenLastCalledWith({
+    sourceKey: "local",
+    poolId: "work",
+    accountId: "",
+  });
 });

@@ -2,6 +2,7 @@ import {
   type AgentAuthRouterOverview,
   type EffortLevel,
   resolveRouterModel,
+  routerAliasTargets,
   type ThinkingConfig,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
@@ -18,6 +19,7 @@ import {
   poolReason,
   type RouterBinding,
   RouterDropdownSection,
+  routedAccounts,
   routedModels,
   routerAccountIssue,
   routerAccountOption,
@@ -197,7 +199,11 @@ export function SessionRouterAccountPane({
     const members = routerPoolAccounts(data, item.id, provider);
     const compatible = members.filter((a) => !issueFor(a)?.blocking);
     const poolModels = routedModels(data, provider, item.id);
-    const concrete = resolveRouterModel(model, poolModels);
+    const concrete = resolveRouterModel(
+      model,
+      poolModels,
+      routerAliasTargets(routedAccounts(data, provider, item.id)),
+    );
     const modelLabel =
       poolModels.find((m) => m.id === concrete)?.name ?? model ?? "";
     return routerPoolOption(t, item, {

@@ -184,10 +184,25 @@ describe("newSessionOptionsReducer", () => {
   it("marks a router choice as customized (T9)", () => {
     const selection = { sourceKey: "host:a", poolId: "work", accountId: "" };
     expect(
-      newSessionOptionsReducer(state(), { type: "chooseRouter", selection }),
+      newSessionOptionsReducer(state({ selectedModel: "opus" }), {
+        type: "chooseRouter",
+        selection,
+      }),
     ).toMatchObject({
       routerPreference: selection,
       routerSelectionCustomized: true,
+      selectedModel: "opus",
+    });
+    expect(
+      newSessionOptionsReducer(state({ selectedModel: "default" }), {
+        type: "chooseRouter",
+        selection,
+        model: "gemini-4-neon",
+      }),
+    ).toMatchObject({
+      routerPreference: selection,
+      routerSelectionCustomized: true,
+      selectedModel: "gemini-4-neon",
     });
   });
 });
