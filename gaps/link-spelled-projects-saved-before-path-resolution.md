@@ -57,6 +57,12 @@ The YA-launched variant is fixed: the server no longer hands children its
 own `PWD`, and the reader binds the cwd YA supplied
 ([project paths](../topics/project-paths.md#what-a-provider-is-told)).
 
+Rewriting the provider's record is not a repair. `agy` keeps the link in
+its summaries row (`workspace_uris` and the `raw_summary` protobuf), in the
+conversation database and in `jetbox_summaries_proto.pb`, and YA's saved
+identity for the session names the link project too. Merging such a session
+into the real folder's project has to happen on YA's side.
+
 Options for the terminal case, none chosen: the listing-time grouping
 proposed below; or binding a discovered Antigravity session to the folder
 its recorded link names when YA first sees it, saved so a later retarget
