@@ -614,6 +614,7 @@ export function SettingsLayout() {
             <nav
               className={layoutStyles.categoryNav}
               data-settings-category-nav
+              data-categories-pending={principalResolved ? undefined : true}
             >
               <div className={layoutStyles.categoryNavSearch}>{searchBar}</div>
               <div className={layoutStyles.categoryList}>

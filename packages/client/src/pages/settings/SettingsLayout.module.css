@@ -69,6 +69,13 @@
 .categoryNav {
   max-width: 18rem;
 }
+/* The rail sizes to its categories' max-content, and none are listed until
+   the principal resolves; reserve the loaded width meanwhile (category
+   descriptions fill the 18rem cap), or the search field above them
+   collapses to a small rounded square. */
+.categoryNav[data-categories-pending] {
+  width: 18rem;
+}
 
 /* The search field stays at the top of the rail while categories scroll
    beneath it; the rail's padding would otherwise show rows above it. */
