@@ -1,4 +1,5 @@
 import type MarkdownIt from "markdown-it";
+import type { StateCore } from "markdown-it";
 
 /**
  * Bracket math owns its pipes inside a Markdown table row.
@@ -122,8 +123,14 @@ export function protectTableMathPipes(markdown: string): string {
 }
 
 /** Run the rewrite on a document's source before its blocks are parsed. */
-export function installTableMathPipes(markdown: MarkdownIt): void {
-  markdown.core.ruler.before("block", "ya_table_math_pipes", (state) => {
-    state.src = protectTableMathPipes(state.src);
-  });
+export function installTableMathPipes(
+  markdown: InstanceType<typeof MarkdownIt>,
+): void {
+  markdown.core.ruler.before(
+    "block",
+    "ya_table_math_pipes",
+    (state: StateCore) => {
+      state.src = protectTableMathPipes(state.src);
+    },
+  );
 }
