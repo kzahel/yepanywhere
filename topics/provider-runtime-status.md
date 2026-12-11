@@ -124,8 +124,36 @@ YA's initial Codex `CodexErrorInfo` normalization maps as follows:
 - `usageLimitExceeded`, `sessionBudgetExceeded`, and `rateLimitExceeded` ->
   `rate_limit`
 - `internalServerError` -> `server_error`
-- HTTP/response-stream connection and disconnect variants -> `network`
+- HTTP/response-stream connection and disconnect variants -> `network`,
+  except a structured `httpStatusCode` of 413 (see below)
 - all other terminal errors -> `unknown`
+
+Codex reports an HTTP 413 rejection through the same `httpConnectionFailed`,
+`responseStreamConnectionFailed`, and `responseStreamDisconnected` variants as
+a dropped connection. The request reached a server that refused its size, so
+YA does not call it `network`. Retrying and terminal statuses keep `reason:
+"unknown"` so older clients stay legible, and carry `httpStatus: 413` beside
+the raw provider message and details. The server accepts `httpStatusCode`
+only as an integer from 100 to 599, or a string of digits naming one. A value
+like `413.9` is not truncated to 413.
+
+Clients key on a Codex status with `httpStatus: 413` to label the failure
+"Request too large". A retrying status names it in the visible summary and
+keeps the retry clock, so touch users see the cause without a hover title.
+Another provider's 413 keeps the generic presentation, because the recovery
+copy names Codex transports.
+
+The copy says retries, resends, and compaction *can* hit the same limit, not
+that they must. It states that a terminal turn has stopped retrying. The
+guidance says the whole request exceeded a request body limit, often because
+of images kept in session history. It suggests reducing the current
+attachments, or a fresh session when history is the cause. For an Agent Auth
+Router, raising its request body limit helps only when AAR imposed the limit.
+Codex WebSockets shrink requests only while a warm connection carries
+incremental input. A full request, such as the first on a new connection,
+is still capped by AAR. `Process` has no routing context at
+classification time, so the copy names AAR as one possible limit rather than
+asserting it. The guidance applies equally to direct 413s.
 
 The `sessionBudgetExceeded` mapping is a known semantic mismatch: Codex uses it
 for its configured shared rollout token budget, not subscription credits. A
@@ -315,9 +343,9 @@ an event that can no longer arrive.
 | `policyCapacityUnavailable` | Capacity is unavailable on a policy-restricted route (Codex 0.166+; earlier versions reported it as `serverOverloaded`). Same retry advice as `serverOverloaded`. | `overloaded`; same bounded same-model retry. |
 | `cyberPolicy` | Cyber-safety policy ended the turn. | `policy`; mirror the first-party dedicated safety notice. |
 | `misalignmentPolicyViolation` | A misalignment policy blocked the request. | `policy`; the top-level message can be a generic fallback, so show `misalignment.detailedExplanation` as the detail. |
-| `httpConnectionFailed` | HTTP connection failed after retries. | `network`; retain `httpStatusCode`. |
-| `responseStreamConnectionFailed` | Response stream could not be established after retries. | `network`; retain `httpStatusCode`. |
-| `responseStreamDisconnected` | Response stream disconnected before completion. | `network`; normally intermediate when `willRetry` is true, terminal if false. |
+| `httpConnectionFailed` | HTTP connection failed after retries. | `network`; retain `httpStatusCode`. HTTP 413 is a size rejection, not `network`. |
+| `responseStreamConnectionFailed` | Response stream could not be established after retries. | `network`; retain `httpStatusCode`. HTTP 413 is a size rejection, not `network`. |
+| `responseStreamDisconnected` | Response stream disconnected before completion. | `network`; normally intermediate when `willRetry` is true, terminal if false. HTTP 413 is a size rejection, not `network`. |
 | `responseTooManyFailedAttempts` | Codex exhausted response attempts. | `rate_limit` for HTTP 429; otherwise retry-exhausted/network/server copy. |
 | `internalServerError` | Upstream internal failure or internal agent death. | `server_error`; retry requires a new user turn after Codex exhausts its own retry loop. |
 | `unauthorized` | Auth refresh failed. | `auth`; offer authentication diagnostics or reauthentication. |
@@ -366,8 +394,11 @@ relay transports without a separately negotiated schema version. Evolve it
 additively:
 
 - keep `retrying` and `terminal` as the stable discriminants;
-- add diagnostic fields such as retry message/details and terminal scope only
-  as optional properties;
+- add diagnostic fields such as retry message/details, terminal scope, and
+  terminal `httpStatus` only as optional properties;
+- prefer a new optional field over a new `reason` value: an older client
+  cannot label a reason it does not know, while a newer client falls back to
+  the unknown label;
 - keep normalized provider errors in the existing loose `SDKMessage`
   envelope, where older clients ignore new Codex metadata;
 - make new clients treat absent optional fields as the older behavior (`error`
@@ -452,8 +483,9 @@ and [Codex reroutes](../gaps/codex-model-reroute-not-surfaced.md).
 
 ### Diagnostics
 
-Process info may expose kind, reason, provider message, source notification,
-turn id, timestamps, retry timing, and attempt counts. Diagnostic detail must
+Process info may expose kind, reason, HTTP status, recovery guidance, provider
+message, source notification, turn id, timestamps, retry timing, and attempt
+counts. Diagnostic detail must
 not be the only place the user can learn that a turn ended.
 
 ## Persistence and resource ownership

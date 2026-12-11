@@ -1281,18 +1281,23 @@ describe("Inbox Routes", () => {
 
       // A terminal failure the Supervisor retains after reaping still shows,
       // with its diagnostic message bounded.
+      // The HTTP status survives so the row can name a size-limit failure.
       runtimeStatusMap.set("sess1", {
         kind: "terminal",
-        provider: "claude",
-        reason: "server_error",
+        provider: "codex",
+        reason: "unknown",
+        httpStatus: 413,
         message: "m".repeat(5_000),
         occurredAt: minutesAgo(0),
-        source: "result",
+        source: "codex.error",
+        details: "request body too large",
       });
       const terminal = (await readInbox(routes)).recentActivity[0]
         ?.providerRuntimeStatus;
       expect(terminal?.kind).toBe("terminal");
+      expect(terminal?.httpStatus).toBe(413);
       expect(terminal?.message?.length).toBe(240);
+      expect(terminal).not.toHaveProperty("details");
 
       runtimeStatusMap.delete("sess1");
       const cleared = await readInbox(routes);

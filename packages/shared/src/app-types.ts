@@ -269,6 +269,8 @@ export type ProviderRuntimeStatus =
       kind: "terminal";
       provider: ProviderName;
       reason: ProviderRuntimeRetryReason;
+      /** Structured provider HTTP status; absent on older servers. */
+      httpStatus?: number;
       message: string;
       occurredAt: string;
       source: string;

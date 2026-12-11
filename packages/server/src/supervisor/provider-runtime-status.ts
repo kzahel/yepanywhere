@@ -79,6 +79,25 @@ function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+/**
+ * Accept only a real HTTP status: an integer in 100..599, or a string of
+ * decimal digits naming one. Truncating would turn `413.9` into a false 413.
+ */
+function readHttpStatusCode(value: unknown): number | undefined {
+  const status =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value.trim())
+        ? Number(value.trim())
+        : undefined;
+  return status !== undefined &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599
+    ? status
+    : undefined;
+}
+
 function readCodexHttpStatus(codexErrorInfo: unknown): number | undefined {
   if (!codexErrorInfo || typeof codexErrorInfo !== "object") {
     return undefined;
@@ -87,7 +106,7 @@ function readCodexHttpStatus(codexErrorInfo: unknown): number | undefined {
     codexErrorInfo as Record<string, unknown>,
   )) {
     if (value && typeof value === "object") {
-      const status = readPositiveInteger(
+      const status = readHttpStatusCode(
         (value as Record<string, unknown>).httpStatusCode,
       );
       if (status !== undefined) {
@@ -244,8 +263,18 @@ export function buildClaudeGatewayCompactionQuotaStatus(
   };
 }
 
+const CODEX_HTTP_TRANSPORT_ERROR_KEYS = [
+  "httpConnectionFailed",
+  "responseStreamConnectionFailed",
+  "responseStreamDisconnected",
+];
+
+/** HTTP 413: the request body exceeded a size limit on the request path. */
+const HTTP_STATUS_PAYLOAD_TOO_LARGE = 413;
+
 function normalizeCodexTerminalReason(
   codexErrorInfo: unknown,
+  httpStatus: number | undefined,
 ): ProviderRuntimeReason {
   switch (codexErrorInfo) {
     case "serverOverloaded":
@@ -267,16 +296,15 @@ function normalizeCodexTerminalReason(
 
   if (codexErrorInfo && typeof codexErrorInfo === "object") {
     const keys = Object.keys(codexErrorInfo as Record<string, unknown>);
-    if (
-      keys.some((key) =>
-        [
-          "httpConnectionFailed",
-          "responseStreamConnectionFailed",
-          "responseStreamDisconnected",
-        ].includes(key),
-      )
-    ) {
-      return "network";
+    if (keys.some((key) => CODEX_HTTP_TRANSPORT_ERROR_KEYS.includes(key))) {
+      // Codex reports an HTTP 413 rejection through the same transport
+      // variants as a dropped connection. The request reached a server that
+      // refused its size, so it is not a network fault. The reason stays in the
+      // existing union for older clients. `httpStatus` lets newer clients
+      // present size-limit recovery guidance.
+      return httpStatus === HTTP_STATUS_PAYLOAD_TOO_LARGE
+        ? "unknown"
+        : "network";
     }
   }
 
@@ -318,7 +346,7 @@ export function buildCodexRetryStatus(
   return {
     kind: "retrying",
     provider,
-    reason: normalizeCodexTerminalReason(message.codexErrorInfo),
+    reason: normalizeCodexTerminalReason(message.codexErrorInfo, httpStatus),
     ...(httpStatus !== undefined ? { httpStatus } : {}),
     startedAt: previous?.kind === "retrying" ? previous.startedAt : lastSeenAt,
     lastSeenAt,
@@ -355,13 +383,17 @@ export function buildCodexTerminalStatus(
   const requestId = readNonEmptyString(message.codexRequestId);
   const details = readNonEmptyString(message.codexAdditionalDetails);
   const isProcessExit = message.codexErrorScope === "app_server_process";
+  const httpStatus = isProcessExit
+    ? undefined
+    : readCodexHttpStatus(message.codexErrorInfo);
 
   return {
     kind: "terminal",
     provider,
     reason: isProcessExit
       ? "server_error"
-      : normalizeCodexTerminalReason(message.codexErrorInfo),
+      : normalizeCodexTerminalReason(message.codexErrorInfo, httpStatus),
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
     message: errorMessage,
     occurredAt: receivedAt.toISOString(),
     source: isProcessExit ? "codex.app_server_process" : "codex.error",

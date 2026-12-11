@@ -129,6 +129,7 @@ export type InboxProviderRuntimeStatus =
       | "kind"
       | "provider"
       | "reason"
+      | "httpStatus"
       | "message"
       | "occurredAt"
       | "source"
@@ -221,6 +222,9 @@ function summarizeProviderRuntimeStatus(
       kind: "terminal",
       provider: status.provider,
       reason: status.reason,
+      ...(status.httpStatus !== undefined
+        ? { httpStatus: status.httpStatus }
+        : {}),
       message: message ?? "",
       occurredAt: status.occurredAt,
       source: status.source,

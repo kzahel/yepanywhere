@@ -12,7 +12,10 @@ import { api } from "../api/client";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import type { ProcessState } from "../hooks/useSession";
 import { useI18n } from "../i18n";
-import { getProviderRuntimeReasonLabel } from "../lib/providerRuntimeStatus";
+import {
+  getProviderRuntimeGuidance,
+  getProviderRuntimeReasonLabel,
+} from "../lib/providerRuntimeStatus";
 import { isStandardServiceTier, serviceTierLabel } from "../lib/serviceTiers";
 import type { SessionStatus } from "../types";
 import styles from "./ProcessInfoModal.module.css";
@@ -569,11 +572,11 @@ export function ProcessInfoBody({
           />
           <InfoRow
             label={t("processInfoLabelRuntimeHttpStatus")}
-            value={
-              providerRuntimeStatus.kind === "retrying"
-                ? providerRuntimeStatus.httpStatus
-                : null
-            }
+            value={providerRuntimeStatus.httpStatus}
+          />
+          <InfoRow
+            label={t("processInfoLabelRuntimeGuidance")}
+            value={getProviderRuntimeGuidance(providerRuntimeStatus, t)}
           />
           <InfoRow
             label={t("processInfoLabelRuntimeRetryAt")}

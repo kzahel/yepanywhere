@@ -481,6 +481,75 @@ describe("Process", () => {
       controller.finish();
     });
 
+    it("carries a Codex HTTP 413 from retries into the terminal failure", async () => {
+      const controller = createControllableIterator();
+      const process = new Process(controller.iterator, {
+        queue: new MessageQueue(),
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-1",
+        provider: "codex",
+        idleTimeoutMs: 100,
+      });
+      const rawError =
+        "unexpected status 413 Payload Too Large: request body too large";
+
+      // Codex 0.175.0 resends the same body, reporting each attempt as a
+      // stream disconnect and the final failure as a connection failure.
+      for (const attempt of [1, 2]) {
+        controller.push({
+          type: "error",
+          uuid: `codex-error-retry-${attempt}`,
+          session_id: "sess-1",
+          error: rawError,
+          codexErrorInfo: {
+            responseStreamDisconnected: { httpStatusCode: 413 },
+          },
+          codexWillRetry: true,
+          codexTurnId: "turn-1",
+          codexRetryAttempt: attempt,
+          codexRetryMaxRetries: 5,
+        });
+      }
+      await waitFor(() => {
+        const status = process.getInfo().providerRuntimeStatus;
+        expect(status?.kind === "retrying" && status.eventCount).toBe(2);
+      });
+      expect(process.getInfo().providerRuntimeStatus).toMatchObject({
+        kind: "retrying",
+        reason: "unknown",
+        httpStatus: 413,
+        attempt: 2,
+        message: rawError,
+      });
+
+      controller.push({
+        type: "error",
+        uuid: "codex-error-terminal",
+        session_id: "sess-1",
+        error: rawError,
+        codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 413 } },
+        codexAdditionalDetails: "request body too large",
+        codexWillRetry: false,
+        codexTurnId: "turn-1",
+      });
+      await waitFor(() => {
+        expect(process.getInfo().providerRuntimeStatus?.kind).toBe("terminal");
+      });
+      expect(process.getInfo().providerRuntimeStatus).toMatchObject({
+        kind: "terminal",
+        provider: "codex",
+        reason: "unknown",
+        httpStatus: 413,
+        message: rawError,
+        details: "request body too large",
+        source: "codex.error",
+        turnId: "turn-1",
+      });
+
+      controller.finish();
+    });
+
     it("distinguishes Codex app-server process exits from failed turns", async () => {
       const controller = createControllableIterator();
       const process = new Process(controller.iterator, {

@@ -42,6 +42,7 @@ export type InboxProviderRuntimeStatus =
       | "kind"
       | "provider"
       | "reason"
+      | "httpStatus"
       | "message"
       | "occurredAt"
       | "source"
