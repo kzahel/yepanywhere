@@ -216,16 +216,42 @@ export async function projectCatalogIdentityResult(
     for (const [index, { position, native }] of scoped.entries()) {
       if (signal?.aborted) return { rows: [], conflicts };
       const row = nativeRows[position]!;
-      const bound = yielded
+      let saved = yielded
         ? identities.lookupNative(native)
         : boundIdentities[index];
+      // A session `agy` ran from its own terminal UI in a linked directory
+      // was once adopted under the link's spelling. Nobody chose that
+      // project, and the catalog now files the row under the folder, so the
+      // identity follows once: afterwards its project is a folder, which
+      // names nothing else, and a later retarget of the link moves nothing.
+      if (
+        row.catalogFamily === "antigravity" &&
+        saved &&
+        saved.projectId !== row.projectId &&
+        saved.sessionId === String(native.id)
+      ) {
+        const link = fromUrlProjectId(saved.projectId);
+        yielded = true;
+        const names = await physicalProject(link);
+        if (signal?.aborted) return { rows: [], conflicts };
+        if (
+          names !== undefined &&
+          getProjectIdentityKey(names) !== getProjectIdentityKey(link) &&
+          getProjectIdentityKey(names) === row.projectIdentityKey
+        )
+          saved =
+            identities.rehomeDiscovered(saved, row.projectId) ??
+            identities.lookupNative(native);
+      }
+      const bound = saved;
       let projectId = row.projectId;
       // Claude records the folder its process ran in, which is not the saved
       // project when that was selected through a link (or /tmp on macOS).
       // The binding names this exact transcript directory and id, so the row
       // is the saved session whatever the link names today: a retargeted or
       // missing link is not a second claim on it. The observed folder never
-      // re-homes the session; only the saved project is published.
+      // re-homes the session (the discovered Antigravity case above aside);
+      // only the saved project is published.
       // Antigravity likewise records the spelling its process was given, so
       // a session saved under the resolved folder is observed under the link.
       const savedBoundProject =

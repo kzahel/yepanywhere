@@ -42,31 +42,24 @@ disposable probe, not a retained test):
   now pins the consistent records of a session started under the rule, so
   nothing pins this older case any more.
 
-## Still created today: a provider's own UI run through a link
+## Fixed 2026-12-11: `agy` sessions under a link's spelling
 
-Found 2026-12-11 on Linux. `agy` 1.5.28 run from a terminal in `~/ya`, a
-link to `/local/graehl/yepanywhere`, records only `file:///home/graehl/ya`
-as its workspace, because Go's `os.Getwd` trusts `PWD`. YA has nothing else
-to bind, so the session gets a `~/ya` project card beside the real folder's.
-Typing `~/ya` in the New Session project field then selects that card by
-exact path instead of reaching the real folder's project. Two such cards
-existed on this host (`~/ya`, 11 steps; `~/vllm`, never prompted). Claude
-and Codex terminal runs record the physical folder and are not affected.
-
-The YA-launched variant is fixed: the server no longer hands children its
-own `PWD`, and the reader binds the cwd YA supplied
+A server launched from `~/ya`, a link to its checkout, handed `PWD` to its
+children, so `agy` recorded the link beside the real folder for every
+session YA started there; and `agy`'s own terminal UI run from a linked
+directory records the link alone. Both produced a link-spelled project card
+beside the real folder's, and typing `~/ya` in the New Session project field
+selected that card by exact path. The server now drops `PWD`, the reader
+binds the cwd YA supplied, and a discovered Antigravity session is filed
+under, and once moved to, the folder its recorded path names
 ([project paths](../topics/project-paths.md#what-a-provider-is-told)).
 
-Rewriting the provider's record is not a repair. `agy` keeps the link in
-its summaries row (`workspace_uris` and the `raw_summary` protobuf), in the
-conversation database and in `jetbox_summaries_proto.pb`, and YA's saved
-identity for the session names the link project too. Merging such a session
-into the real folder's project has to happen on YA's side.
+The provider's own record could not be rewritten instead: `agy` keeps the
+link in its summaries row (`workspace_uris` and the `raw_summary` protobuf),
+in the conversation database and in `jetbox_summaries_proto.pb`.
 
-Options for the terminal case, none chosen: the listing-time grouping
-proposed below; or binding a discovered Antigravity session to the folder
-its recorded link names when YA first sees it, saved so a later retarget
-does not move it.
+Not covered: a code name or recents entry left for the link's project id
+stays in `project-metadata.json` and `recents.json`, unused.
 
 ## Left alone on purpose
 

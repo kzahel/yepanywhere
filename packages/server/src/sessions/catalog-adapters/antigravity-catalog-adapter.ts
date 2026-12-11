@@ -100,7 +100,7 @@ export class AntigravitySessionCatalogAdapter
               catalogFamily: this.catalogFamily,
               storeKey: this.storeKey,
               sessionId: id,
-              projectPath: metadata.cwd,
+              projectPath: metadata.projectPath,
               updatedAtMs: metadata.updatedAtMs,
               createdAtMs: metadata.createdAtMs,
               // agy keeps a native title in its summaries index.

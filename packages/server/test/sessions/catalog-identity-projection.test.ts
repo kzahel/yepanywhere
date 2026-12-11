@@ -232,6 +232,46 @@ it("keeps a bound Antigravity session under its saved project when observed unde
   ]);
 });
 
+it("moves a discovered Antigravity session saved under a link to the folder, once", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "ya-agy-rehome-")));
+  dirs.push(dir);
+  const metadata = createTestSessionMetadataService(dir);
+  await metadata.initialize();
+  const folder = join(dir, "physical");
+  const other = join(dir, "other");
+  const link = join(dir, "link");
+  await Promise.all([folder, other].map((path) => mkdir(path)));
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(folder, link, linkType);
+  const antigravity = (projectPath: string) =>
+    row("66666666-6666-4666-8666-666666666666", projectPath, {
+      catalogFamily: "antigravity",
+      provider: "antigravity",
+    });
+  // Adopted under the link's spelling, as the catalog once filed it.
+  await projectCatalogIdentities([antigravity(link)], metadata);
+
+  const moved = await projectCatalogIdentityResult(
+    [antigravity(folder)],
+    metadata,
+  );
+  expect(moved.conflicts).toEqual([]);
+  expect(moved.rows).toEqual([
+    expect.objectContaining({ projectId: toUrlProjectId(folder) }),
+  ]);
+
+  // The saved project is now a folder: a retargeted link moves nothing.
+  await rm(link);
+  await symlink(other, link, linkType);
+  const retargeted = await projectCatalogIdentityResult(
+    [antigravity(other)],
+    metadata,
+  );
+  expect(retargeted.rows).toEqual([
+    expect.objectContaining({ projectId: toUrlProjectId(folder) }),
+  ]);
+});
+
 it("withholds an OpenCode row whose bound project link changed and rechecks it", async () => {
   const dir = await realpath(
     await mkdtemp(join(tmpdir(), "ya-opencode-alias-")),

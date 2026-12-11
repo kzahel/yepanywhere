@@ -3,6 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.js";
+import { physicalProjectPath } from "../projects/launch-project.js";
 import { isAbsolutePath } from "../projects/paths.js";
 import { statPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
 import {
@@ -192,6 +193,11 @@ export async function readAntigravityMetadata(
     return {
       scope,
       cwd,
+      // `agy` run from its own terminal UI in a linked directory trusts
+      // `PWD` and records the link alone. The link is a way to reach the
+      // folder, not a project (topics/project-paths.md), so the session is
+      // filed under the folder the recorded path names.
+      projectPath: await physicalProjectPath(cwd),
       title,
       parentConversationId,
       isChild,

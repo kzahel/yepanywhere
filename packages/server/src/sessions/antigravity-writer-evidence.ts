@@ -105,7 +105,7 @@ export async function resolveAntigravityObservedWrite(
     signal.aborted
   )
     return null;
-  const projectId = toUrlProjectId(metadata.cwd);
+  const projectId = toUrlProjectId(metadata.projectPath);
   const identities = deps.sessionMetadataService?.identities;
   if (!identities)
     return { sessionId: evidence.id, projectId, provider: "antigravity" };

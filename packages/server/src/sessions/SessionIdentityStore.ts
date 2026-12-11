@@ -165,6 +165,7 @@ export class SessionIdentityStore {
   private byFamilyNativeId: SqliteStatement | undefined;
   // Only a verified provider move uses it, which most servers never see.
   private relocate: SqliteStatement | undefined;
+  private rehome: SqliteStatement | undefined;
   private readonly byNativeIds: SqliteStatement;
   private readonly insert: SqliteStatement;
   private readonly bind: SqliteStatement;
@@ -499,7 +500,33 @@ export class SessionIdentityStore {
     });
   }
 
+  /**
+   * Move a discovered session saved under a link's spelling to the folder
+   * that link names. Only an identity adoption created (its public id is the
+   * native id) has no project a person chose, so only that may move, and only
+   * from the exact project the caller read. Undefined when either changed.
+   */
+  rehomeDiscovered(
+    identity: SessionIdentity,
+    projectId: UrlProjectId,
+  ): SessionIdentity | undefined {
+    assertUrlProjectId(projectId);
+    if (!identity.native || identity.sessionId !== String(identity.native.id))
+      return undefined;
+    this.rehome ??= this.database.prepare(
+      "UPDATE session_identities SET project_id = ? WHERE session_id = ? AND project_id = ? AND native_id = session_id",
+    );
+    const { changes } = this.rehome.run(
+      projectId,
+      identity.sessionId,
+      identity.projectId,
+    );
+    return changes === 1 ? this.resolveYa(identity.sessionId) : undefined;
+  }
+
   close(): void {
+    this.rehome?.finalize();
+    this.rehome = undefined;
     this.byPublicId.finalize();
     this.byNativeRef.finalize();
     this.byFamilyNativeId?.finalize();

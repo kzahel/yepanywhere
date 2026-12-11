@@ -416,7 +416,12 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   row. Antigravity rows follow the same rule: it records the spelling its
   process was given, so a session saved under the resolved folder is
   observed under the link (ten sessions withheld on 2026-12-10, which also
-  held the catalogue at `complete: false`).
+  held the catalogue at `complete: false`). One exception re-homes: a
+  discovered Antigravity session (its public id is its native id, so no
+  person chose its project) saved under a link's spelling moves once to the
+  folder that link names, when the catalogue files its row under that folder
+  ([project paths](project-paths.md#what-a-provider-is-told)). That read
+  resolves the saved link and writes the binding's project.
 - Read-side catalogue projection withholds conflicting native observations
   while continuing to publish healthy rows. The selected project, public id,
   native binding, metadata and transcript are never rewritten to settle a

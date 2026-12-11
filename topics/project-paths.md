@@ -84,8 +84,20 @@ beside the real folder for every session in the project
 therefore names the real one.
 
 A provider run outside YA from a linked directory can still record the link
-alone. YA lists such a session under the link's spelling; see
-[limits](#limits).
+alone: `agy`'s own terminal UI does, because it trusts its shell's `PWD`.
+YA files such a session under the folder the recorded path names when it
+catalogs it (`readAntigravityMetadata`), and adopts it under that folder, so
+the link gets no project of its own. A discovered Antigravity session that
+was adopted under a link's spelling before 2026-12-11 moves to that folder
+the first time it is listed (`rehomeDiscovered`), and only then: once its
+saved project is a folder, retargeting the link moves nothing. Only a
+session YA discovered moves; one a person started in a link-spelled project
+keeps it, as [upgrades](#upgrades) says. Claude and Codex record the
+physical folder themselves.
+
+One limit follows. If such a link is retargeted, the catalog counts the
+session under the link's new folder while the session stays listed under
+its saved one, since `agy` recorded only the link.
 
 ## Upgrades
 
@@ -121,10 +133,6 @@ spelling keep that project and their public ids. After upgrading:
 - **Other providers** take the same resolved path, since resolution happens
   before a provider is chosen, but only Claude and Codex are qualified with
   real processes.
-- **Sessions started outside YA through a link.** A provider's own terminal
-  UI run from a linked directory records what it believes its folder is.
-  `agy` trusts `PWD`, so it records the link, and YA lists that session
-  under a link-spelled project beside the real folder's.
 - The remaining defects for projects saved under a link before this contract
   are recorded in the
   [narrowed gap](../gaps/link-spelled-projects-saved-before-path-resolution.md).
