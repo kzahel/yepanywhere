@@ -1,33 +1,33 @@
-# AAR's larger Codex body budget is not rolled out or hosted-qualified
+# Large Codex image histories still resend full payloads on reconnect or fallback
 
-On 2026-12-11, two Codex 0.175.0 sessions had 34.55 MiB across 38 images and
-32.39 MiB across 27 images, counting base64 alone. Released AAR builds
-enforced a 32 MiB HTTP request limit. AAR's `readBody` in `src/server.ts`
-rejected the sessions' next Responses POSTs with `413 request body too large`.
+On 2026-12-11, two Codex 0.175.0 sessions accumulated 34.55 MiB across 38
+images and 32.39 MiB across 27 images (base64 alone) and hit AAR's former
+32 MiB HTTP body limit (`413 request body too large`).
 
-The fix is merged on `main` in both repositories. AAR `4a9016a` raised
-`DEFAULT_LIMITS.maxBodyBytes` in `src/types.ts` from 32 MiB to 128 MiB and
-added Codex Responses WebSocket proxying. AAR `0dff29c` hardened that
-implementation. YA `01084d909` enables Codex WebSockets only when the
-committed binding advertises support; see the
-[binding opt-in](../topics/agent-auth-router.md#binding-transport-2026-11-25).
-The combination was verified locally against `wss://chatgpt.com`. Only
-requests on an open WebSocket that reuse `previous_response_id` send just the
-new input. Any other request carries the full history and stays bounded by
-`maxBodyBytes`.
+The router and YA transport fixes are merged and verified locally and over a
+reverse-proxied hosted HTTPS AAR deployment:
 
-Two gaps remain:
+- AAR `4a9016a`, `0dff29c`, and `cd7985c` raised `DEFAULT_LIMITS.maxBodyBytes`
+  in `src/types.ts` from 32 MiB to 128 MiB, added Codex Responses WebSocket
+  proxying with graceful idle-socket drain (`1001`) and `101` message-size
+  clamping, and verified the YA↔AAR WebSocket path in AAR's cross-repo
+  integration suite (`integration/yepanywhere/integration.test.mjs`).
+- YA `01084d909` and `9456f3199` opt into Codex WebSockets when the committed
+  binding advertises support ([binding opt-in](../topics/agent-auth-router.md#binding-transport-2026-11-25))
+  and classify structured Codex HTTP 413 errors as "Request too large" with
+  recovery guidance instead of generic network failures.
 
-- Fleet AAR hosts still need the release rolled out. Until then, routed
-  image-heavy sessions keep hitting the old 32 MiB limit.
-- WebSocket upgrades through hosted HTTPS AAR deployments are not yet
-  qualified. Codex resends the full history over HTTP when an upgrade is
-  refused, and on the first WebSocket request after a disconnect. Qualify
-  both paths there with synthetic large histories.
+Remaining narrow gaps:
 
-YA now labels a structured Codex HTTP 413 as "Request too large" and shows
-recovery guidance; it no longer reports it as a network failure. Codex still
-resends the same oversized body on each automatic retry, which needs an
-upstream fix.
+- Only turns on a warm WebSocket that reuse `previous_response_id` avoid
+  re-sending prior images. Cold reconnects and HTTP fallback after an upgrade
+  refusal still resend the full history and stay bounded by `maxBodyBytes`,
+  upstream limits, and any reverse-proxy body limits (not yet stress-tested
+  with synthetic >32 MiB payloads through hosted HTTPS reverse proxies).
+- Codex still resends the same oversized body on each automatic retry after a
+  413, which requires an upstream Codex fix.
+- Published npm YA releases still need the next release cut to pick up
+  `01084d909` and `9456f3199`.
 
-Found 2026-12-11 while probing AAR-routed Codex image-heavy turns.
+Found 2026-12-11 while probing AAR-routed Codex image-heavy turns; narrowed
+after AAR `cd7985c` / YA `9456f3199` rollout and hosted HTTPS WS verification.
