@@ -700,6 +700,35 @@ describe("binding transport check", () => {
     });
   });
   it.each([
+    [["binding-transport-v1"], true, true],
+    [["binding-transport-v1"], false, false],
+    [["binding-transport-v1"], "true", false],
+    [["binding-transport-v1"], undefined, false],
+    [["manual-bindings"], true, false],
+    [["binding-transport-v1", "codex-websocket-v1"], true, true],
+    [["manual-bindings", "codex-websocket-v1"], true, false],
+  ])(
+    "uses the HTTPS inference origin with capabilities %j and WebSockets value %j",
+    (capabilities, advertised, enabled) => {
+      const checked = routerTransport({ ...info, capabilities }, expected, {
+        ...committed,
+        transport: { ...transport, supportsWebsockets: advertised },
+      });
+      const args = codexRouterArguments({
+        ...checked,
+        bindingId: expected.id,
+        accountId: expected.accountId,
+        token: "synthetic-secret",
+      });
+      expect(args).toContain(
+        'model_providers.aar.base_url="https://aar.example.test/codex"',
+      );
+      expect(args).toContain(
+        `model_providers.aar.supports_websockets=${enabled}`,
+      );
+    },
+  );
+  it.each([
     ["a JSON null", null],
     ["no transport", { ...committed, transport: undefined }],
     ["another binding", { ...committed, id: "other" }],
@@ -755,6 +784,22 @@ describe("binding transport check", () => {
       routerTransport(info, antigravity, { ...antigravity, id: "other" }),
     ).toThrow("invalid binding or inference transport");
   });
+  it("ignores WebSockets support in a described Antigravity transport", () => {
+    const antigravity = { ...expected, provider: "antigravity" } as const;
+    expect(
+      routerTransport(info, antigravity, {
+        ...antigravity,
+        transport: {
+          ...transport,
+          basePath: "/antigravity/v2",
+          supportsWebsockets: true,
+        },
+      }),
+    ).toEqual({
+      baseUrl: "https://aar.example.test/antigravity/v2",
+      authMethods: ["bearer"],
+    });
+  });
   it("accepts a prepared binding only where a reservation is expected", () => {
     const prepared = { ...committed, state: "prepared" };
     expect(
@@ -784,9 +829,12 @@ describe.skipIf(process.platform === "win32")(
       // Capabilities that would shape a legacy launch decide nothing here.
       f.serviceTiers();
       f.gatewayTokenHeader();
-      f.describeTransport({
+      const withCatalog = {
         ...gateway,
         modelCatalogPath: "/codex/v2/catalog",
+      };
+      f.describeTransport(withCatalog, {
+        transport: { ...withCatalog, supportsWebsockets: true },
       });
       await f.connector.connect(f.socketPath);
       const codex = await f.connector.launch(
@@ -803,7 +851,13 @@ describe.skipIf(process.platform === "win32")(
       expect(codexRouterArguments(codex!)).toContain(
         'model_providers.aar.model_catalog_url="http://127.0.0.1:8417/codex/v2/catalog"',
       );
-      f.describeTransport(gateway);
+      expect(codexRouterArguments(codex!)).toContain(
+        "model_providers.aar.supports_websockets=true",
+      );
+      f.describeTransport(
+        { ...gateway, supportsWebsockets: true },
+        { transport: gateway },
+      );
       const plain = await f.connector.launch(
         "no-catalog",
         "codex",
@@ -812,6 +866,9 @@ describe.skipIf(process.platform === "win32")(
         pool,
       );
       expect(plain).not.toHaveProperty("modelCatalogUrl");
+      expect(codexRouterArguments(plain!)).toContain(
+        "model_providers.aar.supports_websockets=false",
+      );
       expect(codexRouterArguments(plain!).join(" ")).not.toContain(
         "model_catalog_url",
       );
@@ -819,7 +876,11 @@ describe.skipIf(process.platform === "win32")(
       // Without the dedicated header on this binding, a connector opt-in
       // keeps the token-only transport even though the router supports it.
       f.claudeAccount();
-      f.describeTransport({ ...gateway, basePath: "/claude/v2" });
+      f.describeTransport({
+        ...gateway,
+        basePath: "/claude/v2",
+        supportsWebsockets: true,
+      });
       const connector = new AgentAuthRouter(f.root, f.metadata, async () => ({
         email: "me@example.test",
       }));
@@ -834,6 +895,7 @@ describe.skipIf(process.platform === "win32")(
       );
       expect(claude?.baseUrl).toBe("http://127.0.0.1:8417/claude/v2");
       expect(claude).not.toHaveProperty("claudeAiConnectors");
+      expect(claude).not.toHaveProperty("supportsWebsockets");
       f.describeTransport({
         ...gateway,
         basePath: "/claude/v2",
@@ -907,6 +969,41 @@ describe.skipIf(process.platform === "win32")(
         token: first?.token,
         baseUrl: "http://127.0.0.1:8417/codex/v2",
       });
+    });
+    it("refreshes WebSockets support from the committed binding on Codex resume", async () => {
+      const f = await fixture(true);
+      f.describeTransport(gateway);
+      await f.connector.connect(f.socketPath);
+      const first = await f.connector.launch(
+        "resumed",
+        "codex",
+        "fixture-model",
+        undefined,
+        pool,
+      );
+      assert(first);
+      expect(codexRouterArguments(first)).toContain(
+        "model_providers.aar.supports_websockets=false",
+      );
+
+      const pin = { bindingId: first.bindingId, accountId: first.accountId };
+      const webSocketGateway = { ...gateway, supportsWebsockets: true };
+      f.describeTransport(gateway, { transport: webSocketGateway });
+      const enabled = await f.connector.launch("resumed", "codex", undefined);
+      assert(enabled);
+      expect(enabled).toMatchObject({ ...pin, supportsWebsockets: true });
+      expect(codexRouterArguments(enabled)).toContain(
+        "model_providers.aar.supports_websockets=true",
+      );
+
+      f.describeTransport(webSocketGateway, { transport: gateway });
+      const disabled = await f.connector.launch("resumed", "codex", undefined);
+      assert(disabled);
+      expect(disabled).toMatchObject(pin);
+      expect(disabled).not.toHaveProperty("supportsWebsockets");
+      expect(codexRouterArguments(disabled)).toContain(
+        "model_providers.aar.supports_websockets=false",
+      );
     });
   },
 );

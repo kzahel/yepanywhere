@@ -68,6 +68,7 @@ export interface RouterLaunch {
   models?: ModelInfo[];
   /** Codex's model catalog on the router, when the binding describes one. */
   modelCatalogUrl?: string;
+  supportsWebsockets?: boolean;
   /**
    * Present the gateway token in AAR's dedicated header so Claude Code keeps
    * this computer's claude.ai login, and with it claude.ai connectors.
@@ -1461,6 +1462,7 @@ export class AgentAuthRouter {
         ...(transport.modelCatalogUrl
           ? { modelCatalogUrl: transport.modelCatalogUrl }
           : {}),
+        ...(transport.supportsWebsockets ? { supportsWebsockets: true } : {}),
         ...(claudeAiConnectors ? { claudeAiConnectors } : {}),
         ...(provider === "antigravity"
           ? { profileDir: this.antigravityProfileDir }

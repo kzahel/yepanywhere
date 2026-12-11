@@ -13,6 +13,7 @@ export interface RouterTransport {
   /** Always includes `bearer`; other entries are ones this server can map. */
   authMethods: RouterAuthMethod[];
   modelCatalogUrl?: string;
+  supportsWebsockets?: boolean;
 }
 
 /**
@@ -152,5 +153,8 @@ export function routerTransport(
     baseUrl: info.inferenceOrigin + base,
     authMethods: methods,
     ...(catalog ? { modelCatalogUrl: info.inferenceOrigin + catalog } : {}),
+    ...(provider === "codex" && described.supportsWebsockets === true
+      ? { supportsWebsockets: true }
+      : {}),
   };
 }

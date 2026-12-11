@@ -61,7 +61,7 @@ export function codexRouterArguments(route: RouterLaunch): string[] {
       : []),
     'model_providers.aar.env_key="AAR_SESSION_TOKEN"',
     "model_providers.aar.requires_openai_auth=false",
-    "model_providers.aar.supports_websockets=false",
+    `model_providers.aar.supports_websockets=${route.supportsWebsockets === true}`,
   ].flatMap((value) => ["-c", value]);
 }
 export function codexRouterEnvironment(

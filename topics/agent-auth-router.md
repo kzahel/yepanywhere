@@ -307,9 +307,10 @@ fallback. Failed fresh provider starts request cancellation; failed cancellation
 is retained privately and retried before the next allocation.
 
 Claude receives per-launch environment and flag-settings auth overrides;
-Codex receives a named Responses provider with WebSockets disabled and its token
-in a dedicated environment variable. Neither adapter rewrites native auth or
-configuration files. Routed Claude spawn diagnostics omit arguments because
+Codex receives a named Responses provider and its token in a dedicated
+environment variable. Its binding determines whether Codex can use WebSockets.
+Neither adapter rewrites native auth or configuration files. Routed Claude
+spawn diagnostics omit arguments because
 SDK flag settings can contain the inference token. The exit diagnostic retains
 a bounded stderr tail after redacting the route endpoint and credentials
 supplied in the launch environment, including custom header values. Windows
@@ -325,12 +326,20 @@ not from the provider name. AAR advertises `binding-transport-v1` and puts a
 ([AAR control protocol](https://github.com/kzahel/agent-auth-router/blob/main/docs/control.md#binding-transport)).
 YA resolves the described paths against the validated inference origin and
 hands the native adapter a base URL, the usable auth methods and, when
-described, Codex's model catalog URL. The adapter still authors every
-executable, argument, environment value and header itself.
+described, Codex's model catalog URL and WebSockets support. The adapter still
+authors every executable, argument, environment value and header itself.
 
 - **What decides the launch.** The base URL and the catalog URL come from the
-  description. Codex gets a catalog URL only when one is described. Claude
-  uses the dedicated gateway header only when that binding lists
+  description. Codex gets a catalog URL only when one is described. A Codex
+  `http-gateway-v1` transport can advertise the optional boolean
+  `supportsWebsockets`. AAR sets it to `true` when `GET <basePath>/responses`
+  accepts authenticated Responses WebSocket upgrades on the advertised
+  inference origin alongside HTTP POST. AAR also advertises
+  `codex-websocket-v1` in `/v1/info` for discovery. YA enables Codex
+  WebSockets only when the committed binding describes literal `true`.
+  Codex derives the `ws://` or `wss://` URL from the validated HTTP(S) base
+  URL. Absent, false or unrecognized values keep Codex on HTTP. Claude uses
+  the dedicated gateway header only when that binding lists
   `aar-gateway-header`, the session opted in to connectors and a claude.ai
   login exists. Discovery before a binding exists still reads the
   `gateway-token-header-v1` capability.
