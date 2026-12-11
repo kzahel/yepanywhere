@@ -30,6 +30,8 @@ import { escapeHtml } from "./markdown-html-escaping.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
 import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
+import { sourceLineStartOffsets } from "./source-lines.js";
+import { installTableMathPipes } from "./table-math-pipes.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
 import {
   findUnicodeMath,
@@ -435,19 +437,6 @@ function repairWindowsDriveMarkdownDestinations(state: StateCore): void {
       reference.href = corrected;
     }
   }
-}
-
-function sourceLineStartOffsets(source: string): number[] {
-  const starts = [0];
-  let newline = source.indexOf("\n");
-  while (newline >= 0) {
-    starts.push(newline + 1);
-    newline = source.indexOf("\n", newline + 1);
-  }
-  if (starts[starts.length - 1] !== source.length) {
-    starts.push(source.length);
-  }
-  return starts;
 }
 
 const LITERAL_MATH_META = "yaLiteralMath";
@@ -1732,6 +1721,7 @@ markdownRenderer.block.ruler.before(
   "ya_quarto_include",
   tokenizeQuartoInclude,
 );
+installTableMathPipes(markdownRenderer);
 markdownRenderer.core.ruler.after(
   "block",
   "ya_windows_drive_paths",

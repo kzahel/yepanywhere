@@ -217,6 +217,14 @@ Markdown documents and tool results, fixed-font output panels, and Markdown or
 non-Markdown edit diffs in their rendered mode. An explicit closing delimiter
 must be unescaped; inline bracket math must stay on one line.
 
+In a Markdown pipe table, bracket math owns its pipes: `\(|x|\)` or
+`\(\|v\|\)` in a cell stays one cell and needs no escaping. Before the table
+is parsed, a `|` inside `\(...\)` on a table row becomes `\vert` and `\|`
+becomes `\Vert` (`packages/server/src/augments/table-math-pipes.ts`). A `|`
+in a code span or in dollar math there still needs `\|`. The authoring
+contract, shared with the repository web view, is
+`~/agents/topics/markdown-math.md`.
+
 Those surfaces share YA's KaTeX font and output-math size setting. An overwide
 display formula scrolls horizontally inside its own rendered surface rather
 than widening or clipping the surrounding transcript.

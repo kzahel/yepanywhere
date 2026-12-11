@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { protectTableMathPipes } from "../../src/augments/table-math-pipes.js";
 import {
   isLocalFilePath,
   localMediaApiUrl,
@@ -351,6 +352,35 @@ x \\] + y
     expect(html).toContain('class="katex"');
     expect(html).not.toContain("&lt;span class=&quot;katex&quot;");
     expect(html).not.toContain("$x^2$");
+  });
+});
+
+describe("renderSafeMarkdown — pipes inside table math", () => {
+  const cells = (html: string) => html.match(/<td/g)?.length ?? 0;
+
+  it("keeps a bracket formula with pipes in one cell", () => {
+    const html = renderSafeMarkdown(
+      "| a | b |\n|---|---|\n| \\(|x| + \\|y\\|\\) | \\(a \\mid b\\) |\n",
+    );
+    expect(cells(html)).toBe(2);
+    expect(html.match(/class="katex"/g)).toHaveLength(2);
+    expect(html).not.toContain("\\(");
+  });
+
+  it("rewrites only bracket math on table rows", () => {
+    const unchanged = [
+      "Norm \\(|x|\\) in prose.\n",
+      "| Hours | Fast ($) | Slow ($) |\n|---|---|---|\n| 1 | 2 | 3 |\n",
+      "| a |\n|---|\n| [\\(Devlin et al.,](#r) [2019\\)](#r) |\n",
+      "```\n| \\(|z|\\) |\n|---|\n```\n",
+      "> ```\n> | \\(|z|\\) |\n> |---|\n> ```\n",
+    ];
+    for (const text of unchanged) {
+      expect(protectTableMathPipes(text)).toBe(text);
+    }
+    expect(
+      protectTableMathPipes("> | a |\n> |---|\n> | `\\(|x|\\)` \\(|y|\\) |\n"),
+    ).toBe("> | a |\n> |---|\n> | `\\(|x|\\)` \\(\\vert y\\vert \\) |\n");
   });
 });
 
