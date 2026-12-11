@@ -24,6 +24,18 @@ describe("normalizeStartupEnv", () => {
     expect(env.YEP_YA_CLIENT_BASE_URL).toBeUndefined();
   });
 
+  it("drops the launching shell's spelling of its directory", () => {
+    const env: NodeJS.ProcessEnv = {
+      PWD: "/link/to/checkout",
+      OLDPWD: "/link/to/elsewhere",
+      HOME: "/home/someone",
+    };
+
+    normalizeStartupEnv(env);
+
+    expect(env).toEqual({ HOME: "/home/someone" });
+  });
+
   it.each([
     ["YEP_ANYWHERE_PROFILE", "YEP_PROFILE"],
     ["YA_VOICE_BACKENDS", "YEP_VOICE_BACKENDS"],

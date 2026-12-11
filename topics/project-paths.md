@@ -71,6 +71,22 @@ afterward.
   raised for it. See
   [session identity](session-identity.md#current-implementation).
 
+## What a provider is told
+
+A provider process is started in the physical folder and inherits no `PWD`.
+The server removes `PWD` and `OLDPWD` from its own environment at startup
+(`packages/server/src/startupEnv.ts`): they are the launching shell's
+spelling of its directory, and a child started in that same folder would
+trust them over `getcwd`. Bash does, and so does Go's `os.Getwd`, which is
+how a server launched from `~/ya` made `agy` record that link as a workspace
+beside the real folder for every session in the project
+([Antigravity](antigravity.md)). A provider that names its own folder
+therefore names the real one.
+
+A provider run outside YA from a linked directory can still record the link
+alone. YA lists such a session under the link's spelling; see
+[limits](#limits).
+
 ## Upgrades
 
 No stored record is rewritten. Resolving an old link today says where it
@@ -105,6 +121,10 @@ spelling keep that project and their public ids. After upgrading:
 - **Other providers** take the same resolved path, since resolution happens
   before a provider is chosen, but only Claude and Codex are qualified with
   real processes.
+- **Sessions started outside YA through a link.** A provider's own terminal
+  UI run from a linked directory records what it believes its folder is.
+  `agy` trusts `PWD`, so it records the link, and YA lists that session
+  under a link-spelled project beside the real folder's.
 - The remaining defects for projects saved under a link before this contract
   are recorded in the
   [narrowed gap](../gaps/link-spelled-projects-saved-before-path-resolution.md).

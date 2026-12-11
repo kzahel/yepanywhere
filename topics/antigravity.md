@@ -428,9 +428,17 @@ log's latest page ([children](#cold-history-from-the-log)); a running
 child's log lacks the step in progress, and its missing log is an empty
 transcript. A settled child whose log is missing or unknown shows the
 [notice row](#history-ya-cannot-show) instead, after revalidating
-project-eligible lineage. When several workspace URIs are listed
-(`/private/tmp/x`, `/tmp/x`), the last is the cwd the client supplied and
-matches YA's project binding. Reading never sends a prompt or auth request.
+project-eligible lineage. When several workspace URIs are listed, the first
+is the cwd the client supplied in `session/new` and matches YA's project
+binding. The second is `agy`'s own process directory as Go's `os.Getwd`
+reports it, which honours an inherited `PWD`: started in `/real/x` with
+`PWD=/link/x` and given `/real/x`, `agy` 1.5.28 on Linux records
+`["file:///real/x", "file:///link/x"]`; given `/link/x` with `PWD=/real/x`
+it records them the other way round; when both agree it records one
+(measured 2026-12-11 with `session/new` alone, no prompt). The server
+therefore drops `PWD` and `OLDPWD` at startup (`startupEnv.ts`), so a server
+launched from a linked directory does not hand its children that spelling.
+Reading never sends a prompt or auth request.
 Unknown/foreign project files are not adopted. Around a native
 `session/resume` (or `session/load`, which YA no longer sends) of a stopped
 conversation, snapshots found its database content and brain log unchanged,

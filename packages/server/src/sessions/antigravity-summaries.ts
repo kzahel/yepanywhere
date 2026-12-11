@@ -179,8 +179,11 @@ export function parseAntigravitySummaryTime(
 }
 
 /**
- * `agy` lists the resolved path first and the cwd it was given last
- * (`["file:///private/tmp/x", "file:///tmp/x"]`). YA binds the given cwd.
+ * `agy` lists the cwd its client named in `session/new` first, then, when it
+ * differs, its own process directory as Go's `os.Getwd` reports it, which
+ * honours an inherited `PWD`
+ * (`["file:///real/x", "file:///link/x"]` for a server launched through the
+ * link). YA binds the first: the cwd it supplied.
  */
 export function parseAntigravityWorkspaceUri(
   workspaceUris: unknown,
@@ -189,13 +192,11 @@ export function parseAntigravityWorkspaceUri(
   try {
     const uris = JSON.parse(workspaceUris) as unknown;
     if (!Array.isArray(uris)) return undefined;
-    const given = uris
-      .filter(
-        (uri): uri is string =>
-          typeof uri === "string" && uri.startsWith("file://"),
-      )
-      .at(-1);
-    return given ? fileURLToPath(given) : undefined;
+    const supplied = uris.find(
+      (uri): uri is string =>
+        typeof uri === "string" && uri.startsWith("file://"),
+    );
+    return supplied ? fileURLToPath(supplied) : undefined;
   } catch {
     return undefined;
   }

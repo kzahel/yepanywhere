@@ -103,10 +103,10 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
 }
 
 describe("AntigravitySummariesReader & top-level child exclusion", () => {
-  it("parses space-separated timestamps, ignores year-0001 sentinels, and picks the last workspace URI", async () => {
+  it("parses space-separated timestamps, ignores year-0001 sentinels, and picks the first workspace URI", async () => {
     const f = await createSummariesFixture();
-    const resolvedPath = join(f.root, "resolved-dir");
-    const givenPath = join(f.root, "given-dir");
+    const suppliedPath = join(f.root, "supplied-dir");
+    const processPath = join(f.root, "process-dir");
     expect(parseAntigravitySummaryTime("0001-01-01 00:00:00+00:00")).toBe(
       undefined,
     );
@@ -117,11 +117,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     expect(
       parseAntigravityWorkspaceUri(
         JSON.stringify([
-          pathToFileURL(resolvedPath).href,
-          pathToFileURL(givenPath).href,
+          pathToFileURL(suppliedPath).href,
+          pathToFileURL(processPath).href,
         ]),
       ),
-    ).toBe(givenPath);
+    ).toBe(suppliedPath);
   });
 
   it("sees post-open WAL commits, WAL schema upgrades, relatedIds ancestors, and atomic DB replacement", async () => {

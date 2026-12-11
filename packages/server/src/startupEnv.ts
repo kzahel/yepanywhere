@@ -102,6 +102,13 @@ export function normalizeStartupEnv(
       delete env[legacyName];
     }
   }
+  // The launching shell's spelling of its own directory, which may pass
+  // through a link. A child started in that same folder inherits it, and
+  // tools that trust `PWD` over `getcwd` (bash, Go's `os.Getwd`, so `agy`)
+  // then record the link as where they ran: a second project for one folder
+  // (topics/project-paths.md). Without it every child reads its real folder.
+  delete env.PWD;
+  delete env.OLDPWD;
 }
 
 normalizeStartupEnv();

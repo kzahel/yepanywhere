@@ -42,6 +42,26 @@ disposable probe, not a retained test):
   now pins the consistent records of a session started under the rule, so
   nothing pins this older case any more.
 
+## Still created today: a provider's own UI run through a link
+
+Found 2026-12-11 on Linux. `agy` 1.5.28 run from a terminal in `~/ya`, a
+link to `/local/graehl/yepanywhere`, records only `file:///home/graehl/ya`
+as its workspace, because Go's `os.Getwd` trusts `PWD`. YA has nothing else
+to bind, so the session gets a `~/ya` project card beside the real folder's.
+Typing `~/ya` in the New Session project field then selects that card by
+exact path instead of reaching the real folder's project. Two such cards
+existed on this host (`~/ya`, 11 steps; `~/vllm`, never prompted). Claude
+and Codex terminal runs record the physical folder and are not affected.
+
+The YA-launched variant is fixed: the server no longer hands children its
+own `PWD`, and the reader binds the cwd YA supplied
+([project paths](../topics/project-paths.md#what-a-provider-is-told)).
+
+Options for the terminal case, none chosen: the listing-time grouping
+proposed below; or binding a discovered Antigravity session to the folder
+its recorded link names when YA first sees it, saved so a later retarget
+does not move it.
+
 ## Left alone on purpose
 
 - **Limited users** keep the selected path for projects they own and
