@@ -16,6 +16,16 @@ export type SessionRelationshipEndpoint =
       childId: string;
       projectId: string;
       provider: ProviderName;
+    }
+  | {
+      kind: "remote-session";
+      serverId: string;
+      sessionId: string;
+      serverLabel?: string;
+      serverHostname?: string;
+      serverIcon?: string;
+      relayUsername?: string;
+      projectId?: string;
     };
 
 export interface SessionRelationshipProof {

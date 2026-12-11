@@ -1,3 +1,4 @@
+import { isValidRelayUsername } from "@yep-anywhere/shared";
 import { PeerAuthentication } from "./authentication.js";
 import {
   PEER_IDENTITY_PATH,
@@ -330,6 +331,45 @@ export class PeerAccessManager {
       incoming: this.receipts?.forPeer(serverId) ?? [],
       outgoing: this.outbound?.forPeer(serverId) ?? [],
     };
+  }
+  relationshipPeerMetadata(serverId: string):
+    | {
+        label?: string;
+        hostname?: string;
+        icon?: string;
+        relayUsername?: string;
+      }
+    | undefined {
+    try {
+      const metadata = this.store
+        .read()
+        .connections?.find((p) => p.serverId === serverId);
+      if (!metadata) return undefined;
+      return {
+        ...(metadata.label ? { label: metadata.label } : {}),
+        ...(metadata.identity?.hostname
+          ? { hostname: metadata.identity.hostname }
+          : {}),
+        ...(metadata.identity?.icon ? { icon: metadata.identity.icon } : {}),
+        ...(metadata.setupRoute?.kind === "relay" &&
+        isValidRelayUsername(metadata.setupRoute.username)
+          ? { relayUsername: metadata.setupRoute.username }
+          : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+  outboundSessionProjectId(
+    sourceSessionId: string,
+    destinationServerId: string,
+    destinationSessionId: string,
+  ): string | undefined {
+    return this.outbound?.projectIdForDestination(
+      sourceSessionId,
+      destinationServerId,
+      destinationSessionId,
+    );
   }
   async waitForRelay(signal: AbortSignal) {
     const deadline = Date.now() + 5000;

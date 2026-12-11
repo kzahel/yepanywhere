@@ -46,6 +46,13 @@ const child = `(e.type = 'provider_child'
  AND NOT EXISTS (SELECT 1 FROM session_relationship_edges other
    WHERE other.target = e.target AND other.active = 1 AND other.type = 'provider_child'
    AND other.source != e.source))`;
+const remoteCreator = (other: "source" | "target") => `(p.creators = 1
+ AND e.type = 'created_session'
+ AND json_extract(e.${other}, '$[0]') = 'session'
+ AND json_extract(e.${other}, '$[1]') != p.server_id
+ AND EXISTS (SELECT 1 FROM session_relationship_evidence v
+   WHERE v.edge_id = e.id AND v.state = 'active'
+   AND v.trust IN ('local-authenticated', 'peer-attested')))`;
 const branch = (side: "source" | "target") => `
  SELECT e.id, e.type, e.source, e.target
  FROM session_relationship_edges e INDEXED BY session_relationship_${side === "source" ? "outgoing" : "incoming"}
@@ -57,9 +64,14 @@ const branch = (side: "source" | "target") => `
  AND e.id > (SELECT after FROM p)
  AND (p.type IS NULL OR e.type = p.type)
  AND (p.creators = 1 OR e.type != 'created_session')
- AND json_extract(e.source, '$[1]') = p.server_id
- AND json_extract(e.target, '$[1]') = p.server_id
- AND ${visible("s")} AND (${visible("t")} OR ${child})
+ AND (
+   (json_extract(e.source, '$[1]') = p.server_id
+     AND json_extract(e.target, '$[1]') = p.server_id
+     AND ${visible("s")} AND (${visible("t")} OR ${child}))
+   OR (json_extract(e.${side}, '$[1]') = p.server_id
+     AND ${visible(side === "source" ? "s" : "t")}
+     AND ${remoteCreator(side === "source" ? "target" : "source")})
+ )
  ORDER BY e.id LIMIT (SELECT take FROM p)`;
 
 /**

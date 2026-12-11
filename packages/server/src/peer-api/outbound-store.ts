@@ -186,6 +186,22 @@ export class PeerOutboundStore {
       nextCursor: rows.length > limit ? String(offset + limit) : null,
     };
   }
+  projectIdForDestination(
+    sourceSessionId: string,
+    destinationServerId: string,
+    destinationSessionId: string,
+  ): string | undefined {
+    const row = this.statement(
+      "SELECT json_extract(record_json, '$.receipt.projectId') AS project_id FROM peer_api_outbound WHERE source_session_id = ? AND destination_server_id = ? AND json_extract(record_json, '$.destinationSessionId') = ? AND json_extract(record_json, '$.state') = 'confirmed' LIMIT 1",
+    ).get<{ project_id: string | null }>(
+      sourceSessionId,
+      destinationServerId,
+      destinationSessionId,
+    );
+    return typeof row?.project_id === "string" && row.project_id
+      ? row.project_id
+      : undefined;
+  }
   close() {
     for (const statement of this.statements.values()) statement.finalize();
     this.statements.clear();

@@ -72,6 +72,26 @@
   color: var(--text-primary);
 }
 
+.remoteTarget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.copy {
+  flex-shrink: 0;
+}
+
 .paging {
   display: flex;
   flex-wrap: wrap;

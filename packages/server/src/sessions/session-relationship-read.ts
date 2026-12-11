@@ -31,6 +31,22 @@ export const relationshipPageQuery = z.object({
   type: z.enum(SESSION_RELATIONSHIP_TYPES).optional(),
 });
 
+export interface RelationshipPeerLookup {
+  relationshipPeerMetadata(serverId: string):
+    | {
+        label?: string;
+        hostname?: string;
+        icon?: string;
+        relayUsername?: string;
+      }
+    | undefined;
+  outboundSessionProjectId?(
+    sourceSessionId: string,
+    destinationServerId: string,
+    destinationSessionId: string,
+  ): string | undefined;
+}
+
 /**
  * Operator projection shared by ordinary HTTP and v0. No acquisition, receipt
  * joins, provider reads or identity adoption. Restricted views keep their
@@ -40,10 +56,18 @@ export function createSessionRelationshipRead(deps: {
   serverId: string;
   source: (scope: RelationshipReadScope) => AuthorizedRelationshipQuerySource;
   identities: Pick<SessionIdentityStore, "resolveYa" | "lookupNative">;
-  metadata: Pick<SessionMetadataService, "getMetadata">;
-  isDeleted: (sessionId: string) => boolean;
+  metadata: Pick<SessionMetadataService, "getMetadata"> & {
+    creations?: Pick<SessionMetadataService["creations"], "statusForSession">;
+  };
+  isDeleted?: (sessionId: string) => boolean;
+  peers?: RelationshipPeerLookup;
   signal?: AbortSignal;
 }) {
+  const isDeleted =
+    deps.isDeleted ??
+    ((id: string) =>
+      isYaSessionId(id) &&
+      deps.metadata.creations?.statusForSession(id)?.state === "deleted");
   const pages = new SessionRelationshipPages();
   const scope: RelationshipReadScope = {
     serverId: deps.serverId,
@@ -62,7 +86,7 @@ export function createSessionRelationshipRead(deps: {
     resource: RelationshipResource,
   ): Extract<SessionRelationshipEndpoint, { kind: "session" }> | undefined => {
     const identity = identityFor(resource);
-    if (!identity || deps.isDeleted(identity.sessionId)) return;
+    if (!identity || isDeleted(identity.sessionId)) return;
     return {
       kind: "session",
       serverId: deps.serverId,
@@ -80,6 +104,37 @@ export function createSessionRelationshipRead(deps: {
   ): SessionRelationshipEndpoint | undefined => {
     const bound = session(resource);
     if (bound) return bound;
+    if (
+      resource.serverId !== deps.serverId &&
+      resource.kind === "session" &&
+      edge.type === "created_session"
+    ) {
+      const localPeer = session(
+        position === "source" ? edge.target : edge.source,
+      );
+      if (!localPeer) return;
+      const peerMeta = deps.peers?.relationshipPeerMetadata(resource.serverId);
+      const remoteProjectId =
+        position === "target"
+          ? deps.peers?.outboundSessionProjectId?.(
+              localPeer.sessionId,
+              resource.serverId,
+              resource.sessionId,
+            )
+          : undefined;
+      return {
+        kind: "remote-session",
+        serverId: resource.serverId,
+        sessionId: resource.sessionId,
+        ...(peerMeta?.label ? { serverLabel: peerMeta.label } : {}),
+        ...(peerMeta?.hostname ? { serverHostname: peerMeta.hostname } : {}),
+        ...(peerMeta?.icon ? { serverIcon: peerMeta.icon } : {}),
+        ...(peerMeta?.relayUsername
+          ? { relayUsername: peerMeta.relayUsername }
+          : {}),
+        ...(remoteProjectId ? { projectId: remoteProjectId } : {}),
+      };
+    }
     // A deleted/bound identity never falls back to a read-only native handle.
     if (
       resource.serverId !== deps.serverId ||

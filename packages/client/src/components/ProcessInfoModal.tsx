@@ -403,6 +403,14 @@ export function ProcessInfoBody({
 
   return (
     <div className={styles.content}>
+      {relationshipProjectId && (
+        <SessionRelationshipsSection
+          key={`${relationshipProjectId}/${sessionId}`}
+          projectId={relationshipProjectId}
+          sessionId={sessionId}
+          onNavigate={onRelationshipNavigate}
+        />
+      )}
       <SessionTitleDetails
         title={sessionTitle}
         label={t("sessionFullTitle")}
@@ -800,14 +808,6 @@ export function ProcessInfoBody({
             mono
           />
         </Section>
-      )}
-      {relationshipProjectId && (
-        <SessionRelationshipsSection
-          key={`${relationshipProjectId}/${sessionId}`}
-          projectId={relationshipProjectId}
-          sessionId={sessionId}
-          onNavigate={onRelationshipNavigate}
-        />
       )}
     </div>
   );

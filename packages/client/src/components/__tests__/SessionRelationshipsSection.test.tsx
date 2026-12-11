@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   refresh: vi.fn(),
   navigate: vi.fn(),
+  copy: vi.fn(),
+}));
+vi.mock("../../lib/clipboard", () => ({
+  writeClipboardText: (...args: unknown[]) => mocks.copy(...args),
 }));
 vi.mock("../../hooks/useSessionRelationships", () => ({
   useSessionRelationships: (...args: unknown[]) => mocks.read(...args),
@@ -22,6 +26,12 @@ vi.mock("../../hooks/useRemoteBasePath", () => ({
 vi.mock("../../lib/clientSummaryStore", () => ({
   useSessionCollectionRecord: (id: string) =>
     id === "launcher" ? { title: "Launcher session" } : undefined,
+  getClientSummaryStoreForSource: () => ({
+    getState: () => ({ sessions: new Map() }),
+    subscribe: () => () => {},
+  }),
+  asClientSummarySourceKey: (key: string) => key,
+  createClientSummaryHostSourceKey: (id: string) => `host:${id}`,
 }));
 const session = (sessionId: string) => ({
   kind: "session",
@@ -170,4 +180,62 @@ it("keeps loading and failure local instead of manufacturing an empty relationsh
     "Relationships are unavailable",
   );
   expect(screen.queryByText("private provider path")).toBeNull();
+});
+
+it("renders remote-session links when relay route is known and host + copyable sessionId otherwise", async () => {
+  mocks.copy.mockResolvedValue(true);
+  mocks.read.mockReturnValue({
+    loading: false,
+    error: null,
+    refetch: mocks.refresh,
+    page: {
+      nextCursor: null,
+      relationships: [
+        {
+          type: "created_session",
+          source: {
+            kind: "remote-session",
+            serverId: "peer-mac",
+            sessionId: "remote-parent-id",
+            serverLabel: "macbook",
+            serverIcon: "🍏",
+          },
+          target: session("current"),
+          evidence: [
+            { trust: "peer-attested", observedAt: "2026-11-06T00:00:00Z" },
+          ],
+        },
+        {
+          type: "created_session",
+          source: session("current"),
+          target: {
+            kind: "remote-session",
+            serverId: "peer-rex",
+            sessionId: "remote-worker-id",
+            serverHostname: "rex",
+            serverIcon: "🕋",
+            relayUsername: "rex",
+            projectId: "remote-proj",
+          },
+          evidence: [
+            {
+              trust: "local-authenticated",
+              observedAt: "2026-11-06T00:05:00Z",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const view = render(wrap());
+  expect(screen.getByText("Created by")).not.toBeNull();
+  expect(screen.getByText("remote-parent-id").closest("a")).toBeNull();
+  expect(view.container.textContent).toContain("🍏 macbook");
+  expect(
+    screen.getByRole("link", { name: "remote-worker-id" }).getAttribute("href"),
+  ).toBe("/-/relay/rex/projects/remote-proj/sessions/remote-worker-id");
+  expect(view.container.textContent).toContain("🕋 rex");
+  fireEvent.click(screen.getByRole("button", { name: "Copy ID" }));
+  expect(mocks.copy).toHaveBeenCalledWith("remote-parent-id");
+  expect(await screen.findByRole("button", { name: "Copied" })).not.toBeNull();
 });

@@ -408,3 +408,88 @@ it("excludes deleted creations before pagination and refuses their own anchor", 
     { code: "session_not_found", status: 404 },
   );
 });
+
+it("projects cross-server created_session endpoints as remote-session with peer display metadata and outbound projectId", async () => {
+  const f = await fixture();
+  const peerA = "11111111-1111-4111-8111-111111111111";
+  const peerB = "22222222-2222-4222-8222-222222222222";
+  f.writer.index.record(
+    {
+      producer: "v0-receipt-v1",
+      sourceKey: "peer-in",
+      sourceVersion: "1",
+      extractorVersion: 1,
+      observedAt: "2026-11-06T01:00:00Z",
+    },
+    [
+      {
+        type: "created_session",
+        source: { kind: "session", serverId: peerA, sessionId: "sup-1" },
+        target: f.writer.session("parent"),
+        recordKey: "creator",
+        trust: "peer-attested",
+      },
+      {
+        type: "created_session",
+        source: f.writer.session("parent"),
+        target: { kind: "session", serverId: peerB, sessionId: "wrk-1" },
+        recordKey: "creator",
+        trust: "local-authenticated",
+      },
+    ],
+  );
+  const read = createSessionRelationshipRead({
+    serverId: f.writer.serverId,
+    source: (scope) => f.source.scoped(() => scope),
+    identities: f.metadata.identities,
+    metadata: f.metadata,
+    peers: {
+      relationshipPeerMetadata: (serverId) =>
+        serverId === peerA
+          ? {
+              label: "macbook",
+              hostname: "kmacbook",
+              icon: "🍏",
+              relayUsername: "macbook",
+            }
+          : serverId === peerB
+            ? { hostname: "rex", icon: "🕋", relayUsername: "rex" }
+            : undefined,
+      outboundSessionProjectId: (sourceId, destServer, destSession) =>
+        sourceId === "parent" && destServer === peerB && destSession === "wrk-1"
+          ? "remote-proj-1"
+          : undefined,
+    },
+  });
+  const page = await read({
+    sessionId: "parent",
+    query: { type: "created_session" },
+  });
+  expect(page.relationships).toHaveLength(2);
+  const incoming = page.relationships.find(
+    (r) => r.source.kind === "remote-session",
+  )!;
+  expect(incoming.source).toEqual({
+    kind: "remote-session",
+    serverId: peerA,
+    sessionId: "sup-1",
+    serverLabel: "macbook",
+    serverHostname: "kmacbook",
+    serverIcon: "🍏",
+    relayUsername: "macbook",
+  });
+  expect(incoming.evidence[0]?.trust).toBe("peer-attested");
+  const outgoing = page.relationships.find(
+    (r) => r.target.kind === "remote-session",
+  )!;
+  expect(outgoing.target).toEqual({
+    kind: "remote-session",
+    serverId: peerB,
+    sessionId: "wrk-1",
+    serverHostname: "rex",
+    serverIcon: "🕋",
+    relayUsername: "rex",
+    projectId: "remote-proj-1",
+  });
+  expect(outgoing.evidence[0]?.trust).toBe("local-authenticated");
+});

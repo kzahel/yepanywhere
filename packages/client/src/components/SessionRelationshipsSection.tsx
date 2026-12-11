@@ -2,14 +2,28 @@ import type {
   SessionRelationshipEndpoint,
   SessionRelationshipPage,
 } from "@yep-anywhere/shared";
-import { useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useSessionRelationships } from "../hooks/useSessionRelationships";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
-import { useSessionCollectionRecord } from "../lib/clientSummaryStore";
+import {
+  type ClientSummarySourceKey,
+  getClientSummaryStoreForSource,
+  useSessionCollectionRecord,
+} from "../lib/clientSummaryStore";
+import { writeClipboardText } from "../lib/clipboard";
+import { loadSavedHosts } from "../lib/hostStorage";
+import { recordLastActiveWorkspaceHost } from "../lib/multiHostWorkspaceUi";
 import { providerChildSessionHref } from "../lib/providerChildSessions";
+import {
+  type RemoteSessionRelationshipEndpoint,
+  type ResolvedRemoteSessionRelationship,
+  resolveRemoteSessionRelationship,
+} from "../lib/remoteSessionRelationship";
+import { onSavedHostsWritten } from "../lib/savedHostsWritten";
+import { resolveSourceKeyForSavedHost } from "../lib/sourceIdentity";
 import { getProvider } from "../providers/registry";
 import styles from "./SessionRelationshipsSection.module.css";
 import { Banner } from "./ui/Banner";
@@ -50,6 +64,70 @@ function endpointHref(
   return undefined;
 }
 
+function sameResolvedRemote(
+  a: ResolvedRemoteSessionRelationship | null,
+  b: ResolvedRemoteSessionRelationship | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.hostLabel === b.hostLabel &&
+    a.title === b.title &&
+    a.href === b.href &&
+    a.hostId === b.hostId &&
+    a.sessionId === b.sessionId &&
+    a.serverId === b.serverId
+  );
+}
+
+function useRemoteSessionRelationship(
+  endpoint: RemoteSessionRelationshipEndpoint | null,
+  currentBasePath: string,
+  currentSourceKey: ClientSummarySourceKey,
+): ResolvedRemoteSessionRelationship | null {
+  const cached = useRef<ResolvedRemoteSessionRelationship | null>(null);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!endpoint) return () => {};
+      const unsubscribers: (() => void)[] = [];
+      const attachStores = () => {
+        for (const host of loadSavedHosts().hosts) {
+          if (host.mode !== "relay" || !host.relayUsername) continue;
+          const key = resolveSourceKeyForSavedHost(host);
+          if (key === currentSourceKey) continue;
+          unsubscribers.push(
+            getClientSummaryStoreForSource(key).subscribe(onStoreChange),
+          );
+        }
+      };
+      attachStores();
+      const unsubHosts = onSavedHostsWritten(() => {
+        for (const fn of unsubscribers.splice(0)) fn();
+        attachStores();
+        onStoreChange();
+      });
+      return () => {
+        unsubHosts();
+        for (const fn of unsubscribers.splice(0)) fn();
+      };
+    },
+    [endpoint, currentSourceKey],
+  );
+  const getSnapshot =
+    useCallback((): ResolvedRemoteSessionRelationship | null => {
+      if (!endpoint) return null;
+      const next = resolveRemoteSessionRelationship({
+        endpoint,
+        currentBasePath,
+        currentSourceKey,
+      });
+      if (sameResolvedRemote(cached.current, next)) return cached.current;
+      cached.current = next;
+      return next;
+    }, [endpoint, currentBasePath, currentSourceKey]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 function RelationshipRow({
   row,
   sessionId,
@@ -61,11 +139,21 @@ function RelationshipRow({
 }) {
   const { t } = useI18n();
   const base = useRemoteBasePath();
+  const { sourceKey } = useCurrentSourceRuntime();
+  const [copyResult, setCopyResult] = useState<{
+    sessionId: string;
+    success: boolean;
+  } | null>(null);
   const outgoing =
     row.source.kind === "session" && row.source.sessionId === sessionId;
   const other = outgoing ? row.target : row.source;
   const summary = useSessionCollectionRecord(
     other.kind === "session" ? other.sessionId : null,
+  );
+  const remote = useRemoteSessionRelationship(
+    other.kind === "remote-session" ? other : null,
+    base,
+    sourceKey,
   );
   const proof = row.evidence.reduce<(typeof row.evidence)[number] | undefined>(
     (latest, entry) =>
@@ -73,7 +161,7 @@ function RelationshipRow({
     undefined,
   );
   const id =
-    other.kind === "session"
+    other.kind === "session" || other.kind === "remote-session"
       ? other.sessionId
       : other.kind === "provider-child"
         ? other.childId
@@ -81,13 +169,27 @@ function RelationshipRow({
   const title =
     summary?.customTitle ||
     summary?.title ||
+    remote?.title ||
     (outgoing ? proof?.title || proof?.agentType : undefined) ||
     id ||
     t("sessionRelationshipsUnknownTarget");
   const label = LABELS[row.type]?.[outgoing ? 0 : 1];
-  const href = endpointHref(base, other, row.type);
+  const href =
+    other.kind === "remote-session"
+      ? remote?.href
+      : endpointHref(base, other, row.type);
   const trustLabel =
     proof && Object.hasOwn(TRUST, proof.trust) ? TRUST[proof.trust] : undefined;
+  const sourceDescriptor =
+    other.kind === "remote-session"
+      ? remote?.hostLabel
+      : typeof other.provider === "string"
+        ? getProvider(other.provider).displayName
+        : null;
+  const copied =
+    other.kind === "remote-session" && copyResult?.sessionId === other.sessionId
+      ? copyResult
+      : null;
   return (
     <li className={styles.row}>
       <span className={styles.predicate}>
@@ -97,6 +199,7 @@ function RelationshipRow({
         <Link
           className={styles.link}
           to={href}
+          state={remote?.linkState}
           onClick={(event) => {
             if (
               !event.defaultPrevented &&
@@ -105,22 +208,45 @@ function RelationshipRow({
               !event.ctrlKey &&
               !event.shiftKey &&
               !event.altKey
-            )
+            ) {
+              if (remote?.hostId) {
+                recordLastActiveWorkspaceHost(remote.hostId);
+              }
               onNavigate?.();
+            }
           }}
         >
           {title}
         </Link>
+      ) : other.kind === "remote-session" ? (
+        <div className={styles.remoteTarget}>
+          <span className={`${styles.target} ${styles.mono}`}>{title}</span>
+          <Button
+            variant="ghost"
+            size="small"
+            className={styles.copy}
+            onClick={async () => {
+              const success = await writeClipboardText(other.sessionId);
+              setCopyResult({ sessionId: other.sessionId, success });
+            }}
+          >
+            {copied
+              ? t(
+                  copied.success
+                    ? "sessionRelationshipsCopiedId"
+                    : "sessionRelationshipsCopyIdFailed",
+                )
+              : t("sessionRelationshipsCopyId")}
+          </Button>
+        </div>
       ) : (
         <span className={styles.target}>{title}</span>
       )}
       <span className={styles.proof}>
-        {typeof other.provider === "string"
-          ? getProvider(other.provider).displayName
-          : null}
+        {sourceDescriptor}
         {proof && (
           <>
-            {" "}
+            {sourceDescriptor ? " " : null}
             {trustLabel && <>· {t(trustLabel)} </>}·{" "}
             <time dateTime={proof.observedAt}>
               {new Date(proof.observedAt).toLocaleString()}
@@ -161,7 +287,12 @@ function SessionRelationshipsPage({
     >
       <div className={styles.heading}>
         <h3 className={styles.title}>{t("sessionRelationshipsTitle")}</h3>
-        <Button onClick={refresh} disabled={loading}>
+        <Button
+          variant="ghost"
+          size="small"
+          onClick={refresh}
+          disabled={loading}
+        >
           {t("sessionRelationshipsRefresh")}
         </Button>
       </div>

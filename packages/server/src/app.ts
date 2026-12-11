@@ -1563,10 +1563,7 @@ export function createApp(options: AppOptions): AppResult {
         source: (scope) => authorizedRelationships.scoped(() => scope),
         identities: options.sessionMetadataService.identities,
         metadata: options.sessionMetadataService,
-        isDeleted: (id) =>
-          isYaSessionId(id) &&
-          options.sessionMetadataService!.creations.statusForSession(id)
-            ?.state === "deleted",
+        peers: options.peerAccess,
         signal: sessionReadLifetime.signal,
       })
     : undefined;

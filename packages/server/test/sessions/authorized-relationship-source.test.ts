@@ -272,4 +272,54 @@ describe("SQL-authorized relationship selection", () => {
     ).toEqual([]);
     expect((await f.read()).relationships).toEqual([]);
   });
+
+  it("includes cross-server created_session edges only for trusted creator evidence under creator policy", async () => {
+    using f = fixture();
+    const remoteSource: RelationshipResource = {
+      kind: "session",
+      serverId: "peer-a",
+      sessionId: "remote-parent",
+    };
+    const remoteTarget: RelationshipResource = {
+      kind: "session",
+      serverId: "peer-b",
+      sessionId: "remote-worker",
+    };
+    f.store.record(observation, [
+      {
+        type: "created_session",
+        source: remoteSource,
+        target: parent,
+        recordKey: "peer-in",
+        trust: "peer-attested",
+      },
+      {
+        type: "created_session",
+        source: parent,
+        target: remoteTarget,
+        recordKey: "peer-out",
+        trust: "local-authenticated",
+      },
+      {
+        type: "created_session",
+        source: { kind: "session", serverId: "peer-c", sessionId: "untrusted" },
+        target: parent,
+        recordKey: "untrusted",
+        trust: "command-observed",
+      },
+      {
+        type: "launched_harness",
+        source: parent,
+        target: { kind: "session", serverId: "peer-d", sessionId: "harness" },
+        recordKey: "non-creator",
+        trust: "local-authenticated",
+      },
+    ]);
+    expect((await f.read()).relationships).toEqual([]);
+    f.allowCreators();
+    const page = await f.read();
+    expect(
+      page.relationships.map((r) => `${r.source}->${r.target}`).sort(),
+    ).toEqual(["parent->remote-worker", "remote-parent->parent"]);
+  });
 });

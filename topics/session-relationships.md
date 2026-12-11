@@ -452,16 +452,22 @@ never partial or invented empty data. Concurrent insertions need a page-one
 refresh; pages are keyset reads rather than snapshots.
 
 Each edge carries a predicate, two allow-listed endpoints and at most twenty
-proof summaries. A bound endpoint is a canonical YA session reference with
-server, project and provider. An unbound native child is a read-only
-`provider-child` handle containing its canonical `parentSessionId`, `childId`,
-project and provider. Only unique provider-observed children of a bound local
-parent qualify. This does not promote native ids into YA session URLs or add
-independent child controls. Unknown future predicates remain display-only.
-Proof summaries expose trust, observation time and optional bounded
-title/type/tool/depth/source-time display metadata. They omit private source
-keys/versions, native scopes, record keys, edge ids, receipt/launch ids and copy
-boundaries. Remote and unresolved endpoints remain with their existing owners.
+proof summaries. A bound local endpoint is a canonical YA session reference with
+server, project and provider. A cross-server `created_session` endpoint with
+active `local-authenticated` or `peer-attested` evidence projects as a
+`remote-session` reference carrying the remote `serverId` and `sessionId`, plus
+optional locally known non-secret peer display metadata (`serverLabel`,
+`serverHostname`, `serverIcon`, owner `relayUsername`) and remote `projectId`
+when recorded on an outbound creation receipt. An unbound native child is a
+read-only `provider-child` handle containing its canonical `parentSessionId`,
+`childId`, project and provider. Only unique provider-observed children of a
+bound local parent qualify. This does not promote native ids into YA session
+URLs, grant cross-server access, or add independent child controls. Unknown
+future predicates remain display-only. Proof summaries expose trust, observation
+time and optional bounded title/type/tool/depth/source-time display metadata.
+They omit private source keys/versions, native scopes, record keys, edge ids,
+receipt/launch ids and copy boundaries. Unresolved non-creator endpoints remain
+with their existing owners.
 
 Actual native child specimens from the seven qualified launch variants also
 pass this operator route in process, before and after SQL reopen. They retain a
@@ -484,9 +490,10 @@ legacy loader. The Session Info consumer uses that support check below.
 
 ### Session Info and reverse navigation
 
-The existing Session Info view shows recorded incoming and outgoing links after
-its existing fields on
-supported servers for a resolved superuser. It adds metadata inside that
+The existing Session Info view shows recorded incoming and outgoing links at the
+top of the pane on supported servers for a resolved superuser, so operator
+reverse navigation is immediately visible without scrolling past long titles or
+runtime metadata. It adds metadata inside that
 deliberately opened view, with no new default-visible header control or provider
 behavior. Opening the session, sidebar navigation, transcript rendering and
 the model tab issue no relationship request. Older servers and restricted
@@ -495,8 +502,13 @@ ordinary session viewing and independently existing child features continue.
 
 Opening Info acquires one 50-edge page from the current source's transport.
 Canonical sessions link to their YA routes; unique native children use the
-existing parent-scoped read-only route. Incoming `launched_harness` facts show
-"Launched by" and link back to the initiating session. Native children,
+existing parent-scoped read-only route. Cross-server `remote-session` references
+link to their relay route when the browser is on a relay route and both the
+remote host's relay username and `projectId` are known (either from an already
+loaded multi-host summary store or from server-supplied peer/outbound metadata);
+otherwise they render the remote host label and selectable YA session ID with a
+copy action rather than fabricating an incomplete URL. Incoming `launched_harness`
+facts show "Launched by" and link back to the initiating session. Native children,
 independent YA creation, copies, asides and continuations keep distinct labels
 and observation trust. Unknown predicates remain display-only with respect to
 native-child controls. Unknown reference kinds have a neutral label without

@@ -19,6 +19,16 @@ const endpoint = z.discriminatedUnion("kind", [
     parentSessionId: z.string(),
     childId: z.string(),
   }),
+  z.object({
+    kind: z.literal("remote-session"),
+    serverId: z.string(),
+    sessionId: z.string(),
+    serverLabel: z.string().optional(),
+    serverHostname: z.string().optional(),
+    serverIcon: z.string().optional(),
+    relayUsername: z.string().optional(),
+    projectId: z.string().optional(),
+  }),
 ]);
 /** Public allow-list, independent from private graph/evidence serialization. */
 export const relationshipGraphPageSchema = z.object({
