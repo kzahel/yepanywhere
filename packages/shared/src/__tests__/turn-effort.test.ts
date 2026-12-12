@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { effortOfThinkingOption, isThinkingOption } from "../turn-effort.js";
+import {
+  effortOfThinkingOption,
+  getModelEffortLevels,
+  isThinkingOption,
+  nativeModelEffort,
+} from "../turn-effort.js";
 
 describe("isThinkingOption", () => {
   it("accepts every wire thinking option", () => {
@@ -47,5 +52,31 @@ describe("effortOfThinkingOption", () => {
     expect(effortOfThinkingOption("auto")).toBeUndefined();
     expect(effortOfThinkingOption("off")).toBeUndefined();
     expect(effortOfThinkingOption(undefined)).toBeUndefined();
+  });
+});
+
+describe("Codex persistent effort handling", () => {
+  it("ignores persistent in standard effort lists and keeps max mapped to ultra", () => {
+    const model = {
+      id: "gpt-6.3-astra",
+      name: "GPT-6.3-Astra",
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low" },
+        { reasoningEffort: "medium" },
+        { reasoningEffort: "high" },
+        { reasoningEffort: "xhigh" },
+        { reasoningEffort: "max" },
+        { reasoningEffort: "ultra" },
+        { reasoningEffort: "persistent" },
+      ],
+    };
+    expect(getModelEffortLevels(model)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(nativeModelEffort("max", model)).toBe("ultra");
   });
 });

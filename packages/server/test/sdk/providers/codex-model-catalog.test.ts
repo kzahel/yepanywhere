@@ -296,6 +296,46 @@ describe("Codex model catalog", () => {
     });
   });
 
+  it("ranks GPT-6.3 Astra first, keeps its 272K window, and preserves persistent effort", () => {
+    const models = normalizeCodexModelList(
+      [
+        { id: "gpt-6.2-sol" },
+        {
+          id: "gpt-6.3-astra",
+          displayName: "GPT-6.3-Astra",
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: [
+            { reasoningEffort: "low" },
+            { reasoningEffort: "medium" },
+            { reasoningEffort: "high" },
+            { reasoningEffort: "xhigh" },
+            { reasoningEffort: "max" },
+            { reasoningEffort: "ultra" },
+            {
+              reasoningEffort: "persistent",
+              description: "Keep working on long-running tasks",
+            },
+          ],
+        },
+      ],
+      "0.177.1",
+    );
+
+    expect(models.map((model) => model.id)).toEqual([
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+    ]);
+    expect(models[0]).toMatchObject({
+      id: "gpt-6.3-astra",
+      name: "GPT-6.3-Astra",
+      contextWindow: 272_000,
+      defaultReasoningEffort: "medium",
+    });
+    expect(
+      models[0]?.supportedReasoningEfforts?.map((e) => e.reasoningEffort),
+    ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+  });
+
   it("honors a provider default even when a preferred model is available", () => {
     const models = normalizeCodexModelList([
       { id: "gpt-5.4", model: "gpt-5.4", isDefault: true },

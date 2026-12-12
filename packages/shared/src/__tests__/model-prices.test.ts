@@ -72,6 +72,12 @@ describe("findModelPrices", () => {
       input: 10,
       output: 50,
     });
+    expect(findModelPrices("codex", "gpt-6.3-astra")).toMatchObject({
+      input: 8,
+      output: 40,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+    });
     expect(findModelPrices("codex", "gpt-6.2-astra")).toMatchObject({
       input: 8,
       output: 40,

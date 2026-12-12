@@ -15,6 +15,7 @@ export const CODEX_CLI_GPT56_RESTORED_CATALOG_MIN_VERSION = "0.145.0";
 // Withdrawn models (`CODEX_WITHDRAWN_MODEL_IDS`) are absent here and from
 // every fallback list below, and are dropped from the live catalog.
 const PREFERRED_MODEL_ORDER = [
+  "gpt-6.3-astra",
   "gpt-6.2-sol",
   "gpt-6.2-astra",
   "gpt-6.1-sol",

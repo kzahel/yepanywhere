@@ -44,6 +44,15 @@ describe("getModelContextWindow", () => {
   });
 
   it("uses the bundled 272K window for the GPT-6 family", () => {
+    expect(getModelContextWindow("gpt-6.3-astra")).toBe(
+      CODEX_GPT6_CONTEXT_WINDOW,
+    );
+    expect(getModelContextWindow("openai/gpt-6.3-astra")).toBe(
+      CODEX_GPT6_CONTEXT_WINDOW,
+    );
+    expect(getModelContextWindow("gpt-6.2-astra")).toBe(
+      CODEX_GPT6_CONTEXT_WINDOW,
+    );
     expect(getModelContextWindow("gpt-6-astra")).toBe(
       CODEX_GPT6_CONTEXT_WINDOW,
     );
