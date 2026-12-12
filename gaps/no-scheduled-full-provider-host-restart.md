@@ -53,7 +53,19 @@ and respawn, and UI/status surfacing across server and client.
    `scripts/dev.js` that performs an orderly shutdown of
    `provider-runtime-host` (preserving 5-minute lazy-resume recipes per
    `topics/reload-safe-provider-runtimes.md`), then respawns both
-   `provider-runtime-host` and Hono on current code.
+   `provider-runtime-host` and Hono using `dev.js`'s own `process.execPath` and
+   inherited `env` (no login-shell re-sourcing).
+4. **Hybrid mode & in-process parity:** Keep fast Hono/Vite safe reload as the
+   day-to-day default when `YEP_PROVIDER_HOST_ENABLED=true`, paired with
+   scheduled full restart for `provider-runtime-host` rollovers, while ensuring
+   the in-process (`YEP_PROVIDER_HOST_ENABLED=false`) path—used by npm,
+   desktop, compiled, and Windows distributions
+   (`packages/server/src/sdk/providers/provider-runtime-host.ts:239-277`)—stays
+   exercised by real-CLI tests. Today
+   `packages/server/test/native-provider/app-fixture.ts:226` defaults
+   `providerHost ?? true`, so daily hosted dogfooding plus mostly-hosted native
+   tests risk hosted/in-process drift unless key restart and lifecycle checks
+   also run with `providerHost: false`.
 
 Found 2026-12-12 while investigating active Codex, Claude, and Antigravity
 sessions reaped during safe restarts by a stale Dec 5 `provider-runtime-host`.
