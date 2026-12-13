@@ -52,7 +52,7 @@
       "maxLines": 1729
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
-      "maxLines": 1940
+      "maxLines": 1883
     },
     "packages/client/src/pages/GitStatusDiffPreview.tsx": {
       "maxLines": 1642

@@ -421,12 +421,102 @@ export function acquireSharedSpeechMicWarmLease(): () => void {
   };
 }
 
+export const SPEECH_MIC_MUTED_MESSAGE =
+  "Microphone is muted by the OS or browser (another app may be using the mic).";
+
+const SPEECH_MIC_MUTED_GRACE_MS = 1000;
+
 export function hasLiveSpeechTracks(
   stream: MediaStream | null,
 ): stream is MediaStream {
   return (
     stream?.getTracks().some((track) => track.readyState !== "ended") === true
   );
+}
+
+export function isSpeechStreamMuted(stream: MediaStream | null): boolean {
+  if (!stream) return false;
+  const tracks =
+    typeof stream.getAudioTracks === "function"
+      ? stream.getAudioTracks()
+      : stream.getTracks();
+  return (
+    tracks.length > 0 &&
+    tracks.every(
+      (track) => track.readyState !== "ended" && track.muted === true,
+    )
+  );
+}
+
+/**
+ * Watch a live speech capture stream for OS/browser track muting (e.g. another
+ * app holding Android AudioRecord, or a hardware/OS mic kill switch). Fires
+ * `onMuted` after a short grace period if the track stays muted, and
+ * `onUnmuted` if it later unmutes. Returns a disposer.
+ */
+export function watchSpeechStreamMuted(
+  stream: MediaStream,
+  {
+    onMuted,
+    onUnmuted,
+    graceMs = SPEECH_MIC_MUTED_GRACE_MS,
+  }: {
+    onMuted: (message: string) => void;
+    onUnmuted?: () => void;
+    graceMs?: number;
+  },
+): () => void {
+  const tracks =
+    typeof stream.getAudioTracks === "function"
+      ? stream.getAudioTracks()
+      : stream.getTracks();
+  if (tracks.length === 0) return () => {};
+
+  let disposed = false;
+  let reportedMuted = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const evaluate = (): void => {
+    if (disposed) return;
+    if (isSpeechStreamMuted(stream)) {
+      if (reportedMuted || timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (disposed || !isSpeechStreamMuted(stream)) return;
+        reportedMuted = true;
+        onMuted(SPEECH_MIC_MUTED_MESSAGE);
+      }, graceMs);
+      return;
+    }
+    clearTimer();
+    if (reportedMuted) {
+      reportedMuted = false;
+      onUnmuted?.();
+    }
+  };
+
+  for (const track of tracks) {
+    track.addEventListener?.("mute", evaluate);
+    track.addEventListener?.("unmute", evaluate);
+  }
+  evaluate();
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    clearTimer();
+    for (const track of tracks) {
+      track.removeEventListener?.("mute", evaluate);
+      track.removeEventListener?.("unmute", evaluate);
+    }
+  };
 }
 
 export function stopSpeechStreamTracks(stream: MediaStream): void {

@@ -14,6 +14,7 @@ import {
   isSharedSpeechMicStream,
   startSpeechWaveformMonitor,
   stopSpeechStreamTracks,
+  watchSpeechStreamMuted,
 } from "./sharedMicCapture";
 import { getXaiSttCredential, type XaiSttCredential } from "./xaiCredentials";
 import { decideBatchSpeechCommand } from "./speechCommands";
@@ -141,6 +142,7 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
   private stream: MediaStream | null = null;
   private prewarmRequest: Promise<void> | null = null;
   private stopWaveformMonitor: (() => void) | null = null;
+  private stopMutedTrackWatcher: (() => void) | null = null;
   private batchRecording: DirectBatchRecording | null = null;
   private mimeType = "audio/webm";
   private startToken = 0;
@@ -290,6 +292,23 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
     }
 
     this.stream = stream;
+    this.stopMutedTrackWatcher?.();
+    this.stopMutedTrackWatcher = watchSpeechStreamMuted(stream, {
+      onMuted: (message) => {
+        if (this.disposed || token !== this.startToken) return;
+        if (this.state.status === "idle" || this.state.status === "error") {
+          return;
+        }
+        this.setState({ error: message });
+        this.options.onError?.(message);
+      },
+      onUnmuted: () => {
+        if (this.disposed || token !== this.startToken) return;
+        if (this.state.isListening && this.state.error) {
+          this.setState({ error: null });
+        }
+      },
+    });
     this.stopWaveformMonitor?.();
     this.stopWaveformMonitor = startSpeechWaveformMonitor(
       stream,
@@ -348,7 +367,9 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
       return;
     }
     if (!this.state.isListening) return;
-    this.setState({ status: "processing", isListening: false });
+    this.setState({ status: "processing", isListening: false, error: null });
+    this.stopMutedTrackWatcher?.();
+    this.stopMutedTrackWatcher = null;
     this.stopWaveformMonitor?.();
     this.stopWaveformMonitor = null;
 
@@ -478,6 +499,8 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
   }
 
   private cleanupMedia(submitOnStop: boolean): void {
+    this.stopMutedTrackWatcher?.();
+    this.stopMutedTrackWatcher = null;
     this.stopWaveformMonitor?.();
     this.stopWaveformMonitor = null;
     const recorder = this.recorder;

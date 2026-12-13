@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startSpeechWaveformMonitor } from "../speechProviders/sharedMicCapture";
+import {
+  SPEECH_MIC_MUTED_MESSAGE,
+  startSpeechWaveformMonitor,
+  watchSpeechStreamMuted,
+} from "../speechProviders/sharedMicCapture";
 
 describe("speech waveform monitor", () => {
   afterEach(() => {
@@ -65,5 +69,82 @@ describe("speech waveform monitor", () => {
     expect(() =>
       startSpeechWaveformMonitor({} as MediaStream, vi.fn()),
     ).not.toThrow();
+  });
+});
+
+function createFakeAudioTrack(muted: boolean) {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    readyState: "live",
+    muted,
+    addEventListener(type: string, cb: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(cb);
+    },
+    removeEventListener(type: string, cb: () => void) {
+      listeners.get(type)?.delete(cb);
+    },
+    emit(type: "mute" | "unmute") {
+      for (const cb of listeners.get(type) ?? []) cb();
+    },
+  };
+}
+
+describe("watchSpeechStreamMuted", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("warns after the grace period when a track stays muted, and clears on unmute", () => {
+    vi.useFakeTimers();
+    const track = createFakeAudioTrack(true);
+    const stream = {
+      getAudioTracks: () => [track],
+      getTracks: () => [track],
+    } as unknown as MediaStream;
+    const onMuted = vi.fn();
+    const onUnmuted = vi.fn();
+
+    const stop = watchSpeechStreamMuted(stream, {
+      onMuted,
+      onUnmuted,
+      graceMs: 1000,
+    });
+
+    vi.advanceTimersByTime(999);
+    expect(onMuted).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(onMuted).toHaveBeenCalledWith(SPEECH_MIC_MUTED_MESSAGE);
+    expect(onUnmuted).not.toHaveBeenCalled();
+
+    track.muted = false;
+    track.emit("unmute");
+    expect(onUnmuted).toHaveBeenCalledTimes(1);
+
+    stop();
+  });
+
+  it("does not warn when a track unmutes before the grace period elapses", () => {
+    vi.useFakeTimers();
+    const track = createFakeAudioTrack(true);
+    const stream = {
+      getAudioTracks: () => [track],
+      getTracks: () => [track],
+    } as unknown as MediaStream;
+    const onMuted = vi.fn();
+
+    const stop = watchSpeechStreamMuted(stream, { onMuted, graceMs: 1000 });
+    vi.advanceTimersByTime(500);
+    track.muted = false;
+    track.emit("unmute");
+    vi.advanceTimersByTime(1000);
+
+    expect(onMuted).not.toHaveBeenCalled();
+    stop();
   });
 });
