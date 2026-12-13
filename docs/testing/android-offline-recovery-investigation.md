@@ -75,12 +75,11 @@ missing, rather than a recovered transport driving an inexplicably blank shell.
 
 ## Swipe-up refresh
 
-The existing `BottomOverscrollReload` is shared by local and remote web apps,
-including bundled Android. It is disabled on session detail routes by both app
-entries. Elsewhere it requires more than 48 CSS pixels of scroll overflow,
-starting at the bottom, and an upward pull of at least 84 CSS pixels. It is
-not Android's native pull-down refresh, and no setting currently enables it
-inside a session.
+At the time of this investigation, local and remote web apps, including
+bundled Android, shared a swipe-up reload gesture. It required more than 48
+CSS pixels of scroll overflow, a touch starting at the bottom, and an upward
+pull of at least 84 CSS pixels. Session detail routes disabled it. The app
+has since removed the gesture everywhere.
 
 A real Pixel upward swipe at the transcript bottom delivered `touchstart`,
 multiple `touchmove` events and `touchend`, with no reload indicator or change

@@ -3,7 +3,6 @@ import { useVersion } from "./hooks/useVersion";
 import { useI18n } from "./i18n";
 import { lazy, type ReactNode, Suspense, useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import { BottomOverscrollReload } from "./components/BottomOverscrollReload";
 import { CacheMissBillingToasts } from "./components/CacheMissBillingToasts";
 import { ClientLogRecordingBadge } from "./components/ClientLogRecordingBadge";
 import { ConnectionBar } from "./components/ConnectionBar";
@@ -158,10 +157,6 @@ function AppContent({ children }: Props) {
           />
         )}
       </ReloadBannerStack>
-      <BottomOverscrollReload
-        disabled={isSessionDetailRoute}
-        onReload={reloadFrontend}
-      />
       {children}
     </>
   );

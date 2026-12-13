@@ -1067,7 +1067,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/client/src/extension/sidepanel/useCurrentTab.ts](../../../packages/client/src/extension/sidepanel/useCurrentTab.ts)
 - [ ] [packages/client/src/hooks/__tests__/useActivityBusState.test.tsx](../../../packages/client/src/hooks/__tests__/useActivityBusState.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useBackgroundRevalidation.test.ts](../../../packages/client/src/hooks/__tests__/useBackgroundRevalidation.test.ts)
-- [ ] [packages/client/src/hooks/__tests__/useBottomOverscrollReload.test.ts](../../../packages/client/src/hooks/__tests__/useBottomOverscrollReload.test.ts)
 - [ ] [packages/client/src/hooks/__tests__/useCodeFenceRenderers.test.tsx](../../../packages/client/src/hooks/__tests__/useCodeFenceRenderers.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useCollectionUpdates.test.tsx](../../../packages/client/src/hooks/__tests__/useCollectionUpdates.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useComposerDraftAttachments.test.tsx](../../../packages/client/src/hooks/__tests__/useComposerDraftAttachments.test.tsx)

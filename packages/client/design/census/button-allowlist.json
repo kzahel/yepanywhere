@@ -310,10 +310,6 @@
       "count": 2,
       "reason": "Notes that the reader moved on (a press or a focus move) while a reply was submitting; not a dismissal."
     },
-    "hooks/useBottomOverscrollReload.ts": {
-      "count": 1,
-      "reason": "Overscroll-to-reload gesture tracking; not a dismissal."
-    },
     "hooks/useComposerBeacon.ts": {
       "count": 1,
       "reason": "Records which element holds focus for the composer beacon; not a dismissal."

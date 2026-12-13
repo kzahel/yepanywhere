@@ -107,6 +107,9 @@ the field instead). `__ya_reload` is stripped once before `BrowserRouter`
 mounts while preserving `history.state` and `__ya_share`, and `ErrorBoundary`'s
 Reload Page button also routes through `__ya_reload`.
 
+Dragging upward past the bottom of a page never triggers a Yep Anywhere
+reload or shows a reload prompt.
+
 `public/sw.js` (`SW_VERSION` `1.0.12`) bounds same-origin `GET` navigations
 under a single 3.5-second monotonic (`performance.now()`) network deadline
 covering both response headers and bounded initial HTML body reads on ordinary

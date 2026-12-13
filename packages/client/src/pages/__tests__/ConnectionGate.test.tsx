@@ -58,10 +58,6 @@ vi.mock("../../hooks/useReloadNotifications", () => ({
   }),
 }));
 
-vi.mock("../../components/BottomOverscrollReload", () => ({
-  BottomOverscrollReload: () => null,
-}));
-
 vi.mock("../../components/RemoteCompatibilityNotices", () => ({
   RemoteCompatibilityNotices: () => null,
 }));

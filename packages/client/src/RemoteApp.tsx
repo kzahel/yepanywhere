@@ -18,7 +18,6 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import { BottomOverscrollReload } from "./components/BottomOverscrollReload";
 import { NativePullToRefresh } from "./components/NativePullToRefresh";
 import { ClientLogRecordingBadge } from "./components/ClientLogRecordingBadge";
 import { MultiHostWorkspaceUiHost } from "./components/ActiveHostsDialog";
@@ -153,10 +152,6 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
           />
         )}
       </ReloadBannerStack>
-      <BottomOverscrollReload
-        disabled={isSessionDetailRoute}
-        onReload={reloadFrontend}
-      />
       {nativeSource && <NativePullToRefresh onReload={reloadFrontend} />}
       {children}
     </>
