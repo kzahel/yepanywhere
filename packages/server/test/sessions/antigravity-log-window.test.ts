@@ -798,6 +798,71 @@ describe("Antigravity log windows", () => {
     expect((await pageAll()).messages).toEqual(complete.messages);
   });
 
+  it("reads command exit-code heads without decoding their bodies and keeps the oversized result's time", async () => {
+    const planner = reply(0, "", {
+      tool_calls: [
+        { name: "run_command", args: {} },
+        { name: "run_command", args: {} },
+      ],
+    });
+    const result = (
+      step_index: number,
+      exit_code: number,
+      content: string,
+    ) => ({
+      step_index,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      exit_code,
+      created_at: at,
+      content,
+    });
+    await put([
+      planner,
+      result(1, 1, "Command exited with code 1."),
+      result(2, 0, "x".repeat(16 * MiB)),
+    ]);
+
+    const record = vi.spyOn(LogSource.prototype, "record");
+    const window = await known({ kind: "complete" });
+    const resultStart = Buffer.byteLength(`${JSON.stringify(planner)}\n`);
+    expect(
+      record.mock.calls.filter(([line]) => line.start === resultStart),
+    ).toHaveLength(1);
+    expect(window.unreadable).toBeUndefined();
+    expect(window.messages.slice(2)).toMatchObject([
+      {
+        uuid: `${ID}:step-0:tool-0:result`,
+        timestamp: at,
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              content: "Command exited with code 1.",
+              is_error: false,
+            },
+          ],
+        },
+      },
+      {
+        uuid: `${ID}:step-0:tool-1:result`,
+        timestamp: at,
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              content: expect.stringMatching(
+                /^This result is part of a tool step too large/,
+              ),
+              is_error: false,
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it("anchors a catch-up from a result when its group and the rest fit one page", async () => {
     const records = [
       prompt(0),

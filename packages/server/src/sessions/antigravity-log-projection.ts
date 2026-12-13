@@ -175,7 +175,6 @@ function stepUsage(
   };
 }
 const COMMON_KEYS = ["step_index", "source", "type", "status", "created_at"];
-/** As observed on 1.5.13 and 1.5.14. */
 const SHAPES = new Map<string, Shape>([
   [
     "USER_INPUT",
@@ -207,7 +206,7 @@ const SHAPES = new Map<string, Shape>([
       source: "MODEL",
       statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
       required: "content",
-      keys: ["error", "media"],
+      keys: ["error", "media", "exit_code"],
     },
   ],
   [
@@ -324,6 +323,8 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
     if (
       (STRING_KEYS.has(key) && typeof value !== "string") ||
       (TOKEN_KEYS.includes(key) && typeof value !== "number") ||
+      (key === "exit_code" &&
+        (typeof value !== "number" || !Number.isSafeInteger(value))) ||
       (key === "media" && !Array.isArray(value)) ||
       (key === "tool_calls" && !Array.isArray(value))
     )
@@ -435,13 +436,11 @@ export interface AntigravityLogHead {
 }
 
 /**
- * Every observed record begins with these keys in this order: an optional
- * `error` after `status`, then `created_at`. The identity fields suffice: a
- * long error leaves the error and time out of the head. The status value
- * must end its member (a comma or closing brace follows).
+ * Optional `error` and `exit_code` members follow `status` in either order,
+ * then `created_at`. A long error can push the timestamp past the head.
  */
 const HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"error":"((?:[^"\\]|\\.){0,256})")?(?:,"created_at":"([^"\\]{1,64})"[,}])?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"error":"((?:[^"\\]|\\.){0,256})"(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?)?(?:,"created_at":"([^"\\]{1,64})"(?=[,}]))?/;
 
 /** A record's leading fields, or undefined when they are not in that form. */
 export function parseAntigravityLogHead(
@@ -449,27 +448,46 @@ export function parseAntigravityLogHead(
 ): AntigravityLogHead | undefined {
   const match = HEAD.exec(prefix);
   if (!match) return undefined;
+  const [
+    ,
+    stepIndex,
+    source,
+    type,
+    status,
+    exitBefore,
+    errorText,
+    exitAfter,
+    createdAt,
+  ] = match;
+  const step = Number(stepIndex);
+  const shape = SHAPES.get(type!);
+  const exitCode = exitBefore ?? exitAfter;
+  // An invalid or repeated member can be left over by the optional matches.
+  if (
+    !shape ||
+    shape.source !== source ||
+    !shape.statuses.includes(status!) ||
+    !Number.isSafeInteger(step) ||
+    (exitBefore !== undefined && exitAfter !== undefined) ||
+    prefix.startsWith(',"exit_code":', match[0].length) ||
+    (exitCode !== undefined &&
+      (!shape.keys.includes("exit_code") ||
+        !Number.isSafeInteger(Number(exitCode))))
+  )
+    return undefined;
   let error: string | undefined;
-  if (match[5] !== undefined)
+  if (errorText !== undefined)
     try {
-      error = JSON.parse(`"${match[5]}"`) as string;
+      error = JSON.parse(`"${errorText}"`) as string;
     } catch {
       return undefined;
     }
-  const shape = SHAPES.get(match[3]!);
-  if (
-    !shape ||
-    shape.source !== match[2] ||
-    !shape.statuses.includes(match[4]!) ||
-    !Number.isSafeInteger(Number(match[1]))
-  )
-    return undefined;
   return {
-    step: Number(match[1]),
-    source: match[2]!,
-    type: match[3]!,
-    status: match[4]!,
-    ...(match[6] === undefined ? {} : { createdAt: match[6] }),
+    step,
+    source,
+    type: type!,
+    status: status!,
+    ...(createdAt === undefined ? {} : { createdAt }),
     ...(error === undefined ? {} : { error }),
   };
 }
@@ -479,7 +497,7 @@ export function parseAntigravityLogHead(
  * they are in the observed order. Only `step_index` is required.
  */
 const UNREADABLE_HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}])?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}](?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?)?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
 
 /**
  * An unreadable line as a record that holds its place, from its first bytes

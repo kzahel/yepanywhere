@@ -8,6 +8,7 @@ import {
   antigravityUnreadableRecord,
   antigravityLogLines,
   normalizeAntigravityLogToolCall,
+  parseAntigravityLogHead,
   parseAntigravityLogRecord,
   projectAntigravityLog,
   type AntigravityLogRecord,
@@ -50,8 +51,8 @@ const result = (step: number, status = "DONE", extra = {}) => ({
   source: "MODEL",
   type: "GENERIC",
   status,
-  created_at: at,
   ...extra,
+  created_at: at,
   content: `Created At: ${at}\nCompleted At: ${at}\nRESULT_${step}`,
 });
 const system = (
@@ -518,6 +519,96 @@ describe("Antigravity log projection", () => {
     expect(
       literal.status === "known" && literal.messages[1]!.message!.content,
     ).toEqual([expect.objectContaining({ content: text })]);
+  });
+
+  it.each([0, 1, -1])(
+    "projects a DONE command with exit code %i",
+    async (exit_code) => {
+      const content = `Command exited with code ${exit_code}.`;
+      const projected = await project([
+        planner(0, calls("run_command")),
+        {
+          ...result(1, "DONE", { exit_code }),
+          content: `Created At: ${at}\n${content}`,
+        },
+      ]);
+      expect(
+        projected.status === "known" && projected.messages[1],
+      ).toMatchObject({
+        timestamp: at,
+        message: {
+          content: [{ type: "tool_result", content, is_error: false }],
+        },
+      });
+    },
+  );
+
+  it("shows invalid or misplaced exit codes as unreadable records", async () => {
+    const invalidCodes = ["1", 1.5, null, true, Number.MAX_SAFE_INTEGER + 1];
+    const projected = await project([
+      planner(0, calls(...invalidCodes.map(() => "run_command"))),
+      ...invalidCodes.map((exit_code, index) =>
+        result(index + 1, "DONE", { exit_code }),
+      ),
+      { ...user(invalidCodes.length + 1, "A"), exit_code: 0 },
+    ]);
+    expect(
+      projected.status === "known" &&
+        shown(projected.messages).slice(invalidCodes.length),
+    ).toEqual([
+      ...['"1"', "number", "null", "boolean", "number"].map(
+        (value, index) =>
+          `step-0:tool-${index}:result result error This result cannot be shown: YA cannot read its record in Antigravity's log (GENERIC at step ${index + 1} has ${value} for exit_code).`,
+      ),
+      `step-${invalidCodes.length + 1} informational Why: USER_INPUT at step ${invalidCodes.length + 1} has an unrecognized field "exit_code".`,
+    ]);
+  });
+
+  it.each([
+    [{ exit_code: 0 }, undefined],
+    [{ error: "failed", exit_code: -1 }, "failed"],
+    [{ exit_code: Number.MAX_SAFE_INTEGER, error: "failed" }, "failed"],
+  ] as const)(
+    "reads the timestamp after a command exit code (%j)",
+    (fields, error) => {
+      const head = JSON.stringify(result(1, "ERROR", fields)).split(
+        '"content":',
+        1,
+      )[0]!;
+      expect(parseAntigravityLogHead(head)).toMatchObject({
+        type: "GENERIC",
+        createdAt: at,
+        ...(error === undefined ? {} : { error }),
+      });
+      expect(antigravityUnreadableRecord(head, "invalid body")).toMatchObject({
+        type: "UNREADABLE",
+        generic: true,
+        createdAt: at,
+      });
+    },
+  );
+
+  it.each([
+    '"exit_code":9007199254740992',
+    '"exit_code":10000000000000000',
+    '"exit_code":1.5',
+    '"error":"failed","exit_code":null',
+    '"exit_code":0,"exit_code":1',
+    '"exit_code":0,"error":"failed","exit_code":1',
+  ])("rejects a malformed exit code in the head (%s)", (fields) => {
+    const line = JSON.stringify(result(1, "ERROR")).replace(
+      '"created_at":',
+      `${fields},"created_at":`,
+    );
+    expect(parseAntigravityLogHead(line)).toBeUndefined();
+  });
+
+  it("rejects an exit code in a non-GENERIC head", () => {
+    const line = JSON.stringify(user(1, "A")).replace(
+      '"created_at":',
+      '"exit_code":0,"created_at":',
+    );
+    expect(parseAntigravityLogHead(line)).toBeUndefined();
   });
 
   it("projects an outage's cut-off call and retries the same in any window split", async () => {

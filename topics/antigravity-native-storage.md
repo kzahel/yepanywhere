@@ -105,7 +105,7 @@ Every record has `step_index`, `type`, `source`, `status` and `created_at`.
 | --- | --- | --- | ---: | ---: |
 | `USER_INPUT` | `USER_EXPLICIT` | `content` | 9 | 14 |
 | `PLANNER_RESPONSE` | `MODEL` | `model`, token counts, and any of `content`, `thinking`, `tool_calls` | 348 | 15 |
-| `GENERIC` | `MODEL` | `content`, sometimes `error` | 778 | 132 |
+| `GENERIC` | `MODEL` | `content`, optional `error` and integer `exit_code` (`agy` 1.5.30 writes `exit_code` between `status` and `created_at`) | 778 | 132 |
 | `SYSTEM_MESSAGE` | `SYSTEM` | `content` | 133 | 101 |
 | `CHECKPOINT` | `SYSTEM` | `content`, token counts | 3 | 23 |
 | `ERROR_MESSAGE` | `SYSTEM` | `error`, sometimes `content` | 0 | 17 |
@@ -490,7 +490,7 @@ serves cold history.
 | --- | --- |
 | `USER_INPUT` | `<id>:step-<n>`: user text, the `<USER_REQUEST>` block's content without the newlines that wrap it. Literal tags inside the text are kept. The `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` blocks after it are dropped, as ACP replay drops them. |
 | `PLANNER_RESPONSE` | `<id>:step-<n>:thinking`, then `<id>:step-<n>:text`, each present only when non-empty, both with the record's `model`. Status may be `DONE`, `ERROR`, or `CANCELED` (`agy` 1.5.28 logs `CANCELED` when a turn is terminated mid-response); any partial thinking/content is shown, and unanswered calls on a failed or canceled planner close as interrupted if another record follows. Then call *i*'s `tool_use`, ID `<id>:step-<n>:tool-<i>`, in message `<tool id>:call`, under `agy`'s tool name and its `args` as input; `invoke_subagent` becomes `spawn_agent` with the input YA already normalizes for it. An `error` field adds an `error` message `<id>:step-<n>:error`, unless the next record that is not a `GENERIC` is an `ERROR_MESSAGE`, which reports the same failure (a 1.5.14 cancel); a window ending at the planner reads that record to decide. |
-| `GENERIC` | `<tool id>:result`: a `tool_result` for its call, with the record's `content` after its leading `Created At:` and `Completed At:` lines with `agy`'s RFC 3339 timestamps (step 4; often two pairs; other text starting with those words stays), and `is_error` for status `ERROR`. A `RUNNING` launch is a normal result. A `CANCELED` result (`agy` 1.5.26 logs one, content "Step was canceled", for a call cut off when the turn stopped, such as an `ask_question` nobody answered) adds no message: the call is interrupted, as a missing result step is. A `CANCELED` result with any other content is shown, with `is_error`. |
+| `GENERIC` | `<tool id>:result`: a `tool_result` for its call, with the record's `content` after its leading `Created At:` and `Completed At:` lines with `agy`'s RFC 3339 timestamps (step 4; often two pairs; other text starting with those words stays), and `is_error` for status `ERROR`. `agy` 1.5.30 writes an optional `exit_code` between `status` and `created_at` for `run_command`. YA accepts safe integers, and a `DONE` result keeps `is_error: false` for every exit code. The command's exit code remains visible in `content`. A `RUNNING` launch is a normal result. A `CANCELED` result (`agy` 1.5.26 logs one, content "Step was canceled", for a call cut off when the turn stopped, such as an `ask_question` nobody answered) adds no message: the call is interrupted, as a missing result step is. A `CANCELED` result with any other content is shown, with `is_error`. |
 | Missing result step | No message. The call's `tool_use` message carries `orphanedToolUseIds` with its ID, which clients show as an incomplete call whose result is unavailable. |
 | `SYSTEM_MESSAGE` | An inbox delivery, whose text inside `<SYSTEM_MESSAGE>` begins `[Message] ` (a task's wake, a notice): `<id>:step-<n>`, an `informational` system message labelled "System message" with that text as its detail. Any other system message, such as the reminder that accompanies most user turns, adds no message (step 4). |
 | `CHECKPOINT` | `<id>:step-<n>`: a `compact_boundary` with the record's content as `compactSummaryText`, as Codex readers mark compaction. |
@@ -782,9 +782,10 @@ users see. A window:
 - **Record limit.** A line over 16 MiB is never parsed or held. Its first
   512 bytes must begin `{"step_index":N,"source":…,"type":…,"status":…`
   with a source and status the type allows; anything else is unknown. A
-  short `"error"` and `"created_at"` follow in the observed order; an error
-  too long for the head (a native `GENERIC:ERROR` had 458 bytes) leaves
-  both out, and the placeholder then has no error text or time. The
+  short `"error"` and a `GENERIC` record's `"exit_code"` can follow in
+  either order before `"created_at"`. An error too long for the head
+  (a native `GENERIC:ERROR` had 458 bytes) leaves the placeholder without
+  error text or a timestamp. The
   [provider contract](antigravity.md#cold-history-from-the-log) says what
   each type becomes. In a tool group whose results together exceed 16 MiB,
   results over 64 KiB are placeholders built from their validated heads
