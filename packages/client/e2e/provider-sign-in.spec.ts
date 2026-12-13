@@ -260,11 +260,16 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     async (route) => {
       const response = await route.fetch();
       const data = await response.json();
+      const afterMessageId = new URL(route.request().url()).searchParams.get(
+        "afterMessageId",
+      );
+      const incrementalUpToDate = afterMessageId === messages.at(-1)?.uuid;
       await route.fulfill({
         response,
         json: {
           ...data,
-          messages,
+          messages: incrementalUpToDate ? [] : messages,
+          ...(incrementalUpToDate ? { pagination: undefined } : {}),
           session: { ...data.session, provider: "codex" },
           providerRuntimeStatus: null,
         },

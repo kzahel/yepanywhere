@@ -25,6 +25,41 @@ const cleanups: Array<() => Promise<unknown> | unknown> = [];
 const activeFixtures: Array<Awaited<ReturnType<typeof nativeFixture>>> = [];
 let activePhase = "";
 const MODEL_NEXT_TIMEOUT_MS = 30_000;
+const RESTART_RECOVERY_NOTICE =
+  "All your background tasks have been stopped due to server restart.";
+
+/**
+ * Answer the model request carrying `expectedText`. When a second `agy` boots
+ * against the same `--gemini-dir` right after an earlier `agy` stopped, it can
+ * auto-resume that earlier conversation with a server-restart notice; reply to
+ * any such recovery request without consuming the prompt this turn awaits.
+ */
+async function answerPrompt(
+  f: Awaited<ReturnType<typeof nativeFixture>>,
+  expectedText: string,
+  reply: string,
+) {
+  const deadline = Date.now() + MODEL_NEXT_TIMEOUT_MS;
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw Error(
+        `Timed out waiting for model request containing ${JSON.stringify(expectedText)} (${f.model.requests.length} requests received)`,
+      );
+    }
+    const exchange = await f.model.next(remaining);
+    const serialized = JSON.stringify(exchange.body);
+    if (
+      serialized.includes(RESTART_RECOVERY_NOTICE) &&
+      !serialized.includes(expectedText)
+    ) {
+      exchange.finish("RESTART_RECOVERY_ACK");
+      continue;
+    }
+    exchange.finish(reply);
+    return;
+  }
+}
 
 afterEach(async (context) => {
   if (context.task.result?.state === "fail") {
@@ -36,6 +71,8 @@ afterEach(async (context) => {
             provider: f.provider,
             state: f.proc.state,
             requestCount: f.model.requests.length,
+            requestModels: f.model.requests.map((r) => r.model),
+            auxiliaryKinds: f.model.auxiliaryRequests.map((a) => a.kind),
             events: f.events.slice(-15).map((m) => ({
               type: m.type,
               subtype: m.subtype,
@@ -59,7 +96,10 @@ afterEach(async (context) => {
   setAntigravityLiveLimitsForTests();
   vi.restoreAllMocks();
   while (cleanups.length) await cleanups.pop()!();
-});
+  // Closing multiple real agy processes sequentially under contention can
+  // exceed Vitest's 10 s default hook timeout (observed >10 s across 4-way
+  // parallel runs on macOS; allow 3x that lower bound).
+}, 30_000);
 
 /** Longer than the provider-root watcher's debounce plus the tracker's batch. */
 const handled = () => new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -144,9 +184,9 @@ async function owned() {
         const turn = runtime.call(
           "session/prompt",
           { sessionId, prompt: [{ type: "text", text }] },
-          0,
+          MODEL_NEXT_TIMEOUT_MS,
         );
-        (await f.model.next(MODEL_NEXT_TIMEOUT_MS)).finish(`${text}_DONE`);
+        await answerPrompt(f, text, `${text}_DONE`);
         await turn;
       },
     };
@@ -254,7 +294,7 @@ describe.skipIf(!providers.includes("antigravity"))(
         nativeResumeSource: source,
         initialMessage: { text: "RESUMED_TURN" },
       });
-      (await f.model.next(MODEL_NEXT_TIMEOUT_MS)).finish("RESUMED_DONE");
+      await answerPrompt(f, "RESUMED_TURN", "RESUMED_DONE");
       await f.output("RESUMED_DONE");
       await f.idle();
       await ownerStopped();
@@ -288,6 +328,7 @@ describe.skipIf(!providers.includes("antigravity"))(
       );
       const { f, tracker, statuses, outside, ownerStopped } = await owned();
       const id = f.nativeId();
+      activePhase = "second-writer";
       const second = await outside();
       await second.resume(id);
       // YA's owner has been quiet for longer than its settle (agy sends a
@@ -296,8 +337,9 @@ describe.skipIf(!providers.includes("antigravity"))(
       await second.turn(id, "SECOND_WRITER");
       // The owner's own check at its next prompt sees the log grew while
       // it was idle, whatever the platform's watcher reported.
+      activePhase = "owner-turn";
       expect(f.proc.queueMessage({ text: "OWNER_TURN" }).success).toBe(true);
-      (await f.model.next()).finish("OWNER_DONE");
+      await answerPrompt(f, "OWNER_TURN", "OWNER_DONE");
       await f.output("OWNER_DONE");
       await f.idle();
       expect(foreign).toHaveBeenCalled();
@@ -316,6 +358,7 @@ describe.skipIf(!providers.includes("antigravity"))(
       await ownerStopped();
       await handled();
       expect(tracker.isExternal(id)).toBe(false);
+      activePhase = "second-after-stop";
       await second.turn(id, "SECOND_AFTER_STOP");
       await second.runtime.close();
       await vi.waitFor(() => expect(tracker.isExternal(id)).toBe(true), {
@@ -335,7 +378,7 @@ describe.skipIf(!providers.includes("antigravity"))(
       const id = f.nativeId();
       const turn = async (text: string) => {
         expect(f.proc.queueMessage({ text }).success).toBe(true);
-        (await f.model.next()).finish(`${text}_DONE`);
+        await answerPrompt(f, text, `${text}_DONE`);
         await f.output(`${text}_DONE`);
         await f.idle();
       };
