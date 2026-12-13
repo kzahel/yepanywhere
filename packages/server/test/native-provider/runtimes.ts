@@ -30,7 +30,7 @@ const pinnedVersions: Record<NativeProvider, string> = {
   "claude-ollama": claudeVersion,
   codex: codexVersion,
   "codex-oss": codexVersion,
-  antigravity: "1.5.27",
+  antigravity: "1.5.30",
   pi: "1.8.0",
   opencode: "1.19.6",
   grok: "1.0.106",

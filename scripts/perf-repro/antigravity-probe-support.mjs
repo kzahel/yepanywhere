@@ -46,7 +46,7 @@ export function defaultAgy() {
     repo,
     "node_modules/.cache/ya-native-provider-tests",
     `${process.platform}-${process.arch}`,
-    "antigravity/1.5.27/agy",
+    "antigravity/1.5.30/agy",
   );
 }
 
@@ -110,7 +110,7 @@ export async function startModel() {
   return modelServer("gemini", {
     blockedHosts: ["play.googleapis.com:443"],
     auxiliary: (_body, path) =>
-      path.endsWith("/gemini-3.1-flash-lite-preview:streamGenerateContent")
+      /\/gemini-3\.1-flash-lite(?:-preview)?:streamGenerateContent$/.test(path)
         ? "title"
         : undefined,
   });

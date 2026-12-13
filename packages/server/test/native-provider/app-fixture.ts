@@ -181,8 +181,8 @@ export async function nativeAppFixture(
         auxiliary(body, path) {
           if (
             antigravity &&
-            path.endsWith(
-              "/gemini-3.1-flash-lite-preview:streamGenerateContent",
+            /\/gemini-3\.1-flash-lite(?:-preview)?:streamGenerateContent$/.test(
+              path,
             )
           )
             return "antigravity-title";

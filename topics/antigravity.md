@@ -90,8 +90,8 @@ rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
 prompt answers at the reply, and wakes arrive in `background` as described
 under [vanilla execution](#vanilla-execution).
 
-The native test pin is 1.5.27 as of 2026-12-09. The floor stays at
-1.5.13. The scripted Linux x64 scenarios pass on 1.5.27, including
+The native test pin is 1.5.30 as of 2026-12-13. The floor stays at
+1.5.13. The scripted macOS arm64 scenarios pass on 1.5.30, including
 comparison of the projected log with ACP replay.
 
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers

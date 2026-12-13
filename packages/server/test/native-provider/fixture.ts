@@ -136,7 +136,9 @@ export async function nativeFixture(
     auxiliary(body, path) {
       if (
         provider === "antigravity" &&
-        path.endsWith("/gemini-3.1-flash-lite-preview:streamGenerateContent")
+        /\/gemini-3\.1-flash-lite(?:-preview)?:streamGenerateContent$/.test(
+          path,
+        )
       )
         return "antigravity-title";
       if (

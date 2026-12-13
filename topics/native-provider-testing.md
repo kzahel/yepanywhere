@@ -179,7 +179,7 @@ The executable sources are deterministic test dependencies:
   The executable package is an explicit workspace so the full pnpm audit
   includes its dependency graph. Gemini CLI is no longer installed or tested;
   Antigravity owns the maintained Google CLI path.
-- Antigravity CLI 1.5.27 (`agy acp`) and Grok 1.0.106: official immutable artifacts in
+- Antigravity CLI 1.5.30 (`agy acp`) and Grok 1.0.106: official immutable artifacts in
   `test/native-provider/executables/artifacts.json`. The explicit installer
   verifies the published checksum before extracting into `node_modules/.cache/ya-native-provider-tests`.
   Runtime tests still check the executable version. No primary install is changed.
