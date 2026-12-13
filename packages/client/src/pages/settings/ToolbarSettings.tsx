@@ -615,6 +615,7 @@ export function ToolbarSettings() {
         <SettingsItem
           label={t("audioMemoDefaultAction")}
           description={t("audioMemoDefaultActionDescription")}
+          className={rowsStyles.itemWideControl}
         >
           <Select
             value={attachmentAction}
