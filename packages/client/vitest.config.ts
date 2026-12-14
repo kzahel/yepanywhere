@@ -6,6 +6,15 @@ export default defineConfig({
   resolve: {
     conditions: ["source"],
   },
+  // Vite 6+ resolves Vitest's `node` environment through `ssr.resolve.conditions`
+  // rather than `resolve.conditions`. Keep `"source"` ahead of Node defaults so
+  // `@vitest-environment node` tests resolve workspace packages without a prior
+  // `@yep-anywhere/shared` build (e.g. iOS App CI).
+  ssr: {
+    resolve: {
+      conditions: ["source", "module", "node", "development|production"],
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,

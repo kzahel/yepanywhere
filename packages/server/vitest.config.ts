@@ -34,6 +34,14 @@ export default defineConfig({
   resolve: {
     conditions: ["source"],
   },
+  // Vite 6+ resolves Vitest's `node` environment through `ssr.resolve.conditions`
+  // rather than `resolve.conditions`. Keep `"source"` ahead of Node defaults so
+  // server tests resolve workspace packages directly from source.
+  ssr: {
+    resolve: {
+      conditions: ["source", "module", "node", "development|production"],
+    },
+  },
   test: {
     exclude: [
       "node_modules/**",
