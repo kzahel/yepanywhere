@@ -15,7 +15,7 @@ function schedulingEnabled(
 ) {
   return (
     settings?.getSetting("agentApiManagementEnabled") === true &&
-    settings.getSetting("agentApiSchedulingEnabled") !== false
+    (settings.getSetting("agentApiSchedulingEnabled") ?? true) === true
   );
 }
 
@@ -56,17 +56,24 @@ export function startScheduleRuntime(deps: {
     dispatcher: dispatcher.dispatch,
     isRunActive: dispatcher.isRunActive,
   });
-  deps.sources.schedules = new ScheduleApi(store, runner, enabled);
+  deps.sources.schedules = new ScheduleApi(
+    store,
+    runner,
+    () => !deps.lifetime.aborted && enabled(),
+    (receiptId) => commands?.store.get(receiptId)?.sessionId,
+  );
+  let closed: Promise<void> | undefined;
   deps.lifetime.addEventListener(
     "abort",
     () => {
       runner.stop();
       dispatcher.close();
-      store.close();
+      closed = runner.idle().then(() => store.close());
     },
     { once: true },
   );
   runner.start().catch((error: unknown) => {
     getLogger().error({ err: error }, "Schedule runner failed to start");
   });
+  return { waitForClose: () => closed };
 }

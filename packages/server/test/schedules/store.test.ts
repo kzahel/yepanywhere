@@ -184,7 +184,7 @@ describe("schedule persistence", () => {
       targetSessionId: "session-b",
       receiptId: "receipt",
     });
-    expect(store.getLastDispatchedSessionId(schedule.id)).toBe("session-b");
+    expect(store.getLastDispatch(schedule.id)?.sessionId).toBe("session-b");
     const listed = store.listRuns(schedule.id, { limit: 1 });
     expect(listed.items).toMatchObject([
       { id: "run-2", targetSessionId: "session-b", receiptId: "receipt" },

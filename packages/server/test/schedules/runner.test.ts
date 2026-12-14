@@ -192,13 +192,13 @@ describe("ScheduleRunner with durable storage", () => {
     });
     delayed.resolve({ sessionId: "first-session" });
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.getLastDispatchedSessionId("recurring")).toBe("first-session");
+    expect(store.getLastDispatch("recurring")?.sessionId).toBe("first-session");
     expect(store.get("recurring")?.lastRunStatus).toBe("skipped_overlap");
   });
 
   it("uses the last dispatched session after restarts and across skipped ticks", async () => {
     const isRunActive = vi
-      .fn<(sessionId: string) => boolean>()
+      .fn<NonNullable<ScheduleRunnerOptions["isRunActive"]>>()
       .mockReturnValue(true);
     newRunner({ isRunActive });
     create("recurring", cron);
@@ -219,7 +219,10 @@ describe("ScheduleRunner with durable storage", () => {
     newRunner({ isRunActive });
     await runner.start();
     await vi.advanceTimersByTimeAsync(10 * minute);
-    expect(isRunActive.mock.calls).toEqual([["session"], ["session"]]);
+    expect(isRunActive.mock.calls).toEqual([
+      [{ sessionId: "session", receiptId: "receipt" }],
+      [{ sessionId: "session", receiptId: "receipt" }],
+    ]);
     expect(dispatcher).toHaveBeenCalledTimes(1);
     expect(store.get("recurring")).toMatchObject({
       nextRunAt: iso(origin + 15 * minute),

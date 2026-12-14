@@ -168,6 +168,8 @@ export class CoreApi {
       launch?: ApiLaunchContext;
       /** Independent owner proof from the host, never a public request field. */
       ownerAuthenticated?: true;
+      /** Internal scheduled-command policy, checked again at native admission. */
+      authorizeCommand?: (projectId: string) => void;
     } = {},
   ): Promise<unknown> {
     if (input.unknownRoute)
@@ -402,7 +404,10 @@ export class CoreApi {
             if (scheduleOperationIds.includes(id))
               return Boolean(
                 this.sources.schedules?.authorized(caller, input.launch) &&
-                  (caller.kind !== "peer" || caller.operations.includes(id)),
+                  (caller.kind !== "peer" ||
+                    (caller.operations.includes(id) &&
+                      ((id !== "createSchedule" && id !== "updateSchedule") ||
+                        caller.operations.includes("session")))),
               );
             if (caller.kind === "peer")
               return (
@@ -664,6 +669,7 @@ export class CoreApi {
             )
           : undefined;
         input.signal?.throwIfAborted();
+        input.authorizeCommand?.(project.id);
         return commands.create(
           project,
           body.data,
@@ -672,6 +678,7 @@ export class CoreApi {
           async () => {
             this.commandAccess(caller, input.launch);
             assertPeerOperation(caller, operation);
+            input.authorizeCommand?.(project.id);
             if (!visible(project.id))
               throw new CoreApiError(
                 "forbidden",
@@ -706,6 +713,7 @@ export class CoreApi {
         const session = await this.readReadySession(caller, input);
         input.signal?.throwIfAborted();
         assertPeerOperation(caller, operation);
+        input.authorizeCommand?.(session.projectId);
         const attachments =
           body.data.type === "prompt" && body.data.attachmentIds
             ? await this.attachmentUploads(commands).resolve(
@@ -723,6 +731,7 @@ export class CoreApi {
           () => {
             this.commandAccess(caller, input.launch);
             assertPeerOperation(caller, operation);
+            input.authorizeCommand?.(session.projectId);
           },
           attachments,
         );

@@ -71,7 +71,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function fixture(shared?: SqliteDatabase) {
+function fixture(shared?: SqliteDatabase, launchMode?: "queued" | "held") {
   const database = shared ?? openSqliteOrThrow(":memory:");
   if (!shared) migrateDiscoveryDatabase(database);
   const receipts = new ApiReceiptStore(database);
@@ -93,16 +93,43 @@ function fixture(shared?: SqliteDatabase) {
   const busy = new Set<string>();
   const stopped = new Set<string>();
   const starts: CreateSessionRequest[] = [];
+  const launchEntered = Promise.withResolvers<void>();
+  let bindLaunch: (() => void) | undefined;
   const sends: { sessionId: string; request: InputRequest }[] = [];
   const commands = new SessionCommands(
     "A",
     receipts,
     {
-      async start(_project, request, _receipt, _settled, _failed, consumed) {
+      async start(
+        _project,
+        request,
+        _receipt,
+        settled,
+        _failed,
+        consumed,
+        _allocated,
+        authorize,
+      ) {
         starts.push(request);
         const id = `created-${starts.length}`;
-        sessions.push({ ...sessions[0]!, id });
-        consumed?.();
+        const admit = () => {
+          sessions.push({ ...sessions[0]!, id });
+          consumed?.();
+        };
+        const held = Promise.withResolvers<void>();
+        bindLaunch = () => {
+          if (launchMode === "queued") {
+            admit();
+            settled(id);
+          } else held.resolve();
+        };
+        launchEntered.resolve();
+        if (launchMode === "queued") return { queueId: "test-queue" };
+        if (launchMode === "held") {
+          await held.promise;
+          await authorize?.();
+        }
+        admit();
         return { sessionId: id };
       },
       canSend: (id) => sessions.some((s) => s.id === id) && !stopped.has(id),
@@ -129,7 +156,7 @@ function fixture(shared?: SqliteDatabase) {
   };
   const core = new CoreApi("A", sources);
   const lifetime = new AbortController();
-  startScheduleRuntime({
+  const runtime = startScheduleRuntime({
     database,
     core,
     sources,
@@ -157,6 +184,8 @@ function fixture(shared?: SqliteDatabase) {
     stoppedRuntime = true;
     lifetime.abort();
     commands.close();
+    await runtime?.waitForClose();
+    bindLaunch?.();
     await commands.idle();
     receipts.close();
   };
@@ -178,9 +207,12 @@ function fixture(shared?: SqliteDatabase) {
     database,
     settings,
     sessions,
+    sources,
     busy,
     stopped,
     starts,
+    launchEntered: launchEntered.promise,
+    bindLaunch: () => bindLaunch!(),
     sends,
     commands,
     stop,
@@ -299,6 +331,30 @@ describe("v0 schedule routes", () => {
     expect((await missing.json()).error.code).toBe("schedule_not_found");
   });
 
+  it("keeps large schedule pages within the wire budget without losing items", async () => {
+    const f = fixture();
+    const ids = [];
+    for (let index = 0; index < 12; index++) {
+      const created = await f.json(
+        f.post("/schedules", {
+          ...recurring,
+          target: { ...launchTarget, prompt: "é".repeat(100_000) },
+        }),
+      );
+      ids.push(created.schedule.id);
+    }
+    const listed = [];
+    let query = "";
+    do {
+      const body = await (await f.get(`/schedules${query}`)).text();
+      expect(Buffer.byteLength(body)).toBeLessThan(1024 * 1024);
+      const page = JSON.parse(body);
+      listed.push(...page.items.map(({ id }: { id: string }) => id));
+      query = page.nextCursor ? `?cursor=${page.nextCursor}` : "";
+    } while (query);
+    expect(listed.sort()).toEqual(ids.sort());
+  });
+
   it("refuses unknown projects, sessions and providers before storing anything", async () => {
     const f = fixture();
     const unknownProject = await f.post("/schedules", {
@@ -321,9 +377,20 @@ describe("v0 schedule routes", () => {
 
   it("returns the same schedule for a repeated key and 409 for a different body", async () => {
     const f = fixture();
-    const first = await f.json(f.post("/schedules", recurring, "same-key-01"));
-    const again = await f.json(f.post("/schedules", recurring, "same-key-01"));
-    expect(again.schedule.id).toBe(first.schedule.id);
+    const [first, again] = await Promise.all([
+      f.json(f.post("/schedules", recurring, "same-key-01")),
+      f.json(f.post("/schedules", recurring, "same-key-01")),
+    ]);
+    expect(again).toEqual(first);
+    expect(
+      (
+        await f.post(
+          "/schedules",
+          { ...recurring, enabled: false },
+          "same-key-01",
+        )
+      ).status,
+    ).toBe(409);
     const conflict = await f.post(
       "/schedules",
       { ...recurring, name: "Other" },
@@ -344,6 +411,57 @@ describe("v0 schedule routes", () => {
 });
 
 describe("schedule firing", () => {
+  it("keeps queued launches in the overlap check before and after session binding", async () => {
+    const f = fixture(undefined, "queued");
+    const { schedule } = await f.json(f.post("/schedules", recurring));
+    const path = `/schedules/${schedule.id}`;
+    const { run } = await f.json(f.post(`${path}/run`));
+    expect(run).toMatchObject({ status: "dispatched", targetSessionId: null });
+    expect(run.receiptId).toEqual(expect.any(String));
+    expect((await f.json(f.post(`${path}/run`))).run.status).toBe(
+      "skipped_overlap",
+    );
+    f.bindLaunch();
+    f.busy.add("created-1");
+    const history = await f.json(f.get(`${path}/runs`));
+    expect(
+      history.items.find((item: { id: string }) => item.id === run.id),
+    ).toMatchObject({ targetSessionId: "created-1" });
+    expect((await f.json(f.post(`${path}/run`))).run.status).toBe(
+      "skipped_overlap",
+    );
+    expect(f.starts).toHaveLength(1);
+    f.busy.delete("created-1");
+    expect((await f.json(f.post(`${path}/run`))).run.status).toBe("dispatched");
+    expect(f.starts).toHaveLength(2);
+  });
+
+  it("settles a launch observation before closing the schedule store", async () => {
+    const f = fixture(undefined, "held");
+    const { schedule } = await f.json(f.post("/schedules", recurring));
+    const running = f.post(`/schedules/${schedule.id}/run`);
+    await f.launchEntered;
+    await settle();
+    await f.stop();
+    expect((await f.json(running)).run).toMatchObject({
+      status: "dispatched",
+      receiptId: expect.any(String),
+      finishedAt: expect.any(String),
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refuses deferred input after its session changes project", async () => {
+    const f = fixture();
+    const { schedule } = await f.json(
+      f.post("/schedules", reminder(origin + minute)),
+    );
+    f.sessions.find((session) => session.id === "worker")!.projectId = "q";
+    const { run } = await f.json(f.post(`/schedules/${schedule.id}/run`));
+    expect(run).toMatchObject({ status: "failed", errorCode: "forbidden" });
+    expect(f.sends).toEqual([]);
+  });
+
   it("fires a one-shot on time and completes it", async () => {
     const f = fixture();
     const { schedule } = await f.json(
@@ -423,6 +541,13 @@ describe("schedule firing", () => {
       lastRunStatus: "missed",
     });
     expect(resumed.lastRun).toMatchObject({ status: "missed" });
+    expect(
+      (await second.post(`/schedules/${paused.schedule.id}/resume`)).status,
+    ).toBe(409);
+    expect(
+      (await second.json(second.get(`/schedules/${paused.schedule.id}/runs`)))
+        .items,
+    ).toEqual([resumed.lastRun]);
     expect(second.sends).toEqual([]);
   });
 
@@ -491,13 +616,40 @@ describe("schedule authorization", () => {
     expect(await access(f)).not.toContain("schedules");
 
     f.as(SUPERUSER, { id: "parent", launchId: "launch-1" });
+    expect((await f.get("/schedules")).status).toBe(403);
     expect((await f.post("/schedules", recurring)).status).toBe(403);
     expect(await access(f)).not.toContain("createSchedule");
+
+    f.as(SUPERUSER, { id: null, launchId: "launch-1", management: true });
+    expect((await f.get("/schedules")).status).toBe(409);
+    expect(await access(f)).not.toContain("schedules");
 
     f.as(SUPERUSER, { id: "parent", launchId: "launch-1", management: true });
     const created = await f.json(f.post("/schedules", recurring));
     expect(created.schedule.createdBySessionId).toBe("parent");
     expect(await access(f)).toContain("runSchedule");
+  });
+
+  it("rechecks scheduling before admitting a launch after catalog lookup", async () => {
+    const f = fixture();
+    const { schedule } = await f.json(f.post("/schedules", recurring));
+    const catalog = f.sources.projects;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    f.sources.projects = async () => {
+      entered.resolve();
+      await release.promise;
+      return catalog();
+    };
+    const running = f.post(`/schedules/${schedule.id}/run`);
+    await entered.promise;
+    f.settings.agentApiSchedulingEnabled = false;
+    release.resolve();
+    expect((await f.json(running)).run).toMatchObject({
+      status: "failed",
+      errorCode: "forbidden",
+    });
+    expect(f.starts).toEqual([]);
   });
 
   it("records a failed run instead of dispatching while scheduling is off", async () => {

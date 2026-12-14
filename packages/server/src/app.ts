@@ -1784,6 +1784,7 @@ export function createApp(options: AppOptions): AppResult {
       externalTracker?.dispose();
       await options.peerAccess?.close();
       apiCommands?.close();
+      await scheduleRuntime?.waitForClose();
       await apiCommands?.idle();
       apiReceipts?.close();
       await supervisor.stopBackgroundTasks();
@@ -3633,7 +3634,6 @@ export function createApp(options: AppOptions): AppResult {
       eventBus: options.eventBus,
     }),
   );
-
   apiReceipts = new ApiReceiptStore(
     discoverySqlite.getDatabase(),
     sessionRelationships,
@@ -3679,7 +3679,7 @@ export function createApp(options: AppOptions): AppResult {
     ),
   };
   const localCore = new CoreApi(publicServerId, coreSources);
-  startScheduleRuntime({
+  const scheduleRuntime = startScheduleRuntime({
     database: discoverySqlite.getDatabase(),
     core: localCore,
     sources: coreSources,

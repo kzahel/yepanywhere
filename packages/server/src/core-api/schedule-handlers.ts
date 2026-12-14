@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { ScheduleStoreError, type ScheduleStore } from "../schedules/store.js";
 import type { ScheduleRunner } from "../schedules/runner.js";
-import type { Schedule, ScheduleTarget } from "../schedules/types.js";
+import type {
+  Schedule,
+  ScheduleRun,
+  ScheduleTarget,
+} from "../schedules/types.js";
 import type { ApiLaunchContext, ApiProject, ApiProvider } from "./contracts.js";
 import { CoreApiError } from "./errors.js";
 import { assertPeerOperation, type ApiPrincipal } from "./peer-policy.js";
@@ -21,6 +25,45 @@ export const scheduleOperationIds: readonly string[] = scheduleOperations.map(
 );
 /** Retry keys are remembered for the server process, like command receipts. */
 const MAX_REMEMBERED_REQUESTS = 256;
+// Leave room for a controller or peer envelope to serialize the JSON again.
+const SCHEDULE_LIST_BYTES = 900 * 1024;
+
+function boundSchedulePage(
+  page: { items: Schedule[]; nextCursor: string | null },
+  offset: number,
+) {
+  let size = 0;
+  for (const [index, schedule] of page.items.entries()) {
+    size += Buffer.byteLength(JSON.stringify(schedule)) + 1;
+    if (index > 0 && size > SCHEDULE_LIST_BYTES)
+      return {
+        items: page.items.slice(0, index),
+        nextCursor: String(offset + index),
+      };
+  }
+  return page;
+}
+
+type ScheduleMutation = {
+  id: string;
+  projectId: string | null;
+  response: unknown;
+};
+
+function restrictedPeer(caller: ApiPrincipal) {
+  return caller.kind === "peer" && !caller.allProjects;
+}
+
+function assertProjectVisible(
+  projectId: string | null,
+  context: ScheduleRequestContext,
+) {
+  if (
+    restrictedPeer(context.caller) &&
+    (projectId === null || !context.projectVisible(projectId))
+  )
+    throw new ScheduleStoreError("schedule_not_found", "Schedule not found");
+}
 
 /** Per-request facts the dispatcher already resolved for the caller. */
 export interface ScheduleRequestContext {
@@ -64,9 +107,10 @@ function translate(error: unknown): unknown {
 
 /** v0 schedule operations over the durable store and its single runner. */
 export class ScheduleApi {
+  // Bounded to MAX_REMEMBERED_REQUESTS, with pending mutations pinned.
   private readonly requests = new Map<
     string,
-    { hash: string; result: Promise<unknown> }
+    { hash: string; result: Promise<ScheduleMutation>; pending: boolean }
   >();
 
   constructor(
@@ -74,6 +118,9 @@ export class ScheduleApi {
     private readonly runner: Pick<ScheduleRunner, "reschedule" | "runNow">,
     /** Both agentApiManagementEnabled and agentApiSchedulingEnabled. */
     readonly enabled: () => boolean,
+    private readonly receiptSessionId: (
+      receiptId: string,
+    ) => string | null | undefined = () => undefined,
   ) {}
 
   /** Operator or granted peer with management authority, both settings on. */
@@ -114,6 +161,8 @@ export class ScheduleApi {
         409,
       );
     assertPeerOperation(caller, operation);
+    if (operation === "createSchedule" || operation === "updateSchedule")
+      assertPeerOperation(caller, "session");
   }
 
   private async dispatch(
@@ -136,7 +185,7 @@ export class ScheduleApi {
           limit: Number(query.data.limit ?? 50),
           cursor: query.data.cursor,
         });
-        return page;
+        return boundSchedulePage(page, Number(query.data.cursor ?? 0));
       }
       case "scheduleRuns": {
         const query = listScheduleRunsQuerySchema.safeParse(
@@ -144,20 +193,27 @@ export class ScheduleApi {
         );
         if (!query.success) throw invalid(query.error);
         const schedule = this.visibleSchedule(context);
-        return this.store.listRuns(schedule.id, {
+        const page = this.store.listRuns(schedule.id, {
+          ...this.runProject(schedule, context),
           limit: Number(query.data.limit ?? 50),
           cursor: query.data.cursor,
         });
+        return {
+          ...page,
+          items: page.items.map((run) => this.resolveRun(run)),
+        };
       }
       case "schedule":
-        return this.detail(this.visibleSchedule(context));
+        return this.detail(this.visibleSchedule(context), context);
       case "createSchedule": {
         const body = createScheduleCommandSchema.safeParse(context.body);
         if (!body.success) throw invalid(body.error);
-        const { requestId, enabled, ...fields } = body.data;
-        return this.once(operation, context, requestId, fields, async () => {
+        const { requestId, ...payload } = body.data;
+        const { enabled, ...fields } = payload;
+        return this.once(operation, context, requestId, payload, async () => {
           const projectId = await this.targetProject(fields.target, context);
           this.assertAccess(operation, context);
+          context.signal?.throwIfAborted();
           const schedule = this.store.create({
             ...fields,
             state: enabled ? "active" : "paused",
@@ -166,7 +222,11 @@ export class ScheduleApi {
               caller.kind === "peer" ? null : (context.launch?.id ?? null),
           });
           this.runner.reschedule();
-          return this.detail(schedule);
+          return {
+            id: schedule.id,
+            projectId: schedule.projectId,
+            response: this.detail(schedule, context),
+          };
         });
       }
       case "updateSchedule": {
@@ -179,13 +239,18 @@ export class ScheduleApi {
             ? await this.targetProject(patch.target, context)
             : undefined;
           this.assertAccess(operation, context);
+          context.signal?.throwIfAborted();
           const schedule = this.store.update(
             current.id,
             { ...patch, ...(projectId !== undefined ? { projectId } : {}) },
             current.revision,
           );
           this.runner.reschedule();
-          return this.detail(schedule);
+          return {
+            id: schedule.id,
+            projectId: schedule.projectId,
+            response: this.detail(schedule, context),
+          };
         });
       }
       case "pauseSchedule":
@@ -194,8 +259,19 @@ export class ScheduleApi {
       case "runSchedule": {
         const body = scheduleActionCommandSchema.safeParse(context.body);
         if (!body.success) throw invalid(body.error);
-        return this.once(operation, context, body.data.requestId, {}, () =>
-          this.act(operation, this.visibleSchedule(context)),
+        return this.once(
+          operation,
+          context,
+          body.data.requestId,
+          {},
+          async () => {
+            const schedule = this.visibleSchedule(context);
+            return {
+              id: schedule.id,
+              projectId: schedule.projectId,
+              response: await this.act(operation, schedule, context),
+            };
+          },
         );
       }
     }
@@ -208,17 +284,18 @@ export class ScheduleApi {
       | "deleteSchedule"
       | "runSchedule",
     current: Schedule,
+    context: ScheduleRequestContext,
   ) {
     switch (operation) {
       case "pauseSchedule": {
         const schedule = this.store.pause(current.id);
         this.runner.reschedule();
-        return this.detail(schedule);
+        return this.detail(schedule, context);
       }
       case "resumeSchedule": {
         const schedule = this.store.resume(current.id);
         this.runner.reschedule();
-        return this.detail(schedule);
+        return this.detail(schedule, context);
       }
       case "deleteSchedule":
         if (!this.store.delete(current.id))
@@ -229,7 +306,7 @@ export class ScheduleApi {
         this.runner.reschedule();
         return { id: current.id, deleted: true as const };
       case "runSchedule": {
-        let run;
+        let run: ScheduleRun;
         try {
           run = await this.runner.runNow(current.id);
         } catch (error) {
@@ -240,31 +317,59 @@ export class ScheduleApi {
             503,
           );
         }
-        return { run, schedule: this.store.get(current.id) ?? current };
+        const latest = this.store.get(current.id);
+        return {
+          run: this.resolveRun(run),
+          schedule: this.detail(
+            latest && latest.projectId === current.projectId ? latest : current,
+            context,
+          ).schedule,
+        };
       }
     }
   }
 
-  private detail(schedule: Schedule) {
+  private runProject(schedule: Schedule, context: ScheduleRequestContext) {
     return {
-      schedule,
-      lastRun: this.store.listRuns(schedule.id, { limit: 1 }).items[0] ?? null,
+      projectId: restrictedPeer(context.caller)
+        ? schedule.projectId!
+        : undefined,
+    };
+  }
+
+  private resolveRun(run: ScheduleRun): ScheduleRun {
+    if (run.targetSessionId || !run.receiptId) return run;
+    return {
+      ...run,
+      targetSessionId: this.receiptSessionId(run.receiptId) ?? null,
+    };
+  }
+
+  private detail(schedule: Schedule, context: ScheduleRequestContext) {
+    const lastRun = this.store.listRuns(schedule.id, {
+      ...this.runProject(schedule, context),
+      limit: 1,
+    }).items[0];
+    return {
+      schedule: restrictedPeer(context.caller)
+        ? {
+            ...schedule,
+            lastRunAt: lastRun?.startedAt ?? null,
+            lastRunStatus: lastRun?.status ?? null,
+          }
+        : schedule,
+      lastRun: lastRun ? this.resolveRun(lastRun) : null,
     };
   }
 
   /** A schedule outside a restricted peer's projects does not exist for it. */
-  private visibleSchedule({
-    scheduleId,
-    projectVisible,
-  }: ScheduleRequestContext) {
-    const schedule = scheduleId ? this.store.get(scheduleId) : undefined;
-    if (
-      !schedule ||
-      (schedule.projectId !== null
-        ? !projectVisible(schedule.projectId)
-        : false)
-    )
+  private visibleSchedule(context: ScheduleRequestContext) {
+    const schedule = context.scheduleId
+      ? this.store.get(context.scheduleId)
+      : undefined;
+    if (!schedule)
       throw new ScheduleStoreError("schedule_not_found", "Schedule not found");
+    assertProjectVisible(schedule.projectId, context);
     return schedule;
   }
 
@@ -280,6 +385,16 @@ export class ScheduleApi {
       return (await context.session(target.sessionId)).projectId;
     if (!context.projectVisible(target.projectId))
       throw new CoreApiError("project_not_found", "Project not found", 404);
+    if (
+      context.caller.kind === "peer" &&
+      target.bootInstructions &&
+      "path" in target.bootInstructions
+    )
+      throw new CoreApiError(
+        "invalid_request",
+        "bootInstructions.path is available only to local callers; send the instructions as text",
+        400,
+      );
     const [projects, providers] = await Promise.all([
       context.projects(context.signal),
       context.providers(context.signal),
@@ -307,38 +422,67 @@ export class ScheduleApi {
    * different body under the same key is a conflict. Failures are forgotten,
    * since they changed nothing.
    */
-  private once(
+  private async once(
     operation: ScheduleOperation,
-    { caller, launch, scheduleId }: ScheduleRequestContext,
+    context: ScheduleRequestContext,
     requestId: string,
     payload: unknown,
-    execute: () => Promise<unknown>,
+    execute: () => Promise<ScheduleMutation>,
   ): Promise<unknown> {
+    const { caller, launch, scheduleId } = context;
     const scope =
       caller.kind === "peer"
-        ? `peer:${caller.serverId}`
-        : `operator:${launch?.id ?? ""}`;
+        ? ["peer", caller.serverId, caller.sourceSessionId]
+        : ["operator", launch?.id];
     const key = JSON.stringify([scope, operation, scheduleId ?? "", requestId]);
     const hash = createHash("sha256")
       .update(JSON.stringify(payload))
       .digest("hex");
     const previous = this.requests.get(key);
     if (previous) {
+      const outcome = await previous.result;
+      this.assertAccess(operation, context);
+      context.signal?.throwIfAborted();
+      if (restrictedPeer(caller)) {
+        assertProjectVisible(outcome.projectId, context);
+        const current = this.store.get(outcome.id);
+        if (current) assertProjectVisible(current.projectId, context);
+      }
       if (previous.hash !== hash)
         throw new CoreApiError(
           "request_id_conflict",
           "Idempotency-Key already names a different schedule request",
           409,
         );
-      return previous.result;
+      return outcome.response;
     }
-    const result = execute();
-    this.requests.set(key, { hash, result });
-    if (this.requests.size > MAX_REMEMBERED_REQUESTS)
-      this.requests.delete(this.requests.keys().next().value!);
-    result.catch(() => {
-      if (this.requests.get(key)?.result === result) this.requests.delete(key);
-    });
-    return result;
+    if (this.requests.size >= MAX_REMEMBERED_REQUESTS) {
+      const evict = [...this.requests].find(([, entry]) => !entry.pending);
+      if (!evict)
+        throw new CoreApiError(
+          "command_capacity",
+          "Schedule mutations are busy",
+          503,
+        );
+      this.requests.delete(evict[0]);
+    }
+    const entry = {
+      hash,
+      pending: true,
+      result: Promise.resolve().then(() => {
+        this.assertAccess(operation, context);
+        context.signal?.throwIfAborted();
+        return execute();
+      }),
+    };
+    this.requests.set(key, entry);
+    try {
+      return (await entry.result).response;
+    } catch (error) {
+      this.requests.delete(key);
+      throw error;
+    } finally {
+      entry.pending = false;
+    }
   }
 }

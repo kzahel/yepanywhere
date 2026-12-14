@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { getLogger } from "../logging/logger.js";
 import { MAX_LATE_MS, nextCronRun } from "./cron.js";
 import {
@@ -19,14 +20,17 @@ export interface ScheduleRunnerOptions {
     delayMs: number,
   ) => ReturnType<typeof setTimeout>;
   clearScheduleTimeout?: (timer: ReturnType<typeof setTimeout>) => void;
-  isRunActive?: (sessionId: string) => Promise<boolean> | boolean;
+  isRunActive?: (dispatch: {
+    sessionId: string | null;
+    receiptId: string | null;
+  }) => Promise<boolean> | boolean;
   maxLateMs?: number;
 }
 
 export class ScheduleRunner {
   private timer: ReturnType<typeof setTimeout> | null = null;
   // Entries live only for the overlap probe and dispatch they own.
-  private readonly inFlight = new Set<string>();
+  private readonly inFlight = new Map<string, Promise<ScheduleRun>>();
   private running = false;
   private generation = 0;
   private readonly now: () => number;
@@ -42,7 +46,10 @@ export class ScheduleRunner {
   constructor(private readonly options: ScheduleRunnerOptions) {
     this.store = options.store;
     this.now = options.now ?? Date.now;
-    this.scheduleTimeout = options.scheduleTimeout ?? setTimeout;
+    this.scheduleTimeout =
+      options.scheduleTimeout ??
+      ((callback, delayMs) =>
+        runOutsideRequestContext(() => setTimeout(callback, delayMs)));
     this.clearScheduleTimeout = options.clearScheduleTimeout ?? clearTimeout;
     this.maxLateMs = options.maxLateMs ?? MAX_LATE_MS;
     if (!Number.isSafeInteger(this.maxLateMs) || this.maxLateMs < 0) {
@@ -68,6 +75,10 @@ export class ScheduleRunner {
     this.running = false;
     this.generation++;
     this.clearTimer();
+  }
+
+  async idle(): Promise<void> {
+    await Promise.allSettled(this.inFlight.values());
   }
 
   /** Call after committing schedule CRUD to recompute the single deadline. */
@@ -113,9 +124,7 @@ export class ScheduleRunner {
       return skipped;
     }
     this.store.recordRun(run);
-    const result = await this.dispatch(schedule, run, this.generation);
-    this.store.pruneOldRuns(schedule.id);
-    return result;
+    return this.dispatch(schedule, run, this.generation);
   }
 
   private clearTimer(): void {
@@ -162,26 +171,26 @@ export class ScheduleRunner {
     });
     if (!claimed) return;
     if (run.finishedAt === null) await this.dispatch(schedule, run, generation);
-    this.store.pruneOldRuns(schedule.id);
+    else this.store.pruneOldRuns(schedule.id);
   }
 
-  private async dispatch(
+  private dispatch(
     schedule: Schedule,
     run: ScheduleRun,
     generation: number,
   ): Promise<ScheduleRun> {
-    this.inFlight.add(schedule.id);
-    try {
-      const outcome = await this.dispatchOutcome(schedule, run, generation);
-      return (
-        this.store.completeRun(run.id, outcome) ?? {
+    const pending = this.dispatchOutcome(schedule, run, generation)
+      .then((outcome) => {
+        const result = this.store.completeRun(run.id, outcome) ?? {
           ...run,
           ...outcome,
-        }
-      );
-    } finally {
-      this.inFlight.delete(schedule.id);
-    }
+        };
+        this.store.pruneOldRuns(schedule.id);
+        return result;
+      })
+      .finally(() => this.inFlight.delete(schedule.id));
+    this.inFlight.set(schedule.id, pending);
+    return pending;
   }
 
   private async dispatchOutcome(
@@ -193,8 +202,8 @@ export class ScheduleRunner {
     try {
       const isRunActive = this.options.isRunActive;
       if (isRunActive) {
-        const sessionId = this.store.getLastDispatchedSessionId(schedule.id);
-        if (sessionId !== null && (await isRunActive(sessionId))) {
+        const previous = this.store.getLastDispatch(schedule.id);
+        if (previous && (await isRunActive(previous))) {
           return { status: "skipped_overlap", finishedAt: finishedAt() };
         }
       }

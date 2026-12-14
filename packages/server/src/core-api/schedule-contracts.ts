@@ -19,7 +19,7 @@ const SCHEDULE_ONCE_GRACE_SECONDS = MAX_LATE_MS / 1_000;
 
 /** Repeated verbatim in every mutating operation description and the help section. */
 export const SCHEDULES_GUARDRAIL =
-  "ONLY create, edit, pause, resume, or delete schedules when the user explicitly requests scheduled, future or recurring execution. NEVER create schedules opportunistically for polling, retries, waiting on tasks, or background watchdogs. Always fill reason with the user's explicit intent.";
+  "ONLY create, edit, pause, resume, or delete schedules when the user explicitly requests scheduled, future or recurring execution. NEVER create schedules opportunistically for polling, retries, waiting on tasks, or background watchdogs. Always fill reason with the user's explicit intent. Use runSchedule only to carry out or test the user's request.";
 
 const scheduleIdSchema = z
   .string()
@@ -251,7 +251,7 @@ const scheduleRunRecordSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "Launched or prompted session; read its conversation for output.",
+      "Launched or prompted session, if known. Follow receiptId for launch progress.",
     ),
   receiptId: z
     .string()

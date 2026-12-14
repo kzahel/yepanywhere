@@ -787,7 +787,9 @@ soonest deadline.
   a caller would use. `new_session` calls `createSession` with the stored
   launch fields, `apiClient` defaulting to `schedule`, and retry key
   `schedule-run-{runId}`; the run records its `receiptId` and, once the
-  receipt names it, `targetSessionId`. `existing_session` calls `createInput`
+  receipt names it, `targetSessionId`. A launch can return with a receipt
+  before its session is known. Follow the receipt for later binding while it
+  is retained. `existing_session` calls `createInput`
   with `type=prompt`, `delivery=deferred` and the same key form: an idle
   session receives it at once, a busy one at its next turn boundary. A session
   without a running native owner records a failed run
@@ -800,19 +802,26 @@ soonest deadline.
 - **Project.** `projectId` is the `new_session` project or, for
   `existing_session`, the session's project resolved when the schedule is
   created or retargeted; unknown projects, providers and sessions are refused
-  before anything is stored.
+  before anything is stored. If an existing session changes projects or the
+  schedule has no recorded project, dispatch fails with `errorCode=forbidden`
+  until the schedule is retargeted.
 - **Retries.** Mutations need `Idempotency-Key`. Repeating a key with the same
   body returns the first outcome (the same schedule, or the same manual run);
   a different body returns `409 request_id_conflict`. Keys are remembered in
-  memory for the server process (most recent 256), like receipts.
+  memory for the server process (up to 256, with pending requests retained
+  until they settle), like receipts.
 - **Lists.** `schedules` orders newest `createdAt` first, then id, with
-  offset cursors and exact `projectId`/`state` filters.
+  offset cursors and exact `projectId`/`state` filters. Pages can contain fewer
+  items than requested to fit the transport. Continue with `nextCursor`.
 - **Peers.** Schedule operations forward to a paired peer like other
   server-addressed operations and run on that target. The target requires the
   peer grant to include the operation (and `session` for create and update),
-  restricts lists and reads to the grant's projects, and stores
-  `createdBySessionId=null` for peer callers. A missing grant returns 403 and
-  a revoked credential 401.
+  scopes all operations to the grant's projects, and stores
+  `createdBySessionId=null` for peer callers. Project-scoped peers see run
+  history for the schedule's current project. Runs whose project was never
+  recorded require all-projects access. Peers can supply boot instructions
+  as text. Local boot instruction paths require a local caller. A missing
+  operation grant returns 403 and a revoked credential 401.
 
 ## Local agent runtime factory
 

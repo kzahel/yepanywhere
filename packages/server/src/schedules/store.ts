@@ -220,12 +220,17 @@ export class ScheduleStore {
   }: ScheduleListOptions = {}): SchedulePage<Schedule> {
     const { limit, offset } = readPage(options);
     const rows = this.statement(`
-      SELECT ${SCHEDULE_COLUMNS} FROM schedules
+      SELECT ${SCHEDULE_COLUMNS},
+        CASE WHEN ? IS NULL OR last_run_id IN (
+          SELECT id FROM schedule_runs WHERE id = last_run_id AND project_id = schedules.project_id
+        ) THEN 1 ELSE 0 END AS lastRunVisible
+      FROM schedules
       WHERE (? = 0 OR project_id IS ?)
         AND (? IS NULL OR project_id IN (SELECT value FROM json_each(?)))
         AND (? IS NULL OR state = ?)
       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
-    `).all<ScheduleRow>(
+    `).all<ScheduleRow & { lastRunVisible: 0 | 1 }>(
+      projectIds ? 1 : null,
       projectId === undefined ? 0 : 1,
       projectId ?? null,
       projectIds ? 1 : null,
@@ -237,7 +242,13 @@ export class ScheduleStore {
     );
     const page = makePage(rows, limit, offset);
     return {
-      items: page.items.map(decodeSchedule),
+      items: page.items.map(({ lastRunVisible, ...row }) =>
+        decodeSchedule(
+          lastRunVisible
+            ? row
+            : { ...row, lastRunAt: null, lastRunStatus: null },
+        ),
+      ),
       nextCursor: page.nextCursor,
     };
   }
@@ -264,6 +275,8 @@ export class ScheduleStore {
       this.statement(`
         UPDATE schedules SET name = ?, reason = ?, when_kind = ?, when_json = ?,
           target_kind = ?, target_json = ?, project_id = ?, next_run_at = ?,
+          last_dispatched_session_id = CASE WHEN project_id IS ? THEN last_dispatched_session_id END,
+          last_dispatched_receipt_id = CASE WHEN project_id IS ? THEN last_dispatched_receipt_id END,
           updated_at = ?, revision = revision + 1 WHERE id = ?
       `).run(
         patch.name ?? current.name,
@@ -274,6 +287,8 @@ export class ScheduleStore {
         JSON.stringify(target),
         projectId,
         nextRunAt,
+        projectId,
+        projectId,
         toIso(now),
         id,
       );
@@ -327,11 +342,12 @@ export class ScheduleStore {
           errorCode: "missed_deadline",
           errorMessage: `Scheduled time passed more than ${this.maxLateMs / 1_000}s before the schedule was resumed`,
         };
-        this.insertRun(run);
+        this.insertRun(run, schedule.projectId);
         this.statement(`
           UPDATE schedules SET last_run_id = ?, last_run_at = ?, last_run_status = ?
           WHERE id = ?
         `).run(run.id, run.startedAt, run.status, id);
+        this.pruneOldRuns(id);
         return this.setState(id, "completed", null, now);
       }
       this.assertActiveCapacity();
@@ -364,7 +380,7 @@ export class ScheduleStore {
 
   recordRun(run: ScheduleRun): ScheduleRun {
     return this.database.transaction(() => {
-      this.insertRun(run);
+      this.insertRun(run, this.requireSchedule(run.scheduleId).projectId);
       this.statement(`
         UPDATE schedules SET last_run_id = ?, last_run_at = ?, last_run_status = ?
         WHERE id = ?
@@ -403,14 +419,20 @@ export class ScheduleStore {
 
   listRuns(
     scheduleId: string,
-    options: SchedulePageOptions = {},
+    options: SchedulePageOptions & { projectId?: string } = {},
   ): SchedulePage<ScheduleRun> {
     const { limit, offset } = readPage(options);
     const rows = this.statement(`
       SELECT ${RUN_COLUMNS} FROM schedule_runs
-      WHERE schedule_id = ?
+      WHERE schedule_id = ? AND (? IS NULL OR project_id = ?)
       ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?
-    `).all<ScheduleRun>(scheduleId, limit + 1, offset);
+    `).all<ScheduleRun>(
+      scheduleId,
+      options.projectId ?? null,
+      options.projectId ?? null,
+      limit + 1,
+      offset,
+    );
     return makePage(rows, limit, offset);
   }
 
@@ -422,17 +444,18 @@ export class ScheduleStore {
     return this.statement(`
       DELETE FROM schedule_runs WHERE id IN (
         SELECT id FROM schedule_runs WHERE schedule_id = ?
+        AND finished_at IS NOT NULL
         ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?
-      ) AND finished_at IS NOT NULL
+      )
     `).run(scheduleId, keep).changes;
   }
 
-  getLastDispatchedSessionId(scheduleId: string): string | null {
-    return (
-      this.statement(`
-      SELECT last_dispatched_session_id AS sessionId FROM schedules WHERE id = ?
-    `).get<{ sessionId: string | null }>(scheduleId)?.sessionId ?? null
-    );
+  getLastDispatch(scheduleId: string) {
+    return this.statement(`
+      SELECT last_dispatched_session_id AS sessionId, last_dispatched_receipt_id AS receiptId
+      FROM schedules WHERE id = ?
+        AND (last_dispatched_session_id IS NOT NULL OR last_dispatched_receipt_id IS NOT NULL)
+    `).get<{ sessionId: string | null; receiptId: string | null }>(scheduleId);
   }
 
   /** Claim the exact active revision and deadline before dispatching any work. */
@@ -457,18 +480,18 @@ export class ScheduleStore {
         run.scheduledAt,
       );
       if (changes === 0) return undefined;
-      this.insertRun(run);
+      this.insertRun(run, this.requireSchedule(run.scheduleId).projectId);
       this.rememberDispatch(run);
       return this.requireSchedule(run.scheduleId);
     });
   }
 
-  private insertRun(run: ScheduleRun): void {
+  private insertRun(run: ScheduleRun, projectId: string | null): void {
     this.statement(`
       INSERT INTO schedule_runs (
         id, schedule_id, schedule_revision, trigger, scheduled_at, started_at,
-        finished_at, status, target_session_id, receipt_id, error_code, error_message
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        finished_at, status, target_session_id, receipt_id, error_code, error_message, project_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       run.id,
       run.scheduleId,
@@ -482,14 +505,17 @@ export class ScheduleStore {
       run.receiptId,
       run.errorCode,
       run.errorMessage,
+      projectId,
     );
   }
 
   private rememberDispatch(run: ScheduleRun): void {
-    if (run.status !== "dispatched" || run.targetSessionId === null) return;
-    this.statement(
-      "UPDATE schedules SET last_dispatched_session_id = ? WHERE id = ?",
-    ).run(run.targetSessionId, run.scheduleId);
+    if (run.status !== "dispatched" || (!run.targetSessionId && !run.receiptId))
+      return;
+    this.statement(`
+      UPDATE schedules SET last_dispatched_session_id = ?, last_dispatched_receipt_id = ?
+      WHERE id = ? AND project_id IS (SELECT project_id FROM schedule_runs WHERE id = ?)
+    `).run(run.targetSessionId, run.receiptId, run.scheduleId, run.id);
   }
 
   private setState(

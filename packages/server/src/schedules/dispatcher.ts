@@ -79,17 +79,34 @@ export function createScheduleDispatcher(deps: ScheduleDispatchDeps) {
   }
 
   const dispatch: ScheduleDispatcher = async (schedule, run) => {
-    if (!deps.enabled())
-      throw new CoreApiError(
-        "forbidden",
-        "Scheduling is disabled: agentApiManagementEnabled and agentApiSchedulingEnabled are both required",
-        403,
-      );
+    const authorizeCommand = (projectId: string) => {
+      if (closing.signal.aborted)
+        throw new CoreApiError(
+          "controller_unavailable",
+          "Schedule runtime is closing",
+          503,
+        );
+      if (schedule.projectId === null || projectId !== schedule.projectId)
+        throw new CoreApiError(
+          "forbidden",
+          "The schedule target is outside its recorded project",
+          403,
+        );
+      if (!deps.enabled())
+        throw new CoreApiError(
+          "forbidden",
+          "Scheduling is disabled: agentApiManagementEnabled and agentApiSchedulingEnabled are both required",
+          403,
+        );
+    };
+    authorizeCommand(schedule.projectId ?? "");
     const requestId = scheduleRunRequestId(run.id);
     const target = schedule.target;
     if (target.kind === "existing_session") {
       const receipt = (await deps.core.call("createInput", SUPERUSER, {
         serverId: "self",
+        signal: closing.signal,
+        authorizeCommand,
         sessionId: target.sessionId,
         body: {
           type: "prompt",
@@ -99,11 +116,16 @@ export function createScheduleDispatcher(deps: ScheduleDispatchDeps) {
         },
       })) as ApiReceipt;
       assertAdmitted(receipt);
-      return { sessionId: target.sessionId, receiptId: receipt.id };
+      return {
+        sessionId: receipt.sessionId ?? target.sessionId,
+        receiptId: receipt.id,
+      };
     }
     const { kind: _kind, ...launch } = target;
     const admitted = (await deps.core.call("createSession", SUPERUSER, {
       serverId: "self",
+      signal: closing.signal,
+      authorizeCommand,
       body: {
         ...launch,
         apiClient: launch.apiClient ?? SCHEDULE_API_CLIENT,
@@ -116,9 +138,26 @@ export function createScheduleDispatcher(deps: ScheduleDispatchDeps) {
   };
 
   /** A run is still in progress while its launch is pending or its owner works. */
-  const isRunActive = (sessionId: string) =>
-    Boolean(deps.receipts?.launchingSession(sessionId)) ||
-    Boolean(deps.sessionBusy?.(sessionId));
+  const isRunActive = (previous: {
+    sessionId: string | null;
+    receiptId: string | null;
+  }) => {
+    const receipt = previous.receiptId
+      ? deps.receipts?.get(previous.receiptId)
+      : undefined;
+    if (
+      receipt?.state === "dispatching" ||
+      receipt?.state === "queued" ||
+      (receipt?.state === "accepted" && receipt.input?.status === "queued")
+    )
+      return true;
+    const sessionId = receipt?.sessionId ?? previous.sessionId;
+    return (
+      sessionId !== null &&
+      (Boolean(deps.receipts?.launchingSession(sessionId)) ||
+        Boolean(deps.sessionBusy?.(sessionId)))
+    );
+  };
 
   return {
     dispatch,
