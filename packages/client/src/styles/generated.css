@@ -1104,3 +1104,82 @@
 [data-file-viewer-code] pre.shiki code > .line {
   background: var(--file-viewer-highlight-background, transparent) !important;
 }
+
+/* Codex assistant annotations emitted by the server Markdown renderer. */
+.ya-directive-chip,
+.ya-directive-followup {
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+}
+
+.ya-directive-chip--git {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.ya-directive-chip--git code {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.ya-directive-followup {
+  border-inline-start-color: var(--link-color);
+}
+
+.ya-directive-card {
+  display: block;
+  min-width: 0;
+  margin-block: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ya-directive-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.ya-directive-card__location {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+}
+
+.ya-directive-card__body {
+  display: block;
+  margin-block-start: var(--space-2);
+}
+
+.ya-directive-badge {
+  padding-inline: var(--space-1);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.ya-directive-badge--p0 {
+  border-color: var(--error-color);
+}
+
+.ya-directive-badge--p1 {
+  border-color: var(--warning-color);
+}
+
+.ya-directive-badge--p2 {
+  border-color: var(--text-secondary);
+}
+
+.ya-directive-badge--p3 {
+  color: var(--text-secondary);
+}

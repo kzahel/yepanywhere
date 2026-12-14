@@ -73,16 +73,6 @@ Provider formats observed so far:
 
 These run unconditionally and are not user-configurable:
 
-- **Visualize artifact references** — a complete Codex
-  `\uE200visualize\uE202{"path":"/absolute/report.html","mode":"wide"}\uE201`
-  marker in rendered prose becomes a filename link to YA's existing file
-  viewer. POSIX and Windows absolute HTML paths retain their exact spelling;
-  the viewer applies its existing file-access checks and isolated HTML preview
-  policy when clicked. The marker does not mint a grant, load an iframe inline
-  in the transcript, or change file authority. Presentation hints such as
-  `mode` are ignored. Incomplete/malformed markers, non-local or non-HTML paths,
-  code examples, existing link labels, and public-share output are not
-  converted into artifact links.
 - **Wrapped lines stay separated** — Appearance line spacing may tighten prose,
   but rendered markdown must never overlap its own wrapped lines. Body prose in
   assistant text, streaming blocks, thinking blocks, and document previews keeps
@@ -172,6 +162,51 @@ These run unconditionally and are not user-configurable:
   optional per-body annotation is absent on older servers and ignored in public
   shares, where the same content remains plain.
 - **Line numbers** — shown in the plain-text fallback path (no Shiki highlight).
+
+## Codex assistant directives
+
+The server renders assistant directives in Markdown for both live block
+augments and persisted replies. These display annotations leave the
+provider transcript unchanged.
+
+| Provider syntax | Display |
+|---|---|
+| One to three colons followed by `codex-file-citation{path=…}` | A file chip labeled by basename. A line range adds `:start-end`, a page adds ` · p. N`, and a sheet and range add ` · Sheet!Range`. The file viewer opens at the start line when present. HTTP(S) citations use the host name, or Google Docs, Google Sheets, or Google Slides for their respective document URLs. The external anchor title holds the full URL. Authenticated file viewer links show the path and any artifact kind and purpose in their title. |
+| `【F:path†L5-L14】` or `【path†L10】` | A file chip with the written path and line locator. The `†L` distinguishes file citations from web-search references such as `【turn8search0】`. Shares use a project-relative path or basename. |
+| `:codex-followup[Label]{prompt="…"}` | A display-only label with inline Markdown such as emphasis and code. The label is trimmed and must be nonempty, with exactly one initial colon. Links and nested directives are suppressed and the prompt stays out of rendered HTML. |
+| `::code-comment{…}` or `:::code-comment{…}` | A review card at the start of a Markdown line with up to three spaces of relative indentation. It needs a title, body, and file. The body supports inline Markdown with nested Codex directives disabled. A leading `[Pn]` or `priority` in 0–3 supplies the badge, with the title taking precedence. The start line defaults to 1 and the end is clamped to the start. In-project locations show the relative path in an authenticated view. Shares use a basename. Same-line trailing prose uses ordinary inline Markdown. A following `---` line renders a thematic break. |
+| `::git-stage`, `::git-commit`, `::git-create-branch`, `::git-push`, `::git-create-pr` with attributes in braces | A compact receipt for the action. Branch creation, push, and PR receipts need a branch. PR receipts indicate draft status when `isDraft=true`, with the PR label linked when the URL is valid HTTP(S) without credentials. Repository directories stay out of the receipt. |
+| `::codex-inline-vis{file="…"}` or `\uE200visualize\uE202{"path":"…"}\uE201` | An authenticated absolute POSIX or Windows HTML file opens in the existing isolated file viewer with the original path spelling. Bare HTML filenames and public-share references show `Visualization · filename` as text. The marker does not grant access or embed HTML in the transcript. |
+| `::artifact-template{…}` | An `Artifact template` chip displays `display_name` or `skill_name`, plus any `artifact_kind`. The directory stays hidden. |
+| `::codex-realtime-inline{}` | Hidden. A line containing only the marker produces no empty paragraph. |
+
+Values may be quoted or unquoted. The grammar rejects duplicate attributes
+and line breaks inside values and follow-up labels. File citations prefer
+literal backslashes, then retry escaped quotes. Git receipts preserve literal
+backslashes. A complete unknown directive is displayed as literal text,
+including any directive-like contents in its attributes. Missing required
+fields, malformed syntax, and incomplete prefixes stay literal. Code spans,
+fenced and indented code, HTML, reference definitions, and link labels keep
+their directive syntax inert, as do escaped and entity-encoded opening colons.
+The live pending tail keeps its lightweight text representation until its block
+is rendered. A completed block uses the same directive rules as persisted HTML.
+
+File citations use the existing file viewer and link access policy. Image and
+other media citations in authenticated views use the existing local-media link
+group, which owns its link attributes and tooltips. Relative paths resolve
+inside the selected project. A traversal outside the project, an ambiguous
+filename containing `?`, `#`, controls, or a trailing numeric line suffix,
+or an unsafe URL results in a plain chip. Literal percent signs
+in filenames survive URL decoding. A public share links only credential-free
+HTTP(S) destinations and in-project paths already confirmed by the project file
+index. Share file links use project-relative routes and metadata, with no
+private marker, host directory, or authenticated local-file or local media
+URL. Other complete local references show a basename or an in-project relative
+label with no path tooltip. Prose path discovery leaves those labels and
+follow-up labels as rendered by the directive rules.
+
+The [directive rendering gap](../gaps/codex-directive-rendering-limits.md)
+tracks follow-up actions, copy substitution, and thread-local visualizations.
 
 ## Math delimiter parity
 

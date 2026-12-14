@@ -8,6 +8,8 @@ interface Response {
   text: string;
   html: string;
 }
+const directiveFixture = new URLSearchParams(location.search).has("directives");
+
 function Fixture() {
   const [response, setResponse] = useState<Response>();
   const [draft, setDraft] = useState("");
@@ -15,7 +17,13 @@ function Fixture() {
     let stopped = false;
     let timer: number;
     const next = async () => {
-      const latest: Response = await (await fetch("/citation-response")).json();
+      const latest: Response = await (
+        await fetch(
+          directiveFixture
+            ? "/citation-response?directives"
+            : "/citation-response",
+        )
+      ).json();
       if (!stopped) {
         setResponse(latest);
         timer = window.setTimeout(next, 80);
@@ -36,7 +44,9 @@ function Fixture() {
         color: "var(--text-primary)",
       }}
     >
-      <h2>Web citations</h2>
+      <h2>
+        {directiveFixture ? "Codex assistant directives" : "Web citations"}
+      </h2>
       <section aria-label="Latest answer" style={{ minHeight: 270 }}>
         {response && (
           <TextBlock

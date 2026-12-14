@@ -1,5 +1,11 @@
 [
   {
+    "pattern": "^ya-directive-(chip(--git)?|followup|card(__head|__location|__body)?|badge(--p[0-3])?)$",
+    "source": "packages/server/src/augments/codex-directives.ts",
+    "reason": "Server Markdown emits Codex directive chips, follow-up labels, and review cards.",
+    "generated": true
+  },
+  {
     "pattern": "^fixed-font-markdown-heading-[1-6]$",
     "source": "packages/client/src/components/ui/FixedFontMathToggle.tsx",
     "reason": "Heading marker length generates the fixed-font heading level.",

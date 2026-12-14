@@ -602,7 +602,9 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
           publicShare: true,
         },
       }),
-    ).not.toContain("/api/local-file");
+    ).toBe(
+      '<p><span class="ya-directive-chip">Visualization · report.html</span></p>',
+    );
   });
 });
 

@@ -549,6 +549,8 @@ do not invalidate the answer. The existing server block renderer produces the
 links for both streaming and completed HTML. No React history scan, browser-side
 citation index, new protocol field, or additional dependency is involved.
 
+File and line references use the [Codex assistant directive contract](rich-text-rendering.md#codex-assistant-directives).
+
 ## Inline base64 is interchange-only
 
 JSON is the interchange representation, and base64 is how binary survives

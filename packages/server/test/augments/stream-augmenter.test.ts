@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderSafeMarkdown } from "../../src/augments/safe-markdown.js";
 import {
   createStreamAugmenter,
   type MarkdownAugmentData,
@@ -40,6 +41,46 @@ describe("assistant snapshot markdown", () => {
       messageId: "second",
       html: "Next paragraph.",
     });
+  });
+
+  it("converges on complete directive HTML after split chunks", async () => {
+    const blocks: MarkdownAugmentData[] = [];
+    const pending: PendingData[] = [];
+    const augmenter = await createStreamAugmenter({
+      onMarkdownAugment: (event) => blocks.push(event),
+      onPending: (event) => pending.push(event),
+    });
+    const first = 'See :codex-file-citation{path="/tmp/report.pdf"';
+    const firstBlock = first + " page_number=4}";
+    const second = ':codex-followup[Review **the chart**]{prompt="Continue"}';
+    const complete = firstBlock + "\n\n" + second;
+    const message = (text: string, streaming = true) => ({
+      type: "assistant",
+      uuid: "codex-directives",
+      _isStreaming: streaming,
+      message: { role: "assistant", content: text },
+    });
+
+    await augmenter.processStreamingMessage(message(first));
+    expect(pending.at(-1)?.html).toContain(":codex-file-citation");
+    expect(pending.at(-1)?.html).not.toMatch(/ya-directive|\/api\/local-file/);
+    expect(blocks).toEqual([]);
+
+    await augmenter.processStreamingMessage(message(complete.slice(0, -4)));
+    expect(blocks).toEqual([
+      expect.objectContaining({
+        blockIndex: 0,
+        html: renderSafeMarkdown(firstBlock),
+      }),
+    ]);
+    expect(pending.at(-1)?.html).not.toContain("ya-directive");
+
+    await augmenter.processStreamingMessage(message(complete, false));
+    expect(blocks.map((block) => block.html).join("\n")).toBe(
+      renderSafeMarkdown(complete),
+    );
+    expect(blocks[0]?.html).toContain("report.pdf · p.\u00a04");
+    expect(blocks[1]?.html).toContain("ya-directive-followup");
   });
 
   it("continues a late subscriber's snapshot without appending its prefix again", async () => {

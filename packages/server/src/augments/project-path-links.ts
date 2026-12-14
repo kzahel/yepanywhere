@@ -497,6 +497,10 @@ interface HtmlPathOccurrence extends ProjectPathToken {
   code: boolean;
 }
 
+// These labels have already had their destinations decided by the directive renderer.
+const DIRECTIVE_LABEL =
+  /\sclass="(?:[^"]* )?ya-directive-(?:chip|followup|card__location)(?=[ "])/;
+
 /** Extract once; exact linking and directory resolution consume these offsets. */
 function scanHtmlProjectPaths(
   html: string,
@@ -506,11 +510,18 @@ function scanHtmlProjectPaths(
   const excluded: string[] = [];
   let codeDepth = 0;
   let anchorDepth = 0;
+  let directiveSpanDepth = 0;
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<[^>]*>|[^<]+/g)) {
     const part = match[0];
     if (part.startsWith("<")) {
       const tag = tagName(part);
       if (!tag) continue;
+      if (tag.name === "span") {
+        if (tag.closing)
+          directiveSpanDepth = Math.max(0, directiveSpanDepth - 1);
+        else if (directiveSpanDepth > 0 || DIRECTIVE_LABEL.test(part))
+          directiveSpanDepth++;
+      }
       if (tag.closing) {
         if (tag.name === "a") anchorDepth = Math.max(0, anchorDepth - 1);
         if (excluded.at(-1) === tag.name) excluded.pop();
@@ -536,6 +547,7 @@ function scanHtmlProjectPaths(
       }
       continue;
     }
+    if (directiveSpanDepth > 0) continue;
     const directoryContext = mentionedDirectories && excluded.length === 0;
     if (anchorDepth > 0 && !directoryContext) continue;
     for (const token of findProjectPathTokens(part)) {
