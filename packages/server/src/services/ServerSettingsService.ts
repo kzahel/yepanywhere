@@ -140,6 +140,11 @@ export interface ServerSettings {
   agentApiEnabled: boolean;
   /** Explicit native session command authority for future eligible API launches. */
   agentApiManagementEnabled: boolean;
+  /**
+   * v0 Schedules beneath agentApiManagementEnabled: effective only while that
+   * is also on, so the default true leaves scheduling off until management is.
+   */
+  agentApiSchedulingEnabled: boolean;
   /** Whether users may create public read-only share links */
   publicSharesEnabled: boolean;
   /**
@@ -368,6 +373,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   agentServerAccessEnabled: false,
   agentApiEnabled: false,
   agentApiManagementEnabled: false,
+  agentApiSchedulingEnabled: true,
   publicSharesEnabled: false,
   limitedUsersEnabled: false,
   limitedUserInstructions: defaultLimitedUserInstructions(),

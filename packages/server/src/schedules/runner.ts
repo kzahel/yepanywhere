@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getLogger } from "../logging/logger.js";
-import { nextCronRun } from "./cron.js";
+import { MAX_LATE_MS, nextCronRun } from "./cron.js";
 import {
   ScheduleStoreError,
   type ScheduleRunOutcome,
@@ -8,7 +8,6 @@ import {
 } from "./store.js";
 import type { Schedule, ScheduleDispatcher, ScheduleRun } from "./types.js";
 
-export const MAX_LATE_MS = 60_000;
 export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export interface ScheduleRunnerOptions {
@@ -218,10 +217,14 @@ export class ScheduleRunner {
         receiptId: receiptId ?? null,
       };
     } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
       return {
         status: "failed",
         finishedAt: finishedAt(),
-        errorCode: "dispatch_failed",
+        errorCode:
+          typeof code === "string" && /^[a-z_]{1,64}$/.test(code)
+            ? code
+            : "dispatch_failed",
         errorMessage: error instanceof Error ? error.message : String(error),
       };
     }

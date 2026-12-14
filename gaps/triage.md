@@ -155,7 +155,7 @@ from work ready for implementation.
 | [Suspected cut-off turn marker](sketches/unflagged-mid-sentence-turn-endings.md) | Low–Medium | M | No authoritative signal; heuristic fails across providers | Decide provider scope and false-positive tolerance, then validate held-out endings; display uncertainty honestly. |
 | [Removing durable seen filter](sketches/vocabulary-seen-filter-may-be-redundant.md) | Potential simplification | L | Competing cursor/watermark/error-tolerance designs | Compare existing acquisition cursor first; choose exactness contract and prove replay/restart behavior against live learning. |
 | [Future sandbox schema delivery](sketches/ya-facility-schema-delivery.md) | Conditional only | M | Explicitly no current defect; stricter sandbox is hypothetical | Reopen only when an actual harness-denied schema cannot use the existing authorized delivery path. |
-| [Yacron scheduler](sketches/yacron-scheduler.md) | High automation potential | L | New subsystem; variant, admission and management UI unresolved | Select standalone or integrated first slice and its durable dispatch/receipt oracle under the existing roadmap. |
+| [Schedule management UI](sketches/yacron-scheduler.md) | Medium | M | Headless v0 Schedules exist; human CRUD, history and phone flows undesigned | Design the first-party-shaped UI over the v0 schedule operations; verify desktop and phone flows. |
 
 ## Closed as already fixed
 

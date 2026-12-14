@@ -35,6 +35,10 @@ const statuses = {
   compaction_continuation_unsupported: 409,
   input_not_pending: 409,
   input_not_cancellable: 409,
+  schedule_not_found: 404,
+  schedule_limit_reached: 409,
+  schedule_completed: 409,
+  schedule_revision_conflict: 409,
 } as const;
 export class CoreApiError extends Error {
   constructor(

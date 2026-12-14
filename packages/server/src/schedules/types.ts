@@ -12,12 +12,8 @@ export type ScheduleTarget =
   | { kind: "existing_session"; sessionId: string; prompt: string };
 
 export type ScheduleState = "active" | "paused" | "completed";
-export type ScheduleRunTrigger = "scheduled" | "manual";
-export type ScheduleRunStatus =
-  | "dispatched"
-  | "skipped_overlap"
-  | "missed"
-  | "failed";
+type ScheduleRunTrigger = "scheduled" | "manual";
+type ScheduleRunStatus = "dispatched" | "skipped_overlap" | "missed" | "failed";
 
 export interface Schedule {
   id: string;

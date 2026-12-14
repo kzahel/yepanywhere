@@ -369,7 +369,9 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     expect(help.body).toContain('"routing":"direct"');
     // The prior shipped help was 15,884 UTF-8 bytes (same bootstrap).
     // Keep discovery below that observed baseline, including the new index.
-    expect(Buffer.byteLength(help.body)).toBeLessThan(15884);
+    // Raised from 15,884 for v0 Schedules (2026-12-14, maintainer-approved):
+    // 9 index rows and a compact guardrail section measured 18,015 bytes.
+    expect(Buffer.byteLength(help.body)).toBeLessThan(18200);
     const focused = await read(
       fixture.environment,
       "/v0/schema?operation=createSession",

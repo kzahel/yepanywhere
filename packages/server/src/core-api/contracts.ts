@@ -23,6 +23,12 @@ import {
   attachmentUploadProgress,
 } from "./attachment-contracts.js";
 import { pendingInputsSchema } from "./input-contracts.js";
+import {
+  scheduleHelpSection,
+  scheduleOperationDocumentation,
+  scheduleOperationQueries,
+  scheduleOperations,
+} from "./schedule-contracts.js";
 import { z } from "zod";
 import { backingStoreSchema } from "./backing-store.js";
 import {
@@ -32,7 +38,7 @@ import {
   followSchema,
 } from "./conversation.js";
 
-export const API_REVISION = "2026-12-14.2";
+export const API_REVISION = "2026-12-14.3";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -469,6 +475,7 @@ export const operations = [
     request: controlRequest.omit({ requestId: true }),
     response: receiptSchema,
   },
+  ...scheduleOperations,
 ] as const;
 export type Operation = (typeof operations)[number]["id"];
 export const operationIds = operations.map((operation) => operation.id);
@@ -671,14 +678,15 @@ export const operationDocumentation: Record<
       "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, queuedInputs, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/follow?waitMs=4000",
   },
+  ...scheduleOperationDocumentation,
 };
 
 export const errorDescriptions = {
   400: "invalid_request: malformed pagination/conversation window or unsupported query parameters.",
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
-  404: "Unknown resource/server, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
+  404: "Unknown resource/server, schedule_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
+  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
   500: "internal_error: unexpected read failure; private exception details are not returned.",
   503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
 };
@@ -763,6 +771,8 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "V0 handler errors use {error: {code, message}}. Earlier host authentication/policy errors can use existing JSON/text formats. Responses are no-store. Session state is an observation, not proof of turn completion. Read operations start no provider, independent scanner or retry loop. Explicitly authorized commands use native ownership and retry receipts that last for the server process; a restart forgets them.",
     "",
     "Use the operation index links for focused semantics, examples and schemas; selection is an observation and launch rechecks eligibility.",
+    "",
+    scheduleHelpSection(),
   ].join("\n");
 }
 
@@ -868,6 +878,18 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                       }),
                     )
                   : []),
+                ...(operation.id === "schedules" ||
+                operation.id === "scheduleRuns"
+                  ? Object.entries(
+                      scheduleOperationQueries[operation.id].shape,
+                    ).map(([name, schema]) => ({
+                      name,
+                      in: "query",
+                      required: false,
+                      description: schema.description,
+                      schema: z.toJSONSchema(schema),
+                    }))
+                  : []),
                 ...(operation.id === "followSession"
                   ? Object.entries(sessionFollowQuery.shape).map(
                       ([name, schema]) => ({
@@ -917,9 +939,11 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                         ? "Public server id from GET /v0/servers, or self for the receiving access server. Unknown targets fail without local fallback."
                         : match[1] === "inputId"
                           ? "Pending input id from this session's inputs list."
-                          : match[1] === "projectId"
-                            ? "Canonical project id from this target's projects collection."
-                            : "Canonical YA session id from this target's session collection.",
+                          : match[1] === "scheduleId"
+                            ? "Schedule id from this target's schedules collection."
+                            : match[1] === "projectId"
+                              ? "Canonical project id from this target's projects collection."
+                              : "Canonical YA session id from this target's session collection.",
                     schema: { type: "string", minLength: 1 },
                   }),
                 ),

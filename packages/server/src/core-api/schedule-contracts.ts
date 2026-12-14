@@ -1,13 +1,21 @@
 import { z } from "zod";
 import { createSessionRequest, requestIdSchema } from "./command-contracts.js";
+import {
+  assertIanaTimeZone,
+  MAX_LATE_MS,
+  MIN_RECURRING_INTERVAL_MS,
+  parseCronExpression,
+  parseScheduleAt,
+  validateScheduleWhen,
+} from "../schedules/cron.js";
 
 // This module must not import ./contracts.js: contracts.ts imports these
 // schedule operations, and a cycle would leave its exports uninitialized here.
 
 /** Minimum interval between consecutive recurring fires, in minutes. */
-export const SCHEDULE_MIN_CADENCE_MINUTES = 5;
+const SCHEDULE_MIN_CADENCE_MINUTES = MIN_RECURRING_INTERVAL_MS / 60_000;
 /** A one-shot later than this past its `at` is recorded missed, never run. */
-export const SCHEDULE_ONCE_GRACE_SECONDS = 60;
+const SCHEDULE_ONCE_GRACE_SECONDS = MAX_LATE_MS / 1_000;
 
 /** Repeated verbatim in every mutating operation description and the help section. */
 export const SCHEDULES_GUARDRAIL =
@@ -20,11 +28,15 @@ const scheduleIdSchema = z
   .describe("Schedule id from this target's schedules collection.");
 const timestampSchema = z.string().describe("RFC 3339 timestamp.");
 
-export const scheduleWhenOnceSchema = z
+const scheduleWhenOnceSchema = z
   .object({
     kind: z.literal("once"),
     at: z.iso
       .datetime({ offset: true })
+      .superRefine((at, context) => {
+        const problem = rangeProblem(() => parseScheduleAt(at));
+        if (problem) context.addIssue({ code: "custom", message: problem });
+      })
       .describe(
         'One-shot fire time as RFC 3339 with an explicit offset or Z, for example "2026-12-15T09:00:00+01:00". If this server or machine is offline or otherwise unable to fire for more than 60 seconds past at, the run is recorded missed and is NOT run late. The schedule completes after its single run.',
       ),
@@ -32,59 +44,17 @@ export const scheduleWhenOnceSchema = z
   .strict()
   .describe("Run once at a fixed instant: a reminder or one-time task.");
 
-const cronField = /^[A-Za-z0-9*?,/-]+$/;
-
-/** Values matched by one numeric cron field, or undefined when unparseable. */
-function cronFieldValues(field: string, min: number, max: number) {
-  const values = new Set<number>();
-  for (const part of field.split(",")) {
-    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!match) return;
-    const [, whole, from, to, step] = match;
-    const start = whole === "*" ? min : Number(from);
-    const end =
-      whole === "*" ? max : to !== undefined ? Number(to) : step ? max : start;
-    const stride = step === undefined ? 1 : Number(step);
-    if (start < min || end > max || start > end || stride < 1) return;
-    for (let value = start; value <= end; value += stride) values.add(value);
-  }
-  return values;
-}
-
-/** Why a 5-field expression is unacceptable, or undefined when it passes. */
-function cronExpressionProblem(expression: string): string | undefined {
-  const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5 || !fields.every((field) => cronField.test(field)))
-    return "Use a 5-field cron expression: minute hour day-of-month month day-of-week";
-  const minutes = cronFieldValues(fields[0]!, 0, 59);
-  const hours = cronFieldValues(fields[1]!, 0, 23);
-  if (!minutes?.size || !hours?.size)
-    return "Cron minute (0-59) and hour (0-23) fields accept numbers, *, ranges, steps and lists";
-  const sorted = [...minutes].sort((a, b) => a - b);
-  let gap = Infinity;
-  for (let index = 1; index < sorted.length; index += 1)
-    gap = Math.min(gap, sorted[index]! - sorted[index - 1]!);
-  // The last minute of one hour and the first of the next are adjacent fires
-  // only when two consecutive hours both match.
-  if ([...hours].some((hour) => hours.has((hour + 1) % 24)))
-    gap = Math.min(gap, 60 - sorted.at(-1)! + sorted[0]!);
-  return gap < SCHEDULE_MIN_CADENCE_MINUTES
-    ? `Recurring schedules must fire at most every ${SCHEDULE_MIN_CADENCE_MINUTES} minutes`
-    : undefined;
-}
-
-function isIanaTimeZone(value: string) {
-  if (!/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/.test(value))
-    return false;
+/** The runtime evaluator's own message, so schema and runner cannot drift. */
+function rangeProblem(check: () => unknown): string | undefined {
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value });
-    return true;
-  } catch {
-    return false;
+    check();
+  } catch (error) {
+    if (error instanceof RangeError) return error.message;
+    throw error;
   }
 }
 
-export const scheduleWhenCronSchema = z
+const scheduleWhenCronSchema = z
   .object({
     kind: z.literal("cron"),
     expression: z
@@ -92,27 +62,46 @@ export const scheduleWhenCronSchema = z
       .min(9)
       .max(256)
       .superRefine((expression, context) => {
-        const problem = cronExpressionProblem(expression);
+        const problem = rangeProblem(() => parseCronExpression(expression));
         if (problem) context.addIssue({ code: "custom", message: problem });
       })
       .describe(
-        'Standard 5-field cron: minute hour day-of-month month day-of-week, for example "0 9 * * 1-5" for weekdays at 09:00. Consecutive fires must be at least 5 minutes apart; "*/5 * * * *" is the fastest accepted cadence.',
+        'Standard 5-field cron: minute hour day-of-month month day-of-week, for example "0 9 * * 1-5" for weekdays at 09:00. Fields accept numbers, *, ranges, lists, steps on * or a range (for example */15 or 0-30/10, not 5/10), and English month and weekday names (JAN, MON). When both day fields are restricted, either may match. Consecutive fires must be at least 5 minutes apart; "*/5 * * * *" is the fastest accepted cadence.',
       ),
     timezone: z
       .string()
       .min(1)
       .max(64)
-      .refine(isIanaTimeZone, "Use an IANA time zone such as Europe/Berlin")
+      .superRefine((timezone, context) => {
+        const problem = rangeProblem(() => assertIanaTimeZone(timezone));
+        if (problem) context.addIssue({ code: "custom", message: problem });
+      })
       .describe(
         'IANA time zone the expression is evaluated in, for example "America/Los_Angeles", "Europe/Berlin" or "UTC". Offsets such as +01:00 are not accepted.',
       ),
   })
   .strict()
+  .superRefine((when, context) => {
+    // Field issues above already explain a malformed expression or zone.
+    if (
+      rangeProblem(() => parseCronExpression(when.expression)) ||
+      rangeProblem(() => assertIanaTimeZone(when.timezone))
+    )
+      return;
+    // Cadence and reachability are judged by the same evaluator that fires.
+    const problem = rangeProblem(() => validateScheduleWhen(when, Date.now()));
+    if (problem)
+      context.addIssue({
+        code: "custom",
+        message: problem,
+        path: ["expression"],
+      });
+  })
   .describe(
     "Recurring schedule. Ticks missed while the server was offline or the schedule was paused are not backfilled; the next run is the next future tick. A tick that arrives while this schedule's previous run is still in progress is recorded skipped_overlap.",
   );
 
-export const scheduleWhenSchema = z.discriminatedUnion("kind", [
+const scheduleWhenSchema = z.discriminatedUnion("kind", [
   scheduleWhenOnceSchema,
   scheduleWhenCronSchema,
 ]);
@@ -126,7 +115,7 @@ const sessionLaunchShape = z
   .strictObject(createSessionRequest.shape)
   .omit({ requestId: true, attachmentIds: true, prompt: true }).shape;
 
-export const scheduleTargetNewSessionSchema = z
+const scheduleTargetNewSessionSchema = z
   .object({
     kind: z.literal("new_session"),
     ...sessionLaunchShape,
@@ -155,7 +144,7 @@ export const scheduleTargetNewSessionSchema = z
     "Launch a fresh native session on every run, with the same fields and rules as createSession (except requestId and attachmentIds).",
   );
 
-export const scheduleTargetExistingSessionSchema = z
+const scheduleTargetExistingSessionSchema = z
   .object({
     kind: z.literal("existing_session"),
     sessionId: z
@@ -169,25 +158,25 @@ export const scheduleTargetExistingSessionSchema = z
   })
   .strict()
   .describe(
-    "Queue a prompt on an existing session on every run as a normal deferred input, delivered at the next turn boundary. It never steers or interrupts an active turn. A session without an active owner records a failed run; the schedule does not resume it.",
+    "Queue a prompt on an existing session on every run through createInput with delivery=deferred: an idle session receives it at once, a busy one at its next turn boundary. It never steers or interrupts an active turn. Only a session whose native owner is running can receive it: a stopped session records a failed run with errorCode session_not_running, and the schedule never resumes or restarts it.",
   );
 
-export const scheduleTargetSchema = z.discriminatedUnion("kind", [
+const scheduleTargetSchema = z.discriminatedUnion("kind", [
   scheduleTargetNewSessionSchema,
   scheduleTargetExistingSessionSchema,
 ]);
 
-export const scheduleStateSchema = z
+const scheduleStateSchema = z
   .enum(["active", "paused", "completed"])
   .describe(
     "active fires on its next tick; paused never fires until resumed; completed is a one-shot that has run or was missed.",
   );
-export const scheduleRunStatusSchema = z
+const scheduleRunStatusSchema = z
   .enum(["dispatched", "skipped_overlap", "missed", "failed"])
   .describe(
     "dispatched: the session launch or input was admitted, not completed; follow receiptId. skipped_overlap: the previous run was still in progress. missed: the fire time passed while unable to run. failed: dispatch was refused; see errorCode.",
   );
-export const scheduleRunTriggerSchema = z
+const scheduleRunTriggerSchema = z
   .enum(["scheduled", "manual"])
   .describe("scheduled: a due tick. manual: an explicit runSchedule call.");
 
@@ -215,8 +204,9 @@ export const scheduleRecordSchema = z.object({
   target: scheduleTargetSchema,
   projectId: z
     .string()
+    .nullable()
     .describe(
-      "Project of the target: the new_session projectId, or the existing session's project.",
+      "Project of the target: the new_session projectId, or the existing session's project when the schedule was created or retargeted. Null only when that project could not be determined.",
     ),
   nextRunAt: timestampSchema
     .nullable()
@@ -237,9 +227,8 @@ export const scheduleRecordSchema = z.object({
     .positive()
     .describe("Increments on every update, pause or resume."),
 });
-export type ApiSchedule = z.infer<typeof scheduleRecordSchema>;
 
-export const scheduleRunRecordSchema = z.object({
+const scheduleRunRecordSchema = z.object({
   id: z.string(),
   scheduleId: scheduleIdSchema,
   scheduleRevision: z
@@ -251,9 +240,9 @@ export const scheduleRunRecordSchema = z.object({
   scheduledAt: timestampSchema.describe(
     "Due tick time; for manual runs, when the run was requested.",
   ),
-  startedAt: timestampSchema
-    .nullable()
-    .describe("Null when the run was skipped or missed."),
+  startedAt: timestampSchema.describe(
+    "When the run was evaluated, including skipped and missed runs.",
+  ),
   finishedAt: timestampSchema
     .nullable()
     .describe("When dispatch finished, not when the agent's turn completed."),
@@ -271,7 +260,6 @@ export const scheduleRunRecordSchema = z.object({
   errorCode: z.string().nullable(),
   errorMessage: z.string().nullable(),
 });
-export type ApiScheduleRun = z.infer<typeof scheduleRunRecordSchema>;
 
 const createScheduleShape = {
   name: nameSchema,
@@ -291,7 +279,6 @@ export const createScheduleRequestSchema = z
 export const createScheduleCommandSchema = z
   .object({ ...createScheduleShape, requestId: requestIdSchema })
   .strict();
-export type CreateScheduleCommand = z.infer<typeof createScheduleCommandSchema>;
 
 const updateScheduleShape = {
   name: nameSchema.optional(),
@@ -310,7 +297,6 @@ export const updateScheduleCommandSchema = z
   .object({ ...updateScheduleShape, requestId: requestIdSchema })
   .strict()
   .refine(hasUpdate, updateRequired);
-export type UpdateScheduleCommand = z.infer<typeof updateScheduleCommandSchema>;
 
 /** pause, resume, delete and run take an empty body. */
 export const emptyScheduleActionRequestSchema = z.object({}).strict();
@@ -358,21 +344,21 @@ const schedulePage = <Item extends z.ZodType>(item: Item) =>
         "Pass as cursor for the next page; null means no more items in this observation.",
       ),
   });
-export const schedulePageSchema = schedulePage(scheduleRecordSchema).describe(
-  "Schedules ordered by nextRunAt, soonest first, then id.",
+const schedulePageSchema = schedulePage(scheduleRecordSchema).describe(
+  "Schedules newest createdAt first, then id.",
 );
-export const scheduleRunsPageSchema = schedulePage(
-  scheduleRunRecordSchema,
-).describe("Runs newest first.");
-export const scheduleDetailResponseSchema = z.object({
+const scheduleRunsPageSchema = schedulePage(scheduleRunRecordSchema).describe(
+  "Runs newest first.",
+);
+const scheduleDetailResponseSchema = z.object({
   schedule: scheduleRecordSchema,
   lastRun: scheduleRunRecordSchema.nullable(),
 });
-export const scheduleDeleteResponseSchema = z.object({
+const scheduleDeleteResponseSchema = z.object({
   id: scheduleIdSchema,
   deleted: z.literal(true),
 });
-export const scheduleRunResponseSchema = z.object({
+const scheduleRunResponseSchema = z.object({
   run: scheduleRunRecordSchema,
   schedule: scheduleRecordSchema,
 });
@@ -407,31 +393,16 @@ const recurringJob = {
 /** createSchedule bodies quoted in help; tests keep them valid. */
 export const scheduleRequestExamples = { oneShotReminder, recurringJob };
 
-export const SCHEDULES_HELP_WARNING = [
-  `**Agent guardrail:** ${SCHEDULES_GUARDRAIL}`,
-  `One-shot (when.kind="once"): fires once at an RFC 3339 at with an explicit offset or Z. If the server or machine is unable to fire for more than ${SCHEDULE_ONCE_GRACE_SECONDS} seconds past at, the run is recorded missed and does NOT run late.`,
-  `Recurring (when.kind="cron"): a 5-field expression evaluated in an IANA timezone such as America/Los_Angeles, at least ${SCHEDULE_MIN_CADENCE_MINUTES} minutes between fires. Missed ticks are never backfilled, and a tick that arrives while the previous run is still in progress is recorded skipped_overlap.`,
-  "Use runSchedule to test a schedule safely once, now, without changing its state or next run.",
-].join("\n\n");
-
 /** Markdown section for the top-level /v0/help guide. */
 export function scheduleHelpSection(): string {
+  // The top-level guide has a measured byte ceiling; createSchedule's
+  // operation help carries the full rules and request examples.
   return [
     "## Schedules",
     "",
-    SCHEDULES_HELP_WARNING,
+    `**Agent guardrail:** ${SCHEDULES_GUARDRAIL}`,
     "",
-    "One-shot reminder (POST /v0/servers/{serverId}/schedules with Idempotency-Key):",
-    "",
-    "```json",
-    JSON.stringify(oneShotReminder, null, 2),
-    "```",
-    "",
-    "Recurring job:",
-    "",
-    "```json",
-    JSON.stringify(recurringJob, null, 2),
-    "```",
+    `A one-shot more than ${SCHEDULE_ONCE_GRACE_SECONDS}s late is recorded missed, never run. Cron runs in an IANA timezone at least ${SCHEDULE_MIN_CADENCE_MINUTES} minutes apart, without backfill; overlapping ticks are skipped. Rules and examples: GET /v0/help?operation=createSchedule.`,
   ].join("\n");
 }
 
@@ -515,7 +486,7 @@ export const scheduleOperationDocumentation: Record<
   schedules: {
     summary: "List schedules",
     description:
-      "List schedules soonest nextRunAt first, optionally filtered by exact projectId or state (active, paused, completed). Reading schedules never fires them. Inspect existing schedules before creating one so the user's request is not duplicated.",
+      "List schedules newest first, optionally filtered by exact projectId or state (active, paused, completed). Reading schedules never fires them. Inspect existing schedules before creating one so the user's request is not duplicated.",
     example: "/v0/servers/{serverId}/schedules?state=active&limit=50",
   },
   createSchedule: {

@@ -737,6 +737,83 @@ command-owner shutdown and finite wait completion release demand. Observer
 notification occurs after the durable transaction commits; no event log or every
 intermediate transition is promised. Existing command work outlives the reader.
 
+## Schedules
+
+Implemented in revision `2026-12-14.3`: durable, user-requested future and
+recurring work on the target server, stored in the profile's discovery SQLite
+database and fired by one in-process runner that holds a single timer for the
+soonest deadline.
+
+| Operation | Method and path under `/v0/servers/{serverId}` |
+| --- | --- |
+| `schedules` | `GET /schedules?projectId=&state=&limit=&cursor=` |
+| `createSchedule` | `POST /schedules` |
+| `schedule` | `GET /schedules/{scheduleId}` |
+| `updateSchedule` | `POST /schedules/{scheduleId}/update` |
+| `pauseSchedule` | `POST /schedules/{scheduleId}/pause` |
+| `resumeSchedule` | `POST /schedules/{scheduleId}/resume` |
+| `deleteSchedule` | `POST /schedules/{scheduleId}/delete` |
+| `runSchedule` | `POST /schedules/{scheduleId}/run` |
+| `scheduleRuns` | `GET /schedules/{scheduleId}/runs?limit=&cursor=` |
+
+- **Authority.** Every schedule operation, reads included, requires
+  `agentApiManagementEnabled` and `agentApiSchedulingEnabled` (default true,
+  so effective only once management is on) plus the same principal gate as
+  `createSession`: limited users, read-only launch leases and launches
+  without management return 403; an unbound management launch returns
+  `409 identity_pending`. `/access` lists schedule operations only while that
+  holds; `/capabilities` lists them whenever the server runs schedules.
+  Settings `GET`/`PUT /api/settings` read and change
+  `agentApiSchedulingEnabled` independently.
+- **Guardrails.** `name` and `reason` are required; `reason` records the
+  user's explicit request. Every mutating operation's help repeats the
+  guardrail that agents create or change schedules only when the user asks for
+  scheduled, future or recurring execution, never for polling, retries or
+  watchdogs. At most 50 schedules may be active (`409 schedule_limit_reached`).
+- **One-shot** (`when.kind="once"`): RFC 3339 `at` with an explicit offset,
+  not in the past at creation. If the runner cannot fire it within 60 seconds
+  of `at` (server offline or delayed), the run is recorded `missed`
+  (`errorCode=missed_deadline`) and the schedule completes; it never runs
+  late. Resuming a paused one-shot more than 60 seconds past `at` records the
+  missed run and returns `state=completed` in the same response.
+- **Recurring** (`when.kind="cron"`): a 5-field expression evaluated in an
+  IANA time zone, at least 5 minutes between fires. Request validation uses
+  the runner's own parser and cadence check, so a schedule the API accepts is
+  one the runner can evaluate. Ticks missed while offline or paused are not
+  backfilled: one stale deadline is recorded `missed` and the next run is the
+  next future tick. A tick while the previous run's launch is still pending or
+  its session's native owner is not idle is recorded `skipped_overlap`.
+- **Dispatch.** Runs execute as the local operator through the same v0 paths
+  a caller would use. `new_session` calls `createSession` with the stored
+  launch fields, `apiClient` defaulting to `schedule`, and retry key
+  `schedule-run-{runId}`; the run records its `receiptId` and, once the
+  receipt names it, `targetSessionId`. `existing_session` calls `createInput`
+  with `type=prompt`, `delivery=deferred` and the same key form: an idle
+  session receives it at once, a busy one at its next turn boundary. A session
+  without a running native owner records a failed run
+  (`errorCode=session_not_running`); schedules never resume or restart it.
+  A dispatch while scheduling or management is off records a failed run with
+  `errorCode=forbidden`. `dispatched` means admitted, not completed.
+  `runSchedule` dispatches once now (`trigger=manual`) without changing
+  state or `nextRunAt`. Each schedule keeps its 100 most recent finished
+  runs.
+- **Project.** `projectId` is the `new_session` project or, for
+  `existing_session`, the session's project resolved when the schedule is
+  created or retargeted; unknown projects, providers and sessions are refused
+  before anything is stored.
+- **Retries.** Mutations need `Idempotency-Key`. Repeating a key with the same
+  body returns the first outcome (the same schedule, or the same manual run);
+  a different body returns `409 request_id_conflict`. Keys are remembered in
+  memory for the server process (most recent 256), like receipts.
+- **Lists.** `schedules` orders newest `createdAt` first, then id, with
+  offset cursors and exact `projectId`/`state` filters.
+- **Peers.** Schedule operations forward to a paired peer like other
+  server-addressed operations and run on that target. The target requires the
+  peer grant to include the operation (and `session` for create and update),
+  restricts lists and reads to the grant's projects, and stores
+  `createdBySessionId=null` for peer callers. A missing grant returns 403 and
+  a revoked credential 401.
+
 ## Local agent runtime factory
 
 Implemented independently of provider/UI integration, 2026-10-30. A provider

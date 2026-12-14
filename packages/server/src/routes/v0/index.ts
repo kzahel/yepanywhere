@@ -107,6 +107,7 @@ export function createV0Routes(
         receiptId: c.req.param("receiptId"),
         pendingRequestId: c.req.param("requestId"),
         inputId: c.req.param("inputId"),
+        scheduleId: c.req.param("scheduleId"),
         query: c.req.query(),
         http: {
           method,

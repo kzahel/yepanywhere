@@ -1,33 +1,27 @@
-# YA has no generally running yacron scheduler
+# v0 Schedules have no YA management UI
 
-YA and its provider host do not currently supply the generally running local
-scheduler proposed in [`topics/yacron.md`](../../topics/yacron.md). Ordinary
-agent sessions no longer probe the existing `~/agents` `at/` queue at startup,
-so due work still has no punctual owner unless a user invokes that protocol
-explicitly.
+The headless [v0 Schedules](../../topics/http-api-v0.md#schedules) operations
+replace the generally running scheduler that
+[`topics/yacron.md`](../../topics/yacron.md) proposed: a durable profile-scoped
+store, one in-process runner, one-shot and cron schedules, run history, and
+dispatch through the existing v0 `createSession` and deferred `createInput`
+paths, forwarded to peers like other server-addressed operations. Agents and
+other API clients can create and manage schedules; people using YA cannot.
 
-Missing feature: implement yacron's single-owner scheduler/store and agent CLI,
-using the [agent command runtime sketch](../../topics/agent-command-runtime.sketches.md) for the
-integrated supervised-session launcher rather than adding another desktop
-sidecar or global YA command. Then support either or both explicit deployment
-variants. The standalone
-variant may launch harnesses directly but cannot claim Project Queue or atomic
-project exclusivity. The integrated variant requires a durable profile-scoped
-provider service that owns patient/deferred input, FIFO project admission,
-sandbox launch facts, current/existing/fresh-session targets, and Project
-Queue's complete idle predicate.
+Missing feature: the first-party-shaped human surface the yacron review
+required — schedule list, create/edit form, pause/resume, Run now, delete, and
+run history linked to the resulting sessions, on desktop and phone. Build it as
+a client of the v0 schedule operations rather than a separate store or policy.
+A dedicated `yacron` CLI for shell agents is optional now that the v0 HTTP
+operations and their help are available to agent launches.
 
-The earlier solution sketched here — a YA scanner coupled directly to
-`scripts/at-queue` — is superseded. `at/` is prior art and a possible explicit
-point-in-time import/export format, not yacron's required state or dispatch
-protocol. Exported files stay inert until an explicit import-as-of-now
-operation. It may be retired if yacron covers its useful cases.
+The earlier `~/agents` `at/` queue remains prior art and a possible explicit
+import format; nothing reads it automatically.
 
-Why not fixed in place: the shared core needs persistence/reconciliation and
-cross-platform supervision. Full integration additionally needs a new durable
-provider-service lifecycle, provider-owned queues/admission, sandbox-aware
-authorization, and headless session creation rather than a bounded server
-patch.
+Why not fixed in place: the UI needs its own information architecture and
+mobile design review under [UI design](../../topics/ui-design.md), plus a
+client capability gate for servers without schedules.
 
 Found 2026-08-22 while removing the agents-side session-start `at/` probe
-mandate (`~/agents` commit 24a9a3c).
+mandate (`~/agents` commit 24a9a3c). Narrowed 2026-12-14 when v0 Schedules
+landed.

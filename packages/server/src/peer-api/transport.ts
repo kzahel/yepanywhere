@@ -56,7 +56,8 @@ export function peerOperationRequest(
     .replace(":sessionId", encodeURIComponent(input.sessionId ?? ""))
     .replace(":receiptId", encodeURIComponent(input.receiptId ?? ""))
     .replace(":requestId", encodeURIComponent(input.pendingRequestId ?? ""))
-    .replace(":inputId", encodeURIComponent(input.inputId ?? ""));
+    .replace(":inputId", encodeURIComponent(input.inputId ?? ""))
+    .replace(":scheduleId", encodeURIComponent(input.scheduleId ?? ""));
   const url = new URL(`/v0${path}`, "http://peer.internal");
   for (const [key, value] of Object.entries(input.query ?? {}))
     if (value !== undefined) url.searchParams.set(key, value);

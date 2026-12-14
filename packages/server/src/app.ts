@@ -54,6 +54,7 @@ import {
   productionApiSources,
 } from "./core-api/production-sources.js";
 import { createV0Routes } from "./routes/v0/index.js";
+import { startScheduleRuntime } from "./schedules/runtime.js";
 import { PRINCIPAL_VARIABLE, SUPERUSER } from "./auth/principal.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
@@ -3678,6 +3679,14 @@ export function createApp(options: AppOptions): AppResult {
     ),
   };
   const localCore = new CoreApi(publicServerId, coreSources);
+  startScheduleRuntime({
+    database: discoverySqlite.getDatabase(),
+    core: localCore,
+    sources: coreSources,
+    supervisor,
+    settings: options.serverSettingsService,
+    lifetime: sessionReadLifetime.signal,
+  });
   agentApiController = options.peerAccess
     ? options.peerAccess.bind(
         localCore,

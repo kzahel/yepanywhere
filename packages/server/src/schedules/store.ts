@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
-import { nextCronRun, parseScheduleAt, validateScheduleWhen } from "./cron.js";
+import {
+  MAX_LATE_MS,
+  nextCronRun,
+  parseScheduleAt,
+  validateScheduleWhen,
+} from "./cron.js";
 import type { Schedule, ScheduleRun, ScheduleState } from "./types.js";
 
-export const MAX_ACTIVE_SCHEDULES = 50;
+const MAX_ACTIVE_SCHEDULES = 50;
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 
 export interface ScheduleStoreOptions {
   now?: () => number;
   maxActiveSchedules?: number;
+  maxLateMs?: number;
 }
 
 export type CreateSchedule = Pick<
@@ -31,6 +37,8 @@ export interface SchedulePageOptions {
 
 export interface ScheduleListOptions extends SchedulePageOptions {
   projectId?: string | null;
+  /** Restricts the list to these projects before paging. */
+  projectIds?: readonly string[];
   state?: ScheduleState;
 }
 
@@ -122,6 +130,7 @@ export class ScheduleStore {
   private closed = false;
   private readonly now: () => number;
   private readonly maxActiveSchedules: number;
+  private readonly maxLateMs: number;
 
   constructor(
     private readonly database: SqliteDatabase,
@@ -130,6 +139,7 @@ export class ScheduleStore {
     this.now = options.now ?? Date.now;
     this.maxActiveSchedules =
       options.maxActiveSchedules ?? MAX_ACTIVE_SCHEDULES;
+    this.maxLateMs = options.maxLateMs ?? MAX_LATE_MS;
     if (
       !Number.isSafeInteger(this.maxActiveSchedules) ||
       this.maxActiveSchedules < 0
@@ -204,17 +214,22 @@ export class ScheduleStore {
 
   list({
     projectId,
+    projectIds,
     state,
     ...options
   }: ScheduleListOptions = {}): SchedulePage<Schedule> {
     const { limit, offset } = readPage(options);
     const rows = this.statement(`
       SELECT ${SCHEDULE_COLUMNS} FROM schedules
-      WHERE (? = 0 OR project_id IS ?) AND (? IS NULL OR state = ?)
+      WHERE (? = 0 OR project_id IS ?)
+        AND (? IS NULL OR project_id IN (SELECT value FROM json_each(?)))
+        AND (? IS NULL OR state = ?)
       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
     `).all<ScheduleRow>(
       projectId === undefined ? 0 : 1,
       projectId ?? null,
+      projectIds ? 1 : null,
+      JSON.stringify(projectIds ?? []),
       state ?? null,
       state ?? null,
       limit + 1,
@@ -274,11 +289,14 @@ export class ScheduleStore {
     });
   }
 
+  /**
+   * A paused one-shot already past its lateness limit is recorded missed and
+   * completes here, so a resume never reports it active.
+   */
   resume(id: string, expectedRevision?: number): Schedule {
     return this.database.transaction(() => {
       const schedule = this.requireSchedule(id, expectedRevision);
       if (schedule.state === "active") return schedule;
-      this.assertActiveCapacity();
       const now = this.now();
       const when = schedule.when;
       const next =
@@ -293,6 +311,30 @@ export class ScheduleStore {
           "Set a future time before resuming a completed schedule",
         );
       }
+      if (now - next > this.maxLateMs) {
+        const at = toIso(now);
+        const run: ScheduleRun = {
+          id: randomUUID(),
+          scheduleId: id,
+          scheduleRevision: schedule.revision,
+          trigger: "scheduled",
+          scheduledAt: toIso(next),
+          startedAt: at,
+          finishedAt: at,
+          status: "missed",
+          targetSessionId: null,
+          receiptId: null,
+          errorCode: "missed_deadline",
+          errorMessage: `Scheduled time passed more than ${this.maxLateMs / 1_000}s before the schedule was resumed`,
+        };
+        this.insertRun(run);
+        this.statement(`
+          UPDATE schedules SET last_run_id = ?, last_run_at = ?, last_run_status = ?
+          WHERE id = ?
+        `).run(run.id, run.startedAt, run.status, id);
+        return this.setState(id, "completed", null, now);
+      }
+      this.assertActiveCapacity();
       return this.setState(id, "active", toIso(next), now);
     });
   }

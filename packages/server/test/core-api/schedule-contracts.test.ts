@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   SCHEDULES_GUARDRAIL,
-  SCHEDULES_HELP_WARNING,
   createScheduleCommandSchema,
   createScheduleRequestSchema,
   emptyScheduleActionRequestSchema,
@@ -166,6 +165,9 @@ describe("createScheduleRequestSchema", () => {
     ["macro", cron("@hourly")],
     ["minute out of range", cron("60 * * * *")],
     ["named minute", cron("MON * * * *")],
+    // The runtime evaluator decides, so these cannot drift from firing.
+    ["start-only step", cron("5/10 * * * *")],
+    ["no upcoming date", cron("0 9 31 2 *")],
     ["offset timezone", cron("0 9 * * *", "+01:00")],
     ["unknown timezone", cron("0 9 * * *", "Mars/Olympus_Mons")],
   ])("rejects %s", (_label, body) => {
@@ -330,16 +332,17 @@ describe("operation documentation", () => {
     expect(SCHEDULES_GUARDRAIL).toMatch(
       /NEVER create schedules opportunistically/,
     );
-    expect(SCHEDULES_HELP_WARNING).toContain(SCHEDULES_GUARDRAIL);
     for (const phrase of [
       "60 seconds",
       "IANA",
       "5 minutes",
-      "backfilled",
+      "backfill",
       "skipped_overlap",
       "runSchedule",
     ])
-      expect(SCHEDULES_HELP_WARNING).toContain(phrase);
+      expect(
+        scheduleOperationDocumentation.createSchedule.description,
+      ).toContain(phrase);
   });
 
   it("embeds both create examples in help", () => {
@@ -347,8 +350,8 @@ describe("operation documentation", () => {
     const help = scheduleHelpSection();
     for (const example of [oneShotReminder, recurringJob]) {
       expect(create).toContain(JSON.stringify(example));
-      expect(help).toContain(JSON.stringify(example, null, 2));
     }
-    expect(help).toContain(SCHEDULES_HELP_WARNING);
+    expect(help).toContain(SCHEDULES_GUARDRAIL);
+    expect(help).toContain("help?operation=createSchedule");
   });
 });

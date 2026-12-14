@@ -23,6 +23,8 @@ import {
   requestIdSchema,
 } from "./command-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
+import { scheduleOperationIds, type ScheduleApi } from "./schedule-handlers.js";
+import type { ScheduleOperation } from "./schedule-contracts.js";
 import {
   conversationQuery,
   followQuery,
@@ -75,6 +77,8 @@ export interface CoreApiSources {
   /** Cheap local display facts; does not discover providers or probe peers. */
   serverMetadata?(): ApiServerMetadata;
   commands?: SessionCommands;
+  /** Attached by the profile's schedule runtime once it owns the store. */
+  schedules?: ScheduleApi;
   managementEnabled?: () => boolean;
   projects(
     signal?: AbortSignal,
@@ -143,6 +147,7 @@ export class CoreApi {
       receiptId?: string;
       pendingRequestId?: string;
       inputId?: string;
+      scheduleId?: string;
       http?: ApiHttpRequest;
       unknownRoute?: boolean;
       body?: unknown;
@@ -280,6 +285,36 @@ export class CoreApi {
         404,
       );
     }
+    if (scheduleOperationIds.includes(operation)) {
+      if (!this.sources.schedules)
+        throw new CoreApiError(
+          "controller_unavailable",
+          "Schedules are unavailable on this server",
+          503,
+        );
+      return this.sources.schedules.handle(operation as ScheduleOperation, {
+        caller,
+        launch: input.launch,
+        scheduleId: input.scheduleId,
+        query: input.query,
+        body: input.body,
+        signal: input.signal,
+        projectVisible: (projectId) =>
+          caller.kind === "superuser" ||
+          (caller.kind === "peer" && peerProject(caller, projectId)),
+        session: async (sessionId) =>
+          sessionSchema.parse(
+            await this.read("session", caller, {
+              serverId: input.serverId,
+              sessionId,
+              launch: input.launch,
+              signal: input.signal,
+            }),
+          ),
+        projects: (signal) => this.sources.projects(signal),
+        providers: (signal) => this.sources.providers(signal),
+      });
+    }
     if (input.query?.projectId !== undefined && operation !== "sessions") {
       throw new CoreApiError(
         "invalid_request",
@@ -364,6 +399,11 @@ export class CoreApi {
               ? "all-projects"
               : "project-grants",
           operations: operationIds.filter((id) => {
+            if (scheduleOperationIds.includes(id))
+              return Boolean(
+                this.sources.schedules?.authorized(caller, input.launch) &&
+                  (caller.kind !== "peer" || caller.operations.includes(id)),
+              );
             if (caller.kind === "peer")
               return (
                 caller.operations.includes(id) &&
@@ -400,7 +440,9 @@ export class CoreApi {
         return {
           revision: API_REVISION,
           stability: "unstable",
-          operations: operationIds,
+          operations: this.sources.schedules
+            ? operationIds
+            : operationIds.filter((id) => !scheduleOperationIds.includes(id)),
           peerRouting: false,
           ...(this.sources.peerAuthentication?.()
             ? { peerAuthentication: "refresh-v1" as const }

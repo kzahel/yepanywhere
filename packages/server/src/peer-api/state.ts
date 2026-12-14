@@ -60,7 +60,7 @@ const legacyControlBaseline = [
   "relationships",
   "followReceipt",
 ];
-const ops = z.array(z.string().min(1).max(128)).min(1).max(32);
+const ops = z.array(z.string().min(1).max(128)).min(1).max(64);
 const publicUuid = z.string().uuid();
 const expiration = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const generation = z.number().int().min(1).max(2_147_483_647);
@@ -585,6 +585,8 @@ export function peerGrantOperations(operations: readonly string[]) {
         "createInput",
         "inputs",
         "cancelInput",
+        "createSchedule",
+        "updateSchedule",
       ].includes(op),
     ) &&
     !result.includes("session")

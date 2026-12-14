@@ -8,7 +8,12 @@
 
 Topic: yacron
 
-Status: **proposal only; nothing is implemented (2026-08-27).**
+Status: **superseded by v0 Schedules (2026-12-14).** The headless scheduler,
+durable store and API this proposal called for are implemented as the
+[v0 Schedules](http-api-v0.md#schedules) operations. A YA management UI and a
+dedicated CLI remain open in the
+[schedule UI gap](../gaps/sketches/yacron-scheduler.md). The rest of this
+document is the earlier proposal (2026-08-27), retained for its design review.
 
 Related:
 [provider host API](provider-host-api.md),

@@ -30,6 +30,7 @@ import { createPeerReceiver } from "../../src/peer-api/http.js";
 import { PeerApiRouter } from "../../src/peer-api/router.js";
 import { PeerOutboundStore } from "../../src/peer-api/outbound-store.js";
 import { HttpPeerTransport } from "../../src/peer-api/transport.js";
+import { startScheduleRuntime } from "../../src/schedules/runtime.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -165,6 +166,8 @@ function fixture(id: string) {
   return {
     id,
     app,
+    core,
+    database,
     receiver,
     router,
     directory,
@@ -962,4 +965,88 @@ it("forwards followSession across peers, wakes on remote state transitions, and 
   b.directory.revoke(grant.id);
   expect((await pendingRevoke).status).toBe(401);
   expect(listeners.size).toBe(0);
+});
+
+it("forwards schedule operations to an authorized peer within its projects and fails closed otherwise", async () => {
+  const a = fixture("A"),
+    b = fixture("B");
+  const { grant } = connect(a, b);
+  const lifetime = new AbortController();
+  cleanups.push(() => lifetime.abort());
+  startScheduleRuntime({
+    database: b.database,
+    core: b.core,
+    sources: b.sources,
+    supervisor: { getProcessForSession: () => undefined } as never,
+    settings: {
+      getSetting: (key: string) =>
+        key === "agentApiManagementEnabled" ? true : undefined,
+    } as never,
+    lifetime: lifetime.signal,
+  });
+  const schedule = (projectId: string) => ({
+    requestId: `schedule-${projectId}-01`,
+    name: "Remote summary",
+    reason: "User asked: summarize the remote project every morning",
+    when: { kind: "cron", expression: "0 9 * * *", timezone: "UTC" },
+    target: {
+      kind: "new_session",
+      projectId,
+      provider: "codex",
+      prompt: "Summarize",
+      routing: "direct",
+    },
+  });
+  const created = await post(a, "/v0/servers/B/schedules", schedule("p"));
+  expect(created.status).toBe(202);
+  const { schedule: remote } = await created.json();
+  expect(remote).toMatchObject({ projectId: "p", createdBySessionId: null });
+  expect(
+    (await (await a.app.request("/v0/servers/B/access")).json()).operations,
+  ).toContain("createSchedule");
+
+  // The peer grant covers project p only.
+  const hidden = await post(
+    b,
+    "/v0/servers/self/schedules",
+    schedule("secret"),
+  );
+  const { schedule: secret } = await hidden.json();
+  expect(
+    (await post(a, "/v0/servers/B/schedules", schedule("secret"))).status,
+  ).toBe(404);
+  const listed = await (await a.app.request("/v0/servers/B/schedules")).json();
+  expect(listed.items.map((item: { id: string }) => item.id)).toEqual([
+    remote.id,
+  ]);
+  expect(
+    (await a.app.request(`/v0/servers/B/schedules/${secret.id}`)).status,
+  ).toBe(404);
+
+  const ran = await post(a, `/v0/servers/B/schedules/${remote.id}/run`, {
+    requestId: "schedule-run-0001",
+  });
+  expect(ran.status).toBe(202);
+  expect((await ran.json()).run).toMatchObject({
+    status: "dispatched",
+    targetSessionId: "created-1",
+  });
+  expect(b.starts()).toBe(1);
+
+  b.directory.put({
+    ...grant,
+    operations: grant.operations.filter(
+      (operation) => !/schedule/i.test(operation),
+    ),
+  });
+  expect((await a.app.request("/v0/servers/B/schedules")).status).toBe(403);
+  expect(
+    (
+      await post(a, `/v0/servers/B/schedules/${remote.id}/delete`, {
+        requestId: "schedule-delete-01",
+      })
+    ).status,
+  ).toBe(403);
+  b.directory.revoke(grant.id);
+  expect((await a.app.request("/v0/servers/B/schedules")).status).toBe(401);
 });

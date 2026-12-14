@@ -6,6 +6,8 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const SEARCH_DAYS = 8 * 366;
 const CADENCE_SAMPLE_SIZE = 12;
 export const MIN_RECURRING_INTERVAL_MS = 5 * MINUTE_MS;
+/** A deadline later than this is recorded missed and never run late. */
+export const MAX_LATE_MS = MINUTE_MS;
 
 const MONTH_NAMES = [
   "JAN",
@@ -78,9 +80,16 @@ function wallTime(
   return date.getTime();
 }
 
-function cronSearch(expression: string, timezone: string) {
+/**
+ * Parse a 5-field expression: numbers, `*`, ranges, `*`- or range-based steps,
+ * lists, and English month/weekday names. Throws RangeError otherwise.
+ */
+export function parseCronExpression(expression: string) {
   const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5) throw new RangeError("Cron requires five fields");
+  if (fields.length !== 5)
+    throw new RangeError(
+      "Use a 5-field cron expression: minute hour day-of-month month day-of-week",
+    );
   const [
     minuteField = "",
     hourField = "",
@@ -88,18 +97,32 @@ function cronSearch(expression: string, timezone: string) {
     monthField = "",
     dowField = "",
   ] = fields;
-  const minutes = parseField(minuteField, 0, 59);
-  const hours = parseField(hourField, 0, 23);
-  const days = parseField(domField, 1, 31);
-  const months = parseField(monthField, 1, 12, MONTH_NAMES);
-  const weekdays = parseField(dowField, 0, 7, WEEKDAY_NAMES).map(
-    (day) => day % 7,
-  );
-  const bothDaysRestricted = domField !== "*" && dowField !== "*";
+  return {
+    minutes: parseField(minuteField, 0, 59),
+    hours: parseField(hourField, 0, 23),
+    days: parseField(domField, 1, 31),
+    months: parseField(monthField, 1, 12, MONTH_NAMES),
+    weekdays: parseField(dowField, 0, 7, WEEKDAY_NAMES).map((day) => day % 7),
+    bothDaysRestricted: domField !== "*" && dowField !== "*",
+  };
+}
+
+/** Throws RangeError unless the runtime knows this IANA zone name. */
+export function assertIanaTimeZone(timezone: string): void {
   // Intl also accepts numeric offset identifiers on newer runtimes.
-  if (!timezone || /^[+-]/.test(timezone)) {
-    throw new RangeError("Cron requires an IANA time zone");
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/.test(timezone))
+    throw new RangeError("Use an IANA time zone such as Europe/Berlin");
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new RangeError("Use an IANA time zone such as Europe/Berlin");
   }
+}
+
+function cronSearch(expression: string, timezone: string) {
+  const { minutes, hours, days, months, weekdays, bothDaysRestricted } =
+    parseCronExpression(expression);
+  assertIanaTimeZone(timezone);
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
     calendar: "iso8601",
