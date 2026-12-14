@@ -181,5 +181,13 @@ export const routingSchema = z.object({
 export const sessionInspectionSchema = z.object({
   settings: effectiveSettingsSchema,
   routing: routingSchema,
+  queuedInputs: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      "Count of active queued inputs on the live owner awaiting automatic delivery (excludes failed/unconfirmed compaction holds and restart-paused items). Absent on launching stubs or older peers.",
+    ),
 });
 export type ApiSessionInspection = z.infer<typeof sessionInspectionSchema>;

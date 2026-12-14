@@ -32,7 +32,7 @@ import {
   followSchema,
 } from "./conversation.js";
 
-export const API_REVISION = "2026-12-14.1";
+export const API_REVISION = "2026-12-14.2";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -199,6 +199,7 @@ export const sessionDetailSchema = sessionSchema.extend({
   // Optional so existing configured peers can still return their older summary.
   settings: sessionInspectionSchema.shape.settings.optional(),
   routing: sessionInspectionSchema.shape.routing.optional(),
+  queuedInputs: sessionInspectionSchema.shape.queuedInputs,
   backingStore: backingStoreSchema
     .optional()
     .describe(
@@ -667,7 +668,7 @@ export const operationDocumentation: Record<
   followSession: {
     summary: "Follow one session state over bounded HTTP",
     description:
-      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
+      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, queuedInputs, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/follow?waitMs=4000",
   },
 };

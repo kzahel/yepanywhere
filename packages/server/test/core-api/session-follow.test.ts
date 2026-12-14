@@ -178,6 +178,79 @@ describe("v0 followSession", () => {
     expect(f.conversationReads()).toBe(0);
   });
 
+  it("wakes when queuedInputs changes even while session state stays idle", async () => {
+    vi.useFakeTimers();
+    let queuedInputs = 1;
+    const listeners = new Set<() => void>();
+    const core = new CoreApi("A", {
+      projects: async () => ({ items: [] }),
+      providers: async () => [],
+      sessions: async () => ({
+        items: [
+          {
+            id: "s1",
+            projectId: "p1" as UrlProjectId,
+            provider: "claude",
+            title: "Patient worker",
+            updatedAt: "2026-12-14T08:00:00.000Z",
+            state: "idle",
+          },
+        ],
+      }),
+      sessionInspection: () => ({
+        settings: {
+          source: "live",
+          requestedModel: null,
+          model: null,
+          thinking: null,
+          effort: null,
+          permissionMode: "default",
+          serviceTier: null,
+        },
+        routing: { mode: "direct" },
+        queuedInputs,
+      }),
+      subscribeSession: (_sessionId, onChange) => {
+        listeners.add(onChange);
+        return () => {
+          listeners.delete(onChange);
+        };
+      },
+    });
+
+    const initial = (await core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { waitMs: "4000" },
+    })) as {
+      cursor: string;
+      changed: boolean;
+      session: { queuedInputs?: number };
+    };
+    expect(initial).toMatchObject({
+      changed: true,
+      session: { id: "s1", state: "idle", queuedInputs: 1 },
+    });
+
+    const pending = core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { after: initial.cursor, waitMs: "4000" },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(listeners.size).toBe(1);
+
+    queuedInputs = 0;
+    for (const listener of [...listeners]) listener();
+    const woken = await pending;
+    expect(woken).toMatchObject({
+      changed: true,
+      session: { id: "s1", state: "idle", queuedInputs: 0 },
+    });
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("enforces the four-second first-read deadline on stalled session reads and releases listeners", async () => {
     vi.useFakeTimers();
     const listeners = new Set<() => void>();

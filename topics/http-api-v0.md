@@ -379,11 +379,19 @@ transcript-free bounded following over canonical session detail (`sessionDetailS
 Without `after`, it returns current session detail, an `s1` cursor, and
 `changed=true`. Reissue with `after` and `waitMs` 0–4000 (default 4000) to wait
 for state (`launching`, `in-turn`, `waiting-input`, `background`, `compacting`,
-`idle`, `not-running`), settings, routing, or metadata changes without reading
-transcript files or consuming `ConversationSubscriptions` slots. Volatile
-`updatedAt`-only ticks are excluded from the cursor so file writes during an
-active turn do not wake state waiters spuriously. Initial acquisition has a
-separate four-second deadline (total request lifetime at most eight seconds).
+`idle`, `not-running`), `queuedInputs`, settings, routing, or metadata changes
+without reading transcript files or consuming `ConversationSubscriptions` slots.
+Volatile `updatedAt`-only ticks are excluded from the cursor so file writes
+during an active turn do not wake state waiters spuriously. Initial acquisition
+has a separate four-second deadline (total request lifetime at most eight
+seconds).
+
+In revision `2026-12-14.2`, `sessionDetailSchema` also exposes optional
+`queuedInputs` (count of active queued inputs on the live owner awaiting
+automatic delivery, excluding failed/unconfirmed compaction holds and
+restart-paused items). Waiters can treat `state === "idle"` with
+`queuedInputs > 0` (for example, a `patient` input counting down its quiet
+window or a pre-compaction entry) as pending work rather than settled idle.
 
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer

@@ -306,6 +306,56 @@ it("distinguishes live applied controls, durable selections, unknown history and
       getProcessForSession: () => ({ ...live, isTerminated: true }) as Process,
     }).settings.source,
   ).toBe("saved");
+
+  // queuedInputs counts active queued entries and excludes failed holds & paused items
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          getDeferredQueueSummary: () => [
+            { tempId: "q1", content: "follow-up", timestamp: "" },
+            {
+              tempId: "q2",
+              content: "paused",
+              timestamp: "",
+              status: "paused-after-restart",
+            },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(1);
+
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          getDeferredQueueSummary: () => [
+            {
+              tempId: "c1",
+              content: "/compact",
+              timestamp: "",
+              compactionGate: { state: "failed", reason: "error" },
+            },
+            { tempId: "q1", content: "blocked behind failure", timestamp: "" },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(0);
+
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          isTerminated: true,
+          getDeferredQueueSummary: () => [
+            { tempId: "q1", content: "stale", timestamp: "" },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(0);
 });
 
 it("accepts Antigravity AAR pools and accounts in v0 selection", async () => {
