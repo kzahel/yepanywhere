@@ -67,7 +67,7 @@
       "maxLines": 4339
     },
     "packages/server/src/augments/safe-markdown.ts": {
-      "maxLines": 1948
+      "maxLines": 1887
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
       "maxLines": 2396

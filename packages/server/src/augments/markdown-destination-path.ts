@@ -35,3 +35,7 @@ export function decodeMarkdownDestinationPath(
     return destination;
   }
 }
+
+export function isWindowsDriveAbsolutePath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path);
+}

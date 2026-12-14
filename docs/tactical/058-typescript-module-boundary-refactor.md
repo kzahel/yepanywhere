@@ -363,6 +363,7 @@ of their planned slices.
 | 3.10 | Done 2026-07-07 | `api/client.ts` Push Notifications domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved push public-key, subscribe/unsubscribe, subscriptions, test, delete, and notification-settings wrappers into `pushClient.ts`; kept the exported `api` facade stable. `getConnections` stayed in `api/client.ts` because it is connected-device state, not a push route. |
 | 3.11 | Done 2026-07-07 | `api/client.ts` File/Diff domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved file fetch, raw file URL, and diff context expansion wrappers into `fileClient.ts`; kept the exported `api` facade stable. |
 | 3.12 | Not started | `api/client.ts` additional domain clients | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Good candidates: small read-only settings helpers. Treat public-share as session-adjacent, settings writes as moderate risk because of custom clear semantics, and network binding as runtime configuration work. |
+| 3.13 | Done 2026-12-14 | Codex Markdown directive seam | Move the existing Visualize renderer out of safe Markdown ahead of additional directive support. | Preserve the inline rule order and record the lower source budget. |
 
 Phase 3 scope note:
 - Further `useSessionMessages` / `SessionDetailCoordinator` orchestration is
@@ -491,6 +492,18 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 3.13 — Codex Visualize Markdown marker (2026-12-14)
+
+The inline text wrapper and Visualize renderer move to
+`codex-directives.ts`, with active render options and the local file link
+renderer supplied by the caller. The Windows drive-path predicate moves to
+`markdown-destination-path.ts`. The install order stays the same and the
+`safe-markdown.ts` budget drops from 1,948 to 1,887 lines.
+
+The focused safe Markdown suite (110 tests), root lint and root typecheck
+passed. The directive feature commit will run the full unit gate and focused
+browser coverage for the combined series.
 
 ### Slice 2.53 — Quote-selection root attribute (2026-12-10)
 
