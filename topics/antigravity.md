@@ -22,7 +22,7 @@ YA runs `agy` 1.5.13 or later only; see
 | Detached work | Known shell tasks, schedules and native subagents appear in live work state. An unsettled root wake retains its owner across the last task ending and the root generating a reply. Metadata and the session stream report its activity. [Provider settlement evidence](provider-wait-and-background-work.md#recorded-work) |
 | Cold history and resume | Cold history comes from `agy`'s brain log a page at a time, starting no `agy` and writing nothing but [SQLite's sidecars for the summaries index](../gaps/antigravity-summaries-read-creates-sqlite-sidecars.md); see [cold history from the log](#cold-history-from-the-log). Resume uses ACP `session/resume`, which replays nothing: the resumed session's view is the log through its resume point plus the owner's own rows ([resume](#resume-and-the-live-view)). A live session keeps a bounded recent window in memory and the log serves the rest, so it runs however long it lasts ([live memory](#live-memory)). YA never replays history through ACP `session/load` (removed in plan 195 step 8): a missing or unreadable log is shown as one row saying the earlier history cannot be shown, and the conversation still resumes with `session/resume`, keeping the context `agy` holds in its database ([history YA cannot show](#history-ya-cannot-show)). |
 | Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux and hosted CI not run. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
-| Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions. Real `agy` cases cover Allow, Deny and Stop for the tested `write_file` and `run_command` calls, and each offered mode. Inline images/documents, rewind and fork remain unavailable. |
+| Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions, and `ask_question` tool calls arrive via ACP form elicitation (`elicitation/create`) and route through `AskUserQuestion` in every mode including bypass. Real `agy` cases cover Allow, Deny, Stop, and `ask_question` answer/decline/Stop. Inline images/documents, rewind and fork remain unavailable. |
 
 The [native lifecycle tests](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)
 use real `agy` with a scripted model. They cover idle reap during detached replies and patient delivery after
@@ -236,10 +236,21 @@ so bypass-permissions launches that session's server with
 session launched that way cannot be tightened natively
 ([gap](../gaps/antigravity-bypass-launch-cannot-tighten.md)).
 Permission replies use the actual offered option IDs and never promote Allow
-once to Allow always. Native fixed-choice questions require an offered answer.
-Missing handlers and interrupted requests cancel.
+once to Allow always. Native fixed-choice questions (`session/request_permission`
+with `interaction_` IDs) require an offered answer. Interactive `ask_question`
+tool calls are negotiated via `clientCapabilities: { elicitation: { form: {} } }`
+on `initialize` and handled through inbound `elicitation/create` requests
+([handler](../packages/server/src/sdk/providers/antigravity-elicitation.ts)),
+which route to YA's `AskUserQuestion` panel in every permission mode (including
+bypass), reply with `{ action: "accept", content }` on submit, `{ action:
+"decline" }` when the user cancels, and `{ action: "cancel" }` when stopped,
+aborted, or withdrawn. Non-form or unsupported elicitation schemas are rejected
+with JSON-RPC `-32602` rather than mis-answered. Both live ACP transcripts and
+persisted brain-log projection normalize `ask_question` calls and `A1:` / `A2:`
+results into YA's canonical `AskUserQuestion` display shape. Missing handlers
+and interrupted requests cancel.
 
-Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-permission-requests.ts)):
+Permission and elicitation requests ([owner](../packages/server/src/sdk/providers/antigravity-permission-requests.ts)):
 
 - **IDs and frames.** A request is recognized whatever its JSON-RPC ID
   type (`agy` 1.5.13 and 1.5.14 send strings), and its answer echoes that ID
@@ -250,8 +261,10 @@ Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-pe
     refused for its missing version.
   - These get an error and open no prompt: a frame that is not JSON-RPC
     2.0, a non-string method, a request YA does not serve (including a
-    `session/update` that carries an ID), and a permission request without
-    a session, a tool call ID or options.
+    `session/update` that carries an ID), a permission request without
+    a session, a tool call ID or options, and an `elicitation/create`
+    request whose mode is not `"form"` or whose `requestedSchema` uses
+    unsupported field types.
 - **Ownership.** One `agy` connection is one YA session, and a request
   belongs to its tool call.
   - Terminal evidence for the call (a `tool_call` or `tool_call_update` that
@@ -296,7 +309,13 @@ Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-pe
     started a new turn;
   - Stop while a `write_file` waited withdrew the prompt and wrote nothing.
     A message sent right after Stop was delivered once the cancelled prompt
-    returned.
+    returned;
+  - in bypass mode, a scripted `ask_question` with single-select and
+    multi-select questions arrived via `elicitation/create`, surfaced as
+    `AskUserQuestion`, delivered selected options plus custom write-in text
+    to the model, and rendered identically in live and persisted history;
+    declining delivered `User Skipped` and continued the turn, and Stop
+    withdrew the open question and allowed the next turn.
 
 Stop requests native `session/cancel`; hard abort closes the owned process
 group and waits for exit.

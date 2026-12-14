@@ -1,5 +1,10 @@
 import type { Message } from "../supervisor/types.js";
 import {
+  type AntigravityNormalizedAskQuestionInput,
+  normalizeAntigravityAskQuestionInput,
+  parseAntigravityAskQuestionAnswers,
+} from "./antigravity-ask-question.js";
+import {
   extractAntigravityInboxContent,
   normalizeInvokeSubagentInput,
   summarizeFirstLine,
@@ -614,6 +619,8 @@ interface OpenGroup {
   failed?: true;
   /** Results seen, by call index. */
   seen: boolean[];
+  /** Normalized `ask_question` inputs by call index, preserved across window splits. */
+  askQuestions?: Array<AntigravityNormalizedAskQuestionInput | undefined>;
   /** The calls' messages, when this window projected the planner record. */
   calls?: Message[];
 }
@@ -794,6 +801,24 @@ export class AntigravityLogProjection {
           owner.step,
           index,
         );
+        const content =
+          record.type === "GENERIC"
+            ? record.content.replace(RESULT_TIMES, "")
+            : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`;
+        const isError =
+          record.type === "UNREADABLE" ||
+          record.status === "ERROR" ||
+          record.status === "CANCELED";
+        const askQuestion = !isError ? owner.askQuestions?.[index] : undefined;
+        const toolUseResult = askQuestion
+          ? {
+              questions: askQuestion.questions,
+              answers: parseAntigravityAskQuestionAnswers(
+                askQuestion.questions,
+                content,
+              ),
+            }
+          : undefined;
         this.push({
           type: "user",
           uuid: `${id}:result`,
@@ -804,17 +829,12 @@ export class AntigravityLogProjection {
               {
                 type: "tool_result",
                 tool_use_id: id,
-                content:
-                  record.type === "GENERIC"
-                    ? record.content.replace(RESULT_TIMES, "")
-                    : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`,
-                is_error:
-                  record.type === "UNREADABLE" ||
-                  record.status === "ERROR" ||
-                  record.status === "CANCELED",
+                content,
+                is_error: isError,
               },
             ],
           },
+          ...(toolUseResult ? { toolUseResult } : {}),
         });
       }
       if (owner.seen.every(Boolean)) this.group = undefined;
@@ -845,13 +865,22 @@ export class AntigravityLogProjection {
       record.type === "UNREADABLE"
     )
       this.group = { step, seen: [], opaque: true };
-    else if (record.type === "PLANNER_RESPONSE" && record.calls.length)
+    else if (record.type === "PLANNER_RESPONSE" && record.calls.length) {
+      const askQuestions = record.calls.map((call) =>
+        call.name === "ask_question"
+          ? normalizeAntigravityAskQuestionInput(
+              decodeAntigravityArgs(call.args),
+            )
+          : undefined,
+      );
       this.group = {
         step,
         seen: record.calls.map(() => false),
+        ...(askQuestions.some(Boolean) ? { askQuestions } : {}),
         ...(record.error || record.canceled ? { failed: true as const } : {}),
         ...(project ? { calls: [] } : {}),
       };
+    }
     if (project) this.project(record);
     return true;
   }
@@ -1060,6 +1089,12 @@ export function normalizeAntigravityToolCall(
 ): { name: string; input: Record<string, unknown> } {
   if (name === "invoke_subagent") {
     return { name: "spawn_agent", input: normalizeInvokeSubagentInput(args) };
+  }
+  if (name === "ask_question") {
+    const normalized = normalizeAntigravityAskQuestionInput(args);
+    if (normalized) {
+      return { name: "AskUserQuestion", input: { ...normalized } };
+    }
   }
   if (name === "read_file") {
     const filePath = asNonEmpty(args.Path);

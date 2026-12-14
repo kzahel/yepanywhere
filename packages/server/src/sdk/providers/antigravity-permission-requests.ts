@@ -26,6 +26,11 @@
  * response is not taken for part of the finished prompt.
  */
 
+import {
+  CANCELLED_ELICITATION,
+  type ElicitationParams,
+} from "./antigravity-elicitation.js";
+
 export type JsonRpcId = string | number | null;
 
 export const CANCELLED_PERMISSION = { outcome: { outcome: "cancelled" } };
@@ -40,6 +45,10 @@ type Handler = (
   params: Record<string, unknown>,
   signal: AbortSignal,
 ) => Promise<unknown>;
+type ElicitationHandler = (
+  params: ElicitationParams,
+  signal: AbortSignal,
+) => Promise<unknown>;
 
 export interface PermissionParams extends Record<string, unknown> {
   sessionId: string;
@@ -50,7 +59,8 @@ interface Entry {
   key: string;
   id: JsonRpcId;
   toolCall: string;
-  params: PermissionParams;
+  cancelledResult: unknown;
+  run: (signal: AbortSignal) => Promise<unknown>;
   controller: AbortController;
   duringPrompt: boolean;
   held: boolean;
@@ -73,6 +83,7 @@ export class AntigravityPermissionRequests {
     private readonly reply: (id: JsonRpcId, reply: Reply) => void,
     private readonly handler: () => Handler | undefined,
     private readonly limit = MAX_PENDING_PERMISSIONS,
+    private readonly elicitationHandler?: () => ElicitationHandler | undefined,
   ) {}
 
   get size(): number {
@@ -81,6 +92,36 @@ export class AntigravityPermissionRequests {
 
   /** A valid `session/request_permission` request. */
   receive(id: JsonRpcId, params: PermissionParams): void {
+    const handle = this.handler();
+    this.enqueue(
+      id,
+      toolKey(params.sessionId, params.toolCall.toolCallId),
+      CANCELLED_PERMISSION,
+      handle ? (signal) => handle(params, signal) : undefined,
+    );
+  }
+
+  /** A valid `elicitation/create` form request. */
+  receiveElicitation(id: JsonRpcId, params: ElicitationParams): void {
+    const handle = this.elicitationHandler?.();
+    const key = JSON.stringify(id);
+    const toolCall = params.toolCallId
+      ? toolKey(params.sessionId, params.toolCallId)
+      : `${params.sessionId}\0elicitation:${key}`;
+    this.enqueue(
+      id,
+      toolCall,
+      CANCELLED_ELICITATION,
+      handle ? (signal) => handle(params, signal) : undefined,
+    );
+  }
+
+  private enqueue(
+    id: JsonRpcId,
+    toolCall: string,
+    cancelledResult: unknown,
+    run: ((signal: AbortSignal) => Promise<unknown>) | undefined,
+  ): void {
     if (this.closed) return;
     const key = JSON.stringify(id);
     const existing = this.entries.get(key);
@@ -92,20 +133,20 @@ export class AntigravityPermissionRequests {
       });
       return;
     }
-    const toolCall = toolKey(params.sessionId, params.toolCall.toolCallId);
     if (
       this.toolCalls.get(toolCall) === true ||
       this.entries.size >= this.limit ||
-      !this.handler()
+      !run
     ) {
-      this.reply(id, { result: CANCELLED_PERMISSION });
+      this.reply(id, { result: cancelledResult });
       return;
     }
     const entry: Entry = {
       key,
       id,
       toolCall,
-      params,
+      cancelledResult,
+      run,
       controller: new AbortController(),
       duringPrompt: this.promptsOutstanding > 0,
       held: this.turnClosing && this.promptsOutstanding === 0,
@@ -122,7 +163,7 @@ export class AntigravityPermissionRequests {
       this.toolCalls.delete(toolCall);
       for (const entry of [...this.entries.values()])
         if (entry.toolCall === toolCall)
-          this.finish(entry, { result: CANCELLED_PERMISSION });
+          this.finish(entry, { result: entry.cancelledResult });
       return;
     }
     if (this.toolCalls.has(toolCall)) return;
@@ -160,7 +201,7 @@ export class AntigravityPermissionRequests {
     if (this.promptsOutstanding > 0) return;
     for (const entry of [...this.entries.values()])
       if (entry.duringPrompt && !entry.held)
-        this.finish(entry, { result: CANCELLED_PERMISSION });
+        this.finish(entry, { result: entry.cancelledResult });
   }
 
   /**
@@ -187,7 +228,7 @@ export class AntigravityPermissionRequests {
     for (const toolCall of this.toolCalls.keys())
       this.toolCalls.set(toolCall, true);
     for (const entry of [...this.entries.values()])
-      this.finish(entry, { result: CANCELLED_PERMISSION });
+      this.finish(entry, { result: entry.cancelledResult });
   }
 
   /** The connection ended: no more intake, no replies, every prompt withdrawn. */
@@ -202,14 +243,9 @@ export class AntigravityPermissionRequests {
   }
 
   private ask(entry: Entry): void {
-    const handle = this.handler();
-    if (!handle) {
-      this.finish(entry, { result: CANCELLED_PERMISSION });
-      return;
-    }
-    void handle(entry.params, entry.controller.signal).then(
+    void entry.run(entry.controller.signal).then(
       (result) => this.finish(entry, { result }),
-      () => this.finish(entry, { result: CANCELLED_PERMISSION }),
+      () => this.finish(entry, { result: entry.cancelledResult }),
     );
   }
 

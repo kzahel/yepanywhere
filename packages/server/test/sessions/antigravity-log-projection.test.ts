@@ -965,4 +965,98 @@ describe("Antigravity log projection", () => {
       },
     });
   });
+
+  it("normalizes ask_question calls and A1/A2 results identically across any window split", async () => {
+    const questionsJson = JSON.stringify([
+      {
+        question: "Layout?",
+        is_multi_select: false,
+        options: ["Dedicated Labs tab", "Settings toggle"],
+      },
+      {
+        question: "Keep duplicated?",
+        is_multi_select: true,
+        options: ["Mirror", "Camera framing"],
+      },
+    ]);
+    const records = [
+      user(0, "Help me organize tabs"),
+      planner(1, {
+        content: "Let's confirm:",
+        tool_calls: [
+          { name: "ask_question", args: { questions: questionsJson } },
+        ],
+      }),
+      {
+        ...result(2, "DONE"),
+        content: `Created At: ${at}\nCompleted At: ${at}\nA1: Dedicated Labs tab\nA2: Mirror, Custom note`,
+      },
+      planner(3, { content: "Done" }),
+    ];
+    const whole = await project(records);
+    expect(whole.status).toBe("known");
+    if (whole.status !== "known") return;
+    const callMessage = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:call`,
+    );
+    expect(callMessage?.message?.content).toEqual([
+      {
+        type: "tool_use",
+        id: `${ID}:step-1:tool-0`,
+        name: "AskUserQuestion",
+        input: {
+          questions: [
+            {
+              question: "Layout?",
+              header: "Q1",
+              options: [
+                { label: "Dedicated Labs tab", description: "" },
+                { label: "Settings toggle", description: "" },
+              ],
+              multiSelect: false,
+            },
+            {
+              question: "Keep duplicated?",
+              header: "Q2",
+              options: [
+                { label: "Mirror", description: "" },
+                { label: "Camera framing", description: "" },
+              ],
+              multiSelect: true,
+            },
+          ],
+        },
+      },
+    ]);
+    const resultMessage = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:result`,
+    );
+    expect(resultMessage?.toolUseResult).toEqual({
+      questions: [
+        {
+          question: "Layout?",
+          header: "Q1",
+          options: [
+            { label: "Dedicated Labs tab", description: "" },
+            { label: "Settings toggle", description: "" },
+          ],
+          multiSelect: false,
+        },
+        {
+          question: "Keep duplicated?",
+          header: "Q2",
+          options: [
+            { label: "Mirror", description: "" },
+            { label: "Camera framing", description: "" },
+          ],
+          multiSelect: true,
+        },
+      ],
+      answers: {
+        "Layout?": "Dedicated Labs tab",
+        "Keep duplicated?": ["Mirror", "Custom note"],
+      },
+    });
+    expectEverySplitMatches(records.map(recordOf), whole.messages);
+  });
 });

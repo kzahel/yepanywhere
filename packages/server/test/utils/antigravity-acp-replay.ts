@@ -42,6 +42,7 @@ export async function replayAntigravityConversation(options: {
         Array.isArray(content) &&
         content[0]?.type === "tool_use" &&
         content[0].name !== "spawn_agent" &&
+        content[0].name !== "AskUserQuestion" &&
         isRecord(content[0].input)
       ) {
         Object.assign(

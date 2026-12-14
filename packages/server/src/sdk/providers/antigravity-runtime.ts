@@ -20,9 +20,14 @@ import {
 } from "./antigravity-version.js";
 import {
   AntigravityPermissionRequests,
+  MAX_PENDING_PERMISSIONS,
   type JsonRpcId,
   type PermissionParams,
 } from "./antigravity-permission-requests.js";
+import {
+  isElicitationRequest,
+  type ElicitationParams,
+} from "./antigravity-elicitation.js";
 
 export interface AntigravityConfigOption {
   id: string;
@@ -326,11 +331,18 @@ export class AntigravityRuntime {
         this.send({ jsonrpc: "2.0", id, ...reply });
     },
     () => this.onPermission,
+    MAX_PENDING_PERMISSIONS,
+    () => this.onElicitation,
   );
   onUpdate?: (update: AntigravityUpdate, sessionId: string) => void;
   /** `signal` aborts when the request ends before YA answers it. */
   onPermission?: (
     params: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+  /** `signal` aborts when the elicitation ends before YA answers it. */
+  onElicitation?: (
+    params: ElicitationParams,
     signal: AbortSignal,
   ) => Promise<unknown>;
 
@@ -443,7 +455,11 @@ export class AntigravityRuntime {
         protocolVersion: 1,
         clientInfo: { name: "yepanywhere", version: "1.0.0" },
         // Google owns tool execution, file access, and its existing configuration.
-        clientCapabilities: {},
+        // Advertise form elicitation so `ask_question` arrives as structured
+        // `elicitation/create` requests rather than falling back to chat.
+        clientCapabilities: {
+          elicitation: { form: {} },
+        },
       });
     } catch (error) {
       // `agy` before 1.5 has no `acp` subcommand, so it exits, stalls or
@@ -547,11 +563,17 @@ export class AntigravityRuntime {
       return;
     }
     const id = message.id as JsonRpcId;
-    if (message.method !== "session/request_permission")
+    if (message.method === "session/request_permission") {
+      if (!isPermissionRequest(params))
+        this.reject(id, -32602, "Invalid permission request");
+      else this.permissions.receive(id, params);
+    } else if (message.method === "elicitation/create") {
+      if (!isElicitationRequest(params))
+        this.reject(id, -32602, "Invalid elicitation request");
+      else this.permissions.receiveElicitation(id, params);
+    } else {
       this.reject(id, -32601, "Unsupported client method");
-    else if (!isPermissionRequest(params))
-      this.reject(id, -32602, "Invalid permission request");
-    else this.permissions.receive(id, params);
+    }
   }
 
   private reject(id: JsonRpcId, code: number, message: string): void {
@@ -677,6 +699,7 @@ export class AntigravityRuntime {
       clearTimeout(escalation);
       this.onUpdate = undefined;
       this.onPermission = undefined;
+      this.onElicitation = undefined;
     }
   }
 }
