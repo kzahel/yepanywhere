@@ -49,7 +49,10 @@ import {
   type CoreApiSources,
 } from "./core-api/service.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
-import { productionApiSources } from "./core-api/production-sources.js";
+import {
+  configuredApiProviders,
+  productionApiSources,
+} from "./core-api/production-sources.js";
 import { createV0Routes } from "./routes/v0/index.js";
 import { PRINCIPAL_VARIABLE, SUPERUSER } from "./auth/principal.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
@@ -354,7 +357,6 @@ import { DiscoverySqliteService } from "./storage/discovery-sqlite.js";
 import type { VersionRouteOptions } from "./routes/version.js";
 import { createProviderHostRoutes } from "./routes/provider-host.js";
 import {
-  getAllProviders,
   getProvider,
   isProviderRuntimeHostAvailable,
 } from "./sdk/providers/index.js";
@@ -3664,17 +3666,7 @@ export function createApp(options: AppOptions): AppResult {
       collection: () =>
         retainedSessionQuery(retainedCollections, retainedQueryDeps),
       metadata: options.sessionMetadataService,
-      providers: () => {
-        const providers =
-          options.provider === null
-            ? []
-            : options.provider
-              ? [options.provider]
-              : getAllProviders();
-        return options.enabledProviders?.length
-          ? providers.filter((p) => options.enabledProviders!.includes(p.name))
-          : providers;
-      },
+      providers: () => configuredApiProviders(options),
       ownedSessions: () =>
         ownedApiSessions(supervisor, options.sessionMetadataService),
       hiddenProjects: (username) => projectAppStore.hiddenProjectIds(username),

@@ -17,6 +17,7 @@ import {
 } from "../sessions/catalog-types.js";
 import type { RetainedSessionQuery } from "../services/retained-session-query.js";
 import type { AgentProvider } from "../sdk/providers/types.js";
+import { getAllProviders } from "../sdk/providers/index.js";
 import type { ApiSession } from "./contracts.js";
 import type { CoreApiSources } from "./service.js";
 import { apiSessionState } from "./owned-sessions.js";
@@ -26,6 +27,22 @@ import {
   isClaudeProviderName,
   isYaSessionId,
 } from "@yep-anywhere/shared";
+
+/** The injected provider, or every registered one, narrowed to those enabled. */
+export function configuredApiProviders(options: {
+  provider?: AgentProvider | null;
+  enabledProviders?: string[];
+}) {
+  const providers =
+    options.provider === null
+      ? []
+      : options.provider
+        ? [options.provider]
+        : getAllProviders();
+  return options.enabledProviders?.length
+    ? providers.filter((p) => options.enabledProviders!.includes(p.name))
+    : providers;
+}
 
 export function productionApiSources(deps: {
   scanner: Pick<ProjectScanner, "readRetainedProjects">;
