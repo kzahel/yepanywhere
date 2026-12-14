@@ -3657,6 +3657,7 @@ export function createApp(options: AppOptions): AppResult {
     commands: apiCommands,
     ...productionApiSources({
       supervisor,
+      eventBus: options.eventBus,
       agentAuthRouter,
       scanner,
       sessions: retainedCollections,

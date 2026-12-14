@@ -570,6 +570,7 @@ export function peerGrantOperations(operations: readonly string[]) {
   if (
     result.some((op) =>
       [
+        "followSession",
         "conversation",
         "followConversation",
         "receipt",

@@ -371,6 +371,30 @@ Slow readers cannot accumulate repeated snapshots or keep observation alive
 after the one response has been selected. Clients own retry/backoff and should
 use bounded waiting rather than a tight zero-wait/error loop.
 
+### Session state following
+
+Implemented in revision `2026-12-14.1`: `GET
+/v0/servers/{serverId}/sessions/{sessionId}/follow` provides lightweight,
+transcript-free bounded following over canonical session detail (`sessionDetailSchema`).
+Without `after`, it returns current session detail, an `s1` cursor, and
+`changed=true`. Reissue with `after` and `waitMs` 0–4000 (default 4000) to wait
+for state (`launching`, `in-turn`, `waiting-input`, `background`, `compacting`,
+`idle`, `not-running`), settings, routing, or metadata changes without reading
+transcript files or consuming `ConversationSubscriptions` slots. Volatile
+`updatedAt`-only ticks are excluded from the cursor so file writes during an
+active turn do not wake state waiters spuriously. Initial acquisition has a
+separate four-second deadline (total request lifetime at most eight seconds).
+
+`followSession` delegates authorization and launching-session visibility to
+`session`, requires the `session` grant on peers, registers no process viewer
+retention ref, and cancels all `EventBus` / `Process` / receipt listeners
+immediately on timeout, disconnect, or revocation. Cursors are stateless and
+server-scoped, so they survive server restarts cleanly. Unlike
+`followConversation`, each `followSession` request performs its own lightweight
+point read rather than sharing a coalesced conversation owner. Session state
+remains an observation, not proof of turn completion; read `/conversation` to
+inspect actual output.
+
 ## Session command authority
 
 Implemented in revision `2026-10-30.6`, behind **Agent session commands** in

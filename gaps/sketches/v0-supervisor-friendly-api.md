@@ -12,15 +12,16 @@ across Antigravity, Claude Code, and Codex.
 
 ### 1. Event-driven child-session wakeups and blocking multi-session wait
 
-Today `/v0/servers/{serverId}/sessions/{sessionId}/conversation/follow` caps
-`waitMs` at `4000` ms (`packages/server/src/core-api/conversation.ts`), watches
-only one session at a time, and does not always wake on `session.state`
-transitions (`background` / `compacting` -> `idle`) when `conversation.activity`
-is unchanged. Without a helper script, agents either sleep-poll in multi-minute
-LLM turn loops (slow to react and heavy on context) or write ad-hoc polling
-scripts in `/tmp`.
+*Partial progress (2026-12-14, revision `2026-12-14.1`):*
+`GET /v0/servers/{serverId}/sessions/{sessionId}/follow` now provides
+transcript-free bounded state following across local and peer sessions
+(covering `launching`, `in-turn`, `waiting-input`, `background`, `compacting`,
+`idle`, and `not-running`), avoiding `/conversation/follow` transcript I/O and
+`503 conversation_unavailable` under heavy build load. `ya-wait.py` uses it by
+default with an automatic fallback for older servers.
 
-Two complementary native mechanisms would eliminate client polling:
+Remaining longer-term options (if we ever want to eliminate client-side
+background wait loops altogether):
 
 - **Server-pushed parent wakeup (`notifyParentOn`):** Yep Anywhere already
   tracks parent/child `created_session` edges

@@ -901,3 +901,65 @@ it("resolves self at the access server for local commands and canonical receipts
   expect(b.starts()).toBe(0);
   expect((await a.app.request("/v0/servers/typo/projects")).status).toBe(404);
 });
+
+it("forwards followSession across peers, wakes on remote state transitions, and aborts on grant revocation", async () => {
+  const a = fixture("A"),
+    b = fixture("B");
+  const { grant } = connect(a, b);
+  let state = "in-turn";
+  const listeners = new Set<() => void>();
+  b.sources.sessions = async () => ({
+    items: [
+      {
+        id: "remote-s1",
+        projectId: "p",
+        provider: "codex",
+        title: "Remote worker",
+        updatedAt: "2026-12-14T08:00:00.000Z",
+        state,
+      },
+    ],
+  });
+  b.sources.subscribeSession = (_sessionId, onChange) => {
+    listeners.add(onChange);
+    return () => {
+      listeners.delete(onChange);
+    };
+  };
+
+  const initialRes = await a.app.request(
+    "/v0/servers/B/sessions/remote-s1/follow?waitMs=0",
+  );
+  expect(initialRes.status).toBe(200);
+  const initial = await initialRes.json();
+  expect(initial).toMatchObject({
+    changed: true,
+    session: { id: "remote-s1", state: "in-turn" },
+  });
+  expect(initial.cursor).toMatch(/^s1\.[a-f0-9]{64}$/);
+
+  // Wake on remote state transition
+  const pendingWake = a.app.request(
+    `/v0/servers/B/sessions/remote-s1/follow?after=${initial.cursor}&waitMs=4000`,
+  );
+  await vi.waitFor(() => expect(listeners.size).toBe(1));
+  state = "idle";
+  for (const listener of [...listeners]) listener();
+  const wokenRes = await pendingWake;
+  expect(wokenRes.status).toBe(200);
+  const woken = await wokenRes.json();
+  expect(woken).toMatchObject({
+    changed: true,
+    session: { id: "remote-s1", state: "idle" },
+  });
+  expect(listeners.size).toBe(0);
+
+  // Revoking peer grant aborts an active remote session follow and cleans up listeners
+  const pendingRevoke = a.app.request(
+    `/v0/servers/B/sessions/remote-s1/follow?after=${woken.cursor}&waitMs=4000`,
+  );
+  await vi.waitFor(() => expect(listeners.size).toBe(1));
+  b.directory.revoke(grant.id);
+  expect((await pendingRevoke).status).toBe(401);
+  expect(listeners.size).toBe(0);
+});

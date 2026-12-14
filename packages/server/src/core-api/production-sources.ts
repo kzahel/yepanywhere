@@ -1,4 +1,6 @@
 import { inspectApiSession } from "./session-inspection.js";
+import { createSessionStateSubscriber } from "./session-follow.js";
+import type { EventBus } from "../watcher/EventBus.js";
 import { describeBackingStore } from "./backing-store.js";
 import { selectionSchema } from "./selection-contracts.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -45,6 +47,7 @@ export function productionApiSources(deps: {
       Pick<AgentProvider, "getAvailableModels" | "getModelCatalogStatus">
     >)[];
   supervisor?: Pick<Supervisor, "getProcessForSession">;
+  eventBus?: Pick<EventBus, "subscribe">;
   agentAuthRouter?: Pick<AgentAuthRouter, "selection">;
   sessionState?: (sessionId: string) => string;
   ownedSessions?: () => readonly import("./contracts.js").ApiSession[];
@@ -340,6 +343,10 @@ export function productionApiSources(deps: {
         },
       }));
     },
+    subscribeSession: createSessionStateSubscriber({
+      supervisor: deps.supervisor,
+      eventBus: deps.eventBus,
+    }),
     hiddenProjects: deps.hiddenProjects,
   };
 }

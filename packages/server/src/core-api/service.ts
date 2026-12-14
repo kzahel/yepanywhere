@@ -12,6 +12,7 @@ import {
 import { relatedQuery } from "./relationship-graph-contracts.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
 import { receiptFollowQuery } from "./receipt-follow.js";
+import { followSession, sessionFollowQuery } from "./session-follow.js";
 import {
   attachmentUploadBody,
   attachmentUploadOffset,
@@ -45,6 +46,7 @@ import {
   apiSchema,
   operationIds,
   readOperationIds,
+  sessionDetailSchema,
   sessionSchema,
   serverMetadataSchema,
   type ApiServerMetadata,
@@ -106,6 +108,7 @@ export interface CoreApiSources {
     query: ConversationFollowQuery,
     signal?: AbortSignal,
   ): Promise<ApiConversationFollow>;
+  subscribeSession?(sessionId: string, onChange: () => void): () => void;
   hiddenProjects?(username: string): Promise<ReadonlySet<string>>;
 }
 export { CoreApiError } from "./errors.js";
@@ -795,6 +798,68 @@ export class CoreApi {
           nextCursor: null,
         };
         return { ...receipts, ...(related ? { related } : {}) };
+      }
+      case "followSession": {
+        const parsed = sessionFollowQuery.safeParse(input.query ?? {});
+        if (!parsed.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Invalid session follow cursor or waitMs",
+            400,
+          );
+        const sessionId = input.sessionId!;
+        const signal = input.signal;
+        const readSession = async () =>
+          sessionDetailSchema.parse(
+            await this.read("session", caller, {
+              ...input,
+              query: undefined,
+              http: undefined,
+              signal,
+            }),
+          );
+        const subscribe = (onChange: () => void) => {
+          const cleanups: Array<() => void> = [];
+          const releaseAll = () => {
+            for (const release of cleanups) {
+              try {
+                release();
+              } catch {
+                // Keep cleaning up remaining listeners.
+              }
+            }
+          };
+          try {
+            const unsubSession = this.sources.subscribeSession?.(
+              sessionId,
+              onChange,
+            );
+            if (unsubSession) cleanups.push(unsubSession);
+            const launch =
+              this.sources.commands?.store.launchingSession(sessionId);
+            if (launch) {
+              cleanups.push(
+                this.sources.commands!.store.subscribe(
+                  launch.receipt.id,
+                  () => {
+                    onChange();
+                  },
+                ),
+              );
+            }
+          } catch (error) {
+            releaseAll();
+            throw error;
+          }
+          return releaseAll;
+        };
+        return followSession(
+          this.serverId,
+          readSession,
+          subscribe,
+          parsed.data,
+          signal,
+        );
       }
       case "followConversation": {
         const parsed = followQuery.safeParse(input.query ?? {});
