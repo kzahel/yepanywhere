@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { routeWithDrain } from "./support/managed-routes.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 import {
   encodeVersionedServerCapabilities,
@@ -47,8 +48,11 @@ test("right pane discovers tool apps, resizes, parks and preserves typing", asyn
   await page.addInitScript(() => {
     localStorage.setItem("yep-anywhere-session-right-pane-enabled", "true");
   });
-  await page.route("**/api/version*", async (route) => {
-    const response = await route.fetch();
+  await routeWithDrain(page, "**/api/version*", async (route) => {
+    // Playwright's shared keep-alive agent can reuse a socket right as Node's
+    // 5s+1s server keepAliveTimeout closes it (~6s between reloads in CI
+    // 49319418109). Playwright's maxRetries retries only ECONNRESET.
+    const response = await route.fetch({ maxRetries: 1 });
     const metadata = await response.json();
     await route.fulfill({
       json: {
@@ -513,8 +517,8 @@ test("Apps settings explains wildcard hosting without a domain default", async (
   await page.route("**/api/artifacts/vhosts/links", (route) =>
     route.fulfill({ json: { tokens: { plan: "test-app-bearer" } } }),
   );
-  await page.route("**/api/version*", async (route) => {
-    const response = await route.fetch();
+  await routeWithDrain(page, "**/api/version*", async (route) => {
+    const response = await route.fetch({ maxRetries: 1 });
     await route.fulfill({
       json: {
         ...(await response.json()),
@@ -646,8 +650,8 @@ test("Apps saves on defocus without losing typing during a pending save", async 
       },
     ],
   };
-  await page.route("**/api/version*", async (route) => {
-    const response = await route.fetch();
+  await routeWithDrain(page, "**/api/version*", async (route) => {
+    const response = await route.fetch({ maxRetries: 1 });
     await route.fulfill({
       json: { ...(await response.json()), artifactViewer: config },
     });
