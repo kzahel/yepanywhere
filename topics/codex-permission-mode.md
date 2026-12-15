@@ -228,10 +228,11 @@ and URL payloads when their fields identify the mode unambiguously.
   Changing the mode can resolve a pending approval, and Bypass can grant it
   through the same permission checks. Accepting grants one call and sends
   empty content.
-- Empty confirmations and MCP tool calls marked
+- Empty confirmations and empty MCP tool forms marked
   `codex_requires_user_input: true` show the full server message in the
-  question panel. They require an explicit Allow or Decline choice even in
-  Bypass. Allow sends empty content.
+  question panel, with a fallback prompt when the message is blank. They
+  require an explicit Allow or Decline choice even in Bypass. Allow sends
+  empty content.
 - Forms with fields use the question panel and always require user input,
   including in Bypass. The first question includes the server's message,
   and each field includes its title and description when supplied. The
@@ -241,7 +242,8 @@ and URL payloads when their fields identify the mode unambiguously.
 - URL requests accept valid HTTP or HTTPS URLs with no embedded credentials.
   The question panel shows the full message and URL and requires an explicit
   Allow or Decline choice even in Bypass. Allow acknowledges the request
-  with null content.
+  with null content. Tagged URL requests require a non-empty elicitation
+  ID, and older untagged requests may omit it.
 
 Denial sends `decline` with null content. Interrupting a pending request
 sends `cancel` with null content. For an interrupted MCP tool approval, the

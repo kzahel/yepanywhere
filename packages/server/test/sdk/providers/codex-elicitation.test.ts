@@ -139,12 +139,23 @@ describe("Codex MCP elicitation", () => {
   it.each([
     [{ ...confirmation, message: longMessage }, "inventory", longMessage, {}],
     [
-      { ...confirmation, mode: undefined, serverName: undefined, turnId: null },
+      {
+        ...confirmation,
+        mode: undefined,
+        serverName: undefined,
+        turnId: null,
+        message: "  ",
+      },
       "MCP",
-      confirmation.message,
+      "Allow this MCP request?",
       {},
     ],
-    [explicitToolApproval, "inventory", explicitToolApproval.message, {}],
+    [
+      { ...explicitToolApproval, message: "" },
+      "inventory",
+      "Allow request from inventory?",
+      {},
+    ],
     [
       { ...urlRequest, url: longUrl, message: longMessage },
       "inventory (example.test)",
@@ -221,6 +232,55 @@ describe("Codex MCP elicitation", () => {
       await expect(handle(params, approving())).resolves.toEqual(cancelled);
     },
   );
+
+  it("allows a legacy URL request to omit the elicitation ID", async () => {
+    const params = { ...context, url: urlRequest.url };
+    const approve = approving({ decision: "Allow" });
+    await expect(handle(params, approve)).resolves.toEqual({
+      ...accepted,
+      content: null,
+    });
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      "AskUserQuestion",
+      expect.objectContaining({ url: params.url }),
+      expect.anything(),
+    );
+
+    const warn = expectWarning();
+    approve.mockClear();
+    for (const elicitationId of [123, " "]) {
+      await expect(
+        handle({ ...params, elicitationId }, approve),
+      ).resolves.toEqual(cancelled);
+    }
+    expect(approve).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves fields and interruption metadata for a tool requiring input", async () => {
+    const params = {
+      ...explicitToolApproval,
+      requestedSchema: form({ include: { type: "boolean" } }, ["include"])
+        .requestedSchema,
+    };
+    const approve = approving({ include: "Yes" });
+    await expect(handle(params, approve)).resolves.toEqual({
+      ...accepted,
+      content: { include: true },
+    });
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      "AskUserQuestion",
+      expect.objectContaining({
+        questions: [expect.objectContaining({ id: "include" })],
+      }),
+      expect.anything(),
+    );
+
+    const controller = new AbortController();
+    const pending = handle(params, approve, controller.signal);
+    controller.abort();
+    await expect(pending).resolves.toEqual(interrupted);
+  });
 
   it("maps every primitive form type and returns answers by field key", async () => {
     const properties = {
@@ -400,7 +460,10 @@ describe("Codex MCP elicitation", () => {
     ],
     ["unknown mode", { ...confirmation, mode: "unknown" }],
     ["missing URL", { ...urlRequest, url: undefined }],
-    ["missing URL request ID", { ...urlRequest, elicitationId: undefined }],
+    [
+      "tagged URL without request ID",
+      { ...urlRequest, elicitationId: undefined },
+    ],
     ["malformed URL", { ...urlRequest, url: "https://" }],
     ["relative URL", { ...urlRequest, url: "/authenticate" }],
     ["unsafe scheme", { ...urlRequest, url: "javascript:alert(1)" }],
@@ -571,15 +634,6 @@ describe("Codex MCP elicitation through Process", () => {
     ["plain confirmations", confirmation, "Allow", accepted],
     ["URLs", urlRequest, "Allow", { ...accepted, content: null }],
     ["tools requiring input", explicitToolApproval, "Decline", declined],
-    [
-      "tools requiring input that also supply fields",
-      {
-        ...explicitToolApproval,
-        requestedSchema: form({ extra: { type: "string" } }).requestedSchema,
-      },
-      "Allow",
-      accepted,
-    ],
   ])(
     "keeps %s pending in Bypass until the user answers",
     async (_name, params, decision, reply) => {

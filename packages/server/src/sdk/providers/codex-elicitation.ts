@@ -43,7 +43,7 @@ type Elicitation = {
   | { kind: "tool" }
   | { kind: "url" }
   | { kind: "confirmation"; isToolCall: boolean }
-  | { kind: "form"; fields: Field[] }
+  | { kind: "form"; fields: Field[]; isToolCall: boolean }
 );
 
 const DECISION_ID = "decision";
@@ -128,7 +128,11 @@ function parseElicitation(
 
   if (mode === "url") {
     const { url, elicitationId } = params;
-    if (typeof url !== "string" || !nonEmptyString(elicitationId))
+    if (
+      typeof url !== "string" ||
+      ((params.mode === "url" || elicitationId !== undefined) &&
+        !nonEmptyString(elicitationId))
+    )
       return undefined;
     const parsed = parseHttpUrl(url);
     if (!parsed) return undefined;
@@ -152,10 +156,29 @@ function parseElicitation(
     isRecord(meta) && meta.codex_approval_kind === "mcp_tool_call";
   const requiresUserInput =
     isToolCall && meta.codex_requires_user_input === true;
-  if (requiresUserInput || (!isToolCall && fields.length === 0)) {
+  if (fields.length === 0) {
+    if (isToolCall && !requiresUserInput) {
+      const toolName = nonEmptyString(meta.tool_name);
+      const args = meta.tool_params;
+      return {
+        kind: "tool",
+        toolName: server
+          ? `${server}:${toolName ?? "mcp_tool"}`
+          : (toolName ?? "McpTool"),
+        toolInput: isRecord(args)
+          ? args
+          : args !== undefined
+            ? { arguments: args }
+            : {},
+      };
+    }
+
+    const fallback = server
+      ? `Allow request from ${server}?`
+      : "Allow this MCP request?";
     const question = decisionQuestion(
       server ?? "MCP",
-      message,
+      message.trim() ? message : fallback,
       "Allow this request and continue",
       "Decline this request and continue",
     );
@@ -164,22 +187,6 @@ function parseElicitation(
       isToolCall,
       toolName: "AskUserQuestion",
       toolInput: { questions: [question], ...context },
-    };
-  }
-
-  if (isToolCall && fields.length === 0) {
-    const toolName = nonEmptyString(meta.tool_name);
-    const args = meta.tool_params;
-    return {
-      kind: "tool",
-      toolName: server
-        ? `${server}:${toolName ?? "mcp_tool"}`
-        : (toolName ?? "McpTool"),
-      toolInput: isRecord(args)
-        ? args
-        : args !== undefined
-          ? { arguments: args }
-          : {},
     };
   }
 
@@ -196,6 +203,7 @@ function parseElicitation(
       ...context,
     },
     fields,
+    isToolCall,
   };
 }
 
@@ -492,7 +500,7 @@ export async function handleCodexElicitation(
 
   const cancelled =
     elicitation.kind === "tool" ||
-    (elicitation.kind === "confirmation" && elicitation.isToolCall)
+    (elicitation.kind !== "url" && elicitation.isToolCall)
       ? INTERRUPTED_APPROVAL
       : CANCEL;
   if (signal.aborted) return cancelled;
