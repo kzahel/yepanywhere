@@ -281,6 +281,16 @@ describe("CodexProvider", () => {
   });
 
   describe("getAuthStatus", () => {
+    beforeEach(() => {
+      // Environment credentials bypass the CLI's login status check.
+      vi.stubEnv("OPENAI_API_KEY", undefined);
+      vi.stubEnv("CODEX_API_KEY", undefined);
+      vi.stubEnv("CODEX_ACCESS_TOKEN", undefined);
+      return () => {
+        vi.unstubAllEnvs();
+      };
+    });
+
     it("should return auth status object with required fields", async () => {
       const status = await provider.getAuthStatus();
 
