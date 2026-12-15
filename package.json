@@ -113,15 +113,15 @@
   },
   "yepAnywhere": {
     "codexCli": {
-      "expectedVersion": "0.175.0",
-      "compatibleThroughVersion": "0.175.0"
+      "expectedVersion": "0.177.4",
+      "compatibleThroughVersion": "0.177.4"
     },
     "claudeCode": {
-      "compatibleThroughVersion": "2.1.340",
-      "claudeAgentSdkVersion": "0.3.340"
+      "compatibleThroughVersion": "2.1.347",
+      "claudeAgentSdkVersion": "0.3.347"
     },
     "piCli": {
-      "compatibleThroughVersion": "1.8.0"
+      "compatibleThroughVersion": "1.10.0"
     },
     "grokCli": {
       "compatibleThroughVersion": "1.0.106"

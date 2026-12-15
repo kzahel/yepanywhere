@@ -15,7 +15,14 @@ import type { ThreadSource } from "./ThreadSource.js";
 import type { ThreadStartSource } from "./ThreadStartSource.js";
 import type { TurnEnvironmentParams } from "./TurnEnvironmentParams.js";
 
-export type ThreadStartParams = { model?: string | null, modelProvider?: string | null,
+export type ThreadStartParams = {
+/**
+ * Select MCP with true or native web search with false.
+ * If Apps is unavailable or managed settings require standalone search,
+ * Core uses native routing, including its existing hosted fallback.
+ * Omit to use existing routing.
+ */
+useSearchMcp?: boolean | null, model?: string | null, modelProvider?: string | null,
 /**
  * Allow a provider with an authoritative static model catalog to replace an unavailable
  * requested model with its default.

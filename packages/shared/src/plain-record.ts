@@ -7,3 +7,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null;
 }
+
+/** Whether every named field of a record holds a string. */
+export function hasStringFields(
+  value: Record<string, unknown>,
+  ...fields: string[]
+): boolean {
+  return fields.every((field) => typeof value[field] === "string");
+}

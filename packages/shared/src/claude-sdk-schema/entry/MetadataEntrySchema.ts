@@ -222,6 +222,41 @@ export const MetadataEntrySchema = z.union([
     sessionId: SessionIdSchema,
     hash: z.string(),
   }),
+  // Claude Code 2.1.341+: per-response data-flow bookkeeping. Records seen so
+  // far carry only `response_id`; keep them opaque.
+  z.object({
+    type: z.literal("data-flow-records"),
+    sessionId: SessionIdSchema,
+    records: z.array(z.unknown()),
+  }),
+  // Claude Code 2.1.341+: incremental file-history backup, a sibling of
+  // `file-history-snapshot`.
+  z.object({
+    type: z.literal("file-history-delta"),
+    messageId: z.string(),
+    snapshotMessageId: z.string(),
+    trackingPath: z.string(),
+    backup: z.unknown(),
+    timestamp: z.string(),
+  }),
+  // First line of a forked subagent transcript: the parent context it
+  // inherited, by reference.
+  z.object({
+    type: z.literal("fork-context-ref"),
+    agentId: z.string(),
+    parentSessionId: z.string(),
+    parentLastUuid: z.string(),
+    contextLength: z.number(),
+  }),
+  // Claude Code 2.1.341+: lineage to the sessions this one was derived from
+  // (for example `via: "compact"`).
+  z.object({
+    type: z.literal("derived-from"),
+    sessionId: SessionIdSchema,
+    sessions: z.array(
+      z.object({ type: z.string(), id: z.string(), via: z.string() }),
+    ),
+  }),
   CustomTitleEntrySchema,
   AiTitleEntrySchema,
   LastPromptEntrySchema,

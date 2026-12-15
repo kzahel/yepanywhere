@@ -174,7 +174,7 @@ The executable sources are deterministic test dependencies:
   stays off YA's ordinary development PATH. This pin does not upgrade or select
   the user's installed Codex runtime.
 
-- Pi 1.8.0 and OpenCode 1.19.6: exact nested npm
+- Pi 1.10.0 and OpenCode 1.19.6: exact nested npm
   test dependencies, including platform-native optional binaries where needed.
   The executable package is an explicit workspace so the full pnpm audit
   includes its dependency graph. Gemini CLI is no longer installed or tested;

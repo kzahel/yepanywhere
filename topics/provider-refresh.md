@@ -87,7 +87,16 @@ its runtime leases, verification, and cache-generation contract.
 
 ## Pi
 
-On 2026-12-09 Pi 1.8.0 passed the installed RPC discovery and effort-retry
+On 2026-12-15 Pi 1.10.0 (covering 1.9.x) passed the zero-token RPC
+contract, the effort-retry test and the pinned native scenarios (10).
+Against 1.8.0, `dist/modes/rpc` and the session manager are identical,
+sessions stay format v3, and `dist/cli.js` remains beside the bundle bin.
+The extension API only adds pending-namespace registration. Upstream adds
+a `model` system-prompt section, GPT-6.3 Astra and llama.cpp thinking
+levels; the 1.10.0 `codemode` break affects tool-registering extensions,
+and YA's extension registers a command. No adapter change.
+
+Previous refresh, 2026-12-09: Pi 1.8.0 passed the installed RPC discovery and effort-retry
 checks. Its new `usage` entry lets extensions record model use outside the
 conversation. YA follows the entry's parent link when walking the active
 branch and displays the surrounding messages. The entry itself adds no
@@ -211,7 +220,19 @@ Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
 
-On 2026-12-09 the installed CLI and reference source matched 0.175.0
+On 2026-12-15 the installed CLI and npm latest are 0.177.4
+(`rust-v0.177.4`, `50c90d2e92`). The regenerated subset adds optional
+`useSearchMcp` on thread start, resume and fork, optional `outputSchema`
+on dynamic tool specs, optional `httpUrl` on MCP server status, and a
+nullable `clientTurnId` on `Turn`; image-generation input paths become
+`LegacyAppPathString`. YA sends and reads none of these. A no-turn
+`model/list` returns 14 models (two hidden) with GPT-6.3 Astra the
+default at medium effort, already in `PREFERRED_MODEL_ORDER`. GPT-6.3
+Astra advertises a new `persistent` effort; `getModelEffortLevels()`
+filters it out, so YA's picker does not offer it. Offering it is a design
+refresh. Native scenarios: Codex (14) and Codex OSS (6) pass on Linux with scripted model responses; no model turn ran.
+
+Previous refresh, 2026-12-09: the installed CLI and reference source matched 0.175.0
 (`e238de1bcd`). A no-turn `model/list` returned eleven models, with
 GPT-6.2 Sol selected by default. The generated subset gained
 `PromptWellbeingResult` on assistant moderation and optional image metadata.
@@ -1420,7 +1441,29 @@ protocol files had changed.
 
 ## Claude
 
-The 2026-12-09 refresh pairs the user's Claude Code 2.1.340 with exact
+The 2026-12-15 refresh pairs Claude Code 2.1.347 with exact agent SDK
+0.3.347 (npm `latest` and `next`) and `@anthropic-ai/sdk` 1.21.0, which
+no YA source imports. The SDK message union, query control methods and
+hook events are unchanged. No-turn handshakes before and after return the
+same 14 models and 95 command names with only description text changed;
+native `goal` and `loop` remain. Native scenarios: the Claude scenarios (14) pass; no model turn ran. Existing provider-host workers must restart to load the SDK.
+
+New option `settingsDelivery` (`'argv'` default, `'initialize'` sends
+inline settings over stdin and makes every control request wait for the
+CLI's acknowledgement) is announced to flip its default. With YA's inline
+`settings` and explicit executable the CLI now prints
+`CLAUDE_SDK_SETTINGS_ARGV_DEPRECATED`. YA leaves the option unset; the
+default flip is the next trigger, and adopting `'initialize'` needs the
+SSH and sandbox `spawnClaudeCodeProcess` paths tested first.
+
+Claude Code 2.1.341+ writes four record types the transcript schema
+rejected: `data-flow-records`, `file-history-delta`, `derived-from`
+(compaction lineage) and `fork-context-ref` (first line of a forked
+subagent transcript). The schema accepts them as metadata without adding
+conversation rows. All 91,028 lines of 108 recent local transcripts
+validate.
+
+The previous refresh, 2026-12-09, paired the user's Claude Code 2.1.340 with exact
 agent SDK 0.3.340 (npm `next` at audit time). The SDK handshake returned
 14 model options and advertised native `goal` and `loop`. The SDK message
 union stayed the same. The new Interrupt hook, permission decision
@@ -2719,9 +2762,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.340` | `latest` 0.3.337, `next` 0.3.340 | Claude Code 2.1.340 |
-| `@anthropic-ai/sdk` | `1.18.0` | `1.18.0` | Claude SDK peer |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.347` | `latest`/`next` 0.3.347 | Claude Code 2.1.347 |
+| `@anthropic-ai/sdk` | `1.21.0` | `1.21.0` | Claude SDK peer |
 | `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
-| `@agentclientprotocol/sdk` | `2.13.2` | `2.13.2` | ACP client for Grok/Gemini |
+| `@agentclientprotocol/sdk` | `2.13.2` | `2.15.0` | ACP client for Grok/Gemini (not refreshed) |
 
-Versions checked 2026-12-09.
+Versions checked 2026-12-15.

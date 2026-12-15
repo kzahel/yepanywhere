@@ -25,6 +25,8 @@ import type {
 import type { CodexAsyncUserInputQuestion } from "./codex-schema/session.js";
 import type { CapabilityRestrictionSummary } from "./transcript/capabilityRestriction.js";
 import { isUrlProjectId, type UrlProjectId } from "./projectId.js";
+import { isClaudeMetadataEntry } from "./claude-metadata-entry.js";
+import { hasStringFields } from "./plain-record.js";
 import type {
   EffortLevel,
   PermissionMode,
@@ -1053,13 +1055,6 @@ function isAppContentBlock(value: unknown): value is AppContentBlock {
   }
 }
 
-function hasStringFields(
-  value: Record<string, unknown>,
-  ...fields: string[]
-): boolean {
-  return fields.every((field) => typeof value[field] === "string");
-}
-
 function isAppSystemEntry(value: Record<string, unknown>): boolean {
   if (value.subtype === undefined) {
     return (
@@ -1175,132 +1170,6 @@ function isQueueOperationEntry(value: Record<string, unknown>): boolean {
   return value.content === undefined || isAppContent(value.content);
 }
 
-function isMetadataEntry(value: Record<string, unknown>): boolean {
-  switch (value.type) {
-    case "session-owner":
-      return hasStringFields(
-        value,
-        "sessionId",
-        "accountUuid",
-        "organizationUuid",
-      );
-    case "tools-used":
-      return (
-        typeof value.sessionId === "string" &&
-        Array.isArray(value.tools) &&
-        value.tools.every((tool) => typeof tool === "string")
-      );
-    case "api-request":
-      return hasStringFields(
-        value,
-        "sessionId",
-        "id",
-        "timestamp",
-        "shapeHash",
-      );
-    case "api-request-shape":
-      return hasStringFields(value, "sessionId", "shapeHash", "timestamp");
-    case "api-request-blob":
-      return hasStringFields(value, "sessionId", "hash");
-    case "api-request-route":
-      return hasStringFields(value, "sessionId", "provider");
-    case "custom-title":
-      return hasStringFields(value, "sessionId", "customTitle");
-    case "ai-title":
-      return hasStringFields(value, "sessionId", "aiTitle");
-    case "last-prompt":
-      return (
-        typeof value.sessionId === "string" &&
-        (typeof value.lastPrompt === "string" ||
-          typeof value.leafUuid === "string")
-      );
-    case "permission-mode":
-      return hasStringFields(value, "sessionId", "permissionMode");
-    case "task-summary":
-      return hasStringFields(value, "sessionId", "summary", "timestamp");
-    case "tag":
-      return hasStringFields(value, "sessionId", "tag");
-    case "agent-name":
-      return hasStringFields(value, "sessionId", "agentName");
-    case "agent-color":
-      return hasStringFields(value, "sessionId", "agentColor");
-    case "agent-setting":
-      return hasStringFields(value, "sessionId", "agentSetting");
-    case "pr-link":
-      return (
-        hasStringFields(
-          value,
-          "sessionId",
-          "prUrl",
-          "prRepository",
-          "timestamp",
-        ) && typeof value.prNumber === "number"
-      );
-    case "mode":
-      return (
-        typeof value.sessionId === "string" &&
-        (value.mode === "coordinator" || value.mode === "normal")
-      );
-    case "worktree-state":
-      return (
-        typeof value.sessionId === "string" &&
-        (value.worktreeSession === null ||
-          isUnknownRecord(value.worktreeSession))
-      );
-    case "content-replacement":
-      return (
-        typeof value.sessionId === "string" && Array.isArray(value.replacements)
-      );
-    case "attribution-snapshot":
-      return (
-        hasStringFields(value, "messageId", "surface") &&
-        isUnknownRecord(value.fileStates)
-      );
-    case "speculation-accept":
-      return (
-        typeof value.timestamp === "string" &&
-        typeof value.timeSavedMs === "number" &&
-        Number.isFinite(value.timeSavedMs)
-      );
-    case "marble-origami-commit":
-      return hasStringFields(
-        value,
-        "sessionId",
-        "collapseId",
-        "summaryUuid",
-        "summaryContent",
-        "summary",
-        "firstArchivedUuid",
-        "lastArchivedUuid",
-      );
-    case "marble-origami-snapshot":
-      return (
-        typeof value.sessionId === "string" &&
-        Array.isArray(value.staged) &&
-        typeof value.armed === "boolean" &&
-        typeof value.lastSpawnTokens === "number"
-      );
-    case "atis-latch":
-      return hasStringFields(value, "sessionId", "atis");
-    case "cost-state":
-      return (
-        typeof value.sessionId === "string" &&
-        typeof value.totalCostUSD === "number" &&
-        typeof value.totalAPIDuration === "number" &&
-        typeof value.totalAPIDurationWithoutRetries === "number" &&
-        typeof value.totalToolDuration === "number" &&
-        typeof value.totalLinesAdded === "number" &&
-        typeof value.totalLinesRemoved === "number" &&
-        typeof value.totalDuration === "number" &&
-        typeof value.startTime === "number" &&
-        isUnknownRecord(value.modelUsage) &&
-        typeof value.hasUnknownModelCost === "boolean"
-      );
-    default:
-      return false;
-  }
-}
-
 export function isAppMessage(value: unknown): value is AppMessage {
   if (!isUnknownRecord(value) || typeof value.type !== "string") return false;
 
@@ -1329,7 +1198,7 @@ export function isAppMessage(value: unknown): value is AppMessage {
     case "queue-operation":
       return isQueueOperationEntry(value);
     default:
-      return isMetadataEntry(value);
+      return isClaudeMetadataEntry(value);
   }
 }
 

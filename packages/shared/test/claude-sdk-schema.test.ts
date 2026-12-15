@@ -21,6 +21,41 @@ describe("Claude SDK schema", () => {
     ).toEqual(route);
   });
 
+  it("accepts Claude Code 2.1.341+ bookkeeping records", () => {
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    for (const entry of [
+      {
+        type: "data-flow-records",
+        v: 1,
+        sessionId,
+        records: [{ response_id: "msg_fixture" }],
+      },
+      {
+        type: "file-history-delta",
+        messageId: "m1",
+        snapshotMessageId: "m0",
+        trackingPath: "src/a.ts",
+        backup: { backupFileName: "a@v2", version: 2 },
+        timestamp: "2026-12-15T00:00:00.000Z",
+      },
+      {
+        type: "derived-from",
+        v: 1,
+        sessionId,
+        sessions: [{ type: "claude_code_session", id: "s0", via: "compact" }],
+      },
+      {
+        type: "fork-context-ref",
+        agentId: "a1",
+        parentSessionId: sessionId,
+        parentLastUuid: "22222222-2222-4222-8222-222222222222",
+        contextLength: 278,
+      },
+    ]) {
+      expect(ClaudeSessionEntrySchema.safeParse(entry).success).toBe(true);
+    }
+  });
+
   it("parses session_state_changed system entries", () => {
     const result = ClaudeSessionEntrySchema.safeParse({
       type: "system",
