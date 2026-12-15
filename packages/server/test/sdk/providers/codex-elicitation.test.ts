@@ -34,6 +34,10 @@ const toolApproval = {
     persist: ["session", "always"],
   },
 } satisfies McpServerElicitationRequestParams;
+const explicitToolApproval = {
+  ...toolApproval,
+  _meta: { ...toolApproval._meta, codex_requires_user_input: true },
+} satisfies McpServerElicitationRequestParams;
 const urlRequest = {
   ...context,
   mode: "url",
@@ -85,7 +89,7 @@ function expectWarning() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Codex MCP elicitation", () => {
-  it("bridges tool approvals with a concise argument preview and one-off acceptance", async () => {
+  it("passes only tool arguments for one-off approvals", async () => {
     const approve = approving({ persist: "always" });
     const signal = new AbortController().signal;
     await expect(
@@ -93,26 +97,18 @@ describe("Codex MCP elicitation", () => {
     ).resolves.toEqual(accepted);
     expect(approve).toHaveBeenCalledExactlyOnceWith(
       "inventory:lookup",
-      {
-        ...context,
-        message: toolApproval.message,
-        summary: '{"sku":"419"}',
-        toolName: "lookup",
-        arguments: { sku: "419" },
-        description: "Find an inventory record",
-      },
+      { sku: "419" },
       { signal, permissionMode: "bypassPermissions" },
     );
-    const input = approve.mock.calls[0]?.[1] as Record<string, unknown>;
-    expect(Object.keys(input)[0]).toBe("summary");
   });
 
   it.each([
-    ["inventory", "inventory:mcp_tool"],
-    [undefined, "McpTool"],
+    ["inventory", " ", undefined, "inventory:mcp_tool", {}],
+    [undefined, " ", null, "McpTool", { arguments: null }],
+    ["", "lookup", ["419"], "lookup", { arguments: ["419"] }],
   ])(
-    "falls back for missing tool names on %s",
-    async (serverName, expectedName) => {
+    "handles missing tool names or non-object arguments (case %#)",
+    async (serverName, name, args, expectedName, expectedInput) => {
       const approve = approving();
       await expect(
         handle(
@@ -121,8 +117,8 @@ describe("Codex MCP elicitation", () => {
             serverName,
             _meta: {
               codex_approval_kind: "mcp_tool_call",
-              tool_name: " ",
-              tool_description: "Look up a record",
+              tool_name: name,
+              tool_params: args,
             },
           },
           approve,
@@ -130,34 +126,47 @@ describe("Codex MCP elicitation", () => {
       ).resolves.toEqual(accepted);
       expect(approve).toHaveBeenCalledWith(
         expectedName,
-        expect.objectContaining({ summary: "Look up a record" }),
+        expectedInput,
         expect.anything(),
       );
     },
   );
 
+  const longMessage = "Review this MCP request carefully before continuing. "
+    .repeat(4)
+    .trim();
+  const longUrl = `${urlRequest.url}&state=${"a".repeat(140)}`;
   it.each([
-    [confirmation, "inventory:elicitation", {}],
+    [{ ...confirmation, message: longMessage }, "inventory", longMessage, {}],
     [
       { ...confirmation, mode: undefined, serverName: undefined, turnId: null },
-      "McpElicitation",
+      "MCP",
+      confirmation.message,
       {},
     ],
-    [urlRequest, "inventory:url", null],
+    [explicitToolApproval, "inventory", explicitToolApproval.message, {}],
+    [
+      { ...urlRequest, url: longUrl, message: longMessage },
+      "inventory (example.test)",
+      `${longMessage}\n\n${longUrl}`,
+      null,
+    ],
     [
       {
         ...urlRequest,
         mode: undefined,
         serverName: "",
-        url: "http://example.test/",
+        message: "",
+        url: "http://example.test:8080/",
       },
-      "McpUrl",
+      "example.test:8080",
+      "http://example.test:8080/",
       null,
     ],
   ])(
-    "accepts tagged and legacy confirmations and URLs (case %#)",
-    async (params, name, content) => {
-      const approve = approving();
+    "asks for a choice with the full confirmation or URL (case %#)",
+    async (params, header, question, content) => {
+      const approve = approving({ decision: "Allow" });
       await expect(handle(params, approve)).resolves.toEqual({
         ...accepted,
         content,
@@ -167,9 +176,38 @@ describe("Codex MCP elicitation", () => {
           ? { url: params.url, elicitationId: params.elicitationId }
           : {};
       expect(approve).toHaveBeenCalledWith(
-        name,
+        "AskUserQuestion",
         expect.objectContaining({
           ...details,
+          questions: [
+            {
+              id: "decision",
+              header,
+              question,
+              multiSelect: false,
+              isOther: false,
+              options:
+                content === null
+                  ? [
+                      {
+                        label: "Allow",
+                        description:
+                          "Continue after reviewing or opening this URL",
+                      },
+                      { label: "Decline", description: "Decline this request" },
+                    ]
+                  : [
+                      {
+                        label: "Allow",
+                        description: "Allow this request and continue",
+                      },
+                      {
+                        label: "Decline",
+                        description: "Decline this request and continue",
+                      },
+                    ],
+            },
+          ],
           message: params.message,
           threadId: params.threadId,
           turnId: params.turnId,
@@ -177,13 +215,22 @@ describe("Codex MCP elicitation", () => {
         }),
         expect.anything(),
       );
+      await expect(
+        handle(params, approving({ decision: "Decline" })),
+      ).resolves.toEqual(declined);
+      await expect(handle(params, approving())).resolves.toEqual(cancelled);
     },
   );
 
   it("maps every primitive form type and returns answers by field key", async () => {
     const properties = {
-      note: { type: "string", title: "Details", minLength: 2 },
-      active: { type: "boolean" },
+      note: {
+        type: "string",
+        title: "Details",
+        description: "Explain the change",
+        minLength: 2,
+      },
+      active: { type: "boolean", title: "Active?", description: "Active?" },
       archived: { type: "boolean" },
       price: { type: "number", minimum: 0, maximum: 100 },
       count: { type: "integer" },
@@ -250,13 +297,14 @@ describe("Codex MCP elicitation", () => {
         questions: expect.arrayContaining([
           expect.objectContaining({
             id: "note",
-            question: "Details",
+            question: `${confirmation.message}\n\nDetails — Explain the change`,
             multiSelect: false,
             isOther: true,
             options: [],
           }),
           expect.objectContaining({
             id: "active",
+            question: "Active?",
             multiSelect: false,
             isOther: false,
             options: [
@@ -357,6 +405,17 @@ describe("Codex MCP elicitation", () => {
     ["relative URL", { ...urlRequest, url: "/authenticate" }],
     ["unsafe scheme", { ...urlRequest, url: "javascript:alert(1)" }],
     ["non-HTTP scheme", { ...urlRequest, url: "file:///private/auth" }],
+    [
+      "URL username and password",
+      { ...urlRequest, url: "https://user:pass@evil.test/authorize" },
+    ],
+    [
+      "URL username resembling a host",
+      {
+        ...urlRequest,
+        url: "https://accounts.example.com@evil.test/authorize",
+      },
+    ],
     ["required field absent", form({}, ["value"])],
     ["inherited required field", form({}, ["toString"])],
     ["malformed required", form({ value: { type: "string" } }, "value")],
@@ -396,6 +455,7 @@ describe("Codex MCP elicitation", () => {
 
   it.each([
     ["tool", toolApproval, interrupted],
+    ["tool requiring explicit input", explicitToolApproval, interrupted],
     ["confirmation", confirmation, cancelled],
     ["form", form({ value: { type: "string" } }), cancelled],
     ["URL", urlRequest, cancelled],
@@ -444,7 +504,14 @@ describe("Codex MCP elicitation through Process", () => {
       sessionId: "sess-1",
       provider: "codex",
       idleTimeoutMs: 100,
-      permissions: { deny: ["inventory:blocked(*)", "AskUserQuestion(*)"] },
+      permissions: {
+        allow: ["inventory:lookup(*allow-listed*)"],
+        deny: [
+          "inventory:blocked(*)",
+          "inventory:lookup(*deny-listed*)",
+          "AskUserQuestion(*)",
+        ],
+      },
       interruptFn: async () => true,
     });
   }
@@ -498,6 +565,74 @@ describe("Codex MCP elicitation through Process", () => {
       ...accepted,
       content: { include: false },
     });
+  });
+
+  it.each([
+    ["plain confirmations", confirmation, "Allow", accepted],
+    ["URLs", urlRequest, "Allow", { ...accepted, content: null }],
+    ["tools requiring input", explicitToolApproval, "Decline", declined],
+    [
+      "tools requiring input that also supply fields",
+      {
+        ...explicitToolApproval,
+        requestedSchema: form({ extra: { type: "string" } }).requestedSchema,
+      },
+      "Allow",
+      accepted,
+    ],
+  ])(
+    "keeps %s pending in Bypass until the user answers",
+    async (_name, params, decision, reply) => {
+      const process = createProcess();
+      process.setPermissionMode("bypassPermissions");
+      const pending = handle(
+        params,
+        process.handleToolApproval.bind(process),
+        new AbortController().signal,
+        "bypassPermissions",
+      );
+      const question = process.getPendingInputRequest();
+      expect(question).toMatchObject({
+        type: "question",
+        toolName: "AskUserQuestion",
+      });
+      expect(
+        process.respondToInput(question!.id, "approve", { decision }),
+      ).toBe(true);
+      await expect(pending).resolves.toEqual(reply);
+    },
+  );
+
+  it("matches MCP allow and deny patterns against arguments alone", async () => {
+    const process = createProcess();
+    const approve = process.handleToolApproval.bind(process);
+    const withArgs = (sku: string) => ({
+      ...toolApproval,
+      message: "allow-listed deny-listed",
+      _meta: {
+        ...toolApproval._meta,
+        tool_description: "allow-listed deny-listed",
+        tool_params: { sku },
+      },
+    });
+
+    const pending = handle(withArgs("419"), approve);
+    const request = process.getPendingInputRequest();
+    expect(request).toMatchObject({
+      type: "tool-approval",
+      toolInput: { sku: "419" },
+    });
+    expect(process.respondToInput(request!.id, "deny")).toBe(true);
+    await expect(pending).resolves.toEqual(declined);
+
+    await expect(handle(withArgs("allow-listed"), approve)).resolves.toEqual(
+      accepted,
+    );
+    process.setPermissionMode("bypassPermissions");
+    await expect(handle(withArgs("deny-listed"), approve)).resolves.toEqual(
+      declined,
+    );
+    expect(process.getPendingInputRequest()).toBeNull();
   });
 
   it("marks a stopped turn as interrupted even when the session signal remains live", async () => {

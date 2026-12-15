@@ -40,10 +40,13 @@ type Elicitation = {
   toolName: string;
   toolInput: Record<string, unknown>;
 } & (
-  | { kind: "tool" | "confirmation" | "url" }
+  | { kind: "tool" }
+  | { kind: "url" }
+  | { kind: "confirmation"; isToolCall: boolean }
   | { kind: "form"; fields: Field[] }
 );
 
+const DECISION_ID = "decision";
 const CANCEL: Response = { action: "cancel", content: null, _meta: null };
 const DECLINE: Response = { action: "decline", content: null, _meta: null };
 const INTERRUPTED_APPROVAL: Response = {
@@ -68,13 +71,35 @@ function getMode(params: Record<string, unknown>): unknown {
   return undefined;
 }
 
-function isHttpUrl(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^https?:\/\/[^/\\\s]/i.test(value) &&
-    !/\s/.test(value) &&
-    URL.canParse(value)
-  );
+function parseHttpUrl(value: string): URL | undefined {
+  if (!/^https?:\/\/[^/\\\s]/i.test(value) || /\s/.test(value))
+    return undefined;
+  try {
+    const parsed = new URL(value);
+    if (parsed.username || parsed.password) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+function decisionQuestion(
+  header: string,
+  question: string,
+  allowDescription: string,
+  declineDescription: string,
+): Question {
+  return {
+    id: DECISION_ID,
+    header,
+    question,
+    options: [
+      { label: "Allow", description: allowDescription },
+      { label: "Decline", description: declineDescription },
+    ],
+    multiSelect: false,
+    isOther: false,
+  };
 }
 
 function parseElicitation(
@@ -103,55 +128,74 @@ function parseElicitation(
 
   if (mode === "url") {
     const { url, elicitationId } = params;
-    if (!isHttpUrl(url) || !nonEmptyString(elicitationId)) return undefined;
+    if (typeof url !== "string" || !nonEmptyString(elicitationId))
+      return undefined;
+    const parsed = parseHttpUrl(url);
+    if (!parsed) return undefined;
+    const question = decisionQuestion(
+      server ? `${server} (${parsed.host})` : parsed.host,
+      message.trim() ? `${message}\n\n${url}` : url,
+      "Continue after reviewing or opening this URL",
+      "Decline this request",
+    );
     return {
       kind: "url",
-      toolName: server ? `${server}:url` : "McpUrl",
-      toolInput: { url, ...context, elicitationId },
+      toolName: "AskUserQuestion",
+      toolInput: { questions: [question], ...context, url, elicitationId },
     };
   }
 
   const fields = parseFields(params.requestedSchema);
   if (!fields) return undefined;
-  if (fields.length > 0) {
+  const meta = params._meta;
+  const isToolCall =
+    isRecord(meta) && meta.codex_approval_kind === "mcp_tool_call";
+  const requiresUserInput =
+    isToolCall && meta.codex_requires_user_input === true;
+  if (requiresUserInput || (!isToolCall && fields.length === 0)) {
+    const question = decisionQuestion(
+      server ?? "MCP",
+      message,
+      "Allow this request and continue",
+      "Decline this request and continue",
+    );
     return {
-      kind: "form",
+      kind: "confirmation",
+      isToolCall,
       toolName: "AskUserQuestion",
-      toolInput: {
-        questions: fields.map(({ question }) => question),
-        ...context,
-      },
-      fields,
+      toolInput: { questions: [question], ...context },
     };
   }
 
-  const meta = params._meta;
-  if (isRecord(meta) && meta.codex_approval_kind === "mcp_tool_call") {
-    const toolName = nonEmptyString(meta.tool_name) ?? "mcp_tool";
-    const description = nonEmptyString(meta.tool_description);
+  if (isToolCall && fields.length === 0) {
+    const toolName = nonEmptyString(meta.tool_name);
     const args = meta.tool_params;
-    const preview = args == null ? undefined : JSON.stringify(args);
-    const hasArguments = preview && preview !== "{}" && preview !== "[]";
     return {
       kind: "tool",
-      toolName: server ? `${server}:${toolName}` : "McpTool",
-      toolInput: {
-        summary: (hasArguments ? preview : (description ?? "once")).slice(
-          0,
-          90,
-        ),
-        ...context,
-        toolName,
-        arguments: args,
-        description,
-      },
+      toolName: server
+        ? `${server}:${toolName ?? "mcp_tool"}`
+        : (toolName ?? "McpTool"),
+      toolInput: isRecord(args)
+        ? args
+        : args !== undefined
+          ? { arguments: args }
+          : {},
     };
   }
 
+  const first = fields[0]?.question;
+  const prompt = nonEmptyString(message);
+  if (first && prompt && !first.question.includes(prompt)) {
+    first.question = `${message}\n\n${first.question}`;
+  }
   return {
-    kind: "confirmation",
-    toolName: server ? `${server}:elicitation` : "McpElicitation",
-    toolInput: context,
+    kind: "form",
+    toolName: "AskUserQuestion",
+    toolInput: {
+      questions: fields.map(({ question }) => question),
+      ...context,
+    },
+    fields,
   };
 }
 
@@ -278,13 +322,15 @@ function parseField(
     !key || key.startsWith(":") || Object.hasOwn(Object.prototype, key)
       ? `:${key}`
       : key;
+  const title = nonEmptyString(schema.title);
+  const description = nonEmptyString(schema.description);
   const question: Question = {
     id,
-    header: nonEmptyString(schema.title) ?? (key || "Question"),
+    header: title ?? (key || "Question"),
     question:
-      nonEmptyString(schema.title) ??
-      nonEmptyString(schema.description) ??
-      (key || "Question"),
+      title && description && title !== description
+        ? `${title} — ${description}`
+        : (title ?? description ?? (key || "Question")),
     isOther: false,
     multiSelect: false,
     options: [],
@@ -384,6 +430,10 @@ function parseField(
   }
 }
 
+function singleAnswer(answer: unknown): unknown {
+  return Array.isArray(answer) && answer.length === 1 ? answer[0] : answer;
+}
+
 function buildContent(
   fields: Field[],
   updatedInput: unknown,
@@ -398,11 +448,7 @@ function buildContent(
       if (field.required) return undefined;
       continue;
     }
-    const rawAnswer = answers[id];
-    const answer =
-      !multiSelect && Array.isArray(rawAnswer) && rawAnswer.length === 1
-        ? rawAnswer[0]
-        : rawAnswer;
+    const answer = multiSelect ? answers[id] : singleAnswer(answers[id]);
     const value = field.decode(answer);
     if (value === undefined) return undefined;
     entries.push([field.key, value]);
@@ -444,7 +490,11 @@ export async function handleCodexElicitation(
     return CANCEL;
   }
 
-  const cancelled = elicitation.kind === "tool" ? INTERRUPTED_APPROVAL : CANCEL;
+  const cancelled =
+    elicitation.kind === "tool" ||
+    (elicitation.kind === "confirmation" && elicitation.isToolCall)
+      ? INTERRUPTED_APPROVAL
+      : CANCEL;
   if (signal.aborted) return cancelled;
   if (!options.onToolApproval) return DECLINE;
 
@@ -476,12 +526,26 @@ export async function handleCodexElicitation(
   if (!result) return DECLINE;
   if (result.behavior !== "allow") return DECLINE;
 
-  const content =
-    elicitation.kind === "form"
-      ? buildContent(elicitation.fields, result.updatedInput)
-      : elicitation.kind === "url"
-        ? null
-        : {};
+  if (elicitation.kind === "tool") {
+    return { action: "accept", content: {}, _meta: null };
+  }
+  if (elicitation.kind === "confirmation" || elicitation.kind === "url") {
+    const input = result.updatedInput;
+    const answers = isRecord(input) ? input.answers : undefined;
+    const decision =
+      isRecord(answers) && Object.hasOwn(answers, DECISION_ID)
+        ? singleAnswer(answers[DECISION_ID])
+        : undefined;
+    if (decision === "Decline") return DECLINE;
+    if (decision !== "Allow") return CANCEL;
+    return {
+      action: "accept",
+      content: elicitation.kind === "url" ? null : {},
+      _meta: null,
+    };
+  }
+
+  const content = buildContent(elicitation.fields, result.updatedInput);
   if (content === undefined) {
     log.warn(
       { requestId: request.id },

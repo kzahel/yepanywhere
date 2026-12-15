@@ -222,26 +222,33 @@ Codex sends `mcpServer/elicitation/request` for MCP tool approvals and for
 requests originating from an MCP server. YA accepts the older untagged form
 and URL payloads when their fields identify the mode unambiguously.
 
-- An empty form marked `mcp_tool_call` appears as a tool approval named
-  `server:tool`. YA's explicit deny and allow rules apply before its standing
-  permission mode. Changing the mode can resolve a pending approval, and
-  Bypass can grant it through the same permission checks. Accepting approves
-  that call only, with empty content and no session or persistent grant.
-- Other empty forms use the approval panel to confirm the server's message.
-  Accepting sends empty content.
+- A standard empty `mcp_tool_call` form appears as a `server:tool` approval.
+  Its input contains the tool arguments. YA matches explicit deny and allow
+  rules against those arguments before applying its standing permission mode.
+  Changing the mode can resolve a pending approval, and Bypass can grant it
+  through the same permission checks. Accepting grants one call and sends
+  empty content.
+- Empty confirmations and MCP tool calls marked
+  `codex_requires_user_input: true` show the full server message in the
+  question panel. They require an explicit Allow or Decline choice even in
+  Bypass. Allow sends empty content.
 - Forms with fields use the question panel and always require user input,
-  including in Bypass. YA maps selected labels back to their enum values
-  and returns typed strings, booleans, finite numbers, safe integers, and
-  arrays of enum values. An omitted optional answer is absent from the reply.
-- URL requests use the approval panel for valid HTTP or HTTPS URLs.
-  Accepting sends an acknowledgment with null content.
+  including in Bypass. The first question includes the server's message,
+  and each field includes its title and description when supplied. The
+  current panel requires an answer for every displayed field. YA maps labels
+  back to enum values and returns typed strings, booleans, finite numbers,
+  safe integers, and arrays of enum values.
+- URL requests accept valid HTTP or HTTPS URLs with no embedded credentials.
+  The question panel shows the full message and URL and requires an explicit
+  Allow or Decline choice even in Bypass. Allow acknowledges the request
+  with null content.
 
 Denial sends `decline` with null content. Interrupting a pending request
 sends `cancel` with null content. For an interrupted MCP tool approval, the
 reply also carries `codex_approval_cancellation_reason: "interrupted"`.
 Invalid requests and unsupported schemas or modes, including OpenAI-specific
 forms and user verification, are logged and cancelled before prompting.
-Incomplete or invalid answers to a displayed form cancel the request.
+Incomplete or invalid answers to a displayed question cancel the request.
 
 ## Linux And Bubblewrap
 
