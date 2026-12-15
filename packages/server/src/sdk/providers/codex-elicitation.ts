@@ -164,7 +164,9 @@ function parseElicitation(
         kind: "tool",
         toolName: server
           ? `${server}:${toolName ?? "mcp_tool"}`
-          : (toolName ?? "McpTool"),
+          : toolName
+            ? `mcp:${toolName}`
+            : "McpTool",
         toolInput: isRecord(args)
           ? args
           : args !== undefined

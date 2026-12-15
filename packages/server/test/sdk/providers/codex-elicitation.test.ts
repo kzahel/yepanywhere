@@ -105,7 +105,8 @@ describe("Codex MCP elicitation", () => {
   it.each([
     ["inventory", " ", undefined, "inventory:mcp_tool", {}],
     [undefined, " ", null, "McpTool", { arguments: null }],
-    ["", "lookup", ["419"], "lookup", { arguments: ["419"] }],
+    ["", "lookup", ["419"], "mcp:lookup", { arguments: ["419"] }],
+    ["", "Read", { path: "secret" }, "mcp:Read", { path: "secret" }],
   ])(
     "handles missing tool names or non-object arguments (case %#)",
     async (serverName, name, args, expectedName, expectedInput) => {
