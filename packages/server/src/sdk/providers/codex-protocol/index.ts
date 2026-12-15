@@ -60,6 +60,10 @@ export type { McpResourceReadParams } from "./generated/v2/McpResourceReadParams
 export type { McpResourceReadResponse } from "./generated/v2/McpResourceReadResponse.js";
 export type { McpServerToolCallParams } from "./generated/v2/McpServerToolCallParams.js";
 export type { McpServerToolCallResponse } from "./generated/v2/McpServerToolCallResponse.js";
+export type { McpServerElicitationRequestParams } from "./generated/v2/McpServerElicitationRequestParams.js";
+export type { McpServerElicitationRequestResponse } from "./generated/v2/McpServerElicitationRequestResponse.js";
+export type { McpServerElicitationAction } from "./generated/v2/McpServerElicitationAction.js";
+export type { McpElicitationSchema } from "./generated/v2/McpElicitationSchema.js";
 export type { ListMcpServerStatusParams } from "./generated/v2/ListMcpServerStatusParams.js";
 export type { ListMcpServerStatusResponse } from "./generated/v2/ListMcpServerStatusResponse.js";
 export type { InitializeCapabilities } from "./generated/InitializeCapabilities.js";

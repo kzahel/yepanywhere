@@ -1929,10 +1929,7 @@ export class Process {
 
     if (interrupted !== false) {
       await options?.beforeQueueDrain?.();
-      this.resolvePendingToolApprovals({
-        message: "Operation interrupted",
-        interrupt: true,
-      });
+      this.resolvePendingToolApprovals("Operation interrupted");
       if (this._state.type === "waiting-input") {
         this.transitionToInTurnForWake("tool-approval-resolved");
       }
@@ -2629,10 +2626,7 @@ export class Process {
     this.iteratorDone = true;
     this.clearRetryingProviderRuntimeStatus();
 
-    this.resolvePendingToolApprovals({
-      message: `Process terminated: ${reason}`,
-      interrupt: true,
-    });
+    this.resolvePendingToolApprovals(`Process terminated: ${reason}`);
 
     this.setState({ type: "terminated", reason, error });
     this.failQueuedCompaction(
@@ -4332,7 +4326,7 @@ export class Process {
     input: unknown,
   ): boolean {
     // Parse "ToolName(glob)" pattern
-    const match = pattern.match(/^(\w+)\((.+)\)$/);
+    const match = pattern.match(/^([\w.:-]+)\((.+)\)$/);
     if (!match) return false;
     const patternTool = match[1];
     const glob = match[2];
@@ -4666,15 +4660,13 @@ export class Process {
     return null;
   }
 
-  private resolvePendingToolApprovals(options: {
-    message: string;
-    interrupt: true;
-  }): void {
+  private resolvePendingToolApprovals(message: string): void {
     for (const pending of this.pendingToolApprovals.values()) {
       pending.resolve({
         behavior: "deny",
-        message: options.message,
-        interrupt: options.interrupt,
+        message,
+        interrupt: true,
+        cancelled: true,
       });
     }
     this.pendingToolApprovals.clear();

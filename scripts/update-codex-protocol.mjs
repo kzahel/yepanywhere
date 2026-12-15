@@ -178,6 +178,19 @@ const SUBSET_EXPORTS = [
     file: "v2/McpServerToolCallResponse.ts",
   },
   {
+    name: "McpServerElicitationRequestParams",
+    file: "v2/McpServerElicitationRequestParams.ts",
+  },
+  {
+    name: "McpServerElicitationRequestResponse",
+    file: "v2/McpServerElicitationRequestResponse.ts",
+  },
+  {
+    name: "McpServerElicitationAction",
+    file: "v2/McpServerElicitationAction.ts",
+  },
+  { name: "McpElicitationSchema", file: "v2/McpElicitationSchema.ts" },
+  {
     name: "ListMcpServerStatusParams",
     file: "v2/ListMcpServerStatusParams.ts",
   },

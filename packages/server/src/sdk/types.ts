@@ -147,6 +147,8 @@ export interface ToolApprovalResult {
   behavior: "allow" | "deny";
   updatedInput?: unknown;
   message?: string;
+  /** The pending request ended with a turn or session interruption. */
+  cancelled?: true;
   /**
    * If true, interrupt execution and do not continue.
    * Set to true when user denies without guidance (just clicks "No").

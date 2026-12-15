@@ -12,6 +12,7 @@ import type {
   ToolRequestUserInputResponse,
 } from "./codex-protocol/index.js";
 import type { JsonRpcServerRequest } from "./codex-json-rpc.js";
+import { handleCodexElicitation } from "./codex-elicitation.js";
 import { getOptionalString } from "./codex-item-conversion.js";
 import { log } from "./codex-log.js";
 
@@ -36,6 +37,8 @@ export async function handleServerRequestApproval(
       : {};
 
   switch (request.method) {
+    case "mcpServer/elicitation/request":
+      return handleCodexElicitation(request, options, signal, permissionMode);
     case "item/tool/call":
       return {
         success: false,

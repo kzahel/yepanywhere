@@ -216,6 +216,33 @@ an approval for a request Codex never emitted. It should preserve the provider
 diagnostic, show that the failure is sandbox/environment related, and leave the
 user able to interrupt and select an explicit usable mode for the next turn.
 
+### MCP server elicitation
+
+Codex sends `mcpServer/elicitation/request` for MCP tool approvals and for
+requests originating from an MCP server. YA accepts the older untagged form
+and URL payloads when their fields identify the mode unambiguously.
+
+- An empty form marked `mcp_tool_call` appears as a tool approval named
+  `server:tool`. YA's explicit deny and allow rules apply before its standing
+  permission mode. Changing the mode can resolve a pending approval, and
+  Bypass can grant it through the same permission checks. Accepting approves
+  that call only, with empty content and no session or persistent grant.
+- Other empty forms use the approval panel to confirm the server's message.
+  Accepting sends empty content.
+- Forms with fields use the question panel and always require user input,
+  including in Bypass. YA maps selected labels back to their enum values
+  and returns typed strings, booleans, finite numbers, safe integers, and
+  arrays of enum values. An omitted optional answer is absent from the reply.
+- URL requests use the approval panel for valid HTTP or HTTPS URLs.
+  Accepting sends an acknowledgment with null content.
+
+Denial sends `decline` with null content. Interrupting a pending request
+sends `cancel` with null content. For an interrupted MCP tool approval, the
+reply also carries `codex_approval_cancellation_reason: "interrupted"`.
+Invalid requests and unsupported schemas or modes, including OpenAI-specific
+forms and user verification, are logged and cancelled before prompting.
+Incomplete or invalid answers to a displayed form cancel the request.
+
 ## Linux And Bubblewrap
 
 Codex's native read-only and workspace-write sandboxes use Bubblewrap plus
