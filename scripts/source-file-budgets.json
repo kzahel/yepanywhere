@@ -6,7 +6,7 @@
       "maxLines": 1845
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1684
+      "maxLines": 1651
     },
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2461
