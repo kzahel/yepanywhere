@@ -1184,26 +1184,36 @@ overrides and patches. Full `pnpm install` and filtered `pnpm setup:core`
 installs are both supported. Missing install metadata blocks reload. The
 wrapper never installs dependencies during reload.
 
+For a false positive, set `YEP_DEV_RELOAD_SKIP_PREFLIGHT=1` in the wrapper's
+environment or add it to the checkout's `.env` while the wrapper is running.
+The override bypasses the dependency and backend import checks. Client build
+preparation and active-work checks still apply. Remove the `.env` setting to
+restore the checks. An explicit process environment value takes precedence.
+
 The wrapper also parses the backend entry point and its workspace import
 graph without executing the application. Bare dependencies and subpath
 exports must resolve with the development Node conditions, including the
 workspace `source` condition. A failed dependency check, backend preflight,
 or built-client preparation keeps Hono, Vite where present, and the provider
-host serving. The restart API responds with HTTP 409 and `ok: false`, a
-machine-readable `code`, an `error`, and a recovery `hint`. The banner remains
-visible and shows the refusal. A safe reload that fails preflight returns to
-scheduled and can proceed after the relevant source changes or dependency
-installation.
+host serving. Both `POST /api/server/restart` and maintenance `POST /reload`
+respond with HTTP 409 and `ok: false`, a
+machine-readable `code`, an `error`, and a recovery `hint`. The banner disables
+the reload button while the request is pending and shows a refusal until the
+relevant source or install changes. A safe reload that fails preflight returns
+to scheduled and can proceed after the relevant source or install changes.
 
 In manual reload mode, `GET /api/dev/status` reports an optional
 `dependencyDrift` object with affected inputs and recovery instructions.
 `GET /api/dev/safe-restart` includes a `stale-dependencies` blocker while
 the install is out of date. Lockfile and core manifest changes mark the
 backend dirty. Filesystem events report the current dependency state to
-connected tabs when an install replaces the installed lockfile. The reload
+connected tabs when an install replaces the installed lockfile. On Windows,
+the watcher uses pnpm's `.modules.yaml` to observe installs without holding a
+handle on the virtual store. The reload
 banner and Development settings disable immediate restart while dependencies
-are stale and re-enable it without requiring a browser refresh. The status
-and restart routes check current files on demand. Older clients can ignore
+are stale and re-enable it without requiring a browser refresh. While the
+backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
+to the browser. The status and restart routes check current files on demand. Older clients can ignore
 the new response fields, and older servers can omit them.
 
 Immediate reload requests through the authenticated API or wrapper

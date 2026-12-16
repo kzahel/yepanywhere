@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import {
@@ -139,6 +140,22 @@ describe("dependency drift", () => {
     ]);
   });
 
+  it("keeps a range of >=6 outside the cross-spawn@7 override", async () => {
+    const project = "packages/server";
+    const manifestPath = join(directory, project, "package.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    manifest.dependencies["cross-spawn"] = ">=6";
+    wanted.overrides["cross-spawn@7"] = "7.1.2";
+    wanted.importers[project].dependencies["cross-spawn"] = {
+      specifier: ">=6",
+      version: "7.1.2",
+    };
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await writeFile(join(directory, rootLock), stringify(wanted));
+    await installed();
+    expect(checkDevDependencyDrift(directory)).toBeUndefined();
+  });
+
   it("reports missing install metadata", () => {
     expect(checkDevDependencyDrift(directory)?.issues).toEqual([
       { kind: "missing-lockfile", path: installedLock },
@@ -209,18 +226,76 @@ describe("backend preflight", () => {
   });
 });
 
-it("observes an install that recreates the virtual store and replaces its lockfile", async () => {
+it("loads compiled dev-reload wiring in a layout without checkout scripts", async () => {
+  const dist = join(directory, "packages/server/dist");
+  await mkdir(dist, { recursive: true });
+  for (const path of [
+    "dev-reload-dependencies.ts",
+    "watcher/DevDependencyWatcher.ts",
+  ]) {
+    const source = await readFile(
+      join(root, "packages/server/src", path),
+      "utf8",
+    );
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    });
+    const compiled = ts.createSourceFile(
+      path,
+      outputText,
+      ts.ScriptTarget.ES2022,
+      true,
+      ts.ScriptKind.JS,
+    );
+    for (const declaration of compiled.statements.filter(
+      ts.isImportDeclaration,
+    )) {
+      expect(declaration.moduleSpecifier.text).not.toContain("scripts/");
+    }
+    if (path === "dev-reload-dependencies.ts") {
+      await writeFile(join(dist, "dev-reload-dependencies.mjs"), outputText);
+    }
+  }
+  await exec(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+    import assert from "node:assert/strict";
+    import { pathToFileURL } from "node:url";
+    const adapter = await import(pathToFileURL(process.argv[1]).href);
+    await adapter.initializeDevDependencyDrift();
+    assert.equal(adapter.getDevReloadSourceRoot(), undefined);
+    assert.equal(adapter.getDevDependencyDrift(), undefined);
+  `,
+      join(dist, "dev-reload-dependencies.mjs"),
+    ],
+    {
+      env: { ...process.env, YEP_DEV_SOURCE_ROOT: directory },
+    },
+  );
+});
+
+it("observes an install that creates and replaces the watched metadata", async () => {
   const paths = new Set();
   const stop = watchDevDependencies(directory, (path) => paths.add(path));
   try {
-    const installedPath = join(directory, installedLock);
+    const metadata =
+      process.platform === "win32"
+        ? "node_modules/.modules.yaml"
+        : installedLock;
+    const installedPath = join(directory, metadata);
     await mkdir(dirname(installedPath), { recursive: true });
-    await expect.poll(() => paths.has(installedLock)).toBe(true);
+    await expect.poll(() => paths.has(metadata), { timeout: 5_000 }).toBe(true);
     paths.clear();
     const replacement = join(dirname(installedPath), "next.yaml");
     await writeFile(replacement, "importers: {}");
     await rename(replacement, installedPath);
-    await expect.poll(() => paths.has(installedLock)).toBe(true);
+    await expect.poll(() => paths.has(metadata), { timeout: 5_000 }).toBe(true);
   } finally {
     stop();
   }

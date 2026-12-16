@@ -188,7 +188,8 @@ describe("DevelopmentSettings", () => {
       name: "Restart Server",
     });
     expect(button.disabled).toBe(true);
-    expect(screen.getByText("Run pnpm install, then reload.")).toBeTruthy();
+    const guidance = screen.getByText("Run pnpm install, then reload.");
+    expect(guidance.closest('[role="status"], [role="alert"]')).toBeNull();
     fireEvent.click(button);
     expect(reloadBackend).not.toHaveBeenCalled();
 

@@ -1,13 +1,19 @@
 import type { FSWatcher } from "node:fs";
 import { posix, join } from "node:path";
-import {
-  dependencyManifestPaths,
-  installedLock,
-  rootLock,
-} from "../../../../scripts/dev-reload-dependencies.mjs";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
 
-const inputs = [...dependencyManifestPaths, installedLock, rootLock];
+const inputs = [
+  ".env",
+  "pnpm-lock.yaml",
+  "package.json",
+  "packages/server/package.json",
+  "packages/shared/package.json",
+  "packages/client/package.json",
+  // A native Windows watcher can prevent pnpm from replacing its store.
+  process.platform === "win32"
+    ? "node_modules/.modules.yaml"
+    : "node_modules/.pnpm/lock.yaml",
+];
 
 export function watchDevDependencies(
   root: string,

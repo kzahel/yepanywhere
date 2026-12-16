@@ -4,7 +4,7 @@ import type {
   SafeRestartPreservedWork,
   SafeRestartState,
 } from "@yep-anywhere/shared/safe-restart";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
 import styles from "./ReloadBanner.module.css";
@@ -179,6 +179,7 @@ export function ReloadBanner({
   reloadFailure,
 }: Props) {
   const { t } = useI18n();
+  const [reloadPending, setReloadPending] = useState(false);
   const label =
     target === "backend"
       ? t("reloadBannerTargetServer")
@@ -300,8 +301,13 @@ export function ReloadBanner({
     if (target === "frontend") {
       onDismiss();
       onReload();
-    } else if ((await onReload()) === true) {
-      onDismiss();
+      return;
+    }
+    setReloadPending(true);
+    try {
+      if ((await onReload()) === true) onDismiss();
+    } finally {
+      setReloadPending(false);
     }
   };
   const handleRestartWhenSafeClick = () => {
@@ -332,7 +338,8 @@ export function ReloadBanner({
             variant={showWarning ? "secondary" : "primary"}
             className={`${styles.button} ${styles.buttonPrimary}`}
             onClick={handleImmediateReloadClick}
-            disabled={reloadBlocked}
+            disabled={reloadBlocked || reloadPending}
+            busy={reloadPending}
             aria-label={primaryReloadLabel}
             title={primaryReloadLabel}
           >
@@ -370,7 +377,7 @@ export function ReloadBanner({
       }
     >
       {reloadProblem ? (
-        <p>{reloadProblem}</p>
+        <p className={styles.problem}>{reloadProblem}</p>
       ) : (
         <span className={styles.content}>
           <span className={styles.message}>

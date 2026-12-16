@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { ReloadBanner, ReloadBannerStack } from "../ReloadBanner";
@@ -58,6 +64,28 @@ describe("ReloadBanner", () => {
 
     expect(onReload).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
+  });
+
+  it("disables the reload button until the backend acknowledges or rejects it", async () => {
+    let resolveReload!: (accepted: boolean) => void;
+    const reply = new Promise<boolean>((resolve) => {
+      resolveReload = resolve;
+    });
+    const onReload = vi.fn(() => reply);
+    const onDismiss = vi.fn();
+    renderBanner({ onReload, onDismiss });
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Reload Server",
+    });
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveReload(false));
+    expect(button.disabled).toBe(false);
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("displays install instructions and disables backend reload during drift", () => {

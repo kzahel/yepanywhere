@@ -329,12 +329,16 @@ export function useReloadNotifications() {
 
   // Reload whichever needs it (backend first if both)
   const reload = useCallback(() => {
-    if (pendingReloads.backend) {
-      reloadBackend();
-    } else if (pendingReloads.frontend) {
-      reloadFrontend();
+    if (pendingReloads.backend && !reloadBlocked) {
+      void reloadBackend();
+      return true;
     }
-  }, [pendingReloads, reloadBackend, reloadFrontend]);
+    if (pendingReloads.frontend) {
+      reloadFrontend();
+      return true;
+    }
+    return false;
+  }, [pendingReloads, reloadBlocked, reloadBackend, reloadFrontend]);
 
   // Dismiss a pending reload notification
   const dismiss = useCallback((target: "backend" | "frontend") => {
@@ -357,9 +361,14 @@ export function useReloadNotifications() {
   // Keyboard shortcut: Ctrl+Shift+R
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key === "R") {
+      if (
+        !e.defaultPrevented &&
+        e.ctrlKey &&
+        e.shiftKey &&
+        e.key === "R" &&
+        reload()
+      ) {
         e.preventDefault();
-        reload();
       }
     };
 

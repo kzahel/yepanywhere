@@ -26,7 +26,14 @@ import * as http from "node:http";
 import * as inspector from "node:inspector";
 import { getHeapSpaceStatistics, getHeapStatistics } from "node:v8";
 
-import { requestDevWrapperReload } from "../dev-wrapper-client.js";
+import {
+  DevReloadRejected,
+  requestDevWrapperReload,
+} from "../dev-wrapper-client.js";
+import {
+  getDevDependencyDrift,
+  staleDependenciesFailure,
+} from "../dev-reload-dependencies.js";
 import { markDevReloadRequested } from "../dev-reload-signal.js";
 import { providerInstallationCoordinator } from "../services/ProviderInstallationCoordinator.js";
 import {
@@ -472,11 +479,22 @@ async function handleSetProxyDebug(
 /** POST /reload */
 async function handleReload(res: http.ServerResponse): Promise<void> {
   console.log("[Maintenance] Reload requested...");
-  if (await requestDevWrapperReload()) {
-    sendJson(res, 200, {
-      message: "Server reload requested...",
-      timestamp: new Date().toISOString(),
-    });
+  const drift = getDevDependencyDrift();
+  if (drift) {
+    sendJson(res, 409, staleDependenciesFailure(drift));
+    return;
+  }
+  try {
+    if (await requestDevWrapperReload()) {
+      sendJson(res, 200, {
+        message: "Server reload requested...",
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+  } catch (error) {
+    if (!(error instanceof DevReloadRejected)) throw error;
+    sendJson(res, 409, error.failure);
     return;
   }
   markDevReloadRequested();

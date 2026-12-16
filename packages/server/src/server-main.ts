@@ -511,7 +511,7 @@ observeCodexRolloutTree({
   epoch: () => providerSessionWatchers.getObservationEpoch("codex"),
 });
 
-sourceWatcherForShutdown = SourceWatcher.startManual({ eventBus });
+sourceWatcherForShutdown = await SourceWatcher.startManual({ eventBus });
 
 // The SQLite database is required: session metadata lives there, so a server
 // that cannot open it does not start (topics/required-sqlite.md).

@@ -41,7 +41,11 @@ import {
 } from "./provider-process-identity.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 import { prepareBuiltClient } from "./dev-built-client.mjs";
-import { checkDevDependencyDrift } from "./dev-reload-dependencies.mjs";
+import {
+  checkDevDependencyDrift,
+  shouldSkipDevReloadPreflight,
+  skipDevReloadPreflightEnv,
+} from "./dev-reload-dependencies.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
@@ -112,7 +116,8 @@ function loadEnvFile() {
     }
 
     // Only set if not already in environment (CLI overrides .env)
-    if (!(key in process.env)) {
+    // Reload reads its override again so edits can take effect on this wrapper.
+    if (key !== skipDevReloadPreflightEnv && !(key in process.env)) {
       process.env[key] = value;
     }
   }
@@ -856,9 +861,7 @@ function reloadFailure(code, error, hint) {
 }
 
 async function preflightBackend() {
-  const drift = checkDevDependencyDrift(rootDir);
-  if (drift)
-    return reloadFailure("stale-dependencies", drift.error, drift.hint);
+  if (shouldSkipDevReloadPreflight(rootDir)) return;
   try {
     await promisify(execFile)(
       process.execPath,
@@ -892,12 +895,21 @@ function requestImmediateReload(source) {
 
 async function requestServerReload(source, authorizeSafeReload) {
   if (wrapperState === "reloading" && !authorizeSafeReload) return { ok: true };
-  const unavailable = () =>
-    reloadFailure(
+  const unavailable = () => {
+    const hint =
+      wrapperState === "starting"
+        ? "Wait for the development server to start, then try again."
+        : wrapperState === "shutting-down"
+          ? "Start the development wrapper again after it shuts down."
+          : wrapperState === "running"
+            ? "Wait for the backend to recover, then try again."
+            : "Wait for the current reload to finish, then try again.";
+    return reloadFailure(
       "reload-unavailable",
       "The development wrapper cannot start another reload right now.",
-      "Wait for the current reload to finish, then try again.",
+      hint,
     );
+  };
   if (wrapperState !== "running") return unavailable();
 
   const server = serverChild;
@@ -925,6 +937,7 @@ async function requestServerReload(source, authorizeSafeReload) {
   }
 
   function staleDependencies() {
+    if (shouldSkipDevReloadPreflight(rootDir)) return;
     const drift = checkDevDependencyDrift(rootDir);
     return (
       drift && reloadFailure("stale-dependencies", drift.error, drift.hint)

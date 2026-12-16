@@ -58,6 +58,11 @@
   max-width: 100%;
 }
 
+.problem {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .message {
   flex-shrink: 0;
   min-width: 0;

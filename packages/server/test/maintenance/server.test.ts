@@ -1,6 +1,16 @@
 import { once } from "node:events";
 import * as http from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import * as dependencyStatus from "../../src/dev-reload-dependencies.js";
+import * as wrapper from "../../src/dev-wrapper-client.js";
 import {
   startMaintenanceServer,
   updateConnectionStats,
@@ -75,6 +85,47 @@ describe("Maintenance Server", () => {
       req.on("error", reject);
       req.end();
     });
+
+  describe("POST /reload", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("returns the wrapper refusal and keeps serving", async () => {
+      const failure = {
+        ok: false as const,
+        code: "backend-preflight-failed",
+        error: 'Cannot resolve "sdk/unstable"',
+        hint: "Fix the backend source and reload.",
+      };
+      vi.spyOn(wrapper, "requestDevWrapperReload").mockRejectedValueOnce(
+        new wrapper.DevReloadRejected(failure),
+      );
+
+      const res = await fetch("/reload", { method: "POST" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual(failure);
+      expect((await fetch("/health")).status).toBe(200);
+    });
+
+    it("checks installed dependencies before contacting the wrapper", async () => {
+      vi.spyOn(dependencyStatus, "getDevDependencyDrift").mockReturnValue({
+        issues: [
+          { kind: "missing-lockfile", path: "node_modules/.pnpm/lock.yaml" },
+        ],
+        error: "Development dependencies are stale or missing.",
+        hint: "Run pnpm setup:core, then reload.",
+      });
+      const request = vi.spyOn(wrapper, "requestDevWrapperReload");
+
+      const res = await fetch("/reload", { method: "POST" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        ok: false,
+        code: "stale-dependencies",
+        hint: "Run pnpm setup:core, then reload.",
+      });
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
 
   describe("GET /health", () => {
     it("returns ok status", async () => {

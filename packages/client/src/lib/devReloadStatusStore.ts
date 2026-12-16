@@ -334,20 +334,36 @@ export function retainDevReloadStatusEvents(
         acceptSafeRestartState(sourceKey, data.state);
       }),
       activityBus.on("source-change", (data) => {
-        if (data.target !== "backend" || data.dependencyDrift === undefined)
-          return;
-        devStatusStore.update(sourceKey, (current) => ({
-          ...current,
-          ...dependencySnapshot(
-            current,
-            data.dependencyDrift ?? undefined,
-            Date.now(),
-          ),
-          devStatus: current.devStatus && {
-            ...current.devStatus,
-            backendDirty: true,
-          },
-        }));
+        const current = devStatusStore.get(sourceKey);
+        const reloadFailure =
+          current.reloadFailure?.code === "stale-dependencies"
+            ? current.reloadFailure
+            : undefined;
+        const observedAt = Date.now();
+        const backendChanged = data.target === "backend";
+        const next = { ...current, reloadFailure };
+        if (backendChanged && current.devStatus) {
+          next.devStatus = { ...current.devStatus, backendDirty: true };
+          next.observedAt = observedAt;
+        }
+        if (backendChanged && data.dependencyDrift !== undefined) {
+          Object.assign(
+            next,
+            dependencySnapshot(
+              next,
+              data.dependencyDrift ?? undefined,
+              observedAt,
+            ),
+          );
+        }
+        if (
+          next.devStatus !== current.devStatus ||
+          next.reloadFailure !== current.reloadFailure ||
+          next.driftObservedAt !== current.driftObservedAt ||
+          next.dependencyDrift !== current.dependencyDrift
+        ) {
+          devStatusStore.set(sourceKey, next);
+        }
       }),
       activityBus.on("backend-reloaded", () => {
         acceptSafeRestartState(sourceKey, IDLE_SAFE_RESTART_STATE);

@@ -431,6 +431,17 @@ describe("useReloadNotifications request shape", () => {
       urlsRequested().filter((url) => url === "/server/restart"),
     ).toHaveLength(1);
 
+    const shortcut = new KeyboardEvent("keydown", {
+      key: "R",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(shortcut);
+    });
+    expect(shortcut.defaultPrevented).toBe(false);
+
     await waitFor(() =>
       expect(
         urlsRequested().filter((url) => url === "/dev/status"),
@@ -452,6 +463,52 @@ describe("useReloadNotifications request shape", () => {
       2,
     );
   });
+
+  it.each(["backend", "frontend"] as const)(
+    "clears a preflight refusal from every consumer when %s source changes",
+    async (target) => {
+      backendDirty = true;
+      const failure = {
+        ok: false,
+        code: "backend-preflight-failed",
+        error: 'Cannot resolve "sdk/unstable".',
+        hint: "Fix the source and try again.",
+      };
+      const existingMock = mockFetchJSON.getMockImplementation()!;
+      mockFetchJSON.mockImplementation(async (url, options) => {
+        if (url === "/server/restart") {
+          throw Object.assign(new Error(failure.error), {
+            status: 409,
+            reloadFailure: failure,
+          });
+        }
+        return existingMock(url, options);
+      });
+      const shell = renderHook(() => useReloadNotifications());
+      const settings = renderHook(() => useReloadNotifications());
+      await waitFor(() =>
+        expect(shell.result.current.pendingReloads.backend).toBe(true),
+      );
+
+      await act(async () => {
+        await settings.result.current.reloadBackend();
+      });
+      expect(shell.result.current.reloadFailure).toEqual(failure);
+      expect(settings.result.current.reloadFailure).toEqual(failure);
+
+      act(() => {
+        activityBus.emitLocal("source-change", {
+          type: "source-change",
+          target,
+          files: ["fixed.ts"],
+          timestamp: new Date().toISOString(),
+        });
+      });
+      expect(shell.result.current.reloadFailure).toBeUndefined();
+      expect(settings.result.current.reloadFailure).toBeUndefined();
+      expect(shell.result.current.pendingReloads.backend).toBe(true);
+    },
+  );
 
   it("reads dev status once on mount, not once per consumer path", async () => {
     const { result } = renderHook(() => useReloadNotifications());

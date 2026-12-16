@@ -394,7 +394,7 @@ export function DevelopmentSettings() {
                   )}
                 </p>
                 {reloadProblem && (
-                  <Banner tone="warning" compact>
+                  <Banner tone="warning" role="none" compact>
                     {reloadProblem}
                   </Banner>
                 )}

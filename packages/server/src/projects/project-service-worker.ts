@@ -2,7 +2,10 @@ import { isAbsolute } from "node:path";
 import { mkdir, realpath } from "node:fs/promises";
 import { z } from "zod";
 import { ProjectServiceManager } from "./ProjectServiceManager.js";
-import { captureProcessIdentity } from "../../../../scripts/provider-process-identity.mjs";
+// The source-checkout provider host launches this worker directly.
+const { captureProcessIdentity } = await import(
+  "../../../../scripts/provider-process-identity.mjs"
+);
 
 const requestSchema = z.discriminatedUnion("op", [
   z.object({ id: z.number(), op: z.literal("shutdown") }),

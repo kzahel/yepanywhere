@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseEnv } from "node:util";
 
 const require = createRequire(import.meta.url);
 const coreImporters = [
@@ -22,6 +22,22 @@ export const dependencyManifestPaths = coreImporters.map((importer) =>
   importer === "." ? "package.json" : `${importer}/package.json`,
 );
 export { rootLock, installedLock };
+
+export const skipDevReloadPreflightEnv = "YEP_DEV_RELOAD_SKIP_PREFLIGHT";
+
+export function shouldSkipDevReloadPreflight(root) {
+  const supplied = process.env[skipDevReloadPreflightEnv];
+  if (supplied !== undefined) return supplied === "1";
+  try {
+    return (
+      parseEnv(readFileSync(join(root, ".env"), "utf8"))[
+        skipDevReloadPreflightEnv
+      ] === "1"
+    );
+  } catch {
+    return false;
+  }
+}
 
 const error = "Development dependencies are stale or missing.";
 const hint = "Run pnpm install (or pnpm setup:core), then reload.";
@@ -66,13 +82,15 @@ function readOverrides(overrides) {
 }
 
 function applyOverride(name, specifier, manifest, overrides, root, importer) {
-  const { validRange, intersects, satisfies } = require("semver");
-  const matches = (a, b) =>
-    !a || a === b || (validRange(a) && validRange(b) && intersects(a, b));
+  const { validRange, subset, satisfies } = require("semver");
+  const matches = (range) =>
+    !range ||
+    range === specifier ||
+    (validRange(specifier) && validRange(range) && subset(specifier, range));
   const options = overrides.filter(
     ({ parent, target }) =>
       target.name === name &&
-      matches(target.range, specifier) &&
+      matches(target.range) &&
       (!parent ||
         (parent.name === manifest.name &&
           (!parent.range || satisfies(manifest.version, parent.range)))),

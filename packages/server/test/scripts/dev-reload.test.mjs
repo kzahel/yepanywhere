@@ -338,6 +338,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           cwd: root,
           env: {
             ...process.env,
+            YEP_DEV_RELOAD_SKIP_PREFLIGHT: undefined,
             PATH: `${bin}${delimiter}${process.env.PATH}`,
             PORT: "3499",
             YA_TEST_WRAPPER_EVENTS: eventsFile,
@@ -476,6 +477,15 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           .poll(() => output)
           .toContain("backend and provider host remain running");
         expect(wrapper.exitCode ?? wrapper.signalCode).toBeNull();
+        await writeFile(
+          join(checkout, "node_modules/.pnpm/lock.yaml"),
+          baseLock,
+        );
+        await writeFile(entry, 'import "missing-backend-package/unstable";');
+        await writeFile(
+          join(checkout, ".env"),
+          "YEP_DEV_RELOAD_SKIP_PREFLIGHT=1\n",
+        );
         wrapper.kill("SIGHUP");
         await expect
           .poll(
@@ -486,6 +496,25 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
             { timeout: 10000 },
           )
           .toBe(3);
+        await expect
+          .poll(
+            async () =>
+              (await readEvents(eventsFile)).filter(
+                (event) => event.role === "server",
+              ).length,
+            { timeout: 10_000 },
+          )
+          .toBe(3);
+        const bypassed = (await readEvents(eventsFile))
+          .filter((event) => event.role === "server")
+          .at(-1);
+        await rm(join(checkout, ".env"));
+        expect(await reload(bypassed)).toMatchObject({
+          ok: false,
+          code: "stale-dependencies",
+        });
+        expect(await servedPid(bypassed)).toBe(bypassed.pid);
+
         expect(
           await requestProviderHost(connection, { op: "inventory" }),
         ).toEqual(inventory);
