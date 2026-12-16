@@ -58,6 +58,8 @@ import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
 /** AAR supports Antigravity control plane (grants, pools, catalog, quotas). */
 const ANTIGRAVITY_CONTROL = "antigravity-control-v1";
+export const ANTIGRAVITY_ROUTER_SWITCH_STORES =
+  "Antigravity direct and router sessions use separate native stores. Only switching between router accounts is supported.";
 /** AAR tracks Codex credits and admits pool sessions that allow them. */
 const CREDITS = "credits-v1";
 /** AAR accepts a fresh pool admission's capacity hint (`sessionSize`). */
@@ -999,7 +1001,7 @@ export class AgentAuthRouter {
     sessionId: string,
     target: { poolId: string; accountId: string } | null,
     session: {
-      provider: "claude" | "codex";
+      provider: "claude" | "codex" | "antigravity";
       /** The session's model ids, preferred first; aliases resolve here. */
       models: (string | undefined)[];
       thinking?: ThinkingConfig;
@@ -1013,11 +1015,22 @@ export class AgentAuthRouter {
       if (!metadata)
         throw new RouterUnavailable(409, "Router metadata unavailable");
       const previous = metadata.getMetadata(sessionId)?.routerBinding;
+      if (session.provider === "antigravity" && (!target || !previous))
+        throw new RouterUnavailable(409, ANTIGRAVITY_ROUTER_SWITCH_STORES);
       let next: RouterBindingRef | undefined;
       let model: string | undefined;
       if (target) {
         const c = this.connection(),
           info = await this.info(c);
+        if (
+          session.provider === "antigravity" &&
+          !info.capabilities.includes(ANTIGRAVITY_CONTROL)
+        )
+          throw new RouterUnavailable(
+            409,
+            "Update AAR to route Antigravity sessions.",
+            "unsupported",
+          );
         if (!info.capabilities.includes("pools-v1"))
           throw new RouterUnavailable(
             409,
@@ -1062,7 +1075,9 @@ export class AgentAuthRouter {
           );
         const { models } = await this.catalog(target.accountId);
         model = candidates
-          .map((id) => resolveRouterModel(id, models))
+          .map((id) =>
+            resolveRouterModel(id, models, undefined, session.provider),
+          )
           .find(Boolean);
         if (!model)
           throw new RouterUnavailable(

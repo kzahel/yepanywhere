@@ -711,7 +711,13 @@ export function SessionHeader({
                         SERVER_CAPABILITIES.agentAuthRouterSessionSwitch.name,
                       ) &&
                       (effectiveProvider === "claude" ||
-                        effectiveProvider === "codex") &&
+                        effectiveProvider === "codex" ||
+                        (effectiveProvider === "antigravity" &&
+                          Boolean(session?.routerBinding) &&
+                          serverHasCapability(
+                            versionInfo,
+                            SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch,
+                          ))) &&
                       !session?.executor &&
                       session?.sandboxLevel !== "project-write"
                     }

@@ -210,6 +210,15 @@ describe("Version Routes", () => {
     );
   });
 
+  it("advertises Antigravity account switching only when the router is available", () => {
+    const capability =
+      SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch;
+    expect(getServerCapabilities({ agentAuthRouterAvailable: true })).toContain(
+      capability.name,
+    );
+    expect(getServerCapabilities()).not.toContain(capability.name);
+  });
+
   it("advertises reference-backed Codex rollout history", () => {
     expect(getServerCapabilities()).toContain(
       CODEX_PAGINATED_ROLLOUT_LINEAGE_CAPABILITY,

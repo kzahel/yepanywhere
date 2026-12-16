@@ -5,8 +5,8 @@ Router-owned pools offer every selection policy the connected AAR lists
 (currently Manual, Round robin, Most remaining and Weekly pace) for new sessions.
 A pool's policy is its default; New Session can choose another router policy or
 a specific account. Automatic admission refreshes stale evidence when AAR
-advertises that support. Existing sessions keep their chosen account. Auto and
-cross-account continuation remain future work.
+advertises that support. Existing sessions keep their chosen account until an
+owner applies an account change.
 The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-router-integration.md).
 
 ## Set up and use
@@ -21,7 +21,7 @@ The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-r
    grant this integration permission to use a pool. Its current members become
    available without restarting or pairing again. New Session refreshes discovery
    automatically on opening, provider changes and returning to the visible form.
-3. On **New Session**, choose native Claude or Codex, expand advanced options,
+3. On **New Session**, choose native Claude, Codex or Antigravity, expand advanced options,
    keep the normal Model and Thinking selections and optionally choose a compatible
    Pool. The pool uses its router-configured default policy unless the Router
    account dropdown chooses another router policy or a specific account; a
@@ -137,19 +137,22 @@ pool, account, policy and reason. The chip is a shortcut to the **Account** tab
 in the model/session dialog, with no separate dropdown. On phones, tap the
 model pill and select Account. With `agent-auth-router-session-switch`, that
 pane offers Pool and Router account dropdowns plus an explicit Apply action,
-using the same owner, executor and sandbox restrictions at every width. Without switching support it
-shows the saved account read-only. Session Info retains the detailed pin ids.
+using the same owner, executor and sandbox restrictions at every width.
+Antigravity also requires `agent-auth-router-antigravity-session-switch` and a
+saved router pin. Without switching support the pane shows the saved account
+read-only. Session Info retains the detailed pin ids.
 The pin keeps AAR's names as display labels captured at
 launch, so an AAR outage or removed account still shows which account to restore;
 a resume refreshes a renamed account and backfills a missing pool name, and the
 unavailable-account error names the saved account. Identity remains the ids.
-Pool selection is only for new owner sessions;
-continuation, remote executors, limited users and sandboxes cannot change a pin.
+Ordinary continuation uses the saved pin. Remote executors, limited users and
+project-write sandboxes cannot change it.
 
 **Switching an existing session's account**
 ([plan 185](../docs/tactical/185-switch-session-router-account.md)). The
 Account tab shows the current binding separately from the draft selection.
-Choose a Pool and Router account, or **This computer (direct login)** in Pool.
+Choose a Pool and Router account. Claude and Codex also offer **This computer
+(direct login)** in Pool.
 Both dropdowns use New Session's pool and account rows: each pool shows how
 many of its accounts fit and their best remaining quota, and each account
 shows its status dot, cached quota windows with reset times and any reason it
@@ -167,15 +170,14 @@ selected (or Direct is selected for a routed session). Discovery refreshes do
 not silently substitute another account. A refusal preserves the draft for
 retry and leaves the saved binding unchanged. Controls lock while applying.
 An older binding without a pool shows a distinct current-account placeholder
-and can still switch to Direct or to a pool account.
+and can still switch to a pool account. Claude and Codex can also switch to Direct.
 The explanation beside **Apply account change** states that applying stops the
 provider immediately, interrupts an active turn, and resumes this conversation
 on the selected account only when the next message is sent. There is no queued
 switch at the end of the current turn.
 
-A direct session's header shows a "Direct" chip only when the router has a
-pool with an enabled account for that session's provider; a connected router
-serving only the other provider shows nothing.
+A direct Claude or Codex session's header shows a "Direct" chip when the
+router has a pool with an enabled account for that provider.
 
 Applying calls `POST /api/agent-auth-router/sessions/:id/switch`
 (`{routerPoolId, routerAccountId}` or `{direct: true}`), which:
@@ -547,8 +549,8 @@ an isolation boundary against that user's own local files.
   until their effort catalog is account-scoped; they must not probe the direct
   account. The new-session form uses provider-default reasoning; explicit
   API effort values remain subject to provider support.
-- Cross-account continuation and advanced balancing are not implemented. Re-pairing creates
-  a new integration; old sessions do not migrate to it.
+- Explicit account changes use the owner Account pane. Re-pairing creates a
+  new integration; old sessions do not migrate to it.
 - Successful inference does not verify durable OAuth renewal. Accounts without
   a configured helper report manual renewal; configured helpers remain
   unverified until separately proved. No credential exchange or refresh is
@@ -628,9 +630,9 @@ If resumed, the suggested sequence is refresh/admission first, Most remaining
 second, then inheritance. This is a dependency recommendation within the
 workstream, not a change to the product roadmap's priorities. Combined Auto
 scoring should wait for evidence about headroom, reset timing and concurrent
-activity. Renewal, cross-account continuation and a separate browser-served HTML
-dashboard remain deferred. The Tauri administration app is covered by the agreed
-ownership and desktop direction above.
+activity. Automated cross-account failover, further renewal work and a separate
+browser-served HTML dashboard remain deferred. The Tauri administration app is
+covered by the agreed ownership and desktop direction above.
 
 ## Verification
 
@@ -1013,8 +1015,27 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   routed sessions use `<dataDir>/agent-auth-router/antigravity-home`. YA's
   catalog, watcher and merged reader observe both stores independently so direct
   and routed Antigravity sessions coexist cleanly.
-- **v1 scope.** New routed launches, continuation/resume on the pinned account,
-  and v0 API `selection?provider=antigravity&routing=aar` + session creation are
-  supported. Mid-session account switching (`POST /api/agent-auth-router/sessions/:id/switch`)
-  remains refused with `409` for Antigravity; the session header shows the pin
-  read-only.
+- **Account switching (2026-12-16).** An owner can apply a different AAR
+  account to a routed Antigravity session. Both accounts use
+  `<dataDir>/agent-auth-router/antigravity-home/antigravity-cli/conversations`,
+  so the next message resumes the same conversation. The target account must
+  serve the session's model and saved thinking settings. An effort-suffixed
+  legacy model ID can resolve to the catalog's base model. AAR must advertise
+  `antigravity-control-v1` to switch.
+- **Separate Direct store.** Direct sessions use
+  `~/.gemini/antigravity-cli/conversations`. Both directions between Direct and
+  AAR return HTTP 409 from `POST /api/agent-auth-router/sessions/:sessionId/switch`.
+  The Account pane for a routed session offers only router accounts.
+- **Compatibility.** Optional capability 166
+  (`agent-auth-router-antigravity-session-switch`, introduced in 0.15.2)
+  gates the switch controls. The review corpus was 0.14.1 and 0.15.1.
+  Both advertise `agent-auth-router-session-switch` and
+  `agent-auth-router-antigravity` and return 409 for Antigravity switches.
+  Clients keep the saved Antigravity pin read-only with either release.
+- **Live verification (2026-12-16).** An isolated hosted AAR probe with
+  `agy 1.5.32` ran `gemini-4-neon` with `on:high` thinking and tool calls.
+  After the idle session moved from Account A to Account B in the shared
+  routed store, Google's `v1internal:streamGenerateContent` returned HTTP 200
+  while replaying Account A's `thoughtSignature` values and tool call/response
+  history. Account B recalled facts from Turn 1 and completed Turns 2 and 3
+  with zero upstream errors.

@@ -84,6 +84,7 @@ export function SessionRouterAccountPane({
   const { t } = useI18n();
   const { showToast } = useToastContext();
   const { principal } = useActingPrincipal();
+  const supportsDirect = provider !== "antigravity";
   const canSwitch = eligible && principal.username === null;
   const discovery = useRouterDiscovery(provider, canSwitch);
   const currentPoolId = binding ? (binding.poolId ?? "unpooled") : "";
@@ -117,7 +118,7 @@ export function SessionRouterAccountPane({
   // catalog resolves.
   const accountModel = (account: OverviewAccount) =>
     candidates
-      .map((id) => resolveRouterModel(id, account.models))
+      .map((id) => resolveRouterModel(id, account.models, undefined, provider))
       .find(Boolean);
   // With no known model only a disabled account is ruled out; the route
   // falls back to the current pin's model and decides.
@@ -142,9 +143,10 @@ export function SessionRouterAccountPane({
     selection.poolId !== currentPoolId ||
     selection.accountId !== (binding?.accountId ?? "");
   const valid =
-    !selection.poolId ||
+    (supportsDirect && !selection.poolId) ||
     Boolean(
-      pool &&
+      selection.poolId &&
+        pool &&
         !discovery.error &&
         accounts.some(
           (item) =>
@@ -199,11 +201,15 @@ export function SessionRouterAccountPane({
     const members = routerPoolAccounts(data, item.id, provider);
     const compatible = members.filter((a) => !issueFor(a)?.blocking);
     const poolModels = routedModels(data, provider, item.id);
-    const concrete = resolveRouterModel(
-      model,
-      poolModels,
-      routerAliasTargets(routedAccounts(data, provider, item.id)),
-    );
+    const concrete = supportsDirect
+      ? resolveRouterModel(
+          model,
+          poolModels,
+          routerAliasTargets(routedAccounts(data, provider, item.id)),
+        )
+      : candidates
+          .map((id) => resolveRouterModel(id, poolModels, undefined, provider))
+          .find(Boolean);
     const modelLabel =
       poolModels.find((m) => m.id === concrete)?.name ?? model ?? "";
     return routerPoolOption(t, item, {
@@ -232,7 +238,13 @@ export function SessionRouterAccountPane({
         })}
       </p>
       <p className={styles.hint}>
-        {t(canSwitch ? "sessionAccountSwitchHint" : "sessionAccountReadOnly")}
+        {t(
+          !canSwitch
+            ? "sessionAccountReadOnly"
+            : supportsDirect
+              ? "sessionAccountSwitchHint"
+              : "sessionAccountRouterOnlySwitchHint",
+        )}
       </p>
       {error && <Banner tone="error">{error}</Banner>}
       {canSwitch && (
@@ -253,7 +265,15 @@ export function SessionRouterAccountPane({
               <FilterDropdown<string>
                 label={poolLabel}
                 options={[
-                  routerDirectOption(t, busy, t("sessionAccountDirectLogin")),
+                  ...(supportsDirect
+                    ? [
+                        routerDirectOption(
+                          t,
+                          busy,
+                          t("sessionAccountDirectLogin"),
+                        ),
+                      ]
+                    : []),
                   ...(selection.poolId && !pool
                     ? [routerHeldOption(selection.poolId, heldPoolLabel)]
                     : []),

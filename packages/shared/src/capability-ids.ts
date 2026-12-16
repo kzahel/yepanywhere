@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  agentAuthRouterAntigravitySessionSwitch: {
+    id: 166,
+    direction: "server",
+    name: "agent-auth-router-antigravity-session-switch",
+    introducedIn: "0.15.2",
+  },
   codexCyberAccessDaybreakAuto: {
     id: 165,
     direction: "server",

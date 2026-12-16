@@ -218,7 +218,13 @@ export function SessionPageModals({
                 }}
                 canSwitch={
                   (effectiveProvider === "claude" ||
-                    effectiveProvider === "codex") &&
+                    effectiveProvider === "codex" ||
+                    (effectiveProvider === "antigravity" &&
+                      Boolean(session.routerBinding) &&
+                      serverHasCapability(
+                        versionInfo,
+                        SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch,
+                      ))) &&
                   creationPrincipalResolved &&
                   creationPrincipal.username === null &&
                   serverHasCapability(

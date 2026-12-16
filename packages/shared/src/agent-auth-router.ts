@@ -1,3 +1,4 @@
+import { EFFORT_LEVEL_ORDER } from "./turn-effort.js";
 import type { ModelInfo, ThinkingOption } from "./types.js";
 
 export interface AgentAuthRouterStatus {
@@ -300,16 +301,26 @@ export function routerAliasTargets(
  * Resolve a selection to a concrete catalog id. With CLI rows (`aliases`
  * non-empty) only the accounts' reported targets count; without them, only
  * ordinary family aliases are guessed, never composite modes or arbitrary
- * names.
+ * names. Antigravity can resolve a legacy effort-suffixed id to its catalog
+ * base model.
  */
 export function resolveRouterModel(
   model: string | null | undefined,
   models: readonly ModelInfo[],
-  aliases: ReadonlyMap<string, string | null> = new Map(),
+  aliases?: ReadonlyMap<string, string | null>,
+  provider?: string,
 ): string | undefined {
   if (!model) return undefined;
   if (models.some((m) => m.id === model)) return model;
-  if (aliases.size) {
+  if (provider === "antigravity") {
+    const effort = EFFORT_LEVEL_ORDER.find((level) =>
+      model.endsWith(`-${level}`),
+    );
+    if (!effort) return undefined;
+    const base = model.slice(0, -(effort.length + 1));
+    return models.find((row) => row.id === base)?.id;
+  }
+  if (aliases?.size) {
     const target = aliases.get(model);
     return target && models.some((m) => m.id === target) ? target : undefined;
   }

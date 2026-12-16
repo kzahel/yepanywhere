@@ -31,4 +31,30 @@ export const ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES = {
       reason: "Optional local or hosted router integration for Antigravity.",
     },
   },
+  agentAuthRouterAntigravitySessionSwitch: {
+    id: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterAntigravitySessionSwitch.id,
+    name: "agent-auth-router-antigravity-session-switch",
+    kind: "permanent",
+    area: "sessions",
+    introducedIn: "0.15.2",
+    advertisement: {
+      kind: "optional-bit",
+      index:
+        CAPABILITY_ID_ALLOCATIONS.agentAuthRouterAntigravitySessionSwitch.id,
+    },
+    description:
+      "Switch a routed Antigravity session to another Agent Auth Router account in the shared routed conversation store.",
+    clientFallback:
+      "Keep the Account pane read-only for routed Antigravity sessions on older servers.",
+    serverContract: {
+      routes: ["POST /api/agent-auth-router/sessions/:sessionId/switch"],
+      routeModules: [
+        "packages/server/src/routes/agent-auth-router-session-switch.ts",
+      ],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Account switching depends on the optional router integration.",
+    },
+  },
 } as const satisfies Record<string, ServerCapabilityDefinition>;

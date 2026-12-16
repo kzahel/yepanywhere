@@ -1,6 +1,9 @@
 import type { Hono } from "hono";
 import { hasHostedProviderRuntime } from "../sdk/providers/provider-runtime-host.js";
-import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
+import {
+  ANTIGRAVITY_ROUTER_SWITCH_STORES,
+  type AgentAuthRouter,
+} from "../services/AgentAuthRouter.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 
 export type SessionSwitchSupervisor = () => Pick<
@@ -53,11 +56,20 @@ export function registerAgentAuthRouterSessionSwitchRoute(
       metadata.routerBinding?.provider ??
       metadata.provider ??
       process?.provider;
-    if (provider !== "claude" && provider !== "codex")
+    if (
+      provider !== "claude" &&
+      provider !== "codex" &&
+      provider !== "antigravity"
+    )
       return c.json(
-        { error: "Only Claude and Codex sessions can use router accounts" },
+        {
+          error:
+            "Only Claude, Codex and Antigravity sessions can use router accounts",
+        },
         409,
       );
+    if (provider === "antigravity" && (direct || !metadata.routerBinding))
+      return c.json({ error: ANTIGRAVITY_ROUTER_SWITCH_STORES }, 409);
     // A retained runtime not yet reattached would keep the old pin's token.
     if (!process && hasHostedProviderRuntime(sessionId))
       return c.json(

@@ -24,6 +24,7 @@ const OPUS = {
     { reasoningEffort: "max", description: "Max" },
   ],
 };
+const NEON = { ...OPUS, id: "gemini-4-neon", name: "Gemini 4 Neon" };
 const HAIKU = { ...OPUS, id: "claude-haiku-5-5", name: "Haiku 5.5" };
 const POOL = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const { mockSwitch, mockShowToast } = vi.hoisted(() => ({
@@ -40,7 +41,7 @@ vi.mock("../../contexts/ToastContext", () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
 vi.mock("../../hooks/useRouterDiscovery", () => ({
-  useRouterDiscovery: (_provider: string, enabled: boolean) => ({
+  useRouterDiscovery: (provider: string, enabled: boolean) => ({
     loaded: enabled,
     error: false,
     data: enabled
@@ -49,22 +50,25 @@ vi.mock("../../hooks/useRouterDiscovery", () => ({
             {
               id: POOL,
               name: "Work",
-              provider: "claude",
+              provider: provider === "antigravity" ? "antigravity" : "claude",
               accountIds: ["a", "b", "c"],
             },
             {
               id: OTHER_POOL,
               name: "Personal",
-              provider: "claude",
+              provider: provider === "antigravity" ? "antigravity" : "claude",
               accountIds: ["b"],
             },
           ],
           accounts: ["a", "b", "c"].map((id) => ({
             id,
             displayName: `Account ${id}`,
-            provider: "claude",
+            provider: provider === "antigravity" ? "antigravity" : "claude",
             enabled: true,
-            models: [id === "c" ? HAIKU : OPUS],
+            models:
+              provider === "antigravity"
+                ? [{ ...NEON, supportsEffort: id !== "c" }]
+                : [id === "c" ? HAIKU : OPUS],
             windows:
               id === "b"
                 ? [
@@ -297,6 +301,64 @@ describe("Session router account controls", () => {
     fireEvent.click(item("sessionAccountApply"));
     await waitFor(() => expect(onSwitched).toHaveBeenCalledTimes(1));
     expect(mockSwitch).toHaveBeenCalledWith("s", null);
+  });
+
+  it("offers only router accounts for a routed Antigravity session", async () => {
+    mockSwitch.mockResolvedValue({ routerBinding: { accountId: "b" } });
+    const onSwitched = vi.fn();
+    render(
+      <SessionRouterAccountPane
+        sessionId="agy"
+        binding={{ ...binding, provider: "antigravity" }}
+        provider="antigravity"
+        launch={{ ...launch, models: ["gemini-4-neon-high"] }}
+        canSwitch
+        onSwitched={onSwitched}
+      />,
+    );
+    expect(screen.queryByText("sessionAccountDirectLogin")).toBeNull();
+    expect(chosen("routerAccount")).toBe("a");
+    const incompatible = screen.getByRole("button", { name: /^Account c/ });
+    expect(incompatible.hasAttribute("disabled")).toBe(true);
+    expect(incompatible.title).toBe("routerReasonEffortUnsupported");
+    pick("sessionAccountPool", "Personal");
+    expect(item("sessionAccountApply").hasAttribute("disabled")).toBe(true);
+    pick("routerAccount", /^Account b/);
+    fireEvent.click(item("sessionAccountApply"));
+    expect(mockSwitch).toHaveBeenCalledExactlyOnceWith("agy", {
+      routerPoolId: OTHER_POOL,
+      routerAccountId: "b",
+    });
+    await waitFor(() => expect(onSwitched).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the routed Antigravity binding read-only without the switch capability", () => {
+    render(
+      <SessionRouterAccountPane
+        sessionId="agy"
+        binding={{ ...binding, provider: "antigravity" }}
+        provider="antigravity"
+        launch={{ models: ["gemini-4-neon"] }}
+        canSwitch={false}
+        onSwitched={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("sessionAccountCurrent")).toBeTruthy();
+    expect(screen.getByText("sessionAccountReadOnly")).toBeTruthy();
+    expect(screen.queryByTestId("filter-sessionAccountPool")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("hides the switch chip for a direct Antigravity session", () => {
+    render(
+      <SessionRouterAccountChip
+        binding={undefined}
+        provider="antigravity"
+        canSwitch={false}
+        onDetails={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("offers Direct only when a router pool serves the provider", async () => {

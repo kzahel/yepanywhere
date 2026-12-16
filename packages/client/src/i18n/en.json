@@ -4931,6 +4931,7 @@
   "sessionAccountTab": "Account",
   "sessionUsageTab": "Usage",
   "sessionAccountCurrent": "Current account: {account}",
+  "sessionAccountRouterOnlySwitchHint": "Choose a pool and router account. Your selection only takes effect when you apply it.",
   "sessionAccountSwitchHint": "Choose a pool and router account, or use this computer’s direct login. Your selection only takes effect when you apply it.",
   "sessionAccountReadOnly": "Account switching is not available for this session.",
   "sessionAccountDirectHeading": "This computer",
