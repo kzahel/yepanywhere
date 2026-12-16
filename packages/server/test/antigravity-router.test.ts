@@ -29,11 +29,16 @@ import { AntigravitySessionReader } from "../src/sessions/antigravity-reader.js"
 import { antigravitySessionWatcherSpec } from "../src/sessions/antigravity-summaries.js";
 import type { SessionCatalogRow } from "../src/sessions/catalog-types.js";
 import { nativeCatalogAdapters } from "../src/sessions/catalog-adapters/native-catalog-registry.js";
+import { SessionActivationCoordinator } from "../src/supervisor/SessionActivationCoordinator.js";
 import { EventBus } from "../src/watcher/EventBus.js";
 import { ProviderSessionWatcherRegistry } from "../src/watcher/ProviderSessionWatcherRegistry.js";
 import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { routerFixtureFor } from "./utils/agent-auth-router-fixture.js";
 import { writeAntigravitySummaries } from "./utils/antigravity-store.js";
+import {
+  closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
+} from "./utils/session-metadata-database.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 const fixture = routerFixtureFor(cleanups);
@@ -43,6 +48,7 @@ afterEach(async () => {
   delete process.env.ANTIGRAVITY_ACP_PATH;
   delete process.env.CLOUD_CODE_URL;
   delete process.env.GEMINI_HOME;
+  closeTestDiscoveryDatabases();
   while (cleanups.length) {
     await cleanups.pop()!();
   }
@@ -467,7 +473,9 @@ const THINKING_MODEL = {
   supportedReasoningEfforts: [{ reasoningEffort: "high" }],
 };
 
-async function setupAntigravitySwitch() {
+async function setupAntigravitySwitch(
+  savedEffort: "high" | null | "legacy-metadata" = "high",
+) {
   const f = await fixture(true);
   f.antigravityAccount();
   f.secondAccount([THINKING_MODEL]);
@@ -480,18 +488,26 @@ async function setupAntigravitySwitch() {
     SWITCH_POOL,
   );
   assert(launch);
-  await f.metadata.recordEffectiveLaunchSettings("routed", {
-    permissionMode: "default",
-    requestedModel: "fixture-model-high",
-    thinking: { type: "adaptive" },
-    effort: "high",
-    serviceTier: null,
-  });
+  if (savedEffort === "legacy-metadata") {
+    await f.metadata.setRequestedModel("routed", "fixture-model-high");
+  } else {
+    await f.metadata.recordEffectiveLaunchSettings("routed", {
+      permissionMode: "default",
+      requestedModel:
+        savedEffort === null ? "fixture-model-high" : "fixture-model-low",
+      thinking: { type: "adaptive" },
+      effort: savedEffort,
+      serviceTier: null,
+    });
+  }
   const before = f.metadata.getMetadata("routed");
   assert(before?.routerBinding);
   const stopped = vi.fn(async (_sessionId: string) => null);
   const routes = createAgentAuthRouterRoutes(f.connector, () => ({
-    getProcessForSession: () => ({ provider: "antigravity" }) as never,
+    getProcessForSession: () =>
+      savedEffort === "high"
+        ? ({ provider: "antigravity" } as never)
+        : undefined,
     abortSessionWithVerification: stopped,
   }));
   const switchTo = (sessionId: string, body: object) =>
@@ -574,6 +590,75 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(resumed?.token).not.toBe(launch.token);
     });
+
+    it.each([null, "legacy-metadata"] as const)(
+      "keeps embedded effort on switch when the saved effort is %s",
+      async (savedEffort) => {
+        const { f, before, stopped, switchTo, writes } =
+          await setupAntigravitySwitch(savedEffort);
+        for (const unsupported of [
+          { ...THINKING_MODEL, supportsEffort: false },
+          {
+            ...THINKING_MODEL,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+          },
+        ]) {
+          f.secondAccount([unsupported]);
+          const refused = await switchTo("routed", SWITCH_TARGET);
+          expect(refused.status).toBe(409);
+          expect(await refused.json()).toMatchObject({
+            error: expect.stringContaining(
+              "does not support the selected model and thinking level",
+            ),
+          });
+          const refusedId = writes()[0]?.body.id;
+          expect(refusedId).not.toBe(before.routerBinding?.id);
+          expect(writes()).toMatchObject([
+            { path: "/v1/pools/prepare", body: { thinking: "on:high" } },
+            { path: "/v1/bindings/cancel", body: { id: refusedId } },
+          ]);
+          expect(f.metadata.getMetadata("routed")).toEqual(before);
+          expect(stopped).not.toHaveBeenCalled();
+          f.requests.length = 0;
+        }
+        f.secondAccount([THINKING_MODEL]);
+        expect((await switchTo("routed", SWITCH_TARGET)).status).toBe(200);
+        expect(writes()[0]).toMatchObject({
+          path: "/v1/pools/prepare",
+          body: { model: "fixture-model", thinking: "on:high" },
+        });
+        const reopened = createTestSessionMetadataService(f.root);
+        await reopened.initialize();
+        const saved = reopened.getMetadata("routed");
+        expect(saved?.requestedModel).toBe("fixture-model");
+        if (savedEffort === "legacy-metadata") {
+          expect(saved?.requestedEffort).toBe("high");
+          expect(saved?.effectiveLaunchSettings).toBeUndefined();
+        } else {
+          expect(saved?.effectiveLaunchSettings).toMatchObject({
+            requestedModel: "fixture-model",
+            effort: "high",
+          });
+        }
+        const activation = new SessionActivationCoordinator({
+          sessionMetadataService: reopened,
+          defaultPermissionMode: "default",
+          getProcess: () => undefined,
+          getProcessForSession: () => undefined,
+          unregisterProcess: () => {},
+          assertProviderOwnershipSettled: () => {},
+          assertSessionSandboxSettings: () => {},
+          restartProcess: async () => null,
+        });
+        expect(
+          await activation.snapshotLaunchSettings(
+            toUrlProjectId(f.root),
+            "routed",
+            "antigravity",
+          ),
+        ).toMatchObject({ requestedModel: "fixture-model", effort: "high" });
+      },
+    );
 
     it("refuses both directions between Direct and AAR at the route and service", async () => {
       const { f, before, stopped, switchTo, writes } =

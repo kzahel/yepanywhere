@@ -8,12 +8,19 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  CAPABILITY_ID_ENCODING_VERSION,
+  encodeCapabilityIds,
+  SERVER_CAPABILITIES,
+} from "@yep-anywhere/shared";
+import { canSwitchSessionRouterAccount } from "../../lib/sessionRouterAccountSwitch";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionRouterAccountPane } from "../SessionRouterAccountPane";
 import { SessionRouterAccountChip } from "../SessionRouterAccountChip";
 
 const OTHER_POOL = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const NO_EFFORT_POOL = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const OPUS = {
   id: "claude-opus-5-5",
   name: "Opus 5.5",
@@ -59,6 +66,16 @@ vi.mock("../../hooks/useRouterDiscovery", () => ({
               provider: provider === "antigravity" ? "antigravity" : "claude",
               accountIds: ["b"],
             },
+            ...(provider === "antigravity"
+              ? [
+                  {
+                    id: NO_EFFORT_POOL,
+                    name: "No effort",
+                    provider,
+                    accountIds: ["c"],
+                  },
+                ]
+              : []),
           ],
           accounts: ["a", "b", "c"].map((id) => ({
             id,
@@ -311,7 +328,7 @@ describe("Session router account controls", () => {
         sessionId="agy"
         binding={{ ...binding, provider: "antigravity" }}
         provider="antigravity"
-        launch={{ ...launch, models: ["gemini-4-neon-high"] }}
+        launch={{ ...launch, models: ["gemini-4-neon-high"], effort: null }}
         canSwitch
         onSwitched={onSwitched}
       />,
@@ -321,6 +338,14 @@ describe("Session router account controls", () => {
     const incompatible = screen.getByRole("button", { name: /^Account c/ });
     expect(incompatible.hasAttribute("disabled")).toBe(true);
     expect(incompatible.title).toBe("routerReasonEffortUnsupported");
+    const incompatiblePool = dropdown("sessionAccountPool").getByRole(
+      "button",
+      {
+        name: "No effort",
+      },
+    );
+    expect(incompatiblePool.hasAttribute("disabled")).toBe(true);
+    expect(incompatiblePool.title).toBe("routerReasonNoAccountSupportsEffort");
     pick("sessionAccountPool", "Personal");
     expect(item("sessionAccountApply").hasAttribute("disabled")).toBe(true);
     pick("routerAccount", /^Account b/);
@@ -349,17 +374,33 @@ describe("Session router account controls", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("hides the switch chip for a direct Antigravity session", () => {
-    render(
-      <SessionRouterAccountChip
-        binding={undefined}
-        provider="antigravity"
-        canSwitch={false}
-        onDetails={vi.fn()}
-      />,
-    );
-    expect(screen.queryByRole("button")).toBeNull();
-  });
+  it.each([
+    ["antigravity", true, true, true],
+    ["antigravity", true, false, false],
+    ["antigravity", false, true, false],
+    ["claude", true, false, true],
+    ["claude", false, false, true],
+    ["codex", true, false, true],
+    ["codex", false, false, true],
+  ] as const)(
+    "gates %s switching with routed=%s and capability 166=%s",
+    (provider, routed, antigravitySwitch, expected) => {
+      const version = {
+        capabilityEncoding: CAPABILITY_ID_ENCODING_VERSION,
+        capabilityBits: encodeCapabilityIds([
+          SERVER_CAPABILITIES.agentAuthRouterSessionSwitch.id,
+          ...(antigravitySwitch
+            ? [SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch.id]
+            : []),
+        ]),
+      };
+      expect(
+        canSwitchSessionRouterAccount(version, provider, {
+          routerBinding: routed ? { ...binding, provider } : undefined,
+        }),
+      ).toBe(expected);
+    },
+  );
 
   it("offers Direct only when a router pool serves the provider", async () => {
     const { rerender } = render(

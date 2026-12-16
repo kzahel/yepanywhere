@@ -7,6 +7,12 @@ import {
   type ModelInfo,
 } from "../src/index.js";
 
+import {
+  resolveRouterSessionModel,
+  routerModelSupportsThinking,
+  routerThinkingOption,
+} from "../src/agent-auth-router.js";
+
 // Copied from agent-auth-router test/fixtures/contract/selection-claude.json.
 // Refresh both together when the router contract changes.
 const selection = JSON.parse(
@@ -107,5 +113,50 @@ describe("resolveRouterModel", () => {
     ]);
     expect(aliases.get("sonnet")).toBeNull();
     expect(resolveRouterModel("sonnet", catalog, aliases)).toBeUndefined();
+  });
+});
+
+describe("Antigravity router model resolution", () => {
+  const neon: ModelInfo = {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    supportsEffort: true,
+    supportedEffortLevels: ["high"],
+  };
+
+  it("retains saved suffix effort when a live model already reports the base id", () => {
+    const resolved = resolveRouterSessionModel(
+      "antigravity",
+      [neon.id, `${neon.id}-high`],
+      [neon],
+    );
+    expect(resolved).toEqual({ modelId: neon.id, embeddedEffort: "high" });
+    expect(routerThinkingOption(undefined, resolved?.embeddedEffort)).toBe(
+      "on:high",
+    );
+    expect(
+      routerThinkingOption({ effort: "medium" }, resolved?.embeddedEffort),
+    ).toBe("on:medium");
+    expect(
+      routerThinkingOption(
+        { thinking: { type: "disabled" } },
+        resolved?.embeddedEffort,
+      ),
+    ).toBe("off");
+    expect(routerModelSupportsThinking(neon, "on:high", "antigravity")).toBe(
+      true,
+    );
+    expect(routerModelSupportsThinking(neon, "on:low", "antigravity")).toBe(
+      false,
+    );
+  });
+
+  it("keeps a suffixed id that is itself an exact catalog model", () => {
+    const exact = { id: `${neon.id}-high`, name: "Exact model" };
+    expect(
+      resolveRouterSessionModel("antigravity", [exact.id], [neon, exact]),
+    ).toEqual({
+      modelId: exact.id,
+    });
   });
 });

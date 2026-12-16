@@ -1,5 +1,6 @@
 import launcherStyles from "./SidebarLauncher.module.css";
 import { useI18n } from "../i18n";
+import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
 import { SessionCapabilityRestrictionBadge } from "./CapabilityRestrictionBadge";
 import { ClearloopRemainingBadge } from "./ClearloopRemainingBadge";
 import { ClientLogRecordingBadge } from "./ClientLogRecordingBadge";
@@ -705,22 +706,11 @@ export function SessionHeader({
                   <SessionRouterAccountChip
                     binding={session?.routerBinding}
                     provider={effectiveProvider ?? null}
-                    canSwitch={
-                      serverHasCapability(
-                        versionInfo,
-                        SERVER_CAPABILITIES.agentAuthRouterSessionSwitch.name,
-                      ) &&
-                      (effectiveProvider === "claude" ||
-                        effectiveProvider === "codex" ||
-                        (effectiveProvider === "antigravity" &&
-                          Boolean(session?.routerBinding) &&
-                          serverHasCapability(
-                            versionInfo,
-                            SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch,
-                          ))) &&
-                      !session?.executor &&
-                      session?.sandboxLevel !== "project-write"
-                    }
+                    canSwitch={canSwitchSessionRouterAccount(
+                      versionInfo,
+                      effectiveProvider,
+                      session,
+                    )}
                     className={sessionHeaderStyles.routerAccount}
                     onDetails={() => {
                       setModelPanelInitialTab("account");

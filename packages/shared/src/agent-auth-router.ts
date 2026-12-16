@@ -1,5 +1,10 @@
 import { EFFORT_LEVEL_ORDER } from "./turn-effort.js";
-import type { ModelInfo, ThinkingOption } from "./types.js";
+import type {
+  EffortLevel,
+  ModelInfo,
+  ThinkingConfig,
+  ThinkingOption,
+} from "./types.js";
 
 export interface AgentAuthRouterStatus {
   state: "pairing" | "connected" | "revocation-pending" | "disconnected";
@@ -181,6 +186,7 @@ export interface AgentAuthRouterOverview {
 export function routerModelSupportsThinking(
   model: ModelInfo | undefined,
   thinking: ThinkingOption = "auto",
+  provider?: string,
 ): boolean {
   if (!model) return false;
   if (thinking === "auto" || thinking === "off") return true;
@@ -190,6 +196,11 @@ export function routerModelSupportsThinking(
   )
     return false;
   const effort = thinking.replace(/^on:/, "");
+  if (provider === "antigravity") {
+    if (model.supportsEffort !== true) return false;
+    if (model.supportedEffortLevels?.length)
+      return model.supportedEffortLevels.some((level) => level === effort);
+  }
   return !!model.supportedReasoningEfforts?.some(
     (r) =>
       r.reasoningEffort === effort ||
@@ -301,25 +312,15 @@ export function routerAliasTargets(
  * Resolve a selection to a concrete catalog id. With CLI rows (`aliases`
  * non-empty) only the accounts' reported targets count; without them, only
  * ordinary family aliases are guessed, never composite modes or arbitrary
- * names. Antigravity can resolve a legacy effort-suffixed id to its catalog
- * base model.
+ * names.
  */
 export function resolveRouterModel(
   model: string | null | undefined,
   models: readonly ModelInfo[],
   aliases?: ReadonlyMap<string, string | null>,
-  provider?: string,
 ): string | undefined {
   if (!model) return undefined;
   if (models.some((m) => m.id === model)) return model;
-  if (provider === "antigravity") {
-    const effort = EFFORT_LEVEL_ORDER.find((level) =>
-      model.endsWith(`-${level}`),
-    );
-    if (!effort) return undefined;
-    const base = model.slice(0, -(effort.length + 1));
-    return models.find((row) => row.id === base)?.id;
-  }
   if (aliases?.size) {
     const target = aliases.get(model);
     return target && models.some((m) => m.id === target) ? target : undefined;
@@ -328,6 +329,60 @@ export function resolveRouterModel(
   return models
     .filter((m) => m.id.startsWith(`claude-${model}-`))
     .sort((a, b) => b.id.localeCompare(a.id, "en", { numeric: true }))[0]?.id;
+}
+
+function resolveAntigravityRouterModel(
+  modelId: string,
+  models: readonly ModelInfo[],
+): { modelId: string; embeddedEffort?: EffortLevel } | undefined {
+  if (models.some((row) => row.id === modelId)) return { modelId };
+  const embeddedEffort = EFFORT_LEVEL_ORDER.find((level) =>
+    modelId.endsWith(`-${level}`),
+  );
+  if (!embeddedEffort) return undefined;
+  const base = modelId.slice(0, -(embeddedEffort.length + 1));
+  // Keep the requested level even when this account cannot serve it. Otherwise
+  // a fallback to the current pin's base id would silently switch to Auto.
+  if (models.some((row) => row.id === base))
+    return { modelId: base, embeddedEffort };
+}
+
+/** Resolve the preferred available model and carry forward its legacy effort. */
+export function resolveRouterSessionModel(
+  provider: string,
+  candidates: readonly string[],
+  models: readonly ModelInfo[],
+): { modelId: string; embeddedEffort?: EffortLevel } | undefined {
+  if (provider !== "antigravity") {
+    for (const candidate of candidates) {
+      const modelId = resolveRouterModel(candidate, models);
+      if (modelId) return { modelId };
+    }
+    return undefined;
+  }
+
+  const resolved = candidates.flatMap(
+    (candidate) => resolveAntigravityRouterModel(candidate, models) ?? [],
+  );
+  const preferred = resolved[0];
+  if (!preferred || preferred.embeddedEffort) return preferred;
+  // A live process can report the base id while the saved id still carries
+  // the requested effort.
+  return (
+    resolved.find(
+      ({ modelId, embeddedEffort }) =>
+        modelId === preferred.modelId && embeddedEffort,
+    ) ?? preferred
+  );
+}
+
+export function routerThinkingOption(
+  settings?: { thinking?: ThinkingConfig | null; effort?: EffortLevel | null },
+  embeddedEffort?: EffortLevel,
+): ThinkingOption {
+  if (settings?.thinking?.type === "disabled") return "off";
+  const effort = settings?.effort ?? embeddedEffort;
+  return effort ? `on:${effort}` : "auto";
 }
 
 /** Tier availability belongs to the pinned account and exact model. */

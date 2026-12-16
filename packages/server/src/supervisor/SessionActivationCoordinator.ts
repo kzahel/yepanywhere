@@ -430,7 +430,8 @@ export class SessionActivationCoordinator {
       : recovered?.thinking;
     const inheritedEffort = durable
       ? (durable.effort ?? undefined)
-      : recovered?.effort;
+      : (metadata?.getMetadata(sessionId)?.requestedEffort ??
+        recovered?.effort);
     const thinkingWasRequested = modelSettings?.thinking !== undefined;
 
     return {

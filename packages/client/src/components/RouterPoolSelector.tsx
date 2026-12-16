@@ -245,6 +245,7 @@ export function routerPoolMembers(
       routerModelSupportsThinking(
         a.models.find((m) => m.id === concreteModel),
         thinking,
+        a.provider,
       ) &&
       routerModelSupportsServiceTier(
         a.models.find((m) => m.id === concreteModel),
@@ -391,7 +392,7 @@ export function routerAccountIssue(
       blocking: true,
       text: t("routerReasonModelUnavailable", { model: modelLabel }),
     };
-  if (!routerModelSupportsThinking(catalogModel, thinking))
+  if (!routerModelSupportsThinking(catalogModel, thinking, account.provider))
     return {
       blocking: true,
       text: t("routerReasonEffortUnsupported", {
@@ -440,7 +441,9 @@ export function poolReason(
       enabled.some((a) => a.models.length > 0)
     ) {
       const anySupportsThinking = enabled.some((a) =>
-        a.models.some((m) => routerModelSupportsThinking(m, thinking)),
+        a.models.some((m) =>
+          routerModelSupportsThinking(m, thinking, a.provider),
+        ),
       );
       if (!anySupportsThinking) {
         return t("routerReasonNoAccountSupportsEffort", {
@@ -463,6 +466,7 @@ export function poolReason(
       routerModelSupportsThinking(
         a.models.find((m) => m.id === concreteModel),
         thinking,
+        a.provider,
       ),
     ) &&
     serviceTier

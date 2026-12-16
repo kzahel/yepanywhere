@@ -20,6 +20,11 @@
       "import": "./dist/server-runtime.js",
       "types": "./dist/server-runtime.d.ts"
     },
+    "./agent-auth-router": {
+      "source": "./src/agent-auth-router.ts",
+      "import": "./dist/agent-auth-router.js",
+      "types": "./dist/agent-auth-router.d.ts"
+    },
     "./agent-api-bootstrap": {
       "source": "./src/agent-api-bootstrap.ts",
       "import": "./dist/agent-api-bootstrap.js",

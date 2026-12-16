@@ -4,8 +4,11 @@ import {
   resolveRouterModel,
   routerAliasTargets,
   type ThinkingConfig,
-  type ThinkingOption,
 } from "@yep-anywhere/shared";
+import {
+  resolveRouterSessionModel,
+  routerThinkingOption,
+} from "@yep-anywhere/shared/agent-auth-router";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { useToastContext } from "../contexts/ToastContext";
@@ -43,15 +46,6 @@ export interface SessionRouterLaunch {
   thinking?: ThinkingConfig | null;
   effort?: EffortLevel | null;
   serviceTier?: string | null;
-}
-
-/** The switch route's reading of saved thinking settings. */
-function launchThinking(launch: SessionRouterLaunch): ThinkingOption {
-  return launch.thinking?.type === "disabled"
-    ? "off"
-    : launch.effort
-      ? `on:${launch.effort}`
-      : "auto";
 }
 
 /** Catalog ids the switch tries; `[1m]` variants and "default" are not ids. */
@@ -110,16 +104,13 @@ export function SessionRouterAccountPane({
     (item) => item.provider === provider,
   );
   const pool = pools.find((item) => item.id === selection.poolId);
-  const thinking = launchThinking(launch);
   const candidates = modelCandidates(launch);
   const model = candidates[0] ?? null;
   const serviceTier = launch.serviceTier;
   // As the switch route does: the first session model the account's own
   // catalog resolves.
   const accountModel = (account: OverviewAccount) =>
-    candidates
-      .map((id) => resolveRouterModel(id, account.models, undefined, provider))
-      .find(Boolean);
+    resolveRouterSessionModel(provider, candidates, account.models);
   // With no known model only a disabled account is ruled out; the route
   // falls back to the current pin's model and decides.
   const issueFor = (account: OverviewAccount) => {
@@ -127,14 +118,15 @@ export function SessionRouterAccountPane({
       return account.enabled
         ? null
         : { blocking: true, text: t("routerReasonDisabled") };
-    const concrete = accountModel(account);
+    const resolved = accountModel(account);
+    const concrete = resolved?.modelId;
     return routerAccountIssue(
       t,
       account,
       model,
       account.models.find((m) => m.id === concrete)?.name ?? model,
       concrete,
-      thinking,
+      routerThinkingOption(launch, resolved?.embeddedEffort),
       serviceTier,
     );
   };
@@ -201,15 +193,16 @@ export function SessionRouterAccountPane({
     const members = routerPoolAccounts(data, item.id, provider);
     const compatible = members.filter((a) => !issueFor(a)?.blocking);
     const poolModels = routedModels(data, provider, item.id);
+    const routedModel = supportsDirect
+      ? undefined
+      : resolveRouterSessionModel(provider, candidates, poolModels);
     const concrete = supportsDirect
       ? resolveRouterModel(
           model,
           poolModels,
           routerAliasTargets(routedAccounts(data, provider, item.id)),
         )
-      : candidates
-          .map((id) => resolveRouterModel(id, poolModels, undefined, provider))
-          .find(Boolean);
+      : routedModel?.modelId;
     const modelLabel =
       poolModels.find((m) => m.id === concrete)?.name ?? model ?? "";
     return routerPoolOption(t, item, {
@@ -221,10 +214,13 @@ export function SessionRouterAccountPane({
         model,
         modelLabel,
         concrete,
-        thinking,
+        routerThinkingOption(launch, routedModel?.embeddedEffort),
         serviceTier,
       ),
-      best: bestRemaining(compatible, accountModel),
+      best: bestRemaining(
+        compatible,
+        (account) => accountModel(account)?.modelId,
+      ),
       disabled: busy,
     });
   });

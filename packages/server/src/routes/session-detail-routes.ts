@@ -118,7 +118,15 @@ export function effectiveModelSettingsFromMetadata(
   metadata: SessionMetadata | undefined,
 ): SessionEffectiveModelSettings | undefined {
   const settings = metadata?.effectiveLaunchSettings;
-  if (!settings) return undefined;
+  if (!settings)
+    return metadata?.routerBinding?.provider === "antigravity" &&
+      metadata.requestedModel
+      ? {
+          requestedModel: metadata.requestedModel,
+          thinking: null,
+          effort: metadata.requestedEffort ?? null,
+        }
+      : undefined;
 
   return {
     requestedModel: settings.requestedModel,

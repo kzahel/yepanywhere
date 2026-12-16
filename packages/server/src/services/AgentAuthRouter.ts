@@ -30,11 +30,14 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
-  resolveRouterModel,
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   sanitizeRouterCliModels,
 } from "@yep-anywhere/shared";
+import {
+  resolveRouterSessionModel,
+  routerThinkingOption,
+} from "@yep-anywhere/shared/agent-auth-router";
 import type {
   ModelInfo,
   ThinkingConfig,
@@ -135,17 +138,6 @@ interface PreparedPin {
   policy?: AgentAuthRouterPoolPolicy;
   reason?: string;
   observedAt?: string;
-}
-
-function thinkingOption(settings?: {
-  thinking?: ThinkingConfig;
-  effort?: EffortLevel;
-}): ThinkingOption {
-  return settings?.thinking?.type === "disabled"
-    ? "off"
-    : settings?.effort
-      ? `on:${settings.effort}`
-      : "auto";
 }
 
 /**
@@ -842,8 +834,9 @@ export class AgentAuthRouter {
     await this.servedCatalog(
       binding.accountId,
       model ?? allocation.model,
-      thinkingOption(settings),
+      routerThinkingOption(settings),
       settings?.serviceTier,
+      binding.provider,
     );
   }
   /** The account's catalog, refusing a model, thinking or tier it cannot serve. */
@@ -852,10 +845,11 @@ export class AgentAuthRouter {
     model: string,
     thinking: ThinkingOption,
     serviceTier: string | undefined,
+    provider: string,
   ): Promise<ModelInfo[]> {
     const { models } = await this.catalog(accountId);
     const row = models.find((m) => m.id === model);
-    if (!routerModelSupportsThinking(row, thinking))
+    if (!routerModelSupportsThinking(row, thinking, provider))
       throw new RouterUnavailable(
         409,
         "The pinned account does not support the selected model and thinking level",
@@ -1009,8 +1003,12 @@ export class AgentAuthRouter {
       serviceTier?: string;
     },
     stop: () => Promise<unknown>,
-  ): Promise<{ routerBinding: RouterBindingRef | null; model?: string }> {
-    const { previous, next, model } = await this.serialize(async () => {
+  ): Promise<{
+    routerBinding: RouterBindingRef | null;
+    model?: string;
+    effort?: EffortLevel;
+  }> {
+    const { previous, next, model, effort } = await this.serialize(async () => {
       const metadata = this.metadata;
       if (!metadata)
         throw new RouterUnavailable(409, "Router metadata unavailable");
@@ -1019,6 +1017,7 @@ export class AgentAuthRouter {
         throw new RouterUnavailable(409, ANTIGRAVITY_ROUTER_SWITCH_STORES);
       let next: RouterBindingRef | undefined;
       let model: string | undefined;
+      let effort: EffortLevel | undefined;
       if (target) {
         const c = this.connection(),
           info = await this.info(c);
@@ -1074,17 +1073,22 @@ export class AgentAuthRouter {
             "YA does not know this session's model yet. Send a message first, then switch accounts.",
           );
         const { models } = await this.catalog(target.accountId);
-        model = candidates
-          .map((id) =>
-            resolveRouterModel(id, models, undefined, session.provider),
-          )
-          .find(Boolean);
-        if (!model)
+        const resolved = resolveRouterSessionModel(
+          session.provider,
+          candidates,
+          models,
+        );
+        if (!resolved)
           throw new RouterUnavailable(
             409,
             `${accountName ?? "That account"} does not serve this session's model (${candidates[0]}).`,
           );
-        const thinking = thinkingOption(session);
+        model = resolved.modelId;
+        effort =
+          session.effort === undefined && session.thinking?.type !== "disabled"
+            ? resolved.embeddedEffort
+            : undefined;
+        const thinking = routerThinkingOption(session, effort);
         const allocation = {
           id: randomUUID(),
           connectionId: c.id,
@@ -1120,6 +1124,7 @@ export class AgentAuthRouter {
             model,
             thinking,
             session.serviceTier,
+            session.provider,
           );
           // A pin that could not launch must not replace one that is running.
           this.bindingTransport(
@@ -1158,7 +1163,7 @@ export class AgentAuthRouter {
       // and registers after `stop` is refused at registration.
       if (previous) this.switchedAwayIds.add(previous.id);
       if (next) this.switchedInIds.add(next.id);
-      return { previous, next, model };
+      return { previous, next, model, effort };
     });
     try {
       await stop();
@@ -1170,7 +1175,7 @@ export class AgentAuthRouter {
     } finally {
       if (previous) await this.retire(previous.id);
     }
-    return { routerBinding: next ?? null, model };
+    return { routerBinding: next ?? null, model, effort };
   }
   private readonly switchedAwayIds = new Set<string>();
   /** Pins a switch installed: never a failed fresh launch to cancel. */
@@ -1338,7 +1343,7 @@ export class AgentAuthRouter {
         await this.metadata.updateMetadata(sessionId, {
           routerBinding: { ...existing, accountDisplayName: currentName },
         });
-      const requestedThinking = thinkingOption(settings);
+      const requestedThinking = routerThinkingOption(settings);
       if (!allocation) {
         if (!model || (!accountId && !poolId))
           throw new RouterUnavailable(
@@ -1428,6 +1433,7 @@ export class AgentAuthRouter {
           model ?? allocation.model,
           requestedThinking,
           settings?.serviceTier,
+          provider,
         );
         // An unusable transport is refused before commit, while a fresh
         // reservation has not yet taken its turn in the pool.

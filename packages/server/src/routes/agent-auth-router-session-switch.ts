@@ -98,15 +98,17 @@ export function registerAgentAuthRouterSessionSwitchRoute(
           requested === "default" ? undefined : (requested ?? undefined),
         ],
         thinking: settings?.thinking ?? undefined,
-        effort: settings?.effort ?? undefined,
+        effort: settings
+          ? (settings.effort ?? undefined)
+          : metadata.requestedEffort,
         serviceTier: settings?.serviceTier ?? undefined,
       },
       () => supervisor.abortSessionWithVerification(sessionId),
     );
-    // The router refuses aliases such as "opus", so the resume names the
-    // concrete model the new pin was checked against.
-    if (result.model && result.model !== requested)
-      await saved.setRequestedModel(sessionId, result.model);
+    // Stopping can save the old process's pending launch settings. Normalize
+    // the model and effort together after that write has settled.
+    if (result.model && (result.model !== requested || result.effort))
+      await saved.setRequestedModel(sessionId, result.model, result.effort);
     return c.json({ routerBinding: result.routerBinding });
   });
 }

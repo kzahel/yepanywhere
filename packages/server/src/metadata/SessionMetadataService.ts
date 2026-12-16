@@ -17,6 +17,7 @@ import {
   type DurableLocalCommandMessage,
   type DurableSyntheticDoneMessage,
   type EffectiveSessionLaunchSettings,
+  type EffortLevel,
   type ProviderName,
   type PromptSuggestionMode,
   type RecapMode,
@@ -49,6 +50,8 @@ import {
   type MetadataCounts,
   SessionMetadataRows,
 } from "./session-metadata-rows.js";
+
+import { withRequestedSessionModel } from "./session-model-metadata.js";
 
 export type { EffectiveSessionLaunchSettings } from "@yep-anywhere/shared";
 
@@ -152,6 +155,7 @@ export interface SessionMetadata {
    * Absent for sessions YA didn't start. See topics/provider-abstraction.md.
    */
   requestedModel?: string;
+  requestedEffort?: EffortLevel;
   /** Last successfully applied per-session process launch settings. */
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   /** Provider used for this session (for backward compatibility with sessions that don't have provider in JSONL) */
@@ -930,22 +934,11 @@ export class SessionMetadataService {
   async setRequestedModel(
     sessionId: string,
     requestedModel: string | undefined,
+    embeddedEffort?: EffortLevel,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      requestedModel: requestedModel || undefined,
-      ...(metadata.effectiveLaunchSettings &&
-      metadata.effectiveLaunchSettings.requestedModel !==
-        (requestedModel || null)
-        ? {
-            effectiveLaunchSettings: {
-              ...metadata.effectiveLaunchSettings,
-              revision: metadata.effectiveLaunchSettings.revision + 1,
-              requestedModel: requestedModel || null,
-            },
-          }
-        : {}),
-    }));
+    this.updateSessionMetadata(sessionId, (metadata) =>
+      withRequestedSessionModel(metadata, requestedModel, embeddedEffort),
+    );
     await this.save();
   }
 
@@ -990,6 +983,7 @@ export class SessionMetadataService {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
       requestedModel: value.requestedModel || undefined,
+      requestedEffort: undefined,
       effectiveLaunchSettings: next,
     }));
     await this.metadataSaver.flush();
@@ -1376,6 +1370,8 @@ export class SessionMetadataService {
       cleaned.cacheMissBillingEvents = updated.cacheMissBillingEvents;
     }
     if (updated.requestedModel) cleaned.requestedModel = updated.requestedModel;
+    if (updated.requestedEffort)
+      cleaned.requestedEffort = updated.requestedEffort;
     if (updated.effectiveLaunchSettings) {
       cleaned.effectiveLaunchSettings = updated.effectiveLaunchSettings;
     }

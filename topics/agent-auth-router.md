@@ -1020,8 +1020,9 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   `<dataDir>/agent-auth-router/antigravity-home/antigravity-cli/conversations`,
   so the next message resumes the same conversation. The target account must
   serve the session's model and saved thinking settings. An effort-suffixed
-  legacy model ID can resolve to the catalog's base model. AAR must advertise
-  `antigravity-control-v1` to switch.
+  legacy model ID can resolve to the catalog's base model and preserves its
+  embedded effort when no separate effort is saved and thinking is enabled.
+  AAR must advertise `antigravity-control-v1` to switch.
 - **Separate Direct store.** Direct sessions use
   `~/.gemini/antigravity-cli/conversations`. Both directions between Direct and
   AAR return HTTP 409 from `POST /api/agent-auth-router/sessions/:sessionId/switch`.

@@ -4,6 +4,7 @@ import { getThinkingSetting } from "../hooks/useModelSettings";
 import { useI18n } from "../i18n";
 import { toBrowserAppHref } from "../lib/appHref";
 import { createSessionNavigationState } from "../lib/sessionNavigationState";
+import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
 import { LongContextEffortWarningModal } from "./LongContextEffortWarningModal";
 import { SessionRouterAccountPane } from "./SessionRouterAccountPane";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
@@ -142,6 +143,8 @@ export function SessionPageModals({
 }: SessionPageModalsProps) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
+  const savedModelSettings =
+    savedLaunchSettings ?? session?.effectiveModelSettings;
   return (
     <>
       {showProjectSettingsModal && supportsProjectSettings && (
@@ -211,28 +214,19 @@ export function SessionPageModals({
                 binding={session.routerBinding}
                 provider={effectiveProvider}
                 launch={{
-                  models: [liveBadgeModel, savedLaunchSettings?.requestedModel],
-                  thinking: savedLaunchSettings?.thinking,
-                  effort: savedLaunchSettings?.effort,
+                  models: [liveBadgeModel, savedModelSettings?.requestedModel],
+                  thinking: savedModelSettings?.thinking,
+                  effort: savedModelSettings?.effort,
                   serviceTier: savedLaunchSettings?.serviceTier,
                 }}
                 canSwitch={
-                  (effectiveProvider === "claude" ||
-                    effectiveProvider === "codex" ||
-                    (effectiveProvider === "antigravity" &&
-                      Boolean(session.routerBinding) &&
-                      serverHasCapability(
-                        versionInfo,
-                        SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch,
-                      ))) &&
                   creationPrincipalResolved &&
                   creationPrincipal.username === null &&
-                  serverHasCapability(
+                  canSwitchSessionRouterAccount(
                     versionInfo,
-                    SERVER_CAPABILITIES.agentAuthRouterSessionSwitch,
-                  ) &&
-                  !session.executor &&
-                  session.sandboxLevel !== "project-write"
+                    effectiveProvider,
+                    session,
+                  )
                 }
                 onSwitched={() => {
                   draftControlsRef.current?.flushDraft();
