@@ -37,6 +37,13 @@ import {
   parseRelayAllowedOrigins,
 } from "./origin-policy.js";
 import { UsernameRegistry } from "./registry.js";
+import {
+  DEFAULT_SECURITY_ALERT_COOLDOWN_MS,
+  DEFAULT_SECURITY_ALERT_RETENTION_DAYS,
+  DEFAULT_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD,
+  DEFAULT_SECURITY_ALERT_WINDOW_MS,
+  createRelaySecurityAlertService,
+} from "./security-alerts.js";
 import { generateRelayStatsHtml } from "./stats.js";
 import { createRelayTelemetryRecorder } from "./telemetry.js";
 import {
@@ -214,6 +221,18 @@ export async function createRelayServer(
       nodeId: options.telemetryNodeId ?? "relay-test",
       sampleIntervalMs: options.telemetrySampleIntervalMs ?? 60_000,
     },
+    securityAlerts: {
+      enabled: false,
+      dir: options.dataDir
+        ? join(options.dataDir, "security-alerts")
+        : join(tmpdir(), "yep-relay-security-alerts"),
+      retentionDays: DEFAULT_SECURITY_ALERT_RETENTION_DAYS,
+      unknownUsernameThreshold:
+        DEFAULT_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD,
+      windowMs: DEFAULT_SECURITY_ALERT_WINDOW_MS,
+      cooldownMs: DEFAULT_SECURITY_ALERT_COOLDOWN_MS,
+      webhookUrl: null,
+    },
   };
 
   // Initialize logger (simple pino for server factory - no file logging in tests)
@@ -254,6 +273,10 @@ export async function createRelayServer(
     config.unauthenticatedConnectionTimeoutMs,
   );
   const telemetry = createRelayTelemetryRecorder(config.telemetry, logger);
+  const securityAlerts = createRelaySecurityAlertService(
+    config.securityAlerts,
+    logger,
+  );
   // Create connection manager
   const connectionManager = new ConnectionManager(
     registry,
@@ -334,6 +357,7 @@ export async function createRelayServer(
     {
       onProtocolAccepted: (ws) => unauthenticatedLimiter.release(ws),
     },
+    securityAlerts,
   );
   const muxHandler = createMuxHandler(
     connectionManager,
@@ -344,6 +368,7 @@ export async function createRelayServer(
       onProtocolAccepted: (ws) => unauthenticatedLimiter.release(ws),
       onServerClaimed: (ws) => wsHandler.onServerClaimed(ws),
     },
+    securityAlerts,
   );
   telemetry.startSampling(() => {
     const mux = muxHandler.getStatus();
@@ -376,7 +401,7 @@ export async function createRelayServer(
     if (isMux) {
       muxHandler.onOpen(ws, clientIp);
     } else {
-      wsHandler.onOpen(ws);
+      wsHandler.onOpen(ws, clientIp);
     }
 
     ws.on("message", (data, isBinary) => {
@@ -434,6 +459,10 @@ export async function createRelayServer(
     const ip = getClientIp(request, config.trustedProxies);
     if (!unauthenticatedLimiter.canAccept(ip)) {
       logger.info({ ip }, "Rejected unauthenticated relay connection over cap");
+      securityAlerts.emit({
+        reason: "unauthenticated_connection_cap",
+        clientIp: ip,
+      });
       rejectUpgrade(socket);
       return;
     }
@@ -479,6 +508,7 @@ export async function createRelayServer(
           wss.close();
 
           await telemetry.close();
+          await securityAlerts.close();
 
           // Close the database
           db.close();

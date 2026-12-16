@@ -16,6 +16,7 @@ import {
   isRelayOriginAllowed,
 } from "./origin-policy.js";
 import { UsernameRegistry } from "./registry.js";
+import { createRelaySecurityAlertService } from "./security-alerts.js";
 import { generateRelayStatsHtml } from "./stats.js";
 import { createRelayTelemetryRecorder } from "./telemetry.js";
 import {
@@ -61,6 +62,10 @@ const unauthenticatedLimiter = new UnauthenticatedConnectionLimiter(
   config.unauthenticatedConnectionTimeoutMs,
 );
 const telemetry = createRelayTelemetryRecorder(config.telemetry, logger);
+const securityAlerts = createRelaySecurityAlertService(
+  config.securityAlerts,
+  logger,
+);
 // Create connection manager
 const connectionManager = new ConnectionManager(
   registry,
@@ -136,6 +141,7 @@ const wsHandler = createWsHandler(
   {
     onProtocolAccepted: (ws) => unauthenticatedLimiter.release(ws),
   },
+  securityAlerts,
 );
 const muxHandler = createMuxHandler(
   connectionManager,
@@ -146,6 +152,7 @@ const muxHandler = createMuxHandler(
     onProtocolAccepted: (ws) => unauthenticatedLimiter.release(ws),
     onServerClaimed: (ws) => wsHandler.onServerClaimed(ws),
   },
+  securityAlerts,
 );
 telemetry.startSampling(() => {
   const mux = muxHandler.getStatus();
@@ -179,7 +186,7 @@ wss.on("connection", (ws, request) => {
   if (isMux) {
     muxHandler.onOpen(ws, clientIp);
   } else {
-    wsHandler.onOpen(ws);
+    wsHandler.onOpen(ws, clientIp);
   }
 
   ws.on("message", (data, isBinary) => {
@@ -241,6 +248,10 @@ server.on("upgrade", (request, socket, head) => {
   const ip = getClientIp(request, config.trustedProxies);
   if (!unauthenticatedLimiter.canAccept(ip)) {
     logger.info({ ip }, "Rejected unauthenticated relay connection over cap");
+    securityAlerts.emit({
+      reason: "unauthenticated_connection_cap",
+      clientIp: ip,
+    });
     rejectUpgrade(socket);
     return;
   }
@@ -292,6 +303,7 @@ function shutdown() {
   server.close(async () => {
     clearTimeout(forceExitTimeout);
     await telemetry.close();
+    await securityAlerts.close();
     db.close();
     logger.info("Relay server stopped");
     process.exit(0);

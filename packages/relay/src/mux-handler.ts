@@ -18,6 +18,7 @@ import type {
   ConnectionManager,
   RelayClientEndpoint,
 } from "./connections.js";
+import type { RelaySecurityAlertSink } from "./security-alerts.js";
 import type { RelayTelemetryRecorder } from "./telemetry.js";
 
 const POLICY_CLOSE_CODE = 1008;
@@ -90,6 +91,7 @@ class RelayMuxCoordinator {
     private readonly logger: Logger,
     private readonly telemetry: RelayTelemetryRecorder,
     private readonly hooks: MuxHandlerHooks,
+    private readonly securityAlerts?: RelaySecurityAlertSink,
   ) {}
 
   open(ws: WebSocket, clientIp: string): RelayMuxSession {
@@ -102,6 +104,7 @@ class RelayMuxCoordinator {
       this.logger,
       this.telemetry,
       this.hooks,
+      this.securityAlerts,
     );
     this.sessions.add(session);
     this.telemetry.record({ event: "mux_socket_opened" });
@@ -253,6 +256,7 @@ class RelayMuxSession {
     private readonly logger: Logger,
     private readonly telemetry: RelayTelemetryRecorder,
     private readonly hooks: MuxHandlerHooks,
+    private readonly securityAlerts?: RelaySecurityAlertSink,
   ) {
     this.sendControl({
       type: "mux_ready",
@@ -355,6 +359,19 @@ class RelayMuxSession {
     }
     const refusal = this.coordinator.canOpen(this, username);
     if (refusal) {
+      if (refusal === "rate_limited") {
+        this.securityAlerts?.emit({
+          reason: "mux_rate_limited",
+          clientIp: this.clientIp,
+          username,
+        });
+      } else if (refusal === "circuit_limit") {
+        this.securityAlerts?.emit({
+          reason: "mux_circuit_limit",
+          clientIp: this.clientIp,
+          username,
+        });
+      }
       this.sendError(circuitId, refusal, username);
       return;
     }
@@ -633,6 +650,9 @@ class RelayMuxSession {
         reason,
       });
     }
+    if (reason === "unknown_username") {
+      this.securityAlerts?.recordUnknownUsername(this.clientIp, username);
+    }
   }
 
   private sendControl(message: object): void {
@@ -687,6 +707,7 @@ export function createMuxHandler(
   logger: Logger,
   telemetry: RelayTelemetryRecorder,
   hooks: MuxHandlerHooks = {},
+  securityAlerts?: RelaySecurityAlertSink,
 ) {
   const coordinator = new RelayMuxCoordinator(
     connectionManager,
@@ -694,6 +715,7 @@ export function createMuxHandler(
     logger,
     telemetry,
     hooks,
+    securityAlerts,
   );
   const sessions = new WeakMap<WebSocket, RelayMuxSession>();
 

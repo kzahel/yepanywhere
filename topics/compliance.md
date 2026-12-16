@@ -51,11 +51,12 @@ Yep Anywhere ships user-hosted software without hosted user accounts, paid subsc
 
 Routine telemetry must not persist raw `clientIp` on benign traffic. However, **logging or alerting with a client IP strictly for suspected hack/abuse detection does not require opt-in consent** under GDPR Art. 6(1)(f) and Recital 49 (network and information security is a recognized legitimate interest), provided collection is necessary, proportionate, short-lived, and disclosed in `site/src/pages/privacy.astro`.
 
-Viable options when implementing abuse alerts on the relay:
+**Implemented (`packages/relay/src/security-alerts.ts`, `createRelaySecurityAlertService`):**
 
-1. **Threshold-triggered security alerts only (recommended):** Keep `clientIp` strictly in-memory for normal traffic (as `unauthenticated-limiter.ts` and `mux-handler.ts` already do). Emit a structured security event or operator alert containing `clientIp` **only** when a concrete abuse threshold trips (e.g., per-IP rate-limit breach, unauthenticated connection flood, or repeated `unknown_username` probing), with a short retention cap (7–30 days) and a one-line disclosure in `privacy.astro`.
-2. **Daily-rotating keyed hash in telemetry + raw IP only in live alerts:** Hash `clientIp` with an ephemeral daily secret (`HMAC-SHA256`) if cross-event correlation in telemetry is ever needed, while sending the raw IP only in the live operator alert for firewall/WAF blocking.
-3. **Edge-only (Cloudflare WAF / rate limiting):** Delegate IP-based abuse alerting and blocking to Cloudflare at the edge so the relay process persists zero IPs on disk.
+- Normal traffic keeps `clientIp` strictly in-memory (`UnauthenticatedConnectionLimiter`, `RelayMuxCoordinator`) and writes no alert files.
+- When an abuse threshold trips (`unauthenticated_connection_cap`, `mux_rate_limited`, `mux_circuit_limit`, or `unknown_username_probe` reaching `RELAY_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD`, default 10 in 60 s), the relay logs a `warn` record and writes a cooldown-deduplicated JSONL entry with `clientIp` to `RELAY_SECURITY_ALERT_DIR` (`<dataDir>/security-alerts/<YYYY-MM-DD>.ndjson`), optionally POSTing the JSON record to `RELAY_SECURITY_ALERT_WEBHOOK_URL`.
+- Daily alert files older than `RELAY_SECURITY_ALERT_RETENTION_DAYS` (default 14) are pruned automatically on startup and daily rollover.
+- Disclosed in `site/src/pages/privacy.astro` under *End-to-end encrypted public relay*.
 
 ## Re-audit triggers
 

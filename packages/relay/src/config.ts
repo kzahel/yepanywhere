@@ -7,6 +7,13 @@ import {
   type RelayAllowedOriginPolicy,
   parseRelayAllowedOrigins,
 } from "./origin-policy.js";
+import {
+  DEFAULT_SECURITY_ALERT_COOLDOWN_MS,
+  DEFAULT_SECURITY_ALERT_RETENTION_DAYS,
+  DEFAULT_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD,
+  DEFAULT_SECURITY_ALERT_WINDOW_MS,
+  type RelaySecurityAlertConfig,
+} from "./security-alerts.js";
 
 export interface RelayTelemetryRuntimeConfig {
   enabled: boolean;
@@ -84,6 +91,8 @@ export interface RelayConfig {
   logging: LogConfig;
   /** Structured relay telemetry configuration */
   telemetry: RelayTelemetryRuntimeConfig;
+  /** Threshold-triggered security alert configuration (GDPR Art. 6(1)(f)) */
+  securityAlerts: RelaySecurityAlertConfig;
 }
 
 function getEnvNumber(name: string, defaultValue: number): number {
@@ -196,6 +205,29 @@ export function loadConfig(): RelayConfig {
         "RELAY_TELEMETRY_SAMPLE_INTERVAL_MS",
         60_000,
       ),
+    },
+    securityAlerts: {
+      enabled: getEnvBoolean("RELAY_SECURITY_ALERTS_ENABLED", true),
+      dir:
+        process.env.RELAY_SECURITY_ALERT_DIR ??
+        join(dataDir, "security-alerts"),
+      retentionDays: getEnvNumber(
+        "RELAY_SECURITY_ALERT_RETENTION_DAYS",
+        DEFAULT_SECURITY_ALERT_RETENTION_DAYS,
+      ),
+      unknownUsernameThreshold: getEnvNumber(
+        "RELAY_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD",
+        DEFAULT_SECURITY_ALERT_UNKNOWN_USERNAME_THRESHOLD,
+      ),
+      windowMs: getEnvNumber(
+        "RELAY_SECURITY_ALERT_WINDOW_MS",
+        DEFAULT_SECURITY_ALERT_WINDOW_MS,
+      ),
+      cooldownMs: getEnvNumber(
+        "RELAY_SECURITY_ALERT_COOLDOWN_MS",
+        DEFAULT_SECURITY_ALERT_COOLDOWN_MS,
+      ),
+      webhookUrl: process.env.RELAY_SECURITY_ALERT_WEBHOOK_URL?.trim() || null,
     },
   };
 }

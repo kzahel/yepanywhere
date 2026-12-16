@@ -18,10 +18,13 @@ import type {
   ConnectedConnectionResult,
   ConnectionManager,
 } from "./connections.js";
+import type { RelaySecurityAlertSink } from "./security-alerts.js";
 import type { RelayTelemetryRecorder } from "./telemetry.js";
 
 /** State for each WebSocket connection */
 interface ConnectionState {
+  /** Effective client IP kept in memory only for threshold-triggered security alerts. */
+  clientIp?: string;
   /** Username this connection is associated with (after registration) */
   username?: string;
   /** Relay channel this connection is associated with. */
@@ -63,6 +66,7 @@ export function createWsHandler(
   logger: Logger,
   telemetry: RelayTelemetryRecorder,
   hooks: WsHandlerHooks = {},
+  securityAlerts?: RelaySecurityAlertSink,
 ) {
   function sendJson(ws: WebSocket, data: object): void {
     try {
@@ -127,9 +131,11 @@ export function createWsHandler(
   }
 
   return {
-    onOpen(_ws: WebSocket): void {
+    onOpen(ws: WebSocket, clientIp?: string): void {
       logger.debug("WebSocket connection opened");
-      // State is initialized lazily on first message
+      if (clientIp) {
+        getState(ws).clientIp = clientIp;
+      }
     },
 
     onServerClaimed(ws: WebSocket): void {
@@ -320,6 +326,9 @@ export function createWsHandler(
             username: msg.username,
             reason,
           });
+          if (reason === "unknown_username" && state.clientIp) {
+            securityAlerts?.recordUnknownUsername(state.clientIp, msg.username);
+          }
           logger.info(
             { username: msg.username, channel, reason },
             "Client connection failed",

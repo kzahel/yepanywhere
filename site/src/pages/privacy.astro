@@ -59,6 +59,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <ul>
         <li>Application messages are end-to-end encrypted; the relay cannot read their contents or your password.</li>
         <li>The relay can observe connection metadata such as the username, timing, and traffic sizes.</li>
+        <li>Normal relay telemetry does not store client IP addresses. If a connection trips rate-limit or abuse-detection thresholds, the relay may record the offending IP address and event details in short-lived security logs (retained up to 14 days) and operator alerts for network security and abuse prevention.</li>
         <li>The feature is opt-in. You can continue locally, use another direct-access method, or self-host the relay.</li>
       </ul>
 
