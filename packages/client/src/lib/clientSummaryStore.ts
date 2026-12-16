@@ -848,11 +848,9 @@ export function useDraftSessionIds(): ReadonlySet<string> {
   return useStore(store, selectDraftSessionIds);
 }
 
-export function useInboxResponseSnapshot(
-  view: InboxSnapshotView = "default",
-): InboxCollectionSnapshot {
+export function useInboxResponseSnapshot(): InboxCollectionSnapshot {
   const state = useClientSummaryState();
-  return useMemo(() => selectInboxResponse(state, view), [state, view]);
+  return useMemo(() => selectInboxResponse(state), [state]);
 }
 
 export function useInboxCounts(): InboxCounts {

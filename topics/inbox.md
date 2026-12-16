@@ -151,15 +151,16 @@ With the capability, Inbox adds two controls beside **Started via**:
   matches when it has any selected label, or when it has none and **Unlabeled**
   is selected. Labels combine with project and Started via filters, and filtered
   empty results say **No matching sessions**.
-- A **Show hidden** toggle reads the Inbox with `includeHidden=1` and subscribes
-  to the retained collection with that exact query, so hidden completed
-  sessions appear in their ordinary tiers. Turning it off returns to the
-  unchanged `summaryMode=retained` query and refetches. Each request keeps the
-  mode it was admitted with, and a response for a mode the user has since left
-  is discarded, so a slow `includeHidden=1` read cannot reappear after the
-  toggle is off. Hidden-mode tier membership is stored apart from the default
-  Inbox membership. Multi-Host Inbox and the sidebar counts read only the
-  default membership; session records stay shared.
+- A **Show hidden** toggle adds a second query beside the default Inbox. It
+  reads with `includeHidden=1` and subscribes to the retained collection with
+  that exact query, under its own query key, so hidden completed sessions
+  appear in their ordinary tiers. The default query and subscription keep
+  running the whole time, because Multi-Host Inbox borrows the current host's
+  default Inbox and the sidebar counts read it. Turning the toggle off stops
+  the hidden query; a hidden read still in flight is discarded. Hidden-mode
+  tier membership is stored apart from the default membership, which never
+  contains hidden rows; session records stay shared. With the toggle off, no
+  extra request or subscription runs.
 
 The label selection and Show hidden choice are remembered in localStorage per
 server source, like Started via. Merged Multi-Host Inbox remembers its own

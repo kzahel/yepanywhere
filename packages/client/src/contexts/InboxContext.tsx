@@ -29,21 +29,21 @@ import {
 import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import { authEvents } from "../lib/authEvents";
-import type {
-  ClientQueryCoverage,
-  ClientQueryRequestContext,
-} from "../lib/clientQueryController";
+import type { ClientQueryRequestContext } from "../lib/clientQueryController";
 import { isRemoteClient } from "../lib/connection";
 import {
   catalogLoadState,
   type InboxSnapshotView,
 } from "../lib/clientSummaryCollections";
 import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
-import { useInboxResponseSnapshot } from "../lib/clientSummaryStore";
+import { selectInboxResponse } from "../lib/clientSummaryQueries";
+import { useClientSummaryState } from "../lib/clientSummaryStore";
 import {
+  INBOX_COLLECTION_UPDATES_PATH,
+  INBOX_HIDDEN_QUERY_KEY,
+  INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
-  inboxCollectionUpdatesPath,
 } from "../lib/inboxQuery";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
@@ -60,10 +60,18 @@ export { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 
 const INBOX_STALE_TIME_MS = 0;
 
-/** A request's Inbox mode, fixed by the coverage it was admitted with. */
-function inboxViewOfCoverage(coverage: ClientQueryCoverage): InboxSnapshotView {
-  return coverage.inboxHidden === "include" ? "includeHidden" : "default";
+interface ViewOrdering {
+  tierOrder: TierOrder;
+  /** Whether a snapshot was accepted (stable ordering applies after it). */
+  hasInitialLoad: boolean;
+  /** An older overlapping request cannot perturb a newer winner's order. */
+  latestAcceptedRequestStartedAt: number;
 }
+
+const NO_LOADED_VIEWS: Readonly<Record<InboxSnapshotView, boolean>> = {
+  default: false,
+  includeHidden: false,
+};
 
 /**
  * Tracks the stable order of session IDs within each tier.
@@ -147,6 +155,14 @@ function createEmptyTierOrder(): TierOrder {
     recentActivity: [],
     unread8h: [],
     unread24h: [],
+  };
+}
+
+function createViewOrdering(): ViewOrdering {
+  return {
+    tierOrder: createEmptyTierOrder(),
+    hasInitialLoad: false,
+    latestAcceptedRequestStartedAt: 0,
   };
 }
 
@@ -245,25 +261,33 @@ export function InboxProvider({
   const [savedIncludeHidden] = useInboxIncludeHiddenForSource(sourceKey);
   // Servers without session labels never receive `includeHidden`.
   const includeHidden = sessionLabelsAvailable && savedIncludeHidden;
-  const view: InboxSnapshotView = includeHidden ? "includeHidden" : "default";
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const inbox = useInboxResponseSnapshot(view);
-  const locallyPatchableSessionUpdatedIdsRef = useRef<ReadonlySet<string>>(
-    new Set(),
+  const includeHiddenRef = useRef(includeHidden);
+  includeHiddenRef.current = includeHidden;
+  // The default Inbox stays live for every other reader (Multi-Host Inbox's
+  // current host, sidebar counts); Show hidden only changes what this view
+  // shows, from a second query of its own.
+  const summaryState = useClientSummaryState();
+  const defaultInbox = useMemo(
+    () => selectInboxResponse(summaryState),
+    [summaryState],
   );
-  locallyPatchableSessionUpdatedIdsRef.current =
-    getLocallyPatchableSessionUpdatedIds(inbox);
-  const [enabled, setEnabled] = useState(initialEnabled);
-  // Distinct coverage keeps a request for one visibility mode from joining or
-  // satisfying a need for the other, so a toggle always refetches.
-  const visibilityCoverage = useMemo(
+  const inbox = useMemo(
     () =>
-      sessionLabelsAvailable
-        ? { inboxHidden: includeHidden ? "include" : "exclude" }
-        : undefined,
-    [sessionLabelsAvailable, includeHidden],
+      includeHidden
+        ? selectInboxResponse(summaryState, "includeHidden")
+        : defaultInbox,
+    [includeHidden, summaryState, defaultInbox],
   );
+  const patchableIdsRef = useRef<
+    Record<InboxSnapshotView, ReadonlySet<string>>
+  >({ default: new Set(), includeHidden: new Set() });
+  patchableIdsRef.current = {
+    default: getLocallyPatchableSessionUpdatedIds(defaultInbox),
+    includeHidden: includeHidden
+      ? getLocallyPatchableSessionUpdatedIds(inbox)
+      : new Set(),
+  };
+  const [enabled, setEnabled] = useState(initialEnabled);
   const isRemoteConnectionReady =
     !isRemoteClient() ||
     (remoteConnection !== null && remoteConnection.connection !== null);
@@ -271,37 +295,36 @@ export function InboxProvider({
     enabled &&
     !isBrowserAppRoutePath(window.location.pathname, "/login") &&
     !authEvents.loginRequired;
+  const hiddenQueryEnabled = queryEnabled && includeHidden;
 
-  // Track the order of session IDs per tier for stable rendering
-  const tierOrderRef = useRef<TierOrder>(createEmptyTierOrder());
-  // Track if we've done the initial load (determines whether to use stable ordering)
-  const hasInitialLoadRef = useRef(false);
-  const [hasInitialLoad, setHasInitialLoad] = useState(false);
-  // Track accepted responses so an older overlapping request cannot perturb the
-  // stable tier order after a newer request already won.
-  const latestAcceptedRequestStartedAtRef = useRef(0);
-
-  // Rows a visibility toggle reveals belong in server order, not appended.
-  const sortNextSnapshotRef = useRef(false);
-  const previousIncludeHiddenRef = useRef(includeHidden);
-  useEffect(() => {
-    if (previousIncludeHiddenRef.current === includeHidden) return;
-    previousIncludeHiddenRef.current = includeHidden;
-    sortNextSnapshotRef.current = true;
-  }, [includeHidden]);
+  // Each view keeps its own stable tier order and accepted-request fence.
+  const orderingRef = useRef<Record<InboxSnapshotView, ViewOrdering>>({
+    default: createViewOrdering(),
+    includeHidden: createViewOrdering(),
+  });
+  const [loadedViews, setLoadedViews] = useState(NO_LOADED_VIEWS);
 
   useEffect(() => {
     void sourceKey;
-    tierOrderRef.current = createEmptyTierOrder();
-    hasInitialLoadRef.current = false;
-    setHasInitialLoad(false);
-    latestAcceptedRequestStartedAtRef.current = 0;
+    orderingRef.current = {
+      default: createViewOrdering(),
+      includeHidden: createViewOrdering(),
+    };
+    setLoadedViews(NO_LOADED_VIEWS);
   }, [sourceKey]);
 
+  // Turning Show hidden on again starts from server order, not a stale one.
+  useEffect(() => {
+    if (includeHidden) return;
+    orderingRef.current.includeHidden = createViewOrdering();
+    setLoadedViews((current) =>
+      current.includeHidden ? { ...current, includeHidden: false } : current,
+    );
+  }, [includeHidden]);
+
   /**
-   * Applies inbox data and preserves stable tier ordering unless a foreground
-   * refresh explicitly asks for server sort order. `requestView` is the mode
-   * the request was admitted for, so its rows land in that mode's membership.
+   * Applies inbox data to `requestView`'s membership and preserves its stable
+   * tier ordering unless a foreground refresh asks for server sort order.
    */
   const applyInboxSnapshot = useCallback(
     (
@@ -325,124 +348,160 @@ export function InboxProvider({
         );
         return;
       }
-      // A response for the mode the user has since left must not replace the
-      // rows they now see, nor advance this mode's ordering.
-      if (requestView !== viewRef.current) return;
+      // A hidden read still in flight when Show hidden turned off is dropped.
+      if (requestView === "includeHidden" && !includeHiddenRef.current) return;
 
+      const ordering = orderingRef.current[requestView];
       const nextInbox =
-        !hasInitialLoadRef.current ||
-        forceFullSort ||
-        sortNextSnapshotRef.current
+        !ordering.hasInitialLoad || forceFullSort
           ? data
-          : mergeWithStableOrder(data, tierOrderRef.current);
+          : mergeWithStableOrder(data, ordering.tierOrder);
 
-      if (requestStartedAt < latestAcceptedRequestStartedAtRef.current) {
+      if (requestStartedAt < ordering.latestAcceptedRequestStartedAt) {
         return;
       }
-      sortNextSnapshotRef.current = false;
 
       sourceSummary.reportInboxCollectionSnapshot(
         nextInbox,
         requestStartedAt,
         requestView,
       );
-      tierOrderRef.current = extractTierOrder(nextInbox);
-      latestAcceptedRequestStartedAtRef.current = requestStartedAt;
-      hasInitialLoadRef.current = true;
-      setHasInitialLoad(true);
+      ordering.tierOrder = extractTierOrder(nextInbox);
+      ordering.latestAcceptedRequestStartedAt = requestStartedAt;
+      ordering.hasInitialLoad = true;
+      setLoadedViews((current) =>
+        current[requestView] ? current : { ...current, [requestView]: true },
+      );
     },
     [sourceSummary],
   );
 
-  const shouldRevalidateInboxEvent = useCallback(
-    (event: RetainedClientQueryEvent) => {
-      if (collectionQueryIsLive(runtime, INBOX_QUERY_KEY)) return false;
-      if (event.eventType !== "session-updated") {
-        return true;
-      }
+  const shouldRevalidateFor = useCallback(
+    (view: InboxSnapshotView, key: string) =>
+      (event: RetainedClientQueryEvent) => {
+        if (collectionQueryIsLive(runtime, key)) return false;
+        if (event.eventType !== "session-updated") {
+          return true;
+        }
 
-      const sessionId = getEventSessionId(event.data);
-      return (
-        sessionId === null ||
-        !locallyPatchableSessionUpdatedIdsRef.current.has(sessionId)
-      );
-    },
+        const sessionId = getEventSessionId(event.data);
+        return (
+          sessionId === null || !patchableIdsRef.current[view].has(sessionId)
+        );
+      },
     [runtime],
   );
+  const shouldRevalidateDefault = useMemo(
+    () => shouldRevalidateFor("default", INBOX_QUERY_KEY),
+    [shouldRevalidateFor],
+  );
+  const shouldRevalidateHidden = useMemo(
+    () => shouldRevalidateFor("includeHidden", INBOX_HIDDEN_QUERY_KEY),
+    [shouldRevalidateFor],
+  );
 
-  const {
-    loading,
-    error,
-    refetch: refetchInboxQuery,
-  } = useRetainedClientQuery<InboxResponse>({
+  const fetchInbox = (hidden: boolean) => async () => {
+    const mode = await resolveCollectionRequestMode(sourceKey, {
+      currentSourceKey: () => sourceKeyRef.current,
+    });
+    return mode === "retained"
+      ? api.getInbox(undefined, "retained", hidden)
+      : api.getInbox(undefined, undefined, hidden);
+  };
+
+  const defaultQuery = useRetainedClientQuery<InboxResponse>({
     sourceKey,
     key: INBOX_QUERY_KEY,
-    coverage: visibilityCoverage,
     bootstrapTier: "navigation",
     enabled: queryEnabled,
     ready: isRemoteConnectionReady,
-    hasData: hasInitialLoad,
+    hasData: loadedViews.default,
     staleTimeMs: INBOX_STALE_TIME_MS,
     revalidateOn: INBOX_REVALIDATE_EVENTS,
-    shouldRevalidateEvent: shouldRevalidateInboxEvent,
-    fetcher: async (context) => {
-      // Bound at admission: a later toggle cannot change what this request asks.
-      const hidden = inboxViewOfCoverage(context.coverage) === "includeHidden";
-      const mode = await resolveCollectionRequestMode(sourceKey, {
-        currentSourceKey: () => sourceKeyRef.current,
-      });
-      return mode === "retained"
-        ? api.getInbox(undefined, "retained", hidden)
-        : api.getInbox(undefined, undefined, hidden);
-    },
+    shouldRevalidateEvent: shouldRevalidateDefault,
+    fetcher: fetchInbox(false),
     applySnapshot: (data, context) =>
-      applyInboxSnapshot(data, context, inboxViewOfCoverage(context.coverage)),
+      applyInboxSnapshot(data, context, "default"),
   });
-
-  // Each subscription path carries one mode; its frames stay in that mode.
-  const applyCollectionSnapshot = useCallback(
-    (data: InboxResponse, context: ClientQueryRequestContext) =>
-      applyInboxSnapshot(data, context, view),
-    [applyInboxSnapshot, view],
-  );
+  const hiddenQuery = useRetainedClientQuery<InboxResponse>({
+    sourceKey,
+    key: INBOX_HIDDEN_QUERY_KEY,
+    bootstrapTier: "navigation",
+    enabled: hiddenQueryEnabled,
+    ready: isRemoteConnectionReady,
+    hasData: loadedViews.includeHidden,
+    staleTimeMs: INBOX_STALE_TIME_MS,
+    revalidateOn: INBOX_REVALIDATE_EVENTS,
+    shouldRevalidateEvent: shouldRevalidateHidden,
+    fetcher: fetchInbox(true),
+    applySnapshot: (data, context) =>
+      applyInboxSnapshot(data, context, "includeHidden"),
+  });
+  const refetchDefault = defaultQuery.refetch;
+  const refetchHidden = hiddenQuery.refetch;
 
   useCollectionUpdates<InboxResponse>({
     runtime,
     key: INBOX_QUERY_KEY,
-    path: inboxCollectionUpdatesPath(includeHidden),
+    path: INBOX_COLLECTION_UPDATES_PATH,
     catalogPresentation: "loading",
     enabled: queryEnabled && isRemoteConnectionReady,
-    applySnapshot: applyCollectionSnapshot,
+    applySnapshot: (data, context) =>
+      applyInboxSnapshot(data, context, "default"),
     fallback: () => {
-      void refetchInboxQuery({ background: true });
+      void refetchDefault({ background: true });
     },
   });
+  useCollectionUpdates<InboxResponse>({
+    runtime,
+    key: INBOX_HIDDEN_QUERY_KEY,
+    path: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+    catalogPresentation: "loading",
+    enabled: hiddenQueryEnabled && isRemoteConnectionReady,
+    applySnapshot: (data, context) =>
+      applyInboxSnapshot(data, context, "includeHidden"),
+    fallback: () => {
+      void refetchHidden({ background: true });
+    },
+  });
+
+  /** Refetch every live view, so the shown and the shared Inbox both settle. */
+  const refetchViews = useCallback(
+    async (forceFullSort: boolean) => {
+      const options = forceFullSort
+        ? { meta: { forceFullSort: true } }
+        : undefined;
+      const hidden = includeHiddenRef.current;
+      const resumeDefault = pauseCollectionUpdates(runtime, INBOX_QUERY_KEY);
+      const resumeHidden = hidden
+        ? pauseCollectionUpdates(runtime, INBOX_HIDDEN_QUERY_KEY)
+        : null;
+      try {
+        await Promise.all([
+          refetchDefault(options),
+          hidden ? refetchHidden(options) : undefined,
+        ]);
+      } finally {
+        resumeDefault();
+        resumeHidden?.();
+      }
+    },
+    [refetchDefault, refetchHidden, runtime],
+  );
 
   /**
    * Force a full refresh with server-provided sort order.
    */
-  const refresh = useCallback(async () => {
-    const resume = pauseCollectionUpdates(runtime, INBOX_QUERY_KEY);
-    try {
-      await refetchInboxQuery({ meta: { forceFullSort: true } });
-    } finally {
-      resume();
-    }
-  }, [refetchInboxQuery, runtime]);
+  const refresh = useCallback(() => refetchViews(true), [refetchViews]);
 
   const refetch = useCallback(
-    async (forceFullSort = false) => {
-      const resume = pauseCollectionUpdates(runtime, INBOX_QUERY_KEY);
-      try {
-        await refetchInboxQuery(
-          forceFullSort ? { meta: { forceFullSort: true } } : undefined,
-        );
-      } finally {
-        resume();
-      }
-    },
-    [refetchInboxQuery, runtime],
+    (forceFullSort = false) => refetchViews(forceFullSort),
+    [refetchViews],
   );
+
+  const shownQuery = includeHidden ? hiddenQuery : defaultQuery;
+  const loading = shownQuery.loading;
+  const error = shownQuery.error;
 
   // Computed totals
   const totalNeedsAttention = inbox.needsAttention.length;

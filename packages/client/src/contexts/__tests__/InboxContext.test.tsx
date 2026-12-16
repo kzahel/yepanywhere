@@ -840,12 +840,15 @@ describe("InboxProvider", () => {
           <InboxConsumer />
         </InboxProvider>,
       );
-      await waitFor(() => expect(hiddenArgs()).toContain(true));
+      // The default Inbox is read alongside the hidden one, never replaced.
+      await waitFor(() =>
+        expect(hiddenArgs()).toEqual(expect.arrayContaining([false, true])),
+      );
 
-      // Turning it off refetches rather than reusing the revealing response.
+      // Turning it off asks nothing new: the default Inbox stayed live.
       mockGetInbox.mockClear();
-      act(() => setIncludeHidden(false));
-      await waitFor(() => expect(hiddenArgs()).toEqual([false]));
+      await act(async () => setIncludeHidden(false));
+      expect(hiddenArgs()).toEqual([]);
     } finally {
       localStorage.removeItem(storageKey);
       invalidateLocalStorageValues(storageKey);
@@ -936,6 +939,56 @@ describe("InboxProvider", () => {
       expect(
         getClientSummarySnapshotForSource(sourceKey).hiddenInbox,
       ).toBeUndefined();
+    });
+
+    it("keeps the default Inbox refreshing while Show hidden is on", async () => {
+      let defaultRows = [item("a", "A")];
+      answerByMode(async (includeHidden) =>
+        emptyInbox({
+          needsAttention: includeHidden
+            ? [item("a", "A"), item("h", "Hidden")]
+            : defaultRows,
+        }),
+      );
+      setIncludeHidden(true);
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(
+          <InboxProvider>
+            <InboxConsumer />
+          </InboxProvider>,
+        );
+      });
+      await waitFor(() =>
+        expect(view.getByTestId("needs").textContent).toBe("A|Hidden"),
+      );
+      await waitFor(() =>
+        expect(
+          ids(
+            selectInboxResponse(getClientSummarySnapshotForSource(sourceKey)),
+          ),
+        ).toEqual(["a"]),
+      );
+
+      // Activity on the host changes the default Inbox, which Multi-Host
+      // Inbox borrows for the current host and the sidebar counts read.
+      defaultRows = [item("a", "A"), item("b", "B")];
+      mockGetInbox.mockClear();
+      await act(async () => activityBus.emit("refresh"));
+      await waitFor(
+        () =>
+          expect(
+            ids(
+              selectInboxResponse(getClientSummarySnapshotForSource(sourceKey)),
+            ),
+          ).toEqual(["a", "b"]),
+        { timeout: 3000 },
+      );
+      expect(
+        mockGetInbox.mock.calls.map((call) => (call as unknown[])[2]),
+      ).toContain(false);
+      // The view still shows the hidden membership.
+      expect(view.getByTestId("needs").textContent).toBe("A|Hidden");
     });
 
     it("keeps hidden rows out of the default Inbox that Multi-Host Inbox reads", async () => {
