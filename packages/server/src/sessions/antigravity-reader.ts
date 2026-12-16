@@ -20,6 +20,7 @@ import {
   antigravitySessionOwned,
   takeAntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
+import { physicalProjectPath } from "../projects/launch-project.js";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
 import { getLogger } from "../logging/logger.js";
 import { AntigravityChildSourceOwner } from "./antigravity-child-source.js";
@@ -177,7 +178,7 @@ export class AntigravitySessionReader implements ISessionReader {
     const scope = await realpath(this.directory).catch(() => null);
     if (!scope) return [];
     const identity = catalogProjectIdentity(
-      this.projectPath,
+      await physicalProjectPath(this.projectPath),
     ).projectIdentityKey;
     const summaries: SessionSummary[] = [];
     for (const row of rows) {

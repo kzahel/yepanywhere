@@ -202,6 +202,20 @@ async function subscribeReady(
   return subscription.release;
 }
 
+/**
+ * Keep real watcher lifetimes while suppressing asynchronous watcher callbacks
+ * (such as macOS off-thread `focused` readiness bridge `("rename", null)`
+ * notifications and delayed native creation events) in controlled coordination
+ * tests that assert exact observation scan counts. Surrounding integration
+ * tests continue exercising real filesystem notifications.
+ */
+function isolateDirectoryWatchEvents(): void {
+  const watch = sharedDirectoryWatcher.watchSharedDirectory;
+  vi.spyOn(sharedDirectoryWatcher, "watchSharedDirectory").mockImplementation(
+    (path, options) => watch(path, options, () => {}),
+  );
+}
+
 afterEach(async () => {
   // vi.spyOn returns the existing spy for an already-spied method, so an
   // unrestored timer spy would carry one test's calls into the next.
@@ -568,15 +582,7 @@ describe("ProjectGlossarySubscriptionManager", () => {
   });
 
   it("shares one post-observation snapshot barrier across concurrent joiners", async () => {
-    const watch = sharedDirectoryWatcher.watchSharedDirectory;
-    // This race controls observation and poll work explicitly. macOS can
-    // deliver the fixture's earlier GLOSSARY.md creation after watch attachment,
-    // legitimately scheduling a fourth scan unrelated to the join barrier.
-    // Keep real watcher lifetimes, but isolate native events in this case;
-    // the surrounding integration cases exercise filesystem notifications.
-    vi.spyOn(sharedDirectoryWatcher, "watchSharedDirectory").mockImplementation(
-      (path, options) => watch(path, options, () => {}),
-    );
+    isolateDirectoryWatchEvents();
     const olderRefreshStarted = deferred<void>();
     const releaseOlderRefresh = deferred<void>();
     let statCalls = 0;
@@ -658,6 +664,7 @@ describe("ProjectGlossarySubscriptionManager", () => {
   });
 
   it("single-flights concurrent first-subscriber activation", async () => {
+    isolateDirectoryWatchEvents();
     const acquisition = deferred<ProjectPathIndex>();
     const getPathIndex = vi.fn(() => acquisition.promise);
     const {
@@ -746,6 +753,7 @@ describe("ProjectGlossarySubscriptionManager", () => {
   });
 
   it("coalesces observations learned while the first claim is deferred", async () => {
+    isolateDirectoryWatchEvents();
     const acquisition = deferred<ProjectPathIndex>();
     const getPathIndex = vi.fn(() => acquisition.promise);
     const {
@@ -920,6 +928,7 @@ describe("ProjectGlossarySubscriptionManager", () => {
   });
 
   it("drains an observation queued at activation settlement before readiness", async () => {
+    isolateDirectoryWatchEvents();
     let observeAtSettlement: () => void = () => {
       throw new Error("settlement observer not installed");
     };

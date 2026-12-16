@@ -499,6 +499,29 @@ describe("AntigravitySessionCatalogAdapter", () => {
     await reader.close();
   });
 
+  it.runIf(process.platform !== "win32")(
+    "lists a project's accepted rows when the reader projectPath is a symlink",
+    async () => {
+      const folder = join(root, "physical-project");
+      const link = join(root, "linked-project");
+      await mkdir(folder);
+      await symlink(folder, link, "dir");
+      const directory = await seed(link);
+      const accepted = await collect(
+        new AntigravitySessionCatalogAdapter({ sessionsDir: directory }),
+      );
+      const reader = new AntigravitySessionReader({
+        projectPath: link,
+        sessionsDir: directory,
+        catalogRows: async () => accepted.rows,
+      });
+      expect(await reader.listSessions(encodeProjectId(link))).toEqual([
+        expect.objectContaining({ id, provider: "antigravity" }),
+      ]);
+      await reader.close();
+    },
+  );
+
   it("derives freshness and sourceVersion from content rather than SQLite storage mtimes", async () => {
     const store = join(root, "agy", "antigravity-cli");
     const directory = join(store, "conversations");
