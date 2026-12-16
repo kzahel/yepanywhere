@@ -100,9 +100,6 @@ considered together when prioritizing v0 usability:
   — expose structured retry/rate-limit/terminal status (and cooldown reset time)
   in v0 so supervisors can immediately distinguish a brief retry from a 5h/7d
   bailout.
-- [v0-cannot-resume-stopped-sessions.md](../v0-cannot-resume-stopped-sessions.md)
-  — allow resuming stopped sessions through v0 instead of falling back to the
-  localhost Web UI `/api/*` endpoints.
 - [v0-blocking-questions-need-a-launch-policy.md](../v0-blocking-questions-need-a-launch-policy.md)
   — explicit policy for handling blocking worker questions/approvals.
 - [v0-conversation-unavailable-for-long-claude-session.md](../v0-conversation-unavailable-for-long-claude-session.md)

@@ -628,8 +628,8 @@ An upload requires the existing management opt-in and access to the target
 project. A peer also needs `uploadAttachment` in its directional grant.
 An attachment ID belongs to its target profile and project and to the
 authenticated owner, owning agent session, or incoming peer credential
-and source-attested session that uploaded it. Each use checks the existing
-create/send authority. Missing, expired, or out-of-scope IDs return the same
+and source-attested session that uploaded it. Each use checks the corresponding
+create, resume or input authority. Missing, expired, or out-of-scope IDs return the same
 `404 attachment_not_found`. The upload API returns no filesystem path.
 
 Pass up to 64 distinct IDs in `attachmentIds` on creation or prompt input.
@@ -648,6 +648,45 @@ v0 request and peer frame limits remain in force. Each chunk is individually
 authorized at the target. Upload chunks have target retry state and do not
 occupy the native command receipt or outbound ledgers on current servers.
 Check the target's `uploadAttachment` capability before sending a chunk.
+
+### Resume a stopped session
+
+`POST /v0/servers/{serverId}/sessions/{sessionId}/resume` (`resumeSession`)
+requires [session command authority](#session-command-authority). Peer
+credentials require both `resumeSession` and `session` grants, access to the
+current project, and explicit acknowledgement of server-account execution
+authority at enrollment. Capabilities list implementation support and access
+lists the caller's operations.
+
+Send an 8–128 character `Idempotency-Key` and strict JSON
+`{prompt,attachmentIds?}`. The prompt may contain up to 100,000 characters.
+Blank text requires at least one completed attachment ID from the caller's
+target project. Unknown fields, including provider, model, routing and
+sandbox overrides, return `400 invalid_request` before admission.
+
+Resume launches in the session's project with its saved provider, model,
+thinking, effort, permission mode, sandbox and current router pin, including a
+pin just changed with `switchRouterAccount`. Admission returns HTTP 202 with a
+`resumeSession` receipt containing the project ID, canonical session ID and
+requested URL session ID. Retry the same body and key for the existing
+receipt even after the session starts. A changed body with the same key
+returns `409 request_id_conflict`. Receipt and retry identity last for the
+server process.
+
+A running session or an existing queued resume returns
+`409 session_already_running` without a receipt. Use `createInput` to send a
+follow-up to a running session. Against a stopped session, `createInput`
+returns `409 session_not_running`. A launching target returns
+`409 session_not_ready`. A missing target returns `404 session_not_found` or
+`503 catalog_not_ready` while the catalog is incomplete.
+
+Follow the receipt while worker capacity is unavailable and after dispatch.
+If another activation wins after admission, the resume receipt fails with
+`session_already_running`. Known launch refusals, including a deleted project
+directory, retired or unconfigured provider, removed SSH executor, router
+refusal or memory limit, settle as `failed`. `delivery: consumed` means the
+provider consumed the resume prompt. Read the session conversation for the
+reply.
 
 ### Attributed queued input and consumption
 
@@ -1634,6 +1673,5 @@ cancellation or failure hold, and never used Codex's native compaction RPC.
 
 ### Remaining decisions
 
-Stopped sessions keep `409 session_not_running` unless a later decision allows
-patient input with explicit resume. Pending text follows peer conversation
-access; a bounded preview was not needed for operator callers.
+Pending text follows peer conversation access. A bounded preview remains a
+possible follow-up.

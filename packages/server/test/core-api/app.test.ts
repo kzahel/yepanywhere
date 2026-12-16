@@ -1,11 +1,12 @@
 import { serve } from "@hono/node-server";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { AuthService } from "../../src/auth/AuthService.js";
+import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
@@ -25,7 +26,7 @@ import {
 } from "../utils/session-metadata-database.js";
 import { apiCommand } from "../support/api-command-request.js";
 
-it("uses the production authentication and catalog for direct reads, SRP reads and account switching", async () => {
+it("uses the production authentication and catalog for direct reads, SRP reads, account switching and resume", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "ya-v0-app-"));
   let instance: AppResult | undefined;
   try {
@@ -45,6 +46,7 @@ it("uses the production authentication and catalog for direct reads, SRP reads a
       limitedUsersEnabled: true,
       agentApiManagementEnabled: true,
     });
+    await mkdir(join(dataDir, "visible"));
     const visible = toUrlProjectId(join(dataDir, "visible")),
       privateId = toUrlProjectId(join(dataDir, "private"));
     await limited.create({
@@ -77,6 +79,9 @@ it("uses the production authentication and catalog for direct reads, SRP reads a
         }),
       },
     ]);
+    const projects = new ProjectMetadataService({ dataDir });
+    await projects.initialize();
+    await projects.addProject(visible, join(dataDir, "visible"));
     const metadata = createTestSessionMetadataService(dataDir);
     await metadata.initialize();
     await metadata.setProvider("session-0", "claude");
@@ -87,6 +92,7 @@ it("uses the production authentication and catalog for direct reads, SRP reads a
       authService: auth,
       limitedUsersService: limited,
       sessionMetadataService: metadata,
+      projectMetadataService: projects,
       serverSettingsService: settings,
       externalSessionsEnabled: false,
     });
@@ -199,6 +205,39 @@ it("uses the production authentication and catalog for direct reads, SRP reads a
       kind: "switchRouterAccount",
       state: "accepted",
       result: { routerBinding: null },
+    });
+
+    const resumePath = `/v0/servers/${serverId}/sessions/session-0/resume`;
+    const resume = apiCommand({
+      requestId: "production-resume-001",
+      prompt: "Continue",
+    });
+    const resumeAs = (cookie: string) =>
+      instance!.app.request(resumePath, {
+        ...resume,
+        method: "POST",
+        headers: {
+          ...resume.headers,
+          Cookie: cookie,
+          "X-Yep-Anywhere": "true",
+        },
+      });
+    expect((await resumeAs(cookie)).status).toBe(403);
+    const resumed = await resumeAs(operatorCookie);
+    expect(resumed.status, await resumed.clone().text()).toBe(202);
+    const admitted = await resumed.json();
+    expect(admitted).toMatchObject({
+      kind: "resumeSession",
+      projectId: visible,
+      sessionId: "session-0",
+      requestedSessionId: "session-0",
+    });
+    await vi.waitFor(async () => {
+      const response = await instance!.app.request(
+        `/v0/servers/${serverId}/receipts/${admitted.id}`,
+        { headers: { Cookie: operatorCookie } },
+      );
+      expect(await response.json()).toMatchObject({ state: "accepted" });
     });
   } finally {
     await instance?.disposeSessionReaders();

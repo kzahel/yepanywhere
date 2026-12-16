@@ -13,7 +13,9 @@ import type {
 import { encodeProjectId } from "./types.js";
 import {
   isQueueFullError,
+  type QueuedRequest,
   type QueuedResponse,
+  type WorkerLaunchOptions,
   type QueueFullError,
   type WorkerQueue,
 } from "./WorkerQueue.js";
@@ -29,34 +31,118 @@ type StartWorker = (
   requireProviderSessionId?: boolean,
 ) => Promise<Process>;
 
+export class RetryableSessionLaunchError extends Error {
+  readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`Provider session startup did not settle: ${detail}`);
+    this.name = "RetryableSessionLaunchError";
+    this.cause = cause;
+  }
+}
+
+export class SessionAlreadyRunningError extends Error {
+  constructor() {
+    super(
+      "Session is already running; send follow-up prompts through createInput",
+    );
+  }
+}
+
+export class ResumeWorkerCapacityError extends Error {
+  constructor() {
+    super("No worker is available to resume the session.");
+  }
+}
+
+export function assertStoppedResume(
+  process: Process | undefined,
+  queued = false,
+) {
+  if (
+    queued ||
+    (process &&
+      (!process.isTerminated || process.hasUnverifiedProviderOwnership))
+  )
+    throw new SessionAlreadyRunningError();
+}
+
+interface ResumeWorkerDeps {
+  queue: WorkerQueue;
+  activation: Pick<
+    SessionActivationCoordinator,
+    "hasActivation" | "waitForActivation" | "startActivation"
+  >;
+  getProcessForSession: (sessionId: string) => Process | undefined;
+  startSession: StartWorker;
+  settleProviderSessionId: (
+    process: Process,
+    sessionId: string,
+  ) => Promise<void>;
+}
+
+type ResumeWorkerRequest = Pick<
+  QueuedRequest,
+  "projectPath" | "projectId" | "message" | "permissionMode" | "modelSettings"
+> &
+  WorkerLaunchOptions & { sessionId: string };
+
+async function startResumeWorker(
+  request: ResumeWorkerRequest,
+  deps: ResumeWorkerDeps,
+) {
+  const { sessionId, authorizeResume } = request;
+  if (authorizeResume) {
+    await authorizeResume();
+    assertStoppedResume(
+      deps.getProcessForSession(sessionId),
+      Boolean(deps.queue.findBySessionId(sessionId)),
+    );
+  }
+  const process = await deps.startSession(
+    request.projectPath,
+    request.projectId,
+    request.message,
+    sessionId,
+    request.permissionMode,
+    request.modelSettings,
+    request.retryProviderStartupFailure,
+  );
+  if (request.requireProviderSessionId)
+    await deps.settleProviderSessionId(process, sessionId);
+  return process;
+}
+
+function notifyResumeFailure(options: WorkerLaunchOptions, error: unknown) {
+  const reason = error instanceof Error ? error.message : String(error);
+  const callback =
+    error instanceof RetryableSessionLaunchError
+      ? (options.onRetryableFailure ?? options.onFailed)
+      : options.onFailed;
+  return callback?.(reason, error);
+}
+
 export async function resumeColdWorker(
   sessionId: string,
   projectPath: string,
   message: UserMessage,
   permissionMode: PermissionMode | undefined,
   modelSettings: ModelSettings | undefined,
-  launchOptions: { requireProviderSessionId?: boolean } | undefined,
-  deps: {
-    queue: WorkerQueue;
-    activation: Pick<
-      SessionActivationCoordinator,
-      "waitForActivation" | "startActivation"
-    >;
+  launchOptions:
+    | (WorkerLaunchOptions & { projectId?: UrlProjectId })
+    | undefined,
+  deps: ResumeWorkerDeps & {
     isAtCapacity: () => boolean;
     findPreemptableWorker: () => Process | undefined;
     preemptWorker: (process: Process) => Promise<void>;
-    startSession: StartWorker;
-    settleProviderSessionId: (
-      process: Process,
-      sessionId: string,
-    ) => Promise<void>;
     retry: () => Promise<Process | QueuedResponse | QueueFullError>;
   },
 ): Promise<Process | QueuedResponse | QueueFullError> {
   // Check if there's already a queued request for this session
   const existingQueued = deps.queue.findBySessionId(sessionId);
   if (existingQueued) {
-    // Already queued - return current position
+    if (launchOptions?.authorizeResume) throw new SessionAlreadyRunningError();
     const position = deps.queue.getPosition(existingQueued.id);
     return {
       queued: true,
@@ -65,17 +151,27 @@ export async function resumeColdWorker(
     };
   }
 
-  const projectId = encodeProjectId(projectPath);
+  const request = {
+    ...launchOptions,
+    projectPath,
+    projectId: launchOptions?.projectId ?? encodeProjectId(projectPath),
+    sessionId,
+    message,
+    permissionMode,
+    modelSettings,
+  };
+
+  if (request.authorizeResume) {
+    assertStoppedResume(
+      deps.getProcessForSession(sessionId),
+      deps.activation.hasActivation(sessionId),
+    );
+  }
 
   if (deps.isAtCapacity() && !deps.findPreemptableWorker()) {
     const result = deps.queue.enqueue({
       type: "resume-session",
-      projectPath,
-      projectId,
-      sessionId,
-      message,
-      permissionMode,
-      modelSettings,
+      ...request,
     });
     if (isQueueFullError(result)) {
       return result;
@@ -87,49 +183,72 @@ export async function resumeColdWorker(
     };
   }
 
-  if (await deps.activation.waitForActivation(sessionId)) {
+  if (
+    !request.authorizeResume &&
+    ((await deps.activation.waitForActivation(sessionId)) ||
+      deps.activation.hasActivation(sessionId))
+  ) {
     return deps.retry();
   }
 
-  return deps.activation.startActivation(sessionId, async () => {
-    if (deps.isAtCapacity()) {
-      const preemptable = deps.findPreemptableWorker();
-      if (preemptable) {
-        await deps.preemptWorker(preemptable);
-      } else {
-        throw new Error(
-          "Cannot resume: server is at worker capacity and no idle process can be preempted",
-        );
-      }
-    }
-
-    const process = await deps.startSession(
-      projectPath,
-      projectId,
-      message,
+  try {
+    const process = await deps.activation.startActivation(
       sessionId,
-      permissionMode,
-      modelSettings,
+      async () => {
+        if (deps.isAtCapacity()) {
+          const preemptable = deps.findPreemptableWorker();
+          if (preemptable) {
+            await deps.preemptWorker(preemptable);
+          } else {
+            throw new ResumeWorkerCapacityError();
+          }
+        }
+        return startResumeWorker(request, deps);
+      },
     );
-
-    if (launchOptions?.requireProviderSessionId) {
-      await deps.settleProviderSessionId(process, sessionId);
-    }
+    await notifyLaunchStarted(request, process, request.projectId);
     return process;
-  });
+  } catch (error) {
+    if (launchOptions) await notifyResumeFailure(launchOptions, error);
+    throw error;
+  }
 }
 
-export async function processWorkerLaunchQueue(deps: {
-  queue: WorkerQueue;
-  eventBus?: EventBus;
-  isAtCreationCapacity: () => boolean;
-  dispatchSavedSession: (
-    fence: CreationAttemptFence,
-    authorize: AuthorizeSessionCreation,
-  ) => Promise<Process>;
-  startSession: StartWorker;
-  retryableFailure: abstract new (cause: unknown) => Error;
-}): Promise<void> {
+async function notifyLaunchStarted(
+  request: WorkerLaunchOptions,
+  process: Process,
+  projectId: UrlProjectId,
+  queueId?: string,
+) {
+  try {
+    await request.onStarted?.(process.sessionId, process);
+  } catch (error) {
+    getLogger().warn(
+      {
+        event: queueId
+          ? "queued_session_started_callback_failed"
+          : "session_started_callback_failed",
+        sessionId: process.sessionId,
+        processId: process.id,
+        projectId,
+        queueId,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Session started but its association callback failed",
+    );
+  }
+}
+
+export async function processWorkerLaunchQueue(
+  deps: ResumeWorkerDeps & {
+    eventBus?: EventBus;
+    isAtCreationCapacity: () => boolean;
+    dispatchSavedSession: (
+      fence: CreationAttemptFence,
+      authorize: AuthorizeSessionCreation,
+    ) => Promise<Process>;
+  },
+): Promise<void> {
   while (!deps.queue.isEmpty && !deps.isAtCreationCapacity()) {
     const request = deps.queue.dequeue();
     if (!request) break;
@@ -144,8 +263,16 @@ export async function processWorkerLaunchQueue(deps: {
           request.creationFence,
           request.authorizeCreation,
         );
-      } else if (request.type === "new-session") {
-        const result = await deps.startSession(
+      } else if (request.type === "resume-session" && request.sessionId) {
+        const sessionId = request.sessionId;
+        while (deps.activation.hasActivation(sessionId))
+          await deps.activation.waitForActivation(sessionId);
+        assertStoppedResume(deps.getProcessForSession(sessionId));
+        process = await deps.activation.startActivation(sessionId, () =>
+          startResumeWorker({ ...request, sessionId }, deps),
+        );
+      } else {
+        process = await deps.startSession(
           request.projectPath,
           request.projectId,
           request.message,
@@ -155,19 +282,6 @@ export async function processWorkerLaunchQueue(deps: {
           request.retryProviderStartupFailure,
           request.requireProviderSessionId,
         );
-        process = result;
-      } else {
-        const result = await deps.startSession(
-          request.projectPath,
-          request.projectId,
-          request.message,
-          request.sessionId,
-          request.permissionMode,
-          request.modelSettings,
-          false,
-          false,
-        );
-        process = result;
       }
 
       deps.eventBus?.emit({
@@ -179,21 +293,12 @@ export async function processWorkerLaunchQueue(deps: {
       });
 
       request.resolve({ status: "started", processId: process.id });
-      try {
-        await request.onStarted?.(process.sessionId, process);
-      } catch (error) {
-        getLogger().warn(
-          {
-            event: "queued_session_started_callback_failed",
-            sessionId: process.sessionId,
-            processId: process.id,
-            projectId: request.projectId,
-            queueId: request.id,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          "Queued session started but its association callback failed",
-        );
-      }
+      await notifyLaunchStarted(
+        request,
+        process,
+        request.projectId,
+        request.id,
+      );
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       deps.eventBus?.emit({
@@ -205,13 +310,18 @@ export async function processWorkerLaunchQueue(deps: {
       });
       request.resolve({ status: "cancelled", reason });
       try {
-        const failureCallback =
-          error instanceof deps.retryableFailure && !request.creationFence
-            ? request.onRetryableFailure
-            : request.onFailed;
-        if (error instanceof ProviderMemoryCapacityError)
-          await failureCallback?.(reason, error);
-        else await failureCallback?.(reason);
+        if (request.type === "resume-session") {
+          await notifyResumeFailure(request, error);
+        } else {
+          const failureCallback =
+            error instanceof RetryableSessionLaunchError &&
+            !request.creationFence
+              ? request.onRetryableFailure
+              : request.onFailed;
+          if (error instanceof ProviderMemoryCapacityError)
+            await failureCallback?.(reason, error);
+          else await failureCallback?.(reason);
+        }
       } catch (callbackError) {
         getLogger().warn(
           {

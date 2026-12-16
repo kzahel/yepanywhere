@@ -49,6 +49,29 @@ const grant = () => ({
   acknowledgeExecutionAuthority: "server-account",
 });
 
+it("requires explicit execution acknowledgement and session access for a resume-only execution grant", async () => {
+  const { store } = await profile();
+  const request = {
+    ...grant(),
+    sourceServerId: randomUUID(),
+    operations: ["session", "resumeSession"],
+  };
+  await expect(
+    store.issue({
+      ...request,
+      acknowledgeExecutionAuthority: undefined,
+    }),
+  ).rejects.toThrow("server-account authority acknowledgement");
+  await expect(
+    store.issue({
+      ...request,
+      operations: ["resumeSession"],
+    }),
+  ).rejects.toThrow("session operation");
+  await store.issue(request);
+  expect(store.read().incoming[0]?.operations).toContain("resumeSession");
+});
+
 it("persists separate target/source credentials, rotates without changing the peer identity, and retains private relay registration across disablement", async () => {
   const a = await profile(),
     b = await profile();

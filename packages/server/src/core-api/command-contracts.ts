@@ -182,6 +182,25 @@ export const createSessionRequest = z
       (body.provider === "codex" && !!body.routerPoolId),
     "routerAllowCredits requires a Codex routerPoolId",
   );
+const resumeFields = z.strictObject({
+  prompt: z.string().max(100000),
+  attachmentIds,
+});
+function hasResumeInput({
+  prompt,
+  attachmentIds,
+}: z.infer<typeof resumeFields>) {
+  return Boolean(prompt.trim() || attachmentIds?.length);
+}
+export const resumeSessionBody = resumeFields.refine(
+  hasResumeInput,
+  "Resume prompt or attachments required",
+);
+export const resumeSessionRequest = resumeFields
+  .extend({ requestId: requestIdSchema })
+  .refine(hasResumeInput, "Resume prompt or attachments required");
+export type ResumeSessionRequest = z.infer<typeof resumeSessionRequest>;
+
 const promptInput = z
   .object({
     type: z.literal("prompt"),
@@ -298,6 +317,7 @@ export const receiptSchema = z.object({
   kind: z
     .enum([
       "createSession",
+      "resumeSession",
       "input",
       "cancelInput",
       "respond",

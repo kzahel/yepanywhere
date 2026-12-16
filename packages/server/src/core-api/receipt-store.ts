@@ -44,7 +44,11 @@ function inFlight(receipt: ApiReceipt): boolean {
   if (receipt.state === "dispatching" || receipt.state === "queued")
     return true;
   if (receipt.state !== "accepted") return false;
-  if (!["createSession", "prompt", "input"].includes(receipt.kind))
+  if (
+    !["createSession", "resumeSession", "prompt", "input"].includes(
+      receipt.kind,
+    )
+  )
     return false;
   if (receipt.delivery === "unknown") return true;
   return (

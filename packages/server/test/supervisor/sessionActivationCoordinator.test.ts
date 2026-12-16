@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { Process } from "../../src/supervisor/Process.js";
@@ -31,6 +31,64 @@ function coordinator(
 }
 
 describe("SessionActivationCoordinator", () => {
+  it.each(["codex", "antigravity", "claude-gateway", "claude-ollama"] as const)(
+    "restores the saved %s provider variant on a cold resume",
+    async (provider) => {
+      const readSessionProvider = vi.fn(async () => ({
+        provider: "claude" as const,
+      }));
+      const state = coordinator({
+        readSessionProvider,
+        sessionMetadataService: {
+          getProvider: () => provider,
+          getEffectiveLaunchSettings: () => undefined,
+          getRequestedModel: () => undefined,
+        } as unknown as NonNullable<
+          SessionActivationCoordinatorOptions["sessionMetadataService"]
+        >,
+      });
+      const resolved = await state.resolveColdLaunchSettings(
+        toUrlProjectId("/project"),
+        "session",
+      );
+      expect(resolved.modelSettings.providerName).toBe(provider);
+      expect(readSessionProvider).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the identity variant before the transcript family and falls back to discovery for legacy sessions", async () => {
+    const readSessionProvider = vi.fn(async () => ({
+      provider: "codex" as const,
+    }));
+    const state = coordinator({
+      readSessionProvider,
+      sessionMetadataService: {
+        identities: {
+          resolveYa: (id: string) =>
+            id === "legacy"
+              ? undefined
+              : {
+                  provider: "claude-gateway",
+                  native: { family: "claude" },
+                },
+        },
+        getEffectiveLaunchSettings: () => undefined,
+        getRequestedModel: () => undefined,
+      } as unknown as NonNullable<
+        SessionActivationCoordinatorOptions["sessionMetadataService"]
+      >,
+    });
+    const project = toUrlProjectId("/project");
+    const bound = await state.resolveColdLaunchSettings(
+      project,
+      "2f7b4c18-f538-4d8d-a726-9767b77f6362",
+    );
+    expect(bound.modelSettings.providerName).toBe("claude-gateway");
+    expect(readSessionProvider).not.toHaveBeenCalled();
+    const legacy = await state.resolveColdLaunchSettings(project, "legacy");
+    expect(legacy.modelSettings.providerName).toBe("codex");
+  });
+
   it("snapshots after queued changes and uses applied effort rather than an unsent selection", async () => {
     const gate = deferred<void>();
     const process = {

@@ -303,6 +303,10 @@ export class SessionActivationCoordinator {
     }
   }
 
+  hasActivation(sessionId: string): boolean {
+    return Boolean(this.sessions.get(sessionId)?.activation);
+  }
+
   async waitForActivation(sessionId: string): Promise<boolean> {
     const activation = this.sessions.get(sessionId)?.activation;
     if (!activation) return false;
@@ -370,18 +374,17 @@ export class SessionActivationCoordinator {
       binding?.provider,
       modelSettings?.providerName,
     );
-    if (
-      !storedProvider &&
-      !binding &&
-      !modelSettings?.providerName &&
-      this.options.readSessionProvider
-    ) {
+    let providerName =
+      modelSettings?.providerName ?? storedProvider ?? binding?.provider;
+    if (!providerName && this.options.readSessionProvider) {
       const summary = await this.options.readSessionProvider(
         sessionId,
         projectId,
       );
-      assertProviderExecutable(summary?.provider);
+      providerName = summary?.provider;
+      assertProviderExecutable(providerName);
     }
+    const saved = metadata?.getMetadata?.(sessionId);
     const durable = metadata?.getEffectiveLaunchSettings(sessionId);
     const explicitRequestedModel =
       modelSettings?.requestedModel ?? modelSettings?.model;
@@ -396,13 +399,12 @@ export class SessionActivationCoordinator {
         modelSettings?.thinking === undefined);
     let recovered: RecoveredSessionLaunchSettings | undefined;
     if (needsRecovery && this.options.recoverSessionLaunchSettings) {
-      const provider = modelSettings?.providerName ?? storedProvider;
       try {
         recovered =
           (await this.options.recoverSessionLaunchSettings(
             sessionId,
             projectId,
-            provider,
+            providerName,
           )) ?? undefined;
       } catch (error) {
         getLogger().debug(
@@ -410,7 +412,7 @@ export class SessionActivationCoordinator {
             event: "session_launch_settings_recovery_failed",
             sessionId,
             projectId,
-            provider,
+            provider: providerName,
             error: error instanceof Error ? error.message : String(error),
           },
           "Falling back after session launch settings recovery failed",
@@ -430,8 +432,7 @@ export class SessionActivationCoordinator {
       : recovered?.thinking;
     const inheritedEffort = durable
       ? (durable.effort ?? undefined)
-      : (metadata?.getMetadata(sessionId)?.requestedEffort ??
-        recovered?.effort);
+      : (saved?.requestedEffort ?? recovered?.effort);
     const thinkingWasRequested = modelSettings?.thinking !== undefined;
 
     return {
@@ -441,6 +442,12 @@ export class SessionActivationCoordinator {
         this.options.defaultPermissionMode,
       modelSettings: {
         ...modelSettings,
+        providerName,
+        recapMode: modelSettings?.recapMode ?? saved?.recapMode,
+        recapAfterSeconds:
+          modelSettings?.recapAfterSeconds ?? saved?.recapAfterSeconds,
+        promptSuggestionMode:
+          modelSettings?.promptSuggestionMode ?? saved?.promptSuggestionMode,
         requestedModel: requestedModel ?? undefined,
         model:
           requestedModel && requestedModel !== "default"

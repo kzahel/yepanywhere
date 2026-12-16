@@ -12,6 +12,7 @@ import type { PeerAccessManager } from "../peer-api/manager.js";
 import {
   invitationSchema,
   peerGrantOperations,
+  grantsServerAccountExecution,
   peerRouteSchema,
   type StoredIncomingPeer,
   type StoredOutgoingPeer,
@@ -481,9 +482,7 @@ export class DelegatedPeerAccess {
             "Acceptance must fit the proposal and next 30 days",
           );
         if (
-          policy.operations.some((op) =>
-            ["createSession", "prompt", "createInput"].includes(op),
-          ) &&
+          policy.operations.some(grantsServerAccountExecution) &&
           input.acknowledgeExecutionAuthority !== "server-account"
         )
           throw new IdentityServiceError(

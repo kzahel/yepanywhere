@@ -24,6 +24,7 @@ export const agentCatalogRequest = z
       "conversation",
       "followConversation",
       "createSession",
+      "resumeSession",
       "receipt",
       "relationships",
       "createInput",

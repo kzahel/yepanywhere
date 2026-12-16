@@ -18,8 +18,5 @@ the server lacks `project-queue-router-selection`. Likewise the composer
 cannot tell a pre-183 server's unsandboxed session from one whose payload
 omits the new `sandboxLevel`.
 
-The reaped follow-up at `resumeSession` (same file) passes no settings, so it
-also hits [the resume provider fallback](resume-without-provider-falls-back-to-default.md).
-
 Found 2026-11-08 while auditing launch paths for dropped session settings;
 the older-server case was found by the plan 183 review.

@@ -1,5 +1,7 @@
 import {
+  assertStoppedResume,
   processWorkerLaunchQueue,
+  RetryableSessionLaunchError,
   resumeColdWorker,
 } from "./session-worker-launches.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
@@ -198,6 +200,7 @@ import {
   type QueuedRequestInfo,
   type QueuedResponse,
   type SessionStartedCallback,
+  type WorkerLaunchOptions,
   WorkerQueue,
   isQueueFullError,
 } from "./WorkerQueue.js";
@@ -440,18 +443,9 @@ function getQuietResetAtMs(
 
 export class SessionMessageRejectedError extends Error {}
 
-export class RetryableSessionLaunchError extends Error {
-  readonly cause: unknown;
+export { RetryableSessionLaunchError } from "./session-worker-launches.js";
 
-  constructor(cause: unknown) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    super(`Provider session startup did not settle: ${detail}`);
-    this.name = "RetryableSessionLaunchError";
-    this.cause = cause;
-  }
-}
-
-export interface SessionLaunchOptions {
+export interface SessionLaunchOptions extends WorkerLaunchOptions {
   /** Trusted request admission; retained callers migrate explicitly. */
   creation?: {
     context: CreationContext;
@@ -466,21 +460,6 @@ export interface SessionLaunchOptions {
   };
   /** Canonical YA project id when it differs from the provider cwd. */
   projectId?: UrlProjectId;
-  /**
-   * One-shot callback once an immediate or queued launch has a canonical YA
-   * id, from `startSession` and `createSession` alike. The single place a
-   * caller records what the launch settled, since a queued launch returns to
-   * its caller before it starts.
-   */
-  onStarted?: SessionStartedCallback;
-  /** One-shot callback when a deferred launch cannot start. */
-  onFailed?: (reason: string, error?: unknown) => void | Promise<void>;
-  /** One-shot callback when transient provider startup should be retried. */
-  onRetryableFailure?: (reason: string) => void | Promise<void>;
-  /** Classify provider startup rejection as retryable for a durable caller. */
-  retryProviderStartupFailure?: boolean;
-  /** Await provider init and reject a resumed session whose native id changed. */
-  requireProviderSessionId?: boolean;
 }
 
 /** Error response when queue is full */
@@ -3194,7 +3173,9 @@ export class Supervisor {
     this.assertSessionSandboxSettings(modelSettings);
     await this.activationCoordinator.waitForActivation(sessionId);
 
-    // Check if already have a process for this session
+    if (launchOptions?.authorizeResume)
+      assertStoppedResume(this.getProcessForSession(sessionId));
+
     const existingProcessId = this.sessionToProcess.get(sessionId);
     if (existingProcessId) {
       const existingProcess = this.processes.get(existingProcessId);
@@ -3362,6 +3343,7 @@ export class Supervisor {
       {
         queue: this.workerQueue,
         activation: this.activationCoordinator,
+        getProcessForSession: (id) => this.getProcessForSession(id),
         isAtCapacity: () => this.isAtCapacity(),
         findPreemptableWorker: () => this.findPreemptableWorker(),
         preemptWorker: (process) => this.preemptWorker(process),
@@ -6574,7 +6556,10 @@ export class Supervisor {
       dispatchSavedSession: (fence, authorize) =>
         this.dispatchSavedSession(fence, authorize),
       startSession: (...args) => this.startSessionInternal(...args),
-      retryableFailure: RetryableSessionLaunchError,
+      activation: this.activationCoordinator,
+      getProcessForSession: (id) => this.getProcessForSession(id),
+      settleProviderSessionId: (process, id) =>
+        this.settleProviderSessionId(process, id),
     });
   }
 

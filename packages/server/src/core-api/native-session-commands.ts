@@ -1,3 +1,5 @@
+import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { nativeSessionResume } from "./native-session-resume.js";
 import { nativeSessionControl } from "./native-session-control.js";
 import type { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import {
@@ -26,7 +28,12 @@ import { routerAccountSwitchResult } from "./router-account-switch-contracts.js"
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
-  deps: Omit<NativeSessionInputDeps, "supervisor"> & {
+  deps: Omit<
+    NativeSessionInputDeps,
+    "supervisor" | "sessionMetadataService"
+  > & {
+    sessionMetadataService?: Pick<SessionMetadataService, "getMetadata"> &
+      Partial<Pick<SessionMetadataService, "getProvider">>;
     supervisor: Pick<
       Supervisor,
       "startSession" | "getAllProcesses" | "getProcessForSession"
@@ -38,6 +45,8 @@ export function nativeSessionCommandOwner(
           | "abortProcessWithVerification"
           | "abortSessionWithVerification"
           | "pauseRecapsUntilUserTurn"
+          | "getQueueInfo"
+          | "resumeSession"
         >
       >;
     agentAuthRouter?: AgentAuthRouter;
@@ -138,6 +147,7 @@ export function nativeSessionCommandOwner(
   const inputs = nativeSessionInputs(deps);
   return {
     ...control,
+    ...nativeSessionResume(deps, watch),
     prepareRouterAccountSwitch(id, target) {
       const { agentAuthRouter, supervisor } = deps;
       const abort = supervisor.abortSessionWithVerification?.bind(supervisor);

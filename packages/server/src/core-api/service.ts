@@ -22,6 +22,7 @@ import {
   createSessionRequest,
   inputRequest,
   requestIdSchema,
+  resumeSessionRequest,
 } from "./command-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
 import { scheduleOperationIds, type ScheduleApi } from "./schedule-handlers.js";
@@ -226,14 +227,16 @@ export class CoreApi {
             if (signal.aborted) abort();
           })
         : undefined;
+    const messageCommand =
+      operation === "createInput" || operation === "resumeSession";
     try {
       const pending = this.dispatch(operation, caller, input);
       const result = await (cancelled
         ? Promise.race([pending, cancelled])
         : pending);
-      if (operation === "createSession" || operation === "createInput")
+      if (operation === "createSession" || messageCommand)
         await this.assertReceipt(caller, result as ApiReceipt, input.signal);
-      return operation === "createInput"
+      return messageCommand
         ? { ...(result as ApiReceipt), requestedSessionId: input.sessionId }
         : result;
     } catch (error) {
@@ -241,27 +244,41 @@ export class CoreApi {
       // when reserve/lookup discovered it after an asynchronous catalog read.
       if (
         caller.kind === "peer" &&
-        (operation === "createSession" || operation === "createInput") &&
+        (operation === "createSession" || messageCommand) &&
         error instanceof CoreApiError &&
         error.code === "request_id_conflict"
       ) {
         const commands = this.sources.commands!;
         const creator = peerCreator(caller);
-        const receipt =
-          operation === "createSession"
-            ? commands.replayCreate(
-                createSessionRequest.parse(input.body),
-                input.launch,
-                creator,
-                false,
-              )
-            : commands.replayInput(
-                input.sessionId!,
-                inputRequest.parse(input.body),
-                input.launch,
-                creator,
-                false,
-              );
+        let receipt: ApiReceipt | undefined;
+        switch (operation) {
+          case "createSession":
+            receipt = commands.replayCreate(
+              createSessionRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+          case "createInput":
+            receipt = commands.replayInput(
+              input.sessionId!,
+              inputRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+          case "resumeSession":
+            receipt = commands.replayResume(
+              input.sessionId!,
+              resumeSessionRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+        }
         await this.assertReceipt(caller, receipt, input.signal);
       }
       throw error;
@@ -413,7 +430,7 @@ export class CoreApi {
             if (caller.kind === "peer")
               return (
                 caller.operations.includes(id) &&
-                (id !== "switchRouterAccount" ||
+                ((id !== "switchRouterAccount" && id !== "resumeSession") ||
                   caller.operations.includes("session")) &&
                 (readOperationIds.includes(id) ||
                   Boolean(this.sources.commands?.enabled()))
@@ -425,6 +442,7 @@ export class CoreApi {
                 "selection",
                 "relationships",
                 "createSession",
+                "resumeSession",
                 "uploadAttachment",
                 "createInput",
                 "inputs",
@@ -712,6 +730,94 @@ export class CoreApi {
                 403,
               );
           },
+          attachments,
+        );
+      }
+      case "resumeSession": {
+        const commands = this.commandAccess(caller, input.launch);
+        const body = resumeSessionRequest.safeParse(input.body);
+        if (!body.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Invalid session resume request. See the resumeSession schema.",
+            400,
+          );
+        assertPeerOperation(caller, "session");
+        const authenticated =
+          caller.kind === "peer" ? peerCreator(caller) : undefined;
+        const replay = commands.replayResume(
+          input.sessionId!,
+          body.data,
+          input.launch,
+          authenticated,
+        );
+        if (replay) return replay;
+
+        const session = await this.readReadySession(caller, input);
+        const authorize = () => {
+          this.commandAccess(caller, input.launch);
+          if (caller.kind === "peer") {
+            if (caller.assertAuthority) caller.assertAuthority();
+            else caller.assertActive();
+            if (
+              !caller.allProjects &&
+              !caller.projects.includes(session.projectId)
+            )
+              throw new CoreApiError(
+                "forbidden",
+                "Session project authority is no longer active",
+                403,
+              );
+          }
+          const reason = input.signal?.reason;
+          if (reason instanceof CoreApiError && reason.code === "forbidden")
+            throw reason;
+          input.authorizeCommand?.(session.projectId);
+        };
+        input.signal?.throwIfAborted();
+        authorize();
+        const admitted = commands.replayResume(
+          session.id,
+          body.data,
+          input.launch,
+          authenticated,
+        );
+        if (admitted) return admitted;
+        commands.checkResume(session.id);
+        const [projects, providers] = await Promise.all([
+          this.sources.projects(input.signal),
+          this.sources.providers(input.signal),
+        ]);
+        input.signal?.throwIfAborted();
+        authorize();
+        const project = projects.items.find(
+          (project) => project.id === session.projectId,
+        );
+        if (!project)
+          throw new CoreApiError(
+            projects.catalog?.complete === false
+              ? "catalog_not_ready"
+              : "project_not_found",
+            "Session project is not available in this server's catalog",
+            projects.catalog?.complete === false ? 503 : 404,
+          );
+        const attachments = body.data.attachmentIds
+          ? await this.attachmentUploads(commands).resolve(
+              commands.creator(input.launch, authenticated),
+              project.id,
+              body.data.attachmentIds,
+            )
+          : undefined;
+        input.signal?.throwIfAborted();
+        authorize();
+        return commands.resume(
+          session,
+          project,
+          body.data,
+          providers.map((provider) => provider.id),
+          input.launch,
+          authenticated,
+          authorize,
           attachments,
         );
       }

@@ -563,6 +563,12 @@ function adoptTrustedControl(state: PeerAccessState) {
   };
 }
 
+export function grantsServerAccountExecution(operation: string) {
+  return ["createSession", "resumeSession", "prompt", "createInput"].includes(
+    operation,
+  );
+}
+
 export function peerGrantOperations(operations: readonly string[]) {
   const result = [
     ...new Set<string>(["server", "access", "capabilities", ...operations]),
@@ -581,6 +587,7 @@ export function peerGrantOperations(operations: readonly string[]) {
         "cancel",
         "stop",
         "switchRouterAccount",
+        "resumeSession",
         "createSession",
         "prompt",
         "createInput",
@@ -844,9 +851,7 @@ export class PeerAccessStore {
       );
     const operations = peerGrantOperations(requested);
     if (
-      operations.some((op) =>
-        ["createSession", "prompt", "createInput"].includes(op),
-      ) &&
+      operations.some(grantsServerAccountExecution) &&
       input.acknowledgeExecutionAuthority !== "server-account"
     )
       throw new CoreApiError(

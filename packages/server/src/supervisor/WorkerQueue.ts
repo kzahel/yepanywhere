@@ -26,8 +26,26 @@ export type QueuedRequestResult =
   | { status: "started"; processId: string }
   | { status: "cancelled"; reason: string };
 
+export interface WorkerLaunchOptions {
+  /** One-shot association hook after a queued launch receives its YA id. */
+  onStarted?: SessionStartedCallback;
+  /** One-shot failure hook when deferred launch work cannot start. */
+  onFailed?: (reason: string, error?: unknown) => void | Promise<void>;
+  /** One-shot hook when a transient provider startup failure should retry. */
+  onRetryableFailure?: (
+    reason: string,
+    error?: unknown,
+  ) => void | Promise<void>;
+  /** Classify provider startup rejection as retryable for a durable caller. */
+  retryProviderStartupFailure?: boolean;
+  /** Wait for the provider's canonical id before accepting this launch. */
+  requireProviderSessionId?: boolean;
+  /** A stopped-only resume rechecks its authority when a worker is available. */
+  authorizeResume?: () => void | Promise<void>;
+}
+
 /** Entry in the worker queue */
-export interface QueuedRequest {
+export interface QueuedRequest extends WorkerLaunchOptions {
   id: string;
   type: QueuedRequestType;
   projectPath: string;
@@ -37,16 +55,6 @@ export interface QueuedRequest {
   permissionMode?: PermissionMode;
   modelSettings?: ModelSettings;
   queuedAt: Date;
-  /** One-shot association hook after a queued launch receives its YA id. */
-  onStarted?: SessionStartedCallback;
-  /** One-shot failure hook when deferred launch work cannot start. */
-  onFailed?: (reason: string, error?: unknown) => void | Promise<void>;
-  /** One-shot hook when a transient provider startup failure should retry. */
-  onRetryableFailure?: (reason: string) => void | Promise<void>;
-  /** Classify provider startup rejection as retryable for a durable caller. */
-  retryProviderStartupFailure?: boolean;
-  /** Wait for the provider's canonical id before accepting this launch. */
-  requireProviderSessionId?: boolean;
   creationFence?: CreationAttemptFence;
   authorizeCreation?: AuthorizeSessionCreation;
   /** Resolver to call when request is processed or cancelled */
@@ -111,22 +119,19 @@ export class WorkerQueue {
    * Returns queue ID, position, and a promise that resolves when the request is started or cancelled.
    * Returns QueueFullError if the queue is at capacity.
    */
-  enqueue(params: {
-    type: QueuedRequestType;
-    projectPath: string;
-    projectId: UrlProjectId;
-    sessionId?: string;
-    message: UserMessage;
-    permissionMode?: PermissionMode;
-    modelSettings?: ModelSettings;
-    onStarted?: SessionStartedCallback;
-    onFailed?: (reason: string, error?: unknown) => void | Promise<void>;
-    onRetryableFailure?: (reason: string) => void | Promise<void>;
-    retryProviderStartupFailure?: boolean;
-    requireProviderSessionId?: boolean;
-    creationFence?: CreationAttemptFence;
-    authorizeCreation?: AuthorizeSessionCreation;
-  }): EnqueueResult {
+  enqueue(
+    params: WorkerLaunchOptions & {
+      type: QueuedRequestType;
+      projectPath: string;
+      projectId: UrlProjectId;
+      sessionId?: string;
+      message: UserMessage;
+      permissionMode?: PermissionMode;
+      modelSettings?: ModelSettings;
+      creationFence?: CreationAttemptFence;
+      authorizeCreation?: AuthorizeSessionCreation;
+    },
+  ): EnqueueResult {
     // Check queue size limit
     if (this.maxQueueSize > 0 && this.queue.length >= this.maxQueueSize) {
       return { error: "queue_full", maxQueueSize: this.maxQueueSize };
@@ -154,6 +159,7 @@ export class WorkerQueue {
       onRetryableFailure: params.onRetryableFailure,
       retryProviderStartupFailure: params.retryProviderStartupFailure,
       requireProviderSessionId: params.requireProviderSessionId,
+      authorizeResume: params.authorizeResume,
       creationFence: params.creationFence,
       authorizeCreation: params.authorizeCreation,
       queuedAt: new Date(),

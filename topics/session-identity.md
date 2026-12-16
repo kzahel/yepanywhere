@@ -938,6 +938,12 @@ Creation provenance travels with trusted admission context, rather than an
 additional queue field or a later runtime metadata callback. Existing-session
 association and delivery callbacks remain separate lifecycle responsibilities.
 
+Cold resume uses the provider variant from saved session metadata or the YA
+identity binding when the caller omits it. For older sessions without either
+record, YA uses the provider reported by session discovery when available.
+Claude Gateway and Claude Ollama keep their dedicated launch variants even
+when they share Claude's native transcript family.
+
 ## Retained caller consolidation
 
 Qualified ordinary owner launch shapes use the same admission owner from native

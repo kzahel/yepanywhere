@@ -15,6 +15,7 @@ import { relatedQuery } from "./relationship-graph-contracts.js";
 import {
   createSessionRequest,
   inputBody,
+  resumeSessionBody,
   receiptSchema,
   relationshipsSchema,
 } from "./command-contracts.js";
@@ -39,7 +40,7 @@ import {
   followSchema,
 } from "./conversation.js";
 
-export const API_REVISION = "2026-12-16.1";
+export const API_REVISION = "2026-12-16.2";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -483,6 +484,13 @@ export const operations = [
     request: switchRouterAccountBody,
     response: receiptSchema,
   },
+  {
+    id: "resumeSession",
+    path: "/servers/:serverId/sessions/:sessionId/resume",
+    method: "POST",
+    request: resumeSessionBody,
+    response: receiptSchema,
+  },
   ...scheduleOperations,
 ] as const;
 export type Operation = (typeof operations)[number]["id"];
@@ -537,6 +545,12 @@ export const operationDocumentation: Record<
     description:
       "Requires management authority. POST {} with Idempotency-Key. Uses verified YA shutdown; session metadata stays readable. Identical retries never stop a later resumed process. Inspect receipt state/result/failure rather than assuming success from admission.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/stop",
+  },
+  resumeSession: {
+    summary: "Resume a stopped session with a prompt",
+    description:
+      "Requires management authority. Peers need resumeSession and session grants with server-account execution acknowledgement. POST strict JSON {prompt,attachmentIds?} with Idempotency-Key. Blank text requires completed project-scoped attachments. Uses the saved provider, settings, sandbox and current router pin. Live or queued sessions return 409 session_already_running. Returns a 202 receipt for a stopped session. Repeat the identical key and body to recover its receipt even after the session starts. A changed payload with the same key returns 409 request_id_conflict. Follow the receipt for launch and consumption and the conversation for the reply.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/resume",
   },
   switchRouterAccount: {
     summary: "Switch an existing session's router account",
@@ -613,7 +627,7 @@ export const operationDocumentation: Record<
   uploadAttachment: {
     summary: "Stage a file in a project for a v0 prompt",
     description:
-      "Requires management and project access on the target. POST JSON {name,mimeType?,size,sha256,data} with ?offset=0 and an Idempotency-Key. data is the next standard base64 chunk, up to 128 KiB decoded. size and sha256 describe the entire file. Keep the key and metadata fixed, use nextOffset for each following chunk, and retry a lost response with the identical chunk and offset. attachmentId is null until the target verifies all bytes. A completed ID is reusable by the same caller in the same target project for one hour. An incomplete upload expires after 15 minutes idle and is discarded on controller restart. Maximum file size is 64 MiB or the server's lower upload limit. Send completed IDs in attachmentIds on createSession or createInput.",
+      "Requires management and project access on the target. POST JSON {name,mimeType?,size,sha256,data} with ?offset=0 and an Idempotency-Key. data is the next standard base64 chunk, up to 128 KiB decoded. size and sha256 describe the entire file. Keep the key and metadata fixed, use nextOffset for each following chunk, and retry a lost response with the identical chunk and offset. attachmentId is null until the target verifies all bytes. A completed ID is reusable by the same caller in the same target project for one hour. An incomplete upload expires after 15 minutes idle and is discarded on controller restart. Maximum file size is 64 MiB or the server's lower upload limit. Send completed IDs in attachmentIds on createSession, resumeSession or createInput.",
     example: "/v0/servers/{serverId}/projects/{projectId}/attachments?offset=0",
   },
   createInput: {
@@ -700,7 +714,7 @@ export const errorDescriptions = {
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
   404: "Unknown resource/server, schedule_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
+  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; session_already_running: resume requires a stopped session without a queued resume; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
   500: "internal_error: unexpected read failure; private exception details are not returned.",
   503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
 };
@@ -760,7 +774,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
       const doc = operationDocumentation[id as Operation];
       return [`GET ${doc.example}`, doc.description, ""];
     }),
-    "Replace {serverId} with self for local operations or an id from GET /v0/servers for a peer, {projectId} with an authorized project's id and {sessionId} with a session list item's id. Examples are request paths, not commands that guess your credentials.",
+    "Use the projectId and sessionId from the target's authorized collections.",
     "",
     "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor; keep your projectId/limit filter. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
     "",
@@ -768,13 +782,17 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     "Stage files with uploadAttachment, then pass the returned IDs in attachmentIds. For a file-only turn, use empty prompt/text. See focused uploadAttachment help for chunking.",
     "",
-    "After inspecting the chosen server's access/capabilities, GET /v0/servers/{serverId}/projects for projectId and /providers for configured harness ids. POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt,attachmentIds?,permissionMode?,model?,thinking?,serviceTier?,routing?,routerPoolId?,routerAccountId?,routerPolicy?}. Claude, Codex and Antigravity can be started with routing=aar or routing=direct. Supply Idempotency-Key as an 8–128 character header; reuse identical key/body after response loss. permissionMode defaults to default. Claude, Codex, or Antigravity thinking accepts off, auto or on:low/on:medium/on:high/on:xhigh/on:max (on Antigravity, off maps to the model's lowest offered thinking level). Query selection?provider=claude|codex|antigravity for AAR pools and their catalogs, or add routing=direct for the host provider catalog.",
+    "POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt} and any options listed in createSession help. Supply an 8–128 character Idempotency-Key and reuse the same key and body after response loss. Query selection?provider=claude|codex|antigravity for router pools and models, or add routing=direct for the direct catalog.",
     "",
     'Set "routing":"direct" in the create body to use the direct login for the requested provider on the target server. Omit router fields for Direct. A local routed caller inherits routing on the same provider unless it selects Direct or supplies a pool or account and model. A provider switch from a routed caller needs one of those explicit choices.',
     "",
     "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
     "",
     'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
+    "",
+    "## Resume a stopped session",
+    "",
+    `POST ${operationDocumentation.resumeSession.example} with Idempotency-Key and JSON {prompt,attachmentIds?}. Resume inherits saved settings and the current router pin. Use createInput for a running session.`,
     "",
     "## Switch an existing session's router account",
     "",

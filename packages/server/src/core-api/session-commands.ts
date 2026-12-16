@@ -8,6 +8,7 @@ import type {
   ApiReceipt,
   CreateSessionRequest,
   InputRequest,
+  ResumeSessionRequest,
   ApiCreator,
 } from "./command-contracts.js";
 import type {
@@ -86,7 +87,26 @@ function routerAccountSwitchFailure(
   };
 }
 
+export interface NativeResumeRequest {
+  project: ApiProject;
+  session: ApiSession;
+  request: ResumeSessionRequest;
+  receipt: ApiReceipt;
+  configuredProviders: readonly string[];
+  attachments?: readonly ApiAttachment[];
+  authorize: () => void;
+  started: (sessionId: string) => void;
+  consumed: () => void;
+  ended: () => void;
+  failed: (
+    reason: unknown,
+    failure?: NonNullable<ApiReceipt["failure"]>,
+  ) => void;
+}
+
 export interface SessionCommandOwner {
+  checkResume?(sessionId: string): void;
+  resume?(input: NativeResumeRequest): Promise<{ queueId: string } | undefined>;
   requests?(sessionId: string): PendingRequests;
   prepareControl?(
     sessionId: string,
@@ -324,6 +344,140 @@ export class SessionCommands {
     this.active.add(work);
     return receipt;
   }
+  replayResume(
+    sessionId: string,
+    request: ResumeSessionRequest,
+    launch?: ApiLaunchContext,
+    authenticated?: ApiCreator,
+    checkPayload = true,
+  ) {
+    return this.store.lookup(
+      {
+        requestId: request.requestId,
+        kind: "resumeSession",
+        projectId: "",
+        sessionId,
+        creator: this.creator(launch, authenticated),
+        payload: request,
+      },
+      checkPayload,
+    );
+  }
+
+  checkResume(sessionId: string) {
+    if (!this.owner.resume || !this.owner.checkResume)
+      throw new CoreApiError(
+        "controller_unavailable",
+        "Session resume is unavailable",
+        503,
+      );
+    this.owner.checkResume(sessionId);
+  }
+
+  resume(
+    session: ApiSession,
+    project: ApiProject,
+    request: ResumeSessionRequest,
+    configuredProviders: readonly string[],
+    launch: ApiLaunchContext | undefined,
+    authenticated: ApiCreator | undefined,
+    authorize: () => void,
+    attachments?: readonly ApiAttachment[],
+  ) {
+    const authorizeResume = () => {
+      if (this.disposed || !this.enabled())
+        throw new CoreApiError(
+          "forbidden",
+          "Session resume authority is no longer active",
+          403,
+        );
+      authorize();
+    };
+    authorizeResume();
+    const replay = this.replayResume(
+      session.id,
+      request,
+      launch,
+      authenticated,
+    );
+    if (replay) return replay;
+    this.checkResume(session.id);
+
+    const { receipt } = this.store.reserve({
+      requestId: request.requestId,
+      kind: "resumeSession",
+      projectId: session.projectId,
+      sessionId: session.id,
+      creator: this.creator(launch, authenticated),
+      destinationServerId: this.serverId,
+      payload: request,
+    });
+    if (this.active.size >= 16)
+      return this.store.update(receipt.id, {
+        state: "failed",
+        failure: {
+          code: "command_capacity",
+          message:
+            "Native launch admission is busy. This request was not dispatched.",
+        },
+      })!;
+
+    const failed: NativeResumeRequest["failed"] = (reason, failure) => {
+      if (this.disposed) return;
+      const current = this.store.get(receipt.id);
+      if (current?.state !== "dispatching" && current?.state !== "queued")
+        return;
+      if (failure) {
+        this.store.update(receipt.id, { state: "failed", failure });
+      } else {
+        this.onLaunchFailure(receipt.id, reason);
+        this.store.update(receipt.id, {
+          state: "uncertain",
+          delivery: "uncertain",
+          failure: {
+            code: "launch_uncertain",
+            message:
+              "Resume did not establish a launch outcome. Inspect the session before retrying.",
+          },
+        });
+      }
+    };
+    const work = Promise.resolve()
+      .then(() =>
+        this.owner.resume!({
+          project,
+          session,
+          request,
+          receipt,
+          configuredProviders,
+          attachments,
+          authorize: authorizeResume,
+          started: (sessionId) => {
+            if (!this.disposed)
+              this.store.update(receipt.id, { state: "accepted", sessionId });
+          },
+          consumed: () => this.consumed(receipt.id),
+          ended: () => this.ended(receipt.id),
+          failed,
+        }),
+      )
+      .then((result) => {
+        if (
+          !this.disposed &&
+          result &&
+          this.store.get(receipt.id)?.state === "dispatching"
+        )
+          this.store.update(receipt.id, {
+            state: "queued",
+            queueId: result.queueId,
+          });
+      }, failed)
+      .catch(this.onError)
+      .finally(() => this.active.delete(work));
+    this.active.add(work);
+    return receipt;
+  }
+
   private consumed(id: string) {
     if (this.disposed) return;
     try {
@@ -670,13 +824,19 @@ export class SessionCommands {
     const receipt = this.store.get(id);
     if (
       !receipt ||
+      (receipt.kind === "resumeSession" &&
+        ["failed", "dispatching", "queued"].includes(receipt.state)) ||
       this.disposed ||
       (receipt.state !== "uncertain" &&
         receipt.delivery !== "uncertain" &&
         receipt.delivery !== "unknown")
     )
       return receipt;
-    if (!["createSession", "prompt", "input"].includes(receipt.kind))
+    if (
+      !["createSession", "resumeSession", "prompt", "input"].includes(
+        receipt.kind,
+      )
+    )
       return receipt;
     // A consumed /compact command is not compaction; only its observed
     // outcome is evidence.
