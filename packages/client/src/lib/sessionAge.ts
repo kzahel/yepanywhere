@@ -63,3 +63,14 @@ export function formatSessionRelativeTime(timestamp: string): string {
   if (diffDays < 7) return `${diffDays}d ago`;
   return new Date(timestamp).toLocaleDateString();
 }
+
+/** Short local clock time (`3:15 PM`) for a wake or due time, or null. */
+export function formatClockTime(iso: string): string | null {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms)
+    ? new Date(ms).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : null;
+}

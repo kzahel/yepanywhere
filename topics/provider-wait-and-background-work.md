@@ -154,6 +154,32 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   ended with something still running, the agent may pick back up when it
   finishes or a timer fires, and the session shows or stops it. The sidebar
   keeps the plain dot.
+- The session page shows the same mark and pill in one row directly above
+  the composer, led by "Waiting on" or "Still running", so a quiet session
+  names what holds it without leaving Conversation mode or opening the Info
+  tab. The client derives the phase from the live liveness snapshot by the
+  row rules above: an in-turn snapshot with foreground waits is `waiting`;
+  one with only background work is `background`; an idle (or
+  `verified-waiting-provider`) snapshot whose retention is `retained` or
+  lists background work is `background`. A turn this client can stop that
+  reports no recorded work, from an older server or a provider without
+  wait tracking, falls back to the latest turn's pending tool calls as
+  `waiting` items; a `verified-idle` or unowned session never uses the
+  fallback.
+- That bar appears only after the session has had no user-visible output
+  for the 30-second quiet threshold the transcript's processing indicator
+  uses ([session liveness](session-liveness.md#contracts)), counted from
+  the same evidence with the phase's state change as the floor, so quick
+  tool calls never shift the composer. One owned one-shot timeout arms the
+  threshold; nothing repeats. New output, the wait resolving, the session
+  going idle without retained work, or an open tool approval or question
+  panel hides it at once. Ages refresh on the shared minute clock.
+- When the phase lists work, the row is a disclosure button. Opening it
+  lists every listed item with its start age or wake time, kind, label and
+  full command, wrapped rather than truncated and scrolled within a bounded
+  height, so touch users without hover can read a stuck command. The bar
+  is always on: it describes provider state the user would otherwise have
+  to dig for and adds no interaction to a session that is not quiet.
 - Codex self-started turns (goals, thread queue) carry no trigger field over
   app-server; YA can record that a turn began without a YA `turn/start`, not
   why.

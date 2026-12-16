@@ -1,0 +1,83 @@
+.bar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-bottom: var(--space-1);
+}
+
+/* One row: the times lead the pill, so its ellipsis drops the label first. */
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.mark {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.lead {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.chevron[data-expanded] {
+  transform: rotate(90deg);
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(12rem, 35dvh);
+  /* Clears the composer's collapse handle, which overlaps above its edge. */
+  margin: 0 0 var(--space-3) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  overflow-y: auto;
+  border-left: 2px solid var(--border-subtle);
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.itemMeta {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.itemLabel {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command {
+  padding: 2px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-code);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

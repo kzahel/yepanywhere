@@ -121,7 +121,12 @@ YA's own Active-row dot, which had no first-party equivalent, so it no longer
 claims generation while a turn waits on a command or background work holds an
 ended turn: a ring and a short pill replace the dot, and background-held
 sessions move into a Background tier shown only while it has rows. Queue and
-idle behavior are unchanged.
+idle behavior are unchanged. The session page's **composer provider-wait
+bar** reuses that mark and pill above the composer and is always on,
+requested by the maintainer on 2026-12-16. It appears only after 30 seconds
+without output while recorded work or a pending tool holds the session, the
+point at which the transcript already states the silence, and expands only
+when tapped.
 
 The File Viewer's **clickable path segments**
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

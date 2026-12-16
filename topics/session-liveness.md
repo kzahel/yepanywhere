@@ -118,7 +118,10 @@ and why Codex background terminals do not retain a session.
   reports the turn active ({age} ago)" only when an active provider probe ran
   after that output. The 30-second threshold is deliberately shorter than the
   five-minute long-silence status: a silent tool-call generation runs for
-  minutes, and phrases during it read as progress.
+  minutes, and phrases during it read as progress. The composer's
+  provider-wait bar shares this threshold and output evidence
+  (`lib/sessionQuietStatus.ts`); its contract is in
+  [provider waits](provider-wait-and-background-work.md#contracts).
 - A provider-reported interrupt is terminal liveness evidence for the affected
   turn, not silence and not progress. YA must render it explicitly and reconcile
   pending tool rows, queued-message state, and ownership rather than leaving an

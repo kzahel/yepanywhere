@@ -12,6 +12,7 @@ import {
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
+import { ComposerProviderPhaseBar } from "./ComposerProviderPhaseBar";
 import {
   CodexHardwareKeyNotice,
   needsCodexHardwareKey,
@@ -603,6 +604,14 @@ export function SessionComposerFooter({
             }}
           />
         )}
+
+        <ComposerProviderPhaseBar
+          activityRenderItems={activityRenderItems}
+          canStopOwnedProcess={canStopOwnedProcess}
+          hidden={Boolean(pendingInputRequest)}
+          ownsProcess={status.owner === "self"}
+          sessionLiveness={sessionLiveness}
+        />
 
         {/* No pending approval: show full message input */}
         {!(

@@ -13,6 +13,11 @@ import {
 import { useSessionLiveness } from "../contexts/SessionLivenessContext";
 import { getFunPhrasesEnabled } from "../hooks/useFunPhrases";
 import { useI18n } from "../i18n";
+import {
+  lastUserVisibleOutputAtMs,
+  parseTimestampMs,
+  QUIET_STATUS_AFTER_MS,
+} from "../lib/sessionQuietStatus";
 import { observeViewportActivityAnimation } from "../lib/viewportActivityAnimation";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { ButtonBase } from "./ui/Button";
@@ -42,18 +47,7 @@ const PROCESSING_PHRASES = [
 
 const ROTATION_INTERVAL_MS = 2000;
 const TYPEWRITER_SPEED_MS = 25; // ~40 chars/second = ~240 WPM
-/**
- * After this long without new output, rotating phrases would read as
- * progress that is not happening, so the indicator states the silence
- * instead. See topics/session-liveness.md.
- */
-const QUIET_STATUS_AFTER_MS = 30_000;
 const QUIET_TICK_MS = 1000;
-
-function parseMs(timestamp: string | null | undefined): number | null {
-  const ms = Date.parse(timestamp ?? "");
-  return Number.isFinite(ms) ? ms : null;
-}
 
 function formatSilence(elapsedMs: number): string {
   const totalSeconds = Math.floor(Math.max(0, elapsedMs) / 1000);
@@ -282,27 +276,20 @@ export const ProcessingIndicator = memo(function ProcessingIndicator({
     return () => clearInterval(interval);
   }, [isInViewport, isProcessing]);
 
-  // Newest evidence of user-visible output: a transcript message, streamed
-  // content, or a provider message the server saw. The turn's start floors it
-  // so a fresh turn is never reported as silent since an earlier one.
-  const turnStartedAtMs =
-    liveness?.state === "in-turn"
-      ? parseMs(liveness.lastStateChangeAt)
-      : processingStartedAtMs;
-  const outputCandidates = [
-    turnStartedAtMs,
+  const lastOutputAtMs = lastUserVisibleOutputAtMs({
+    floorMs:
+      liveness?.state === "in-turn"
+        ? parseTimestampMs(liveness.lastStateChangeAt)
+        : processingStartedAtMs,
     lastMessageAtMs,
-    parseMs(liveness?.lastVerifiedProgressAt),
-    parseMs(liveness?.lastProviderMessageAt),
-  ].filter((ms): ms is number => ms !== null);
-  const lastOutputAtMs =
-    outputCandidates.length > 0 ? Math.max(...outputCandidates) : null;
+    liveness,
+  });
   const silenceMs =
     isProcessing && lastOutputAtMs !== null ? nowMs - lastOutputAtMs : 0;
   const isQuiet = silenceMs >= QUIET_STATUS_AFTER_MS;
   const providerActiveCheckedAtMs =
     liveness?.lastLivenessProbeStatus === "active"
-      ? parseMs(liveness.lastLivenessProbeAt)
+      ? parseTimestampMs(liveness.lastLivenessProbeAt)
       : null;
   const quietText = !isQuiet
     ? null

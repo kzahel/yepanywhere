@@ -1,19 +1,9 @@
 import type { SessionProviderPhase } from "@yep-anywhere/shared";
 import { useI18n } from "../i18n";
-import { formatBriefAge } from "../lib/sessionAge";
+import { formatBriefAge, formatClockTime } from "../lib/sessionAge";
 import styles from "./SessionProviderPhase.module.css";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
-
-function formatClock(iso: string): string | null {
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms)
-    ? new Date(ms).toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
-}
 
 /**
  * The row mark before an active session's title: the pulsing dot while the
@@ -61,7 +51,7 @@ export function SessionProviderPhasePill({
   if (!first) {
     text = t("sessionProviderPhaseBackgroundWork");
   } else {
-    const wake = first.until ? formatClock(first.until) : null;
+    const wake = first.until ? formatClockTime(first.until) : null;
     // Ages do not tick, so a sub-minute age would only mislead.
     const brief = first.startedAt ? formatBriefAge(first.startedAt) : null;
     const age = brief === "0m" ? null : brief;
