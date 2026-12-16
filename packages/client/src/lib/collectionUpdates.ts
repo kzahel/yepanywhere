@@ -36,6 +36,20 @@ interface Entry {
 }
 /** Weak source owner; entries and stream disappear with the final mounted query. */
 const owners = new WeakMap<YaSourceRuntime, CollectionUpdateOwner>();
+/**
+ * Streamed snapshots published per query key, whichever consumer received
+ * them. Kept apart from entries and owners so it survives their rebuilds.
+ */
+const publishVersions = new WeakMap<YaSourceRuntime, Map<string, number>>();
+
+function countPublish(runtime: YaSourceRuntime, key: string) {
+  let versions = publishVersions.get(runtime);
+  if (!versions) {
+    versions = new Map();
+    publishVersions.set(runtime, versions);
+  }
+  versions.set(key, (versions.get(key) ?? 0) + 1);
+}
 
 function waitForRetry(deadline: number, signal: AbortSignal): Promise<void> {
   const delay = deadline - Date.now();
@@ -352,6 +366,7 @@ class CollectionUpdateOwner {
           this.setLive(entry, true);
           entry.expanding = false;
           cancelPendingQueryRevalidation(this.runtime.sourceKey, entry.key);
+          countPublish(this.runtime, entry.key);
           const consumer = [...entry.consumers][0]!;
           void consumer
             .publish(decoded.body, entry.displayVersion)
@@ -413,6 +428,18 @@ export function retainCollectionUpdates(
 }
 export function collectionQueryIsLive(runtime: YaSourceRuntime, key: string) {
   return owners.get(runtime)?.live(key) ?? false;
+}
+/**
+ * Monotonic count of streamed snapshots published for `key` on this source,
+ * to whichever consumer. A REST read started before it changed may be older
+ * than the stream's membership, even within one millisecond and across a
+ * stream rebuild.
+ */
+export function collectionQueryPublishVersion(
+  runtime: YaSourceRuntime,
+  key: string,
+) {
+  return publishVersions.get(runtime)?.get(key) ?? 0;
 }
 /** REST refresh/pagination owns the query until accepted; reopening reads fresh SQL. */
 export function pauseCollectionUpdates(runtime: YaSourceRuntime, key: string) {

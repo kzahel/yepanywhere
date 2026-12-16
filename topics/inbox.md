@@ -171,7 +171,9 @@ host's own `/version`. That read is repeated for each connection: when a pooled
 runtime reconnects or is replaced, the host counts as advertising nothing until
 the new connection's read answers, so a downgraded host never receives label
 fields. A reconnect counts even when the transport drops and returns before
-the page renders in between. Rows from older hosts have no provenance or labels, so
+the page renders in between. No read is made while the host's transport is
+down, even if its listed status has not caught up. The read happens when the
+transport is ready again. Rows from older hosts have no provenance or labels, so
 they match **Unknown / external** and **Unlabeled**.
 
 Merged Multi-Host Inbox's **Show hidden** toggle appears beside Labels under
@@ -208,8 +210,9 @@ timestamps. Loading therefore never empties the Inbox, and a hidden
 membership left from an earlier toggle or reader is never shown, even if it
 was written in the same millisecond. A hidden read is discarded in favor of
 the streamed membership if it lands while the hidden query is live. It is
-also discarded if this hold accepted a streamed update after the read
-started, even if the stream has since been rebuilt. Turning the toggle off, or a host leaving or
+also discarded if the stream published a hidden update after the read
+started, to this hold or to the route's own hidden query, even if the stream
+has since been rebuilt. Turning the toggle off, or a host leaving or
 reconnecting, stops that host's hidden reads and subscription at once. A
 hidden read still in flight is then discarded. A host whose hidden read fails
 keeps showing its default rows.

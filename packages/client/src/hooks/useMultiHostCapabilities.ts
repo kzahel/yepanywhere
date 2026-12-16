@@ -23,6 +23,7 @@ import type { YaSourceRuntime } from "../lib/sourceRuntime";
 import {
   subscribeTransportConnectionGeneration,
   transportConnectionGeneration,
+  transportIsReady,
 } from "../lib/transportConnectionGeneration";
 
 type HostConnectionInput = Pick<
@@ -60,7 +61,10 @@ export function useMultiHostVersions(
   for (const { hostId, runtime, status } of hosts) {
     if (!runtime) continue;
     present.add(hostId);
-    const connected = status === "connected";
+    // A workspace snapshot can still say connected while the transport is
+    // down; a read then would answer for no connection.
+    const connected =
+      status === "connected" && transportIsReady(runtime.transport);
     const generation = transportConnectionGeneration(runtime.transport);
     let entry = tracked.get(hostId);
     if (
@@ -145,7 +149,7 @@ export function useMultiHostVersions(
   }, [current, answers]);
 }
 
-/** Re-render when any host's transport starts a new connection. */
+/** Re-render when any host's transport drops or becomes ready again. */
 function useTransportGenerations(hosts: readonly HostConnectionInput[]): void {
   const transports = useMemo(
     () => hosts.flatMap(({ runtime }) => (runtime ? [runtime.transport] : [])),
@@ -163,7 +167,13 @@ function useTransportGenerations(hosts: readonly HostConnectionInput[]): void {
     [transports],
   );
   const getSnapshot = useCallback(
-    () => transports.map(transportConnectionGeneration).join(","),
+    () =>
+      transports
+        .map(
+          (transport) =>
+            `${transportConnectionGeneration(transport)}:${transportIsReady(transport) ? 1 : 0}`,
+        )
+        .join(","),
     [transports],
   );
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

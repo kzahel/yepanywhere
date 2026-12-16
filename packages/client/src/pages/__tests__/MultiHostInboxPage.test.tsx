@@ -1351,6 +1351,60 @@ describe("MultiHostInboxPage Show hidden", () => {
     expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("waits out a transport drop the page renders through, then re-reads /version and re-acquires the hidden hold", async () => {
+    let transport!: FakeSourceTransport;
+    // Like a relay, a read while the transport is down fails.
+    const fetch = vi.fn(async (path: string) => {
+      if (transport.status.getSnapshot().state !== "ready") {
+        throw new Error("transport not ready");
+      }
+      return path === "/version" ? LABELS_VERSION : emptyInbox();
+    });
+    transport = new FakeSourceTransport({
+      fetch: fetch as never,
+      capabilities: { streamedResponses: false, sameOriginUrls: true },
+    });
+    getSourceRuntimeRegistry().registerSourceTransport(
+      createClientSummaryHostSourceKey("host-alpha"),
+      { kind: "custom", createTransport: () => transport },
+    );
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const versionReads = () =>
+      fetch.mock.calls.filter(([path]) => path === "/version").length;
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+
+    // The page renders while the transport is down; the workspace snapshot
+    // still says connected.
+    await act(async () => {
+      transport.setState("reconnecting");
+    });
+    await act(async () => {});
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+    expect(showHidden()).toBeNull();
+
+    await act(async () => {
+      transport.setState("ready");
+    });
+    await act(async () => {});
+    expect(versionReads()).toBe(2);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("stops a host's hidden reads while it reconnects, and resumes only if the new connection advertises labels", async () => {
     const alpha = makeHostState("alpha");
     reportInbox(alpha, {

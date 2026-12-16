@@ -2,7 +2,8 @@
  * A transport's connection generation: it advances synchronously each time
  * the transport stops being ready, so a disconnect and reconnect that both
  * happen before React renders still read as a new connection. Capabilities
- * read from `/version` belong to one generation.
+ * read from `/version` belong to one generation. Listeners hear both that
+ * and the transport becoming ready again, when a deferred read can start.
  */
 import type { SourceTransport } from "./transport";
 
@@ -27,11 +28,10 @@ function tracker(transport: SourceTransport): Tracker {
     // holds only this tracker; the transport's own lifetime bounds it.
     transport.status.subscribe(() => {
       const ready = transport.status.getSnapshot().state === "ready";
-      if (created.ready && !ready) {
-        created.generation++;
-        for (const listener of [...created.listeners]) listener();
-      }
+      if (created.ready === ready) return;
+      if (!ready) created.generation++;
       created.ready = ready;
+      for (const listener of [...created.listeners]) listener();
     });
     trackers.set(transport, created);
     current = created;
@@ -43,6 +43,10 @@ export function transportConnectionGeneration(
   transport: SourceTransport,
 ): number {
   return tracker(transport).generation;
+}
+
+export function transportIsReady(transport: SourceTransport): boolean {
+  return tracker(transport).ready;
 }
 
 export function subscribeTransportConnectionGeneration(

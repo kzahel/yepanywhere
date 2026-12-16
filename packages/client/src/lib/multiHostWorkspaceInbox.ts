@@ -27,6 +27,7 @@ import {
 } from "./clientSummarySourceKey";
 import {
   collectionQueryIsLive,
+  collectionQueryPublishVersion,
   retainCollectionUpdates,
 } from "./collectionUpdates";
 import {
@@ -230,14 +231,13 @@ function keepInboxViewLive(
   let releaseUpdates: (() => void) | null = null;
   // Aborting keeps a relay from re-issuing the read on a replacement socket.
   const abort = new AbortController();
-  // Counts streamed snapshots this retention accepted. Unlike liveness, it
-  // survives a stream rebuild, and unlike timestamps it orders events within
-  // one millisecond.
-  let published = 0;
 
   const refresh = async (): Promise<void> => {
     const requestStartedAt = Date.now();
-    const publishedAtStart = published;
+    // Unlike liveness, the publish version survives a stream rebuild, and
+    // unlike timestamps it orders events within one millisecond. It counts
+    // publishes to every consumer, such as the route's own hidden query.
+    const publishedAtStart = collectionQueryPublishVersion(runtime, query.key);
     const retained = serverHasCapability(
       await readVersion(),
       RETAINED_SESSION_COLLECTIONS_CAPABILITY,
@@ -249,12 +249,11 @@ function keepInboxViewLive(
     );
     // A read still in flight when this retention ends is discarded.
     if (stopped || !isInboxResponse(inbox)) return;
-    // A streamed membership accepted since this read started, or a live
-    // collection query's, is at least as new; this read may have been
-    // served before it, even within the same millisecond, so it must not
-    // replace it.
+    // A membership streamed since this read started, or a live collection
+    // query's, is at least as new; this read may have been served before it,
+    // even within the same millisecond, so it must not replace it.
     if (
-      published === publishedAtStart &&
+      collectionQueryPublishVersion(runtime, query.key) === publishedAtStart &&
       !collectionQueryIsLive(runtime, query.key)
     ) {
       runtime.summary.reportInboxCollectionSnapshot(
@@ -314,7 +313,6 @@ function keepInboxViewLive(
           Date.now(),
           query.view,
         );
-        published++;
         onFresh();
       },
       fallback: () => revalidation.schedule(),

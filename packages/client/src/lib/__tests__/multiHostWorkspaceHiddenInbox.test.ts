@@ -461,3 +461,67 @@ it("does not start for a connection generation the transport has left", async ()
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   current();
 });
+
+it("discards its older same-millisecond read after a stream publish to the route's consumer and a rebuild", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T12:00:00Z"));
+  const { reads, fetch } = controllableRead();
+  const { runtime, streams } = fixture("route-first", fetch);
+  // The route's single-host hidden query subscribes first, so the stream
+  // publishes to it, not to Multi-Host's retention.
+  const releaseRoute = retainCollectionUpdates(
+    runtime,
+    INBOX_HIDDEN_QUERY_KEY,
+    {
+      path: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+      rows: 0,
+      catalogPresentation: "loading",
+      publish: async (body) => {
+        runtime.summary.reportInboxCollectionSnapshot(
+          body as unknown as InboxResponse,
+          Date.now(),
+          "includeHidden",
+        );
+      },
+      fallback: () => {},
+    },
+  );
+  const onFresh = vi.fn();
+  const release = retainMultiHostHiddenInbox(runtime, LABELS, { onFresh });
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  await vi.waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  streams
+    .at(-1)!
+    .send(
+      frame(
+        INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+        inbox({ unread8h: [{ ...hiddenRow, sessionId: "streamed" }] }),
+      ),
+    );
+  await vi.waitFor(() =>
+    expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+      "streamed",
+    ]),
+  );
+  // Another query joins; the stream rebuilds and is not live meanwhile.
+  const streamCount = streams.length;
+  const releaseDefault = retainCollectionUpdates(runtime, INBOX_QUERY_KEY, {
+    path: INBOX_COLLECTION_UPDATES_PATH,
+    rows: 0,
+    catalogPresentation: "loading",
+    publish: async () => {},
+    fallback: () => {},
+  });
+  await vi.waitFor(() => expect(streams.length).toBeGreaterThan(streamCount));
+  expect(collectionQueryIsLive(runtime, INBOX_HIDDEN_QUERY_KEY)).toBe(false);
+
+  reads[0]!.answer(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "rest-stale" }] }),
+  );
+  await vi.waitFor(() => expect(onFresh).toHaveBeenCalled());
+  expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+    "streamed",
+  ]);
+  release();
+  releaseRoute();
+  releaseDefault();
+});
