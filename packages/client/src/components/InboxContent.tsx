@@ -8,10 +8,11 @@ import {
   type ReviewInboxItem,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { type InboxItem, useInboxContext } from "../contexts/InboxContext";
+import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   type InboxCreationFilter,
   useInboxCreationFilter,
@@ -41,6 +42,7 @@ import {
   type InboxViewFilters,
 } from "../lib/inboxFilters";
 import { splitInboxSections } from "../lib/inboxSections";
+import { updateMultiHostSessionMetadata } from "../lib/multiHostInbox";
 import { setSessionUnread } from "../lib/sessionReadActions";
 
 import type { Project } from "../types";
@@ -580,24 +582,37 @@ export function InboxContent({
     await refetch();
   }, [refetch]);
 
+  const sourceRuntime = useCurrentSourceRuntime();
+  const sourceRuntimeRef = useRef(sourceRuntime);
+  sourceRuntimeRef.current = sourceRuntime;
   const labelEditor = useMemo((): InboxLabelEditor | undefined => {
     if (!sessionLabelsAvailable) return undefined;
     return {
       knownLabels,
       save: async (sessionId, update) => {
-        await api.updateSessionMetadata(sessionId, update);
-        activityBus.emitLocal("session-metadata-changed", {
+        // Bound to the host the save started on: the route may switch source
+        // before the write settles, and neither the write nor its echo may
+        // land on the new one.
+        const target = sourceRuntimeRef.current;
+        await updateMultiHostSessionMetadata(target, sessionId, update);
+        target.summary.reportSessionCollectionMetadataChanged({
           type: "session-metadata-changed",
           sessionId,
-          labels: update.labels.length > 0 ? update.labels : null,
-          inboxVisibility:
-            update.inboxVisibility === "default"
-              ? null
-              : update.inboxVisibility,
+          ...(update.labels !== undefined
+            ? { labels: update.labels.length > 0 ? update.labels : null }
+            : {}),
+          ...(update.inboxVisibility !== undefined
+            ? {
+                inboxVisibility:
+                  update.inboxVisibility === "default"
+                    ? null
+                    : update.inboxVisibility,
+              }
+            : {}),
           timestamp: new Date().toISOString(),
         });
         // Visibility changes Inbox membership, which only the server knows.
-        void refetch().catch(() => {});
+        if (sourceRuntimeRef.current === target) void refetch().catch(() => {});
       },
     };
   }, [sessionLabelsAvailable, knownLabels, refetch]);

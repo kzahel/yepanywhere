@@ -18,7 +18,10 @@ import {
   type SessionCollectionQueryDescriptor,
   type SessionCollectionQueryState,
   type SessionCollectionRecord,
+  inboxCollectionForView,
+  type InboxSnapshotView,
   isNamedSidebarRecord,
+  presentSessionLabelFields,
   resolveSessionCollectionId,
 } from "./clientSummaryCollections";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
@@ -246,8 +249,7 @@ function sessionRecordToInboxItem(
     projectName: record.projectName ?? "",
     sessionTitle: record.title ?? null,
     creationProvenance: record.creationProvenance,
-    labels: record.labels,
-    inboxVisibility: record.inboxVisibility,
+    ...presentSessionLabelFields(record),
     updatedAt: record.updatedAt,
     customTitle: record.customTitle,
     isStarred: record.isStarred,
@@ -263,14 +265,16 @@ function sessionRecordToInboxItem(
 export function selectInboxTierItems(
   state: ClientSummaryState,
   tier: InboxTier,
+  view: InboxSnapshotView = "default",
 ): InboxItem[] {
-  return state.inbox.tiers[tier].flatMap((sessionId) => {
+  const inbox = inboxCollectionForView(state, view);
+  return inbox.tiers[tier].flatMap((sessionId) => {
     const record = state.sessions.entities.get(sessionId);
     if (!record) {
       return [];
     }
     const item = sessionRecordToInboxItem(record);
-    const details = state.inbox.rowDetails?.get(sessionId);
+    const details = inbox.rowDetails?.get(sessionId);
     return item
       ? [
           {
@@ -284,14 +288,18 @@ export function selectInboxTierItems(
   });
 }
 
-export function selectInboxResponse(state: ClientSummaryState): InboxResponse {
+export function selectInboxResponse(
+  state: ClientSummaryState,
+  view: InboxSnapshotView = "default",
+): InboxResponse {
+  const { catalog } = inboxCollectionForView(state, view);
   return {
-    ...(state.inbox.catalog ? { catalog: state.inbox.catalog } : {}),
-    needsAttention: selectInboxTierItems(state, "needsAttention"),
-    active: selectInboxTierItems(state, "active"),
-    recentActivity: selectInboxTierItems(state, "recentActivity"),
-    unread8h: selectInboxTierItems(state, "unread8h"),
-    unread24h: selectInboxTierItems(state, "unread24h"),
+    ...(catalog ? { catalog } : {}),
+    needsAttention: selectInboxTierItems(state, "needsAttention", view),
+    active: selectInboxTierItems(state, "active", view),
+    recentActivity: selectInboxTierItems(state, "recentActivity", view),
+    unread8h: selectInboxTierItems(state, "unread8h", view),
+    unread24h: selectInboxTierItems(state, "unread24h", view),
   };
 }
 

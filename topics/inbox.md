@@ -154,14 +154,21 @@ With the capability, Inbox adds two controls beside **Started via**:
 - A **Show hidden** toggle reads the Inbox with `includeHidden=1` and subscribes
   to the retained collection with that exact query, so hidden completed
   sessions appear in their ordinary tiers. Turning it off returns to the
-  unchanged `summaryMode=retained` query and refetches. The client never reuses
-  a response from the other mode.
+  unchanged `summaryMode=retained` query and refetches. Each request keeps the
+  mode it was admitted with, and a response for a mode the user has since left
+  is discarded, so a slow `includeHidden=1` read cannot reappear after the
+  toggle is off. Hidden-mode tier membership is stored apart from the default
+  Inbox membership. Multi-Host Inbox and the sidebar counts read only the
+  default membership; session records stay shared.
 
 The label selection and Show hidden choice are remembered in localStorage per
 server source, like Started via. Merged Multi-Host Inbox remembers its own
 Started via and Labels choices under a separate multi-host scope. Each filter
 appears while any checked host advertises its capability, as read from that
-host's own `/version`. Rows from older hosts have no provenance or labels, so
+host's own `/version`. That read is repeated for each connection: when a pooled
+runtime reconnects or is replaced, the host counts as advertising nothing until
+the new connection's read answers, so a downgraded host never receives label
+fields. Rows from older hosts have no provenance or labels, so
 they match **Unknown / external** and **Unlabeled**. Show hidden applies only to
 the single-host Inbox's source.
 
@@ -170,9 +177,17 @@ advertises the capability. Its dialog normalizes typed labels as the server
 does, rejects invalid labels and more than 16 before sending, suggests labels
 already in use plus `implementor`, `reviewer` and `supervisor`, and chooses
 **Default (all tiers)**, **Hide when done (active only)** or **Attention only**.
-Saving sends `labels` and `inboxVisibility` to that row's host (an empty list
-and `default` clear them), then refetches because visibility can change Inbox
-membership. Merged rows write to their own host, never the current source.
+Saving sends only the fields that changed since the dialog opened, so a label
+edit cannot overwrite a concurrent visibility change, and an unchanged dialog
+closes without a request. An empty list and `default` clear the fields. Saving
+then refetches because visibility can change Inbox membership. Each save
+writes to, and records its result in, the host it started on: merged rows use
+their own host, and a single-host save keeps its source even if the route
+switches source before the write settles.
+
+The client store keeps a cleared label list as `[]` and a cleared visibility
+as `default`, not as absent. A read that started before the clear but settles
+after it is older than the clear, so it cannot restore the old values.
 
 Without the capability, the client shows no pills, Labels filter, Show hidden
 toggle or menu item. It sends neither `includeHidden` nor label fields and

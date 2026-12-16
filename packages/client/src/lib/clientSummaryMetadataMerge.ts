@@ -58,6 +58,12 @@ export function wholeRowSessionLabelFields(row: {
   };
 }
 
+/**
+ * An observed clear is kept as `[]` / `"default"` rather than `undefined`, so
+ * an older observation that settles later cannot backfill over it.
+ */
+const NO_LABELS: string[] = [];
+
 function sameLabels(
   left: readonly string[] | undefined,
   right: readonly string[],
@@ -76,20 +82,21 @@ function sessionLabelFieldUpdates(
 ): Pick<SessionCollectionRecord, "labels" | "inboxVisibility"> {
   const updates: Pick<SessionCollectionRecord, "labels" | "inboxVisibility"> =
     {};
-  const { labels, inboxVisibility } = fields;
-  if (labels === null || labels?.length === 0) {
-    if (isFresh && record.labels !== undefined) updates.labels = undefined;
-  } else if (
+  const labels =
+    fields.labels === null || fields.labels?.length === 0
+      ? NO_LABELS
+      : fields.labels;
+  if (
     canApplyObservedField(record.labels, labels, isFresh) &&
     !sameLabels(record.labels, labels)
   ) {
-    updates.labels = [...labels];
+    updates.labels = labels.length === 0 ? NO_LABELS : [...labels];
   }
-  if (inboxVisibility === null || inboxVisibility === "default") {
-    if (isFresh && record.inboxVisibility !== undefined)
-      updates.inboxVisibility = undefined;
-  } else if (
-    canApplyObservedField(record.inboxVisibility, inboxVisibility, isFresh)
+  const inboxVisibility =
+    fields.inboxVisibility === null ? "default" : fields.inboxVisibility;
+  if (
+    canApplyObservedField(record.inboxVisibility, inboxVisibility, isFresh) &&
+    record.inboxVisibility !== inboxVisibility
   ) {
     updates.inboxVisibility = inboxVisibility;
   }

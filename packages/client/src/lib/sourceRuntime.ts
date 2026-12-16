@@ -29,6 +29,7 @@ import type {
   ClientSummaryState,
   GlobalSessionsCollectionSnapshot,
   InboxCollectionSnapshot,
+  InboxSnapshotView,
   ProjectCollectionSnapshot,
   ProjectQueueCollectionSnapshot,
   ProjectQueueGlobalCollectionSnapshot,
@@ -124,6 +125,7 @@ export interface SourceSummaryRuntime {
   reportInboxCollectionSnapshot(
     input: InboxCollectionSnapshot,
     requestStartedAt?: number,
+    view?: InboxSnapshotView,
   ): void;
   reportProjectsCollectionSnapshot(
     input: ProjectsCollectionSnapshot,
@@ -328,8 +330,8 @@ function createCurrentSourceSummaryRuntime(
         requestStartedAt,
       );
     },
-    reportInboxCollectionSnapshot: (input, requestStartedAt) => {
-      reportInboxCollectionSnapshot(sourceKey, input, requestStartedAt);
+    reportInboxCollectionSnapshot: (input, requestStartedAt, view) => {
+      reportInboxCollectionSnapshot(sourceKey, input, requestStartedAt, view);
     },
     reportProjectsCollectionSnapshot: (input, requestStartedAt) => {
       reportProjectsCollectionSnapshot(sourceKey, input, requestStartedAt);

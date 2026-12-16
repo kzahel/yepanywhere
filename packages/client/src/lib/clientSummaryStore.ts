@@ -72,6 +72,7 @@ import type {
   ClientSummaryState,
   GlobalSessionsCollectionSnapshot,
   InboxCollectionSnapshot,
+  InboxSnapshotView,
   InboxCounts,
   ProjectCollectionRecord,
   ProjectCollectionSnapshot,
@@ -544,9 +545,10 @@ export function reportInboxCollectionSnapshot(
   sourceKey: ClientSummarySourceKey,
   input: InboxCollectionSnapshot,
   requestStartedAt = Date.now(),
+  view: InboxSnapshotView = "default",
 ): void {
   updateStoreSnapshot(getClientSummaryStoreForSource(sourceKey), (current) =>
-    applyInboxCollectionSnapshot(current, input, requestStartedAt),
+    applyInboxCollectionSnapshot(current, input, requestStartedAt, view),
   );
 }
 
@@ -846,9 +848,11 @@ export function useDraftSessionIds(): ReadonlySet<string> {
   return useStore(store, selectDraftSessionIds);
 }
 
-export function useInboxResponseSnapshot(): InboxCollectionSnapshot {
+export function useInboxResponseSnapshot(
+  view: InboxSnapshotView = "default",
+): InboxCollectionSnapshot {
   const state = useClientSummaryState();
-  return useMemo(() => selectInboxResponse(state), [state]);
+  return useMemo(() => selectInboxResponse(state, view), [state, view]);
 }
 
 export function useInboxCounts(): InboxCounts {

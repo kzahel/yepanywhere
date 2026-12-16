@@ -12,8 +12,11 @@ import {
   ensureClientQuery,
   resetClientQueryControllerForTests,
 } from "../../lib/clientQueryController";
+import { selectInboxResponse } from "../../lib/clientSummaryQueries";
 import {
+  type ClientSummarySourceKey,
   createClientSummaryHostSourceKey,
+  getClientSummarySnapshotForSource,
   getCurrentClientSummarySourceKey,
   resetClientSummaryStoreForTests,
   setCurrentClientSummarySourceKey,
@@ -848,5 +851,124 @@ describe("InboxProvider", () => {
       invalidateLocalStorageValues(storageKey);
       resetVersionQueryForTests();
     }
+  });
+
+  describe("Show hidden", () => {
+    const item = (sessionId: string, sessionTitle: string) => ({
+      sessionId,
+      projectId: "project-1",
+      projectName: "Project",
+      sessionTitle,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      hasUnread: false,
+    });
+    let sourceKey: ClientSummarySourceKey;
+    let storageKey: string;
+    const setIncludeHidden = (value: boolean) => {
+      localStorage.setItem(storageKey, String(value));
+      invalidateLocalStorageValues(storageKey);
+    };
+    /** Answers by the mode each call was admitted with. */
+    const answerByMode = (
+      answer: (includeHidden: boolean) => Promise<InboxResponse>,
+    ) =>
+      mockGetInbox.mockImplementation(((...args: unknown[]) =>
+        answer(args[2] === true)) as never);
+    const ids = (inbox: InboxResponse) =>
+      inbox.needsAttention.map((entry) => entry.sessionId);
+
+    beforeEach(async () => {
+      remoteState.connection = { connection: {} };
+      sourceKey = getCurrentClientSummarySourceKey();
+      storageKey = `yep-anywhere-inbox-include-hidden:${encodeURIComponent(sourceKey)}`;
+      await ensureClientQuery({
+        sourceKey,
+        key: VERSION_QUERY_KEY,
+        fetcher: async () =>
+          ({
+            capabilities: [SESSION_LABELS_CAPABILITY],
+          }) as unknown as VersionInfo,
+        applySnapshot: applyVersionSnapshot,
+      });
+    });
+
+    afterEach(() => {
+      // Unmount before the resets below, which would otherwise notify it.
+      cleanup();
+      localStorage.removeItem(storageKey);
+      invalidateLocalStorageValues(storageKey);
+      resetVersionQueryForTests();
+    });
+
+    it("discards an includeHidden response that settles after Show hidden is turned off", async () => {
+      let settleHidden: ((inbox: InboxResponse) => void) | undefined;
+      answerByMode((includeHidden) =>
+        includeHidden
+          ? new Promise((resolve) => {
+              settleHidden = resolve;
+            })
+          : Promise.resolve(emptyInbox({ needsAttention: [item("a", "A")] })),
+      );
+      setIncludeHidden(true);
+      const view = render(
+        <InboxProvider>
+          <InboxConsumer />
+        </InboxProvider>,
+      );
+      await waitFor(() => expect(settleHidden).toBeDefined());
+
+      act(() => setIncludeHidden(false));
+      await waitFor(() =>
+        expect(view.getByTestId("needs").textContent).toBe("A"),
+      );
+
+      await act(async () => {
+        settleHidden?.(
+          emptyInbox({
+            needsAttention: [item("a", "A"), item("h", "Hidden")],
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(view.getByTestId("needs").textContent).toBe("A");
+      // Discarded outright, not parked for the next time Show hidden is on.
+      expect(
+        getClientSummarySnapshotForSource(sourceKey).hiddenInbox,
+      ).toBeUndefined();
+    });
+
+    it("keeps hidden rows out of the default Inbox that Multi-Host Inbox reads", async () => {
+      answerByMode(async (includeHidden) =>
+        emptyInbox({
+          needsAttention: includeHidden
+            ? [item("a", "A"), item("h", "Hidden")]
+            : [item("a", "A")],
+        }),
+      );
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(
+          <InboxProvider>
+            <InboxConsumer />
+          </InboxProvider>,
+        );
+      });
+      await waitFor(() =>
+        expect(view.getByTestId("needs").textContent).toBe("A"),
+      );
+
+      await act(async () => setIncludeHidden(true));
+      await waitFor(() =>
+        expect(view.getByTestId("needs").textContent).toBe("A|Hidden"),
+      );
+      const state = getClientSummarySnapshotForSource(sourceKey);
+      // `useMultiHostInboxSources` and the sidebar counts read the default.
+      expect(ids(selectInboxResponse(state))).toEqual(["a"]);
+      expect(ids(selectInboxResponse(state, "includeHidden"))).toEqual([
+        "a",
+        "h",
+      ]);
+    });
   });
 });

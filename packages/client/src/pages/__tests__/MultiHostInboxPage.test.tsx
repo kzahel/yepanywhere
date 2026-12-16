@@ -896,14 +896,90 @@ describe("MultiHostInboxPage", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
     });
+    // Only the changed field: visibility was not touched.
     expect(alphaFetch).toHaveBeenCalledWith("/sessions/worker/metadata", {
       method: "PUT",
-      body: JSON.stringify({
-        labels: ["implementor", "reviewer"],
-        inboxVisibility: "active-only",
-      }),
+      body: JSON.stringify({ labels: ["implementor", "reviewer"] }),
     });
     expect(hostWrites(betaFetch)).toEqual([]);
+  });
+
+  it("rechecks a host's capabilities on reconnect and runtime replacement, failing closed meanwhile", async () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    const labelsVersion = {
+      current: "0.15.2",
+      capabilities: [SESSION_LABELS_CAPABILITY],
+    };
+    let serverVersion: object = labelsVersion;
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? (serverVersion as never)
+          : ({ updated: true } as never),
+      );
+    const versionReads = () =>
+      alphaFetch.mock.calls.filter(([path]) => path === "/version").length;
+    const controller = new FakeWorkspaceController(makeSnapshot([alpha]));
+    renderWithWorkspace(controller, <MultiHostInboxStandalonePage />);
+    await act(async () => {});
+    const offersLabels = () => {
+      fireEvent.click(
+        within(hostRow("host-alpha", "worker")).getByLabelText(
+          "Session options",
+        ),
+      );
+      const offered =
+        screen.queryByRole("menuitem", { name: "Labels & Inbox..." }) !== null;
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+      return offered;
+    };
+    expect(offersLabels()).toBe(true);
+    expect(versionReads()).toBe(1);
+
+    // The pooled runtime drops and reconnects to a downgraded server.
+    serverVersion = { current: "0.11.0", capabilities: [] };
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connecting" }]));
+    });
+    expect(offersLabels()).toBe(false);
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connected" }]));
+    });
+    expect(versionReads()).toBe(2);
+    expect(offersLabels()).toBe(false);
+
+    // A replacement runtime is unknown until its own read answers.
+    let answer: ((version: object) => void) | undefined;
+    const replacementFetch = vi.fn(async (path: string) =>
+      path === "/version"
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : { updated: true },
+    );
+    const replacement = {
+      ...alpha.runtime!,
+      transport: Object.create(alpha.runtime!.transport, {
+        fetch: { value: replacementFetch },
+      }),
+    };
+    serverVersion = labelsVersion;
+    await act(async () => {
+      controller.publish(
+        makeSnapshot([{ ...alpha, status: "connected", runtime: replacement }]),
+      );
+    });
+    expect(replacementFetch).toHaveBeenCalledWith("/version");
+    expect(offersLabels()).toBe(false);
+    await act(async () => answer?.(labelsVersion));
+    expect(offersLabels()).toBe(true);
+    expect(versionReads()).toBe(2);
   });
 });
 

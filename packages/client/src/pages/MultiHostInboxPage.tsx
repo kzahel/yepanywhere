@@ -39,7 +39,10 @@ import {
   type SelectableInboxRow,
   useInboxSelection,
 } from "../hooks/useInboxSelection";
-import { useMultiHostCapabilityHosts } from "../hooks/useMultiHostCapabilities";
+import {
+  multiHostCapabilityHosts,
+  useMultiHostVersions,
+} from "../hooks/useMultiHostCapabilities";
 import { useMultiHostHostActions } from "../hooks/useMultiHostHostActions";
 import {
   useMultiHostInboxSources,
@@ -211,13 +214,18 @@ function MultiHostInboxContent() {
     [sources],
   );
 
-  const provenanceHosts = useMultiHostCapabilityHosts(
-    snapshot.hosts,
-    SESSION_CREATION_PROVENANCE_CAPABILITY,
+  const hostVersions = useMultiHostVersions(snapshot.hosts);
+  const provenanceHosts = useMemo(
+    () =>
+      multiHostCapabilityHosts(
+        hostVersions,
+        SESSION_CREATION_PROVENANCE_CAPABILITY,
+      ),
+    [hostVersions],
   );
-  const labelHosts = useMultiHostCapabilityHosts(
-    snapshot.hosts,
-    SESSION_LABELS_CAPABILITY,
+  const labelHosts = useMemo(
+    () => multiHostCapabilityHosts(hostVersions, SESSION_LABELS_CAPABILITY),
+    [hostVersions],
   );
   const [savedCreatedVia, setCreatedVia] = useInboxCreationFilterForScope(
     MULTI_HOST_FILTER_SCOPE,

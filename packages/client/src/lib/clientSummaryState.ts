@@ -35,7 +35,9 @@ import {
   type ClientSummaryState,
   type GlobalSessionsCollectionSnapshot,
   type InboxCollectionSnapshot,
+  inboxCollectionSlice,
   inboxRowDetails,
+  type InboxSnapshotView,
   acceptInboxRows,
   type ProjectCollectionRecord,
   type ProjectCollectionSnapshot,
@@ -50,6 +52,7 @@ import {
   type SessionCollectionQueryDescriptor,
   type SessionCollectionRecord,
   isNamedSidebarRecord,
+  remapInboxTiers,
   resolveSessionCollectionId,
 } from "./clientSummaryCollections";
 import {
@@ -872,10 +875,13 @@ function putInboxSnapshot(
   state: ClientSummaryState,
   snapshot: InboxCollectionSnapshot,
   requestStartedAt: number,
+  view: InboxSnapshotView,
 ): ClientSummaryState {
+  const slice = view === "includeHidden" ? "hiddenInbox" : "inbox";
+  const previous = inboxCollectionSlice(state, view);
   if (
-    state.inbox.requestStartedAt !== undefined &&
-    requestStartedAt < state.inbox.requestStartedAt
+    previous.requestStartedAt !== undefined &&
+    requestStartedAt < previous.requestStartedAt
   ) {
     return state;
   }
@@ -901,15 +907,16 @@ function putInboxSnapshot(
     }
   }
 
-  const stableTiers = inboxTierIdsEqual(next.inbox.tiers, tiers)
-    ? next.inbox.tiers
+  const current = inboxCollectionSlice(next, view);
+  const stableTiers = inboxTierIdsEqual(current.tiers, tiers)
+    ? current.tiers
     : tiers;
 
   return {
     ...next,
-    inbox: {
-      ...next.inbox,
-      ...acceptInboxRows(next.inbox, stableTiers, rowDetails, snapshot.catalog),
+    [slice]: {
+      ...current,
+      ...acceptInboxRows(current, stableTiers, rowDetails, snapshot.catalog),
       catalog: snapshot.catalog,
       requestStartedAt,
       fetchedAt: Date.now(),
@@ -1474,8 +1481,9 @@ export function applyInboxCollectionSnapshot(
   state: ClientSummaryState,
   snapshot: InboxCollectionSnapshot,
   requestStartedAt = Date.now(),
+  view: InboxSnapshotView = "default",
 ): ClientSummaryState {
-  return putInboxSnapshot(state, snapshot, requestStartedAt);
+  return putInboxSnapshot(state, snapshot, requestStartedAt, view);
 }
 
 export function applySessionCollectionIdRemapped(
@@ -1576,20 +1584,6 @@ export function applySessionCollectionIdRemapped(
     },
   };
 
-  const tiers = createEmptyInboxTierRecord<string[]>(() => []);
-  const seenInboxSessionIds = new Set<string>();
-  for (const tier of INBOX_TIERS) {
-    for (const sessionId of uniqueResolvedSessionIds(
-      next,
-      next.inbox.tiers[tier],
-    )) {
-      if (!seenInboxSessionIds.has(sessionId)) {
-        seenInboxSessionIds.add(sessionId);
-        tiers[tier].push(sessionId);
-      }
-    }
-  }
-
   const byProject = new Map(next.projectQueues.byProject);
   for (const [projectId, record] of byProject) {
     const items = remapProjectQueueItems(next, record.items);
@@ -1638,10 +1632,15 @@ export function applySessionCollectionIdRemapped(
       globalItems,
       recoveredSessionQueues,
     },
-    inbox: {
-      ...next.inbox,
-      tiers,
-    },
+    inbox: { ...next.inbox, tiers: remapInboxTiers(next, next.inbox.tiers) },
+    ...(next.hiddenInbox
+      ? {
+          hiddenInbox: {
+            ...next.hiddenInbox,
+            tiers: remapInboxTiers(next, next.hiddenInbox.tiers),
+          },
+        }
+      : {}),
     localDecorations: {
       ...next.localDecorations,
       draftSessionIds: new Set(

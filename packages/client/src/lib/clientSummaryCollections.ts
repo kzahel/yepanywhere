@@ -70,9 +70,12 @@ export interface SessionCollectionRecord {
   parentSessionKind?: "btw-aside";
   forkedFromSessionId?: string;
   creationProvenance?: GlobalSessionItem["creationProvenance"];
-  /** Normalized session labels; absent when none. */
+  /**
+   * Normalized session labels. `[]` is an observed clear and absent means
+   * never observed; rows read them through `presentSessionLabelFields`.
+   */
   labels?: string[];
-  /** Inbox tier visibility; absent means `default`. */
+  /** Inbox tier visibility; `"default"` is an observed clear. */
   inboxVisibility?: SessionInboxVisibility;
   /** Iterations a running `/clearloop` still has to do; absent when none runs. */
   clearloop?: SessionClearloopBadge;
@@ -205,6 +208,72 @@ export interface InboxCollectionState {
   fetchedAt?: number;
 }
 
+/** A record's label fields as rows present them: absent when cleared. */
+export function presentSessionLabelFields(
+  record: Pick<SessionCollectionRecord, "labels" | "inboxVisibility">,
+): Pick<SessionCollectionRecord, "labels" | "inboxVisibility"> {
+  return {
+    labels: record.labels?.length ? record.labels : undefined,
+    inboxVisibility:
+      record.inboxVisibility === "default" ? undefined : record.inboxVisibility,
+  };
+}
+
+/** Which Inbox membership a snapshot reports or a view reads. */
+export type InboxSnapshotView = "default" | "includeHidden";
+
+const EMPTY_INBOX_COLLECTION: InboxCollectionState = {
+  tiers: {
+    needsAttention: [],
+    active: [],
+    recentActivity: [],
+    unread8h: [],
+    unread24h: [],
+  },
+};
+
+/** The membership a snapshot for `view` replaces. */
+export function inboxCollectionSlice(
+  state: ClientSummaryState,
+  view: InboxSnapshotView,
+): InboxCollectionState {
+  return view === "includeHidden"
+    ? (state.hiddenInbox ?? EMPTY_INBOX_COLLECTION)
+    : state.inbox;
+}
+
+/**
+ * The membership a view shows. Until its first hidden snapshot lands, Show
+ * hidden shows the default rows it is a superset of.
+ */
+export function inboxCollectionForView(
+  state: ClientSummaryState,
+  view: InboxSnapshotView,
+): InboxCollectionState {
+  return view === "includeHidden"
+    ? (state.hiddenInbox ?? state.inbox)
+    : state.inbox;
+}
+
+/** Each tier with remapped ids resolved; a session keeps its first tier. */
+export function remapInboxTiers(
+  state: ClientSummaryState,
+  tiers: InboxCollectionState["tiers"],
+): Record<InboxTier, string[]> {
+  const seen = new Set<string>();
+  const remapped = {} as Record<InboxTier, string[]>;
+  for (const tier of INBOX_TIERS) {
+    remapped[tier] = [];
+    for (const sessionId of tiers[tier]) {
+      const resolved = resolveSessionCollectionId(state, sessionId);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      remapped[tier].push(resolved);
+    }
+  }
+  return remapped;
+}
+
 export interface InboxCounts {
   needsAttention: number;
   active: number;
@@ -270,7 +339,14 @@ export interface ClientSummaryState {
   sessions: SessionCollectionState;
   projects: ProjectCollectionState;
   projectQueues: ProjectQueueCollectionState;
+  /** Default Inbox membership, which every other Inbox reader shares. */
   inbox: InboxCollectionState;
+  /**
+   * Membership from `includeHidden=1` reads, owned apart from `inbox` so a
+   * single-host Show hidden view never leaks hidden rows into Multi-Host
+   * Inbox or the sidebar counts. Session records stay shared.
+   */
+  hiddenInbox?: InboxCollectionState;
   localDecorations: LocalDecorationState;
   providerRuntime: ProviderRuntimeState;
 }

@@ -91,8 +91,36 @@ describe("SessionLabelsDialog", () => {
     await act(async () => fireEvent.click(save()));
     expect(onSave).toHaveBeenCalledWith({
       labels: ["reviewer", "triage", "implementor"],
-      inboxVisibility: "default",
     });
+  });
+
+  it("sends only what changed since it opened, and skips a no-op save", async () => {
+    const onSave = vi.fn<SessionLabelsDialogProps["onSave"]>(async () => {});
+    const onClose = vi.fn();
+    const dialog = (labels: string[]) => (
+      <I18nProvider>
+        <SessionLabelsDialog
+          labels={labels}
+          inboxVisibility="default"
+          onSave={onSave}
+          onClose={onClose}
+        />
+      </I18nProvider>
+    );
+    const view = render(dialog(["reviewer"]));
+    // A concurrent edit elsewhere updates the row while the dialog is open;
+    // the comparison baseline stays what the user opened.
+    view.rerender(dialog(["reviewer", "elsewhere"]));
+    await act(async () => fireEvent.click(save()));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: /Hide when done \(active only\)/ }),
+    );
+    await act(async () => fireEvent.click(save()));
+    // Visibility alone: the labels the user never touched are not resent.
+    expect(onSave).toHaveBeenCalledWith({ inboxVisibility: "active-only" });
   });
 
   it("clears labels and restores default visibility", async () => {
@@ -127,6 +155,7 @@ describe("SessionLabelsDialog", () => {
   it("keeps the dialog open with an error when saving fails", async () => {
     const { onSave, onClose } = renderDialog();
     onSave.mockRejectedValueOnce(new Error("HTTP 400"));
+    fireEvent.click(screen.getByRole("button", { name: "Add label reviewer" }));
     await act(async () => fireEvent.click(save()));
     expect(screen.getByRole("alert").textContent).toContain("HTTP 400");
     expect(onClose).not.toHaveBeenCalled();

@@ -29,9 +29,15 @@ import {
 import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import { authEvents } from "../lib/authEvents";
-import type { ClientQueryRequestContext } from "../lib/clientQueryController";
+import type {
+  ClientQueryCoverage,
+  ClientQueryRequestContext,
+} from "../lib/clientQueryController";
 import { isRemoteClient } from "../lib/connection";
-import { catalogLoadState } from "../lib/clientSummaryCollections";
+import {
+  catalogLoadState,
+  type InboxSnapshotView,
+} from "../lib/clientSummaryCollections";
 import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
 import { useInboxResponseSnapshot } from "../lib/clientSummaryStore";
 import {
@@ -53,6 +59,11 @@ export type { InboxItem, InboxResponse } from "../api/client";
 export { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 
 const INBOX_STALE_TIME_MS = 0;
+
+/** A request's Inbox mode, fixed by the coverage it was admitted with. */
+function inboxViewOfCoverage(coverage: ClientQueryCoverage): InboxSnapshotView {
+  return coverage.inboxHidden === "include" ? "includeHidden" : "default";
+}
 
 /**
  * Tracks the stable order of session IDs within each tier.
@@ -227,13 +238,6 @@ export function InboxProvider({
   const sourceSummary = runtime.summary;
   const sourceKeyRef = useRef(sourceKey);
   sourceKeyRef.current = sourceKey;
-  const inbox = useInboxResponseSnapshot();
-  const locallyPatchableSessionUpdatedIdsRef = useRef<ReadonlySet<string>>(
-    new Set(),
-  );
-  locallyPatchableSessionUpdatedIdsRef.current =
-    getLocallyPatchableSessionUpdatedIds(inbox);
-  const [enabled, setEnabled] = useState(initialEnabled);
   const sessionLabelsAvailable = serverHasCapability(
     useRetainedVersionInfo(sourceKey),
     SESSION_LABELS_CAPABILITY,
@@ -241,8 +245,16 @@ export function InboxProvider({
   const [savedIncludeHidden] = useInboxIncludeHiddenForSource(sourceKey);
   // Servers without session labels never receive `includeHidden`.
   const includeHidden = sessionLabelsAvailable && savedIncludeHidden;
-  const includeHiddenRef = useRef(includeHidden);
-  includeHiddenRef.current = includeHidden;
+  const view: InboxSnapshotView = includeHidden ? "includeHidden" : "default";
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const inbox = useInboxResponseSnapshot(view);
+  const locallyPatchableSessionUpdatedIdsRef = useRef<ReadonlySet<string>>(
+    new Set(),
+  );
+  locallyPatchableSessionUpdatedIdsRef.current =
+    getLocallyPatchableSessionUpdatedIds(inbox);
+  const [enabled, setEnabled] = useState(initialEnabled);
   // Distinct coverage keeps a request for one visibility mode from joining or
   // satisfying a need for the other, so a toggle always refetches.
   const visibilityCoverage = useMemo(
@@ -288,10 +300,15 @@ export function InboxProvider({
 
   /**
    * Applies inbox data and preserves stable tier ordering unless a foreground
-   * refresh explicitly asks for server sort order.
+   * refresh explicitly asks for server sort order. `requestView` is the mode
+   * the request was admitted for, so its rows land in that mode's membership.
    */
   const applyInboxSnapshot = useCallback(
-    (data: InboxResponse, context: ClientQueryRequestContext) => {
+    (
+      data: InboxResponse,
+      context: ClientQueryRequestContext,
+      requestView: InboxSnapshotView,
+    ) => {
       const requestSourceKey = context.sourceKey;
       const requestStartedAt = context.requestStartedAt;
       const forceFullSort =
@@ -301,9 +318,16 @@ export function InboxProvider({
         context.meta.forceFullSort === true;
 
       if (sourceKeyRef.current !== requestSourceKey) {
-        sourceSummary.reportInboxCollectionSnapshot(data, requestStartedAt);
+        sourceSummary.reportInboxCollectionSnapshot(
+          data,
+          requestStartedAt,
+          requestView,
+        );
         return;
       }
+      // A response for the mode the user has since left must not replace the
+      // rows they now see, nor advance this mode's ordering.
+      if (requestView !== viewRef.current) return;
 
       const nextInbox =
         !hasInitialLoadRef.current ||
@@ -317,7 +341,11 @@ export function InboxProvider({
       }
       sortNextSnapshotRef.current = false;
 
-      sourceSummary.reportInboxCollectionSnapshot(nextInbox, requestStartedAt);
+      sourceSummary.reportInboxCollectionSnapshot(
+        nextInbox,
+        requestStartedAt,
+        requestView,
+      );
       tierOrderRef.current = extractTierOrder(nextInbox);
       latestAcceptedRequestStartedAtRef.current = requestStartedAt;
       hasInitialLoadRef.current = true;
@@ -357,17 +385,26 @@ export function InboxProvider({
     staleTimeMs: INBOX_STALE_TIME_MS,
     revalidateOn: INBOX_REVALIDATE_EVENTS,
     shouldRevalidateEvent: shouldRevalidateInboxEvent,
-    fetcher: async () => {
+    fetcher: async (context) => {
+      // Bound at admission: a later toggle cannot change what this request asks.
+      const hidden = inboxViewOfCoverage(context.coverage) === "includeHidden";
       const mode = await resolveCollectionRequestMode(sourceKey, {
         currentSourceKey: () => sourceKeyRef.current,
       });
-      const hidden = includeHiddenRef.current;
       return mode === "retained"
         ? api.getInbox(undefined, "retained", hidden)
         : api.getInbox(undefined, undefined, hidden);
     },
-    applySnapshot: applyInboxSnapshot,
+    applySnapshot: (data, context) =>
+      applyInboxSnapshot(data, context, inboxViewOfCoverage(context.coverage)),
   });
+
+  // Each subscription path carries one mode; its frames stay in that mode.
+  const applyCollectionSnapshot = useCallback(
+    (data: InboxResponse, context: ClientQueryRequestContext) =>
+      applyInboxSnapshot(data, context, view),
+    [applyInboxSnapshot, view],
+  );
 
   useCollectionUpdates<InboxResponse>({
     runtime,
@@ -375,7 +412,7 @@ export function InboxProvider({
     path: inboxCollectionUpdatesPath(includeHidden),
     catalogPresentation: "loading",
     enabled: queryEnabled && isRemoteConnectionReady,
-    applySnapshot: applyInboxSnapshot,
+    applySnapshot: applyCollectionSnapshot,
     fallback: () => {
       void refetchInboxQuery({ background: true });
     },

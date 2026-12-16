@@ -2854,3 +2854,43 @@ it("carries labels and Inbox visibility, clearing them on null events and whole 
   expect(row(state)?.labels).toBeUndefined();
   expect(row(state)?.inboxVisibility).toBeUndefined();
 });
+
+it("does not let an older Inbox read settling after a clear restore labels or visibility", () => {
+  const inbox = (item: InboxItem) => ({
+    needsAttention: [],
+    active: [item],
+    recentActivity: [],
+    unread8h: [],
+    unread24h: [],
+  });
+  const labeled = inboxItem("worker", {
+    labels: ["implementor"],
+    inboxVisibility: "active-only",
+  });
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox(labeled),
+    NOW,
+  );
+  // The user clears both; the echo is newer than any read in flight.
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      inboxVisibility: null,
+      timestamp: RECENT,
+    },
+    NOW + 2,
+  );
+  // A read admitted before the clear settles afterwards, still labeled.
+  state = applyInboxCollectionSnapshot(state, inbox(labeled), NOW + 1);
+  const row = selectInboxResponse(state).active[0];
+  expect(row?.labels).toBeUndefined();
+  expect(row?.inboxVisibility).toBeUndefined();
+  expect(state.sessions.entities.get("worker")).toMatchObject({
+    labels: [],
+    inboxVisibility: "default",
+  });
+});

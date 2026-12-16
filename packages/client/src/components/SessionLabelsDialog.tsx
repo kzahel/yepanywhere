@@ -17,9 +17,10 @@ import { Radio } from "./ui/Checkbox";
 import { Dialog } from "./ui/Dialog";
 import { Field, TextInput } from "./ui/Field";
 
+/** Only the fields the user changed, so a save cannot clobber the others. */
 export interface SessionLabelsUpdate {
-  labels: string[];
-  inboxVisibility: SessionInboxVisibility;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
 }
 
 export interface SessionLabelsDialogProps {
@@ -58,6 +59,11 @@ export function SessionLabelsDialog({
   onClose,
 }: SessionLabelsDialogProps) {
   const { t } = useI18n();
+  // Live row updates must not move the baseline a save is compared against.
+  const [opening] = useState(() => ({
+    labels: [...initialLabels],
+    inboxVisibility: initialVisibility,
+  }));
   const [labels, setLabels] = useState<string[]>(() => [...initialLabels]);
   const [visibility, setVisibility] =
     useState<SessionInboxVisibility>(initialVisibility);
@@ -112,10 +118,24 @@ export function SessionLabelsDialog({
   const save = async () => {
     const nextLabels = commitText();
     if (!nextLabels || saving) return;
+    const update: SessionLabelsUpdate = {};
+    if (
+      nextLabels.length !== opening.labels.length ||
+      nextLabels.some((label, index) => label !== opening.labels[index])
+    ) {
+      update.labels = nextLabels;
+    }
+    if (visibility !== opening.inboxVisibility) {
+      update.inboxVisibility = visibility;
+    }
+    if (Object.keys(update).length === 0) {
+      onClose();
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave({ labels: nextLabels, inboxVisibility: visibility });
+      await onSave(update);
       onClose();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));

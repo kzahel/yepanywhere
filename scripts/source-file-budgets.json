@@ -40,7 +40,7 @@
       "maxLines": 1769
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 1914
+      "maxLines": 1913
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620
