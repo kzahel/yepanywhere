@@ -26,6 +26,7 @@ overrides:
   "mermaid>katex": "^0.18.6"
   "@google-cloud/storage>fast-xml-parser": "^5.12.1"
   "@earendil-works/pi-coding-agent>minimatch": "11.0.10"
+  "@earendil-works/pi-coding-agent>semver": "7.8.6"
   "glob@10>minimatch": "11.0.10"
 
 onlyBuiltDependencies:

@@ -114,12 +114,12 @@ async function collectionCursorContract(database) {
       "missing",
     ];
     const sparse = expected.filter((row) => candidates.includes(row.id));
-    const originalPrepare = database.prepare.bind(database);
+    const originalCached = database.cached.bind(database);
     let candidateSql;
-    database.prepare = (query) => {
+    database.cached = (query) => {
       if (!candidateSql && query.startsWith("SELECT id,updated_ms FROM"))
         candidateSql = query;
-      return originalPrepare(query);
+      return originalCached(query);
     };
     try {
       assert.deepEqual(
@@ -129,7 +129,7 @@ async function collectionCursorContract(database) {
         sparse.map((r) => r.id),
       );
     } finally {
-      database.prepare = originalPrepare;
+      database.cached = originalCached;
     }
     assert(
       candidateSql,
@@ -191,14 +191,13 @@ async function collectionCursorContract(database) {
     sql.put(rows[202], null, 202, false, false);
     // A failed SQL continuation must fail the read, never masquerade as an
     // authoritative empty page after the tuple parser catches an exception.
-    const prepare = database.prepare.bind(database);
+    const cached = database.cached.bind(database);
     let fail = true;
-    database.prepare = (query) => {
-      const statement = prepare(query);
+    database.cached = (query) => {
+      const statement = cached(query);
       return {
         get: statement.get.bind(statement),
         run: statement.run.bind(statement),
-        finalize: statement.finalize.bind(statement),
         all: (...args) => {
           if (fail) {
             fail = false;
@@ -218,7 +217,7 @@ async function collectionCursorContract(database) {
         /injected continuation failure/,
       );
     } finally {
-      database.prepare = prepare;
+      database.cached = cached;
     }
   } finally {
     sql.dispose();

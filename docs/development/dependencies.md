@@ -99,6 +99,16 @@ advisories (`astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`,
 patched only in `css-what >=8.1.0`) are triaged as build-time-only under
 **Known-unreachable advisories** below.
 
+The 2026-12-16 CI audit repair resolves `semver` for
+[range-parsing ReDoS](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) across
+the workspace (`@babel/core` and `@babel/helper-compilation-targets` to 6.3.2;
+`jsonwebtoken` and `sharp` to 7.8.6, all within their parents' declared ranges)
+and both standalone npm lockfiles (`site/` and `sharing-worker/` to 7.8.6).
+`@earendil-works/pi-coding-agent` pins `semver` 7.8.5 exactly, so it uses the
+scoped `"@earendil-works/pi-coding-agent>semver": "7.8.6"` override; drop that
+override once Pi's pin reaches 7.8.6 or newer. No new audit exclusions are
+added.
+
 ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
 Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
 with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
