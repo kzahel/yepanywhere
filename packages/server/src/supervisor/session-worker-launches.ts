@@ -42,10 +42,16 @@ export class RetryableSessionLaunchError extends Error {
   }
 }
 
-export class SessionAlreadyRunningError extends Error {
-  constructor() {
+export class ResumeSessionConflictError extends Error {
+  constructor(
+    readonly code:
+      | "session_already_running"
+      | "session_not_ready" = "session_already_running",
+  ) {
     super(
-      "Session is already running; send follow-up prompts through createInput",
+      code === "session_not_ready"
+        ? "The previous provider's shutdown is still unverified. Wait for it to settle before resuming."
+        : "Session is already running; send follow-up prompts through createInput",
     );
   }
 }
@@ -60,12 +66,10 @@ export function assertStoppedResume(
   process: Process | undefined,
   queued = false,
 ) {
-  if (
-    queued ||
-    (process &&
-      (!process.isTerminated || process.hasUnverifiedProviderOwnership))
-  )
-    throw new SessionAlreadyRunningError();
+  if (process?.isTerminated && process.hasUnverifiedProviderOwnership)
+    throw new ResumeSessionConflictError("session_not_ready");
+  if (queued || (process && !process.isTerminated))
+    throw new ResumeSessionConflictError();
 }
 
 interface ResumeWorkerDeps {
@@ -142,7 +146,7 @@ export async function resumeColdWorker(
   // Check if there's already a queued request for this session
   const existingQueued = deps.queue.findBySessionId(sessionId);
   if (existingQueued) {
-    if (launchOptions?.authorizeResume) throw new SessionAlreadyRunningError();
+    if (launchOptions?.authorizeResume) throw new ResumeSessionConflictError();
     const position = deps.queue.getPosition(existingQueued.id);
     return {
       queued: true,

@@ -676,17 +676,23 @@ server process.
 A running session or an existing queued resume returns
 `409 session_already_running` without a receipt. Use `createInput` to send a
 follow-up to a running session. Against a stopped session, `createInput`
-returns `409 session_not_running`. A launching target returns
-`409 session_not_ready`. A missing target returns `404 session_not_found` or
+returns `409 session_not_running`. A launching target or a terminated process
+whose provider shutdown is still unverified returns `409 session_not_ready`. A missing target returns `404 session_not_found` or
 `503 catalog_not_ready` while the catalog is incomplete.
 
 Follow the receipt while worker capacity is unavailable and after dispatch.
 If another activation wins after admission, the resume receipt fails with
 `session_already_running`. Known launch refusals, including a deleted project
 directory, retired or unconfigured provider, removed SSH executor, router
-refusal or memory limit, settle as `failed`. `delivery: consumed` means the
-provider consumed the resume prompt. Read the session conversation for the
-reply.
+refusal before provider start or memory limit, settle as `failed`. A
+`session_not_ready` refusal discovered after admission also settles as
+`failed`. When startup confirmation fails or the router pin changes after
+provider start, the receipt can settle as `uncertain` with
+`failure.code: launch_uncertain`. YA keeps the session's attachment files
+and can reconcile the receipt from later provider evidence. Keep the original
+key when checking an uncertain launch to avoid delivering the prompt twice.
+`delivery: consumed` means the provider consumed the resume prompt. Read the
+session conversation for the reply.
 
 ### Attributed queued input and consumption
 

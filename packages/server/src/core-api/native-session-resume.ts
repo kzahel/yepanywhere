@@ -8,10 +8,7 @@ import {
   RetiredProviderError,
 } from "../sdk/providers/retired-provider.js";
 import type { UserMessage } from "../sdk/types.js";
-import {
-  RouterRefusedBeforeProvider,
-  RouterUnavailable,
-} from "../services/agent-auth-router-control.js";
+import { RouterRefusedBeforeProvider } from "../services/agent-auth-router-control.js";
 import type { Process } from "../supervisor/Process.js";
 import {
   SessionMessageRejectedError,
@@ -21,7 +18,7 @@ import {
   assertStoppedResume,
   ResumeWorkerCapacityError,
   RetryableSessionLaunchError,
-  SessionAlreadyRunningError,
+  ResumeSessionConflictError,
 } from "../supervisor/session-worker-launches.js";
 import {
   ClaudeExecutableUnavailable,
@@ -39,8 +36,8 @@ class ResumeAdmissionError extends Error {}
 function resumeFailure(
   error: unknown,
 ): Parameters<NativeResumeRequest["failed"]>[1] {
-  if (error instanceof SessionAlreadyRunningError)
-    return { code: "session_already_running", message: error.message };
+  if (error instanceof ResumeSessionConflictError)
+    return { code: error.code, message: error.message };
   if (
     error instanceof ResumeAdmissionError ||
     error instanceof ResumeWorkerCapacityError
@@ -77,7 +74,7 @@ function resumeFailure(
       code: "retired_provider",
       message: "This session's provider has been retired.",
     };
-  if (error instanceof RouterUnavailable) {
+  if (error instanceof RouterRefusedBeforeProvider) {
     if (error.code === "credits-required")
       return {
         code: "credits_required",
@@ -108,11 +105,6 @@ function resumeFailure(
       code: "admission_rejected",
       message: "The session could not accept the resume prompt.",
     };
-  if (error instanceof RetryableSessionLaunchError)
-    return {
-      code: "startup-unavailable",
-      message: "The provider could not confirm startup for the saved session.",
-    };
 }
 
 export function nativeSessionResume(
@@ -137,7 +129,6 @@ export function nativeSessionResume(
   const resumeSession = supervisor.resumeSession.bind(supervisor);
   const getQueueInfo = supervisor.getQueueInfo.bind(supervisor);
   const checkStopped = (id: string) => {
-    if (hasHostedProviderRuntime(id)) throw new SessionAlreadyRunningError();
     assertStoppedResume(
       supervisor.getProcessForSession(id),
       getQueueInfo().some(
@@ -145,6 +136,7 @@ export function nativeSessionResume(
           request.type === "resume-session" && request.sessionId === id,
       ),
     );
+    if (hasHostedProviderRuntime(id)) throw new ResumeSessionConflictError();
   };
 
   return {
@@ -152,8 +144,8 @@ export function nativeSessionResume(
       try {
         checkStopped(id);
       } catch (error) {
-        if (error instanceof SessionAlreadyRunningError)
-          throw new CoreApiError("session_already_running", error.message, 409);
+        if (error instanceof ResumeSessionConflictError)
+          throw new CoreApiError(error.code, error.message, 409);
         throw error;
       }
     },
@@ -177,21 +169,11 @@ export function nativeSessionResume(
         if (failureReported) return;
         failureReported = true;
         const failure = resumeFailure(error);
-        // A startup/identity failure can occur after the provider has received
-        // the prompt. Keep its attachment references in that case.
-        if (
-          !handedToSupervisor ||
-          (failure &&
-            !(error instanceof RetryableSessionLaunchError) &&
-            (!(error instanceof RouterUnavailable) ||
-              error instanceof RouterRefusedBeforeProvider))
-        ) {
-          try {
-            await prepared?.discard();
-          } finally {
-            failed(error, failure);
-          }
-        } else {
+        // A provider may already have received these file references when
+        // startup confirmation fails or the router pin changes during launch.
+        try {
+          if (!handedToSupervisor || failure) await prepared?.discard();
+        } finally {
           failed(error, failure);
         }
       };
@@ -222,8 +204,7 @@ export function nativeSessionResume(
               "The session's project directory no longer exists on this server.",
             );
           authorize();
-          if (hasHostedProviderRuntime(session.id))
-            throw new SessionAlreadyRunningError();
+          checkStopped(session.id);
           const current = deps.sessionMetadataService?.getMetadata(session.id);
           if (current?.executor)
             throw new ResumeAdmissionError(
@@ -260,7 +241,7 @@ export function nativeSessionResume(
           } catch (error) {
             if (
               error instanceof CoreApiError ||
-              error instanceof SessionAlreadyRunningError
+              error instanceof ResumeSessionConflictError
             )
               throw error;
             throw new ResumeAdmissionError(

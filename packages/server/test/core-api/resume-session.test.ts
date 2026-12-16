@@ -38,9 +38,14 @@ import { ProviderMemoryCapacityError } from "../../src/sdk/providers/provider-me
 import type { StartSessionOptions } from "../../src/sdk/providers/types.js";
 import * as sandbox from "../../src/session-sandbox.js";
 import type { AgentAuthRouter } from "../../src/services/AgentAuthRouter.js";
+import { RouterUnavailable } from "../../src/services/agent-auth-router-control.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
-import { Supervisor } from "../../src/supervisor/Supervisor.js";
+import {
+  RetryableSessionLaunchError,
+  Supervisor,
+} from "../../src/supervisor/Supervisor.js";
+import { ProviderStartupUnavailable } from "../../src/supervisor/provider-launch-admission.js";
 import { encodeProjectId } from "../../src/supervisor/types.js";
 import { getProjectAttachmentUploadDir } from "../../src/uploads/manager.js";
 import { createControllableIterator } from "../process.test-support.js";
@@ -107,11 +112,19 @@ async function setup(
     const id = launch.resumeSessionId!;
     const queue = new MessageQueue();
     const native = createControllableIterator();
-    native.push({
-      type: "system",
-      subtype: "init",
-      session_id: options.reportNativeId?.(id) ?? id,
-    });
+    const nativeId = options.reportNativeId?.(id) ?? id;
+    const reportInit = () =>
+      native.push({
+        type: "system",
+        subtype: "init",
+        session_id: nativeId,
+      });
+    if (nativeId !== id) {
+      // The provider can read the prompt before reporting its native session.
+      void queue[Symbol.asyncIterator]().next().then(reportInit);
+    } else {
+      reportInit();
+    }
     queues.set(id, queue);
     return {
       queue,
@@ -732,29 +745,125 @@ it("reports safe failed receipts and discards staged files on pre-spawn memory r
   expect(f.startSession).toHaveBeenCalledOnce();
 });
 
+it("fails pre-spawn startup refusals and removes staged attachment files", async () => {
+  const f = await setup({
+    beforeProviderStart: () => {
+      throw new ProviderStartupUnavailable("private startup details");
+    },
+  });
+  const attachmentId = await f.upload();
+  const admitted = await f.submit("unavailable-startup", {
+    prompt,
+    attachmentIds: [attachmentId],
+  });
+  await f.commands.idle();
+  const receipt = await f.receipt(admitted.id);
+  expect(receipt).toMatchObject({
+    state: "failed",
+    delivery: "unknown",
+    failure: { code: "startup-unavailable" },
+  });
+  expect(receipt.failure?.message).not.toContain("private");
+  const directory = await getProjectAttachmentUploadDir(
+    f.projectPath,
+    sessionId,
+    f.policy,
+  );
+  expect(await readdir(directory)).toEqual([]);
+});
+
+it.each([
+  new RetryableSessionLaunchError("startup confirmation was lost"),
+  new RouterUnavailable(409, "router pin changed after start"),
+])("recovers a consumed resume after an ambiguous %s", async (error) => {
+  const resume = Supervisor.prototype.resumeSession;
+  const dispatch = vi.spyOn(Supervisor.prototype, "resumeSession");
+  const f = await setup();
+  dispatch.mockImplementationOnce(
+    async (id, path, message, mode, settings, options) => {
+      await resume.call(f.supervisor, id, path, message, mode, settings, {
+        ...options,
+        onStarted: undefined,
+      });
+      await f.queues.get(id)![Symbol.asyncIterator]().next();
+      throw error;
+    },
+  );
+  const attachmentId = await f.upload();
+  const body = { prompt, attachmentIds: [attachmentId] };
+  const admitted = await f.submit("ambiguous-resume", body);
+  await f.commands.idle();
+  expect(await f.submit("ambiguous-resume", body)).toMatchObject({
+    id: admitted.id,
+    state: "uncertain",
+    delivery: "uncertain",
+    failure: { code: "launch_uncertain" },
+  });
+  const directory = await getProjectAttachmentUploadDir(
+    f.projectPath,
+    sessionId,
+    f.policy,
+  );
+  expect(await readdir(directory)).toHaveLength(1);
+  expect(await f.receipt(admitted.id)).toMatchObject({
+    state: "accepted",
+    delivery: "consumed",
+  });
+  expect(f.startSession).toHaveBeenCalledOnce();
+});
+
+it("reports an unverified provider shutdown as session_not_ready before admission", async () => {
+  const f = await setup();
+  const process = await f.supervisor.resumeSession(sessionId, f.projectPath, {
+    text: "Original",
+  });
+  if (!("id" in process)) throw new Error("Expected the incumbent worker");
+  const terminated = vi
+    .spyOn(process, "isTerminated", "get")
+    .mockReturnValue(true);
+  const unverified = vi
+    .spyOn(process, "hasUnverifiedProviderOwnership", "get")
+    .mockReturnValue(true);
+  const key = "provider-shutdown";
+  try {
+    await expectError(await f.resume(key), 409, "session_not_ready");
+  } finally {
+    unverified.mockRestore();
+    terminated.mockRestore();
+  }
+  await f.supervisor.abortSessionWithVerification(sessionId);
+  await f.submit(key, { prompt: "Resume after verified shutdown" });
+  await f.commands.idle();
+  expect(f.startSession).toHaveBeenCalledTimes(2);
+});
+
 it.each([
   "accepted",
   "forbidden",
   "admission_rejected",
-  "startup-unavailable",
+  "launch_uncertain",
 ] as const)(
   "settles queued resumes when a worker is available (%s)",
   async (outcome) => {
     const f = await setup({
       maxWorkers: 1,
       reportNativeId: (id) =>
-        outcome === "startup-unavailable" && id === sessionId
+        outcome === "launch_uncertain" && id === sessionId
           ? "different-native-session"
           : id,
     });
     const release = await f.occupy();
-    const initial = await f.submit("queued-resume");
+    const body =
+      outcome === "launch_uncertain"
+        ? { prompt, attachmentIds: [await f.upload()] }
+        : { prompt };
+    const initial = await f.submit("queued-resume", body);
     await f.commands.idle();
     expect(await f.receipt(initial.id)).toMatchObject({
       state: "queued",
       queueId: expect.any(String),
     });
-    expect((await f.submit("queued-resume")).id).toBe(initial.id);
+    expect((await f.submit("queued-resume", body)).id).toBe(initial.id);
     await expectError(
       await f.resume("different-queued-resume"),
       409,
@@ -764,25 +873,93 @@ it.each([
     if (outcome === "admission_rejected")
       await rm(f.projectPath, { recursive: true });
     await release();
-    await vi.waitFor(async () => {
-      expect(await f.receipt(initial.id)).toMatchObject(
-        outcome === "accepted"
-          ? { state: "accepted" }
-          : { state: "failed", failure: { code: outcome } },
-      );
-    });
+    const state =
+      outcome === "accepted"
+        ? "accepted"
+        : outcome === "launch_uncertain"
+          ? "uncertain"
+          : "failed";
+    await vi.waitFor(
+      async () => {
+        const receipt = await f.receipt(initial.id);
+        expect(receipt.state).toBe(state);
+        if (outcome !== "accepted") expect(receipt.failure?.code).toBe(outcome);
+      },
+      { timeout: 5000 },
+    );
     if (outcome === "accepted") {
       await f.queues.get(sessionId)![Symbol.asyncIterator]().next();
       expect(await f.receipt(initial.id)).toMatchObject({
         delivery: "consumed",
       });
-    } else if (outcome === "startup-unavailable") {
+    } else if (outcome === "launch_uncertain") {
       expect(f.supervisor.getProcessForSession(sessionId)).toBeUndefined();
+      expect(f.queues.get(sessionId)?.hasYieldedApiInput(initial.id)).toBe(
+        true,
+      );
+      const directory = await getProjectAttachmentUploadDir(
+        f.projectPath,
+        sessionId,
+        f.policy,
+      );
+      expect(await readdir(directory)).toHaveLength(1);
     } else {
       expect(f.startSession).toHaveBeenCalledOnce();
     }
   },
 );
+
+it("fails a queued peer resume and removes its attachments if the grant is revoked", async () => {
+  const f = await setup({ maxWorkers: 1 });
+  const release = await f.occupy();
+  const token = "queued-peer-resume".repeat(2);
+  const grant = fixturePeerGrant(
+    "peer",
+    token,
+    [f.projectId],
+    ["session", "uploadAttachment", "resumeSession", "receipt"],
+  );
+  const peers = new PeerDirectory([grant]);
+  const auth = peers.authenticate(token, {
+    sessionId: "peer-parent",
+    launchId: "peer-launch",
+  });
+  try {
+    f.authenticate(auth.principal);
+    const attachmentId = await f.upload();
+    const admitted = await f.submit("queued-peer-resume", {
+      prompt,
+      attachmentIds: [attachmentId],
+    });
+    await f.commands.idle();
+    expect(await f.receipt(admitted.id)).toMatchObject({ state: "queued" });
+    const directory = await getProjectAttachmentUploadDir(
+      f.projectPath,
+      sessionId,
+      f.policy,
+    );
+    expect(await readdir(directory)).toHaveLength(1);
+
+    auth.release();
+    peers.revoke(grant.id);
+    f.authenticate(SUPERUSER);
+    await release();
+    await vi.waitFor(
+      async () => {
+        expect(await f.receipt(admitted.id)).toMatchObject({
+          state: "failed",
+          failure: { code: "unauthorized" },
+        });
+      },
+      { timeout: 5000 },
+    );
+    expect(await readdir(directory)).toEqual([]);
+    expect(f.startSession).toHaveBeenCalledOnce();
+  } finally {
+    auth.release();
+    peers.close();
+  }
+});
 
 it("bounds concurrent native resume admission while retaining the rejected retry key", async () => {
   const { promise, resolve } = Promise.withResolvers<boolean>();
@@ -812,9 +989,14 @@ it("fails a resume that loses the activation race without sending to the incumbe
     text: "Incumbent prompt",
   });
   try {
-    await vi.waitFor(() => expect(f.startSession).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startSession).toHaveBeenCalledOnce(), {
+      timeout: 5000,
+    });
     const receipt = await f.submit("lost-activation-race");
-    await vi.waitFor(() => expect(f.projectDirectoryExists).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(f.projectDirectoryExists).toHaveBeenCalled(),
+      { timeout: 5000 },
+    );
     release();
     await incumbent;
     await f.commands.idle();
