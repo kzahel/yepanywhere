@@ -9,6 +9,7 @@ import {
 } from "./agent-auth-router-connection.js";
 import {
   RouterUnavailable,
+  RouterSwitchShutdownFailed,
   routerLoginRequired,
   routerOffline,
   defaultRouterSocket,
@@ -388,6 +389,7 @@ export class AgentAuthRouter {
         c?.state === "revocation-pending"
           ? "Router disconnect is pending. Finish revocation in Settings → Providers. Routed sessions are blocked until it is acknowledged; existing workers may still have access."
           : "Connect the router in Settings → Providers before launching this session. A session from a disconnected pairing requires a new session; its account pin cannot move.",
+        "unavailable",
       );
     return c;
   }
@@ -1168,7 +1170,7 @@ export class AgentAuthRouter {
     try {
       await stop();
     } catch (error) {
-      throw new RouterUnavailable(
+      throw new RouterSwitchShutdownFailed(
         409,
         `The account was switched, but the old provider process did not stop (${error instanceof Error ? error.message : String(error)}). Terminate the session before sending.`,
       );

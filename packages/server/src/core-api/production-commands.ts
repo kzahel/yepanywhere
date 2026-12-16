@@ -4,6 +4,7 @@ import { nativeSessionCommandOwner } from "./native-session-commands.js";
 import type { ApiReceiptStore } from "./receipt-store.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import {
@@ -19,6 +20,7 @@ export function createProductionApiCommands(
   apiReceipts: ApiReceiptStore,
   options: {
     dataDir?: string;
+    agentAuthRouter: AgentAuthRouter;
     serverSettingsService?: ServerSettingsService;
     sessionMetadataService?: SessionMetadataService;
     sessionQueuePersistenceService?: SessionQueuePersistenceService;
@@ -35,6 +37,7 @@ export function createProductionApiCommands(
     apiReceipts,
     nativeSessionCommandOwner({
       supervisor,
+      agentAuthRouter: options.agentAuthRouter,
       attachmentStoragePolicy: attachments.policy,
       sessionQueuePersistenceService: options.sessionQueuePersistenceService,
       sessionMetadataService: options.sessionMetadataService,

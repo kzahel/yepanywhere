@@ -1,3 +1,4 @@
+import { switchRouterAccountRequest } from "./router-account-switch-contracts.js";
 import type { ApiHttpRequest } from "./http-contracts.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
 import { respondRequest, controlRequest } from "./session-control-contracts.js";
@@ -412,6 +413,8 @@ export class CoreApi {
             if (caller.kind === "peer")
               return (
                 caller.operations.includes(id) &&
+                (id !== "switchRouterAccount" ||
+                  caller.operations.includes("session")) &&
                 (readOperationIds.includes(id) ||
                   Boolean(this.sources.commands?.enabled()))
               );
@@ -429,6 +432,7 @@ export class CoreApi {
                 "respond",
                 "cancel",
                 "stop",
+                "switchRouterAccount",
                 "followReceipt",
               ].includes(id)
             )
@@ -555,6 +559,28 @@ export class CoreApi {
           session,
           parsed.data,
           operation === "cancelInput" ? input.inputId : input.pendingRequestId,
+          input.launch,
+          caller.kind === "peer" ? peerCreator(caller) : undefined,
+        );
+        await this.assertReceipt(caller, receipt, input.signal);
+        return receipt;
+      }
+      case "switchRouterAccount": {
+        const commands = this.commandAccess(caller, input.launch);
+        const parsed = switchRouterAccountRequest.safeParse(input.body);
+        if (!parsed.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Choose a valid router pool and account, or specify direct: true",
+            400,
+          );
+        const session = await this.readReadySession(caller, input);
+        input.signal?.throwIfAborted();
+        this.commandAccess(caller, input.launch);
+        assertPeerOperation(caller, operation);
+        const receipt = commands.switchRouterAccount(
+          session,
+          parsed.data,
           input.launch,
           caller.kind === "peer" ? peerCreator(caller) : undefined,
         );

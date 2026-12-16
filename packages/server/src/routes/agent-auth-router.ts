@@ -6,10 +6,8 @@ import {
   RouterUnavailable,
 } from "../services/AgentAuthRouter.js";
 import { registerAgentAuthRouterRecoveryRoutes } from "./agent-auth-router-recovery.js";
-import {
-  registerAgentAuthRouterSessionSwitchRoute,
-  type SessionSwitchSupervisor,
-} from "./agent-auth-router-session-switch.js";
+import { registerAgentAuthRouterSessionSwitchRoute } from "./agent-auth-router-session-switch.js";
+import type { SessionSwitchSupervisor } from "../services/session-router-account-switch.js";
 /** Existing /api authorization denies this administration namespace to limited users. */
 export function createAgentAuthRouterRoutes(
   router: AgentAuthRouter,

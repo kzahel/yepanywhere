@@ -303,6 +303,7 @@ export const receiptSchema = z.object({
       "respond",
       "cancel",
       "stop",
+      "switchRouterAccount",
       "prompt",
     ])
     .describe(
@@ -339,7 +340,12 @@ export const receiptSchema = z.object({
   input: inputProgressSchema
     .optional()
     .describe("Queue progress for input receipts."),
-  result: z.record(z.string(), z.unknown()).optional(),
+  result: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      "Operation-specific outcome. An accepted switchRouterAccount reports {routerBinding}, the public account pin or null for Direct.",
+    ),
   failure: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 export type ApiReceipt = z.infer<typeof receiptSchema>;

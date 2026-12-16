@@ -19,7 +19,13 @@ import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import { readServerIdentity } from "../../src/core-api/server-identity.js";
 import { randomUUID } from "node:crypto";
 
-it("uses the production authentication/principal boundary and retained catalog for direct and SRP-bound reads", async () => {
+import {
+  closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
+} from "../utils/session-metadata-database.js";
+import { apiCommand } from "../support/api-command-request.js";
+
+it("uses the production authentication and catalog for direct reads, SRP reads and account switching", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "ya-v0-app-"));
   let instance: AppResult | undefined;
   try {
@@ -35,7 +41,10 @@ it("uses the production authentication/principal boundary and retained catalog f
       settings.initialize(),
     ]);
     await auth.enableAuth("fixture-only-password");
-    await settings.updateSettings({ limitedUsersEnabled: true });
+    await settings.updateSettings({
+      limitedUsersEnabled: true,
+      agentApiManagementEnabled: true,
+    });
     const visible = toUrlProjectId(join(dataDir, "visible")),
       privateId = toUrlProjectId(join(dataDir, "private"));
     await limited.create({
@@ -68,12 +77,16 @@ it("uses the production authentication/principal boundary and retained catalog f
         }),
       },
     ]);
+    const metadata = createTestSessionMetadataService(dataDir);
+    await metadata.initialize();
+    await metadata.setProvider("session-0", "claude");
     instance = createApp({
       provider: new ScriptedClaudeProvider(),
       dataDir,
       projectsDir: join(dataDir, "empty-projects"),
       authService: auth,
       limitedUsersService: limited,
+      sessionMetadataService: metadata,
       serverSettingsService: settings,
       externalSessionsEnabled: false,
     });
@@ -157,8 +170,39 @@ it("uses the production authentication/principal boundary and retained catalog f
         })
       ).status,
     ).toBe(403);
+
+    const switchPath = `/v0/servers/${serverId}/sessions/session-0/router-account`;
+    const command = apiCommand({
+      requestId: "production-switch-001",
+      direct: true,
+    });
+    const switchAs = (cookie: string) =>
+      instance!.app.request(switchPath, {
+        ...command,
+        method: "POST",
+        headers: {
+          ...command.headers,
+          Cookie: cookie,
+          "X-Yep-Anywhere": "true",
+        },
+      });
+    expect((await switchAs(cookie)).status).toBe(403);
+    const operatorCookie = `${SESSION_COOKIE_NAME}=${await auth.createSession("fixture")}`;
+    const switched = await switchAs(operatorCookie);
+    expect(switched.status).toBe(202);
+    const { id } = await switched.json();
+    const receipt = await instance.app.request(
+      `/v0/servers/${serverId}/receipts/${id}`,
+      { headers: { Cookie: operatorCookie } },
+    );
+    expect(await receipt.json()).toMatchObject({
+      kind: "switchRouterAccount",
+      state: "accepted",
+      result: { routerBinding: null },
+    });
   } finally {
     await instance?.disposeSessionReaders();
+    closeTestDiscoveryDatabases();
     await rm(dataDir, { recursive: true, force: true });
   }
 });

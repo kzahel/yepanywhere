@@ -429,6 +429,53 @@ optional `agent-api-management` capability; older servers hide the command
 setting and receive no unsupported field. This adds no peer grants or remote
 access and retains the existing supported-release/transport horizons.
 
+### Switch an existing session's router account
+
+`switchRouterAccount` uses
+`POST /v0/servers/{serverId}/sessions/{sessionId}/router-account` with an
+`Idempotency-Key` header. Send either `{routerPoolId, routerAccountId}` or
+`{direct: true}`. Pool IDs use lowercase UUID syntax, and account IDs use
+1–128 letters, digits, underscores or hyphens. Both body forms reject extra
+fields. The operation uses the same management authority as `stop`. A peer
+needs both `switchRouterAccount` and `session` and access to the session's
+project. Check the target's `capabilities`, the caller's `access` and the
+focused `/help?operation=switchRouterAccount` and
+`/schema?operation=switchRouterAccount`.
+
+Both running and stopped sessions can switch. The
+[Account tab's switch rules](agent-auth-router.md#pools-and-quota-overview)
+apply, including model, thinking and service-tier compatibility. Claude and
+Codex can move between Direct and AAR. Routed Antigravity can switch between
+AAR accounts because both use the same native store. A successful switch
+saves the pin and stops a running provider, which can interrupt a turn or
+background work. The next resume uses the new pin. Direct on an already
+Direct Claude or Codex session succeeds without stopping it.
+
+Preflight errors return without reserving a receipt. Invalid input returns
+`400 invalid_request`, missing authority returns `403 forbidden`, and
+launching targets return `409 session_not_ready`. A missing session returns
+`404 session_not_found` or `503 catalog_not_ready` while the catalog is
+incomplete. A target without saved switch metadata returns
+`404 session_not_found`. A server without a switch owner returns
+`503 router_unavailable`.
+
+The command returns HTTP 202 with `kind: "switchRouterAccount"`. Follow the
+receipt for `state: "accepted"` and `result.routerBinding` (the public
+binding or null for Direct), or `state: "failed"` and `failure: {code, message}`.
+Provider and execution restrictions settle the receipt as `invalid_provider`,
+`separate_stores`, `session_reconnecting` or `unsupported`. Router failures
+can report `router_unavailable`, `router_refused`, `account_unavailable`,
+`login_required` or `unsupported`. Refusal to allocate the new pin preserves
+the old pin. `switch_shutdown_failed` means the new pin was already saved
+when stopping the old process failed. For `switch_failed`, inspect the
+current pin and provider state. Outcome details contain only public metadata
+and safe messages.
+
+The same authorized request key and body return the existing receipt without
+dispatching a second switch while the receipt is retained. A different target
+using the same key returns `409 request_id_conflict`. As with other controls,
+receipts are bounded and a server restart clears them.
+
 ### Creation and retry receipts
 
 The [YA-owned creation owner](session-identity.md#selected-ownership-boundary)

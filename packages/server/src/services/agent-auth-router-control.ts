@@ -17,6 +17,9 @@ export class RouterUnavailable extends Error {
     super(message);
   }
 }
+/** The new pin is already saved when shutdown fails. */
+export class RouterSwitchShutdownFailed extends RouterUnavailable {}
+
 /**
  * A refusal from the launch's router step, which precedes any provider
  * start. Creation records it as a known failure, not uncertain delivery.

@@ -3641,7 +3641,7 @@ export function createApp(options: AppOptions): AppResult {
   apiCommands = createProductionApiCommands(
     publicServerId,
     apiReceipts,
-    options,
+    { ...options, agentAuthRouter },
     supervisor,
     {
       dataDir: effectiveDataDir,

@@ -207,6 +207,14 @@ on resume (tested 2026-11-08). The page reloads after a switch. Remote
 executors, project-write sandboxes and other providers are refused; limited
 users cannot reach the route. There is no automatic failover.
 
+V0 clients use
+`POST /v0/servers/{serverId}/sessions/{sessionId}/router-account`
+(`switchRouterAccount`) with management authority and an `Idempotency-Key`.
+It uses the same switch logic for running and stopped sessions. A 202
+receipt settles with the public pin or null for Direct, or a safe failure
+code and message. See [the v0 switch contract](http-api-v0.md#switch-an-existing-sessions-router-account)
+for request bodies, peer grants, retries and receipt outcomes.
+
 The overview shows each account's windows, usage bars, remaining percentages,
 reset times, observation freshness and model/policy-specific eligibility reasons.
 Opening or reloading it reads cached AAR evidence without provider I/O. Quota

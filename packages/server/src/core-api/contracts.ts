@@ -1,3 +1,4 @@
+import { switchRouterAccountBody } from "./router-account-switch-contracts.js";
 import {
   controlRequest,
   respondRequest,
@@ -38,7 +39,7 @@ import {
   followSchema,
 } from "./conversation.js";
 
-export const API_REVISION = "2026-12-14.3";
+export const API_REVISION = "2026-12-16.1";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -475,6 +476,13 @@ export const operations = [
     request: controlRequest.omit({ requestId: true }),
     response: receiptSchema,
   },
+  {
+    id: "switchRouterAccount",
+    path: "/servers/:serverId/sessions/:sessionId/router-account",
+    method: "POST",
+    request: switchRouterAccountBody,
+    response: receiptSchema,
+  },
   ...scheduleOperations,
 ] as const;
 export type Operation = (typeof operations)[number]["id"];
@@ -529,6 +537,12 @@ export const operationDocumentation: Record<
     description:
       "Requires management authority. POST {} with Idempotency-Key. Uses verified YA shutdown; session metadata stays readable. Identical retries never stop a later resumed process. Inspect receipt state/result/failure rather than assuming success from admission.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/stop",
+  },
+  switchRouterAccount: {
+    summary: "Switch an existing session's router account",
+    description:
+      "Requires management authority and, for peers, both switchRouterAccount and session grants. POST strict JSON {routerPoolId,routerAccountId} or {direct:true} with Idempotency-Key. Works on established running or stopped sessions. It stops a running provider, which can interrupt active work. The next resume uses the new pin. Claude and Codex can switch to Direct. Routed Antigravity can switch between router accounts only. Preflight returns 400 invalid_request for invalid input, 403 forbidden for missing authority, 404 session_not_found for a missing session or saved metadata, 409 session_not_ready for a launching target, 503 catalog_not_ready for an incomplete catalog miss, or 503 router_unavailable if the switch owner is unavailable. Router and provider refusals after admission settle the 202 receipt as failed with a safe code and message. An accepted receipt reports result.routerBinding (public pin or null for Direct). Repeat the same key and body for the same receipt. A different target with that key returns 409 request_id_conflict.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/router-account",
   },
   describe: {
     summary: "Discover this API",
@@ -713,11 +727,11 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     `Revision: ${API_REVISION}. Unstable: routes, fields and behavior may change.`,
     "",
-    "Inspect authorized projects, provider harnesses, sessions and compact conversations. Session creation requires a separate explicit management grant and default-off setting; read-only launch credentials never gain writes. The same authority controls queued prompts and compaction. Pending input can be listed and removed. For peers, inspect servers, access and capabilities.peerRouting. Pending permission requests can be inspected and answered; cancel interrupts and may hard-abort, and stop verifies provider shutdown. Configuration changes, arbitrary command execution and terminals remain unimplemented. Do not infer support from older /api routes or provider capability flags.",
+    "Inspect projects, providers, sessions and compact conversations. Session creation, queued input, permission responses and session controls require default-off management enablement and explicit management for launch credentials. Use read-only launch credentials for inspection. For peers, inspect servers, access and capabilities.peerRouting. Use this API's discovery to verify operation support.",
     "",
     "## Connect and discover",
     "",
-    "Use your supplied connection and authentication. Normal server access follows the host's operator cookie/token or authenticated transport policy; desktop sessions use their own cookie bootstrap. When the ordinary host has authentication disabled or unconfigured without a desktop auth floor, it may admit requests as the operator without a credential. When authentication is required, supply the host credential. Follow the host's custom-header requirement when using its ordinary TCP API. A dedicated agent adapter always requires its supplied launch bearer, including help/schema. If supplied, AGENT_YA_V0_SOCKET selects Unix HTTP; otherwise use the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential. Only qualified launches advertise this connection.",
+    "Use the supplied connection and authentication. The ordinary TCP API follows the host's operator authentication and custom-header policy. A desktop session uses its own cookie bootstrap. An auth-disabled host without a desktop auth floor may admit credentialless operator requests. The dedicated agent adapter always requires its launch bearer, including for help and schema. Use AGENT_YA_V0_SOCKET for Unix HTTP or the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential.",
     "",
     "Read GET /v0 for serverId, GET /v0/me for caller identity, and GET /v0/schema for exact parameter and response schemas. Copy ids from responses, not names or local paths. URL-encode path ids and query values. A session belongs to a server; projects and paths are not global across hosts.",
     "",
@@ -761,6 +775,10 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
     "",
     'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
+    "",
+    "## Switch an existing session's router account",
+    "",
+    `POST ${operationDocumentation.switchRouterAccount.example} with Idempotency-Key. Send {routerPoolId,routerAccountId} or {direct:true}. Works on running and stopped sessions and stops the running provider when the pin changes. Follow the receipt for the new pin or failure. See focused switchRouterAccount help for restrictions.`,
     "",
     "## Errors and observation",
     "",

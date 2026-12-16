@@ -29,6 +29,7 @@ const statuses = {
   controller_unavailable: 503,
   conversation_unavailable: 503,
   selection_unavailable: 503,
+  router_unavailable: 503,
   relationships_unavailable: 503,
   anchor_unavailable: 404,
   compaction_unsupported: 409,

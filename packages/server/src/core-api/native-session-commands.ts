@@ -14,9 +14,15 @@ import {
 } from "./native-session-inputs.js";
 import {
   RouterRefusedBeforeProvider,
+  type AgentAuthRouter,
   type RouterBindingRef,
   routerSelectionFromBinding,
 } from "../services/AgentAuthRouter.js";
+import {
+  prepareSessionRouterAccountSwitch,
+  SessionRouterSwitchError,
+} from "../services/session-router-account-switch.js";
+import { routerAccountSwitchResult } from "./router-account-switch-contracts.js";
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
@@ -30,9 +36,11 @@ export function nativeSessionCommandOwner(
           Supervisor,
           | "interruptProcess"
           | "abortProcessWithVerification"
+          | "abortSessionWithVerification"
           | "pauseRecapsUntilUserTurn"
         >
       >;
+    agentAuthRouter?: AgentAuthRouter;
     dataDir?: string;
     approvalAuditEnabled?: () => boolean;
     globalInstructions: () => string | undefined;
@@ -130,6 +138,35 @@ export function nativeSessionCommandOwner(
   const inputs = nativeSessionInputs(deps);
   return {
     ...control,
+    prepareRouterAccountSwitch(id, target) {
+      const { agentAuthRouter, supervisor } = deps;
+      const abort = supervisor.abortSessionWithVerification?.bind(supervisor);
+      if (!agentAuthRouter?.metadata || !abort)
+        throw new CoreApiError(
+          "router_unavailable",
+          "Session account switching is unavailable",
+          503,
+        );
+      try {
+        const execute = prepareSessionRouterAccountSwitch(
+          agentAuthRouter,
+          () => ({
+            getProcessForSession: (id) => supervisor.getProcessForSession(id),
+            abortSessionWithVerification: abort,
+          }),
+          id,
+          target,
+        );
+        return async () => routerAccountSwitchResult.parse(await execute());
+      } catch (error) {
+        if (
+          error instanceof SessionRouterSwitchError &&
+          error.code === "session_not_found"
+        )
+          throw new CoreApiError("session_not_found", error.message, 404);
+        throw error;
+      }
+    },
     prepareControl(id, operation, pendingRequestId, response) {
       return operation === "cancelInput"
         ? inputs.prepareCancel(id, pendingRequestId ?? "")

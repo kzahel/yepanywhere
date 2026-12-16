@@ -36,6 +36,7 @@ export const agentCatalogRequest = z
       "respond",
       "cancel",
       "stop",
+      "switchRouterAccount",
       "schedules",
       "createSchedule",
       "schedule",
