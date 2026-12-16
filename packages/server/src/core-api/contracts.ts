@@ -74,7 +74,7 @@ export const pageQuery = paginationQuery.extend({
   label: sessionLabel
     .optional()
     .describe(
-      "Exact session label after trimming and lowercasing. Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit. Supported only on session lists.",
+      "Exact session label after trimming and lowercasing. Requires capabilities.sessionLabelFilter === true. Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit. Supported only on session lists.",
     ),
 });
 export type PageQuery = z.infer<typeof pageQuery>;
@@ -291,6 +291,10 @@ export const capabilitiesSchema = z.object({
     .describe(
       "Supports labels and inboxVisibility on session creation and reads.",
     ),
+  sessionLabelFilter: z
+    .boolean()
+    .optional()
+    .describe("Require true before passing the label query to sessions."),
 });
 export const accessSchema = z.object({
   principal: principalSchema,
@@ -588,7 +592,7 @@ export const operationDocumentation: Record<
   updateSessionMetadata: {
     summary: "Set or clear session metadata",
     description:
-      "Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels or inboxVisibility and an Idempotency-Key. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready, and a catalog miss returns 404 session_not_found or 503 catalog_not_ready.",
+      "Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels or inboxVisibility and an Idempotency-Key. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. The target compares body field values before normalization. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready. A catalog miss returns 404 session_not_found or 503 catalog_not_ready. An unavailable metadata writer or controller returns 503 controller_unavailable.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/metadata",
   },
   switchRouterAccount: {
@@ -642,7 +646,7 @@ export const operationDocumentation: Record<
   capabilities: {
     summary: "Discover implemented operations",
     description:
-      "Read target implementation support, independently of caller/resource authorization. peerRouting indicates whether this caller can use the access server's configured peer adapter; it never implies onward access through a target. Provider steering flags describe createInput delivery=steer, not a separate endpoint.",
+      "Read target implementation support, independently of caller/resource authorization. peerRouting indicates whether this caller can use the access server's configured peer adapter; it never implies onward access through a target. Provider steering flags describe createInput delivery=steer, not a separate endpoint. Require sessionLabelFilter === true before sending label to the target sessions list. Older targets may ignore label.",
     example: "/v0/servers/{serverId}/capabilities",
   },
   projects: {
@@ -660,7 +664,7 @@ export const operationDocumentation: Record<
   sessions: {
     summary: "Find session summaries",
     description:
-      "Filter summaries by projectId and exact label (trimmed and lowercased). Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
+      "Filter summaries by projectId and exact label (trimmed and lowercased). Require capabilities.sessionLabelFilter === true before passing ?label=. Older targets may ignore it. Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
     example:
       "/v0/servers/{serverId}/sessions?projectId={projectId}&label=triage&limit=1",
   },

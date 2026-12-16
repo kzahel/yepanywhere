@@ -406,6 +406,7 @@ it("creates and patches session labels and visibility through the production HTT
       await (await app.request(`${server}/capabilities`)).json(),
     ).toMatchObject({
       sessionLabels: true,
+      sessionLabelFilter: true,
     });
     const help = await app.request("/v0/help?operation=createSession");
     expect(await help.text()).toContain("inboxVisibility");

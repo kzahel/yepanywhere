@@ -101,7 +101,7 @@ export class SessionQueryCheckpoint {
                 " LEFT JOIN session_metadata ON session_id=collection_cache_api.id AND project_id IS NOT NULL";
               derived = `, CASE WHEN json_valid(extra) THEN
                 CASE WHEN json_type(extra, '$.labels') = 'array'
-                THEN json_extract(extra, '$.labels') END END`;
+                THEN NULLIF(json_extract(extra, '$.labels'), '[]') END END`;
             }
           }
           const keys = columns

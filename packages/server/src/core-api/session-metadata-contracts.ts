@@ -18,10 +18,11 @@ export const sessionLabel = z
 const patchFields = z.strictObject({
   title: z
     .string()
+    .max(1000)
     .nullable()
     .optional()
     .describe(
-      "Custom session title. Null or whitespace-only text clears it and restores the native title.",
+      "Custom session title, up to 1000 characters. Null or whitespace-only text clears it and restores the native title.",
     ),
   labels: z
     .array(z.string())

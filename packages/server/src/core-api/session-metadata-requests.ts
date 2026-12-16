@@ -88,7 +88,10 @@ export class SessionMetadataRequests {
     }
 
     try {
-      await entry.applied;
+      await entry.applied.catch((error: unknown) => {
+        if (this.requests.get(key) === entry) this.requests.delete(key);
+        throw error;
+      });
       authorize();
       // Keep the applied write recorded even if reading its detail fails. An
       // authorized retry can acquire the detail without repeating the write.

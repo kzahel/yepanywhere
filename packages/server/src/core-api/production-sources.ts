@@ -1,5 +1,6 @@
 import { inspectApiSession } from "./session-inspection.js";
 import { createSessionStateSubscriber } from "./session-follow.js";
+import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { describeBackingStore } from "./backing-store.js";
 import { selectionSchema } from "./selection-contracts.js";
@@ -105,12 +106,19 @@ export function productionApiSources(deps: {
     ...(updateMetadata && {
       updateSessionMetadata: async (sessionId, patch) => {
         await updateMetadata(sessionId, patch);
-        deps.eventBus?.emit?.({
-          type: "session-metadata-changed",
-          sessionId,
-          ...patch,
-          timestamp: new Date().toISOString(),
-        });
+        try {
+          deps.eventBus?.emit?.({
+            type: "session-metadata-changed",
+            sessionId,
+            ...patch,
+            timestamp: new Date().toISOString(),
+          });
+        } catch (error) {
+          getLogger().warn(
+            { error, sessionId },
+            "Session metadata notification failed",
+          );
+        }
       },
     }),
     ...(collection &&

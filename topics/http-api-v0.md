@@ -80,8 +80,12 @@ returned predicates/directions or consult the generated query schema.
   detail. Session ordering compares timestamps chronologically across fractional
   precision and timezone offsets, with the session id breaking ties.
 - Collection defaults are 50 items, maximum 100. `cursor` is a nonnegative
-  decimal offset. On `GET /v0/servers/{serverId}/sessions?label=<label>`,
-  `label` matches a single canonical label. The target trims and lowercases
+  decimal offset. Before passing `?label=<label>` to
+  `GET /v0/servers/{serverId}/sessions`, require
+  `sessionLabelFilter === true` from the target's `capabilities` response.
+  Older targets, including revision `2026-12-16.2`, can advertise
+  `sessionLabels: true` and silently return an unfiltered list. The filter
+  matches a single canonical label. The target trims and lowercases
   the value and requires `[a-z0-9][a-z0-9._-]{0,31}`. Empty and invalid labels,
   or `label` on another operation, return `400 invalid_request`. Combine
   `label` with `projectId` to require both matches. Peers use their usual
@@ -444,7 +448,8 @@ access and retains the existing supported-release/transport horizons.
 (`updateSessionMetadata`) accepts an `Idempotency-Key` and a strict JSON object
 with at least one of these fields.
 
-- `title` sets the custom title. Null or blank text restores the native title.
+- `title` sets a custom title of up to 1000 characters. Null or blank text
+  restores the native title.
 - `labels` replaces all labels. The target trims, lowercases and deduplicates
   the list in first-seen order. It accepts at most 256 input entries and 16
   unique labels, using the same syntax as the catalog filter. Null or `[]`
@@ -453,8 +458,9 @@ with at least one of these fields.
   Null and `default` restore the default Inbox visibility.
 
 Fields omitted from the body keep their current values. The target saves
-the patch and publishes the metadata change before returning HTTP 202 with
-updated session detail. The change is visible to subsequent label-filtered
+the patch and attempts to publish the metadata change before returning HTTP
+202 with updated session detail. A notification failure leaves the saved
+update successful. The change is visible to subsequent label-filtered
 lists and can wake an active `followSession` wait.
 
 The target requires enabled session management and operator authority.
@@ -465,12 +471,17 @@ A management launch still awaiting its own identity returns
 `409 identity_pending`. A target still launching returns
 `409 session_not_ready`. A missing or inaccessible session returns
 `404 session_not_found`, or `503 catalog_not_ready` when the catalog is
-incomplete. Invalid input returns `400 invalid_request`.
+incomplete. An unavailable metadata writer or controller returns
+`503 controller_unavailable`. Invalid input returns `400 invalid_request`.
 
 Retry with the same key, target and body for the original successful detail
 while the target process retains the key. Within the caller's scope, reusing
 the key for a different session or body returns `409 request_id_conflict`.
-Retries still require current authority and access. The target remembers a
+The target compares submitted JSON field values before normalization, so
+changes to label case or title whitespace can conflict. If the write fails,
+retry with the same key. If the write succeeds and the detail read fails, a
+retry can recover the detail without applying the patch again. Retries still
+require current authority and access. The target remembers a
 bounded number of requests in memory and forgets them on restart. Use the
 target's `capabilities` and focused schemas for `sessions` and
 `updateSessionMetadata` to discover both operations.

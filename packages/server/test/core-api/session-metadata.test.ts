@@ -20,6 +20,8 @@ import { productionApiSources } from "../../src/core-api/production-sources.js";
 import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
 import { CoreApi, CoreApiError } from "../../src/core-api/service.js";
 import { SessionCommands } from "../../src/core-api/session-commands.js";
+import { SessionMetadataRequests } from "../../src/core-api/session-metadata-requests.js";
+import { getLogger } from "../../src/logging/logger.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import { EventBus, type BusEvent } from "../../src/watcher/EventBus.js";
@@ -264,7 +266,11 @@ it("saves metadata, wakes followSession, and replays the original detail without
   expect(await (await f.app.request(workerPath)).json()).toEqual(
     initial.session,
   );
-  await expectError(await f.post({ title: "new" }), 409, "request_id_conflict");
+  await expectError(
+    await f.post({ ...patch, title: saved.title }),
+    409,
+    "request_id_conflict",
+  );
   await expectError(
     await f.post(patch, key, `${catalogPath}/other/metadata`),
     409,
@@ -285,6 +291,7 @@ it("accepts only bounded strict patches and a valid retry header", async () => {
     {},
     { title: "", extra: true },
     { title: false },
+    { title: "x".repeat(1001) },
     { labels: ["bad label"] },
     { labels: ["_label"] },
     { labels: Array(257).fill("same") },
@@ -317,8 +324,12 @@ it("accepts only bounded strict patches and a valid retry header", async () => {
   }
   expect(f.events).toEqual([]);
   const labels = Array(256).fill("Same");
-  expect(await (await f.post({ labels })).json()).toMatchObject({
+  const longestTitle = "x".repeat(1000);
+  expect(
+    await (await f.post({ labels, title: longestTitle })).json(),
+  ).toMatchObject({
     labels: ["same"],
+    title: longestTitle,
   });
 
   const creation = {
@@ -445,6 +456,53 @@ it("shares concurrent retries and recovers after a failed detail read without wr
   expect(f.events).toHaveLength(2);
 });
 
+it("releases a failed write's retry key and remembers the successful retry", async () => {
+  const requests = new SessionMetadataRequests();
+  const error = new Error("Transient metadata write failure");
+  const writeMetadata = vi.fn(async () => {}).mockRejectedValueOnce(error);
+  const detail = {
+    id: "worker",
+    projectId: project,
+    title: "Worker",
+    provider: "claude",
+    updatedAt: "2026-12-15T00:00:00.000Z",
+    state: "not-running",
+  };
+  const context = {
+    caller: SUPERUSER,
+    sessionId: detail.id,
+    body: { requestId: key, title: detail.title },
+    authorize() {},
+    readSession: async () => detail,
+    writeMetadata,
+  };
+  await expect(requests.update(context)).rejects.toBe(error);
+  await expect(requests.update(context)).resolves.toEqual(detail);
+  await expect(requests.update(context)).resolves.toEqual(detail);
+  expect(writeMetadata).toHaveBeenCalledTimes(2);
+});
+
+it("returns and replays the saved update if metadata notification throws", async () => {
+  const f = await fixture();
+  const error = new Error("Metadata notification failed");
+  const emit = vi.spyOn(f.eventBus, "emit").mockImplementationOnce(() => {
+    throw error;
+  });
+  const warning = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  const patch = { title: "Saved title" };
+  const response = await f.post(patch);
+  expect(response.status).toBe(202);
+  const detail = await response.json();
+  expect(detail).toMatchObject(patch);
+  expect(f.metadata.getMetadata("worker")?.customTitle).toBe(patch.title);
+  expect(warning).toHaveBeenCalledWith(
+    { error, sessionId: "worker" },
+    "Session metadata notification failed",
+  );
+  expect(await (await f.post(patch)).json()).toEqual(detail);
+  expect(emit).toHaveBeenCalledTimes(1);
+});
+
 it("advertises the label filter and metadata contract and rejects label on other operations", async () => {
   const f = await fixture();
   const capabilities = await (
@@ -452,6 +510,7 @@ it("advertises the label filter and metadata contract and rejects label on other
   ).json();
   expect(capabilities).toMatchObject({
     revision: "2026-12-16.3",
+    sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });
   const access = await (await f.app.request("/v0/servers/self/access")).json();
@@ -496,7 +555,11 @@ it("advertises the label filter and metadata contract and rejects label on other
             additionalProperties: false,
             minProperties: 1,
             properties: {
-              title: expect.any(Object),
+              title: {
+                anyOf: expect.arrayContaining([
+                  expect.objectContaining({ maxLength: 1000 }),
+                ]),
+              },
               labels: {
                 anyOf: expect.arrayContaining([
                   expect.objectContaining({ maxItems: 256 }),
@@ -531,6 +594,13 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/help?operation=updateSessionMetadata")
   ).text();
   expect(help).toContain("both updateSessionMetadata and session grants");
+  expect(help).toContain("503 controller_unavailable");
+  for (const operation of ["sessions", "capabilities"]) {
+    const help = await (
+      await f.app.request(`/v0/help?operation=${operation}`)
+    ).text();
+    expect(help).toContain("sessionLabelFilter === true");
+  }
 
   for (const invalid of ["", "%20%20", "two+words", "_label", "a".repeat(33)])
     await expectError(
