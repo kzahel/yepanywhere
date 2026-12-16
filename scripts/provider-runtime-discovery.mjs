@@ -19,6 +19,7 @@ import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
+import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
 import { parseBoundRuntimeIdentity } from "../packages/server/src/sdk/providers/bound-runtime-identity.mjs";
 
 import {
@@ -892,6 +893,11 @@ export function createProviderHostSourceIdentity({
       projectRoot: canonicalProjectRoot,
       launcherSha256: hashFile(canonicalLauncherPath),
       hostSha256: hashFile(canonicalHostPath),
+      hostDependencySha256: readDevRuntimeSource(
+        canonicalProjectRoot,
+        "provider-host",
+        canonicalHostPath,
+      ).dependencySha256,
       workerSha256: hashFile(canonicalWorkerPath),
       dependencySha256: sourceDependencyHash(
         canonicalProjectRoot,
@@ -926,9 +932,17 @@ export function providerHostIdentityMismatch(descriptor, expectedIdentity) {
       "Provider host discovery requires expected source identity",
     );
   }
+  // Older descriptors still prove the full dependency graph with the
+  // original identity. The host-only digest is additive.
+  const { hostDependencySha256: observedHost, ...observedSource } =
+    descriptor.sourceIdentity;
+  const { hostDependencySha256: expectedHost, ...expectedSource } =
+    expectedIdentity.sourceIdentity;
   if (
-    stableIdentityJson(descriptor.sourceIdentity) !==
-    stableIdentityJson(expectedIdentity.sourceIdentity)
+    (observedHost !== undefined &&
+      expectedHost !== undefined &&
+      observedHost !== expectedHost) ||
+    stableIdentityJson(observedSource) !== stableIdentityJson(expectedSource)
   ) {
     return "source-identity";
   }

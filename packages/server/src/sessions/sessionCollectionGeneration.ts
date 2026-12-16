@@ -32,6 +32,7 @@ import type { BusEvent, EventBus } from "../watcher/index.js";
  */
 const NON_COLLECTION_EVENT_TYPES: ReadonlySet<BusEvent["type"]> = new Set([
   "source-change",
+  "dev-manual-restart-changed",
   "backend-reloaded",
   "safe-restart-changed",
   "network-binding-changed",

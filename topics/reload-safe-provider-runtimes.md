@@ -110,6 +110,18 @@ foreground host. Orderly-restart recovery launches a new worker using current
 code and the predecessor's exact provider/project/options recipe; it does not
 preserve the old worker process.
 
+In a source checkout, changes to the running dev wrapper or shared provider
+host and their loaded helpers require a manual restart. When the server reload
+banner is already visible, it adds a runtime notice while leaving Reload and
+Reload When Safe available under their usual rules. On phones the expanded
+banner leaves space for navigation and inputs below it. Runtime-only edits leave
+the banner closed. Development Settings keeps the notice under **Restart
+Server** across Hono reloads, until the affected runtime is current again.
+Restart `pnpm dev` or the YA launcher for wrapper changes and wrapper-owned
+hosts. For a separately owned host, restart `pnpm provider-host` and restart the
+launcher as well if the wrapper changed. Provider worker and adapter changes
+outside the host's own imports do not trigger this notice.
+
 ## Baseline Ownership And Failure Path
 
 Without the reload-safe launch path, one server process owns all of the state

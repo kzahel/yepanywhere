@@ -49,6 +49,10 @@
   align-self: center;
 }
 
+.banner:has(.manualRestart) > :last-child {
+  flex-shrink: 0;
+}
+
 .content {
   display: inline-flex;
   align-items: center;
@@ -61,6 +65,12 @@
 .problem {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.manualRestart {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
 }
 
 .message {

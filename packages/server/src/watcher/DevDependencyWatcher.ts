@@ -19,6 +19,14 @@ export function watchDevDependencies(
   root: string,
   onChange: (file: string) => void,
 ): () => void {
+  return watchDevInputs(root, inputs, onChange);
+}
+
+export function watchDevInputs(
+  root: string,
+  inputs: readonly string[],
+  onChange: (file: string) => void,
+): () => void {
   // One lease per ancestor of the fixed input paths. Watching the parent of
   // each directory also covers missing or atomically replaced directories.
   const watchers = new Map<string, FSWatcher>();
@@ -65,7 +73,7 @@ export function watchDevDependencies(
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn("[SourceWatcher] Cannot watch dependency inputs:", error);
+        console.warn("[SourceWatcher] Cannot watch development inputs:", error);
       }
       return;
     }
@@ -74,7 +82,10 @@ export function watchDevDependencies(
       if (watchers.get(directory) !== watcher) return;
       release(directory);
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn("[SourceWatcher] Dependency watcher failed:", error);
+        console.warn(
+          "[SourceWatcher] Development input watcher failed:",
+          error,
+        );
       }
       for (const file of paths) onChange(file);
     });
@@ -84,7 +95,7 @@ export function watchDevDependencies(
     }
   }
 
-  attach(".", inputs);
+  attach(".", [...inputs]);
   return () => {
     for (const watcher of watchers.values()) watcher.close();
     watchers.clear();

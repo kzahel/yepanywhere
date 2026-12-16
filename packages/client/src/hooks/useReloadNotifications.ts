@@ -133,6 +133,7 @@ function useDevStatusSnapshot() {
     refreshDevStatus,
     devStatus,
     dependencyDrift: snapshot.dependencyDrift,
+    manualRestartNotice: snapshot.manualRestartNotice,
     reloadFailure: snapshot.reloadFailure,
     // Whether manual reload mode is active at all. Nothing about restart safety
     // is displayed outside it, so it also gates the worker-activity and
@@ -167,6 +168,7 @@ export function useReloadNotifications() {
     refreshDevStatus,
     devStatus,
     dependencyDrift,
+    manualRestartNotice,
     reloadFailure,
     isManualReloadMode,
   } = useDevStatusSnapshot();
@@ -404,6 +406,7 @@ export function useReloadNotifications() {
     safeRestartMutating,
     backendReloadSafetyKnown,
     reloadBlocked,
+    manualRestartNotice,
     reloadFailure:
       reloadFailure ??
       (restartSafety.safeRestart.reloadFailure?.code !== "stale-dependencies"

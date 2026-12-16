@@ -1,4 +1,7 @@
-import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
+import type {
+  DevDependencyDrift,
+  DevManualRestartChangedEvent,
+} from "@yep-anywhere/shared/safe-restart";
 import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
@@ -298,6 +301,7 @@ export interface ActivityEventMap {
   "cache-miss-billing-expected-expiry": CacheMissBillingEvent;
   // Dev mode events
   "source-change": SourceChangeEvent;
+  "dev-manual-restart-changed": DevManualRestartChangedEvent;
   "backend-reloaded": undefined;
   "network-binding-changed": NetworkBindingChangedEvent;
   "worker-activity-changed": WorkerActivityEvent;
@@ -712,6 +716,7 @@ class ActivityBus {
       "cache-miss-billing",
       "cache-miss-billing-expected-expiry",
       "source-change",
+      "dev-manual-restart-changed",
       "backend-reloaded",
       "network-binding-changed",
       "worker-activity-changed",

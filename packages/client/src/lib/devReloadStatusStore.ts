@@ -19,6 +19,7 @@
  */
 import type {
   DevDependencyDrift,
+  DevManualRestartNotice,
   DevReloadFailure,
   SafeRestartState,
 } from "@yep-anywhere/shared/safe-restart";
@@ -35,6 +36,7 @@ export interface DevStatus {
   noFrontendReload: boolean;
   backendDirty?: boolean;
   dependencyDrift?: DevDependencyDrift;
+  manualRestartNotice?: DevManualRestartNotice;
 }
 
 export const DEV_STATUS_QUERY_KEY = createClientQueryKey({
@@ -114,6 +116,8 @@ export interface DevStatusSnapshot {
   devStatus: DevStatus | null;
   observedAt?: number;
   driftObservedAt?: number;
+  manualRestartObservedAt?: number;
+  manualRestartNotice?: DevManualRestartNotice;
   dependencyDrift?: DevDependencyDrift;
   reloadFailure?: DevReloadFailure;
 }
@@ -184,6 +188,13 @@ export function applyDevStatusSnapshot(
           devStatus?.dependencyDrift,
           context.requestStartedAt,
         )
+      : {}),
+    ...(devStatus &&
+    context.requestStartedAt > (current.manualRestartObservedAt ?? -1)
+      ? {
+          manualRestartNotice: devStatus.manualRestartNotice,
+          manualRestartObservedAt: context.requestStartedAt,
+        }
       : {}),
   });
 }
@@ -364,6 +375,13 @@ export function retainDevReloadStatusEvents(
         ) {
           devStatusStore.set(sourceKey, next);
         }
+      }),
+      activityBus.on("dev-manual-restart-changed", (data) => {
+        devStatusStore.update(sourceKey, (current) => ({
+          ...current,
+          manualRestartNotice: data.manualRestartNotice ?? undefined,
+          manualRestartObservedAt: Date.now(),
+        }));
       }),
       activityBus.on("backend-reloaded", () => {
         acceptSafeRestartState(sourceKey, IDLE_SAFE_RESTART_STATE);

@@ -82,6 +82,14 @@
        banner and frame still share this fixed container's available space. */
     position: fixed;
     inset: 0;
+    /* The frame already applies the top safe-area inset. */
+    inset-block-start: max(
+      0px,
+      calc(
+        var(--reload-banner-mobile-inset, 0px) -
+        env(safe-area-inset-top, 0px)
+      )
+    );
     height: auto;
   }
 }

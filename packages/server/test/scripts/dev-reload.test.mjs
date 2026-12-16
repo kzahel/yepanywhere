@@ -92,6 +92,7 @@ importers:
   );
   for (const name of [
     "dev-built-client.mjs",
+    "dev-runtime-source.mjs",
     "dev-reload-dependencies.mjs",
     "dev-reload-preflight.mjs",
     "dev-instance-provenance.mjs",

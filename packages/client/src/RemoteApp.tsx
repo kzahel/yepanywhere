@@ -112,6 +112,7 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
     backendReloadSafetyKnown,
     reloadBlocked,
     reloadFailure,
+    manualRestartNotice,
   } = useReloadNotifications();
   const isSessionDetailRoute = /\/sessions\/[^/]+/.test(location.pathname);
   const canAdministerHost = useCanAdministerHost();
@@ -131,7 +132,10 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
           relayUsername={currentRelayUsername}
         />
       )}
-      <ReloadBannerStack avoidSessionComposer={isSessionDetailRoute}>
+      <ReloadBannerStack
+        avoidSessionComposer={isSessionDetailRoute}
+        reserveMobileSpace={visibleReloads.backend && !!manualRestartNotice}
+      >
         {visibleReloads.backend && (
           <ReloadBanner
             target="backend"
@@ -146,6 +150,7 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
             safeRestartMutating={safeRestartMutating}
             reloadBlocked={reloadBlocked}
             reloadFailure={reloadFailure}
+            manualRestartNotice={manualRestartNotice}
           />
         )}
         {visibleReloads.frontend && (

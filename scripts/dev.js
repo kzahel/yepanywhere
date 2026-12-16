@@ -41,6 +41,7 @@ import {
 } from "./provider-process-identity.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 import { prepareBuiltClient } from "./dev-built-client.mjs";
+import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
 import {
   checkDevDependencyDrift,
   shouldSkipDevReloadPreflight,
@@ -198,6 +199,9 @@ const env = {
   NO_BACKEND_RELOAD: backendWatch ? "" : "true",
   NO_FRONTEND_RELOAD: noFrontendReload ? "true" : "",
   YEP_PROVIDER_HOST_ENABLED: String(providerHostPolicyEnabled),
+  YEP_DEV_WRAPPER_IDENTITY: readDevRuntimeSource(rootDir, "wrapper")
+    .dependencySha256,
+  YEP_DEV_PROVIDER_HOST_OWNERSHIP: "none",
   // Pass vite port to both server and client for consistency
   VITE_PORT: String(vitePort),
 };
@@ -454,8 +458,9 @@ function spawnManaged(command, childArgs, options) {
   });
 }
 
-function configureProviderHostEnvironment(connection) {
+function configureProviderHostEnvironment(connection, ownership = "external") {
   if (!providerHostPaths) return;
+  env.YEP_DEV_PROVIDER_HOST_OWNERSHIP = ownership;
   env.YEP_PROVIDER_RUNTIME_DIR = providerHostPaths.runtimeDir;
   env.YEP_PROVIDER_RUNTIME_SOCKET = connection.descriptor.controlSocketPath;
   env.YEP_PROVIDER_RUNTIME_TOKEN = connection.token;
@@ -584,7 +589,7 @@ async function startProviderRuntimeHost() {
       `Provider runtime host did not publish a usable descriptor (${discovery.state})`,
     );
   }
-  configureProviderHostEnvironment(discovery);
+  configureProviderHostEnvironment(discovery, "wrapper");
 
   host.on("message", (message) => {
     if (message?.type === "runtimeLaunched") {

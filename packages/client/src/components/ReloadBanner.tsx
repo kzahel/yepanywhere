@@ -1,5 +1,6 @@
 import type {
   DevReloadFailure,
+  DevManualRestartNotice,
   SafeRestartBlocker,
   SafeRestartPreservedWork,
   SafeRestartState,
@@ -8,6 +9,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
 import styles from "./ReloadBanner.module.css";
+import { DevManualRestartText } from "./DevManualRestartText";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 
@@ -37,14 +39,17 @@ interface Props {
   safeRestartMutating?: boolean;
   reloadBlocked?: boolean;
   reloadFailure?: DevReloadFailure;
+  manualRestartNotice?: DevManualRestartNotice;
 }
 
 export function ReloadBannerStack({
   children,
   avoidSessionComposer = false,
+  reserveMobileSpace = false,
 }: {
   children: ReactNode;
   avoidSessionComposer?: boolean;
+  reserveMobileSpace?: boolean;
 }) {
   const stackRef = useRef<HTMLDivElement>(null);
 
@@ -53,7 +58,28 @@ export function ReloadBannerStack({
     if (!stack) return;
 
     let animationFrame: number | null = null;
+    let reservedInset = "";
+    const viewportStyle = stack.ownerDocument.documentElement.style;
+    const updateMobileInset = (inset: string) => {
+      if (inset === reservedInset) return;
+      reservedInset = inset;
+      if (inset)
+        viewportStyle.setProperty("--reload-banner-mobile-inset", inset);
+      else viewportStyle.removeProperty("--reload-banner-mobile-inset");
+    };
     const updatePlacement = () => {
+      // A wrapped mobile notice needs space above the navigation and its inputs.
+      if (
+        reserveMobileSpace &&
+        window.innerWidth <= 600 &&
+        stack.firstElementChild
+      ) {
+        updateMobileInset(
+          `${Math.ceil(stack.getBoundingClientRect().bottom) + 8}px`,
+        );
+        return;
+      }
+      updateMobileInset("");
       // The empty stack stays mounted for future notices. Measuring it after
       // composer mutations would force page layout on ordinary typing.
       if (!stack.firstElementChild) return;
@@ -97,7 +123,7 @@ export function ReloadBannerStack({
       );
     };
     const schedulePlacement = () => {
-      if (!stack.firstElementChild) return;
+      if (!stack.firstElementChild && !reservedInset) return;
       if (animationFrame !== null) {
         window.cancelAnimationFrame(animationFrame);
       }
@@ -135,11 +161,12 @@ export function ReloadBannerStack({
       if (animationFrame !== null) {
         window.cancelAnimationFrame(animationFrame);
       }
+      updateMobileInset("");
       window.removeEventListener("resize", schedulePlacement);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [avoidSessionComposer]);
+  }, [avoidSessionComposer, reserveMobileSpace]);
 
   return (
     // `reload-banner-stack` stays literal: the placement effect above and
@@ -177,6 +204,7 @@ export function ReloadBanner({
   safeRestartMutating = false,
   reloadBlocked = false,
   reloadFailure,
+  manualRestartNotice,
 }: Props) {
   const { t } = useI18n();
   const [reloadPending, setReloadPending] = useState(false);
@@ -396,6 +424,11 @@ export function ReloadBanner({
           {showWarning && (
             <span className={styles.warningDetail}>{warningDetail}</span>
           )}
+        </span>
+      )}
+      {target === "backend" && manualRestartNotice && (
+        <span className={styles.manualRestart}>
+          <DevManualRestartText notice={manualRestartNotice} />
         </span>
       )}
     </Banner>

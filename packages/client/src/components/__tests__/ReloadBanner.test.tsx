@@ -56,10 +56,14 @@ describe("ReloadBanner", () => {
     renderBanner({
       unsafeToRestart: true,
       interruptibleSessionCount: 1,
+      manualRestartNotice: { components: ["wrapper"], ownership: "wrapper" },
       onReload,
       onDismiss,
     });
 
+    expect(screen.getByRole("status").textContent).toContain(
+      "Dev wrapper changed. Restart manually.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Reload Now" }));
 
     expect(onReload).toHaveBeenCalledTimes(1);
@@ -132,6 +136,10 @@ describe("ReloadBanner", () => {
     const onRestartWhenSafe = vi.fn();
     const onDismiss = vi.fn();
     renderBanner({
+      manualRestartNotice: {
+        components: ["provider-host"],
+        ownership: "external",
+      },
       unsafeToRestart: true,
       interruptibleSessionCount: 1,
       onRestartWhenSafe,
@@ -234,15 +242,17 @@ describe("ReloadBanner", () => {
     ).toBeTruthy();
   });
 
-  it("does not show reload when safe for frontend reloads", () => {
+  it("omits backend guidance and safe reload on a frontend banner", () => {
     renderBanner({
       target: "frontend",
+      manualRestartNotice: { components: ["wrapper"], ownership: "wrapper" },
       onRestartWhenSafe: vi.fn(),
     });
 
     expect(
       screen.queryByRole("button", { name: "Reload When Safe" }),
     ).toBeNull();
+    expect(screen.queryByText(/Restart manually/)).toBeNull();
   });
 
   it("uses a compact message and a clear dismiss control", () => {
@@ -250,6 +260,7 @@ describe("ReloadBanner", () => {
     renderBanner({ onDismiss });
 
     expect(screen.getByText("Server changed")).toBeTruthy();
+    expect(screen.queryByText(/Restart manually/)).toBeNull();
     // A safe reload is the plain warning.
     expect(
       screen.getByRole("status").className.includes(bannerStyles.warning!),
@@ -343,6 +354,27 @@ describe("ReloadBanner", () => {
         ?.style.getPropertyValue("--reload-banner-stack-lift"),
     ).toBe("158px");
     unmount();
+  });
+
+  it("reserves space on mobile only while the expanded notice is showing", () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(375);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      rect(8, 8, 359, 82),
+    );
+    const viewportStyle = document.documentElement.style;
+    const view = (expanded: boolean) => (
+      <ReloadBannerStack reserveMobileSpace={expanded}>
+        <div>Reload notice</div>
+      </ReloadBannerStack>
+    );
+    const { rerender } = render(view(true));
+    expect(viewportStyle.getPropertyValue("--reload-banner-mobile-inset")).toBe(
+      "98px",
+    );
+    rerender(view(false));
+    expect(viewportStyle.getPropertyValue("--reload-banner-mobile-inset")).toBe(
+      "",
+    );
   });
 
   it("lifts above a session composer when the corner would cover a control", () => {

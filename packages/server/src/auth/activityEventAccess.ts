@@ -51,6 +51,7 @@ export function limitedActivityEvent(
     // YA's own source files, network binding, browser tabs, worker counts.
     case "file-change":
     case "source-change":
+    case "dev-manual-restart-changed":
     case "network-binding-changed":
     case "browser-tab-connected":
     case "browser-tab-disconnected":

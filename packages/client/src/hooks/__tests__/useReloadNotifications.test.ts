@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
+import type {
+  DevDependencyDrift,
+  DevManualRestartNotice,
+} from "@yep-anywhere/shared/safe-restart";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchJSON } from "../../api/client";
@@ -523,6 +526,71 @@ describe("useReloadNotifications request shape", () => {
       (url) => url === "/dev/status",
     );
     expect(devStatusReads).toHaveLength(1);
+  });
+
+  it("keeps runtime staleness across a Hono reload and orders it ahead of a stale status reply", async () => {
+    const response = deferred<unknown>();
+    const fetchDefault = mockFetchJSON.getMockImplementation()!;
+    mockFetchJSON.mockImplementation((url, options) =>
+      url === "/dev/status"
+        ? (response.promise as never)
+        : fetchDefault(url, options),
+    );
+    const shell = renderHook(() => useReloadNotifications());
+    await waitFor(() =>
+      expect(mockFetchJSON).toHaveBeenCalledWith("/dev/status"),
+    );
+    const manualRestartNotice: DevManualRestartNotice = {
+      components: ["provider-host"],
+      ownership: "external",
+    };
+    await act(async () => {
+      activityBus.emitLocal("dev-manual-restart-changed", {
+        type: "dev-manual-restart-changed",
+        manualRestartNotice,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    await act(async () => {
+      response.resolve({ noBackendReload: true, backendDirty: false });
+    });
+    await waitFor(() =>
+      expect(shell.result.current.backendReloadSafetyKnown).toBe(true),
+    );
+    const settings = renderHook(() => useReloadNotifications());
+    expect(shell.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    expect(settings.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    expect(shell.result.current.pendingReloads.backend).toBe(false);
+    expect(shell.result.current.reloadBlocked).toBe(false);
+
+    await act(async () => {
+      activityBus.emitLocal("source-change", {
+        type: "source-change",
+        target: "backend",
+        files: ["server.ts"],
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    await act(async () => {
+      activityBus.emitLocal("backend-reloaded", undefined);
+    });
+    expect(shell.result.current.pendingReloads.backend).toBe(false);
+    expect(settings.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    await act(async () => {
+      activityBus.emitLocal("dev-manual-restart-changed", {
+        type: "dev-manual-restart-changed",
+        manualRestartNotice: null,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(settings.result.current.manualRestartNotice).toBeUndefined();
   });
 
   it("serves later mounted consumers from the app shell's acquisition", async () => {

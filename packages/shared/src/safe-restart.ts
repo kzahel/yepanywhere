@@ -30,6 +30,17 @@ export interface DevDependencyDrift {
   hint: string;
 }
 
+export interface DevManualRestartNotice {
+  components: ("wrapper" | "provider-host")[];
+  ownership: "wrapper" | "external";
+}
+
+export interface DevManualRestartChangedEvent {
+  type: "dev-manual-restart-changed";
+  manualRestartNotice: DevManualRestartNotice | null;
+  timestamp: string;
+}
+
 export interface SafeRestartBlocker {
   type: SafeRestartBlockerType;
   count: number;

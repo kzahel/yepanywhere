@@ -1,4 +1,7 @@
-import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
+import type {
+  DevDependencyDrift,
+  DevManualRestartChangedEvent,
+} from "@yep-anywhere/shared/safe-restart";
 /**
  * Simple in-memory pub/sub event bus for file change and session status events.
  */
@@ -379,6 +382,7 @@ export type BusEvent =
   | SessionStatusEvent
   | SessionCreatedEvent
   | SourceChangeEvent
+  | DevManualRestartChangedEvent
   | BackendReloadedEvent
   | SessionSeenEvent
   | ProcessStateEvent

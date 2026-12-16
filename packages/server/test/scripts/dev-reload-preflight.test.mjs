@@ -231,6 +231,7 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
   await mkdir(dist, { recursive: true });
   for (const path of [
     "dev-reload-dependencies.ts",
+    "yaModuleEnv.ts",
     "watcher/DevDependencyWatcher.ts",
   ]) {
     const source = await readFile(
@@ -257,6 +258,8 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
     }
     if (path === "dev-reload-dependencies.ts") {
       await writeFile(join(dist, "dev-reload-dependencies.mjs"), outputText);
+    } else if (path === "yaModuleEnv.ts") {
+      await writeFile(join(dist, "yaModuleEnv.js"), outputText);
     }
   }
   await exec(
@@ -269,8 +272,10 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
     import { pathToFileURL } from "node:url";
     const adapter = await import(pathToFileURL(process.argv[1]).href);
     await adapter.initializeDevDependencyDrift();
+    await adapter.initializeDevManualRestart();
     assert.equal(adapter.getDevReloadSourceRoot(), undefined);
     assert.equal(adapter.getDevDependencyDrift(), undefined);
+    assert.equal(adapter.getDevManualRestartStatus(), undefined);
   `,
       join(dist, "dev-reload-dependencies.mjs"),
     ],
@@ -278,6 +283,27 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
       env: { ...process.env, YEP_DEV_SOURCE_ROOT: directory },
     },
   );
+});
+
+it("reads the wrapper fingerprint after the server harvests its private environment", async () => {
+  const { getDevManualRestartStatus, initializeDevManualRestart } =
+    await import("../../src/dev-reload-dependencies.js");
+  const { harvestYaModuleEnv } = await import("../../src/yaModuleEnv.js");
+  const previous = process.env.YEP_DEV_SOURCE_ROOT;
+  process.env.YEP_DEV_SOURCE_ROOT = root;
+  try {
+    harvestYaModuleEnv({
+      YEP_DEV_WRAPPER_IDENTITY: "previous-wrapper-fingerprint",
+    });
+    await initializeDevManualRestart();
+    expect(getDevManualRestartStatus()?.notice).toEqual({
+      components: ["wrapper"],
+      ownership: "wrapper",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.YEP_DEV_SOURCE_ROOT;
+    else process.env.YEP_DEV_SOURCE_ROOT = previous;
+  }
 });
 
 it("observes an install that creates and replaces the watched metadata", async () => {

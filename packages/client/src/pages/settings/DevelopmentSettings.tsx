@@ -15,6 +15,7 @@ import {
   setMultiHostWorkspaceEnabled,
   useMultiHostWorkspaceEnabled,
 } from "../../hooks/useMultiHostWorkspacePreference";
+import { DevManualRestartText } from "../../components/DevManualRestartText";
 import { useReloadNotifications } from "../../hooks/useReloadNotifications";
 import { useSchemaValidation } from "../../hooks/useSchemaValidation";
 import { useServerSettings } from "../../hooks/useServerSettings";
@@ -89,6 +90,7 @@ export function DevelopmentSettings() {
     reloadBackend,
     reloadBlocked,
     reloadFailure,
+    manualRestartNotice,
     unsafeToRestart,
     interruptibleSessionCount,
     queuedSessionMessageCount,
@@ -396,6 +398,14 @@ export function DevelopmentSettings() {
                 {reloadProblem && (
                   <Banner tone="warning" role="none" compact>
                     {reloadProblem}
+                  </Banner>
+                )}
+                {manualRestartNotice && (
+                  <Banner tone="warning" role="none" compact>
+                    <DevManualRestartText
+                      notice={manualRestartNotice}
+                      showHint
+                    />
                   </Banner>
                 )}
                 {unsafeToRestart && (
