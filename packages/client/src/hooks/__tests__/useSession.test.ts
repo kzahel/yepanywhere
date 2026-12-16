@@ -1981,9 +1981,16 @@ describe("useSession completion reconciliation", () => {
     expect(activity().shouldSuppressCurrentTurnOrphans).toBe(false);
   });
 
-  it("moves stale liveness to live on user-visible stream progress", () => {
+  it("advances visible liveness without losing provider-reported waits", () => {
     const eventStart = new Date("2026-04-24T01:00:00.000Z");
     vi.setSystemTime(eventStart);
+    const providerRetention = {
+      retained: false,
+      reasons: [],
+      foregroundWaits: [
+        { id: "tool", kind: "shell", label: "sleep 600", source: "acp" },
+      ],
+    } satisfies NonNullable<SessionLivenessSnapshot["providerRetention"]>;
     const { result } = renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {
         owner: "self",
@@ -2000,6 +2007,7 @@ describe("useSession completion reconciliation", () => {
           lastVerifiedProgressAt: "2026-04-24T00:00:00.000Z",
           silenceMs: 3_600_000,
           derivedStatus: "long-silent-unverified",
+          providerRetention,
         }),
       });
       settleStreamDispatch();
@@ -2032,10 +2040,11 @@ describe("useSession completion reconciliation", () => {
       evidence: expect.arrayContaining(["stream_event"]),
       lastRawProviderEventSource: "stream_event",
       silenceMs: 0,
+      providerRetention,
     });
   });
 
-  it("gates stream-progress liveness and publishes the trailing event", () => {
+  it("publishes trailing progress from assistant snapshots with a fixed transcript timestamp", () => {
     const eventStart = new Date("2026-04-24T01:00:00.000Z");
     vi.setSystemTime(eventStart);
     const { result } = renderHook(() =>
@@ -2044,25 +2053,26 @@ describe("useSession completion reconciliation", () => {
         processId: "proc-1",
       }),
     );
-    const sendVisibleDelta = () =>
+    const sendSnapshot = (
+      content: string | [{ type: "thinking"; thinking: string }],
+    ) =>
       sessionStreamHandler?.({
         eventType: "message",
-        type: "stream_event",
-        event: {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: "x" },
-        },
+        type: "assistant",
+        uuid: "agy-streamed-block",
+        timestamp: "2026-04-24T00:59:00.000Z",
+        _isStreaming: true,
+        message: { role: "assistant", content },
       });
 
-    act(sendVisibleDelta);
+    act(() => sendSnapshot("Initial output"));
     expect(result.current.sessionLiveness?.lastVerifiedProgressAt).toBe(
       eventStart.toISOString(),
     );
 
     act(() => {
       vi.advanceTimersByTime(499);
-      sendVisibleDelta();
+      sendSnapshot([{ type: "thinking", thinking: "Still reasoning" }]);
     });
     expect(result.current.sessionLiveness?.lastVerifiedProgressAt).toBe(
       eventStart.toISOString(),
@@ -2075,9 +2085,11 @@ describe("useSession completion reconciliation", () => {
       new Date(eventStart.getTime() + 499).toISOString(),
     );
 
+    expect(result.current.sessionLiveness?.lastRawProviderEventAt).toBeNull();
+
     act(() => {
       settleStreamDispatch();
-      sendVisibleDelta();
+      sendSnapshot("More output");
       vi.advanceTimersByTime(500);
     });
     expect(result.current.sessionLiveness?.lastVerifiedProgressAt).toBe(

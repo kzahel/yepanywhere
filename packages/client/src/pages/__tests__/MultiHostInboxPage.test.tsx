@@ -235,14 +235,13 @@ describe("MultiHostInboxPage", () => {
           isStarred: true,
           providerPhase: {
             phase: "waiting",
-            work: [
-              {
-                id: "w1",
-                kind: "shell",
-                label: "pnpm test",
-                source: "test",
-              },
-            ],
+            workCount: 4,
+            work: ["pnpm test", "pnpm lint", "pnpm typecheck"].map((label) => ({
+              id: label,
+              kind: "shell",
+              label,
+              source: "test",
+            })),
           },
           modelConfig: { provider: "claude", model: "claude-opus-5-5" },
           providerRuntimeStatus: {
@@ -278,7 +277,7 @@ describe("MultiHostInboxPage", () => {
       /5\.5/,
     );
     expect(row.querySelector('[data-phase="waiting"]')).toBeTruthy();
-    expect(row.querySelector("[data-provider-phase-pill]")).toBeTruthy();
+    expect(within(row).getByText("4 tasks · pnpm test")).toBeTruthy();
     expect(
       within(row).getByTestId("inbox-provider-runtime-status"),
     ).toBeTruthy();

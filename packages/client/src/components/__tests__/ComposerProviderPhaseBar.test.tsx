@@ -1,4 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import type {
   ProviderWorkItem,
   SessionLivenessSnapshot,
@@ -51,7 +58,7 @@ const devEnvWait: ProviderWorkItem = {
   source: "acp",
 };
 
-function pendingBash(command: string, timestamp: string): RenderItem[] {
+function pendingBash(command: string, timestamp?: string): RenderItem[] {
   return [
     { type: "user_prompt", id: "u1", content: "go", sourceMessages: [] },
     {
@@ -118,24 +125,31 @@ describe("ComposerProviderPhaseBar", () => {
     act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS - 10_001));
     expect(bar()).toBeNull();
     act(() => vi.advanceTimersByTime(1));
-    expect(bar()?.getAttribute("data-composer-provider-phase")).toBe(
-      "waiting",
-    );
+    expect(bar()?.getAttribute("data-composer-provider-phase")).toBe("waiting");
     expect(screen.getByText("Waiting on")).toBeTruthy();
     expect(screen.getByText("4m · run_command")).toBeTruthy();
 
-    rerenderBar({
-      sessionLiveness: { ...waiting, lastProviderMessageAt: iso(20_000) },
-    });
+    const withProviderMessage = {
+      ...waiting,
+      lastProviderMessageAt: iso(20_000),
+    };
+    rerenderBar({ sessionLiveness: withProviderMessage });
     expect(bar()).toBeNull();
-    act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS));
+
+    act(() => vi.advanceTimersByTime(10_000));
+    const withStreamProgress = {
+      ...withProviderMessage,
+      lastVerifiedProgressAt: iso(30_000),
+    };
+    rerenderBar({ sessionLiveness: withStreamProgress });
+    act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS - 1));
+    expect(bar()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
     expect(bar()).not.toBeNull();
 
-    // The wait resolving clears the bar without waiting for output.
     rerenderBar({
       sessionLiveness: {
-        ...waiting,
-        lastProviderMessageAt: iso(20_000),
+        ...withStreamProgress,
         providerRetention: { retained: false, reasons: [] },
       },
     });
@@ -157,35 +171,35 @@ describe("ComposerProviderPhaseBar", () => {
     expect(bar()).toBeNull();
   });
 
-  it("shows retained background work after an ended turn", () => {
-    renderBar({
-      canStopOwnedProcess: false,
-      sessionLiveness: liveness({
-        state: "idle",
-        derivedStatus: "verified-idle",
-        activeWorkKind: "none",
-        lastStateChangeAt: iso(-60_000),
-        providerRetention: {
-          retained: true,
-          reasons: ["background-tasks"],
-          backgroundWork: [
-            {
-              id: "bg-1",
-              kind: "shell",
-              label: "dev server",
-              command: "pnpm dev",
-              startedAt: iso(-12 * 60_000),
-              source: "background_tasks_changed",
-            },
-          ],
-        },
-      }),
+  it("starts the background quiet period at idle and clears when retention ends", () => {
+    const retention = {
+      retained: true,
+      reasons: ["background-tasks"],
+      backgroundWork: [devEnvWait],
+    };
+    const idle = liveness({
+      state: "idle",
+      derivedStatus: "verified-waiting-provider",
+      lastProviderMessageAt: iso(-60_000),
+      providerRetention: retention,
     });
-    expect(bar()?.getAttribute("data-composer-provider-phase")).toBe(
-      "background",
-    );
+    const { rerenderBar } = renderBar({
+      canStopOwnedProcess: false,
+      sessionLiveness: idle,
+    });
+
+    expect(screen.queryByText("Still running")).toBeNull();
+    act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS));
     expect(screen.getByText("Still running")).toBeTruthy();
-    expect(screen.getByText("12m · dev server")).toBeTruthy();
+
+    rerenderBar({
+      sessionLiveness: {
+        ...idle,
+        derivedStatus: "verified-idle",
+        providerRetention: { ...retention, retained: false },
+      },
+    });
+    expect(bar()).toBeNull();
   });
 
   it("expands to list every item with its full command", () => {
@@ -196,39 +210,82 @@ describe("ComposerProviderPhaseBar", () => {
       startedAt: iso(-2 * 60_000),
       source: "task_started",
     };
+    const command = "sleep 600";
+    const shell = { ...devEnvWait, label: command, command };
     renderBar({
       sessionLiveness: liveness({
         lastStateChangeAt: iso(-60_000),
         providerRetention: {
           retained: false,
           reasons: [],
-          foregroundWaits: [devEnvWait, second],
+          foregroundWaits: [shell, second],
         },
       }),
     });
     const toggle = screen.getByRole("button", { expanded: false });
-    expect(screen.getByText("4m · 2 tasks · run_command")).toBeTruthy();
+    expect(toggle.textContent).toContain(`2 tasks · ${shell.command}`);
     expect(screen.queryByRole("list")).toBeNull();
+    const details = document.getElementById(
+      toggle.getAttribute("aria-controls") ?? "",
+    );
+    expect(details?.hidden).toBe(true);
 
     fireEvent.click(toggle);
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(2);
-    expect(items[0]?.textContent).toContain(devEnvWait.command);
-    expect(items[0]?.textContent).toContain("started 4m ago · shell");
+    const shellRow = within(items[0]!);
+    expect(shellRow.getByRole("code").textContent).toBe(command);
+    expect(shellRow.getAllByText(command)).toHaveLength(1);
+    expect(shellRow.getByText(/started 4m ago · shell/)).toBeTruthy();
     expect(items[1]?.textContent).toContain("Explore the repo");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(details?.hidden).toBe(true);
   });
 
-  it("falls back to the pending tool call when no waits are reported", () => {
-    renderBar({
-      activityRenderItems: pendingBash("sleep 600", iso(-45_000)),
-      sessionLiveness: liveness({ lastStateChangeAt: iso(-50_000) }),
+  it("shows an undated pending call after observing it for the quiet window", () => {
+    renderBar({ activityRenderItems: pendingBash("sleep 600") });
+    act(() => vi.advanceTimersByTime(QUIET_STATUS_AFTER_MS - 1));
+    expect(bar()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    fireEvent.click(screen.getByRole("button", { name: /Waiting on.*Bash/ }));
+    expect(screen.getByRole("code").textContent).toBe("sleep 600");
+  });
+
+  it("uses a dated pending call across a steer within the live provider turn", () => {
+    const prompt = (id: string, offset: number): RenderItem => ({
+      type: "user_prompt",
+      id,
+      content: id,
+      sourceMessages: [{ type: "user", timestamp: iso(offset) }],
     });
-    expect(bar()?.getAttribute("data-composer-provider-phase")).toBe(
-      "waiting",
+    const runCommand = (id: string, offset: number): RenderItem => ({
+      type: "tool_call",
+      id,
+      toolName: "run_command",
+      toolInput: { CommandLine: id },
+      status: "pending",
+      sourceMessages: [{ type: "assistant", timestamp: iso(offset) }],
+    });
+    const activityRenderItems = [
+      prompt("Earlier request", -120_000),
+      runCommand("Orphaned tool", -119_000),
+      prompt("Start current turn", -61_000),
+      runCommand("sleep 600", -55_000),
+      prompt("Steer current turn", -35_000),
+    ];
+    const { rerenderBar } = renderBar({ activityRenderItems });
+    expect(bar()).toBeNull();
+
+    rerenderBar({
+      sessionLiveness: liveness({ lastStateChangeAt: iso(-60_000) }),
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Waiting on.*run_command/ }),
     );
-    fireEvent.click(screen.getByRole("button", { expanded: false }));
-    expect(screen.getByRole("listitem").textContent).toContain("sleep 600");
+    expect(screen.getByRole("code").textContent).toBe("sleep 600");
   });
 });
 
@@ -273,6 +330,5 @@ describe("deriveComposerProviderPhase", () => {
       items,
     });
     expect(phase?.phase).toBe("background");
-    expect(phase?.workCount).toBe(1);
   });
 });

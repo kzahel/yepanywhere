@@ -222,43 +222,39 @@ function awayRecapEnabled(
   return sessionIsLive || mode === "fork";
 }
 
-function hasUserVisibleStreamProgress(
-  streamEvent: Record<string, unknown>,
-): boolean {
-  // "user-visible liveness": only content chunks that can render visible text/thinking
-  // count as actual progress for stale->live transition.
-  const eventType = streamEvent.type;
-  if (typeof eventType !== "string") {
-    return false;
-  }
+type StreamProgressSource = "stream_event" | "streamed-assistant";
 
-  if (eventType === "content_block_delta") {
-    const delta = streamEvent.delta;
-    if (!delta || typeof delta !== "object") {
-      return false;
-    }
-    const text = (delta as Record<string, unknown>).text;
-    const thinking = (delta as Record<string, unknown>).thinking;
-    return (
-      (typeof text === "string" && text.length > 0) ||
-      (typeof thinking === "string" && thinking.length > 0)
-    );
-  }
+function hasTextOrThinking(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const { text, thinking } = block as Record<string, unknown>;
+  return (
+    (typeof text === "string" && text.length > 0) ||
+    (typeof thinking === "string" && thinking.length > 0)
+  );
+}
 
-  if (eventType === "content_block_start") {
-    const contentBlock = streamEvent.content_block;
-    if (!contentBlock || typeof contentBlock !== "object") {
-      return false;
-    }
-    const text = (contentBlock as Record<string, unknown>).text;
-    const thinking = (contentBlock as Record<string, unknown>).thinking;
-    return (
-      (typeof text === "string" && text.length > 0) ||
-      (typeof thinking === "string" && thinking.length > 0)
-    );
+function visibleStreamProgressSource(
+  message: Record<string, unknown>,
+): StreamProgressSource | null {
+  if (message.type === "assistant" && message._isStreaming === true) {
+    const content = (message.message as Message["message"] | undefined)
+      ?.content;
+    const visible =
+      typeof content === "string"
+        ? content.length > 0
+        : Array.isArray(content) && content.some(hasTextOrThinking);
+    return visible ? "streamed-assistant" : null;
   }
-
-  return false;
+  if (message.type !== "stream_event") return null;
+  const event = message.event as Record<string, unknown> | undefined;
+  if (event?.type === "content_block_delta" && hasTextOrThinking(event.delta))
+    return "stream_event";
+  if (
+    event?.type === "content_block_start" &&
+    hasTextOrThinking(event.content_block)
+  )
+    return "stream_event";
+  return null;
 }
 
 function getKnownStreamPayloadChars(data: Record<string, unknown>): number {
@@ -691,11 +687,11 @@ export function useSession(
   });
   const streamProgressLivenessRef = useRef<{
     lastUpdateMs: number;
-    pendingObservedAtMs: number | null;
+    pending: { atMs: number; source: StreamProgressSource } | null;
     timer: ReturnType<typeof setTimeout> | null;
   }>({
     lastUpdateMs: Number.NEGATIVE_INFINITY,
-    pendingObservedAtMs: null,
+    pending: null,
     timer: null,
   });
 
@@ -730,94 +726,82 @@ export function useSession(
     }
   }, []);
 
-  const buildStreamProgressLiveness = useCallback(
-    (nowMs: number, previous: SessionLivenessSnapshot | null) => {
-      const now = new Date(nowMs).toISOString();
-      const previousEvidence = previous?.evidence ?? [];
-      const evidence = Array.from(
-        new Set([...previousEvidence, "stream_event"]),
-      );
-
-      return {
-        checkedAt: now,
-        derivedStatus: "verified-progressing" as const,
-        activeWorkKind: previous?.activeWorkKind ?? "agent-turn",
-        state: previous?.state ?? "in-turn",
-        evidence,
-        lastProviderMessageAt: previous?.lastProviderMessageAt ?? null,
-        lastRawProviderEventAt: now,
-        lastRawProviderEventSource: "stream_event",
-        lastStateChangeAt: previous?.lastStateChangeAt ?? now,
-        lastVerifiedProgressAt: now,
-        lastVerifiedIdleAt: previous?.lastVerifiedIdleAt ?? null,
-        lastLivenessProbeAt: previous?.lastLivenessProbeAt ?? null,
-        lastLivenessProbeStatus: previous?.lastLivenessProbeStatus ?? null,
-        lastLivenessProbeSource: previous?.lastLivenessProbeSource ?? null,
-        ...(previous?.lastLivenessProbeDetail
-          ? { lastLivenessProbeDetail: previous.lastLivenessProbeDetail }
-          : {}),
-        silenceMs: 0,
-        longSilenceThresholdMs:
-          previous?.longSilenceThresholdMs ??
-          FALLBACK_STREAM_LONG_SILENCE_THRESHOLD_MS,
-        processAlive: previous?.processAlive ?? true,
-        queueDepth: previous?.queueDepth ?? 0,
-        deferredQueueDepth: previous?.deferredQueueDepth ?? 0,
-      };
-    },
-    [],
-  );
-
   const publishStreamProgressLiveness = useCallback(
-    (observedAtMs: number) => {
-      const ref = streamProgressLivenessRef.current;
-      ref.lastUpdateMs = Date.now();
+    (atMs: number, source: StreamProgressSource) => {
+      streamProgressLivenessRef.current.lastUpdateMs = Date.now();
       setSessionLiveness((previous) => {
         const previousProgressMs = Date.parse(
           previous?.lastVerifiedProgressAt ?? previous?.checkedAt ?? "",
         );
         if (
           previous?.derivedStatus === "verified-progressing" &&
-          Number.isFinite(previousProgressMs) &&
-          previousProgressMs >= observedAtMs
+          previousProgressMs >= atMs
         ) {
           return previous;
         }
-        return buildStreamProgressLiveness(observedAtMs, previous);
+        const now = new Date(atMs).toISOString();
+        return {
+          activeWorkKind: "agent-turn",
+          state: "in-turn",
+          lastProviderMessageAt: null,
+          lastRawProviderEventAt: null,
+          lastRawProviderEventSource: null,
+          lastVerifiedIdleAt: null,
+          lastLivenessProbeAt: null,
+          lastLivenessProbeStatus: null,
+          lastLivenessProbeSource: null,
+          longSilenceThresholdMs: FALLBACK_STREAM_LONG_SILENCE_THRESHOLD_MS,
+          processAlive: true,
+          queueDepth: 0,
+          deferredQueueDepth: 0,
+          ...previous,
+          ...(source === "stream_event" && {
+            lastRawProviderEventAt: now,
+            lastRawProviderEventSource: source,
+          }),
+          lastStateChangeAt: previous?.lastStateChangeAt ?? now,
+          checkedAt: now,
+          derivedStatus: "verified-progressing",
+          evidence: [...new Set([...(previous?.evidence ?? []), source])],
+          lastVerifiedProgressAt: now,
+          silenceMs: 0,
+        };
       });
     },
-    [buildStreamProgressLiveness],
+    [],
   );
 
-  const noteStreamProgressLiveness = useCallback(() => {
-    noteLifecycleObservation();
-    const observedAtMs = Date.now();
-    const ref = streamProgressLivenessRef.current;
-    const elapsedMs = observedAtMs - ref.lastUpdateMs;
-    if (elapsedMs < 0 || elapsedMs >= STREAM_LIVENESS_UPDATE_MS) {
-      if (ref.timer) {
-        clearTimeout(ref.timer);
-        ref.timer = null;
-      }
-      ref.pendingObservedAtMs = null;
-      publishStreamProgressLiveness(observedAtMs);
-      return;
-    }
-
-    // Gate before enqueueing React state, but retain one trailing observation.
-    // A provider burst gets one timer, and silence cannot strand its final state.
-    ref.pendingObservedAtMs = observedAtMs;
-    if (!ref.timer) {
-      ref.timer = setTimeout(() => {
-        const pendingObservedAtMs = ref.pendingObservedAtMs;
-        ref.pendingObservedAtMs = null;
-        ref.timer = null;
-        if (pendingObservedAtMs !== null) {
-          publishStreamProgressLiveness(pendingObservedAtMs);
+  const noteStreamProgressLiveness = useCallback(
+    (source: StreamProgressSource) => {
+      noteLifecycleObservation();
+      const atMs = Date.now();
+      const ref = streamProgressLivenessRef.current;
+      const elapsedMs = atMs - ref.lastUpdateMs;
+      if (elapsedMs < 0 || elapsedMs >= STREAM_LIVENESS_UPDATE_MS) {
+        if (ref.timer) {
+          clearTimeout(ref.timer);
+          ref.timer = null;
         }
-      }, STREAM_LIVENESS_UPDATE_MS - elapsedMs);
-    }
-  }, [noteLifecycleObservation, publishStreamProgressLiveness]);
+        ref.pending = null;
+        publishStreamProgressLiveness(atMs, source);
+        return;
+      }
+
+      // Keep the last visible update even if the stream stops before the next slot.
+      ref.pending = { atMs, source };
+      if (!ref.timer) {
+        ref.timer = setTimeout(() => {
+          const pending = ref.pending;
+          ref.pending = null;
+          ref.timer = null;
+          if (pending) {
+            publishStreamProgressLiveness(pending.atMs, pending.source);
+          }
+        }, STREAM_LIVENESS_UPDATE_MS - elapsedMs);
+      }
+    },
+    [noteLifecycleObservation, publishStreamProgressLiveness],
+  );
 
   useEffect(() => {
     return () => {
@@ -1991,20 +1975,16 @@ export function useSession(
         const msgRole = sdkMessage.role as Message["role"] | undefined;
         const isLiveStreamingUpdate =
           msgType === "stream_event" || sdkMessage._isStreaming === true;
-        const hasUserVisibleLiveness =
-          msgType === "stream_event" &&
-          hasUserVisibleStreamProgress(
-            (sdkMessage.event as Record<string, unknown>) ?? {},
-          );
+        const progressSource = isLiveStreamingUpdate
+          ? visibleStreamProgressSource(sdkMessage)
+          : null;
 
         // Track stream activity for engagement/freshness UI. Queue state,
         // status, and full user/assistant messages stay immediate; live
         // token/delta freshness is coalesced.
         noteStreamActivity(!isLiveStreamingUpdate);
 
-        if (hasUserVisibleLiveness) {
-          noteStreamProgressLiveness();
-        }
+        if (progressSource) noteStreamProgressLiveness(progressSource);
 
         // Handle stream_event messages (partial content from streaming API)
         // Delegate to useStreamingContent hook

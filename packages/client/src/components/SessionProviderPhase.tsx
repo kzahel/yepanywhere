@@ -35,13 +35,14 @@ export function SessionProviderPhaseMark({
 
 /**
  * The meta-line pill naming what a waiting or background session holds.
- * Times lead so truncation removes the label, not the timer; ages are as of
- * the last row refresh, like the row's own timestamp.
+ * Times lead the label so they remain visible when space is tight.
  */
 export function SessionProviderPhasePill({
   providerPhase,
+  showTooltip = true,
 }: {
   providerPhase: SessionProviderPhase;
+  showTooltip?: boolean;
 }) {
   const { t } = useI18n();
   if (providerPhase.phase === "generating") return null;
@@ -52,19 +53,24 @@ export function SessionProviderPhasePill({
     text = t("sessionProviderPhaseBackgroundWork");
   } else {
     const wake = first.until ? formatClockTime(first.until) : null;
-    // Ages do not tick, so a sub-minute age would only mislead.
-    const brief = first.startedAt ? formatBriefAge(first.startedAt) : null;
-    const age = brief === "0m" ? null : brief;
-    const parts =
-      first.kind === "sleep" && wake
-        ? [t("sessionProviderPhaseSleepingUntil", { time: wake })]
-        : [
-            wake ? t("sessionProviderPhaseWakesAt", { time: wake }) : age,
-            count > 1 ? t("sessionProviderPhaseTaskCount", { count }) : null,
-            first.label,
-          ];
-    text = parts.filter(Boolean).join(" · ");
+    const age = first.startedAt ? formatBriefAge(first.startedAt) : null;
+    const sleeping = first.kind === "sleep" && wake;
+    text = [
+      sleeping
+        ? t("sessionProviderPhaseSleepingUntil", { time: wake })
+        : wake
+          ? t("sessionProviderPhaseWakesAt", { time: wake })
+          : age === "0m"
+            ? null
+            : age,
+      count > 1 ? t("sessionProviderPhaseTaskCount", { count }) : null,
+      sleeping ? null : first.label,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
+  const extraCommand = first?.command && first.command !== first.label;
+  const tooltip = extraCommand ? `${text}\n${first.command}` : text;
   return (
     <Badge
       palette={
@@ -80,7 +86,7 @@ export function SessionProviderPhasePill({
       className={styles.pill}
       data-phase={providerPhase.phase}
       data-provider-phase-pill=""
-      tooltip={first?.command ? `${text}\n${first.command}` : text}
+      tooltip={showTooltip ? tooltip : undefined}
     >
       <span className={styles.pillText}>{text}</span>
     </Badge>

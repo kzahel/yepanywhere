@@ -63,35 +63,51 @@ export function ComposerProviderPhaseBar({
       sessionLiveness,
     ],
   );
+  const showPhase = providerPhase !== null;
   const lastMessageAtMs = useMemo(
-    () => lastRenderItemMessageAtMs(activityRenderItems),
-    [activityRenderItems],
+    () => (showPhase ? lastRenderItemMessageAtMs(activityRenderItems) : null),
+    [showPhase, activityRenderItems],
   );
-  const lastOutputAtMs = providerPhase
-    ? lastUserVisibleOutputAtMs({
+
+  if (!providerPhase) return null;
+  return (
+    <QuietProviderPhase
+      key={providerPhase.phase}
+      providerPhase={providerPhase}
+      outputAtMs={lastUserVisibleOutputAtMs({
         floorMs: parseTimestampMs(sessionLiveness?.lastStateChangeAt),
         lastMessageAtMs,
         liveness: sessionLiveness,
-      })
-    : null;
-  // The output time whose quiet threshold the owned timeout reached.
-  const [quietSinceMs, setQuietSinceMs] = useState<number | null>(null);
-  const isQuiet =
-    lastOutputAtMs !== null &&
-    (quietSinceMs === lastOutputAtMs ||
-      msUntilQuiet(lastOutputAtMs, Date.now()) === 0);
+      })}
+    />
+  );
+}
+
+function QuietProviderPhase({
+  providerPhase,
+  outputAtMs,
+}: {
+  providerPhase: ComposerProviderPhase;
+  outputAtMs: number | null;
+}) {
+  const [observedAtMs] = useState(Date.now);
+  const [checkedAtMs, setCheckedAtMs] = useState(observedAtMs);
+  const lastOutputAtMs = outputAtMs ?? observedAtMs;
+  const remainingMs = msUntilQuiet(lastOutputAtMs, checkedAtMs);
 
   useEffect(() => {
-    if (lastOutputAtMs === null || isQuiet) return;
+    if (remainingMs === 0) return;
+    // A skewed timestamp can exceed the browser's maximum timeout delay.
     const timeout = setTimeout(
-      () => setQuietSinceMs(lastOutputAtMs),
-      msUntilQuiet(lastOutputAtMs, Date.now()),
+      () => setCheckedAtMs(Date.now()),
+      Math.min(msUntilQuiet(lastOutputAtMs, Date.now()), 2_147_483_647),
     );
     return () => clearTimeout(timeout);
-  }, [isQuiet, lastOutputAtMs]);
+  }, [lastOutputAtMs, remainingMs]);
 
-  if (!providerPhase || !isQuiet) return null;
-  return <ComposerProviderPhaseRow providerPhase={providerPhase} />;
+  return remainingMs === 0 ? (
+    <ComposerProviderPhaseRow providerPhase={providerPhase} />
+  ) : null;
 }
 
 function ComposerProviderPhaseRow({
@@ -117,7 +133,10 @@ function ComposerProviderPhaseRow({
             : "composerProviderPhaseBackgroundLead",
         )}
       </span>
-      <SessionProviderPhasePill providerPhase={providerPhase} />
+      <SessionProviderPhasePill
+        providerPhase={providerPhase}
+        showTooltip={false}
+      />
     </>
   );
   return (
@@ -149,16 +168,25 @@ function ComposerProviderPhaseRow({
       ) : (
         <div className={styles.summary}>{summary}</div>
       )}
-      {expanded && work.length > 0 && (
-        <ul
+      {work.length > 0 && (
+        <div
           id={detailsId}
           className={styles.details}
+          role="region"
           aria-label={t("composerProviderPhaseDetails")}
+          hidden={!expanded}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Users need keyboard access to the scroll region.
+          tabIndex={0}
         >
-          {work.map((item) => (
-            <ComposerProviderWorkRow key={item.id} item={item} />
-          ))}
-        </ul>
+          {expanded && (
+            // biome-ignore lint/a11y/noRedundantRoles: Safari drops list semantics with list-style: none.
+            <ul className={styles.workList} role="list">
+              {work.map((item) => (
+                <ComposerProviderWorkRow key={item.id} item={item} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );
@@ -185,10 +213,10 @@ function ComposerProviderWorkRow({ item }: { item: ProviderWorkItem }) {
       <span className={styles.itemMeta}>
         {[time, item.kind, schedule].filter(Boolean).join(" · ")}
       </span>
-      <span className={styles.itemLabel}>{item.label}</span>
-      {item.command && item.command !== item.label && (
-        <code className={styles.command}>{item.command}</code>
+      {item.command !== item.label && (
+        <span className={styles.itemLabel}>{item.label}</span>
       )}
+      {item.command && <code className={styles.command}>{item.command}</code>}
     </li>
   );
 }

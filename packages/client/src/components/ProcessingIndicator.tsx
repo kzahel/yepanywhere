@@ -279,7 +279,8 @@ export const ProcessingIndicator = memo(function ProcessingIndicator({
   const lastOutputAtMs = lastUserVisibleOutputAtMs({
     floorMs:
       liveness?.state === "in-turn"
-        ? parseTimestampMs(liveness.lastStateChangeAt)
+        ? (parseTimestampMs(liveness.lastStateChangeAt) ??
+          processingStartedAtMs)
         : processingStartedAtMs,
     lastMessageAtMs,
     liveness,

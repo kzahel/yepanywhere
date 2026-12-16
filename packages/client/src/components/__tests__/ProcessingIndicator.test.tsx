@@ -249,6 +249,21 @@ describe("ProcessingIndicator", () => {
     expect(toggle.textContent).not.toBe(pausedText);
   });
 
+  it("starts counting silence locally when the turn start is missing", () => {
+    const liveness = inTurnLiveness({ lastStateChangeAt: "" });
+    render(
+      <SessionLivenessProvider value={liveness}>
+        <ProcessingIndicator isProcessing={true} />
+      </SessionLivenessProvider>,
+    );
+    act(() => vi.advanceTimersByTime(29_999));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status").textContent).toBe(
+      "No new output for 30s",
+    );
+  });
+
   it("states the silence instead of rotating phrases once output stops", async () => {
     vi.setSystemTime(new Date("2026-10-23T20:00:00Z"));
     const liveness = inTurnLiveness({

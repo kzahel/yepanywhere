@@ -154,32 +154,28 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   ended with something still running, the agent may pick back up when it
   finishes or a timer fires, and the session shows or stops it. The sidebar
   keeps the plain dot.
-- The session page shows the same mark and pill in one row directly above
-  the composer, led by "Waiting on" or "Still running", so a quiet session
-  names what holds it without leaving Conversation mode or opening the Info
-  tab. The client derives the phase from the live liveness snapshot by the
-  row rules above: an in-turn snapshot with foreground waits is `waiting`;
-  one with only background work is `background`; an idle (or
-  `verified-waiting-provider`) snapshot whose retention is `retained` or
-  lists background work is `background`. A turn this client can stop that
-  reports no recorded work, from an older server or a provider without
-  wait tracking, falls back to the latest turn's pending tool calls as
-  `waiting` items; a `verified-idle` or unowned session never uses the
-  fallback.
-- That bar appears only after the session has had no user-visible output
-  for the 30-second quiet threshold the transcript's processing indicator
-  uses ([session liveness](session-liveness.md#contracts)), counted from
-  the same evidence with the phase's state change as the floor, so quick
-  tool calls never shift the composer. One owned one-shot timeout arms the
-  threshold; nothing repeats. New output, the wait resolving, the session
-  going idle without retained work, or an open tool approval or question
-  panel hides it at once. Ages refresh on the shared minute clock.
-- When the phase lists work, the row is a disclosure button. Opening it
-  lists every listed item with its start age or wake time, kind, label and
-  full command, wrapped rather than truncated and scrolled within a bounded
-  height, so touch users without hover can read a stuck command. The bar
-  is always on: it describes provider state the user would otherwise have
-  to dig for and adds no interaction to a session that is not quiet.
+- The session page shows the same mark and pill above the composer, led by
+  "Waiting on" or "Still running". An owned turn shows reported foreground
+  waits first and can show recorded background work while the turn is open.
+  Once the process is idle, the bar requires explicit provider retention,
+  like the inbox. An idle process can retain a session even with an empty
+  work list, for example while its detached reply settles.
+- When a stoppable owned turn reports no work, the bar can name pending
+  tools from the transcript. It includes pending calls before a steer when
+  the prompt and tool timestamps place them inside the current provider
+  turn. Without that evidence it uses the latest prompt's pending calls.
+  A verified-idle or unowned session never uses this fallback.
+- The bar shares the transcript's 30-second quiet threshold and output
+  evidence ([session liveness](session-liveness.md#contracts)). The start of
+  the current process state floors the quiet period, including the transition
+  to idle for retained work. If no usable timestamp exists, the quiet period
+  starts when the client sees the wait or background work. New output, the
+  phase ending, or an open approval or question panel hides the bar.
+- A row with work opens via click, tap, Enter, or Space. The details list
+  refreshes item ages and shows the available command text without visual
+  truncation, subject to the provider work field limit above. Long commands
+  wrap, and long lists can scroll with a keyboard or touch. The bar is always
+  on and describes provider state already available from the session.
 - Codex self-started turns (goals, thread queue) carry no trigger field over
   app-server; YA can record that a turn began without a YA `turn/start`, not
   why.

@@ -125,8 +125,8 @@ idle behavior are unchanged. The session page's **composer provider-wait
 bar** reuses that mark and pill above the composer and is always on,
 requested by the maintainer on 2026-12-16. It appears only after 30 seconds
 without output while recorded work or a pending tool holds the session, the
-point at which the transcript already states the silence, and expands only
-when tapped.
+threshold the transcript uses to state the silence during a turn. The work
+list expands when the user activates the row.
 
 The File Viewer's **clickable path segments**
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

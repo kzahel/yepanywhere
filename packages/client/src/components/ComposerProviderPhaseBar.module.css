@@ -2,7 +2,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  margin-bottom: var(--space-1);
+  /* Clears the composer's collapse handle above its edge. */
+  margin-bottom: var(--space-3);
 }
 
 /* One row: the times lead the pill, so its ellipsis drops the label first. */
@@ -25,14 +26,14 @@
 }
 
 .lead {
-  flex-shrink: 0;
-  white-space: nowrap;
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow-wrap: anywhere;
 }
 
 .chevron {
   flex-shrink: 0;
   color: var(--text-muted);
-  transition: transform 0.15s ease;
 }
 
 .chevron[data-expanded] {
@@ -40,15 +41,19 @@
 }
 
 .details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
   max-height: min(12rem, 35dvh);
-  /* Clears the composer's collapse handle, which overlaps above its edge. */
-  margin: 0 0 var(--space-3) var(--space-2);
+  margin-inline-start: var(--space-2);
   padding: var(--space-1) var(--space-2);
   overflow-y: auto;
   border-left: 2px solid var(--border-subtle);
+}
+
+.workList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -80,4 +85,10 @@
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .summary {
+    min-height: 44px;
+  }
 }
