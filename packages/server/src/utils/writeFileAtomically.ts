@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, open, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { OWNER_READ_WRITE_FILE_MODE } from "./filePermissions.js";
@@ -21,6 +21,11 @@ import { syncDirectory } from "./syncDirectory.js";
  * files carry secrets, and the directory's only expected member is the
  * published one.
  *
+ * An explicit mode is applied with chmod after creation, because the mode
+ * passed to open is masked by the process umask; under a restrictive umask
+ * (systemd UMask=0077) a requested 0o644 would otherwise become 0o600. The
+ * default owner-only mode needs no chmod: a umask can only narrow it.
+ *
  * The directory must already exist. Its mode is a separate decision, made
  * where the directory is created.
  */
@@ -32,16 +37,20 @@ export async function writeFileAtomically(
   const staging = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const mode = options.mode ?? OWNER_READ_WRITE_FILE_MODE;
+    const enforceMode =
+      options.mode !== undefined && process.platform !== "win32";
     if (options.durable) {
       const file = await open(staging, "wx", mode);
       try {
         await file.writeFile(contents);
+        if (enforceMode) await file.chmod(mode);
         await file.sync();
       } finally {
         await file.close();
       }
     } else {
       await writeFile(staging, contents, { mode });
+      if (enforceMode) await chmod(staging, mode);
     }
     await publish(staging, path);
     if (options.durable) await syncDirectory(dirname(path));

@@ -50,6 +50,26 @@ describe("writeFileAtomically", () => {
     },
   );
 
+  it.runIf(process.platform !== "win32")(
+    "honors an explicit mode under a restrictive umask",
+    async () => {
+      const previous = process.umask(0o077);
+      try {
+        const secret = join(directory, "secret");
+        await writeFileAtomically(secret, "token");
+        expect((await fs.stat(secret)).mode & 0o777).toBe(0o600);
+
+        for (const durable of [false, true]) {
+          const shared = join(directory, `shared-${durable}`);
+          await writeFileAtomically(shared, "public", { mode: 0o644, durable });
+          expect((await fs.stat(shared)).mode & 0o777).toBe(0o644);
+        }
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
+
   it("removes the staging file when publishing fails", async () => {
     const occupied = join(directory, "occupied");
     await fs.mkdir(occupied);
