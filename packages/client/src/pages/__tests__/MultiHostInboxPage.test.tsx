@@ -40,9 +40,11 @@ import { saveSessionDraft } from "../../lib/sessionDraftStorage";
 import type { InboxResponse } from "../../api/client";
 import { selectInboxCounts } from "../../lib/clientSummaryQueries";
 import {
+  createClientSummaryHostSourceKey,
   getCurrentClientSummarySourceKey,
   setCurrentClientSummarySourceKey,
 } from "../../lib/clientSummarySourceKey";
+import { FakeSourceTransport } from "../../lib/transport/FakeSourceTransport";
 import { upsertRelayHost } from "../../lib/hostStorage";
 import { MultiHostInboxGate } from "../MultiHostInboxGate";
 import { MultiHostInboxStandalonePage } from "../MultiHostInboxPage";
@@ -1286,6 +1288,67 @@ describe("MultiHostInboxPage Show hidden", () => {
     } finally {
       vi.mocked(Date.now).mockRestore();
     }
+  });
+
+  it("re-reads /version after a transport bounce no render saw, and re-acquires the hidden hold only while labels are advertised", async () => {
+    let version: object = LABELS_VERSION;
+    const fetch = vi.fn(async (path: string) =>
+      path === "/version" ? version : emptyInbox(),
+    );
+    const transport = new FakeSourceTransport({
+      fetch: fetch as never,
+      capabilities: { streamedResponses: false, sameOriginUrls: true },
+    });
+    getSourceRuntimeRegistry().registerSourceTransport(
+      createClientSummaryHostSourceKey("host-alpha"),
+      { kind: "custom", createTransport: () => transport },
+    );
+    const alpha = makeHostState("alpha");
+    expect(alpha.runtime!.transport).toBe(transport);
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const versionReads = () =>
+      fetch.mock.calls.filter(([path]) => path === "/version").length;
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+
+    // Drop and reconnect in one synchronous run: the workspace snapshot never
+    // changes, and no render sees the transport not ready.
+    const bounce = async () => {
+      await act(async () => {
+        transport.setState("reconnecting");
+        transport.setState("ready");
+      });
+      await act(async () => {});
+    };
+    await bounce();
+    expect(versionReads()).toBe(2);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+
+    // The new connection lands on a downgraded server: the hold stays off.
+    version = OLDER_VERSION;
+    await bounce();
+    expect(versionReads()).toBe(3);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()).toBeNull();
+
+    // Upgraded again: a fresh hold starts on its own.
+    version = LABELS_VERSION;
+    await bounce();
+    expect(versionReads()).toBe(4);
+    expect(hiddenReads(fetch)).toHaveLength(3);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("stops a host's hidden reads while it reconnects, and resumes only if the new connection advertises labels", async () => {

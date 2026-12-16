@@ -3,13 +3,27 @@
  * query reads through the route's current source, so each host's transport is
  * asked directly, once per connection: a replaced runtime or a reconnect
  * (which may land on an upgraded or downgraded server) is read again, and
- * until that read answers the host is treated as advertising nothing.
+ * until that read answers the host is treated as advertising nothing. A
+ * reconnect is seen from the host's status and, so that one that comes and
+ * goes before a render is not missed, from its transport's own connection
+ * generation.
  */
 import { serverHasCapability } from "@yep-anywhere/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { VersionInfo } from "../api/client";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
 import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import {
+  subscribeTransportConnectionGeneration,
+  transportConnectionGeneration,
+} from "../lib/transportConnectionGeneration";
 
 type HostConnectionInput = Pick<
   MultiHostWorkspaceHostState,
@@ -19,6 +33,8 @@ type HostConnectionInput = Pick<
 interface TrackedConnection {
   runtime: YaSourceRuntime;
   connected: boolean;
+  /** The transport connection generation this connection was seen on. */
+  generation: number;
   connection: number;
 }
 
@@ -33,6 +49,7 @@ interface ConnectedHost {
 export function useMultiHostVersions(
   hosts: readonly HostConnectionInput[],
 ): ReadonlyMap<string, VersionInfo | null> {
+  useTransportGenerations(hosts);
   const trackedRef = useRef(new Map<string, TrackedConnection>());
   const connectionCountRef = useRef(0);
   // Connection identity is derived while rendering, so a replaced runtime or
@@ -44,13 +61,20 @@ export function useMultiHostVersions(
     if (!runtime) continue;
     present.add(hostId);
     const connected = status === "connected";
+    const generation = transportConnectionGeneration(runtime.transport);
     let entry = tracked.get(hostId);
     if (
       !entry ||
       entry.runtime !== runtime ||
+      entry.generation !== generation ||
       (connected && !entry.connected)
     ) {
-      entry = { runtime, connected, connection: ++connectionCountRef.current };
+      entry = {
+        runtime,
+        connected,
+        generation,
+        connection: ++connectionCountRef.current,
+      };
       tracked.set(hostId, entry);
     } else {
       entry.connected = connected;
@@ -119,6 +143,30 @@ export function useMultiHostVersions(
     }
     return versions;
   }, [current, answers]);
+}
+
+/** Re-render when any host's transport starts a new connection. */
+function useTransportGenerations(hosts: readonly HostConnectionInput[]): void {
+  const transports = useMemo(
+    () => hosts.flatMap(({ runtime }) => (runtime ? [runtime.transport] : [])),
+    [hosts],
+  );
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const unsubscribes = transports.map((transport) =>
+        subscribeTransportConnectionGeneration(transport, listener),
+      );
+      return () => {
+        for (const unsubscribe of unsubscribes) unsubscribe();
+      };
+    },
+    [transports],
+  );
+  const getSnapshot = useCallback(
+    () => transports.map(transportConnectionGeneration).join(","),
+    [transports],
+  );
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Host ids whose own server, on its current connection, advertises `capability`. */

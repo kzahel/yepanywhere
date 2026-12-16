@@ -170,7 +170,8 @@ appears while any checked host advertises its capability, as read from that
 host's own `/version`. That read is repeated for each connection: when a pooled
 runtime reconnects or is replaced, the host counts as advertising nothing until
 the new connection's read answers, so a downgraded host never receives label
-fields. Rows from older hosts have no provenance or labels, so
+fields. A reconnect counts even when the transport drops and returns before
+the page renders in between. Rows from older hosts have no provenance or labels, so
 they match **Unknown / external** and **Unlabeled**.
 
 Merged Multi-Host Inbox's **Show hidden** toggle appears beside Labels under
@@ -186,8 +187,9 @@ whose connection is still unconfirmed or reconnecting, are never sent
 reads and subscription belong to the connection whose `/version` confirmed
 the capability: when that transport stops being ready, an in-flight hidden
 read is aborted and the hidden query leaves the collection subscription
-before a replacement connection can carry it. Hidden reads resume only
-after the new connection's own `/version` confirms the capability again.
+before a replacement connection can carry it. Hidden reads resume
+automatically once the new connection's own `/version` confirms the
+capability, and stay off if it does not.
 
 Every host's default Inbox query and subscription stay retained throughout,
 and its membership and counts stay separate from the hidden membership,
@@ -204,8 +206,10 @@ read or streamed update lands, or when the hidden query is already live
 through another reader's stream. Freshness never depends on comparing
 timestamps. Loading therefore never empties the Inbox, and a hidden
 membership left from an earlier toggle or reader is never shown, even if it
-was written in the same millisecond. A hidden read that lands while the
-hidden query is live is discarded in favor of the streamed membership. Turning the toggle off, or a host leaving or
+was written in the same millisecond. A hidden read is discarded in favor of
+the streamed membership if it lands while the hidden query is live. It is
+also discarded if this hold accepted a streamed update after the read
+started, even if the stream has since been rebuilt. Turning the toggle off, or a host leaving or
 reconnecting, stops that host's hidden reads and subscription at once. A
 hidden read still in flight is then discarded. A host whose hidden read fails
 keeps showing its default rows.

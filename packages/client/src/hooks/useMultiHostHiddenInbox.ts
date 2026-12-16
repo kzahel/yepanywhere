@@ -12,11 +12,14 @@ import { isMultiHostSourceLive } from "../lib/multiHostInbox";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
 import { retainMultiHostHiddenInbox } from "../lib/multiHostWorkspaceInbox";
 import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import { transportConnectionGeneration } from "../lib/transportConnectionGeneration";
 
 interface HiddenInboxHold {
   hostId: string;
   runtime: YaSourceRuntime;
   version: VersionInfo | null;
+  /** The transport connection `version` was confirmed on. */
+  connectionGeneration: number;
   /** Unique per hold, so a replaced hold's late report is not this one's. */
   generation: number;
 }
@@ -56,12 +59,23 @@ export function useMultiHostHiddenInbox(
       const version = versions.get(hostId);
       if (!serverHasCapability(version, SESSION_LABELS_CAPABILITY)) continue;
       wanted.add(hostId);
+      // `useMultiHostVersions` drops a version whose connection generation
+      // has moved on, so a version present now was read on this one.
+      const connectionGeneration = transportConnectionGeneration(
+        runtime.transport,
+      );
       const hold = holds.get(hostId);
-      if (!hold || hold.runtime !== runtime || hold.version !== version) {
+      if (
+        !hold ||
+        hold.runtime !== runtime ||
+        hold.version !== version ||
+        hold.connectionGeneration !== connectionGeneration
+      ) {
         holds.set(hostId, {
           hostId,
           runtime,
           version: version ?? null,
+          connectionGeneration,
           generation: ++generationRef.current,
         });
       }
@@ -110,11 +124,10 @@ export function useMultiHostHiddenInbox(
       // Registered before retaining: a live hidden query reports at once.
       const entry = { hold, release: () => {} };
       retained.set(hold.hostId, entry);
-      entry.release = retainMultiHostHiddenInbox(
-        hold.runtime,
-        hold.version,
-        markFresh,
-      );
+      entry.release = retainMultiHostHiddenInbox(hold.runtime, hold.version, {
+        onFresh: markFresh,
+        connectionGeneration: hold.connectionGeneration,
+      });
     }
   }, [current]);
   useEffect(() => {

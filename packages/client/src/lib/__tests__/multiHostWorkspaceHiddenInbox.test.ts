@@ -24,6 +24,7 @@ import {
 } from "../inboxQuery";
 import { retainMultiHostHiddenInbox } from "../multiHostWorkspaceInbox";
 import { createSourceRuntimeRegistry } from "../sourceRuntime";
+import { transportConnectionGeneration } from "../transportConnectionGeneration";
 import { FakeSourceTransport } from "../transport/FakeSourceTransport";
 
 const LABELS = {
@@ -293,7 +294,7 @@ it("retires at once when the transport drops: aborts its read and never subscrib
     fallback: () => {},
   });
   const onFresh = vi.fn();
-  const release = retainMultiHostHiddenInbox(runtime, LABELS, onFresh);
+  const release = retainMultiHostHiddenInbox(runtime, LABELS, { onFresh });
   await vi.waitFor(() =>
     expect(streams.some(({ path }) => path.includes("includeHidden"))).toBe(
       true,
@@ -347,7 +348,7 @@ it("keeps a live stream's membership over a read that lands in the same millisec
   const { reads, fetch } = controllableRead();
   const { runtime, streams } = fixture("same-ms-stream", fetch);
   const onFresh = vi.fn();
-  const release = retainMultiHostHiddenInbox(runtime, LABELS, onFresh);
+  const release = retainMultiHostHiddenInbox(runtime, LABELS, { onFresh });
   await vi.waitFor(() => expect(streams).toHaveLength(1));
   streams[0]!.send(
     frame(
@@ -385,7 +386,9 @@ it("reports fresh only once its own read lands, never for a same-millisecond cac
     "includeHidden",
   );
   const onFresh = vi.fn();
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, onFresh);
+  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+    onFresh,
+  });
   await vi.waitFor(() => expect(reads).toHaveLength(1));
   expect(onFresh).not.toHaveBeenCalled();
 
@@ -396,4 +399,65 @@ it("reports fresh only once its own read lands, never for a same-millisecond cac
     "fresh",
   ]);
   release();
+});
+
+it("keeps a streamed membership over an older read that lands after the stream rebuilt, in the same millisecond", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-16T12:00:00Z"));
+  const { reads, fetch } = controllableRead();
+  const { runtime, streams } = fixture("rebuild", fetch);
+  const release = retainMultiHostHiddenInbox(runtime, LABELS);
+  await vi.waitFor(() => expect(streams).toHaveLength(1));
+  streams[0]!.send(
+    frame(
+      INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+      inbox({ unread8h: [{ ...hiddenRow, sessionId: "streamed" }] }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+      "streamed",
+    ]),
+  );
+  // Another query joins, so the stream rebuilds and is not live meanwhile.
+  const releaseDefault = retainCollectionUpdates(runtime, INBOX_QUERY_KEY, {
+    path: INBOX_COLLECTION_UPDATES_PATH,
+    rows: 0,
+    catalogPresentation: "loading",
+    publish: async () => {},
+    fallback: () => {},
+  });
+  await vi.waitFor(() => expect(streams).toHaveLength(2));
+  expect(collectionQueryIsLive(runtime, INBOX_HIDDEN_QUERY_KEY)).toBe(false);
+
+  reads[0]!.answer(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "rest-stale" }] }),
+  );
+  await tick();
+  expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+    "streamed",
+  ]);
+  release();
+  releaseDefault();
+});
+
+it("does not start for a connection generation the transport has left", async () => {
+  const { runtime, transport, fetch } = fixture("generation", async () =>
+    inbox(),
+  );
+  const confirmed = transportConnectionGeneration(transport);
+  // A bounce between the confirming render and this effect.
+  transport.setState("reconnecting");
+  transport.setState("ready");
+  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+    connectionGeneration: confirmed,
+  });
+  await tick();
+  expect(fetch).not.toHaveBeenCalled();
+  release();
+
+  const current = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+    connectionGeneration: transportConnectionGeneration(transport),
+  });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  current();
 });
