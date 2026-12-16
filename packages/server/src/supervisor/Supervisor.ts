@@ -1,3 +1,7 @@
+import {
+  processWorkerLaunchQueue,
+  resumeColdWorker,
+} from "./session-worker-launches.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
@@ -3348,77 +3352,33 @@ export class Supervisor {
       }
     }
 
-    // Check if there's already a queued request for this session
-    const existingQueued = this.workerQueue.findBySessionId(sessionId);
-    if (existingQueued) {
-      // Already queued - return current position
-      const position = this.workerQueue.getPosition(existingQueued.id);
-      return {
-        queued: true,
-        queueId: existingQueued.id,
-        position: position ?? 1,
-      };
-    }
-
-    const projectId = encodeProjectId(projectPath);
-
-    if (this.isAtCapacity() && !this.findPreemptableWorker()) {
-      const result = this.workerQueue.enqueue({
-        type: "resume-session",
-        projectPath,
-        projectId,
-        sessionId,
-        message,
-        permissionMode,
-        modelSettings,
-      });
-      if (isQueueFullError(result)) {
-        return result;
-      }
-      return {
-        queued: true,
-        queueId: result.queueId,
-        position: result.position,
-      };
-    }
-
-    if (await this.activationCoordinator.waitForActivation(sessionId)) {
-      return this.resumeSession(
-        sessionId,
-        projectPath,
-        message,
-        permissionMode,
-        modelSettings,
-        launchOptions,
-      );
-    }
-
-    return this.activationCoordinator.startActivation(sessionId, async () => {
-      if (this.isAtCapacity()) {
-        const preemptable = this.findPreemptableWorker();
-        if (preemptable) {
-          await this.preemptWorker(preemptable);
-        } else {
-          throw new Error(
-            "Cannot resume: server is at worker capacity and no idle process can be preempted",
-          );
-        }
-      }
-
-      const process = await this.startSessionInternal(
-        projectPath,
-        projectId,
-        message,
-        sessionId,
-        permissionMode,
-        modelSettings,
-      );
-
-      if (launchOptions?.requireProviderSessionId) {
-        await this.settleProviderSessionId(process, sessionId);
-      }
-      return process;
-    });
+    return resumeColdWorker(
+      sessionId,
+      projectPath,
+      message,
+      permissionMode,
+      modelSettings,
+      launchOptions,
+      {
+        queue: this.workerQueue,
+        activation: this.activationCoordinator,
+        isAtCapacity: () => this.isAtCapacity(),
+        findPreemptableWorker: () => this.findPreemptableWorker(),
+        preemptWorker: (process) => this.preemptWorker(process),
+        startSession: (...args) => this.startSessionInternal(...args),
+        settleProviderSessionId: (process, id) =>
+          this.settleProviderSessionId(process, id),
+        retry: () =>
+          this.resumeSession(
+            sessionId,
+            projectPath,
+            message,
+            permissionMode,
+            modelSettings,
+            launchOptions,
+          ),
+      },
+    );
   }
 
   private async nativeForkSource(
@@ -6606,109 +6566,16 @@ export class Supervisor {
     this.unregisterProcess(process);
   }
 
-  /**
-   * Process the queue - called when a worker becomes available.
-   */
-  private async processQueue(): Promise<void> {
-    while (!this.workerQueue.isEmpty && !this.isAtCreationCapacity()) {
-      const request = this.workerQueue.dequeue();
-      if (!request) break;
-
-      try {
-        let process: Process;
-
-        if (request.creationFence) {
-          if (!request.authorizeCreation)
-            throw new Error("Queued creation lacks current authority");
-          process = await this.dispatchSavedSession(
-            request.creationFence,
-            request.authorizeCreation,
-          );
-        } else if (request.type === "new-session") {
-          const result = await this.startSessionInternal(
-            request.projectPath,
-            request.projectId,
-            request.message,
-            undefined,
-            request.permissionMode,
-            request.modelSettings,
-            request.retryProviderStartupFailure,
-            request.requireProviderSessionId,
-          );
-          process = result;
-        } else {
-          const result = await this.startSessionInternal(
-            request.projectPath,
-            request.projectId,
-            request.message,
-            request.sessionId,
-            request.permissionMode,
-            request.modelSettings,
-            false,
-            false,
-          );
-          process = result;
-        }
-
-        this.eventBus?.emit({
-          type: "queue-request-removed",
-          queueId: request.id,
-          sessionId: request.sessionId,
-          reason: "started",
-          timestamp: new Date().toISOString(),
-        });
-
-        request.resolve({ status: "started", processId: process.id });
-        try {
-          await request.onStarted?.(process.sessionId, process);
-        } catch (error) {
-          getLogger().warn(
-            {
-              event: "queued_session_started_callback_failed",
-              sessionId: process.sessionId,
-              processId: process.id,
-              projectId: request.projectId,
-              queueId: request.id,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            "Queued session started but its association callback failed",
-          );
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        this.eventBus?.emit({
-          type: "queue-request-removed",
-          queueId: request.id,
-          sessionId: request.sessionId,
-          reason: "cancelled",
-          timestamp: new Date().toISOString(),
-        });
-        request.resolve({ status: "cancelled", reason });
-        try {
-          const failureCallback =
-            error instanceof RetryableSessionLaunchError &&
-            !request.creationFence
-              ? request.onRetryableFailure
-              : request.onFailed;
-          if (error instanceof ProviderMemoryCapacityError)
-            await failureCallback?.(reason, error);
-          else await failureCallback?.(reason);
-        } catch (callbackError) {
-          getLogger().warn(
-            {
-              event: "queued_session_failed_callback_failed",
-              projectId: request.projectId,
-              queueId: request.id,
-              error:
-                callbackError instanceof Error
-                  ? callbackError.message
-                  : String(callbackError),
-            },
-            "Queued session failed and its failure callback also failed",
-          );
-        }
-      }
-    }
+  private processQueue(): Promise<void> {
+    return processWorkerLaunchQueue({
+      queue: this.workerQueue,
+      eventBus: this.eventBus,
+      isAtCreationCapacity: () => this.isAtCreationCapacity(),
+      dispatchSavedSession: (fence, authorize) =>
+        this.dispatchSavedSession(fence, authorize),
+      startSession: (...args) => this.startSessionInternal(...args),
+      retryableFailure: RetryableSessionLaunchError,
+    });
   }
 
   /** Starts a provider after the caller has checked worker capacity. */
