@@ -62,6 +62,9 @@ describe("relay stats", () => {
     expect(html).toContain("1.2.3");
     expect(html).toContain("waiting");
     expect(html).toContain("pairs");
+    expect(html).toContain("<svg ");
+    expect(html).not.toContain("cdn.jsdelivr.net");
+    expect(html).not.toMatch(/<script[^>]+src=/i);
   });
 
   it("counts Unicode rows once per install and skips malformed lines", async () => {
@@ -103,6 +106,6 @@ describe("relay stats", () => {
     const html = await generateRelayStatsHtml(dir);
 
     expect(html).toContain("1.2.3");
-    expect(html).toContain('"data":[2]');
+    expect(html).toContain("<title>1.2.3 (2026-03-09): 2</title>");
   });
 });

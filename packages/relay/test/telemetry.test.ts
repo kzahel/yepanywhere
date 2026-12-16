@@ -145,4 +145,36 @@ describe("Relay telemetry", () => {
 
     await telemetry.close();
   });
+
+  it("omits client IPs from persisted mux telemetry events", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-telemetry-"));
+    tempDirs.push(dir);
+    const telemetry = createRelayTelemetryRecorder(
+      {
+        enabled: true,
+        eventsDir: dir,
+        nodeId: "relay-test",
+        sampleIntervalMs: 60_000,
+      },
+      pino({ level: "silent" }),
+    );
+
+    telemetry.record({ event: "mux_socket_opened" });
+    telemetry.record({
+      event: "mux_circuit_opened",
+      circuitId: 1,
+      username: "alice",
+    });
+    telemetry.record({
+      event: "mux_circuit_closed",
+      circuitId: 1,
+      username: "alice",
+      reason: "client_closed",
+    });
+
+    await telemetry.close();
+
+    const raw = readFileSync(join(dir, `${today}.ndjson`), "utf8");
+    expect(raw).not.toContain("clientIp");
+  });
 });

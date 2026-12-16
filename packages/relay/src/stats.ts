@@ -178,6 +178,105 @@ const VERSION_COLORS = [
   "#db2777",
 ];
 
+interface ChartSeries {
+  label: string;
+  data: number[];
+  color: string;
+  strokeWidth: number;
+  pointRadius: number;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderLineChartSvg(labels: string[], series: ChartSeries[]): string {
+  const width = 960;
+  const height = 280;
+  const padLeft = 48;
+  const padRight = 16;
+  const padTop = 16;
+  const padBottom = 34;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  let maxVal = 1;
+  for (const s of series) {
+    for (const v of s.data) {
+      if (v > maxVal) maxVal = v;
+    }
+  }
+  const yTicks = 4;
+  const yStep = Math.max(1, Math.ceil(maxVal / yTicks));
+  const yMax = yStep * yTicks;
+
+  const xFor = (i: number): number =>
+    labels.length <= 1
+      ? padLeft + plotW / 2
+      : padLeft + (i / (labels.length - 1)) * plotW;
+  const yFor = (v: number): number => padTop + plotH - (v / yMax) * plotH;
+
+  const gridLines: string[] = [];
+  for (let t = 0; t <= yTicks; t++) {
+    const val = t * yStep;
+    const y = yFor(val).toFixed(1);
+    gridLines.push(
+      `<line x1="${padLeft}" y1="${y}" x2="${width - padRight}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`,
+      `<text x="${padLeft - 8}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="#64748b" font-size="11">${val}</text>`,
+    );
+  }
+
+  const maxXLabels = 8;
+  const xStep = Math.max(1, Math.ceil(labels.length / maxXLabels));
+  const xLabels: string[] = [];
+  for (let i = 0; i < labels.length; i += xStep) {
+    const x = xFor(i).toFixed(1);
+    const label = escapeHtml(labels[i] ?? "");
+    xLabels.push(
+      `<text x="${x}" y="${height - 10}" text-anchor="middle" fill="#64748b" font-size="11">${label}</text>`,
+    );
+  }
+  if (labels.length > 1 && (labels.length - 1) % xStep !== 0) {
+    const lastIdx = labels.length - 1;
+    xLabels.push(
+      `<text x="${xFor(lastIdx).toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="#64748b" font-size="11">${escapeHtml(labels[lastIdx] ?? "")}</text>`,
+    );
+  }
+
+  const paths = series.map((s) => {
+    const coords = s.data.map((v, i) => ({
+      x: xFor(i).toFixed(1),
+      y: yFor(v).toFixed(1),
+      v,
+      label: labels[i] ?? "",
+    }));
+    const polyline =
+      coords.length > 1
+        ? `<polyline fill="none" stroke="${s.color}" stroke-width="${s.strokeWidth}" points="${coords.map((c) => `${c.x},${c.y}`).join(" ")}"/>`
+        : "";
+    const circles = coords
+      .map(
+        (c) =>
+          `<circle cx="${c.x}" cy="${c.y}" r="${s.pointRadius}" fill="${s.color}"><title>${escapeHtml(s.label)} (${escapeHtml(c.label)}): ${c.v}</title></circle>`,
+      )
+      .join("");
+    return `${polyline}${circles}`;
+  });
+
+  const legend = series
+    .map(
+      (s) =>
+        `<span class="legend-item"><span class="legend-swatch" style="background:${s.color}"></span>${escapeHtml(s.label)}</span>`,
+    )
+    .join("");
+
+  return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img">${gridLines.join("")}${xLabels.join("")}${paths.join("")}</svg><div class="legend">${legend}</div>`;
+}
+
 function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
   const { dailyStats, recentSamples } = summary;
   const dates = Object.keys(dailyStats).sort();
@@ -188,17 +287,14 @@ function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
     }
   }
   const versions = sortVersions([...versionSet]);
-  const versionDatasets = versions.map((version, index) => ({
+  const versionSeries: ChartSeries[] = versions.map((version, index) => ({
     label: version,
     data: dates.map(
       (date) => dailyStats[date]?.installsByVersion[version]?.length ?? 0,
     ),
-    borderColor: VERSION_COLORS[index % VERSION_COLORS.length],
-    backgroundColor: `${VERSION_COLORS[index % VERSION_COLORS.length]}22`,
-    borderWidth: 2,
-    tension: 0.25,
-    pointRadius: 2,
-    fill: false,
+    color: VERSION_COLORS[index % VERSION_COLORS.length] ?? "#64748b",
+    strokeWidth: 2,
+    pointRadius: 3,
   }));
 
   const totalUniqueInstalls = dates.map((date) => {
@@ -210,15 +306,12 @@ function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
     }
     return installs.size;
   });
-  versionDatasets.push({
+  versionSeries.push({
     label: "All versions",
     data: totalUniqueInstalls,
-    borderColor: "#111827",
-    backgroundColor: "#11182710",
-    borderWidth: 2.5,
-    tension: 0.25,
-    pointRadius: 2,
-    fill: false,
+    color: "#111827",
+    strokeWidth: 2.5,
+    pointRadius: 3,
   });
 
   const sampleLabels = recentSamples.map((sample) =>
@@ -226,6 +319,22 @@ function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
   );
   const waitingData = recentSamples.map((sample) => sample.waiting);
   const pairsData = recentSamples.map((sample) => sample.pairs);
+  const trafficSeries: ChartSeries[] = [
+    {
+      label: "waiting",
+      data: waitingData,
+      color: "#2563eb",
+      strokeWidth: 2,
+      pointRadius: 2,
+    },
+    {
+      label: "pairs",
+      data: pairsData,
+      color: "#16a34a",
+      strokeWidth: 2,
+      pointRadius: 2,
+    },
+  ];
 
   const connectSuccesses7d = dates
     .slice(-7)
@@ -241,7 +350,6 @@ function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Yep Relay Stats</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <style>
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -265,7 +373,31 @@ h1 { font-size: 22px; margin-bottom: 6px; }
 }
 .chart-wrap {
   position: relative;
-  min-height: 320px;
+}
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: center;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #334155;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  display: inline-block;
 }
 .meta {
   display: flex;
@@ -283,14 +415,14 @@ h1 { font-size: 22px; margin-bottom: 6px; }
 </head>
 <body>
 <h1>Yep Relay Stats</h1>
-<div class="subtitle">Daily rolled telemetry from <code>${eventsDir}</code></div>
+<div class="subtitle">Daily rolled telemetry from <code>${escapeHtml(eventsDir)}</code></div>
 <div class="grid">
   <section class="card">
     <h2>Remote-active installs by version</h2>
     ${
       dates.length === 0
         ? '<p class="empty">No telemetry data yet.</p>'
-        : '<div class="chart-wrap"><canvas id="versionsChart"></canvas></div>'
+        : `<div class="chart-wrap">${renderLineChartSvg(dates, versionSeries)}</div>`
     }
     <div class="meta">
       <span>Days: ${dates.length}</span>
@@ -303,7 +435,7 @@ h1 { font-size: 22px; margin-bottom: 6px; }
     ${
       recentSamples.length === 0
         ? '<p class="empty">No connection samples yet.</p>'
-        : '<div class="chart-wrap"><canvas id="trafficChart"></canvas></div>'
+        : `<div class="chart-wrap">${renderLineChartSvg(sampleLabels, trafficSeries)}</div>`
     }
     <div class="meta">
       <span>Samples: ${recentSamples.length}</span>
@@ -311,62 +443,6 @@ h1 { font-size: 22px; margin-bottom: 6px; }
     </div>
   </section>
 </div>
-<script>
-const commonOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  interaction: { mode: 'index', intersect: false },
-  plugins: {
-    legend: { position: 'bottom', labels: { usePointStyle: true, padding: 12 } }
-  },
-  scales: {
-    x: { grid: { display: false } },
-    y: { beginAtZero: true }
-  }
-};
-${
-  dates.length === 0
-    ? ""
-    : `new Chart(document.getElementById('versionsChart'), {
-  type: 'line',
-  data: { labels: ${JSON.stringify(dates)}, datasets: ${JSON.stringify(versionDatasets)} },
-  options: commonOptions
-});`
-}
-${
-  recentSamples.length === 0
-    ? ""
-    : `new Chart(document.getElementById('trafficChart'), {
-  type: 'line',
-  data: {
-    labels: ${JSON.stringify(sampleLabels)},
-    datasets: [
-      {
-        label: 'waiting',
-        data: ${JSON.stringify(waitingData)},
-        borderColor: '#2563eb',
-        backgroundColor: '#2563eb22',
-        borderWidth: 2,
-        tension: 0.2,
-        pointRadius: 1,
-        fill: false
-      },
-      {
-        label: 'pairs',
-        data: ${JSON.stringify(pairsData)},
-        borderColor: '#16a34a',
-        backgroundColor: '#16a34a22',
-        borderWidth: 2,
-        tension: 0.2,
-        pointRadius: 1,
-        fill: false
-      }
-    ]
-  },
-  options: commonOptions
-});`
-}
-</script>
 </body>
 </html>`;
 }

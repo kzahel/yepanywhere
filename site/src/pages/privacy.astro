@@ -69,7 +69,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       <p>The public marketing, news, and documentation pages use <a href="https://developers.cloudflare.com/web-analytics/about/">Cloudflare Web Analytics</a> to understand aggregate page traffic and page-load performance. The beacon receives page and referrer information, browser and device categories, approximate geography, and performance measurements. Cloudflare states that Web Analytics does not collect or use visitors' personal data and does not use cookies or local storage for usage metrics.</p>
       <p>The hosted <code>/remote/</code> application does not include the marketing analytics beacon. Prompts, files, approvals, session contents, and product actions are not sent as marketing analytics events.</p>
       <p>The <a href="/demo/">interactive demo</a> at <code>/demo/</code> runs entirely in your browser with fictional projects. It sends nothing to a server, makes no requests to other sites, and does not include the analytics beacon; what you type there and the demo's preferences stay in that browser tab.</p>
-      <p>The marketing, news, and documentation pages also load Inter from Google Fonts, so viewing them makes font requests to Google. The <code>/remote/</code> application and the <code>/demo/</code> interactive demo use their own bundled fonts.</p>
+      <p>The marketing, news, and documentation pages, the <code>/remote/</code> application, and the <code>/demo/</code> interactive demo all use bundled self-hosted fonts and make no requests to Google Fonts.</p>
       <p>Choosing a desktop installer contacts <code>updates.yepanywhere.com</code>, which redirects your browser to the current Stable installer hosted by GitHub. The download link does not add download-counting analytics.</p>
 
       <h2>Open Source</h2>
@@ -77,7 +77,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 
       <p>We publish to npm using <a href="https://docs.npmjs.com/generating-provenance-statements">trusted publishing</a> with provenance attestation directly from GitHub Actions. Every published package links back to the exact source commit and CI workflow run, so you can verify that the code on npm matches the code on GitHub.</p>
 
-      <p style="margin-top: 40px; color: var(--text-secondary); font-size: 14px;">Last updated: December 6, 2026</p>
+      <p style="margin-top: 40px; color: var(--text-secondary); font-size: 14px;">Last updated: December 16, 2026</p>
     </div>
   </main>
 

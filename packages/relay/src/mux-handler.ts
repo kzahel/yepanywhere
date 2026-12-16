@@ -104,7 +104,7 @@ class RelayMuxCoordinator {
       this.hooks,
     );
     this.sessions.add(session);
-    this.telemetry.record({ event: "mux_socket_opened", clientIp });
+    this.telemetry.record({ event: "mux_socket_opened" });
     return session;
   }
 
@@ -335,7 +335,6 @@ class RelayMuxSession {
     this.coordinator.closeSession(this);
     this.telemetry.record({
       event: "mux_socket_closed",
-      clientIp: this.clientIp,
       closeCode: code,
       closeReason: reason.toString("utf8"),
     });
@@ -400,7 +399,6 @@ class RelayMuxSession {
       });
       this.telemetry.record({
         event: "mux_circuit_opened",
-        clientIp: this.clientIp,
         circuitId,
         username,
       });
@@ -602,7 +600,6 @@ class RelayMuxSession {
     }
     this.telemetry.record({
       event: "mux_circuit_closed",
-      clientIp: this.clientIp,
       circuitId,
       username: circuit.username,
       reason,
@@ -625,7 +622,6 @@ class RelayMuxSession {
     this.sendControl({ type: "mux_error", circuitId, reason });
     this.telemetry.record({
       event: "mux_circuit_error",
-      clientIp: this.clientIp,
       circuitId,
       username,
       reason,

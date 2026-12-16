@@ -78,30 +78,25 @@ export type RelayTelemetryEvent =
     })
   | (RelayTelemetryEventBase & {
       event: "mux_socket_opened";
-      clientIp: string;
     })
   | (RelayTelemetryEventBase & {
       event: "mux_socket_closed";
-      clientIp: string;
       closeCode: number;
       closeReason: string;
     })
   | (RelayTelemetryEventBase & {
       event: "mux_circuit_opened";
-      clientIp: string;
       circuitId: number;
       username: string;
     })
   | (RelayTelemetryEventBase & {
       event: "mux_circuit_error";
-      clientIp: string;
       circuitId: number;
       username?: string;
       reason: RelayMuxErrorReason;
     })
   | (RelayTelemetryEventBase & {
       event: "mux_circuit_closed";
-      clientIp: string;
       circuitId: number;
       username: string;
       reason: RelayMuxClosedReason;
@@ -141,30 +136,25 @@ type RelayTelemetryEventInput =
     }
   | {
       event: "mux_socket_opened";
-      clientIp: string;
     }
   | {
       event: "mux_socket_closed";
-      clientIp: string;
       closeCode: number;
       closeReason: string;
     }
   | {
       event: "mux_circuit_opened";
-      clientIp: string;
       circuitId: number;
       username: string;
     }
   | {
       event: "mux_circuit_error";
-      clientIp: string;
       circuitId: number;
       username?: string;
       reason: RelayMuxErrorReason;
     }
   | {
       event: "mux_circuit_closed";
-      clientIp: string;
       circuitId: number;
       username: string;
       reason: RelayMuxClosedReason;
