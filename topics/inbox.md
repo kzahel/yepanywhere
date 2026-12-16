@@ -133,6 +133,52 @@ On servers without capability 167, use the existing Inbox query and omit both
 fields from writes. Session rows from those servers use the same defaults as
 older records on servers that support the capability.
 
+### Session labels in the client
+
+Card rows on single-host and merged Multi-Host Inbox show labels as subdued
+small pills in the bottom metadata line: at most three, then a `+N` pill whose
+tooltip lists every label. A non-default visibility adds a muted **Active only**
+or **Attention only** pill with an explanatory tooltip. The pills stay on the
+single stable-height metadata line and truncate rather than wrap. A session
+with no labels and default visibility renders no additional element.
+
+With the capability, Inbox adds two controls beside **Started via**:
+
+- A multi-select **Labels** filter appears once a loaded row has a label or a
+  label selection is active. It offers **All labels** (clears), **Unlabeled**
+  and each distinct label on loaded rows; selected labels remain offered after
+  their rows leave. An empty selection shows every session. Otherwise a session
+  matches when it has any selected label, or when it has none and **Unlabeled**
+  is selected. Labels combine with project and Started via filters, and filtered
+  empty results say **No matching sessions**.
+- A **Show hidden** toggle reads the Inbox with `includeHidden=1` and subscribes
+  to the retained collection with that exact query, so hidden completed
+  sessions appear in their ordinary tiers. Turning it off returns to the
+  unchanged `summaryMode=retained` query and refetches. The client never reuses
+  a response from the other mode.
+
+The label selection and Show hidden choice are remembered in localStorage per
+server source, like Started via. Merged Multi-Host Inbox remembers its own
+Started via and Labels choices under a separate multi-host scope. Each filter
+appears while any checked host advertises its capability, as read from that
+host's own `/version`. Rows from older hosts have no provenance or labels, so
+they match **Unknown / external** and **Unlabeled**. Show hidden applies only to
+the single-host Inbox's source.
+
+The row `⋯` menu adds **Labels & Inbox...** where the row's own host
+advertises the capability. Its dialog normalizes typed labels as the server
+does, rejects invalid labels and more than 16 before sending, suggests labels
+already in use plus `implementor`, `reviewer` and `supervisor`, and chooses
+**Default (all tiers)**, **Hide when done (active only)** or **Attention only**.
+Saving sends `labels` and `inboxVisibility` to that row's host (an empty list
+and `default` clear them), then refetches because visibility can change Inbox
+membership. Merged rows write to their own host, never the current source.
+
+Without the capability, the client shows no pills, Labels filter, Show hidden
+toggle or menu item. It sends neither `includeHidden` nor label fields and
+applies no remembered label selection, leaving that remembered selection
+unchanged for when the server is upgraded.
+
 **Retained tier selection is SQL-owned; time remains per request.** Retained
 Inbox and global lists share the [collection query owner](session-collection-queries.md).
 It updates affected rows, applies project grants before tier limits and decodes

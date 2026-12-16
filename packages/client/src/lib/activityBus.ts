@@ -2,7 +2,10 @@ import type {
   DevDependencyDrift,
   DevManualRestartChangedEvent,
 } from "@yep-anywhere/shared/safe-restart";
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
+import type {
+  SessionClearloopBadge,
+  SessionInboxVisibility,
+} from "@yep-anywhere/shared";
 import type {
   AgentActivity,
   NonHumanUserTurn,
@@ -144,6 +147,10 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Sidebar category after the change; null when removed. */
   sidebarCategory?: string | null;
+  /** Normalized labels after the change; null when cleared. */
+  labels?: string[] | null;
+  /** Inbox visibility after the change; null restores default. */
+  inboxVisibility?: SessionInboxVisibility | null;
   parentSessionId?: string | null;
   parentSessionKind?: "btw-aside" | null;
   forkedFromSessionId?: string | null;

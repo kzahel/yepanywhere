@@ -1,5 +1,4 @@
 import { isSessionUnreadEvent } from "@yep-anywhere/shared";
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
   PendingInputType,
@@ -67,6 +66,13 @@ import {
   createGlobalSessionsQueryKey,
   isActiveActivity,
 } from "./clientSummaryQueries";
+import {
+  canApplyObservedField,
+  isFreshObservation,
+  type SessionCollectionObservation,
+  wholeRowSessionLabelFields,
+  withMetadataFields,
+} from "./clientSummaryMetadataMerge";
 import { createEmptyInboxTierRecord, INBOX_TIERS } from "./inboxTiers";
 import {
   mergeRemappedSessionRecords,
@@ -75,16 +81,6 @@ import {
 
 const CREATED_SESSION_QUERY_MEMBERSHIP_TTL_MS = 60_000;
 const MAX_SESSION_ID_ALIASES = 256;
-
-// Each session reducer entry point names whether it is applying a fuller row
-// snapshot or a partial observation. The merge rules currently resolve
-// conflicts by field-group freshness and allow older observations to backfill
-// empty fields; the explicit source/kind keeps that distinction auditable.
-interface SessionCollectionObservation {
-  observedAt: number;
-  kind: SessionCollectionObservationKind;
-  source: SessionCollectionObservationSource;
-}
 
 export function createEmptyClientSummaryState(): ClientSummaryState {
   return {
@@ -850,6 +846,7 @@ function upsertInboxItemRecord(
       creationProvenance: item.creationProvenance,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
+      ...wholeRowSessionLabelFields(item),
     },
     observation,
   );
@@ -934,21 +931,6 @@ function createSessionCollectionObservation(
   source: SessionCollectionObservationSource,
 ): SessionCollectionObservation {
   return { observedAt, kind, source };
-}
-
-function isFreshObservation(
-  observation: SessionCollectionObservation,
-  recordObservedAt: number | undefined,
-): boolean {
-  return observation.observedAt >= (recordObservedAt ?? NO_OBSERVATION);
-}
-
-function canApplyObservedField<T>(
-  currentValue: T | undefined,
-  nextValue: T | undefined,
-  isFresh: boolean,
-): nextValue is T {
-  return nextValue !== undefined && (isFresh || currentValue === undefined);
 }
 
 function withContentFields(
@@ -1038,131 +1020,6 @@ function withContentFields(
       ? { asyncQuestions: fields.asyncQuestions }
       : {}),
     ...(isFresh ? { contentObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
-function withMetadataFields(
-  record: SessionCollectionRecord,
-  fields: {
-    customTitle?: string;
-    nonHumanUserTurn?: GlobalSessionItem["nonHumanUserTurn"];
-    isArchived?: boolean;
-    isStarred?: boolean;
-    sidebarCategory?: string | null;
-    createdByUser?: string;
-    apiClient?: string;
-    autoResumeDisabled?: boolean;
-    parentSessionId?: string | null;
-    parentSessionKind?: "btw-aside" | null;
-    forkedFromSessionId?: string | null;
-    creationProvenance?: GlobalSessionItem["creationProvenance"];
-    clearloop?: SessionClearloopBadge | null;
-    executor?: string;
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
-    return record;
-  }
-  const isFresh = isFreshObservation(observation, record.metadataObservedAt);
-
-  return {
-    ...record,
-    ...(canApplyObservedField(record.customTitle, fields.customTitle, isFresh)
-      ? { customTitle: fields.customTitle }
-      : {}),
-    ...(canApplyObservedField(
-      record.nonHumanUserTurn,
-      fields.nonHumanUserTurn,
-      isFresh,
-    )
-      ? { nonHumanUserTurn: fields.nonHumanUserTurn }
-      : {}),
-    ...(canApplyObservedField(record.isArchived, fields.isArchived, isFresh)
-      ? { isArchived: fields.isArchived }
-      : {}),
-    ...(canApplyObservedField(record.isStarred, fields.isStarred, isFresh)
-      ? { isStarred: fields.isStarred }
-      : {}),
-    ...(fields.sidebarCategory === null
-      ? isFresh
-        ? { sidebarCategory: undefined }
-        : {}
-      : canApplyObservedField(
-            record.sidebarCategory,
-            fields.sidebarCategory,
-            isFresh,
-          )
-        ? { sidebarCategory: fields.sidebarCategory }
-        : {}),
-    ...(canApplyObservedField(
-      record.createdByUser,
-      fields.createdByUser,
-      isFresh,
-    )
-      ? { createdByUser: fields.createdByUser }
-      : {}),
-    // Fixed at creation, so any observation that carries it is current.
-    ...(fields.apiClient ? { apiClient: fields.apiClient } : {}),
-    ...(canApplyObservedField(
-      record.autoResumeDisabled,
-      fields.autoResumeDisabled,
-      isFresh,
-    )
-      ? { autoResumeDisabled: fields.autoResumeDisabled }
-      : {}),
-    ...(fields.parentSessionId === null
-      ? isFresh
-        ? { parentSessionId: undefined }
-        : {}
-      : canApplyObservedField(
-            record.parentSessionId,
-            fields.parentSessionId,
-            isFresh,
-          )
-        ? { parentSessionId: fields.parentSessionId }
-        : {}),
-    ...(fields.parentSessionKind === null
-      ? isFresh
-        ? { parentSessionKind: undefined }
-        : {}
-      : canApplyObservedField(
-            record.parentSessionKind,
-            fields.parentSessionKind,
-            isFresh,
-          )
-        ? { parentSessionKind: fields.parentSessionKind }
-        : {}),
-    ...(fields.forkedFromSessionId === null
-      ? isFresh
-        ? { forkedFromSessionId: undefined }
-        : {}
-      : canApplyObservedField(
-            record.forkedFromSessionId,
-            fields.forkedFromSessionId,
-            isFresh,
-          )
-        ? { forkedFromSessionId: fields.forkedFromSessionId }
-        : {}),
-    ...(canApplyObservedField(
-      record.creationProvenance,
-      fields.creationProvenance,
-      isFresh,
-    )
-      ? { creationProvenance: fields.creationProvenance }
-      : {}),
-    ...(fields.clearloop === null
-      ? isFresh
-        ? { clearloop: undefined }
-        : {}
-      : canApplyObservedField(record.clearloop, fields.clearloop, isFresh)
-        ? { clearloop: fields.clearloop }
-        : {}),
-    ...(canApplyObservedField(record.executor, fields.executor, isFresh)
-      ? { executor: fields.executor }
-      : {}),
-    ...(isFresh ? { metadataObservedAt: observation.observedAt } : {}),
     observedAt: Math.max(record.observedAt, observation.observedAt),
   };
 }
@@ -1339,6 +1196,7 @@ function snapshotRecord(
       forkedFromSessionId: row.forkedFromSessionId,
       creationProvenance: row.creationProvenance,
       executor: row.executor,
+      ...wholeRowSessionLabelFields(row),
     },
     observation,
   );
@@ -1890,6 +1748,7 @@ export function applySessionCollectionCreated(
       parentSessionKind: session.parentSessionKind,
       forkedFromSessionId: session.forkedFromSessionId,
       creationProvenance: session.creationProvenance,
+      ...wholeRowSessionLabelFields(session),
     },
     observation,
   );
@@ -1970,6 +1829,8 @@ export function applySessionCollectionMetadataChanged(
       forkedFromSessionId: event.forkedFromSessionId,
       creationProvenance: event.creationProvenance,
       clearloop: event.clearloop,
+      labels: event.labels,
+      inboxVisibility: event.inboxVisibility,
     },
     observation,
   );

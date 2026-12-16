@@ -128,6 +128,15 @@ without output while recorded work or a pending tool holds the session, the
 threshold the transcript uses to state the silence during a turn. The work
 list expands when the user activates the row.
 
+The Inbox **Show hidden** toggle ([inbox](inbox.md#session-labels-in-the-client))
+is default-visible on servers with session labels, requested by the
+maintainer on 2026-12-16 with the client labels slice. Inbox visibility is set
+deliberately, often by automation, so a user needs a discoverable way to see
+sessions it hides. It is off by default and changes only which rows Inbox
+requests. Label pills and the Labels filter appear only once labels or a
+non-default visibility exist, and the editor is a row-menu item; unlabeled
+default sessions look unchanged.
+
 The File Viewer's **clickable path segments**
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))
 are always on, authorized by graehl on 2026-10-29 after approving the mockup.

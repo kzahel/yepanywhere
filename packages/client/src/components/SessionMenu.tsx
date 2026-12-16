@@ -43,6 +43,8 @@ export interface SessionMenuProps {
   onToggleRead?: () => void | Promise<void>;
   onSelectSession?: () => void;
   onRename?: () => void;
+  /** Edit labels and Inbox visibility; omit where `session-labels` is absent. */
+  onEditLabels?: () => void;
   /** Open Session Info directly, without visiting model configuration. */
   onShowInfo?: () => void;
   /** Generate and apply a title through the provider helper flow. */
@@ -126,6 +128,7 @@ export function SessionMenu({
   onToggleRead,
   onSelectSession,
   onRename,
+  onEditLabels,
   onShowInfo,
   onGenerateTitle,
   onCopyPrompt,
@@ -531,6 +534,27 @@ export function SessionMenu({
             onSelect={() => handleAction(onRename)}
           >
             {t("sessionMenuRename")}
+          </MenuItem>
+        )}
+        {onEditLabels && (
+          <MenuItem
+            icon={
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+                <circle cx="7.5" cy="7.5" r="1.5" />
+              </svg>
+            }
+            onSelect={() => handleAction(onEditLabels)}
+          >
+            {t("sessionMenuEditLabels")}
           </MenuItem>
         )}
         {onOpenNewTab && (

@@ -93,7 +93,7 @@ import type {
 } from "../types";
 import { authApi } from "./authClient";
 import type { CodexUpdateStatus } from "./codexUpdateStatus";
-import type { InboxResponse } from "./inbox";
+import { getInboxRequest } from "./inbox";
 import { usersApi } from "./usersClient";
 import { browserProfilesApi } from "./browserProfilesClient";
 import { fileApi } from "./fileClient";
@@ -126,7 +126,10 @@ export type { InboxItem, InboxResponse } from "./inbox";
 
 /** An item in the global sessions list. */
 export interface GlobalSessionItem
-  extends Pick<AppSessionSummary, "nativeSessionId" | "nativeSessionFamily"> {
+  extends Pick<
+    AppSessionSummary,
+    "nativeSessionId" | "nativeSessionFamily" | "labels" | "inboxVisibility"
+  > {
   creationProvenance?: SessionCreationProvenance;
   nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
   asyncQuestions?: AppSessionSummary["asyncQuestions"];
@@ -1367,14 +1370,7 @@ export const api = {
   ...reviewApi,
 
   // Inbox API
-  getInbox: (projectId?: string, summaryMode?: "retained") => {
-    const params = new URLSearchParams();
-    if (projectId) params.set("projectId", projectId);
-    if (summaryMode) params.set("summaryMode", summaryMode);
-    return fetchJSON<InboxResponse>(
-      params.size ? `/inbox?${params}` : "/inbox",
-    );
-  },
+  getInbox: getInboxRequest,
 
   // Global Sessions API
   getGlobalSessions: getGlobalSessionsRequest,

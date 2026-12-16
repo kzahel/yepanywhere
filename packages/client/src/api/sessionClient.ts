@@ -4,6 +4,7 @@ import type {
   ProviderRuntimeStatus,
   PromptSuggestionMode,
   RecapMode,
+  SessionInboxVisibility,
   SessionLivenessSnapshot,
   SessionMetadataResponse,
   SessionSandboxEnforcement,
@@ -267,6 +268,10 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         sidebarCategory?: string | null;
         parentSessionId?: string | null;
         promptSuggestionMode?: PromptSuggestionMode | null;
+        /** Requires `session-labels`; null or [] clears. */
+        labels?: string[] | null;
+        /** Requires `session-labels`; null restores default. */
+        inboxVisibility?: SessionInboxVisibility | null;
       },
     ) =>
       fetchJSON<{ updated: boolean }>(`/sessions/${sessionId}/metadata`, {

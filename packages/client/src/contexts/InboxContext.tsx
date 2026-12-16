@@ -7,19 +7,26 @@
  */
 
 import {
+  SESSION_LABELS_CAPABILITY,
+  serverHasCapability,
+} from "@yep-anywhere/shared";
+import {
   type ReactNode,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { type InboxItem, type InboxResponse, api } from "../api/client";
+import { useInboxIncludeHiddenForSource } from "../hooks/useInboxIncludeHidden";
 import {
   type RetainedClientQueryEvent,
   useRetainedClientQuery,
 } from "../hooks/useRetainedClientQuery";
+import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import { authEvents } from "../lib/authEvents";
 import type { ClientQueryRequestContext } from "../lib/clientQueryController";
@@ -28,9 +35,9 @@ import { catalogLoadState } from "../lib/clientSummaryCollections";
 import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
 import { useInboxResponseSnapshot } from "../lib/clientSummaryStore";
 import {
-  INBOX_COLLECTION_UPDATES_PATH,
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
+  inboxCollectionUpdatesPath,
 } from "../lib/inboxQuery";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
@@ -195,6 +202,11 @@ interface InboxContextValue {
   enabled: boolean;
   /** Enable or disable fetching */
   setEnabled: (enabled: boolean) => void;
+  /**
+   * Whether rows include sessions their Inbox visibility hides. Always false
+   * on servers without `session-labels`.
+   */
+  includeHidden: boolean;
 }
 
 const InboxContext = createContext<InboxContextValue | null>(null);
@@ -222,6 +234,24 @@ export function InboxProvider({
   locallyPatchableSessionUpdatedIdsRef.current =
     getLocallyPatchableSessionUpdatedIds(inbox);
   const [enabled, setEnabled] = useState(initialEnabled);
+  const sessionLabelsAvailable = serverHasCapability(
+    useRetainedVersionInfo(sourceKey),
+    SESSION_LABELS_CAPABILITY,
+  );
+  const [savedIncludeHidden] = useInboxIncludeHiddenForSource(sourceKey);
+  // Servers without session labels never receive `includeHidden`.
+  const includeHidden = sessionLabelsAvailable && savedIncludeHidden;
+  const includeHiddenRef = useRef(includeHidden);
+  includeHiddenRef.current = includeHidden;
+  // Distinct coverage keeps a request for one visibility mode from joining or
+  // satisfying a need for the other, so a toggle always refetches.
+  const visibilityCoverage = useMemo(
+    () =>
+      sessionLabelsAvailable
+        ? { inboxHidden: includeHidden ? "include" : "exclude" }
+        : undefined,
+    [sessionLabelsAvailable, includeHidden],
+  );
   const isRemoteConnectionReady =
     !isRemoteClient() ||
     (remoteConnection !== null && remoteConnection.connection !== null);
@@ -238,6 +268,15 @@ export function InboxProvider({
   // Track accepted responses so an older overlapping request cannot perturb the
   // stable tier order after a newer request already won.
   const latestAcceptedRequestStartedAtRef = useRef(0);
+
+  // Rows a visibility toggle reveals belong in server order, not appended.
+  const sortNextSnapshotRef = useRef(false);
+  const previousIncludeHiddenRef = useRef(includeHidden);
+  useEffect(() => {
+    if (previousIncludeHiddenRef.current === includeHidden) return;
+    previousIncludeHiddenRef.current = includeHidden;
+    sortNextSnapshotRef.current = true;
+  }, [includeHidden]);
 
   useEffect(() => {
     void sourceKey;
@@ -267,13 +306,16 @@ export function InboxProvider({
       }
 
       const nextInbox =
-        !hasInitialLoadRef.current || forceFullSort
+        !hasInitialLoadRef.current ||
+        forceFullSort ||
+        sortNextSnapshotRef.current
           ? data
           : mergeWithStableOrder(data, tierOrderRef.current);
 
       if (requestStartedAt < latestAcceptedRequestStartedAtRef.current) {
         return;
       }
+      sortNextSnapshotRef.current = false;
 
       sourceSummary.reportInboxCollectionSnapshot(nextInbox, requestStartedAt);
       tierOrderRef.current = extractTierOrder(nextInbox);
@@ -307,6 +349,7 @@ export function InboxProvider({
   } = useRetainedClientQuery<InboxResponse>({
     sourceKey,
     key: INBOX_QUERY_KEY,
+    coverage: visibilityCoverage,
     bootstrapTier: "navigation",
     enabled: queryEnabled,
     ready: isRemoteConnectionReady,
@@ -318,9 +361,10 @@ export function InboxProvider({
       const mode = await resolveCollectionRequestMode(sourceKey, {
         currentSourceKey: () => sourceKeyRef.current,
       });
+      const hidden = includeHiddenRef.current;
       return mode === "retained"
-        ? api.getInbox(undefined, "retained")
-        : api.getInbox();
+        ? api.getInbox(undefined, "retained", hidden)
+        : api.getInbox(undefined, undefined, hidden);
     },
     applySnapshot: applyInboxSnapshot,
   });
@@ -328,7 +372,7 @@ export function InboxProvider({
   useCollectionUpdates<InboxResponse>({
     runtime,
     key: INBOX_QUERY_KEY,
-    path: INBOX_COLLECTION_UPDATES_PATH,
+    path: inboxCollectionUpdatesPath(includeHidden),
     catalogPresentation: "loading",
     enabled: queryEnabled && isRemoteConnectionReady,
     applySnapshot: applyInboxSnapshot,
@@ -393,6 +437,7 @@ export function InboxProvider({
         totalItems,
         enabled,
         setEnabled,
+        includeHidden,
       }}
     >
       {children}

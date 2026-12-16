@@ -2782,3 +2782,75 @@ it("publishes project display-only changes and clears omitted fields without act
     expect(selectProjectCollectionRecord(unchanged, "display")).toBe(current);
   }
 });
+
+it("carries labels and Inbox visibility, clearing them on null events and whole rows", () => {
+  const inbox = (item: InboxItem) => ({
+    needsAttention: [],
+    active: [item],
+    recentActivity: [],
+    unread8h: [],
+    unread24h: [],
+  });
+  const row = (state: ReturnType<typeof createEmptyClientSummaryState>) =>
+    selectInboxResponse(state).active[0];
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox(
+      inboxItem("worker", {
+        labels: ["implementor"],
+        inboxVisibility: "active-only",
+      }),
+    ),
+    NOW,
+  );
+  expect(row(state)).toMatchObject({
+    labels: ["implementor"],
+    inboxVisibility: "active-only",
+  });
+
+  // An older event cannot undo a newer row; a newer null clears.
+  const stale = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      timestamp: RECENT,
+    },
+    NOW - 1,
+  );
+  expect(row(stale)?.labels).toEqual(["implementor"]);
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      inboxVisibility: "attention-only",
+      timestamp: RECENT,
+    },
+    NOW + 1,
+  );
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBe("attention-only");
+
+  // Rows omit cleared fields, so a newer whole row without them clears.
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: ["reviewer"],
+      timestamp: RECENT,
+    },
+    NOW + 2,
+  );
+  expect(row(state)?.labels).toEqual(["reviewer"]);
+  state = applyInboxCollectionSnapshot(
+    state,
+    inbox(inboxItem("worker")),
+    NOW + 3,
+  );
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBeUndefined();
+});

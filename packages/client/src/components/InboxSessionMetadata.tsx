@@ -7,6 +7,57 @@ import { SessionProviderPhasePill } from "./SessionProviderPhase";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import styles from "./InboxSessionMetadata.module.css";
 
+const VISIBLE_LABEL_PILLS = 3;
+
+const VISIBILITY_BADGES = {
+  "active-only": {
+    label: "inboxVisibilityActiveOnly",
+    tooltip: "inboxVisibilityActiveOnlyTooltip",
+  },
+  "attention-only": {
+    label: "inboxVisibilityAttentionOnly",
+    tooltip: "inboxVisibilityAttentionOnlyTooltip",
+  },
+} as const;
+
+/**
+ * Subdued label pills and a non-default Inbox visibility. An unlabeled
+ * session with default visibility renders nothing.
+ */
+function InboxSessionLabels({ item }: { item: InboxItem }) {
+  const { t } = useI18n();
+  const labels = item.labels ?? [];
+  const visibility =
+    item.inboxVisibility && item.inboxVisibility !== "default"
+      ? VISIBILITY_BADGES[item.inboxVisibility]
+      : null;
+  if (labels.length === 0 && !visibility) return null;
+  const shown = labels.slice(0, VISIBLE_LABEL_PILLS);
+  const hidden = labels.length - shown.length;
+  return (
+    <span className={styles.labels} data-inbox-session-labels>
+      {visibility && (
+        <Badge size="small" tooltip={t(visibility.tooltip)}>
+          {t(visibility.label)}
+        </Badge>
+      )}
+      {shown.map((label) => (
+        <Badge key={label} size="small" className={styles.label}>
+          {label}
+        </Badge>
+      ))}
+      {hidden > 0 && (
+        <Badge
+          size="small"
+          tooltip={t("inboxSessionLabels", { labels: labels.join(", ") })}
+        >
+          +{hidden}
+        </Badge>
+      )}
+    </span>
+  );
+}
+
 export function InboxSessionMetadata({
   item,
   showProjectName,
@@ -51,6 +102,7 @@ export function InboxSessionMetadata({
             {t(badge.label as never)}
           </Badge>
         )}
+        <InboxSessionLabels item={item} />
         {showActivity && item.providerPhase && (
           <span className={styles.activity}>
             <SessionProviderPhasePill providerPhase={item.providerPhase} />

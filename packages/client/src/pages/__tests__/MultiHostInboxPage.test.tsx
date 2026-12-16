@@ -10,6 +10,8 @@ import {
 import {
   NON_HUMAN_USER_TURN_CAPABILITY,
   SESSION_ASYNC_QUESTIONS_CAPABILITY,
+  SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
 } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -78,6 +80,11 @@ vi.mock("../../RemoteApp", () => ({
 }));
 
 let lastLocationState: unknown = null;
+
+/** Transport calls other than the merged Inbox's per-host capability read. */
+function hostWrites(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter(([path]) => path !== "/version");
+}
 
 function LocationProbe() {
   const location = useLocation();
@@ -374,11 +381,11 @@ describe("MultiHostInboxPage", () => {
     await act(async () => {
       fireEvent.keyDown(betaLink, { key: "u" });
     });
-    expect(betaFetch.mock.calls).toEqual([
+    expect(hostWrites(betaFetch)).toEqual([
       ["/sessions/s1/mark-seen", { method: "POST", body: "{}" }],
       ["/sessions/s1/mark-seen", { method: "DELETE" }],
     ]);
-    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(hostWrites(alphaFetch)).toEqual([]);
     expect(
       currentFetch.mock.calls.filter(([path]) =>
         String(path).includes("mark-seen"),
@@ -615,12 +622,11 @@ describe("MultiHostInboxPage", () => {
       fireEvent.keyDown(link, { key: "u" });
     });
     // The unread waits for the delayed read instead of racing past it.
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(hostWrites(fetch)).toHaveLength(1);
     await act(async () => releaseRead());
-    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual([
-      "POST",
-      "DELETE",
-    ]);
+    expect(
+      hostWrites(fetch).map(([, init]) => (init as RequestInit)?.method),
+    ).toEqual(["POST", "DELETE"]);
     expect(serverUnread).toBe(true);
 
     // The server's resulting state converges the row.
@@ -735,7 +741,7 @@ describe("MultiHostInboxPage", () => {
         body: JSON.stringify({ starred: true }),
       }),
     );
-    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(hostWrites(alphaFetch)).toEqual([]);
     expect(currentFetch).not.toHaveBeenCalled();
 
     // Multi-select both colliding rows via tier Select and bulk Mark read.
@@ -767,6 +773,137 @@ describe("MultiHostInboxPage", () => {
       expect.objectContaining({ method: "DELETE" }),
     );
     expect(currentFetch).not.toHaveBeenCalled();
+  });
+
+  it("filters merged rows by labels and Started via across mixed-version hosts", async () => {
+    const alpha = makeHostState("alpha");
+    const beta = makeHostState("beta");
+    reportInbox(alpha, {
+      needsAttention: [
+        inboxItem("worker", {
+          sessionTitle: "Alpha worker",
+          creationProvenance: { surface: "api" },
+          labels: ["implementor"],
+          inboxVisibility: "active-only",
+        }),
+        inboxItem("mine", {
+          sessionTitle: "Alpha mine",
+          creationProvenance: { surface: "web" },
+        }),
+      ],
+    });
+    // An older host: no labels, provenance or label capability.
+    reportInbox(beta, {
+      needsAttention: [inboxItem("old", { sessionTitle: "Beta old" })],
+    });
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? ({
+              current: "0.15.2",
+              capabilities: [
+                SESSION_LABELS_CAPABILITY,
+                SESSION_CREATION_PROVENANCE_CAPABILITY,
+              ],
+            } as never)
+          : ({ updated: true } as never),
+      );
+    const betaFetch = vi
+      .spyOn(beta.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? ({ current: "0.11.0", capabilities: [] } as never)
+          : ({ updated: true } as never),
+      );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha, beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const titles = () =>
+      [
+        ...document.querySelectorAll(
+          "[data-multi-host-row] [data-session-list-item__title]",
+        ),
+      ].map((title) => title.textContent);
+
+    expect(
+      hostRow("host-alpha", "worker").querySelector(
+        "[data-inbox-session-labels]",
+      )?.textContent,
+    ).toBe("Active onlyimplementor");
+    const labelsFilter = screen.getByRole("button", {
+      name: "Filter by Labels",
+    });
+    fireEvent.click(labelsFilter);
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "implementor" }),
+    );
+    expect(titles()).toEqual(["Alpha worker"]);
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Unlabeled" }),
+    );
+    expect(titles()).toEqual(
+      expect.arrayContaining(["Alpha worker", "Alpha mine", "Beta old"]),
+    );
+    expect(
+      localStorage.getItem("yep-anywhere-inbox-labels:multi-host-inbox"),
+    ).toBe(JSON.stringify(["__unlabeled__", "implementor"]));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "All labels" }),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "YA UI" }));
+    expect(titles()).toEqual(["Alpha mine"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "Unknown / external" }),
+    );
+    expect(titles()).toEqual(["Beta old"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "All sessions" }),
+    );
+
+    // Editing is offered only on the host that stores labels, and saves there.
+    fireEvent.click(
+      within(hostRow("host-beta", "old")).getByLabelText("Session options"),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Labels & Inbox..." }),
+    ).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    fireEvent.click(
+      within(hostRow("host-alpha", "worker")).getByLabelText("Session options"),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Labels & Inbox..." }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add label reviewer" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    expect(alphaFetch).toHaveBeenCalledWith("/sessions/worker/metadata", {
+      method: "PUT",
+      body: JSON.stringify({
+        labels: ["implementor", "reviewer"],
+        inboxVisibility: "active-only",
+      }),
+    });
+    expect(hostWrites(betaFetch)).toEqual([]);
   });
 });
 

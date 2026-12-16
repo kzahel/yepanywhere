@@ -5,13 +5,25 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { SESSION_LABELS_CAPABILITY } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetClientQueryControllerForTests } from "../../lib/clientQueryController";
+import type { VersionInfo } from "../../api/serverMetadataClient";
+import {
+  ensureClientQuery,
+  resetClientQueryControllerForTests,
+} from "../../lib/clientQueryController";
 import {
   createClientSummaryHostSourceKey,
+  getCurrentClientSummarySourceKey,
   resetClientSummaryStoreForTests,
   setCurrentClientSummarySourceKey,
 } from "../../lib/clientSummaryStore";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import {
+  applyVersionSnapshot,
+  resetVersionQueryForTests,
+  VERSION_QUERY_KEY,
+} from "../../lib/versionQuery";
 import {
   InboxProvider,
   type InboxResponse,
@@ -785,6 +797,56 @@ describe("InboxProvider", () => {
       expect(view.getByTestId("needs").textContent).toBe("B|A");
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("asks only servers advertising session labels for hidden sessions", async () => {
+    remoteState.connection = { connection: {} };
+    const sourceKey = getCurrentClientSummarySourceKey();
+    const storageKey = `yep-anywhere-inbox-include-hidden:${encodeURIComponent(sourceKey)}`;
+    const setIncludeHidden = (value: boolean) => {
+      localStorage.setItem(storageKey, String(value));
+      invalidateLocalStorageValues(storageKey);
+    };
+    const hiddenArgs = () =>
+      mockGetInbox.mock.calls.map((call) => (call as unknown[])[2]);
+    try {
+      setIncludeHidden(true);
+      const older = render(
+        <InboxProvider>
+          <InboxConsumer />
+        </InboxProvider>,
+      );
+      await waitFor(() => expect(mockGetInbox).toHaveBeenCalled());
+      expect(hiddenArgs().every((hidden) => !hidden)).toBe(true);
+      older.unmount();
+
+      resetClientQueryControllerForTests();
+      await ensureClientQuery({
+        sourceKey,
+        key: VERSION_QUERY_KEY,
+        fetcher: async () =>
+          ({
+            capabilities: [SESSION_LABELS_CAPABILITY],
+          }) as unknown as VersionInfo,
+        applySnapshot: applyVersionSnapshot,
+      });
+      mockGetInbox.mockClear();
+      render(
+        <InboxProvider>
+          <InboxConsumer />
+        </InboxProvider>,
+      );
+      await waitFor(() => expect(hiddenArgs()).toContain(true));
+
+      // Turning it off refetches rather than reusing the revealing response.
+      mockGetInbox.mockClear();
+      act(() => setIncludeHidden(false));
+      await waitFor(() => expect(hiddenArgs()).toEqual([false]));
+    } finally {
+      localStorage.removeItem(storageKey);
+      invalidateLocalStorageValues(storageKey);
+      resetVersionQueryForTests();
     }
   });
 });

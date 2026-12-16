@@ -8,6 +8,20 @@ export const INBOX_QUERY_KEY = createClientQueryKey({
 /** Live collection-updates path for the retained Inbox. */
 export const INBOX_COLLECTION_UPDATES_PATH = "/inbox?summaryMode=retained";
 
+/**
+ * The retained Inbox including sessions hidden by their Inbox visibility. One
+ * spelling, matching `getInbox`, so every subscriber shares one live query.
+ * Only for servers advertising `session-labels`.
+ */
+export const INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH =
+  "/inbox?summaryMode=retained&includeHidden=1";
+
+export function inboxCollectionUpdatesPath(includeHidden: boolean): string {
+  return includeHidden
+    ? INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH
+    : INBOX_COLLECTION_UPDATES_PATH;
+}
+
 /** COLLECTION_UPDATES_LEGACY_FALLBACK: activity that may move Inbox tiers. */
 export const INBOX_REVALIDATE_EVENTS = [
   "refresh",

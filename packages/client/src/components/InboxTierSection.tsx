@@ -6,6 +6,10 @@ import type { InboxSection as InboxSectionKey } from "../lib/inboxSections";
 import { getSessionDisplayTitle } from "../utils";
 import { InboxSessionMetadata } from "./InboxSessionMetadata";
 import styles from "./InboxTierSection.module.css";
+import {
+  SessionLabelsDialog,
+  type SessionLabelsUpdate,
+} from "./SessionLabelsDialog";
 import { SessionListItem } from "./SessionListItem";
 import type { SessionListItemSource } from "./sessionListItemSource";
 import { Badge, type BadgeTone } from "./ui/Badge";
@@ -229,6 +233,15 @@ export function InboxTierSection({
   );
 }
 
+/**
+ * Label and Inbox visibility editing for a surface whose row host advertises
+ * `session-labels`. `save` writes to the row's own host.
+ */
+export interface InboxLabelEditor {
+  knownLabels: readonly string[];
+  save: (sessionId: string, update: SessionLabelsUpdate) => Promise<void>;
+}
+
 export interface InboxSessionRowProps {
   item: InboxItem;
   config: TierConfig;
@@ -258,6 +271,8 @@ export interface InboxSessionRowProps {
   onStartSelect?: (sessionId: string) => void;
   onNavigate?: () => void;
   rowAttributes?: Readonly<Record<`data-${string}`, string | undefined>>;
+  /** Omit where the row's host lacks `session-labels`. */
+  labelEditor?: InboxLabelEditor;
 }
 
 /** One Inbox session card. */
@@ -282,58 +297,74 @@ export function InboxSessionRow({
   onStartSelect,
   onNavigate,
   rowAttributes,
+  labelEditor,
 }: InboxSessionRowProps) {
   const { t } = useI18n();
+  const [editingLabels, setEditingLabels] = useState(false);
   const badge = config.getBadge?.(item);
   return (
-    <SessionListItem
-      sessionId={item.sessionId}
-      projectId={item.projectId}
-      title={getSessionDisplayTitle({
-        customTitle: item.customTitle,
-        title: item.sessionTitle,
-      })}
-      hasCustomTitle={!!item.customTitle}
-      projectName={item.projectName}
-      updatedAt={item.updatedAt}
-      hasUnread={item.hasUnread}
-      isStarred={item.isStarred}
-      activity={getInboxRowActivity(item, config)}
-      providerPhase={item.providerPhase}
-      pendingInputType={item.pendingInputType}
-      mode="card"
-      cardLeading={cardLeading}
-      cardMetadata={
-        <InboxSessionMetadata
-          item={item}
-          showProjectName={showProjectName}
-          showActivity={config.activityTier === true}
-          badge={badge}
+    <>
+      <SessionListItem
+        sessionId={item.sessionId}
+        projectId={item.projectId}
+        title={getSessionDisplayTitle({
+          customTitle: item.customTitle,
+          title: item.sessionTitle,
+        })}
+        hasCustomTitle={!!item.customTitle}
+        projectName={item.projectName}
+        updatedAt={item.updatedAt}
+        hasUnread={item.hasUnread}
+        isStarred={item.isStarred}
+        activity={getInboxRowActivity(item, config)}
+        providerPhase={item.providerPhase}
+        pendingInputType={item.pendingInputType}
+        mode="card"
+        cardLeading={cardLeading}
+        cardMetadata={
+          <InboxSessionMetadata
+            item={item}
+            showProjectName={showProjectName}
+            showActivity={config.activityTier === true}
+            badge={badge}
+          />
+        }
+        openNonHumanUserTurn
+        showProjectName={showProjectName}
+        showTimestamp
+        showContextUsage={false}
+        showStatusBadge={false}
+        showActivityIndicator={config.activityTier === true}
+        customBadge={
+          badge ? { ...badge, label: t(badge.label as never) } : null
+        }
+        basePath={basePath}
+        linkState={linkState}
+        hostInLinks={hostInLinks}
+        source={source}
+        onSetUnread={onSetUnread}
+        onUpdateMetadata={onUpdateMetadata}
+        isSelected={isSelected}
+        isSelectionMode={isSelectionMode}
+        onSelect={isSelectionMode ? onSelect : undefined}
+        onStartSelect={onStartSelect}
+        onNavigate={onNavigate}
+        rowAttributes={rowAttributes}
+        hasDraft={hasDraft}
+        hasProjectQueue={hasProjectQueue}
+        publicShareCreationReady={publicShareCreationReady}
+        publicShareManagementAvailable={publicShareManagementAvailable}
+        onEditLabels={labelEditor ? () => setEditingLabels(true) : undefined}
+      />
+      {editingLabels && labelEditor && (
+        <SessionLabelsDialog
+          labels={item.labels}
+          inboxVisibility={item.inboxVisibility}
+          knownLabels={labelEditor.knownLabels}
+          onSave={(update) => labelEditor.save(item.sessionId, update)}
+          onClose={() => setEditingLabels(false)}
         />
-      }
-      openNonHumanUserTurn
-      showProjectName={showProjectName}
-      showTimestamp
-      showContextUsage={false}
-      showStatusBadge={false}
-      showActivityIndicator={config.activityTier === true}
-      customBadge={badge ? { ...badge, label: t(badge.label as never) } : null}
-      basePath={basePath}
-      linkState={linkState}
-      hostInLinks={hostInLinks}
-      source={source}
-      onSetUnread={onSetUnread}
-      onUpdateMetadata={onUpdateMetadata}
-      isSelected={isSelected}
-      isSelectionMode={isSelectionMode}
-      onSelect={isSelectionMode ? onSelect : undefined}
-      onStartSelect={onStartSelect}
-      onNavigate={onNavigate}
-      rowAttributes={rowAttributes}
-      hasDraft={hasDraft}
-      hasProjectQueue={hasProjectQueue}
-      publicShareCreationReady={publicShareCreationReady}
-      publicShareManagementAvailable={publicShareManagementAvailable}
-    />
+      )}
+    </>
   );
 }

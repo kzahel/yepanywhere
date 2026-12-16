@@ -1,41 +1,39 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import {
+  type InboxCreationFilter,
+  parseInboxCreationFilter,
+} from "../lib/inboxFilters";
+import {
   createLocalStorageValue,
   type LocalStorageValueStore,
 } from "../lib/localStorageValue";
 
-export type InboxCreationFilter = "all" | "ui" | "api" | "unspecified";
+export type { InboxCreationFilter } from "../lib/inboxFilters";
 
 const stores = new Map<string, LocalStorageValueStore<InboxCreationFilter>>();
 
-function filterStore(sourceKey: string) {
-  let store = stores.get(sourceKey);
+function filterStore(scope: string) {
+  let store = stores.get(scope);
   if (!store) {
     store = createLocalStorageValue<InboxCreationFilter>(
-      `yep-anywhere-inbox-created-via:${encodeURIComponent(sourceKey)}`,
+      `yep-anywhere-inbox-created-via:${encodeURIComponent(scope)}`,
       "all",
-      (raw) => {
-        switch (raw) {
-          case "all":
-          case "ui":
-          case "api":
-          case "unspecified":
-            return raw;
-          default:
-            return undefined;
-        }
-      },
+      parseInboxCreationFilter,
     );
-    stores.set(sourceKey, store);
+    stores.set(scope, store);
   }
   return store;
 }
 
-/** Remember the Inbox's creation filter separately for each server source. */
-export function useInboxCreationFilter() {
-  const sourceKey = useClientSummarySourceKey();
-  const store = useMemo(() => filterStore(sourceKey), [sourceKey]);
+/** A remembered Inbox creation filter for one storage scope. */
+export function useInboxCreationFilterForScope(scope: string) {
+  const store = useMemo(() => filterStore(scope), [scope]);
   const filter = useSyncExternalStore(store.subscribe, store.read, store.read);
   return [filter, store.set] as const;
+}
+
+/** Remember the Inbox's creation filter separately for each server source. */
+export function useInboxCreationFilter() {
+  return useInboxCreationFilterForScope(useClientSummarySourceKey());
 }

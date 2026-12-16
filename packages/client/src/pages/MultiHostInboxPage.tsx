@@ -1,14 +1,21 @@
 import styles from "./MultiHostInboxPage.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
+import {
+  SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
+} from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MULTI_HOST_STATUS_KEYS } from "../components/ActiveHostsDialog";
 import { BulkActionBar } from "../components/BulkActionBar";
+import { FilterDropdown } from "../components/FilterDropdown";
+import { InboxLabelFilterDropdown } from "../components/InboxLabelFilterDropdown";
 import {
   MultiHostHostMarker,
   MultiHostStatusDot,
 } from "../components/MultiHostHostMarker";
 import {
+  type InboxLabelEditor,
   InboxSessionRow,
   InboxTierSection,
   InboxTierSelectButton,
@@ -24,9 +31,15 @@ import { Button, buttonClassName } from "../components/ui/Button";
 import { useMultiHostWorkspace } from "../contexts/MultiHostWorkspaceContext";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
+  type InboxCreationFilter,
+  useInboxCreationFilterForScope,
+} from "../hooks/useInboxCreationFilter";
+import { useInboxLabelFilterForScope } from "../hooks/useInboxLabelFilter";
+import {
   type SelectableInboxRow,
   useInboxSelection,
 } from "../hooks/useInboxSelection";
+import { useMultiHostCapabilityHosts } from "../hooks/useMultiHostCapabilities";
 import { useMultiHostHostActions } from "../hooks/useMultiHostHostActions";
 import {
   useMultiHostInboxSources,
@@ -40,8 +53,14 @@ import {
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import {
+  collectInboxLabels,
+  inboxViewFilterActive,
+  type InboxViewFilters,
+} from "../lib/inboxFilters";
+import {
   countMultiHostInbox,
   countMultiHostSections,
+  filterMultiHostInboxSections,
   findMultiHostFilterHost,
   type MultiHostInboxItem,
   mergeMultiHostInbox,
@@ -60,6 +79,9 @@ import {
 import type { YaSourceRuntime } from "../lib/sourceRuntime";
 
 const HOST_FILTER_PARAM = MULTI_HOST_INBOX_HOST_PARAM;
+/** Merged-Inbox view filters are remembered apart from any one host's. */
+const MULTI_HOST_FILTER_SCOPE = "multi-host-inbox";
+const NO_LABELS: readonly string[] = [];
 
 /**
  * One merged row: the single-host Inbox card with its host marker. Every
@@ -75,10 +97,15 @@ function MultiHostInboxSessionRow({
   isSelectionMode,
   onSelect,
   onStartSelect,
+  sessionLabelsAvailable,
+  knownLabels,
 }: {
   item: MultiHostInboxItem;
   config: TierConfig;
   runtime: YaSourceRuntime | null;
+  /** This row's own host advertises `session-labels`. */
+  sessionLabelsAvailable: boolean;
+  knownLabels: readonly string[];
   /** Another saved host has this row's relay username. */
   sharedRelayUsername: boolean;
   isSelected: boolean;
@@ -107,6 +134,17 @@ function MultiHostInboxSessionRow({
           }) => updateMultiHostSessionMetadata(runtime, sessionId, updates)
         : undefined,
     [runtime, sessionId],
+  );
+  const labelEditor = useMemo(
+    (): InboxLabelEditor | undefined =>
+      runtime && sessionLabelsAvailable
+        ? {
+            knownLabels,
+            save: (id, update) =>
+              updateMultiHostSessionMetadata(runtime, id, update),
+          }
+        : undefined,
+    [runtime, sessionLabelsAvailable, knownLabels],
   );
   const handleSelect = useCallback(
     (_sessionId: string, selected: boolean, shiftKey?: boolean) =>
@@ -144,6 +182,7 @@ function MultiHostInboxSessionRow({
       onSelect={runtime ? handleSelect : undefined}
       onStartSelect={runtime ? handleStartSelect : undefined}
       onNavigate={onNavigate}
+      labelEditor={labelEditor}
       rowAttributes={{
         "data-multi-host-row": item.key,
         "data-host-id": hostId,
@@ -172,12 +211,57 @@ function MultiHostInboxContent() {
     [sources],
   );
 
+  const provenanceHosts = useMultiHostCapabilityHosts(
+    snapshot.hosts,
+    SESSION_CREATION_PROVENANCE_CAPABILITY,
+  );
+  const labelHosts = useMultiHostCapabilityHosts(
+    snapshot.hosts,
+    SESSION_LABELS_CAPABILITY,
+  );
+  const [savedCreatedVia, setCreatedVia] = useInboxCreationFilterForScope(
+    MULTI_HOST_FILTER_SCOPE,
+  );
+  const [savedLabels, setSelectedLabels] = useInboxLabelFilterForScope(
+    MULTI_HOST_FILTER_SCOPE,
+  );
+  // Each filter applies while any host can supply its field; rows from older
+  // hosts have no provenance and no labels.
+  const creationFilterAvailable = provenanceHosts.size > 0;
+  const labelFilterAvailable = labelHosts.size > 0;
+  const createdVia = creationFilterAvailable ? savedCreatedVia : "all";
+  const selectedLabels = labelFilterAvailable ? savedLabels : NO_LABELS;
+  const viewFilters = useMemo(
+    (): InboxViewFilters => ({ createdVia, labels: selectedLabels }),
+    [createdVia, selectedLabels],
+  );
+  const viewFiltered = inboxViewFilterActive(viewFilters);
+
   const filterParam = searchParams.get(HOST_FILTER_PARAM);
   const filterHost = findMultiHostFilterHost(snapshot.hosts, filterParam);
   const filterHostId = filterHost?.hostId ?? null;
-  const sections = useMemo(
+  const mergedSections = useMemo(
     () => mergeMultiHostInbox(sources, filterHostId),
     [sources, filterHostId],
+  );
+  const sections = useMemo(
+    () => filterMultiHostInboxSections(mergedSections, viewFilters),
+    [mergedSections, viewFilters],
+  );
+  const knownLabels = useMemo(
+    () =>
+      labelFilterAvailable
+        ? collectInboxLabels(
+            sources.flatMap(({ inbox }) => [
+              ...inbox.needsAttention,
+              ...inbox.active,
+              ...inbox.recentActivity,
+              ...inbox.unread8h,
+              ...inbox.unread24h,
+            ]),
+          )
+        : NO_LABELS,
+    [labelFilterAvailable, sources],
   );
   const totals = useMemo(() => countMultiHostInbox(sources), [sources]);
   const shownCount = countMultiHostSections(sections);
@@ -351,6 +435,36 @@ function MultiHostInboxContent() {
             })}
           </fieldset>
           <div className={styles.toolbarActions}>
+            {creationFilterAvailable && (
+              <FilterDropdown<InboxCreationFilter>
+                label={t("inboxStartedVia")}
+                placeholder={t("inboxAllSessions")}
+                triggerSize="small"
+                options={[
+                  {
+                    value: "all",
+                    label: t("inboxAllSessions"),
+                    clearSelection: true,
+                  },
+                  { value: "ui", label: t("inboxStartedViaUi") },
+                  { value: "api", label: t("inboxStartedViaApi") },
+                  {
+                    value: "unspecified",
+                    label: t("inboxStartedViaUnspecified"),
+                  },
+                ]}
+                selected={createdVia === "all" ? [] : [createdVia]}
+                onChange={(selected) => setCreatedVia(selected[0] ?? "all")}
+                multiSelect={false}
+              />
+            )}
+            {labelFilterAvailable && (
+              <InboxLabelFilterDropdown
+                labels={knownLabels}
+                selected={selectedLabels}
+                onChange={setSelectedLabels}
+              />
+            )}
             <Button
               size="small"
               variant={selection.selectionMode ? "primary" : "secondary"}
@@ -504,13 +618,23 @@ function MultiHostInboxContent() {
           <p className={pageStyles.loading}>{t("multiHostInboxConnecting")}</p>
         ) : shownCount === 0 ? (
           <div className={styles.empty} data-multi-host-inbox-empty>
-            <h3>{t("inboxEmptyTitle")}</h3>
+            <h3>
+              {t(viewFiltered ? "inboxFilteredEmptyTitle" : "inboxEmptyTitle")}
+            </h3>
             <p>
-              {filterHost
-                ? t("multiHostInboxEmptyHost", { host: filterHost.displayName })
-                : t("multiHostInboxEmptyDescription", {
-                    count: sources.length,
-                  })}
+              {viewFiltered
+                ? t(
+                    selectedLabels.length > 0
+                      ? "inboxFilteredEmptyDescriptionLabels"
+                      : "inboxFilteredEmptyDescription",
+                  )
+                : filterHost
+                  ? t("multiHostInboxEmptyHost", {
+                      host: filterHost.displayName,
+                    })
+                  : t("multiHostInboxEmptyDescription", {
+                      count: sources.length,
+                    })}
             </p>
           </div>
         ) : (
@@ -550,6 +674,8 @@ function MultiHostInboxContent() {
                       isSelectionMode={selection.selectionMode}
                       onSelect={selection.toggleItem}
                       onStartSelect={selection.enterSelectionWith}
+                      sessionLabelsAvailable={labelHosts.has(item.hostId)}
+                      knownLabels={knownLabels}
                     />
                   ))}
                 </InboxTierSection>

@@ -180,6 +180,8 @@ export interface SessionListItemProps {
   onToggleArchive?: () => void;
   onToggleRead?: () => void;
   onRename?: () => void;
+  /** Opens the surface's label editor; omit where `session-labels` is absent. */
+  onEditLabels?: () => void;
   // Selection (for All Sessions and Inbox pages)
   isCurrent?: boolean;
   isSelected?: boolean;
@@ -304,6 +306,7 @@ function SessionListItemRow({
   onToggleArchive,
   onToggleRead,
   onRename,
+  onEditLabels,
   // Selection
   isCurrent = false,
   isSelected = false,
@@ -1024,6 +1027,7 @@ function SessionListItemRow({
             }
           : undefined
       }
+      onEditLabels={onEditLabels}
       onCopyPrompt={copyPromptText ? handleCopyPrompt : undefined}
       onOpenNewTab={handleOpenNewTab}
       onShare={

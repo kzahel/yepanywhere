@@ -13,6 +13,7 @@ import type {
   RetainedSessionCollectionState,
   RetainedProjectCollectionState,
   ProviderRuntimeStatus,
+  SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import type {
   GlobalSessionItem,
@@ -69,6 +70,10 @@ export interface SessionCollectionRecord {
   parentSessionKind?: "btw-aside";
   forkedFromSessionId?: string;
   creationProvenance?: GlobalSessionItem["creationProvenance"];
+  /** Normalized session labels; absent when none. */
+  labels?: string[];
+  /** Inbox tier visibility; absent means `default`. */
+  inboxVisibility?: SessionInboxVisibility;
   /** Iterations a running `/clearloop` still has to do; absent when none runs. */
   clearloop?: SessionClearloopBadge;
   initialPrompt?: string;

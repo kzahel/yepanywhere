@@ -36,6 +36,21 @@
   text-overflow: ellipsis;
 }
 
+.labels {
+  display: flex;
+  align-items: center;
+  flex-shrink: 1;
+  min-width: 0;
+  gap: var(--space-1);
+  overflow: hidden;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .activity {
   display: flex;
   flex: 1;

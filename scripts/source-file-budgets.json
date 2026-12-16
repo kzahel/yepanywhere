@@ -3,7 +3,7 @@
   "updated": "2026-12-16",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1845
+      "maxLines": 1841
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "maxLines": 1651
@@ -40,7 +40,7 @@
       "maxLines": 1769
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 2053
+      "maxLines": 1914
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620

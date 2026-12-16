@@ -246,6 +246,8 @@ function sessionRecordToInboxItem(
     projectName: record.projectName ?? "",
     sessionTitle: record.title ?? null,
     creationProvenance: record.creationProvenance,
+    labels: record.labels,
+    inboxVisibility: record.inboxVisibility,
     updatedAt: record.updatedAt,
     customTitle: record.customTitle,
     isStarred: record.isStarred,

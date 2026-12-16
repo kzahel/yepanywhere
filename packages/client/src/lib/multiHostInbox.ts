@@ -6,9 +6,11 @@
  * colliding project and session ids on different hosts never alias. All
  * functions here are pure; React hooks feed them each host's live summary.
  */
+import type { SessionInboxVisibility } from "@yep-anywhere/shared";
 import type { InboxItem, InboxResponse } from "../api/client";
 import type { SessionCollectionRecord } from "./clientSummaryCollections";
 import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
+import { filterInboxItems, type InboxViewFilters } from "./inboxFilters";
 import { type InboxSection, splitInboxSections } from "./inboxSections";
 import { createEmptyInboxTierRecord, INBOX_TIERS } from "./inboxTiers";
 import type {
@@ -217,13 +219,20 @@ export async function setMultiHostSessionUnread(
 }
 
 /**
- * Explicit metadata mutation (star, archive, rename) for a merged row, written
- * directly to the row's own host transport.
+ * Explicit metadata mutation (star, archive, rename, labels) for a merged row,
+ * written directly to the row's own host transport. Send labels and Inbox
+ * visibility only to a host advertising `session-labels`.
  */
 export async function updateMultiHostSessionMetadata(
   runtime: Pick<YaSourceRuntime, "transport">,
   sessionId: string,
-  updates: { title?: string; archived?: boolean; starred?: boolean },
+  updates: {
+    title?: string;
+    archived?: boolean;
+    starred?: boolean;
+    labels?: string[] | null;
+    inboxVisibility?: SessionInboxVisibility | null;
+  },
 ): Promise<void> {
   await runtime.transport.fetch(
     `/sessions/${encodeURIComponent(sessionId)}/metadata`,
@@ -281,6 +290,18 @@ export function mergeMultiHostInbox(
   }
   for (const tier of INBOX_TIERS) tiers[tier].sort(compareMultiHostInboxItems);
   return splitInboxSections(tiers);
+}
+
+/** The merged sections narrowed by the Inbox view filters. */
+export function filterMultiHostInboxSections(
+  sections: MultiHostInboxSections,
+  filters: InboxViewFilters,
+): MultiHostInboxSections {
+  const filtered = { ...sections };
+  for (const section of MULTI_HOST_INBOX_SECTIONS) {
+    filtered[section] = filterInboxItems(sections[section], filters);
+  }
+  return filtered;
 }
 
 export function countMultiHostInbox(

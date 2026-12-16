@@ -35,6 +35,8 @@ const REMAP_MERGE_GROUPS = {
     "parentSessionKind",
     "forkedFromSessionId",
     "creationProvenance",
+    "labels",
+    "inboxVisibility",
     "clearloop",
     "executor",
   ],

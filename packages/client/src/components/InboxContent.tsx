@@ -2,6 +2,7 @@ import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "./CollectionLayout.module.css";
 import {
   SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
   type ProjectQueueItemStatus,
   type ProjectQueueItemSummary,
   type ReviewInboxItem,
@@ -15,6 +16,8 @@ import {
   type InboxCreationFilter,
   useInboxCreationFilter,
 } from "../hooks/useInboxCreationFilter";
+import { useInboxIncludeHidden } from "../hooks/useInboxIncludeHidden";
+import { useInboxLabelFilter } from "../hooks/useInboxLabelFilter";
 import {
   type SelectableInboxRow,
   useInboxSelection,
@@ -31,6 +34,12 @@ import {
   useProjectQueuedSessionIds,
 } from "../lib/clientSummaryStore";
 import { activityBus } from "../lib/activityBus";
+import {
+  collectInboxLabels,
+  filterInboxItems,
+  inboxViewFilterActive,
+  type InboxViewFilters,
+} from "../lib/inboxFilters";
 import { splitInboxSections } from "../lib/inboxSections";
 import { setSessionUnread } from "../lib/sessionReadActions";
 
@@ -38,7 +47,9 @@ import type { Project } from "../types";
 import { BulkActionBar } from "./BulkActionBar";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import styles from "./InboxContent.module.css";
+import { InboxLabelFilterDropdown } from "./InboxLabelFilterDropdown";
 import {
+  type InboxLabelEditor,
   InboxSessionRow,
   InboxTierSection,
   InboxTierSelectButton,
@@ -70,6 +81,8 @@ const QUEUE_STATUS_CLASSES: Record<ProjectQueueItemStatus, string> = {
 };
 
 type Translate = ReturnType<typeof useI18n>["t"];
+
+const NO_LABELS: readonly string[] = [];
 
 type PendingNewSessionProjectQueueItem = ProjectQueueItemSummary & {
   target: Extract<ProjectQueueItemSummary["target"], { type: "new-session" }>;
@@ -138,6 +151,7 @@ interface InboxSectionProps {
   onSelect: (sessionId: string, selected: boolean, shiftKey?: boolean) => void;
   onStartSelect: (sessionId: string) => void;
   onToggleTier: (keys: readonly string[]) => void;
+  labelEditor?: InboxLabelEditor;
 }
 
 interface InboxProjectQueueItemProps {
@@ -218,6 +232,7 @@ function InboxSection({
   onSelect,
   onStartSelect,
   onToggleTier,
+  labelEditor,
 }: InboxSectionProps) {
   const { t } = useI18n();
   const tierKeys = items.map((item) => item.sessionId);
@@ -263,6 +278,7 @@ function InboxSection({
           isSelectionMode={selectionMode}
           onSelect={onSelect}
           onStartSelect={onStartSelect}
+          labelEditor={labelEditor}
         />
       ))}
     </InboxTierSection>
@@ -345,30 +361,6 @@ export interface InboxContentProps {
 }
 
 /**
- * Apply the two Inbox view filters without changing shared attention state.
- */
-function filterSessions(
-  items: InboxItem[],
-  projectId: string | undefined,
-  createdVia: InboxCreationFilter,
-): InboxItem[] {
-  return items.filter((item) => {
-    if (projectId && item.projectId !== projectId) return false;
-    const surface = item.creationProvenance?.surface;
-    switch (createdVia) {
-      case "ui":
-        return surface === "web" || surface === "desktop";
-      case "api":
-        return surface === "api";
-      case "unspecified":
-        return !surface;
-      default:
-        return true;
-    }
-  });
-}
-
-/**
  * Shared inbox content component.
  * Displays inbox tiers, refresh button, and empty/loading/error states.
  * Uses InboxContext for data - filtering is done client-side.
@@ -388,6 +380,23 @@ export function InboxContent({
     SESSION_CREATION_PROVENANCE_CAPABILITY,
   );
   const createdVia = creationProvenanceAvailable ? savedCreatedVia : "all";
+  const sessionLabelsAvailable = serverHasCapability(
+    version,
+    SESSION_LABELS_CAPABILITY,
+  );
+  const [savedLabels, setSelectedLabels] = useInboxLabelFilter();
+  const [, setIncludeHidden] = useInboxIncludeHidden();
+  // Older servers keep the remembered choices but apply neither.
+  const selectedLabels = sessionLabelsAvailable ? savedLabels : NO_LABELS;
+  const viewFilters = useMemo(
+    (): InboxViewFilters => ({
+      projectId,
+      createdVia,
+      labels: selectedLabels,
+    }),
+    [projectId, createdVia, selectedLabels],
+  );
+  const viewFiltered = inboxViewFilterActive(viewFilters);
 
   const publicShareManagementAvailable = useCanUseBearerGrants();
   const sourceReviewInboxEnabled =
@@ -410,27 +419,49 @@ export function InboxContent({
     warning,
     refresh,
     refetch,
+    includeHidden,
   } = useInboxContext();
 
   const needsAttention = useMemo(
-    () => filterSessions(allNeedsAttention, projectId, createdVia),
-    [allNeedsAttention, projectId, createdVia],
+    () => filterInboxItems(allNeedsAttention, viewFilters),
+    [allNeedsAttention, viewFilters],
   );
   const active = useMemo(
-    () => filterSessions(allActive, projectId, createdVia),
-    [allActive, projectId, createdVia],
+    () => filterInboxItems(allActive, viewFilters),
+    [allActive, viewFilters],
   );
   const recentActivity = useMemo(
-    () => filterSessions(allRecentActivity, projectId, createdVia),
-    [allRecentActivity, projectId, createdVia],
+    () => filterInboxItems(allRecentActivity, viewFilters),
+    [allRecentActivity, viewFilters],
   );
   const unread8h = useMemo(
-    () => filterSessions(allUnread8h, projectId, createdVia),
-    [allUnread8h, projectId, createdVia],
+    () => filterInboxItems(allUnread8h, viewFilters),
+    [allUnread8h, viewFilters],
   );
   const unread24h = useMemo(
-    () => filterSessions(allUnread24h, projectId, createdVia),
-    [allUnread24h, projectId, createdVia],
+    () => filterInboxItems(allUnread24h, viewFilters),
+    [allUnread24h, viewFilters],
+  );
+  // Labels on any loaded row, so narrowing by one label can still offer others.
+  const knownLabels = useMemo(
+    () =>
+      sessionLabelsAvailable
+        ? collectInboxLabels([
+            ...allNeedsAttention,
+            ...allActive,
+            ...allRecentActivity,
+            ...allUnread8h,
+            ...allUnread24h,
+          ])
+        : NO_LABELS,
+    [
+      sessionLabelsAvailable,
+      allNeedsAttention,
+      allActive,
+      allRecentActivity,
+      allUnread8h,
+      allUnread24h,
+    ],
   );
 
   const totalSessionItems =
@@ -548,6 +579,28 @@ export function InboxContent({
   const onAfterBulkMutate = useCallback(async () => {
     await refetch();
   }, [refetch]);
+
+  const labelEditor = useMemo((): InboxLabelEditor | undefined => {
+    if (!sessionLabelsAvailable) return undefined;
+    return {
+      knownLabels,
+      save: async (sessionId, update) => {
+        await api.updateSessionMetadata(sessionId, update);
+        activityBus.emitLocal("session-metadata-changed", {
+          type: "session-metadata-changed",
+          sessionId,
+          labels: update.labels.length > 0 ? update.labels : null,
+          inboxVisibility:
+            update.inboxVisibility === "default"
+              ? null
+              : update.inboxVisibility,
+          timestamp: new Date().toISOString(),
+        });
+        // Visibility changes Inbox membership, which only the server knows.
+        void refetch().catch(() => {});
+      },
+    };
+  }, [sessionLabelsAvailable, knownLabels, refetch]);
 
   const selection = useInboxSelection({
     orderedItems: selectableRows,
@@ -693,6 +746,23 @@ export function InboxContent({
               multiSelect={false}
             />
           )}
+          {sessionLabelsAvailable && (
+            <InboxLabelFilterDropdown
+              labels={knownLabels}
+              selected={selectedLabels}
+              onChange={setSelectedLabels}
+            />
+          )}
+          {sessionLabelsAvailable && (
+            <Button
+              variant={includeHidden ? "primary" : "secondary"}
+              aria-pressed={includeHidden}
+              title={t("inboxShowHiddenTooltip")}
+              onClick={() => setIncludeHidden(!includeHidden)}
+            >
+              {t("inboxShowHidden")}
+            </Button>
+          )}
           <Button
             variant={selection.selectionMode ? "primary" : "secondary"}
             aria-pressed={selection.selectionMode}
@@ -803,18 +873,16 @@ export function InboxContent({
               <polyline points="22 4 12 14.01 9 11.01" />
             </svg>
             <h3>
-              {t(
-                createdVia === "all"
-                  ? "inboxEmptyTitle"
-                  : "inboxFilteredEmptyTitle",
-              )}
+              {t(viewFiltered ? "inboxFilteredEmptyTitle" : "inboxEmptyTitle")}
             </h3>
             <p>
-              {createdVia !== "all"
-                ? t("inboxFilteredEmptyDescription")
-                : projectId
-                  ? t("inboxEmptyDescriptionProject")
-                  : t("inboxEmptyDescription")}
+              {selectedLabels.length > 0
+                ? t("inboxFilteredEmptyDescriptionLabels")
+                : viewFiltered
+                  ? t("inboxFilteredEmptyDescription")
+                  : projectId
+                    ? t("inboxEmptyDescriptionProject")
+                    : t("inboxEmptyDescription")}
             </p>
           </div>
         )}
@@ -849,6 +917,7 @@ export function InboxContent({
                 onSelect={selection.toggleItem}
                 onStartSelect={selection.enterSelectionWith}
                 onToggleTier={selection.toggleTier}
+                labelEditor={labelEditor}
               />
             ))}
           </InboxTiers>

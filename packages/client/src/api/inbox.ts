@@ -5,11 +5,13 @@ import type {
   ProviderRuntimeStatus,
   RetainedSessionCollectionState,
   SessionCreationProvenance,
+  SessionInboxVisibility,
   SessionProviderPhase,
   ProviderName,
   ThinkingConfig,
   EffortLevel,
 } from "@yep-anywhere/shared";
+import { fetchJSON } from "./sourceApiFetch";
 
 type RetryingProviderRuntimeStatus = Extract<
   Exclude<ProviderRuntimeStatus, null>,
@@ -61,6 +63,10 @@ export interface InboxItem {
     effort?: EffortLevel;
   };
   creationProvenance?: SessionCreationProvenance;
+  /** Normalized session labels; absent means none or an older server. */
+  labels?: string[];
+  /** Inbox tier visibility; absent means `default` or an older server. */
+  inboxVisibility?: SessionInboxVisibility;
   nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
   asyncQuestions?: AppSessionSummary["asyncQuestions"];
   sessionId: string;
@@ -90,4 +96,20 @@ export interface InboxResponse {
   recentActivity: InboxItem[];
   unread8h: InboxItem[];
   unread24h: InboxItem[];
+}
+
+/**
+ * `GET /inbox`. Pass `includeHidden` only to servers advertising
+ * `session-labels`; it reveals sessions their Inbox visibility would hide.
+ */
+export function getInboxRequest(
+  projectId?: string,
+  summaryMode?: "retained",
+  includeHidden?: boolean,
+) {
+  const params = new URLSearchParams();
+  if (projectId) params.set("projectId", projectId);
+  if (summaryMode) params.set("summaryMode", summaryMode);
+  if (includeHidden) params.set("includeHidden", "1");
+  return fetchJSON<InboxResponse>(params.size ? `/inbox?${params}` : "/inbox");
 }

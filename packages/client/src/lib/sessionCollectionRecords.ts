@@ -37,6 +37,8 @@ export function sessionCollectionRecordToGlobalSessionItem(
     parentSessionKind: record.parentSessionKind,
     forkedFromSessionId: record.forkedFromSessionId,
     creationProvenance: record.creationProvenance,
+    labels: record.labels,
+    inboxVisibility: record.inboxVisibility,
     clearloop: record.clearloop,
     initialPrompt: record.initialPrompt,
     executor: record.executor,
