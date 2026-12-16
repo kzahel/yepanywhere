@@ -1,12 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
+import { promisify } from "node:util";
 import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
-import { processIdentityState } from "./provider-process-identity.mjs";
+import { isSameProviderProcess } from "./provider-process-identity.mjs";
 import { readProviderHostDescriptor } from "./provider-runtime-discovery.mjs";
 
 function devProviderHostPaths(env = process.env) {
   const {
-    YEP_DEV_PROVIDER_HOST_OWNERSHIP: ownership,
+    YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: ownership,
     YEP_PROVIDER_RUNTIME_DIR: runtimeDir,
     YEP_PROVIDER_RUNTIME_DESCRIPTOR: descriptorPath,
     YEP_PROVIDER_RUNTIME_SOCKET: controlSocketPath,
@@ -27,27 +28,31 @@ function readHostDescriptor(root, paths) {
   try {
     const descriptor = readProviderHostDescriptor(paths);
     if (descriptor.sourceIdentity.projectRoot === root) return descriptor;
-  } catch {
-    // A descriptor can disappear during host shutdown or replacement.
+  } catch (error) {
+    // A removed descriptor is evidence of absence. An unreadable one is not.
+    if (error?.code !== "ENOENT") throw error;
   }
 }
 
-function legacyHostOwnership(pid, wrapperPid) {
+async function legacyHostOwnership(pid, wrapperPid, signal) {
   if (!wrapperPid) return "external";
-  try {
-    const parent = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
+  const { stdout } = await promisify(execFile)(
+    "ps",
+    ["-o", "ppid=", "-p", String(pid)],
+    {
       encoding: "utf8",
       timeout: 1_000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (parent === wrapperPid) return "wrapper";
-  } catch {
-    // The host can exit between reading its descriptor and checking its parent.
-  }
-  return "external";
+      signal,
+    },
+  );
+  return stdout.trim() === wrapperPid ? "wrapper" : "external";
 }
 
-export function readDevManualRestartStatus(root, env = process.env) {
+export async function readDevManualRestartStatus(
+  root,
+  env = process.env,
+  signal,
+) {
   const canonicalRoot = realpathSync(root);
   const wrapper = readDevRuntimeSource(canonicalRoot, "wrapper");
   const hostPaths = devProviderHostPaths(env);
@@ -60,6 +65,7 @@ export function readDevManualRestartStatus(root, env = process.env) {
     !!wrapperStartupHash && wrapperStartupHash !== wrapper.dependencySha256;
   let ownership = "wrapper";
   let hostChanged = false;
+  let verifyHost;
 
   const legacyWrapperChanged =
     !wrapperStartupHash &&
@@ -72,23 +78,21 @@ export function readDevManualRestartStatus(root, env = process.env) {
         identity.hostDependencySha256 !== host?.dependencySha256));
 
   if (descriptor && (legacyWrapperChanged || possibleHostChange)) {
-    let live = false;
-    try {
-      live = processIdentityState(descriptor.owner) === "same";
-    } catch {
-      // An inaccessible owner is insufficient evidence for a restart notice.
-    }
-    if (live) {
+    const verifyOwner = (signal) =>
+      isSameProviderProcess(descriptor.owner, signal);
+    if (await verifyOwner(signal)) {
+      verifyHost = verifyOwner;
       wrapperChanged ||= !!legacyWrapperChanged;
       hostChanged = !!possibleHostChange;
       if (hostChanged) {
-        const ownershipAtLaunch = env.YEP_DEV_PROVIDER_HOST_OWNERSHIP;
+        const ownershipAtLaunch = env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
         ownership =
           ownershipAtLaunch === "wrapper" || ownershipAtLaunch === "external"
             ? ownershipAtLaunch
-            : legacyHostOwnership(
+            : await legacyHostOwnership(
                 descriptor.owner.pid,
                 env.YEP_DEV_WRAPPER_PID,
+                signal,
               );
       }
     }
@@ -99,7 +103,7 @@ export function readDevManualRestartStatus(root, env = process.env) {
   if (hostChanged) components.push("provider-host");
   return {
     files: [...new Set([...wrapper.paths, ...(host?.paths ?? [])])].sort(),
-    descriptorPath: hostPaths?.descriptorPath,
+    verifyHost,
     notice: components.length ? { components, ownership } : undefined,
   };
 }

@@ -60,6 +60,10 @@ export function watchDevInputs(
         (event, name) => {
           if (watchers.get(directory) !== watcher) return;
           for (const [child, files] of children) {
+            if (child === "*") {
+              onChange(posix.join(directory, name ?? child));
+              continue;
+            }
             if (name && name !== child) continue;
             const full = posix.join(directory, child);
             if (!files.includes(full)) {

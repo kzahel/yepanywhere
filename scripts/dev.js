@@ -201,10 +201,10 @@ const env = {
   YEP_PROVIDER_HOST_ENABLED: String(providerHostPolicyEnabled),
   YEP_DEV_WRAPPER_IDENTITY: readDevRuntimeSource(rootDir, "wrapper")
     .dependencySha256,
-  YEP_DEV_PROVIDER_HOST_OWNERSHIP: "none",
   // Pass vite port to both server and client for consistency
   VITE_PORT: String(vitePort),
 };
+delete env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
 // Runtime control credentials are added later and are not client build inputs.
 const clientBuildEnv = { ...env };
 
@@ -236,6 +236,7 @@ const expectedProviderHostIdentity = providerHostPaths
 const wrapperToken = randomBytes(32).toString("base64url");
 
 let wrapperState = "starting";
+let providerHostOwnership = "none";
 let immediateReload;
 let forceReloadAfterPreparation = false;
 let serverChild = null;
@@ -460,7 +461,7 @@ function spawnManaged(command, childArgs, options) {
 
 function configureProviderHostEnvironment(connection, ownership = "external") {
   if (!providerHostPaths) return;
-  env.YEP_DEV_PROVIDER_HOST_OWNERSHIP = ownership;
+  providerHostOwnership = ownership;
   env.YEP_PROVIDER_RUNTIME_DIR = providerHostPaths.runtimeDir;
   env.YEP_PROVIDER_RUNTIME_SOCKET = connection.descriptor.controlSocketPath;
   env.YEP_PROVIDER_RUNTIME_TOKEN = connection.token;
@@ -1132,6 +1133,7 @@ function startServer() {
         ...(builtClient
           ? { NODE_ENV: "production", CLIENT_DIST_PATH: clientBuild.directory }
           : {}),
+        YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: providerHostOwnership,
         YEP_SERVER_GENERATION: generation,
       },
       stdio: "inherit",

@@ -3,8 +3,9 @@ import type { DevManualRestartNotice } from "../packages/shared/dist/safe-restar
 export function readDevManualRestartStatus(
   root: string,
   env?: NodeJS.ProcessEnv,
-): {
+  signal?: AbortSignal,
+): Promise<{
   files: string[];
-  descriptorPath?: string;
+  verifyHost?: (signal: AbortSignal) => Promise<boolean>;
   notice?: DevManualRestartNotice;
-};
+}>;

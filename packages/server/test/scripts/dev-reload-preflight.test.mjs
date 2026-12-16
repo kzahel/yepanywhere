@@ -272,10 +272,9 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
     import { pathToFileURL } from "node:url";
     const adapter = await import(pathToFileURL(process.argv[1]).href);
     await adapter.initializeDevDependencyDrift();
-    await adapter.initializeDevManualRestart();
     assert.equal(adapter.getDevReloadSourceRoot(), undefined);
     assert.equal(adapter.getDevDependencyDrift(), undefined);
-    assert.equal(adapter.getDevManualRestartStatus(), undefined);
+    assert.equal(await adapter.readDevManualRestartStatus(), undefined);
   `,
       join(dist, "dev-reload-dependencies.mjs"),
     ],
@@ -286,17 +285,21 @@ it("loads compiled dev-reload wiring in a layout without checkout scripts", asyn
 });
 
 it("reads the wrapper fingerprint after the server harvests its private environment", async () => {
-  const { getDevManualRestartStatus, initializeDevManualRestart } =
+  const { getDevManualRestartDescriptorPath, readDevManualRestartStatus } =
     await import("../../src/dev-reload-dependencies.js");
   const { harvestYaModuleEnv } = await import("../../src/yaModuleEnv.js");
   const previous = process.env.YEP_DEV_SOURCE_ROOT;
   process.env.YEP_DEV_SOURCE_ROOT = root;
   try {
-    harvestYaModuleEnv({
+    const privateEnv = {
       YEP_DEV_WRAPPER_IDENTITY: "previous-wrapper-fingerprint",
-    });
-    await initializeDevManualRestart();
-    expect(getDevManualRestartStatus()?.notice).toEqual({
+      YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: "none",
+      YEP_PROVIDER_RUNTIME_DESCRIPTOR: join(directory, "host.json"),
+    };
+    harvestYaModuleEnv(privateEnv);
+    expect(privateEnv).toEqual({});
+    expect(getDevManualRestartDescriptorPath()).toBeUndefined();
+    expect((await readDevManualRestartStatus())?.notice).toEqual({
       components: ["wrapper"],
       ownership: "wrapper",
     });

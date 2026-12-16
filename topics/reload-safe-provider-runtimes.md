@@ -120,7 +120,10 @@ Server** across Hono reloads, until the affected runtime is current again.
 Restart `pnpm dev` or the YA launcher for wrapper changes and wrapper-owned
 hosts. For a separately owned host, restart `pnpm provider-host` and restart the
 launcher as well if the wrapper changed. Provider worker and adapter changes
-outside the host's own imports do not trigger this notice.
+outside the host's own imports do not trigger this notice. During a transient
+checkout read failure, YA keeps the last notice until the sources can be read
+again. A host-only notice clears when the old host exits, even if it leaves
+its descriptor behind. The dev status endpoint serves the cached notice.
 
 ## Baseline Ownership And Failure Path
 

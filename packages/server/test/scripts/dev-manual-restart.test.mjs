@@ -1,13 +1,18 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
   realpath,
   rename,
+  stat,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readDevManualRestartStatus } from "../../../../scripts/dev-manual-restart.mjs";
 import { readDevRuntimeSource } from "../../../../scripts/dev-runtime-source.mjs";
@@ -18,6 +23,7 @@ import {
   writeProviderHostDescriptor,
 } from "../../../../scripts/provider-runtime-discovery.mjs";
 import { createDevRoutes } from "../../src/routes/dev.js";
+import { watchDevManualRestart } from "../../src/watcher/DevManualRestartWatcher.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { SourceWatcher } from "../../src/watcher/SourceWatcher.js";
 
@@ -25,11 +31,13 @@ let root;
 let paths;
 let identity;
 let env;
+const inspectRuntime = vi.fn(readDevManualRestartStatus);
 
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
   getDevDependencyDrift: () => undefined,
-  getDevManualRestartStatus: () => readDevManualRestartStatus(root, env),
+  getDevManualRestartDescriptorPath: () => env.YEP_PROVIDER_RUNTIME_DESCRIPTOR,
+  readDevManualRestartStatus: (signal) => inspectRuntime(root, env, signal),
   isDevReloadPreflightSkipped: () => false,
 }));
 
@@ -61,6 +69,7 @@ function publishHost(owner, sourceIdentity = identity.sourceIdentity) {
 }
 
 beforeEach(async () => {
+  inspectRuntime.mockClear();
   root = await realpath(await mkdtemp(join(tmpdir(), "ya-runtime-")));
   await Promise.all([
     write("package.json", '{"type":"module","version":"1.0.0"}'),
@@ -88,7 +97,7 @@ beforeEach(async () => {
   env = {
     YEP_DEV_WRAPPER_IDENTITY: readDevRuntimeSource(root, "wrapper")
       .dependencySha256,
-    YEP_DEV_PROVIDER_HOST_OWNERSHIP: "none",
+    YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: "none",
   };
 });
 
@@ -97,14 +106,90 @@ afterEach(async () => {
 });
 
 it("detects changes, deletion and restoration of a transitive wrapper helper with no provider host", async () => {
-  expect(readDevManualRestartStatus(root, env).notice).toBeUndefined();
+  expect((await readDevManualRestartStatus(root, env)).notice).toBeUndefined();
   await rm(join(root, wrapperHelper));
-  expect(readDevManualRestartStatus(root, env)).toMatchObject({
+  expect(await readDevManualRestartStatus(root, env)).toMatchObject({
     files: expect.arrayContaining([wrapperHelper]),
     notice: { components: ["wrapper"], ownership: "wrapper" },
   });
   await write(wrapperHelper, "export const helper = 1;");
-  expect(readDevManualRestartStatus(root, env).notice).toBeUndefined();
+  expect((await readDevManualRestartStatus(root, env)).notice).toBeUndefined();
+});
+
+it("keeps the checkout's provider adapters and worker out of the host source graph", () => {
+  const checkout = fileURLToPath(new URL("../../../../", import.meta.url));
+  const { paths: files } = readDevRuntimeSource(checkout, "provider-host");
+  expect(files).toContain(host);
+  expect(files).toContain(
+    "packages/server/src/sdk/providers/provider-memory-budget.mjs",
+  );
+  expect(files).not.toContain(worker);
+  for (const adapterName of [
+    "claude",
+    "codex",
+    "antigravity",
+    "opencode",
+    "pi",
+  ]) {
+    expect(files).not.toContain(
+      `packages/server/src/sdk/providers/${adapterName}.ts`,
+    );
+  }
+});
+
+it("recovers from an initial read error and preserves a published notice through a later read error", async () => {
+  const eventBus = new EventBus();
+  const events = [];
+  const unsubscribe = eventBus.subscribe((event) => events.push(event));
+  const routes = createDevRoutes({ eventBus });
+  const readStatus = async () => (await routes.request("/status")).json();
+  const watcher = new SourceWatcher({ eventBus, debounceMs: 20 });
+  const helperPath = join(root, wrapperHelper);
+  const makeUnreadable = () => {
+    rmSync(helperPath);
+    mkdirSync(helperPath);
+  };
+  const failures = () =>
+    inspectRuntime.mock.settledResults.filter(({ type }) => type === "rejected")
+      .length;
+  makeUnreadable();
+  watcher.start(false);
+  try {
+    await expect.poll(failures).toBeGreaterThan(0);
+    await rm(helperPath, { recursive: true });
+    await write(wrapperHelper, "export const helper = 2;");
+
+    const notice = { components: ["wrapper"], ownership: "wrapper" };
+    await expect
+      .poll(readStatus)
+      .toMatchObject({ manualRestartNotice: notice, backendDirty: false });
+    const previousFailures = failures();
+    makeUnreadable();
+    await expect.poll(failures).toBeGreaterThan(previousFailures);
+
+    const inspections = inspectRuntime.mock.calls.length;
+    for (const status of await Promise.all(
+      Array.from({ length: 5 }, readStatus),
+    )) {
+      expect(status).toMatchObject({
+        manualRestartNotice: notice,
+        backendDirty: false,
+      });
+    }
+    expect(inspectRuntime).toHaveBeenCalledTimes(inspections);
+    expect(events.map((event) => event.manualRestartNotice)).toEqual([notice]);
+
+    await rm(helperPath, { recursive: true });
+    await write(wrapperHelper, "export const helper = 1;");
+    await expect.poll(readStatus).not.toHaveProperty("manualRestartNotice");
+    expect(events.map((event) => event.manualRestartNotice)).toEqual([
+      notice,
+      null,
+    ]);
+  } finally {
+    watcher.stop();
+    unsubscribe();
+  }
 });
 
 describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
@@ -121,7 +206,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       });
       publishHost(owner);
       Object.assign(env, {
-        YEP_DEV_PROVIDER_HOST_OWNERSHIP: "wrapper",
+        YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: "wrapper",
         YEP_PROVIDER_RUNTIME_DIR: paths.runtimeDir,
         YEP_PROVIDER_RUNTIME_DESCRIPTOR: paths.descriptorPath,
         YEP_PROVIDER_RUNTIME_SOCKET: paths.controlSocketPath,
@@ -132,30 +217,27 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     it("scopes the host digest to code loaded by the host", async () => {
       await write(worker, 'import "./adapter.js"; // Worker edit');
       await write(adapter, "export const changed = true;");
-      expect(readDevManualRestartStatus(root, env)).toMatchObject({
-        notice: undefined,
-      });
-      expect(readDevManualRestartStatus(root, env).files).not.toContain(worker);
-      expect(readDevManualRestartStatus(root, env).files).not.toContain(
-        adapter,
-      );
+      const afterWorkerEdit = await readDevManualRestartStatus(root, env);
+      expect(afterWorkerEdit.notice).toBeUndefined();
+      expect(afterWorkerEdit.files).not.toContain(worker);
+      expect(afterWorkerEdit.files).not.toContain(adapter);
 
       await write(hostHelper, "export const changed = true;");
-      expect(readDevManualRestartStatus(root, env).notice).toEqual({
+      expect((await readDevManualRestartStatus(root, env)).notice).toEqual({
         components: ["provider-host"],
         ownership: "wrapper",
       });
-      env.YEP_DEV_PROVIDER_HOST_OWNERSHIP = "external";
+      env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP = "external";
       await write(wrapperHelper, "export const helper = 2;");
-      expect(readDevManualRestartStatus(root, env).notice).toEqual({
+      expect((await readDevManualRestartStatus(root, env)).notice).toEqual({
         components: ["wrapper", "provider-host"],
         ownership: "external",
       });
 
       publishHost({ ...owner, startTime: "different-process" });
-      expect(readDevManualRestartStatus(root, env).notice?.components).toEqual([
-        "wrapper",
-      ]);
+      expect(
+        (await readDevManualRestartStatus(root, env)).notice?.components,
+      ).toEqual(["wrapper"]);
     });
 
     it("uses the entrypoint hashes and infers ownership for older wrappers and descriptors", async () => {
@@ -170,19 +252,54 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       ).toBeNull();
       publishHost(owner, oldSourceIdentity);
       delete env.YEP_DEV_WRAPPER_IDENTITY;
-      delete env.YEP_DEV_PROVIDER_HOST_OWNERSHIP;
+      delete env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
       env.YEP_DEV_WRAPPER_PID = String(process.ppid);
-      expect(readDevManualRestartStatus(root, env).notice).toBeUndefined();
+      expect(
+        (await readDevManualRestartStatus(root, env)).notice,
+      ).toBeUndefined();
       await write(wrapper, "export {};");
       await write(host, "export {};");
-      expect(readDevManualRestartStatus(root, env).notice).toEqual({
+      expect((await readDevManualRestartStatus(root, env)).notice).toEqual({
         components: ["wrapper", "provider-host"],
         ownership: "wrapper",
       });
       env.YEP_DEV_WRAPPER_PID = String(process.pid);
-      expect(readDevManualRestartStatus(root, env).notice?.ownership).toBe(
-        "external",
-      );
+      expect(
+        (await readDevManualRestartStatus(root, env)).notice?.ownership,
+      ).toBe("external");
+    });
+
+    it("clears an external host notice after its owner exits with the descriptor still in place", async () => {
+      const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const exited = once(child, "exit");
+      let stop;
+      try {
+        await once(child, "spawn");
+        publishHost(captureProcessIdentity(child.pid));
+        env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP = "external";
+        await write(hostHelper, "export const changed = true;");
+        const eventBus = new EventBus();
+        const routes = createDevRoutes({ eventBus });
+        const status = async () => (await routes.request("/status")).json();
+        stop = watchDevManualRestart(root, eventBus, 20, 40);
+        await expect.poll(status).toMatchObject({
+          manualRestartNotice: {
+            components: ["provider-host"],
+            ownership: "external",
+          },
+        });
+
+        child.stdin.end();
+        await exited;
+        expect((await stat(paths.descriptorPath)).isFile()).toBe(true);
+        await expect.poll(status).not.toHaveProperty("manualRestartNotice");
+      } finally {
+        stop?.();
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await exited;
+      }
     });
 
     it("publishes and clears runtime staleness without making the backend dirty", async () => {

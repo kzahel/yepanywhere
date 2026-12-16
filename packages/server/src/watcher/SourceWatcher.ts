@@ -1,19 +1,14 @@
 import type * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import {
   getDevDependencyDrift,
-  getDevManualRestartStatus,
-  initializeDevManualRestart,
   getDevReloadSourceRoot,
   initializeDevDependencyDrift,
   isDevReloadPreflightSkipped,
 } from "../dev-reload-dependencies.js";
-import {
-  watchDevDependencies,
-  watchDevInputs,
-} from "./DevDependencyWatcher.js";
+import { watchDevDependencies } from "./DevDependencyWatcher.js";
+import { watchDevManualRestart } from "./DevManualRestartWatcher.js";
 import type { EventBus, SourceChangeEvent } from "./EventBus.js";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
 
@@ -40,8 +35,6 @@ export class SourceWatcher {
   private stopWatchingDependencies?: () => void;
   private dependencyInputsChanged = false;
   private stopWatchingRuntime?: () => void;
-  private runtimeInputsChanged = false;
-  private runtimeStatus?: ReturnType<typeof getDevManualRestartStatus>;
 
   constructor(options: SourceWatcherOptions) {
     this.eventBus = options.eventBus;
@@ -55,21 +48,22 @@ export class SourceWatcher {
   ): Promise<SourceWatcher | undefined> {
     const backend = process.env.NO_BACKEND_RELOAD === "true";
     if (!backend && process.env.NO_FRONTEND_RELOAD !== "true") return;
-    await Promise.all([
-      initializeDevDependencyDrift(),
-      initializeDevManualRestart(),
-    ]);
+    await initializeDevDependencyDrift();
     const watcher = new SourceWatcher(options);
     watcher.start(backend);
     return watcher;
   }
 
   start(watchBackend = true): void {
-    if (!this.stopWatchingRuntime) {
-      this.updateRuntimeWatch(getDevManualRestartStatus());
+    const root = getDevReloadSourceRoot();
+    if (root && !this.stopWatchingRuntime) {
+      this.stopWatchingRuntime = watchDevManualRestart(
+        root,
+        this.eventBus,
+        this.debounceMs,
+      );
     }
     if (!watchBackend) return;
-    const root = getDevReloadSourceRoot();
     if (root && !this.stopWatchingDependencies) {
       let skipPreflight = isDevReloadPreflightSkipped(root);
       this.stopWatchingDependencies = watchDevDependencies(root, (file) => {
@@ -116,8 +110,6 @@ export class SourceWatcher {
     this.dependencyInputsChanged = false;
     this.stopWatchingRuntime?.();
     this.stopWatchingRuntime = undefined;
-    this.runtimeStatus = undefined;
-    this.runtimeInputsChanged = false;
     if (this.watcher) {
       this.watcher.close();
       this.watcher = null;
@@ -148,46 +140,13 @@ export class SourceWatcher {
     );
   }
 
-  private updateRuntimeWatch(
-    next: ReturnType<typeof getDevManualRestartStatus>,
-  ) {
-    const previous = this.runtimeStatus;
-    this.runtimeStatus = next;
-    if (
-      !next ||
-      (isDeepStrictEqual(previous?.files, next.files) &&
-        previous?.descriptorPath === next.descriptorPath)
-    )
-      return;
-
-    this.stopWatchingRuntime?.();
-    const root = getDevReloadSourceRoot();
-    if (!root) return;
-    const onChange = () => {
-      this.runtimeInputsChanged = true;
-      this.scheduleEvent();
-    };
-    const stopSource = watchDevInputs(root, next.files, onChange);
-    const stopDescriptor =
-      next.descriptorPath &&
-      watchDevInputs(
-        path.dirname(next.descriptorPath),
-        [path.basename(next.descriptorPath)],
-        onChange,
-      );
-    this.stopWatchingRuntime = () => {
-      stopSource();
-      if (stopDescriptor) stopDescriptor();
-    };
-  }
-
   private handleFileEvent(filename: string): void {
     this.pendingFiles.add(filename);
     this.scheduleEvent();
   }
 
   private scheduleEvent(): void {
-    // Batch runtime and backend source changes using the same debounce.
+    // Batch backend source changes and dependency updates.
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
     }
@@ -199,19 +158,6 @@ export class SourceWatcher {
 
   private emitEvent(): void {
     this.debounceTimer = null;
-    if (this.runtimeInputsChanged) {
-      this.runtimeInputsChanged = false;
-      const previous = this.runtimeStatus?.notice;
-      const next = getDevManualRestartStatus();
-      this.updateRuntimeWatch(next);
-      if (!isDeepStrictEqual(previous, next?.notice)) {
-        this.eventBus.emit({
-          type: "dev-manual-restart-changed",
-          manualRestartNotice: next?.notice ?? null,
-          timestamp: new Date().toISOString(),
-        });
-      }
-    }
     if (this.pendingFiles.size === 0) return;
 
     const files = Array.from(this.pendingFiles);

@@ -1,10 +1,8 @@
-import {
-  getDevDependencyDrift,
-  getDevManualRestartStatus,
-} from "../dev-reload-dependencies.js";
+import { getDevDependencyDrift } from "../dev-reload-dependencies.js";
 import { Hono } from "hono";
 import type { SafeRestartState } from "@yep-anywhere/shared";
 import type { SafeRestartService } from "../services/SafeRestartService.js";
+import { getDevManualRestartNotice } from "../watcher/DevManualRestartWatcher.js";
 import type { EventBus, SourceChangeEvent } from "../watcher/index.js";
 
 export interface DevDeps {
@@ -55,7 +53,7 @@ export function createDevRoutes(deps: DevDeps): Hono {
       noFrontendReload: process.env.NO_FRONTEND_RELOAD === "true",
       backendDirty,
       dependencyDrift: getDevDependencyDrift(),
-      manualRestartNotice: getDevManualRestartStatus()?.notice,
+      manualRestartNotice: getDevManualRestartNotice(deps.eventBus),
       timestamp: new Date().toISOString(),
     });
   });

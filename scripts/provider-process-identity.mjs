@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
 
 // macOS ships this interpreter and Foundation on both arm64 and x64. The
 // Objective-C bridge calls libproc directly: no compiler, Python, native addon,
@@ -14,48 +16,48 @@ function run(argv) {
   return JSON.stringify({size: size, data: ObjC.unwrap(data.base64EncodedStringWithOptions(0))});
 }`;
 
+function parseLinuxProcessStartTime(stat, pid) {
+  const commandEnd = stat.lastIndexOf(")");
+  const startTime =
+    commandEnd < 0
+      ? undefined
+      : stat
+          .slice(commandEnd + 1)
+          .trim()
+          .split(/\s+/)[19];
+  if (!startTime || !/^\d+$/.test(startTime)) {
+    throw new Error(`Ambiguous process ${pid} start identity`);
+  }
+  return startTime;
+}
+
 export function readLinuxProcessStartTime(pid) {
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const commandEnd = stat.lastIndexOf(")");
-    const startTime =
-      commandEnd < 0
-        ? undefined
-        : stat
-            .slice(commandEnd + 1)
-            .trim()
-            .split(/\s+/)[19];
-    if (!startTime || !/^\d+$/.test(startTime)) {
-      throw new Error(`Ambiguous process ${pid} start identity`);
-    }
-    return startTime;
+    return parseLinuxProcessStartTime(
+      readFileSync(`/proc/${pid}/stat`, "utf8"),
+      pid,
+    );
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ESRCH") return null;
     throw error;
   }
 }
 
-export function readProcessStartTime(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid process id");
-  if (process.platform === "linux") return readLinuxProcessStartTime(pid);
-  if (process.platform !== "darwin" || process.versions.bun) {
-    throw new Error("Provider process identity is unsupported on this runtime");
-  }
-  const result = JSON.parse(
-    execFileSync(
-      "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", DARWIN_IDENTITY_SCRIPT, String(pid)],
-      {
-        encoding: "utf8",
-        // Intel macOS CI run 36796881935 exhausted the original 1s probe
-        // repeatedly during /api/version readiness. Allow 3x that observed
-        // limit while keeping identity errors fail-closed and bounded.
-        timeout: 3_000,
-        maxBuffer: 4096,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    ),
-  );
+const darwinIdentityOptions = {
+  encoding: "utf8",
+  // Intel macOS CI run 36796881935 exhausted the original 1s probe
+  // repeatedly during /api/version readiness. Allow 3x that observed
+  // limit while keeping identity errors fail-closed and bounded.
+  timeout: 3_000,
+  maxBuffer: 4096,
+};
+
+function darwinIdentityArgs(pid) {
+  return ["-l", "JavaScript", "-e", DARWIN_IDENTITY_SCRIPT, String(pid)];
+}
+
+function parseDarwinProcessStartTime(stdout, pid) {
+  const result = JSON.parse(stdout);
   if (result.size === 0) {
     // A failed libproc read is NOT absence. Confirm ESRCH separately; access
     // denial, bridge failure, and races with PID reuse must fail closed.
@@ -82,6 +84,55 @@ export function readProcessStartTime(pid) {
   if (seconds === 0n || micros >= 1_000_000n)
     throw new Error(`Ambiguous process ${pid} start identity`);
   return `darwin:${seconds}:${micros}`;
+}
+
+export function readProcessStartTime(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid process id");
+  if (process.platform === "linux") return readLinuxProcessStartTime(pid);
+  if (process.platform !== "darwin" || process.versions.bun) {
+    throw new Error("Provider process identity is unsupported on this runtime");
+  }
+  return parseDarwinProcessStartTime(
+    execFileSync("/usr/bin/osascript", darwinIdentityArgs(pid), {
+      ...darwinIdentityOptions,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+    pid,
+  );
+}
+
+async function readProcessStartTimeAsync(pid, signal) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid process id");
+  if (process.platform === "linux") {
+    try {
+      const stat = await readFile(`/proc/${pid}/stat`, {
+        encoding: "utf8",
+        signal,
+      });
+      return parseLinuxProcessStartTime(stat, pid);
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ESRCH") return null;
+      throw error;
+    }
+  }
+  if (process.platform !== "darwin" || process.versions.bun) {
+    throw new Error("Provider process identity is unsupported on this runtime");
+  }
+  const { stdout } = await promisify(execFile)(
+    "/usr/bin/osascript",
+    darwinIdentityArgs(pid),
+    {
+      ...darwinIdentityOptions,
+      signal,
+    },
+  );
+  return parseDarwinProcessStartTime(stdout, pid);
+}
+
+export async function isSameProviderProcess(target, signal) {
+  return (
+    (await readProcessStartTimeAsync(target.pid, signal)) === target.startTime
+  );
 }
 
 export function captureProcessIdentity(pid = process.pid) {
