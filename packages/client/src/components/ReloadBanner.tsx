@@ -1,8 +1,9 @@
 import type {
+  DevReloadFailure,
   SafeRestartBlocker,
   SafeRestartPreservedWork,
   SafeRestartState,
-} from "@yep-anywhere/shared";
+} from "@yep-anywhere/shared/safe-restart";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useI18n } from "../i18n";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
@@ -25,7 +26,7 @@ function rectsOverlap(first: DOMRect, second: DOMRect, gap: number): boolean {
 
 interface Props {
   target: "backend" | "frontend";
-  onReload: () => void;
+  onReload: () => unknown;
   onDismiss: () => void;
   onRestartWhenSafe?: () => void;
   onCancelSafeRestart?: () => void;
@@ -34,6 +35,8 @@ interface Props {
   queuedSessionMessageCount?: number;
   safeRestartState?: SafeRestartState;
   safeRestartMutating?: boolean;
+  reloadBlocked?: boolean;
+  reloadFailure?: DevReloadFailure;
 }
 
 export function ReloadBannerStack({
@@ -172,6 +175,8 @@ export function ReloadBanner({
   queuedSessionMessageCount = 0,
   safeRestartState,
   safeRestartMutating = false,
+  reloadBlocked = false,
+  reloadFailure,
 }: Props) {
   const { t } = useI18n();
   const label =
@@ -182,6 +187,14 @@ export function ReloadBanner({
     target === "backend" &&
     safeRestartState !== undefined &&
     safeRestartState.status !== "idle";
+  const reloadProblem = reloadFailure
+    ? t("developmentReloadFailure", {
+        error: reloadFailure.error,
+        hint: reloadFailure.hint,
+      })
+    : reloadBlocked
+      ? t("developmentReloadDependenciesChanged")
+      : undefined;
   const showWarning =
     (unsafeToRestart && target === "backend") || hasScheduledRestart;
   const canScheduleSafeRestart =
@@ -283,9 +296,13 @@ export function ReloadBanner({
     ? t("reloadBannerReloadNow")
     : t("reloadBannerReloadTarget", { target: label });
 
-  const handleImmediateReloadClick = () => {
-    onDismiss();
-    onReload();
+  const handleImmediateReloadClick = async () => {
+    if (target === "frontend") {
+      onDismiss();
+      onReload();
+    } else if ((await onReload()) === true) {
+      onDismiss();
+    }
   };
   const handleRestartWhenSafeClick = () => {
     onDismiss();
@@ -303,7 +320,7 @@ export function ReloadBanner({
     // The data boundary supports document selection shielding and captures.
     <Banner
       elevated
-      tone={showWarning ? "error" : "warning"}
+      tone={showWarning || reloadProblem ? "error" : "warning"}
       role="status"
       className={styles.banner}
       data-reload-banner=""
@@ -315,6 +332,7 @@ export function ReloadBanner({
             variant={showWarning ? "secondary" : "primary"}
             className={`${styles.button} ${styles.buttonPrimary}`}
             onClick={handleImmediateReloadClick}
+            disabled={reloadBlocked}
             aria-label={primaryReloadLabel}
             title={primaryReloadLabel}
           >
@@ -351,24 +369,28 @@ export function ReloadBanner({
         </>
       }
     >
-      <span className={styles.content}>
-        <span className={styles.message}>
-          {t("reloadBannerCodeChangedCompact", { target: label })}
-        </span>
-        {showWarning && (
-          <span
-            className={styles.warningText}
-            aria-hidden="true"
-            title={warningDetail}
-          >
-            {" · "}
-            {compactWarningStatus}
+      {reloadProblem ? (
+        <p>{reloadProblem}</p>
+      ) : (
+        <span className={styles.content}>
+          <span className={styles.message}>
+            {t("reloadBannerCodeChangedCompact", { target: label })}
           </span>
-        )}
-        {showWarning && (
-          <span className={styles.warningDetail}>{warningDetail}</span>
-        )}
-      </span>
+          {showWarning && (
+            <span
+              className={styles.warningText}
+              aria-hidden="true"
+              title={warningDetail}
+            >
+              {" · "}
+              {compactWarningStatus}
+            </span>
+          )}
+          {showWarning && (
+            <span className={styles.warningDetail}>{warningDetail}</span>
+          )}
+        </span>
+      )}
     </Banner>
   );
 }

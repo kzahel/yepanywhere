@@ -1,6 +1,11 @@
 import type * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  getDevDependencyDrift,
+  getDevReloadSourceRoot,
+} from "../dev-reload-dependencies.js";
+import { watchDevDependencies } from "./DevDependencyWatcher.js";
 import type { EventBus, SourceChangeEvent } from "./EventBus.js";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
 
@@ -24,6 +29,8 @@ export class SourceWatcher {
   private debounceTimer: NodeJS.Timeout | null = null;
   private pendingFiles: Set<string> = new Set();
   private watchDir: string;
+  private stopWatchingDependencies?: () => void;
+  private dependencyInputsChanged = false;
 
   constructor(options: SourceWatcherOptions) {
     this.eventBus = options.eventBus;
@@ -32,13 +39,26 @@ export class SourceWatcher {
     this.watchDir = path.resolve(__dirname, "..");
   }
 
+  static startManual(options: SourceWatcherOptions): SourceWatcher | undefined {
+    const backend = process.env.NO_BACKEND_RELOAD === "true";
+    if (!backend && process.env.NO_FRONTEND_RELOAD !== "true") return;
+    const watcher = new SourceWatcher(options);
+    watcher.start(backend);
+    return watcher;
+  }
+
   /**
    * Start watching for source file changes.
    */
-  start(): void {
-    if (this.watcher) {
-      return; // Already watching
+  start(watchBackend = true): void {
+    const root = getDevReloadSourceRoot();
+    if (root && !this.stopWatchingDependencies) {
+      this.stopWatchingDependencies = watchDevDependencies(root, (file) => {
+        this.dependencyInputsChanged = true;
+        this.handleFileEvent(file);
+      });
     }
+    if (!watchBackend || this.watcher) return;
 
     try {
       this.watcher = watchSharedDirectory(
@@ -67,6 +87,9 @@ export class SourceWatcher {
    * Stop watching for file changes.
    */
   stop(): void {
+    this.stopWatchingDependencies?.();
+    this.stopWatchingDependencies = undefined;
+    this.dependencyInputsChanged = false;
     if (this.watcher) {
       this.watcher.close();
       this.watcher = null;
@@ -121,9 +144,13 @@ export class SourceWatcher {
       type: "source-change",
       target: "backend",
       files,
+      ...(this.dependencyInputsChanged
+        ? { dependencyDrift: getDevDependencyDrift() ?? null }
+        : {}),
       timestamp: new Date().toISOString(),
     };
 
+    this.dependencyInputsChanged = false;
     console.log(`[SourceWatcher] Source changed: ${files.join(", ")}`);
     this.eventBus.emit(event);
   }

@@ -1,6 +1,13 @@
 import { Hono } from "hono";
 import { finishServerRestart } from "../server-restart-control.js";
-import { requestDevWrapperReload } from "../dev-wrapper-client.js";
+import {
+  DevReloadRejected,
+  requestDevWrapperReload,
+} from "../dev-wrapper-client.js";
+import {
+  getDevDependencyDrift,
+  staleDependenciesFailure,
+} from "../dev-reload-dependencies.js";
 import { markDevReloadRequested } from "../dev-reload-signal.js";
 import type { NotificationService } from "../notifications/index.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -69,9 +76,12 @@ export async function triggerServerRestart({
   exitDelayMs = 100,
   requestWrapperReload = requestDevWrapperReload,
 }: TriggerServerRestartOptions = {}): Promise<void> {
+  const drift = getDevDependencyDrift();
+  if (drift) throw new DevReloadRejected(staleDependenciesFailure(drift));
   await notificationService?.flush();
-  await runBeforeRestart(beforeRestart, beforeRestartTimeoutMs);
+  // A supervised generation disposes its readers during wrapper-owned shutdown.
   if (await requestWrapperReload()) return;
+  await runBeforeRestart(beforeRestart, beforeRestartTimeoutMs);
   markDevReloadRequested();
 
   // Process supervisor (scripts/dev.js, systemd, pm2) will restart the process.
@@ -91,10 +101,15 @@ export function createServerAdminRoutes(deps: ServerAdminDeps): Hono {
   routes.post("/restart", async (c) => {
     console.log("[ServerAdmin] Restart requested via API");
 
-    await triggerServerRestart({
-      notificationService: deps.notificationService,
-      beforeRestart: deps.beforeRestart,
-    });
+    try {
+      await triggerServerRestart({
+        notificationService: deps.notificationService,
+        beforeRestart: deps.beforeRestart,
+      });
+    } catch (error) {
+      if (error instanceof DevReloadRejected) return c.json(error.failure, 409);
+      throw error;
+    }
 
     // Respond before exiting
     const response = c.json({

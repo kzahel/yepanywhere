@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchJSON } from "../../api/client";
@@ -379,6 +380,78 @@ describe("useReloadNotifications request shape", () => {
   function urlsRequested(): string[] {
     return mockFetchJSON.mock.calls.map((call) => String(call[0]));
   }
+
+  it("shares a 409 and clears dependency gating on an install event without refetching", async () => {
+    backendDirty = true;
+    const failure = {
+      ok: false,
+      code: "stale-dependencies",
+      error: "Development dependencies are stale or missing.",
+      hint: "Run pnpm install, then reload.",
+    };
+    let dependencyDrift: DevDependencyDrift | undefined;
+    const existingMock = mockFetchJSON.getMockImplementation()!;
+    mockFetchJSON.mockImplementation(async (url, options) => {
+      if (url === "/dev/status" && dependencyDrift) {
+        return {
+          noBackendReload: true,
+          noFrontendReload: false,
+          backendDirty,
+          dependencyDrift,
+        } as never;
+      }
+      if (url === "/server/restart") {
+        dependencyDrift = {
+          issues: [{ kind: "overrides", path: "pnpm-lock.yaml" }],
+          error: failure.error,
+          hint: failure.hint,
+        };
+        throw Object.assign(new Error(failure.error), {
+          status: 409,
+          reloadFailure: failure,
+        });
+      }
+      return existingMock(url, options);
+    });
+    const shell = renderHook(() => useReloadNotifications());
+    const settings = renderHook(() => useReloadNotifications());
+    await waitFor(() =>
+      expect(shell.result.current.pendingReloads.backend).toBe(true),
+    );
+    await act(async () => {
+      await settings.result.current.reloadBackend();
+    });
+    expect(shell.result.current.reloadFailure).toEqual(failure);
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    expect(shell.result.current.reloadBlocked).toBe(true);
+    await act(async () => {
+      await shell.result.current.reloadBackend();
+    });
+    expect(
+      urlsRequested().filter((url) => url === "/server/restart"),
+    ).toHaveLength(1);
+
+    await waitFor(() =>
+      expect(
+        urlsRequested().filter((url) => url === "/dev/status"),
+      ).toHaveLength(2),
+    );
+    act(() => {
+      activityBus.emitLocal("source-change", {
+        type: "source-change",
+        target: "backend",
+        files: ["node_modules/.pnpm/lock.yaml"],
+        dependencyDrift: null,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(shell.result.current.reloadBlocked).toBe(false);
+    expect(shell.result.current.reloadFailure).toBeUndefined();
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    expect(urlsRequested().filter((url) => url === "/dev/status")).toHaveLength(
+      2,
+    );
+  });
 
   it("reads dev status once on mount, not once per consumer path", async () => {
     const { result } = renderHook(() => useReloadNotifications());

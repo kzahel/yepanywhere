@@ -29,18 +29,20 @@ async function readEvents(path) {
   }
 }
 
-function reload({ port, token }) {
+function reload({ port, token }, request = { op: "reload" }) {
   return new Promise((resolveRequest, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: Number(port) });
     socket.setEncoding("utf8");
-    socket.setTimeout(2000, () =>
+    socket.setTimeout(15000, () =>
       socket.destroy(new Error("reload timed out")),
     );
     let response = "";
     socket.on("error", reject);
-    socket.on("connect", () =>
-      socket.end(`${JSON.stringify({ token, op: "reload" })}\n`),
-    );
+    socket.on("connect", () => {
+      const line = `${JSON.stringify({ token, ...request })}\n`;
+      if (request.op === "safeReload") socket.write(line);
+      else socket.end(line);
+    });
     socket.on("data", (chunk) => {
       response += chunk;
     });
@@ -52,6 +54,79 @@ function reload({ port, token }) {
       }
     });
   });
+}
+
+async function makeReloadCheckout(directory) {
+  const checkout = join(directory, "checkout");
+  const entry = join(checkout, "packages/server/src/index.ts");
+  await mkdir(join(checkout, "scripts"), { recursive: true });
+  await mkdir(join(checkout, "packages/client/src"), { recursive: true });
+  await mkdir(join(checkout, "packages/shared"), { recursive: true });
+  await mkdir(dirname(entry), { recursive: true });
+  await mkdir(join(checkout, "node_modules/.pnpm"), { recursive: true });
+  const baseLock = `lockfileVersion: '9.0'
+importers:
+  .: {}
+  packages/client: {}
+  packages/server: {}
+  packages/shared: {}
+`;
+  for (const folder of [
+    "",
+    "packages/client",
+    "packages/server",
+    "packages/shared",
+  ]) {
+    await writeFile(
+      join(checkout, folder, "package.json"),
+      '{"type":"module"}',
+    );
+  }
+  await writeFile(join(checkout, "pnpm-lock.yaml"), baseLock);
+  await writeFile(join(checkout, "node_modules/.pnpm/lock.yaml"), baseLock);
+  await writeFile(entry, "export {};");
+  await writeFile(join(checkout, "packages/client/src/app.js"), "before");
+  await copyFile(
+    join(root, "scripts/dev.js"),
+    join(checkout, "scripts/dev.js"),
+  );
+  for (const name of [
+    "dev-built-client.mjs",
+    "dev-reload-dependencies.mjs",
+    "dev-reload-preflight.mjs",
+    "dev-instance-provenance.mjs",
+    "provider-runtime-discovery.mjs",
+    "provider-runtime-turns.mjs",
+    "provider-project-services.mjs",
+    "provider-process-identity.mjs",
+    "safe-home.js",
+  ]) {
+    await symlink(join(root, "scripts", name), join(checkout, "scripts", name));
+  }
+  await copyFile(
+    join(root, "scripts/provider-runtime-host.mjs"),
+    join(checkout, "scripts/provider-runtime-host.mjs"),
+  );
+  for (const name of [
+    "services/image-preparation.mjs",
+    "sdk/providers/provider-memory-budget.mjs",
+    "sdk/providers/creation-runtime-record.mjs",
+    "sdk/providers/bound-runtime-identity.mjs",
+  ]) {
+    const target = join(checkout, "packages/server/src", name);
+    await mkdir(dirname(target), { recursive: true });
+    await symlink(join(root, "packages/server/src", name), target);
+  }
+  await symlink(
+    join(root, "node_modules/tsx"),
+    join(checkout, "node_modules/tsx"),
+  );
+  return { checkout, entry, baseLock };
+}
+
+async function servedPid(event) {
+  const response = await fetch(`http://127.0.0.1:${event.httpPort}/health`);
+  return response.json();
 }
 
 // The real shared provider host and its process-group ownership run on Linux and macOS.
@@ -68,28 +143,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         join(bin, "pnpm"),
       );
       await chmod(join(bin, "pnpm"), 0o755);
-      const checkout = join(directory, "checkout");
-      await mkdir(join(checkout, "scripts"), { recursive: true });
-      await mkdir(join(checkout, "packages/client/src"), { recursive: true });
-      await mkdir(join(checkout, "packages/shared"), { recursive: true });
-      await writeFile(join(checkout, "package.json"), '{"type":"module"}');
-      await writeFile(join(checkout, "packages/client/src/app.js"), "before");
-      await copyFile(
-        join(root, "scripts/dev.js"),
-        join(checkout, "scripts/dev.js"),
-      );
-      for (const name of [
-        "dev-built-client.mjs",
-        "dev-instance-provenance.mjs",
-        "provider-runtime-discovery.mjs",
-        "provider-process-identity.mjs",
-        "safe-home.js",
-      ]) {
-        await symlink(
-          join(root, "scripts", name),
-          join(checkout, "scripts", name),
-        );
-      }
+      const { checkout } = await makeReloadCheckout(directory);
       const wrapper = spawn(
         process.execPath,
         [join(checkout, "scripts/dev.js"), "--built-client"],
@@ -140,10 +194,11 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         expect(output).toContain("Reused unchanged bundled client");
         await writeFile(join(checkout, "packages/client/src/app.js"), "after");
         await writeFile(`${eventsFile}.fail`, "fail build");
-        await reload(unchanged);
-        await expect
-          .poll(() => output, { timeout: 10000 })
-          .toContain("Client build failed; keeping the running backend");
+        expect(await reload(unchanged)).toMatchObject({
+          ok: false,
+          code: "client-build-failed",
+        });
+        expect(await servedPid(unchanged)).toBe(unchanged.pid);
         expect(await servers()).toHaveLength(2);
         expect(() => process.kill(unchanged.pid, 0)).not.toThrow();
         await rm(`${eventsFile}.fail`);
@@ -275,9 +330,10 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         join(bin, "pnpm"),
       );
       await chmod(join(bin, "pnpm"), 0o755);
+      const { checkout, entry, baseLock } = await makeReloadCheckout(directory);
       const wrapper = spawn(
         process.execPath,
-        [join(root, "scripts/dev.js"), "--no-frontend-reload"],
+        [join(checkout, "scripts/dev.js"), "--no-frontend-reload"],
         {
           cwd: root,
           env: {
@@ -331,6 +387,41 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         );
         expect(worker.pid).toBeGreaterThan(1);
         const backend = before.find((event) => event.role === "server");
+        const frontend = before.find((event) => event.role === "client");
+        const desired = `overrides:\n  example: 1.0.0\n${baseLock}`;
+        await writeFile(join(checkout, "pnpm-lock.yaml"), desired);
+        expect(await reload(backend)).toMatchObject({
+          ok: false,
+          code: "stale-dependencies",
+          hint: expect.stringContaining("pnpm setup:core"),
+        });
+        expect(await servedPid(backend)).toBe(backend.pid);
+        expect(await servedPid(frontend)).toBe(frontend.pid);
+        await writeFile(
+          join(checkout, "node_modules/.pnpm/lock.yaml"),
+          desired,
+        );
+
+        await writeFile(entry, 'import "missing-backend-package/unstable";');
+        expect(await reload(backend)).toMatchObject({
+          ok: false,
+          code: "backend-preflight-failed",
+          error: expect.stringContaining("missing-backend-package/unstable"),
+        });
+        expect(
+          await reload(backend, {
+            op: "safeReload",
+            generation: backend.generation,
+            pid: backend.pid,
+          }),
+        ).toMatchObject({ ok: false, code: "backend-preflight-failed" });
+        expect(await servedPid(backend)).toBe(backend.pid);
+        expect(await servedPid(frontend)).toBe(frontend.pid);
+        expect(await readEvents(eventsFile)).toHaveLength(2);
+        expect(
+          await requestProviderHost(connection, { op: "inventory" }),
+        ).toEqual([expect.objectContaining({ pid: worker.pid })]);
+        await writeFile(entry, "export {};");
         const responses = await Promise.all([reload(backend), reload(backend)]);
         expect(responses.every((response) => response.ok)).toBe(true);
         await expect

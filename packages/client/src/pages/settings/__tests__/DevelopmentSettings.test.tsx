@@ -19,6 +19,8 @@ import { DevelopmentSettings } from "../DevelopmentSettings";
 import { SettingsSearchScopeProvider } from "../SettingsSearchContext";
 
 let isManualReloadMode = true;
+let reloadBlocked = false;
+const reloadBackend = vi.fn(async () => true);
 let interruptibleSessionCount = 0;
 let queuedSessionMessageCount = 0;
 const { remoteConnectionState } = vi.hoisted(() => ({
@@ -47,7 +49,8 @@ vi.mock("../../../hooks/useReloadNotifications", () => ({
     isManualReloadMode,
     pendingReloads: { backend: false },
     connected: true,
-    reloadBackend: vi.fn(),
+    reloadBackend,
+    reloadBlocked,
     unsafeToRestart:
       interruptibleSessionCount > 0 || queuedSessionMessageCount > 0,
     interruptibleSessionCount,
@@ -105,6 +108,8 @@ vi.mock("../../../i18n", () => ({
           developmentSessionScrollMemoryModeNoMemory: "No memory",
           developmentSessionScrollMemoryModeNoMemoryDescription:
             "Do not retain scroll snapshots",
+          developmentReloadDependenciesChanged:
+            "Run pnpm install, then reload.",
           developmentRestartTitle: "Restart Server",
           developmentRestartDescription: "Restart the backend server",
           developmentInterruptedWarning:
@@ -139,6 +144,8 @@ describe("DevelopmentSettings", () => {
 
   beforeEach(() => {
     isManualReloadMode = true;
+    reloadBlocked = false;
+    reloadBackend.mockClear();
     interruptibleSessionCount = 0;
     queuedSessionMessageCount = 0;
     remoteConnectionState.value = null;
@@ -172,6 +179,27 @@ describe("DevelopmentSettings", () => {
     expect(screen.getByText("Schema Validation")).toBeTruthy();
     expect(screen.getByText("Browser Diagnostics")).toBeTruthy();
     expect(screen.queryByText("Restart Server")).toBeNull();
+  });
+
+  it("blocks restart during drift and enables it when dependencies are ready", async () => {
+    reloadBlocked = true;
+    const { rerender } = renderSettings();
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Restart Server",
+    });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText("Run pnpm install, then reload.")).toBeTruthy();
+    fireEvent.click(button);
+    expect(reloadBackend).not.toHaveBeenCalled();
+
+    reloadBlocked = false;
+    rerender(
+      <MemoryRouter>
+        <DevelopmentSettings />
+      </MemoryRouter>,
+    );
+    expect(button.disabled).toBe(false);
+    expect(screen.queryByText("Run pnpm install, then reload.")).toBeNull();
   });
 
   it("warns about the work the restart would actually interrupt", () => {

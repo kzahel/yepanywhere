@@ -1,8 +1,15 @@
+import type { DevReloadFailure } from "@yep-anywhere/shared/safe-restart";
 import { createConnection } from "node:net";
 import { getModuleEnv } from "./yaModuleEnv.js";
 
 const REQUEST_TIMEOUT_MS = 2_000;
-const SAFE_RELOAD_TIMEOUT_MS = 120_000;
+const RELOAD_TIMEOUT_MS = 120_000;
+
+export class DevReloadRejected extends Error {
+  constructor(readonly failure: DevReloadFailure) {
+    super(failure.error);
+  }
+}
 
 interface WrapperRequest {
   op: "reload" | "safeReload" | "registerBackend" | "backendListening";
@@ -50,7 +57,9 @@ function requestDevWrapper(
           reject(new Error(`Development wrapper ${request.op} timed out`)),
         );
       },
-      approve ? SAFE_RELOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
+      request.op === "reload" || approve
+        ? RELOAD_TIMEOUT_MS
+        : REQUEST_TIMEOUT_MS,
     );
 
     socket.on("connect", () => {
@@ -66,6 +75,8 @@ function requestDevWrapper(
         const response = JSON.parse(line) as {
           ok?: boolean;
           error?: string;
+          code?: string;
+          hint?: string;
           declined?: boolean;
         };
         if (response.ok === true) {
@@ -92,6 +103,18 @@ function requestDevWrapper(
               (error) => finish(() => reject(error)),
             );
           }
+          return;
+        }
+        if (
+          response.ok === false &&
+          typeof response.code === "string" &&
+          typeof response.error === "string" &&
+          typeof response.hint === "string"
+        ) {
+          const { code, error, hint } = response;
+          finish(() =>
+            reject(new DevReloadRejected({ ok: false, code, error, hint })),
+          );
           return;
         }
         finish(() =>

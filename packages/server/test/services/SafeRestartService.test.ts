@@ -1,9 +1,117 @@
 import type { SafeRestartState } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
+import * as dependencyStatus from "../../src/dev-reload-dependencies.js";
+import { DevReloadRejected } from "../../src/dev-wrapper-client.js";
 import { SafeRestartService } from "../../src/services/SafeRestartService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 
 describe("SafeRestartService", () => {
+  it("waits for a dependency install, then re-evaluates the scheduled reload", async () => {
+    const drift = vi
+      .spyOn(dependencyStatus, "getDevDependencyDrift")
+      .mockReturnValue({
+        issues: [
+          { kind: "missing-lockfile", path: "node_modules/.pnpm/lock.yaml" },
+        ],
+        error: "Development dependencies are stale or missing.",
+        hint: "Run pnpm install, then reload.",
+      });
+    const eventBus = new EventBus();
+    const committed = Promise.withResolvers<boolean>();
+    const restart = vi.fn((canCommit: () => boolean) => {
+      const allowed = canCommit();
+      committed.resolve(allowed);
+      return allowed;
+    });
+    const service = new SafeRestartService({
+      eventBus,
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      restart,
+    });
+    try {
+      expect(await service.schedule()).toMatchObject({
+        status: "scheduled",
+        canRestartNow: false,
+        blockers: [{ type: "stale-dependencies", count: 1 }],
+        reloadFailure: { code: "stale-dependencies" },
+      });
+      expect(restart).not.toHaveBeenCalled();
+      drift.mockReturnValue(undefined);
+      eventBus.emit({
+        type: "source-change",
+        target: "backend",
+        files: ["node_modules/.pnpm/lock.yaml"],
+        dependencyDrift: null,
+        timestamp: new Date().toISOString(),
+      });
+      expect(await committed.promise).toBe(true);
+      expect(service.getState()).toMatchObject({
+        status: "restarting",
+        blockers: [],
+      });
+    } finally {
+      drift.mockRestore();
+      service.dispose();
+    }
+  });
+
+  it("leaves preflight failures scheduled until a source correction", async () => {
+    const eventBus = new EventBus();
+    const failure = {
+      ok: false as const,
+      code: "backend-preflight-failed",
+      error: "Cannot resolve SDK export.",
+      hint: "Fix the backend source, then reload.",
+    };
+    const committed = Promise.withResolvers<void>();
+    const restart = vi
+      .fn()
+      .mockRejectedValueOnce(new DevReloadRejected(failure))
+      .mockImplementationOnce(() => {
+        committed.resolve();
+        return true;
+      });
+    const service = new SafeRestartService({
+      eventBus,
+      getWorkerActivity: () => ({
+        activeWorkers: 0,
+        queueLength: 0,
+        hasActiveWork: false,
+      }),
+      restart,
+    });
+    try {
+      expect(await service.schedule()).toMatchObject({
+        status: "scheduled",
+        canRestartNow: false,
+        blockers: [{ type: "reload-preflight", count: 1 }],
+        reloadFailure: failure,
+      });
+      eventBus.emit({
+        type: "session-queue-persistence-changed",
+        timestamp: new Date().toISOString(),
+      });
+      expect(restart).toHaveBeenCalledTimes(1);
+      eventBus.emit({
+        type: "source-change",
+        target: "backend",
+        files: ["index.ts"],
+        timestamp: new Date().toISOString(),
+      });
+      await committed.promise;
+      expect(service.getState()).toMatchObject({
+        status: "restarting",
+        blockers: [],
+      });
+    } finally {
+      service.dispose();
+    }
+  });
+
   it("waits for active sessions and queued messages before restarting", async () => {
     const eventBus = new EventBus();
     let activity = {

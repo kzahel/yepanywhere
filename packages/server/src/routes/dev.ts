@@ -1,3 +1,4 @@
+import { getDevDependencyDrift } from "../dev-reload-dependencies.js";
 import { Hono } from "hono";
 import type { SafeRestartState } from "@yep-anywhere/shared";
 import type { SafeRestartService } from "../services/SafeRestartService.js";
@@ -8,16 +9,13 @@ export interface DevDeps {
   safeRestartService?: SafeRestartService;
 }
 
-// Track backend dirty state - persists across page refreshes until server restarts
-// If backend code changed and we're still running, we're dirty
-let backendDirty = false;
-
 /**
  * Dev-only routes for manual reload workflow.
  * Only mounted when NO_BACKEND_RELOAD or NO_FRONTEND_RELOAD is set.
  */
 export function createDevRoutes(deps: DevDeps): Hono {
   const routes = new Hono();
+  let backendDirty = false;
 
   // Subscribe to source-change events to track backend dirty state
   deps.eventBus.subscribe((event) => {
@@ -53,6 +51,7 @@ export function createDevRoutes(deps: DevDeps): Hono {
       noBackendReload: process.env.NO_BACKEND_RELOAD === "true",
       noFrontendReload: process.env.NO_FRONTEND_RELOAD === "true",
       backendDirty,
+      dependencyDrift: getDevDependencyDrift(),
       timestamp: new Date().toISOString(),
     });
   });

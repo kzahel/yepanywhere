@@ -1,10 +1,16 @@
 import type {
+  DevReloadFailure,
   SafeRestartBlocker,
   SafeRestartChangedEvent,
   SafeRestartPreservedWork,
   SafeRestartState,
   SafeRestartStatus,
-} from "@yep-anywhere/shared";
+} from "@yep-anywhere/shared/safe-restart";
+import {
+  getDevDependencyDrift,
+  staleDependenciesFailure,
+} from "../dev-reload-dependencies.js";
+import { DevReloadRejected } from "../dev-wrapper-client.js";
 import type { EventBus } from "../watcher/EventBus.js";
 
 export interface SafeRestartWorkerActivity {
@@ -60,9 +66,11 @@ export class SafeRestartService {
   private projectQueuePausedBySchedule = false;
   private evaluationPromise: Promise<void> | undefined;
   private reevaluateAfterAttempt = false;
+  private reloadInputsChangedDuringAttempt = false;
   private handoffRetries = 0;
   private handoffRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
+  private preflightFailure?: DevReloadFailure;
 
   constructor(options: SafeRestartServiceOptions) {
     this.eventBus = options.eventBus;
@@ -76,7 +84,17 @@ export class SafeRestartService {
     this.now = options.now ?? (() => new Date());
     this.updatedAt = this.timestamp();
     this.unsubscribe = this.eventBus.subscribe((event) => {
-      if (!RELEVANT_EVENT_TYPES.has(event.type)) return;
+      if (event.type === "source-change") {
+        if (event.target !== "backend" && !this.preflightFailure) return;
+        this.reloadInputsChangedDuringAttempt = !!this.evaluationPromise;
+        this.preflightFailure = undefined;
+        this.handoffRetries = 0;
+        if (this.status === "idle" && event.dependencyDrift !== undefined) {
+          this.updatedAt = this.timestamp();
+          this.emitChange();
+          return;
+        }
+      } else if (!RELEVANT_EVENT_TYPES.has(event.type)) return;
       if (this.evaluationPromise) this.reevaluateAfterAttempt = true;
       else void this.evaluateAndMaybeRestart();
     });
@@ -89,11 +107,15 @@ export class SafeRestartService {
   }
 
   getState(): SafeRestartState {
-    const blockers = this.getBlockers();
+    const drift = getDevDependencyDrift();
+    const blockers = this.getBlockers(drift);
     const preserved = this.getPreservedWork();
     const state: SafeRestartState = {
       status: this.status,
       blockers,
+      reloadFailure: drift
+        ? staleDependenciesFailure(drift)
+        : this.preflightFailure,
       canRestartNow: blockers.length === 0,
       updatedAt: this.updatedAt,
     };
@@ -107,6 +129,7 @@ export class SafeRestartService {
   }
 
   async schedule(): Promise<SafeRestartState> {
+    this.preflightFailure = undefined;
     this.handoffRetries = 0;
     if (this.status === "idle") {
       this.status = "scheduled";
@@ -127,6 +150,7 @@ export class SafeRestartService {
     }
 
     this.status = "idle";
+    this.preflightFailure = undefined;
     this.scheduledAt = undefined;
     this.updatedAt = this.timestamp();
     this.restartTriggered = false;
@@ -140,7 +164,9 @@ export class SafeRestartService {
     return this.getState();
   }
 
-  private getBlockers(): SafeRestartBlocker[] {
+  private getBlockers(
+    drift: ReturnType<typeof getDevDependencyDrift>,
+  ): SafeRestartBlocker[] {
     const activity = this.getWorkerActivity();
     const interruptibleSessionCount =
       typeof activity.interruptibleSessionCount === "number" &&
@@ -166,6 +192,10 @@ export class SafeRestartService {
         count: queuedSessionMessageCount,
       });
     }
+    if (drift)
+      blockers.push({ type: "stale-dependencies", count: drift.issues.length });
+    else if (this.preflightFailure)
+      blockers.push({ type: "reload-preflight", count: 1 });
     return blockers;
   }
 
@@ -198,6 +228,7 @@ export class SafeRestartService {
       this.evaluationPromise = undefined;
       const reevaluate = this.reevaluateAfterAttempt;
       this.reevaluateAfterAttempt = false;
+      this.reloadInputsChangedDuringAttempt = false;
       if (reevaluate && this.status === "scheduled")
         void this.evaluateAndMaybeRestart();
     });
@@ -210,6 +241,10 @@ export class SafeRestartService {
     this.cancelHandoffRetry();
 
     this.updatedAt = this.timestamp();
+    if (this.preflightFailure || getDevDependencyDrift()) {
+      this.emitChange();
+      return;
+    }
     if (this.preparePreservedWork) {
       try {
         await this.preparePreservedWork();
@@ -220,7 +255,8 @@ export class SafeRestartService {
         );
       }
     }
-    const blockers = this.getBlockers();
+    if (this.disposed || this.status !== "scheduled") return;
+    const blockers = this.getBlockers(getDevDependencyDrift());
     if (blockers.length > 0) {
       this.emitChange();
       return;
@@ -232,17 +268,29 @@ export class SafeRestartService {
     this.emitChange();
     try {
       const committed = await this.restart(
-        () => this.getBlockers().length === 0,
+        () => this.getBlockers(getDevDependencyDrift()).length === 0,
       );
       if (committed !== false) return;
     } catch (error) {
-      console.warn("[SafeRestartService] Restart handoff failed:", error);
+      if (error instanceof DevReloadRejected) {
+        if (
+          ["backend-preflight-failed", "client-build-failed"].includes(
+            error.failure.code,
+          ) &&
+          !this.reloadInputsChangedDuringAttempt
+        ) {
+          this.preflightFailure = error.failure;
+        }
+      } else {
+        console.warn("[SafeRestartService] Restart handoff failed:", error);
+      }
     }
     this.status = "scheduled";
     this.restartTriggered = false;
     this.updatedAt = this.timestamp();
     this.emitChange();
-    if (this.getBlockers().length === 0) this.scheduleHandoffRetry();
+    if (this.getBlockers(getDevDependencyDrift()).length === 0)
+      this.scheduleHandoffRetry();
   }
 
   private scheduleHandoffRetry(): void {

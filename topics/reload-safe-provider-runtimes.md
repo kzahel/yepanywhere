@@ -1176,6 +1176,36 @@ remaining work blockers retries with bounded backoff. A successful check
 closes admission and starts graceful reload cleanup. The wrapper replaces
 that generation after it receives the backend's approval.
 
+Before accepting an immediate reload or asking Hono to authorize a safe
+reload, the source wrapper checks that the workspace's core dependency
+specifiers and lockfile entries match the installed pnpm metadata. The core
+set is the root, server, shared, and client importers, along with the lockfile's
+overrides and patches. Full `pnpm install` and filtered `pnpm setup:core`
+installs are both supported. Missing install metadata blocks reload. The
+wrapper never installs dependencies during reload.
+
+The wrapper also parses the backend entry point and its workspace import
+graph without executing the application. Bare dependencies and subpath
+exports must resolve with the development Node conditions, including the
+workspace `source` condition. A failed dependency check, backend preflight,
+or built-client preparation keeps Hono, Vite where present, and the provider
+host serving. The restart API responds with HTTP 409 and `ok: false`, a
+machine-readable `code`, an `error`, and a recovery `hint`. The banner remains
+visible and shows the refusal. A safe reload that fails preflight returns to
+scheduled and can proceed after the relevant source changes or dependency
+installation.
+
+In manual reload mode, `GET /api/dev/status` reports an optional
+`dependencyDrift` object with affected inputs and recovery instructions.
+`GET /api/dev/safe-restart` includes a `stale-dependencies` blocker while
+the install is out of date. Lockfile and core manifest changes mark the
+backend dirty. Filesystem events report the current dependency state to
+connected tabs when an install replaces the installed lockfile. The reload
+banner and Development settings disable immediate restart while dependencies
+are stale and re-enable it without requiring a browser refresh. The status
+and restart routes check current files on demand. Older clients can ignore
+the new response fields, and older servers can omit them.
+
 Immediate reload requests through the authenticated API or wrapper
 `SIGHUP` can interrupt backend-local work. Shutdown logs identify affected
 sessions and their observed liveness. Codex app-server interprets HUP as a

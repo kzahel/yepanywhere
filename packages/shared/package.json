@@ -15,6 +15,11 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./safe-restart": {
+      "source": "./src/safe-restart.ts",
+      "import": "./dist/safe-restart.js",
+      "types": "./dist/safe-restart.d.ts"
+    },
     "./server-runtime": {
       "source": "./src/server-runtime.ts",
       "import": "./dist/server-runtime.js",

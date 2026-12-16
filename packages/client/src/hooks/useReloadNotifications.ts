@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { SafeRestartState } from "@yep-anywhere/shared";
+import type { ApiRefusalFields } from "../api/refusal";
 import { fetchJSON } from "../api/client";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import {
@@ -7,10 +8,12 @@ import {
   activityBus,
   getInterruptibleSessionCount,
 } from "../lib/activityBus";
+import { invalidateClientQuery } from "../lib/clientQueryController";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import {
   DEV_STATUS_QUERY_KEY,
   RESTART_SAFETY_QUERY_KEY,
+  acceptDevReloadFailure,
   acceptSafeRestartState,
   applyDevStatusSnapshot,
   applyRestartSafetySnapshot,
@@ -110,7 +113,7 @@ function useDevStatusSnapshot() {
     "/login",
   );
 
-  useRetainedClientQuery({
+  const { scheduleRevalidation: refreshDevStatus } = useRetainedClientQuery({
     sourceKey,
     key: DEV_STATUS_QUERY_KEY,
     // Development-shell diagnostics: nothing a selected route paints.
@@ -127,7 +130,10 @@ function useDevStatusSnapshot() {
   return {
     sourceKey,
     offLoginRoute,
+    refreshDevStatus,
     devStatus,
+    dependencyDrift: snapshot.dependencyDrift,
+    reloadFailure: snapshot.reloadFailure,
     // Whether manual reload mode is active at all. Nothing about restart safety
     // is displayed outside it, so it also gates the worker-activity and
     // safe-restart requests.
@@ -155,8 +161,15 @@ export function useIsManualReloadMode(): boolean | undefined {
  * notices are pending and which the viewer dismissed.
  */
 export function useReloadNotifications() {
-  const { sourceKey, offLoginRoute, devStatus, isManualReloadMode } =
-    useDevStatusSnapshot();
+  const {
+    sourceKey,
+    offLoginRoute,
+    refreshDevStatus,
+    devStatus,
+    dependencyDrift,
+    reloadFailure,
+    isManualReloadMode,
+  } = useDevStatusSnapshot();
   const [pendingReloads, setPendingReloads] = useState<PendingReloads>({
     backend: false,
     frontend: false,
@@ -214,16 +227,16 @@ export function useReloadNotifications() {
   // values, so the banner reacts to the snapshot rather than to whichever
   // consumer's request happened to fetch it. That is what lets a later mount
   // raise the same notice without a request of its own.
+  const backendDirty = devStatus?.backendDirty;
   useEffect(() => {
-    if (!devStatus) return;
-    if (devStatus.backendDirty) {
+    if (backendDirty || dependencyDrift || reloadFailure) {
       showReloadIfNotDismissed("backend");
     } else {
       setPendingReloads((prev) =>
         prev.backend ? { ...prev, backend: false } : prev,
       );
     }
-  }, [devStatus, showReloadIfNotDismissed]);
+  }, [backendDirty, dependencyDrift, reloadFailure, showReloadIfNotDismissed]);
 
   const safeRestartStatus = restartSafety.safeRestart.status;
   useEffect(() => {
@@ -252,17 +265,31 @@ export function useReloadNotifications() {
     };
   }, [showReloadIfNotDismissed]);
 
-  // Reload the backend (triggers server restart)
+  const reloadBlocked =
+    !!dependencyDrift || reloadFailure?.code === "stale-dependencies";
+
   const reloadBackend = useCallback(async () => {
-    console.log("[ReloadNotifications] Requesting backend reload...");
+    if (reloadBlocked) return false;
     try {
       await fetchJSON<{ ok: boolean }>("/server/restart", { method: "POST" });
-      console.log("[ReloadNotifications] Reload completed");
       setPendingReloads((prev) => ({ ...prev, backend: false }));
-    } catch (err) {
-      console.log("[ReloadNotifications] Reload error (may be expected):", err);
+      acceptDevReloadFailure(sourceKey, undefined);
+      return true;
+    } catch (error) {
+      const refusal = error as (ApiRefusalFields & { status?: number }) | null;
+      if (refusal?.status === 409 && refusal.reloadFailure) {
+        acceptDevReloadFailure(sourceKey, refusal.reloadFailure);
+        if (refusal.reloadFailure.code === "stale-dependencies") {
+          // An install event can arrive while the refusal is in transit.
+          invalidateClientQuery(sourceKey, DEV_STATUS_QUERY_KEY);
+          refreshDevStatus();
+        }
+        setDismissedReloads((prev) => ({ ...prev, backend: false }));
+        setPendingReloads((prev) => ({ ...prev, backend: true }));
+      }
+      return false;
     }
-  }, []);
+  }, [reloadBlocked, sourceKey, refreshDevStatus]);
 
   const mutateSafeRestart = useCallback(
     async (method: "POST" | "DELETE") => {
@@ -367,6 +394,12 @@ export function useReloadNotifications() {
     safeRestartState: restartSafety.safeRestart,
     safeRestartMutating,
     backendReloadSafetyKnown,
+    reloadBlocked,
+    reloadFailure:
+      reloadFailure ??
+      (restartSafety.safeRestart.reloadFailure?.code !== "stale-dependencies"
+        ? restartSafety.safeRestart.reloadFailure
+        : undefined),
     unsafeToRestart:
       interruptibleSessionCount > 0 || queuedSessionMessageCount > 0,
   };

@@ -1,0 +1,221 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+const require = createRequire(import.meta.url);
+const coreImporters = [
+  ".",
+  "packages/server",
+  "packages/shared",
+  "packages/client",
+];
+const dependencyGroups = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+];
+const rootLock = "pnpm-lock.yaml";
+const installedLock = "node_modules/.pnpm/lock.yaml";
+
+export const dependencyManifestPaths = coreImporters.map((importer) =>
+  importer === "." ? "package.json" : `${importer}/package.json`,
+);
+export { rootLock, installedLock };
+
+const error = "Development dependencies are stale or missing.";
+const hint = "Run pnpm install (or pnpm setup:core), then reload.";
+
+let desiredSnapshot;
+let installedSnapshot;
+
+function snapshot(source, previous) {
+  if (previous?.source === source) return previous;
+  // pnpm keeps the install inputs above the package and snapshot graphs.
+  const header = source.split(/^(?:packages|snapshots):/m, 1)[0];
+  const lock = require("yaml").parse(header);
+  if (!lock?.importers || typeof lock.importers !== "object") {
+    throw new Error("Missing lockfile importers");
+  }
+  return { source, lock };
+}
+
+function readLock(root, file, previous) {
+  return snapshot(readFileSync(join(root, file), "utf8"), previous);
+}
+
+function packageSelector(selector) {
+  const at = selector.indexOf("@", 1);
+  return at === -1
+    ? { name: selector, range: "" }
+    : { name: selector.slice(0, at), range: selector.slice(at + 1) };
+}
+
+function readOverrides(overrides) {
+  return Object.entries(overrides ?? {}).map(([selector, specifier]) => {
+    // A parent selector uses pkg>dep, whereas a version range can use @>=.
+    const delimiter = selector.search(/[^ |@]>/);
+    return delimiter === -1
+      ? { target: packageSelector(selector), specifier }
+      : {
+          parent: packageSelector(selector.slice(0, delimiter + 1)),
+          target: packageSelector(selector.slice(delimiter + 2)),
+          specifier,
+        };
+  });
+}
+
+function applyOverride(name, specifier, manifest, overrides, root, importer) {
+  const { validRange, intersects, satisfies } = require("semver");
+  const matches = (a, b) =>
+    !a || a === b || (validRange(a) && validRange(b) && intersects(a, b));
+  const options = overrides.filter(
+    ({ parent, target }) =>
+      target.name === name &&
+      matches(target.range, specifier) &&
+      (!parent ||
+        (parent.name === manifest.name &&
+          (!parent.range || satisfies(manifest.version, parent.range)))),
+  );
+  // pnpm prefers matching parent selectors, then version-scoped selectors.
+  const preferred =
+    options.find((option) => option.parent && option.target.range) ??
+    options.find((option) => option.parent) ??
+    options.find((option) => option.target.range) ??
+    options[0];
+  const target = preferred?.specifier ?? specifier;
+  if (preferred && /^(?:link|file):/.test(target)) {
+    const colon = target.indexOf(":") + 1;
+    const path = target.slice(colon);
+    if (!isAbsolute(path)) {
+      return (
+        target.slice(0, colon) +
+        relative(join(root, importer), join(root, path)).split(sep).join("/")
+      );
+    }
+  }
+  return target;
+}
+
+function manifestMatches(
+  manifest,
+  importer,
+  settings,
+  overrides,
+  root,
+  importerName,
+) {
+  // pnpm merges automatically installed peers into dependencies and records
+  // the effective specifier after overrides. Optional and prod deps win over dev.
+  const groups = {
+    dependencies: { ...manifest.dependencies },
+    devDependencies: { ...manifest.devDependencies },
+    optionalDependencies: { ...manifest.optionalDependencies },
+  };
+  if (settings?.autoInstallPeers) {
+    for (const [name, value] of Object.entries(
+      manifest.peerDependencies ?? {},
+    )) {
+      if (!dependencyGroups.some((group) => name in groups[group])) {
+        groups.dependencies[name] = value;
+      }
+    }
+  }
+  for (const name of Object.keys(groups.optionalDependencies)) {
+    delete groups.dependencies[name];
+    delete groups.devDependencies[name];
+  }
+  for (const name of Object.keys(groups.dependencies)) {
+    delete groups.devDependencies[name];
+  }
+
+  return dependencyGroups.every((group) => {
+    const expected = Object.fromEntries(
+      Object.entries(groups[group])
+        .map(([name, specifier]) => [
+          name,
+          applyOverride(
+            name,
+            specifier,
+            manifest,
+            overrides,
+            root,
+            importerName,
+          ),
+        ])
+        .filter(
+          ([, specifier]) =>
+            specifier !== "-" &&
+            !(
+              settings?.excludeLinksFromLockfile &&
+              specifier.startsWith("link:")
+            ),
+        ),
+    );
+    const actual = Object.fromEntries(
+      Object.entries(importer?.[group] ?? {}).map(([name, entry]) => [
+        name,
+        entry.specifier,
+      ]),
+    );
+    return isDeepStrictEqual(expected, actual);
+  });
+}
+
+export function checkDevDependencyDrift(root) {
+  const issues = [];
+  try {
+    installedSnapshot = readLock(root, installedLock, installedSnapshot);
+  } catch (cause) {
+    issues.push({
+      kind:
+        cause.code === "ENOENT" ? "missing-lockfile" : "unreadable-lockfile",
+      path: installedLock,
+    });
+    return { issues, error, hint };
+  }
+  try {
+    desiredSnapshot = readLock(root, rootLock, desiredSnapshot);
+  } catch {
+    return {
+      issues: [{ kind: "unreadable-lockfile", path: rootLock }],
+      error,
+      hint,
+    };
+  }
+
+  const desired = desiredSnapshot.lock;
+  const installed = installedSnapshot.lock;
+  for (const section of ["overrides", "patchedDependencies"]) {
+    if (!isDeepStrictEqual(desired[section] ?? {}, installed[section] ?? {})) {
+      issues.push({ kind: section, path: rootLock });
+    }
+  }
+  const overrides = readOverrides(installed.overrides);
+  for (const [index, importer] of coreImporters.entries()) {
+    const current = installed.importers[importer];
+    if (!current || !isDeepStrictEqual(desired.importers[importer], current)) {
+      issues.push({ kind: "importer", path: rootLock, importer });
+    }
+
+    const path = dependencyManifestPaths[index];
+    try {
+      const manifest = JSON.parse(readFileSync(join(root, path), "utf8"));
+      if (
+        !manifestMatches(
+          manifest,
+          current,
+          installed.settings,
+          overrides,
+          root,
+          importer,
+        )
+      ) {
+        issues.push({ kind: "manifest-specifiers", path, importer });
+      }
+    } catch {
+      issues.push({ kind: "unreadable-manifest", path, importer });
+    }
+  }
+  return issues.length ? { issues, error, hint } : undefined;
+}

@@ -110,6 +110,8 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
     safeRestartState,
     safeRestartMutating,
     backendReloadSafetyKnown,
+    reloadBlocked,
+    reloadFailure,
   } = useReloadNotifications();
   const isSessionDetailRoute = /\/sessions\/[^/]+/.test(location.pathname);
   const canAdministerHost = useCanAdministerHost();
@@ -142,6 +144,8 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
             queuedSessionMessageCount={queuedSessionMessageCount}
             safeRestartState={safeRestartState}
             safeRestartMutating={safeRestartMutating}
+            reloadBlocked={reloadBlocked}
+            reloadFailure={reloadFailure}
           />
         )}
         {visibleReloads.frontend && (

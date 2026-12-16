@@ -37,10 +37,11 @@ export async function triggerSafeServerRestart(options: {
       release();
     }
   };
-  let prepared = false;
+  let wrapperAuthorized = false;
   const requested = await requestDevWrapperSafeReload((signal) => {
-    prepared = true;
+    wrapperAuthorized = true;
     return commit("SIGHUP", signal);
   });
-  return prepared ? requested : commit("restart");
+  // Wrapper refusals reject the request before any write fence or shutdown.
+  return wrapperAuthorized ? requested : commit("restart");
 }

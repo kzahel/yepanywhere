@@ -1,3 +1,4 @@
+import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
 /**
  * Simple in-memory pub/sub event bus for file change and session status events.
  */
@@ -83,6 +84,7 @@ export interface SourceChangeEvent {
   type: "source-change";
   target: "backend" | "frontend";
   files: string[];
+  dependencyDrift?: DevDependencyDrift | null;
   timestamp: string;
 }
 

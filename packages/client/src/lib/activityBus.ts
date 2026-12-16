@@ -1,3 +1,4 @@
+import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
 import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
@@ -189,6 +190,7 @@ export interface SourceChangeEvent {
   type: "source-change";
   target: "backend" | "frontend";
   files: string[];
+  dependencyDrift?: DevDependencyDrift | null;
   timestamp: string;
 }
 

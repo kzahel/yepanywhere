@@ -1,3 +1,4 @@
+import type { DevReloadFailure } from "@yep-anywhere/shared/safe-restart";
 import { isClaudeProviderName, type ProviderName } from "@yep-anywhere/shared";
 import {
   type ConnectionImpactReason,
@@ -11,6 +12,7 @@ import {
  * they throw.
  */
 export interface ApiRefusalFields {
+  reloadFailure?: DevReloadFailure;
   /** Stable refusal reason, e.g. `stale-session`. */
   reason?: string;
   /**
@@ -27,16 +29,28 @@ export interface ApiRefusalFields {
 
 export function refusalFields(body: unknown): ApiRefusalFields {
   if (!body || typeof body !== "object") return {};
-  const { reason, staleRedirect, recovery, connectionImpact } = body as Record<
-    string,
-    unknown
-  >;
+  const {
+    reason,
+    staleRedirect,
+    recovery,
+    connectionImpact,
+    ok,
+    code,
+    error,
+    hint,
+  } = body as Record<string, unknown>;
   const impact = parseConnectionImpact(connectionImpact);
   return {
     ...(typeof reason === "string" ? { reason } : {}),
     ...(staleRedirect === "stale-handoff" ? { staleRedirect } : {}),
     ...(typeof recovery === "string" ? { recovery } : {}),
     ...(impact ? { connectionImpact: impact } : {}),
+    ...(ok === false &&
+    typeof code === "string" &&
+    typeof error === "string" &&
+    typeof hint === "string"
+      ? { reloadFailure: { ok, code, error, hint } }
+      : {}),
   };
 }
 

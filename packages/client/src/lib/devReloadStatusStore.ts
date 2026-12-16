@@ -17,7 +17,11 @@
  * value. Banner policy — which notices are pending, which the viewer dismissed —
  * stays in the hook, because that genuinely is per-consumer view state.
  */
-import type { SafeRestartState } from "@yep-anywhere/shared";
+import type {
+  DevDependencyDrift,
+  DevReloadFailure,
+  SafeRestartState,
+} from "@yep-anywhere/shared/safe-restart";
 import { fetchJSON } from "../api/client";
 import { type WorkerActivityEvent, activityBus } from "./activityBus";
 import {
@@ -30,6 +34,7 @@ export interface DevStatus {
   noBackendReload: boolean;
   noFrontendReload: boolean;
   backendDirty?: boolean;
+  dependencyDrift?: DevDependencyDrift;
 }
 
 export const DEV_STATUS_QUERY_KEY = createClientQueryKey({
@@ -108,6 +113,9 @@ function createSourceSnapshotStore<T>(empty: T): SourceSnapshotStore<T> {
 export interface DevStatusSnapshot {
   devStatus: DevStatus | null;
   observedAt?: number;
+  driftObservedAt?: number;
+  dependencyDrift?: DevDependencyDrift;
+  reloadFailure?: DevReloadFailure;
 }
 
 const EMPTY_DEV_STATUS_SNAPSHOT: DevStatusSnapshot = { devStatus: null };
@@ -167,9 +175,48 @@ export function applyDevStatusSnapshot(
     return;
   }
   devStatusStore.set(context.sourceKey, {
+    ...current,
     devStatus,
     observedAt: context.requestStartedAt,
+    ...(context.requestStartedAt >= (current.driftObservedAt ?? 0)
+      ? dependencySnapshot(
+          current,
+          devStatus?.dependencyDrift,
+          context.requestStartedAt,
+        )
+      : {}),
   });
+}
+
+function dependencySnapshot(
+  current: DevStatusSnapshot,
+  dependencyDrift: DevDependencyDrift | undefined,
+  driftObservedAt: number,
+): Pick<
+  DevStatusSnapshot,
+  "dependencyDrift" | "driftObservedAt" | "reloadFailure"
+> {
+  return {
+    dependencyDrift,
+    driftObservedAt,
+    reloadFailure:
+      !dependencyDrift && current.reloadFailure?.code === "stale-dependencies"
+        ? undefined
+        : current.reloadFailure,
+  };
+}
+
+export function acceptDevReloadFailure(
+  sourceKey: ClientSummarySourceKey,
+  reloadFailure: DevReloadFailure | undefined,
+): void {
+  devStatusStore.update(sourceKey, (current) => ({
+    ...current,
+    ...(reloadFailure?.code === "stale-dependencies"
+      ? { driftObservedAt: Date.now() }
+      : {}),
+    reloadFailure,
+  }));
 }
 
 export interface RestartSafetyResult {
@@ -286,16 +333,33 @@ export function retainDevReloadStatusEvents(
       activityBus.on("safe-restart-changed", (data) => {
         acceptSafeRestartState(sourceKey, data.state);
       }),
+      activityBus.on("source-change", (data) => {
+        if (data.target !== "backend" || data.dependencyDrift === undefined)
+          return;
+        devStatusStore.update(sourceKey, (current) => ({
+          ...current,
+          ...dependencySnapshot(
+            current,
+            data.dependencyDrift ?? undefined,
+            Date.now(),
+          ),
+          devStatus: current.devStatus && {
+            ...current.devStatus,
+            backendDirty: true,
+          },
+        }));
+      }),
       activityBus.on("backend-reloaded", () => {
         acceptSafeRestartState(sourceKey, IDLE_SAFE_RESTART_STATE);
-        devStatusStore.update(sourceKey, (current) =>
-          current.devStatus?.backendDirty
-            ? {
-                ...current,
-                devStatus: { ...current.devStatus, backendDirty: false },
-              }
-            : current,
-        );
+        devStatusStore.update(sourceKey, (current) => ({
+          ...current,
+          ...dependencySnapshot(current, undefined, Date.now()),
+          reloadFailure: undefined,
+          devStatus: current.devStatus && {
+            ...current.devStatus,
+            backendDirty: false,
+          },
+        }));
       }),
     );
   }

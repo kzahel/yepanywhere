@@ -1,11 +1,61 @@
+import { createServer } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { triggerServerRestart } from "../../src/routes/server-admin.js";
+import {
+  createServerAdminRoutes,
+  type ServerAdminDeps,
+  triggerServerRestart,
+} from "../../src/routes/server-admin.js";
 
 describe("server admin routes", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it("returns the wrapper's 409 refusal without disposing readers or exiting", async () => {
+    const failure = {
+      ok: false,
+      code: "backend-preflight-failed",
+      error: 'Cannot resolve "sdk/unstable"',
+      hint: "Fix the backend source, then reload.",
+    };
+    const wrapper = createServer((socket) => {
+      socket.once("data", (bytes) => {
+        expect(JSON.parse(bytes.toString())).toMatchObject({
+          op: "reload",
+          token: "owned-test-token",
+        });
+        socket.end(`${JSON.stringify(failure)}\n`);
+      });
+    });
+    await new Promise<void>((resolve) =>
+      wrapper.listen(0, "127.0.0.1", resolve),
+    );
+    const address = wrapper.address();
+    if (!address || typeof address === "string")
+      throw new Error("Expected TCP address");
+    vi.stubEnv("YEP_DEV_WRAPPER_PORT", String(address.port));
+    vi.stubEnv("YEP_DEV_WRAPPER_TOKEN", "owned-test-token");
+    vi.useFakeTimers();
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("Unexpected process exit");
+    });
+    const beforeRestart = vi.fn();
+    const routes = createServerAdminRoutes({
+      supervisor: {} as ServerAdminDeps["supervisor"],
+      beforeRestart,
+    });
+    try {
+      const response = await routes.request("/restart", { method: "POST" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual(failure);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(beforeRestart).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => wrapper.close(() => resolve()));
+    }
   });
 
   it("runs restart cleanup before scheduling process exit", async () => {

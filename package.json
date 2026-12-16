@@ -104,8 +104,10 @@
     "knip": "^6.49.0",
     "postcss": "^8.5.23",
     "postcss-selector-parser": "7.1.6",
+    "semver": "7.8.6",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "yaml": "2.9.1"
   },
   "packageManager": "pnpm@10.34.7",
   "engines": {

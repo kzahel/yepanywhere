@@ -116,6 +116,8 @@ function AppContent({ children }: Props) {
     safeRestartState,
     safeRestartMutating,
     backendReloadSafetyKnown,
+    reloadBlocked,
+    reloadFailure,
   } = useReloadNotifications();
   const canAdministerHost = useCanAdministerHost();
   const visibleReloads = getVisibleReloadBanners(
@@ -147,6 +149,8 @@ function AppContent({ children }: Props) {
             queuedSessionMessageCount={queuedSessionMessageCount}
             safeRestartState={safeRestartState}
             safeRestartMutating={safeRestartMutating}
+            reloadBlocked={reloadBlocked}
+            reloadFailure={reloadFailure}
           />
         )}
         {visibleReloads.frontend && (

@@ -3724,6 +3724,8 @@
   "developmentPersistRemoteTitle": "Persist Remote Sessions to Disk",
   "developmentPersistRemoteDescriptionPrefix": "Store remote SRP resume sessions in",
   "developmentPersistRemoteDescriptionSuffix": "so direct and relay logins can reconnect after server restarts. Enabled by default. Turning this off removes saved resume credentials and keeps them only in memory.",
+  "developmentReloadDependenciesChanged": "Dependencies changed. Run pnpm install (or pnpm setup:core), then reload.",
+  "developmentReloadFailure": "{error} {hint}",
   "developmentRestartTitle": "Restart Server",
   "developmentRestartDescription": "Restart the YA backend to pick up code changes. Provider sessions with reload-safe hosts continue running.",
   "developmentChangesPending": "(changes pending)",

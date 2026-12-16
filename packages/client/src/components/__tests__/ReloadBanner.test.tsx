@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { ReloadBanner, ReloadBannerStack } from "../ReloadBanner";
@@ -44,8 +44,8 @@ describe("ReloadBanner", () => {
     vi.restoreAllMocks();
   });
 
-  it("reloads and consumes the notice in one action", () => {
-    const onReload = vi.fn();
+  it("reloads and consumes the notice in one action", async () => {
+    const onReload = vi.fn(async () => true);
     const onDismiss = vi.fn();
     renderBanner({
       unsafeToRestart: true,
@@ -57,7 +57,47 @@ describe("ReloadBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload Now" }));
 
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
+  });
+
+  it("displays install instructions and disables backend reload during drift", () => {
+    const onReload = vi.fn();
+    renderBanner({ onReload, reloadBlocked: true });
+
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Reload Server",
+    });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/Run pnpm install.*pnpm setup:core/)).toBeTruthy();
+    fireEvent.click(button);
+    expect(onReload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the notice on rejection and displays the wrapper's error and hint", async () => {
+    const onDismiss = vi.fn();
+    const onReload = vi.fn(async () => false);
+    const view = renderBanner({ onDismiss, onReload });
+    fireEvent.click(screen.getByRole("button", { name: "Reload Server" }));
+    await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <I18nProvider>
+        <ReloadBanner
+          target="backend"
+          onDismiss={onDismiss}
+          onReload={onReload}
+          reloadFailure={{
+            ok: false,
+            code: "backend-preflight-failed",
+            error: "Cannot resolve SDK export.",
+            hint: "Fix the backend source, then reload.",
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("status").textContent).toContain(
+      "Cannot resolve SDK export. Fix the backend source, then reload.",
+    );
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("schedules a safe reload and consumes the notice", () => {
@@ -95,8 +135,8 @@ describe("ReloadBanner", () => {
     );
   });
 
-  it("reloads immediately for safe backend reloads", () => {
-    const onReload = vi.fn();
+  it("reloads immediately for safe backend reloads", async () => {
+    const onReload = vi.fn(async () => true);
     const onDismiss = vi.fn();
     renderBanner({
       onRestartWhenSafe: vi.fn(),
@@ -107,7 +147,7 @@ describe("ReloadBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload Server" }));
 
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
     expect(
       screen.queryByRole("button", { name: "Reload When Safe" }),
     ).toBeNull();
