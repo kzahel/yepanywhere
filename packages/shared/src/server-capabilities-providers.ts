@@ -119,6 +119,28 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
         "Hosted clients may outpace installed servers, and older servers do not expose the Codex cyber access program policy.",
     },
   },
+  codexCyberAccessDaybreakAuto: {
+    id: CAPABILITY_ID_ALLOCATIONS.codexCyberAccessDaybreakAuto.id,
+    name: "codex-cyber-access-daybreak-auto",
+    kind: "permanent",
+    area: "providers",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      'Server accepts codexCyberAccessProgram="daybreak" to auto-select the advertised Daybreak program per model and sends thread/start daybreakEnabled.',
+    clientFallback:
+      'Hide the auto "Daybreak" option in the Codex cyber access program control and send only legacy values.',
+    serverContract: {
+      routes: ["GET /api/settings", "PUT /api/settings"],
+      requestFields: ["settings.codexCyberAccessProgram"],
+      responseFields: ["settings.codexCyberAccessProgram"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        'Hosted clients may outpace installed servers, and servers before 0.15.2 reject "daybreak" in PUT /api/settings.',
+    },
+  },
   codexStreamDurableIdAlignment: {
     id: CAPABILITY_ID_ALLOCATIONS.codexStreamDurableIdAlignment.id,
     name: "codex-stream-durable-id-alignment",

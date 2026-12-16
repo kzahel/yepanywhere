@@ -1,6 +1,8 @@
 import {
+  type CodexCyberAccessProgram,
   type CodexPlanToolMode,
   type CodexReasoningSummary,
+  DEFAULT_CODEX_CYBER_ACCESS_PROGRAM,
   DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_SUBAGENT_MAX_DEPTH,
   type ModelInfo,
@@ -19,6 +21,7 @@ import {
 export interface CodexConfigSettings {
   reasoningSummary?: CodexReasoningSummary;
   planToolMode?: CodexPlanToolMode;
+  cyberAccessProgram?: CodexCyberAccessProgram;
   subagentMaxDepth?: SubagentMaxDepth;
   cachedModels?: readonly ModelInfo[];
 }
@@ -34,6 +37,8 @@ export function codexConfigSource(
     reasoningSummary: () =>
       settings.reasoningSummary ?? DEFAULT_CODEX_REASONING_SUMMARY,
     planToolMode: () => settings.planToolMode ?? "provider-default",
+    cyberAccessProgram: () =>
+      settings.cyberAccessProgram ?? DEFAULT_CODEX_CYBER_ACCESS_PROGRAM,
     subagentMaxDepth: () =>
       "subagentMaxDepth" in settings
         ? (settings.subagentMaxDepth as SubagentMaxDepth)

@@ -393,7 +393,7 @@ export const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
     name: "YEP_CODEX_CYBER_ACCESS_PROGRAM",
     group: "Providers & features",
     description:
-      "Fallback for the Codex Cyber access program setting (provider-default|standard|daybreak-blue|daybreak-red). A saved provider setting takes precedence, and provider-default sends nothing so Codex chooses.",
+      "Fallback for the Codex Cyber access program setting (provider-default|standard|daybreak|daybreak-blue|daybreak-red). A saved provider setting takes precedence, provider-default sends nothing so Codex chooses, and daybreak picks the first Daybreak program advertised for the model.",
   },
   {
     name: "OLLAMA_URL",

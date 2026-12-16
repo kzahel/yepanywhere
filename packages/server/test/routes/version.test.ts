@@ -205,6 +205,9 @@ describe("Version Routes", () => {
     expect(getServerCapabilities()).toContain(
       CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
     );
+    expect(getServerCapabilities()).toContain(
+      SERVER_CAPABILITIES.codexCyberAccessDaybreakAuto.name,
+    );
   });
 
   it("advertises reference-backed Codex rollout history", () => {

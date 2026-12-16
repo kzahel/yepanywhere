@@ -1,4 +1,6 @@
 import {
+  type CodexCyberAccessProgram,
+  codexCyberAccessProgramWireValue,
   type CodexPlanToolMode,
   type CodexReasoningSummary,
   type EffectiveSessionLaunchSettings,
@@ -36,6 +38,7 @@ import type { ProviderForkOptions, StartSessionOptions } from "./types.js";
 export interface CodexConfigSource {
   reasoningSummary(): CodexReasoningSummary;
   planToolMode(): CodexPlanToolMode;
+  cyberAccessProgram(): CodexCyberAccessProgram;
   subagentMaxDepth(): SubagentMaxDepth;
   /** The provider's cached model list, or undefined before the first read. */
   cachedModels(): readonly ModelInfo[] | undefined;
@@ -120,6 +123,46 @@ export function mapEffortToReasoningEffort(
   }
 }
 
+const CODEX_DAYBREAK_WIRE_PREFERENCE: readonly CyberAccessProgram[] = [
+  "daybreakBlue",
+  "daybreakRed",
+];
+
+export function isCodexDaybreakSetting(
+  program: CodexCyberAccessProgram,
+): boolean {
+  return (
+    program === "daybreak" ||
+    program === "daybreak-blue" ||
+    program === "daybreak-red"
+  );
+}
+
+/**
+ * Resolve the per-turn `cyberAccessProgram` wire value for a model against
+ * its advertised `availableAccessPrograms.cyber` list (if any).
+ */
+export function resolveCodexCyberAccessProgram(
+  setting: CodexCyberAccessProgram,
+  availablePrograms?: readonly CyberAccessProgram[] | null,
+): CyberAccessProgram | null {
+  if (setting === "provider-default") return null;
+  if (setting === "daybreak") {
+    if (!availablePrograms?.length) return null;
+    return (
+      CODEX_DAYBREAK_WIRE_PREFERENCE.find((candidate) =>
+        availablePrograms.includes(candidate),
+      ) ?? null
+    );
+  }
+  const wireValue = codexCyberAccessProgramWireValue(setting);
+  if (!wireValue) return null;
+  if (availablePrograms?.length && !availablePrograms.includes(wireValue)) {
+    return null;
+  }
+  return wireValue;
+}
+
 export function createThreadStartParams(
   configSource: CodexConfigSource,
   options: StartSessionOptions,
@@ -134,6 +177,9 @@ export function createThreadStartParams(
     config: buildThreadConfigOverrides(configSource, options),
     ...limitedUserThreadInstructions(options.sessionSandbox),
     experimentalRawEvents: false,
+    ...(isCodexDaybreakSetting(configSource.cyberAccessProgram())
+      ? { daybreakEnabled: true }
+      : {}),
     ...(options.sessionSandbox?.instructions?.startFromDefault === false
       ? { baseInstructions: "" }
       : {}),

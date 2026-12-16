@@ -157,28 +157,34 @@ YA's launch settings are the only record. See [service tier](service-tier.md).
 
 The server-wide **Cyber access program** setting names the access program YA
 requests when the selected model permits it. **Let Codex choose** is the default
-and omits `cyberAccessProgram` from `turn/start` entirely. The three named
+and omits `cyberAccessProgram` from `turn/start` entirely. **Daybreak (auto)**
+(`daybreak`) mirrors Codex CLI's `-c daybreak=true` by picking the first
+advertised Daybreak tier (`daybreakBlue`, else `daybreakRed`) from the selected
+model's `availableAccessPrograms.cyber` list, omitting `cyberAccessProgram` when
+the metadata is absent, empty, or excludes Daybreak. The three explicit
 selections send `standard`, `daybreakBlue`, and `daybreakRed` respectively.
 `YEP_CODEX_CYBER_ACCESS_PROGRAM`
 supplies the startup fallback and a saved setting takes precedence.
 
 The field is read per turn and not retained by Codex, so YA sends the current
-selection on each user turn rather than at thread scope. Before sending an
-explicit selection, YA queries `model/list` through that session's app-server,
+selection on each user turn rather than at thread scope. Before sending a
+selection, YA queries `model/list` through that session's app-server,
 including hidden models and following pagination. If the selected model's
-nonempty `availableAccessPrograms.cyber` list excludes the selection, YA omits
-the field before the first attempt. Thus an account advertising only `standard`
-for GPT-6 Astra never requests Daybreak for Astra, while its eligible models
-still receive the configured Blue or Red selection. Model changes are checked
-on the next turn. YA never substitutes one named program for another.
+nonempty `availableAccessPrograms.cyber` list excludes an explicit selection, YA
+omits the field before the first attempt. Thus an account advertising only
+`standard` for GPT-6 Astra never requests Daybreak for Astra, while its eligible
+models still receive the configured Daybreak selection. Model changes are
+checked on the next turn. Explicit `daybreak-blue` and `daybreak-red` selections
+never substitute one named program for another.
 
-Missing or empty access-program metadata preserves the existing explicit
-selection and refusal recovery for older Codex catalogs. A failed catalog
-request fails the turn rather than treating the failure as permission. YA uses
-the app-server's catalog caching rather than retaining a second eligibility
-cache. YA-internal helper turns, such as the ephemeral recap thread, never send
-the program. Requesting a program does not grant access; Codex and the backend
-still enforce account, authentication and model eligibility.
+Missing or empty access-program metadata preserves explicit named selections and
+refusal recovery for older Codex catalogs, while `daybreak` omits the field
+rather than guessing between Blue and Red. A failed catalog request fails the
+turn rather than treating the failure as permission. YA uses the app-server's
+catalog caching rather than retaining a second eligibility cache. YA-internal
+helper turns, such as the ephemeral recap thread, never send the program.
+Requesting a program does not grant access; Codex and the backend still enforce
+account, authentication and model eligibility.
 
 Enrollment belongs to the signed-in ChatGPT account and is checked per model.
 The one server-wide selection can therefore reach an account or model that is
@@ -204,9 +210,14 @@ isolated provider workers, this memory is session-local. The account is
 identified by the `account/read` type and email and is read once per session.
 If it cannot be read, the refusal applies only to that
 session. The same 403 on a turn that requested no program is an ordinary
-failure. `Thread.daybreakEnabled` is a separate client-saved choice used by
-Codex's terminal UI; it does not itself select a turn's access program or grant
-access. YA neither writes nor consumes it.
+failure.
+
+On persistent user threads, YA also sets `daybreakEnabled: true` on
+`thread/start` whenever a Daybreak setting (`daybreak`, `daybreak-blue`, or
+`daybreak-red`) is configured, so Codex core can propagate Daybreak intent to
+native subagents/helpers and preserve the thread's Daybreak preference if
+resumed in Codex's own TUI or desktop app. Ephemeral helper threads never set
+`daybreakEnabled`.
 
 ## Content-filter blocks
 

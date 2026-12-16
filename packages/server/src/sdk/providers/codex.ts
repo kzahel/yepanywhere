@@ -225,6 +225,7 @@ export class CodexProvider implements AgentProvider {
   private readonly configSource: CodexConfigSource = {
     reasoningSummary: () => this.getConfiguredReasoningSummary(),
     planToolMode: () => this.getConfiguredPlanToolMode(),
+    cyberAccessProgram: () => this.getConfiguredCyberAccessProgram(),
     subagentMaxDepth: () => this.getConfiguredSubagentMaxDepth(),
     cachedModels: () => this.modelCache?.models,
   };

@@ -14,6 +14,7 @@ import {
 import {
   buildThreadConfigOverrides,
   type CodexConfigSource,
+  createThreadStartParams,
   createTurnStartParams,
 } from "../src/sdk/providers/codex-session-config.js";
 import type {
@@ -163,13 +164,14 @@ describe("provider runtime settings", () => {
   });
 
   it.each([
-    ["provider-default", undefined],
-    ["standard", "standard"],
-    ["daybreak-blue", "daybreakBlue"],
-    ["daybreak-red", "daybreakRed"],
+    ["provider-default", undefined, undefined],
+    ["standard", "standard", undefined],
+    ["daybreak", undefined, true],
+    ["daybreak-blue", "daybreakBlue", true],
+    ["daybreak-red", "daybreakRed", true],
   ] as const)(
-    "sends the %s Codex cyber access program on a turn",
-    (program, wireValue) => {
+    "sends the %s Codex cyber access program on a turn and thread start",
+    (program, wireValue, daybreakEnabled) => {
       createApp({
         provider: new ScriptedClaudeProvider(),
         codexCyberAccessProgram: program,
@@ -180,6 +182,16 @@ describe("provider runtime settings", () => {
         expect(params).not.toHaveProperty("cyberAccessProgram");
       } else {
         expect(params).toMatchObject({ cyberAccessProgram: wireValue });
+      }
+      const threadParams = createThreadStartParams(
+        getCodexConfigSource(),
+        { cwd: "/tmp" },
+        { approvalPolicy: "on-request", sandbox: "workspace-write" },
+      );
+      if (daybreakEnabled === undefined) {
+        expect(threadParams).not.toHaveProperty("daybreakEnabled");
+      } else {
+        expect(threadParams).toMatchObject({ daybreakEnabled });
       }
     },
   );

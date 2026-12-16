@@ -236,9 +236,11 @@ type CodexCyberAccessSelection = CodexCyberAccessProgram | "inherit";
 
 function CodexCyberAccessProgramSetting({
   value,
+  supportsDaybreakAuto,
   updateSetting,
 }: {
   value: CodexCyberAccessProgram | undefined;
+  supportsDaybreakAuto: boolean;
   updateSetting: UpdateServerSetting;
 }) {
   const { t } = useI18n();
@@ -247,9 +249,16 @@ function CodexCyberAccessProgramSetting({
     inherit: t("providersCodexCyberAccessInherit"),
     "provider-default": t("providersCodexCyberAccessProviderDefault"),
     standard: t("providersCodexCyberAccessStandard"),
+    daybreak: t("providersCodexCyberAccessDaybreak"),
     "daybreak-blue": t("providersCodexCyberAccessDaybreakBlue"),
     "daybreak-red": t("providersCodexCyberAccessDaybreakRed"),
   };
+  const visiblePrograms = (
+    Object.keys(labels) as CodexCyberAccessSelection[]
+  ).filter(
+    (program) =>
+      program !== "daybreak" || supportsDaybreakAuto || value === "daybreak",
+  );
 
   return (
     <SettingsItem
@@ -271,7 +280,7 @@ function CodexCyberAccessProgramSetting({
           }
         }}
       >
-        {(Object.keys(labels) as CodexCyberAccessSelection[]).map((program) => (
+        {visiblePrograms.map((program) => (
           <option key={program} value={program}>
             {labels[program]}
           </option>
@@ -831,6 +840,10 @@ export function ProvidersSettings() {
     version,
     CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
   );
+  const supportsCodexCyberAccessDaybreakAuto = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.codexCyberAccessDaybreakAuto,
+  );
 
   const supportsGatewayServices = serverHasCapability(
     version,
@@ -1277,6 +1290,7 @@ export function ProvidersSettings() {
             {provider.id === "codex" && supportsCodexCyberAccessProgram && (
               <CodexCyberAccessProgramSetting
                 value={settings?.codexCyberAccessProgram ?? undefined}
+                supportsDaybreakAuto={supportsCodexCyberAccessDaybreakAuto}
                 updateSetting={updateSetting}
               />
             )}

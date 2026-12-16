@@ -4,13 +4,16 @@
  * Codex sends an access program with each turn so the backend knows which
  * program's policy applies. Omitting it preserves Codex's automatic choice,
  * which is what the first-party terminal client does, so `provider-default`
- * stays YA's default and sends nothing. The named programs are only honored
- * for ChatGPT-authenticated accounts enrolled in them; requesting one does not
- * grant access.
+ * stays YA's default and sends nothing. `daybreak` mirrors Codex CLI's
+ * `-c daybreak=true` by picking the first Daybreak program (`daybreakBlue`,
+ * else `daybreakRed`) advertised for the selected model. The named programs
+ * are only honored for ChatGPT-authenticated accounts enrolled in them;
+ * requesting one does not grant access.
  */
 export const CODEX_CYBER_ACCESS_PROGRAMS = [
   "provider-default",
   "standard",
+  "daybreak",
   "daybreak-blue",
   "daybreak-red",
 ] as const;
@@ -28,8 +31,8 @@ export function isCodexCyberAccessProgram(
 }
 
 /**
- * Wire spelling Codex expects on `turn/start`. `provider-default` has none:
- * the field is omitted entirely.
+ * Fixed wire spelling Codex expects on `turn/start`. `provider-default` and
+ * auto-resolved `daybreak` have no fixed wire spelling and return `null`.
  */
 export function codexCyberAccessProgramWireValue(
   program: CodexCyberAccessProgram,

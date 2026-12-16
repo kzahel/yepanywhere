@@ -196,6 +196,7 @@ describe("loadConfig codex paths", () => {
   it.each([
     "provider-default",
     "standard",
+    "daybreak",
     "daybreak-blue",
     "daybreak-red",
   ] as const)("parses the %s Codex cyber access override", async (program) => {
@@ -210,7 +211,7 @@ describe("loadConfig codex paths", () => {
     const { loadConfig } = await import("../src/config.js");
 
     expect(() => loadConfig()).toThrow(
-      "YEP_CODEX_CYBER_ACCESS_PROGRAM must be one of: provider-default, standard, daybreak-blue, daybreak-red",
+      "YEP_CODEX_CYBER_ACCESS_PROGRAM must be one of: provider-default, standard, daybreak, daybreak-blue, daybreak-red",
     );
   });
 

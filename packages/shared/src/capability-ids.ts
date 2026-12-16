@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  codexCyberAccessDaybreakAuto: {
+    id: 165,
+    direction: "server",
+    name: "codex-cyber-access-daybreak-auto",
+    introducedIn: "0.15.2",
+  },
   projectAppDirectServing: {
     id: 164,
     direction: "server",

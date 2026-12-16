@@ -7,7 +7,6 @@
 
 import {
   type CodexCyberAccessProgram,
-  codexCyberAccessProgramWireValue,
   formatMcpAppModelContext,
   hasInvocationCandidate,
   type ModelInfo,
@@ -30,6 +29,7 @@ import {
   type CodexConfigSource,
   createTurnStartParams,
   mapEffortToReasoningEffort,
+  resolveCodexCyberAccessProgram,
 } from "./codex-session-config.js";
 import {
   ACCOUNT_RATE_LIMITS_TIMEOUT_MS,
@@ -407,8 +407,9 @@ async function resolveTurnCyberAccess(
   sessionId: string,
   model: string | null,
 ): Promise<{ program: CyberAccessProgram | null; scope: string | null }> {
-  const program = codexCyberAccessProgramWireValue(host.cyberAccessProgram());
-  if (!program) return { program: null, scope: null };
+  const setting = host.cyberAccessProgram();
+  if (setting === "provider-default") return { program: null, scope: null };
+  let availablePrograms: CyberAccessProgram[] | null | undefined;
   if (model) {
     let cursor: string | null | undefined;
     do {
@@ -424,15 +425,14 @@ async function resolveTurnCyberAccess(
         (entry) => (entry.model || entry.id) === model,
       );
       if (entry) {
-        const programs = entry.availableAccessPrograms?.cyber;
-        if (programs?.length && !programs.includes(program)) {
-          return { program: null, scope: null };
-        }
+        availablePrograms = entry.availableAccessPrograms?.cyber;
         break;
       }
       cursor = page.nextCursor;
     } while (cursor);
   }
+  const program = resolveCodexCyberAccessProgram(setting, availablePrograms);
+  if (!program) return { program: null, scope: null };
   runtimeState.cyberAccessAccountKey ??= await readCyberAccessAccountKey(
     appServer,
     sessionId,

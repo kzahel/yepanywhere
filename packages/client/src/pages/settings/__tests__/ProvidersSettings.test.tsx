@@ -20,6 +20,7 @@ import {
   IDLE_REAP_HOURS_SETTING_CAPABILITY,
   RELOAD_SAFE_CODEX_RUNTIME_CAPABILITY,
   RELOAD_SAFE_CODEX_RUNTIME_SETTINGS_CAPABILITY,
+  SERVER_CAPABILITIES,
   SUBAGENT_MAX_DEPTH_SETTING_CAPABILITY,
   type ProviderInfo,
 } from "@yep-anywhere/shared";
@@ -311,12 +312,15 @@ describe("ProvidersSettings additional models", () => {
 
   it("inherits the Codex cyber access fallback and saves exact overrides", async () => {
     versionState.capabilities = [CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY];
-    render(<ProvidersSettings />);
+    const { rerender } = render(<ProvidersSettings />);
     const select = screen.getByLabelText(
       "providersCodexCyberAccessAria",
     ) as HTMLSelectElement;
 
     expect(select.value).toBe("inherit");
+    expect(
+      Array.from(select.options).map((option) => option.value),
+    ).not.toContain("daybreak");
 
     for (const program of [
       "standard",
@@ -332,6 +336,22 @@ describe("ProvidersSettings additional models", () => {
         );
       });
     }
+
+    versionState.capabilities = [
+      CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
+      SERVER_CAPABILITIES.codexCyberAccessDaybreakAuto.name,
+    ];
+    rerender(<ProvidersSettings />);
+    expect(Array.from(select.options).map((option) => option.value)).toContain(
+      "daybreak",
+    );
+    fireEvent.change(select, { target: { value: "daybreak" } });
+    await waitFor(() => {
+      expect(mockUpdateSetting).toHaveBeenLastCalledWith(
+        "codexCyberAccessProgram",
+        "daybreak",
+      );
+    });
 
     fireEvent.change(select, { target: { value: "inherit" } });
     await waitFor(() => {
