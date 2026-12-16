@@ -6,7 +6,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, Response } from "@playwright/test";
 import { InstallService } from "../../server/src/services/InstallService.js";
 import { writeAntigravityScaleConversation } from "../../server/test/utils/antigravity-scale-log.js";
 import { toUrlProjectId } from "../../shared/src/index.js";
@@ -217,13 +217,18 @@ for (const viewport of [
       pagination?: { hasOlderMessages: boolean };
     }> = [];
     const caughtUp: string[] = [];
-    page.on("response", async (response) => {
+    const onResponse = async (response: Response) => {
       const url = new URL(response.url());
       if (!url.pathname.endsWith(`/sessions/${nativeId}`)) return;
-      if (url.searchParams.has("beforeMessageId"))
-        olderPages.push(await response.json());
-      else caughtUp.push(await response.text());
-    });
+      if (url.searchParams.has("beforeMessageId")) {
+        const data = await response.json().catch(() => null);
+        if (data) olderPages.push(data);
+      } else {
+        const text = await response.text().catch(() => null);
+        if (text !== null) caughtUp.push(text);
+      }
+    };
+    page.on("response", onResponse);
     await page.goto(
       `${server.baseUrl}/projects/${projectId}/sessions/${nativeId}`,
     );
@@ -530,8 +535,10 @@ for (const hosted of [false, true]) {
       if (
         url.pathname.endsWith(`/sessions/${resumedId}`) &&
         url.searchParams.has("beforeMessageId")
-      )
-        olderPages.push(await response.json());
+      ) {
+        const data = await response.json().catch(() => null);
+        if (data) olderPages.push(data);
+      }
     });
     await page.goto(
       `${server.baseUrl}/projects/${projectId}/sessions/${resumedId}`,
@@ -683,20 +690,22 @@ for (const hosted of [false, true]) {
       afterMove: boolean;
       replaced: boolean;
     }> = [];
-    page.on("response", async (response) => {
+    const onCatchUpResponse = async (response: Response) => {
       const url = new URL(response.url());
       if (!url.pathname.endsWith(`/sessions/${liveId}`)) return;
       const cursor = url.searchParams.get("afterMessageId");
       if (cursor) {
         const afterMove = movedSeen;
-        const data = await response.json();
+        const data = await response.json().catch(() => null);
+        if (!data) return;
         catchUps.push({
           cursor,
           afterMove,
           replaced: Boolean(data.pagination),
         });
       }
-    });
+    };
+    page.on("response", onCatchUpResponse);
     await page.goto(
       `${server.baseUrl}/projects/${projectId}/sessions/${liveId}`,
     );
@@ -892,14 +901,17 @@ for (const hosted of [false, true]) {
     await recordUiCapture(page, "antigravity-live-memory-desktop", viewport);
     // Older pages load after the move, from the replaced window, to step 0.
     const olderAfter: Array<{ messages: Array<{ uuid: string }> }> = [];
-    page.on("response", async (response) => {
+    const onOlderAfterResponse = async (response: Response) => {
       const url = new URL(response.url());
       if (
         url.pathname.endsWith(`/sessions/${liveId}`) &&
         url.searchParams.has("beforeMessageId")
-      )
-        olderAfter.push(await response.json());
-    });
+      ) {
+        const data = await response.json().catch(() => null);
+        if (data) olderAfter.push(data);
+      }
+    };
+    page.on("response", onOlderAfterResponse);
     for (let attempt = 0; attempt < 12; attempt++) {
       if ((await loadOlder.count()) === 0) break;
       await loadNextHistoryPage(page, liveId);
@@ -910,6 +922,10 @@ for (const hosted of [false, true]) {
       older.messages.map((message) => message.uuid),
     );
     expect(new Set(loaded).size).toBe(loaded.length);
+    // Detach response observers before reload so an evicted pre-reload
+    // response cannot reject response.json() and abort the reload assertions.
+    page.off("response", onCatchUpResponse);
+    page.off("response", onOlderAfterResponse);
     // A reload shows each turn once too.
     await page.reload();
     await expect(main.getByText(/SLOW_TURN_3_DONE/)).toHaveCount(1, {
