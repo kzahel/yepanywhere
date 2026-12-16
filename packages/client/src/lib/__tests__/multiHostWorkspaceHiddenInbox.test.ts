@@ -3,6 +3,7 @@ import {
   encodeCapabilityIds,
   SERVER_CAPABILITIES,
   SESSION_LABELS_CAPABILITY,
+  toUrlProjectId,
 } from "@yep-anywhere/shared";
 import {
   type CollectionUpdate,
@@ -11,6 +12,7 @@ import {
 } from "@yep-anywhere/shared/collection-updates";
 import { afterEach, expect, it, vi } from "vitest";
 import type { InboxResponse, VersionInfo } from "../../api/client";
+import { activityBus } from "../activityBus";
 import { asClientSummarySourceKey } from "../clientSummarySourceKey";
 import {
   collectionQueryIsLive,
@@ -524,4 +526,165 @@ it("discards its older same-millisecond read after a stream publish to the route
   release();
   releaseRoute();
   releaseDefault();
+});
+
+it("still applies its valid read when the route's consumer drops a streamed frame before a rebuild", async () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const { reads, fetch } = controllableRead();
+  const { runtime, streams } = fixture("route-dropped-frame", fetch);
+  // Cached hidden rows left over from an earlier toggle.
+  runtime.summary.reportInboxCollectionSnapshot(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "cached-stale" }] }),
+    now,
+    "includeHidden",
+  );
+  // Route consumer subscribes first, then ignores the frame (e.g. single-host
+  // Show hidden turned off before its effect cleanup ran).
+  const releaseRoute = retainCollectionUpdates(
+    runtime,
+    INBOX_HIDDEN_QUERY_KEY,
+    {
+      path: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+      rows: 0,
+      catalogPresentation: "loading",
+      publish: async () => {},
+      fallback: () => {},
+    },
+  );
+  const onFresh = vi.fn();
+  const release = retainMultiHostHiddenInbox(runtime, LABELS, { onFresh });
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  await vi.waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  streams
+    .at(-1)!
+    .send(
+      frame(
+        INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+        inbox({ unread8h: [{ ...hiddenRow, sessionId: "dropped-stream" }] }),
+      ),
+    );
+  await tick();
+  // Stream rebuilds while the REST read is still in flight.
+  const streamCount = streams.length;
+  const releaseDefault = retainCollectionUpdates(runtime, INBOX_QUERY_KEY, {
+    path: INBOX_COLLECTION_UPDATES_PATH,
+    rows: 0,
+    catalogPresentation: "loading",
+    publish: async () => {},
+    fallback: () => {},
+  });
+  await vi.waitFor(() => expect(streams.length).toBeGreaterThan(streamCount));
+  expect(collectionQueryIsLive(runtime, INBOX_HIDDEN_QUERY_KEY)).toBe(false);
+
+  reads[0]!.answer(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "rest-fresh" }] }),
+  );
+  await vi.waitFor(() => expect(onFresh).toHaveBeenCalled());
+  expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+    "rest-fresh",
+  ]);
+  release();
+  releaseRoute();
+  releaseDefault();
+});
+
+it("still applies the first hidden read when default Inbox updates while it is pending", async () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const { reads, fetch } = controllableRead();
+  const { runtime } = fixture("default-during-first-hidden", fetch);
+  const onFresh = vi.fn();
+  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+    onFresh,
+  });
+  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  // Default Inbox refreshes before any hiddenInbox slice exists in the store.
+  runtime.summary.reportInboxCollectionSnapshot(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "default-only" }] }),
+    now,
+    "default",
+  );
+  reads[0]!.answer(
+    inbox({ unread8h: [{ ...hiddenRow, sessionId: "first-hidden" }] }),
+  );
+  await vi.waitFor(() => expect(onFresh).toHaveBeenCalledOnce());
+  expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+    "first-hidden",
+  ]);
+  release();
+});
+
+it("lets a newer overlapping REST read supersede an earlier one without letting an older one overwrite a newer one", async () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    vi.setSystemTime(now);
+    // Keep Date.now() pinned even while fake timers advance the 500ms debounce,
+    // so every read shares the exact same observation millisecond.
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const { reads, fetch } = controllableRead();
+    const { runtime, transport } = fixture("overlapping-reads", fetch);
+    const releaseBridge = activityBus.retainCurrentSourceStream(
+      runtime.sourceKey,
+      transport,
+    );
+    const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS);
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+
+    const emitUpdate = (sessionId: string) =>
+      activityBus.emitLocal("session-updated", {
+        type: "session-updated",
+        sessionId,
+        projectId: toUrlProjectId("/p"),
+        timestamp: new Date(now).toISOString(),
+      });
+
+    // Activity triggers a second overlapping read while the first is pending.
+    emitUpdate("new-row");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reads).toHaveLength(2);
+
+    // Older read lands first, then the newer read supersedes it in the same ms.
+    reads[0]!.answer(inbox({ unread8h: [{ ...hiddenRow, sessionId: "r1" }] }));
+    await vi.waitFor(() =>
+      expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual(
+        ["r1"],
+      ),
+    );
+
+    reads[1]!.answer(inbox({ unread8h: [{ ...hiddenRow, sessionId: "r2" }] }));
+    await vi.waitFor(() =>
+      expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual(
+        ["r2"],
+      ),
+    );
+
+    // Reverse completion order: r4 starts after r3, r4 lands first, r3 is ignored.
+    emitUpdate("r3");
+    await vi.advanceTimersByTimeAsync(500);
+    emitUpdate("r4");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reads).toHaveLength(4);
+
+    reads[3]!.answer(inbox({ unread8h: [{ ...hiddenRow, sessionId: "r4" }] }));
+    await vi.waitFor(() =>
+      expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual(
+        ["r4"],
+      ),
+    );
+
+    reads[2]!.answer(inbox({ unread8h: [{ ...hiddenRow, sessionId: "r3" }] }));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
+      "r4",
+    ]);
+    release();
+    releaseBridge();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -19,7 +19,10 @@ import {
 import type { InboxResponse, VersionInfo } from "../api/client";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
-import type { InboxSnapshotView } from "./clientSummaryCollections";
+import type {
+  ClientSummaryState,
+  InboxSnapshotView,
+} from "./clientSummaryCollections";
 import {
   type ClientSummarySourceKey,
   getCurrentClientSummarySourceKey,
@@ -27,7 +30,6 @@ import {
 } from "./clientSummarySourceKey";
 import {
   collectionQueryIsLive,
-  collectionQueryPublishVersion,
   retainCollectionUpdates,
 } from "./collectionUpdates";
 import {
@@ -215,6 +217,15 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
   });
 }
 
+function acceptedInboxSnapshotRef(
+  state: ClientSummaryState,
+  view: InboxSnapshotView,
+): unknown {
+  return view === "includeHidden"
+    ? state.hiddenInbox?.rowDetails
+    : state.inbox.rowDetails;
+}
+
 /**
  * `onFresh` runs whenever the store's membership for `query.view` is known to
  * be no older than this retention: its own read or update landed, or the
@@ -231,13 +242,20 @@ function keepInboxViewLive(
   let releaseUpdates: (() => void) | null = null;
   // Aborting keeps a relay from re-issuing the read on a replacement socket.
   const abort = new AbortController();
+  let nextReadSeq = 0;
+  let lastOwnSnapshotRef: unknown;
+  let lastOwnReadSeq = 0;
 
   const refresh = async (): Promise<void> => {
+    const readSeq = ++nextReadSeq;
     const requestStartedAt = Date.now();
-    // Unlike liveness, the publish version survives a stream rebuild, and
-    // unlike timestamps it orders events within one millisecond. It counts
-    // publishes to every consumer, such as the route's own hidden query.
-    const publishedAtStart = collectionQueryPublishVersion(runtime, query.key);
+    // Exact slice identity (no default fallback for `includeHidden`): replaced
+    // only when the store accepts a snapshot for this view. Survives stream
+    // rebuilds, orders same-ms writes, and ignores dropped consumer frames.
+    const acceptedAtStart = acceptedInboxSnapshotRef(
+      runtime.summary.getSnapshot(),
+      query.view,
+    );
     const retained = serverHasCapability(
       await readVersion(),
       RETAINED_SESSION_COLLECTIONS_CAPABILITY,
@@ -249,18 +267,29 @@ function keepInboxViewLive(
     );
     // A read still in flight when this retention ends is discarded.
     if (stopped || !isInboxResponse(inbox)) return;
-    // A membership streamed since this read started, or a live collection
-    // query's, is at least as new; this read may have been served before it,
-    // even within the same millisecond, so it must not replace it.
-    if (
-      collectionQueryPublishVersion(runtime, query.key) === publishedAtStart &&
-      !collectionQueryIsLive(runtime, query.key)
-    ) {
+    // Allow this read if no newer snapshot landed since it started, or if the
+    // only snapshot written since was an earlier REST read from this retention
+    // (an activity-triggered newer read still supersedes an older one, while
+    // any stream update or newer read supersedes this one).
+    const currentRef = acceptedInboxSnapshotRef(
+      runtime.summary.getSnapshot(),
+      query.view,
+    );
+    const supersededByOlderOwnRead =
+      currentRef !== undefined &&
+      currentRef === lastOwnSnapshotRef &&
+      lastOwnReadSeq < readSeq;
+    if (currentRef === acceptedAtStart || supersededByOlderOwnRead) {
       runtime.summary.reportInboxCollectionSnapshot(
         inbox,
         requestStartedAt,
         query.view,
       );
+      lastOwnSnapshotRef = acceptedInboxSnapshotRef(
+        runtime.summary.getSnapshot(),
+        query.view,
+      );
+      lastOwnReadSeq = readSeq;
     }
     onFresh();
   };
