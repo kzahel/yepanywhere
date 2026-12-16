@@ -5,15 +5,21 @@
  * query: live collection updates where the server streams them, otherwise
  * debounced REST revalidation on Inbox-moving activity
  * (COLLECTION_UPDATES_LEGACY_FALLBACK).
+ *
+ * Multi-Host Inbox's Show hidden additionally keeps each capable host's
+ * `includeHidden` Inbox live, the current host included, beside (never in
+ * place of) its default Inbox.
  */
 import {
   RETAINED_SESSION_COLLECTIONS_CAPABILITY,
   SERVER_CAPABILITIES,
+  SESSION_LABELS_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import type { InboxResponse, VersionInfo } from "../api/client";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
+import type { InboxSnapshotView } from "./clientSummaryCollections";
 import {
   type ClientSummarySourceKey,
   getCurrentClientSummarySourceKey,
@@ -25,17 +31,53 @@ import {
 } from "./collectionUpdates";
 import {
   INBOX_COLLECTION_UPDATES_PATH,
+  INBOX_HIDDEN_QUERY_KEY,
+  INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
 } from "./inboxQuery";
 import type { YaSourceRuntime } from "./sourceRuntime";
 
 const BACKGROUND_INBOX_DEBOUNCE_MS = 500;
-// The route's revalidation owner applies its stable tier ordering; background
-// refetches use their own owner so neither displaces the other's run.
-const BACKGROUND_INBOX_REVALIDATION_KEY = {
-  endpoint: "inbox",
-  owner: "multi-host-workspace-background",
+
+/** One Inbox membership a host can keep live. */
+interface InboxViewQuery {
+  view: InboxSnapshotView;
+  /** Collection-updates key, shared with the route's `InboxContext`. */
+  key: string;
+  legacyPath: string;
+  retainedPath: string;
+  /**
+   * The route's revalidation owner applies its stable tier ordering;
+   * background refetches use their own owner so neither displaces the
+   * other's run.
+   */
+  revalidationKey: object;
+}
+
+const DEFAULT_INBOX_VIEW: InboxViewQuery = {
+  view: "default",
+  key: INBOX_QUERY_KEY,
+  legacyPath: "/inbox",
+  retainedPath: INBOX_COLLECTION_UPDATES_PATH,
+  revalidationKey: {
+    endpoint: "inbox",
+    owner: "multi-host-workspace-background",
+  },
+};
+
+// Spelled as `getInbox` spells them, so a host's single-host Show hidden and
+// Multi-Host Inbox share one live query rather than two.
+const HIDDEN_INBOX_VIEW: InboxViewQuery = {
+  view: "includeHidden",
+  key: INBOX_HIDDEN_QUERY_KEY,
+  legacyPath: "/inbox?includeHidden=1",
+  retainedPath: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+  revalidationKey: {
+    endpoint: "inbox",
+    includeHidden: true,
+    owner: "multi-host-inbox-hidden",
+  },
 };
 
 export function isInboxResponse(value: unknown): value is InboxResponse {
@@ -64,6 +106,27 @@ export function retainBackgroundInbox(
   options: BackgroundInboxOptions = {},
 ): () => void {
   return retainWhileBackground(runtime, keepInboxLive, options);
+}
+
+/**
+ * Refresh the host's `includeHidden` Inbox now and keep it live, whether or
+ * not the host is the route's current source: that host's `InboxContext`
+ * reads hidden rows only while its own single-host Show hidden is on.
+ * `version` is this connection's own `/version`; a host it does not show
+ * advertising `session-labels` is never sent `includeHidden`. Collection
+ * updates are retained per consumer, so this and the route's own hidden
+ * query never release each other's subscription.
+ */
+export function retainMultiHostHiddenInbox(
+  runtime: YaSourceRuntime,
+  version: VersionInfo | null,
+): () => void {
+  if (!serverHasCapability(version, SESSION_LABELS_CAPABILITY)) {
+    return () => {};
+  }
+  return keepInboxViewLive(runtime, HIDDEN_INBOX_VIEW, () =>
+    Promise.resolve(version),
+  );
 }
 
 /**
@@ -99,18 +162,25 @@ export function retainWhileBackground(
 }
 
 function keepInboxLive(runtime: YaSourceRuntime): () => void {
-  const { sourceKey } = runtime;
-  let stopped = false;
-  let releaseUpdates: (() => void) | null = null;
   // Capabilities come from this host's own transport: the shared version
   // query and request-mode helpers read through the route's current source.
   let version: Promise<VersionInfo | null> | null = null;
-  const readVersion = () => {
+  return keepInboxViewLive(runtime, DEFAULT_INBOX_VIEW, () => {
     version ??= runtime.transport
       .fetch<VersionInfo>("/version")
       .catch(() => null);
     return version;
-  };
+  });
+}
+
+function keepInboxViewLive(
+  runtime: YaSourceRuntime,
+  query: InboxViewQuery,
+  readVersion: () => Promise<VersionInfo | null>,
+): () => void {
+  const { sourceKey } = runtime;
+  let stopped = false;
+  let releaseUpdates: (() => void) | null = null;
 
   const refresh = async (): Promise<void> => {
     const requestStartedAt = Date.now();
@@ -120,14 +190,19 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
     );
     if (stopped) return;
     const inbox = await runtime.transport.fetch<InboxResponse>(
-      retained ? INBOX_COLLECTION_UPDATES_PATH : "/inbox",
+      retained ? query.retainedPath : query.legacyPath,
     );
+    // A read still in flight when this retention ends is discarded.
     if (stopped || !isInboxResponse(inbox)) return;
-    runtime.summary.reportInboxCollectionSnapshot(inbox, requestStartedAt);
+    runtime.summary.reportInboxCollectionSnapshot(
+      inbox,
+      requestStartedAt,
+      query.view,
+    );
   };
   const revalidation = retainQueryRevalidation({
     sourceKey,
-    key: BACKGROUND_INBOX_REVALIDATION_KEY,
+    key: query.revalidationKey,
     // Global activity carries only the route's source; this host's own
     // activity arrives source-scoped below and schedules the shared debounce.
     subscriber: {
@@ -138,7 +213,7 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
   });
   const unsubscribeActivity = INBOX_REVALIDATE_EVENTS.map((eventType) =>
     activityBus.onSource(sourceKey, eventType, () => {
-      if (!collectionQueryIsLive(runtime, INBOX_QUERY_KEY)) {
+      if (!collectionQueryIsLive(runtime, query.key)) {
         revalidation.schedule();
       }
     }),
@@ -158,8 +233,8 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
     ) {
       return;
     }
-    releaseUpdates = retainCollectionUpdates(runtime, INBOX_QUERY_KEY, {
-      path: INBOX_COLLECTION_UPDATES_PATH,
+    releaseUpdates = retainCollectionUpdates(runtime, query.key, {
+      path: query.retainedPath,
       rows: 0,
       metadataFields: serverHasCapability(
         version,
@@ -168,7 +243,11 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
       catalogPresentation: "loading",
       publish: async (body) => {
         if (stopped || !isInboxResponse(body)) return;
-        runtime.summary.reportInboxCollectionSnapshot(body, Date.now());
+        runtime.summary.reportInboxCollectionSnapshot(
+          body,
+          Date.now(),
+          query.view,
+        );
       },
       fallback: () => revalidation.schedule(),
     });

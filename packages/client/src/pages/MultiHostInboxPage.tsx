@@ -34,6 +34,7 @@ import {
   type InboxCreationFilter,
   useInboxCreationFilterForScope,
 } from "../hooks/useInboxCreationFilter";
+import { useInboxIncludeHiddenForScope } from "../hooks/useInboxIncludeHidden";
 import { useInboxLabelFilterForScope } from "../hooks/useInboxLabelFilter";
 import {
   type SelectableInboxRow,
@@ -43,6 +44,7 @@ import {
   multiHostCapabilityHosts,
   useMultiHostVersions,
 } from "../hooks/useMultiHostCapabilities";
+import { useMultiHostHiddenInbox } from "../hooks/useMultiHostHiddenInbox";
 import { useMultiHostHostActions } from "../hooks/useMultiHostHostActions";
 import {
   useMultiHostInboxSources,
@@ -203,17 +205,6 @@ function MultiHostInboxContent() {
   const lastActiveHostId = useLastActiveWorkspaceHostId();
   const { signIn } = useMultiHostHostActions();
   const [searchParams, setSearchParams] = useSearchParams();
-  const sources = useMultiHostInboxSources(snapshot.hosts);
-  useRetainedMultiHostDraftDecorations(snapshot.hosts);
-  const sharedRelayUsernames = useMemo(
-    () => sharedMultiHostRelayUsernames(snapshot.availableHosts),
-    [snapshot.availableHosts],
-  );
-  const runtimeByHostId = useMemo(
-    () => new Map(sources.map(({ host }) => [host.hostId, host.runtime])),
-    [sources],
-  );
-
   const hostVersions = useMultiHostVersions(snapshot.hosts);
   const provenanceHosts = useMemo(
     () =>
@@ -233,12 +224,34 @@ function MultiHostInboxContent() {
   const [savedLabels, setSelectedLabels] = useInboxLabelFilterForScope(
     MULTI_HOST_FILTER_SCOPE,
   );
+  const [savedIncludeHidden, setIncludeHidden] = useInboxIncludeHiddenForScope(
+    MULTI_HOST_FILTER_SCOPE,
+  );
   // Each filter applies while any host can supply its field; rows from older
   // hosts have no provenance and no labels.
   const creationFilterAvailable = provenanceHosts.size > 0;
   const labelFilterAvailable = labelHosts.size > 0;
   const createdVia = creationFilterAvailable ? savedCreatedVia : "all";
   const selectedLabels = labelFilterAvailable ? savedLabels : NO_LABELS;
+  const includeHidden = labelFilterAvailable && savedIncludeHidden;
+  // Hidden rows come from each capable host's own `includeHidden` Inbox,
+  // the current host's included; every default Inbox stays live for the
+  // sidebar and single-host readers. Older hosts keep their default rows.
+  const hiddenSince = useMultiHostHiddenInbox(
+    snapshot.hosts,
+    hostVersions,
+    includeHidden,
+  );
+  const sources = useMultiHostInboxSources(snapshot.hosts, { hiddenSince });
+  useRetainedMultiHostDraftDecorations(snapshot.hosts);
+  const sharedRelayUsernames = useMemo(
+    () => sharedMultiHostRelayUsernames(snapshot.availableHosts),
+    [snapshot.availableHosts],
+  );
+  const runtimeByHostId = useMemo(
+    () => new Map(sources.map(({ host }) => [host.hostId, host.runtime])),
+    [sources],
+  );
   const viewFilters = useMemo(
     (): InboxViewFilters => ({ createdVia, labels: selectedLabels }),
     [createdVia, selectedLabels],
@@ -472,6 +485,17 @@ function MultiHostInboxContent() {
                 selected={selectedLabels}
                 onChange={setSelectedLabels}
               />
+            )}
+            {labelFilterAvailable && (
+              <Button
+                size="small"
+                variant="outline"
+                aria-pressed={includeHidden}
+                title={t("inboxShowHiddenTooltip")}
+                onClick={() => setIncludeHidden(!includeHidden)}
+              >
+                {t("inboxShowHidden")}
+              </Button>
             )}
             <Button
               size="small"

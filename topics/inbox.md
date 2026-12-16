@@ -164,14 +164,36 @@ With the capability, Inbox adds two controls beside **Started via**:
 
 The label selection and Show hidden choice are remembered in localStorage per
 server source, like Started via. Merged Multi-Host Inbox remembers its own
-Started via and Labels choices under a separate multi-host scope. Each filter
+Started via, Labels and Show hidden choices under a separate multi-host scope,
+so neither Inbox's Show hidden turns the other on or off. Each filter
 appears while any checked host advertises its capability, as read from that
 host's own `/version`. That read is repeated for each connection: when a pooled
 runtime reconnects or is replaced, the host counts as advertising nothing until
 the new connection's read answers, so a downgraded host never receives label
 fields. Rows from older hosts have no provenance or labels, so
-they match **Unknown / external** and **Unlabeled**. Show hidden applies only to
-the single-host Inbox's source.
+they match **Unknown / external** and **Unlabeled**.
+
+Merged Multi-Host Inbox's **Show hidden** toggle appears beside Labels under
+the same condition, and applies only while it is shown. When on, each live host
+whose current connection advertises the capability, including the route's
+current host, keeps its own `includeHidden=1` Inbox live beside its default
+Inbox, with the same query and retained collection subscription as single-host
+Show hidden. The two toggles share that subscription when both are on for one
+host; turning either off leaves the other's running. The current host's
+single-host Show hidden setting has no effect here. Older hosts, and hosts
+whose connection is still unconfirmed or reconnecting, are never sent
+`includeHidden`. They keep contributing their default rows. Every host's
+default Inbox stays live and never contains hidden rows, so sidebar counts
+and the single-host Inbox are unaffected.
+
+Merged rows, host chip counts, offered labels and the Labels filter all use
+each host's displayed membership. A host shows its default rows until a hidden
+read started after the toggle (or its current connection) has landed. Loading
+therefore never empties the Inbox, and a hidden membership left from an
+earlier toggle is never shown. Turning the toggle off, or a host leaving or
+reconnecting, stops that host's hidden reads and subscription at once. A
+hidden read still in flight is then discarded. A host whose hidden read fails
+keeps showing its default rows.
 
 The row `⋯` menu adds **Labels & Inbox...** where the row's own host
 advertises the capability. Its dialog normalizes typed labels as the server
