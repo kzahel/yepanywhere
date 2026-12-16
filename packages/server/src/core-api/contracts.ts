@@ -40,8 +40,12 @@ import {
   followQuery,
   followSchema,
 } from "./conversation.js";
+import {
+  sessionLabel,
+  updateSessionMetadataBody,
+} from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-16.2";
+export const API_REVISION = "2026-12-16.3";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -66,6 +70,11 @@ export const pageQuery = paginationQuery.extend({
     .optional()
     .describe(
       "Exact project id from the target server's projects collection. Supported only on session lists.",
+    ),
+  label: sessionLabel
+    .optional()
+    .describe(
+      "Exact session label after trimming and lowercasing. Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit. Supported only on session lists.",
     ),
 });
 export type PageQuery = z.infer<typeof pageQuery>;
@@ -196,8 +205,16 @@ export const sessionSchema = z.object({
     .string()
     .optional()
     .describe("The apiClient named when this session was created, if any."),
-  labels: z.array(z.string()).optional(),
-  inboxVisibility: z.enum(SESSION_INBOX_VISIBILITIES).optional(),
+  labels: z
+    .array(z.string())
+    .optional()
+    .describe("Canonical session labels. Omitted when there are no labels."),
+  inboxVisibility: z
+    .enum(SESSION_INBOX_VISIBILITIES)
+    .optional()
+    .describe(
+      "Session Inbox visibility override. Omitted when using default visibility. active-only allows Needs Attention and Active. attention-only allows Needs Attention.",
+    ),
   state: z
     .string()
     .describe(
@@ -396,6 +413,13 @@ export const operations = [
     response: sessionDetailSchema,
   },
   {
+    id: "updateSessionMetadata",
+    path: "/servers/:serverId/sessions/:sessionId/metadata",
+    method: "POST",
+    request: updateSessionMetadataBody,
+    response: sessionDetailSchema,
+  },
+  {
     id: "followSession",
     path: "/servers/:serverId/sessions/:sessionId/follow",
     response: sessionFollowSchema,
@@ -561,6 +585,12 @@ export const operationDocumentation: Record<
       "Requires management authority. Peers need resumeSession and session grants with server-account execution acknowledgement. POST strict JSON {prompt,attachmentIds?} with Idempotency-Key. Blank text requires completed project-scoped attachments. Uses the saved provider, settings, sandbox and current router pin. Live or queued sessions return 409 session_already_running. Returns a 202 receipt for a stopped session. Repeat the identical key and body to recover its receipt even after the session starts. A changed payload with the same key returns 409 request_id_conflict. Follow the receipt for launch and consumption and the conversation for the reply.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/resume",
   },
+  updateSessionMetadata: {
+    summary: "Set or clear session metadata",
+    description:
+      "Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels or inboxVisibility and an Idempotency-Key. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready, and a catalog miss returns 404 session_not_found or 503 catalog_not_ready.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/metadata",
+  },
   switchRouterAccount: {
     summary: "Switch an existing session's router account",
     description:
@@ -630,8 +660,9 @@ export const operationDocumentation: Record<
   sessions: {
     summary: "Find session summaries",
     description:
-      "List retained summaries, optionally filtered by exact projectId. Newest updatedAt first, then id. Resource grants, creator access and hidden projects apply before pagination. Ambiguous cross-project ids are omitted. This does not return messages or completion results.",
-    example: "/v0/servers/{serverId}/sessions?projectId={projectId}&limit=1",
+      "Filter summaries by projectId and exact label (trimmed and lowercased). Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
+    example:
+      "/v0/servers/{serverId}/sessions?projectId={projectId}&label=triage&limit=1",
   },
   uploadAttachment: {
     summary: "Stage a file in a project for a v0 prompt",
@@ -785,7 +816,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     }),
     "Use the projectId and sessionId from the target's authorized collections.",
     "",
-    "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor; keep your projectId/limit filter. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
+    "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor with the same filters and limit. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
     "",
     "## Create, send and verify",
     "",

@@ -171,7 +171,10 @@ export class RetainedSessionQuery {
           this.sql.db,
           this.sql.prefix,
         );
-        const restored = this.checkpoint.claim(this.checkpointSignature);
+        const restored = this.checkpoint.claim(
+          this.checkpointSignature,
+          Boolean(metadata),
+        );
         if (restored) {
           this.token = restored.token;
           this.nextOrdinal = restored.nextOrdinal;
@@ -474,8 +477,8 @@ export class RetainedSessionQuery {
           await new Promise<void>((resolve) => setImmediate(resolve));
         this.service.querySignal.throwIfAborted();
         const chunkIds = affectedIds.slice(position, position + 256);
-        metadataBatch = metadata?.getMetadataBatch?.(chunkIds) ?? new Map();
         await prefetchSources(chunkIds);
+        metadataBatch = metadata?.getMetadataBatch?.(chunkIds) ?? new Map();
       }
       const stored = metadataBatch.has(id)
         ? metadataBatch.get(id)
@@ -509,6 +512,7 @@ export class RetainedSessionQuery {
           native_key: null,
           creator: null,
           updated_ms: 0,
+          labels_json: null,
         };
       } else {
         // V0 omits detached rows and chooses the last same-project source in
@@ -533,6 +537,9 @@ export class RetainedSessionQuery {
             native_key: selected.key,
             creator: stored?.createdByUser ?? null,
             updated_ms: apiTimestamp(apiRow.updatedAt),
+            labels_json: stored?.labels?.length
+              ? JSON.stringify(stored.labels)
+              : null,
           };
         }
       }

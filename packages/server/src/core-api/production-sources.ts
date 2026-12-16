@@ -55,7 +55,12 @@ export function productionApiSources(deps: {
    * session YA did not create.
    */
   metadata?: Pick<SessionMetadataService, "getMetadata"> &
-    Partial<Pick<SessionMetadataService, "identities" | "getMetadataBatch">>;
+    Partial<
+      Pick<
+        SessionMetadataService,
+        "identities" | "getMetadataBatch" | "updateMetadata"
+      >
+    >;
   providers: () => readonly (Pick<
     AgentProvider,
     "name" | "displayName" | "supportsSteering" | "supportsPermissionMode"
@@ -64,7 +69,7 @@ export function productionApiSources(deps: {
       Pick<AgentProvider, "getAvailableModels" | "getModelCatalogStatus">
     >)[];
   supervisor?: Pick<Supervisor, "getProcessForSession">;
-  eventBus?: Pick<EventBus, "subscribe">;
+  eventBus?: Pick<EventBus, "subscribe"> & Partial<Pick<EventBus, "emit">>;
   agentAuthRouter?: Pick<AgentAuthRouter, "selection">;
   sessionState?: (sessionId: string) => string;
   ownedSessions?: () => readonly import("./contracts.js").ApiSession[];
@@ -95,7 +100,19 @@ export function productionApiSources(deps: {
     ? (deps.metadata as SessionMetadataService)
     : undefined;
   const collection = deps.collection;
+  const updateMetadata = deps.metadata?.updateMetadata?.bind(deps.metadata);
   return {
+    ...(updateMetadata && {
+      updateSessionMetadata: async (sessionId, patch) => {
+        await updateMetadata(sessionId, patch);
+        deps.eventBus?.emit?.({
+          type: "session-metadata-changed",
+          sessionId,
+          ...patch,
+          timestamp: new Date().toISOString(),
+        });
+      },
+    }),
     ...(collection &&
       ({
         sessionCatalog: async (signal) => {

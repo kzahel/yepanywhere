@@ -84,7 +84,7 @@ export class SessionCollectionSql {
       CREATE INDEX ${p}_source_project ON ${p}_sources(project_id,ordinal DESC);
       CREATE INDEX ${p}_unstable ON ${p}_sources(unstable);
       CREATE TEMP TABLE ${p}_dirty (id TEXT PRIMARY KEY);
-      CREATE TEMP TABLE ${p}_api (id TEXT PRIMARY KEY,project_id TEXT,native_key TEXT,creator TEXT,updated_ms REAL NOT NULL);
+      CREATE TEMP TABLE ${p}_api (id TEXT PRIMARY KEY,project_id TEXT,native_key TEXT,creator TEXT,updated_ms REAL NOT NULL,labels_json TEXT);
       CREATE INDEX ${p}_api_time ON ${p}_api(updated_ms DESC,id) WHERE project_id IS NOT NULL;
       CREATE INDEX ${p}_api_project ON ${p}_api(project_id,updated_ms DESC,id) WHERE project_id IS NOT NULL;
       CREATE INDEX ${p}_api_creator ON ${p}_api(creator,updated_ms DESC,id) WHERE project_id IS NOT NULL;

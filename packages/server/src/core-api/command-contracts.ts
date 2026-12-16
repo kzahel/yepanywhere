@@ -121,24 +121,30 @@ export const createSessionRequest = z
         "Name of the calling program, 1-64 of A-Z a-z 0-9 . _ - starting with a letter or digit. The session is listed in a sidebar section for this client. Caller-asserted, not authentication.",
       ),
     labels: z
-      .array(
+      .array(z.string())
+      .max(256)
+      .pipe(
         z
-          .string()
-          .trim()
-          .toLowerCase()
+          .array(
+            z
+              .string()
+              .trim()
+              .toLowerCase()
+              .refine(
+                (label) => SESSION_LABEL_PATTERN.test(label),
+                "Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit",
+              ),
+          )
+          .overwrite((labels) => [...new Set(labels)])
           .refine(
-            (label) => SESSION_LABEL_PATTERN.test(label),
-            "Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit",
+            (labels) => labels.length <= MAX_SESSION_LABELS,
+            `Use at most ${MAX_SESSION_LABELS} unique labels`,
           ),
       )
-      .overwrite((labels) => [...new Set(labels)])
-      .refine(
-        (labels) => labels.length <= MAX_SESSION_LABELS,
-        `Use at most ${MAX_SESSION_LABELS} unique labels`,
-      )
+      .meta({ maxItems: 256 })
       .optional()
       .describe(
-        `Session labels. Trimmed and lowercased, then deduplicated in first-seen order. Up to ${MAX_SESSION_LABELS} unique labels, each 1–32 characters matching [a-z0-9][a-z0-9._-]*. Omit or send [] for no labels. Requires the target's sessionLabels capability.`,
+        `Session labels. Trimmed and lowercased, then deduplicated in first-seen order. At most 256 input entries and ${MAX_SESSION_LABELS} unique labels, each 1–32 characters matching [a-z0-9][a-z0-9._-]*. Omit or send [] for no labels. Requires the target's sessionLabels capability.`,
       ),
     inboxVisibility: z
       .enum(SESSION_INBOX_VISIBILITIES)

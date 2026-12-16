@@ -11,7 +11,8 @@ Revision `2026-11-27.1` adds project-scoped uploads and reusable attachment
 IDs for native creation and prompt input. Revision `2026-12-04.1` adds
 `afterCompaction` to compact input and `continuesWithInstructions` to provider
 compaction descriptors; omitting it now refuses Antigravity compaction with
-instructions. The API remains alpha and deliberately unstable.
+instructions. Revision `2026-12-16.3` adds session label filtering and the
+`updateSessionMetadata` command. The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -79,9 +80,16 @@ returned predicates/directions or consult the generated query schema.
   detail. Session ordering compares timestamps chronologically across fractional
   precision and timezone offsets, with the session id breaking ties.
 - Collection defaults are 50 items, maximum 100. `cursor` is a nonnegative
-  decimal offset; `projectId` filters sessions. Offset pages are best effort
-  across concurrent catalog changes. The retained SQL query owner applies
-  access, hidden projects, ordering and offset before native row hydration.
+  decimal offset. On `GET /v0/servers/{serverId}/sessions?label=<label>`,
+  `label` matches a single canonical label. The target trims and lowercases
+  the value and requires `[a-z0-9][a-z0-9._-]{0,31}`. Empty and invalid labels,
+  or `label` on another operation, return `400 invalid_request`. Combine
+  `label` with `projectId` to require both matches. Peers use their usual
+  `sessions` operation and project grants.
+  Label, project, visibility and hidden-project filters apply before ordering
+  and pagination, including for live sessions awaiting catalog publication.
+  Offset pages are best effort across concurrent catalog and metadata changes.
+  The retained SQL query owner selects the page before native row hydration.
   Offset traversal and keys tied at a timestamp can add work. First build
   and invalidated checkpoints can still require population-sized work.
 - Session detail and every session-scoped read or command find an established
@@ -231,6 +239,7 @@ requests. Examples below are proposed routes, not installed endpoints:
 | `GET /v0/servers/{serverId}/sessions` | Bounded, filtered session catalog |
 | `POST /v0/servers/{serverId}/sessions` | Create a native YA session in a selected workspace |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}` | Session facts and state |
+| `POST /v0/servers/{serverId}/sessions/{sessionId}/metadata` | Update session title, labels or Inbox visibility |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}/requests` | Pending permission/question input |
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/requests/{requestId}/response` | Answer permission input |
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/cancel` | Existing YA interrupt behavior |
@@ -428,6 +437,43 @@ leases. In-process paths do not require that host. UI support uses a distinct
 optional `agent-api-management` capability; older servers hide the command
 setting and receive no unsupported field. This adds no peer grants or remote
 access and retains the existing supported-release/transport horizons.
+
+### Update session metadata
+
+`POST /v0/servers/{serverId}/sessions/{sessionId}/metadata`
+(`updateSessionMetadata`) accepts an `Idempotency-Key` and a strict JSON object
+with at least one of these fields.
+
+- `title` sets the custom title. Null or blank text restores the native title.
+- `labels` replaces all labels. The target trims, lowercases and deduplicates
+  the list in first-seen order. It accepts at most 256 input entries and 16
+  unique labels, using the same syntax as the catalog filter. Null or `[]`
+  clears all labels.
+- `inboxVisibility` accepts `active-only`, `attention-only`, `default` or null.
+  Null and `default` restore the default Inbox visibility.
+
+Fields omitted from the body keep their current values. The target saves
+the patch and publishes the metadata change before returning HTTP 202 with
+updated session detail. The change is visible to subsequent label-filtered
+lists and can wake an active `followSession` wait.
+
+The target requires enabled session management and operator authority.
+A launch credential also needs explicit management and a bound owning
+session. A peer needs both `updateSessionMetadata` and `session` grants and
+access to the session's project. Missing authority returns `403 forbidden`.
+A management launch still awaiting its own identity returns
+`409 identity_pending`. A target still launching returns
+`409 session_not_ready`. A missing or inaccessible session returns
+`404 session_not_found`, or `503 catalog_not_ready` when the catalog is
+incomplete. Invalid input returns `400 invalid_request`.
+
+Retry with the same key, target and body for the original successful detail
+while the target process retains the key. Within the caller's scope, reusing
+the key for a different session or body returns `409 request_id_conflict`.
+Retries still require current authority and access. The target remembers a
+bounded number of requests in memory and forgets them on restart. Use the
+target's `capabilities` and focused schemas for `sessions` and
+`updateSessionMetadata` to discover both operations.
 
 ### Switch an existing session's router account
 

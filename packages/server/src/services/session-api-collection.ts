@@ -5,6 +5,7 @@ export interface SessionApiPageQuery {
   offset: number;
   limit: number;
   projectId?: string;
+  label?: string;
   visibleProjects?: readonly string[];
   pathAllowsProject?: (id: string) => boolean;
   hiddenProjects?: readonly string[];
@@ -18,13 +19,15 @@ export interface SessionApiIndexRow {
   native_key: string | null;
   creator: string | null;
   updated_ms: number;
+  labels_json: string | null;
 }
 
-export interface SessionApiPageRow extends SessionApiIndexRow {
+export interface SessionApiPageRow
+  extends Omit<SessionApiIndexRow, "labels_json"> {
   owned?: ApiSession;
 }
 
-interface PageKey extends SessionApiIndexRow {
+interface PageKey extends Omit<SessionApiIndexRow, "labels_json"> {
   live: number;
 }
 
@@ -41,7 +44,7 @@ export class SessionApiCollection {
 
   matches(row: SessionApiIndexRow | undefined, id: string): boolean {
     const stored = this.prepare(
-      `SELECT project_id,native_key,creator,updated_ms FROM ${this.table} WHERE id=?`,
+      `SELECT project_id,native_key,creator,updated_ms,labels_json FROM ${this.table} WHERE id=?`,
     ).get<Omit<SessionApiIndexRow, "id">>(id);
     if (!row) return !stored;
     return (
@@ -49,18 +52,27 @@ export class SessionApiCollection {
       stored.project_id === row.project_id &&
       stored.native_key === row.native_key &&
       stored.creator === row.creator &&
-      stored.updated_ms === row.updated_ms
+      stored.updated_ms === row.updated_ms &&
+      stored.labels_json === row.labels_json
     );
   }
 
   set(row: SessionApiIndexRow) {
     this.prepare(
-      `INSERT INTO ${this.table} VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      `INSERT INTO ${this.table} VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
        project_id=excluded.project_id,native_key=excluded.native_key,
-       creator=excluded.creator,updated_ms=excluded.updated_ms
+       creator=excluded.creator,updated_ms=excluded.updated_ms,labels_json=excluded.labels_json
        WHERE project_id IS NOT excluded.project_id OR native_key IS NOT excluded.native_key
-          OR creator IS NOT excluded.creator OR updated_ms IS NOT excluded.updated_ms`,
-    ).run(row.id, row.project_id, row.native_key, row.creator, row.updated_ms);
+          OR creator IS NOT excluded.creator OR updated_ms IS NOT excluded.updated_ms
+          OR labels_json IS NOT excluded.labels_json`,
+    ).run(
+      row.id,
+      row.project_id,
+      row.native_key,
+      row.creator,
+      row.updated_ms,
+      row.labels_json,
+    );
   }
 
   remove(id: string) {
@@ -89,6 +101,12 @@ export class SessionApiCollection {
     if (query.projectId !== undefined) {
       conditions.push("project_id=?");
       args.push(query.projectId);
+    }
+    if (query.label !== undefined) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value=?)",
+      );
+      args.push(query.label);
     }
     if (query.visibleProjects) {
       const allowed = new Set(query.visibleProjects);
@@ -121,13 +139,15 @@ export class SessionApiCollection {
       conditions.push("id NOT IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify([...exclude]));
     }
-    const native = `SELECT id,project_id,native_key,creator,updated_ms,0 AS live
+    const columns = "id,project_id,native_key,creator,updated_ms";
+    const native = `SELECT ${columns},0 AS live
       FROM ${this.table} WHERE ${conditions.join(" AND ")}`;
     const combined = extra.size
-      ? `${native} UNION ALL SELECT * FROM (
+      ? `${native} UNION ALL SELECT ${columns},1 AS live FROM (
         SELECT key AS id,json_extract(value,'$.projectId') AS project_id,
           NULL AS native_key,json_extract(value,'$.createdByUser') AS creator,
-          json_extract(value,'$.ms') AS updated_ms,1 AS live FROM json_each(?)
+          json_extract(value,'$.ms') AS updated_ms,
+          json_extract(value,'$.labels') AS labels_json FROM json_each(?)
         ) WHERE ${conditions.join(" AND ")}`
       : native;
     const parameters = extra.size
@@ -141,6 +161,7 @@ export class SessionApiCollection {
                   projectId: session.projectId,
                   createdByUser: session.createdByUser,
                   ms: apiTimestamp(session.updatedAt),
+                  labels: session.labels,
                 },
               ]),
             ),

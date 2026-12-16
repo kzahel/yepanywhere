@@ -208,7 +208,11 @@ describe("isolated v0 application and HTTP reads", () => {
   });
 
   it("executes the served guide's examples with discovered ids and follows its pagination contract", async () => {
-    const { app } = fixture("A");
+    const { app } = fixture("A", alice, [
+      row("a", "visible"),
+      { ...row("b", "visible"), labels: ["triage"] },
+      { ...row("c", "visible"), labels: ["triage", "review"] },
+    ]);
     const root = await (await app.request("/v0")).json();
     const helpResponse = await app.request(root.help);
     expect(helpResponse.headers.get("content-type")).toContain("text/markdown");

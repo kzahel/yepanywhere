@@ -1,3 +1,4 @@
+import { peerGrantOperations } from "../../src/peer-api/state.js";
 import { ScheduleStore } from "../../src/schedules/store.js";
 import { apiCommand } from "../support/api-command-request.js";
 import { seedHistoricalOutboundAlias } from "../support/legacy-session-aliases.js";
@@ -232,6 +233,72 @@ const post = (fixture: Fixture, path: string, payload: unknown = body) =>
     method: "POST",
     ...apiCommand(payload),
   });
+it("forwards v0 label filters and metadata edits within the target's operation and project grants", async () => {
+  const a = fixture("A"),
+    b = fixture("B");
+  const { grant } = connect(a, b);
+  const write = vi.fn(async (id, patch) => {
+    const session = b.sessions.find((item) => item.id === id)!;
+    if (patch.labels !== undefined) session.labels = patch.labels ?? undefined;
+  });
+  b.sources.updateSessionMetadata = write;
+  b.sessions[1]!.labels = ["triage"];
+  const catalog = "/v0/servers/B/sessions";
+  const path = `${catalog}/parent/metadata`;
+  const payload = { requestId: "metadata-peer-key", labels: ["TRIAGE"] };
+  const list = async () => {
+    const response = await a.app.request(
+      `${catalog}?label=%20TRIAGE%20&limit=1`,
+    );
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(() => peerGrantOperations(["updateSessionMetadata"])).toThrow(
+    "requires the session operation",
+  );
+  expect(await list()).toEqual({ items: [], nextCursor: null });
+
+  for (const missing of ["updateSessionMetadata", "session"]) {
+    b.directory.put({
+      ...grant,
+      operations: grant.operations.filter((op) => op !== missing),
+    });
+    const access = await (await a.app.request("/v0/servers/B/access")).json();
+    expect(access.operations).not.toContain("updateSessionMetadata");
+    const denied = await post(a, path, payload);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: "forbidden" } });
+  }
+  expect(write).not.toHaveBeenCalled();
+  b.directory.put(grant);
+  const hidden = await post(a, `${catalog}/private/metadata`, payload);
+  expect(hidden.status).toBe(404);
+
+  const saved = await post(a, path, payload);
+  expect(saved.status).toBe(202);
+  const detail = await saved.json();
+  expect(detail).toMatchObject({ id: "parent", labels: ["triage"] });
+  expect(await list()).toMatchObject({
+    items: [{ id: "parent", labels: ["triage"] }],
+    nextCursor: null,
+  });
+  expect(await (await post(a, path, payload)).json()).toEqual(detail);
+  expect(write).toHaveBeenCalledTimes(1);
+
+  a.launch({
+    id: "worker",
+    launchId: "source-lease",
+    management: true,
+    peerAccess: true,
+  });
+  expect((await post(a, path, { ...payload, labels: null })).status).toBe(202);
+  expect(await list()).toEqual({ items: [], nextCursor: null });
+  a.launch();
+  b.directory.put({ ...grant, projects: [] });
+  expect((await post(a, path, payload)).status).toBe(404);
+  expect(write).toHaveBeenCalledTimes(2);
+});
+
 const peerHeaders = (
   token: string,
   context = { sessionId: "parent", launchId: "launch-A" },
@@ -1127,7 +1194,8 @@ it("forwards schedule operations to an authorized peer within its projects and f
     (await (await a.app.request("/v0/servers/B/access")).json()).operations,
   ).not.toContain("createSchedule");
   const legacyOperations = grant.operations.filter(
-    (operation) => !/schedule/i.test(operation),
+    (operation) =>
+      !/schedule/i.test(operation) && operation !== "updateSessionMetadata",
   );
   expect(legacyOperations.length).toBeLessThanOrEqual(32);
   b.directory.put({ ...grant, operations: legacyOperations });

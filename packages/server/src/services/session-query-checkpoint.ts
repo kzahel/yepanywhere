@@ -39,7 +39,7 @@ export class SessionQueryCheckpoint {
       .cached("SELECT revision FROM collection_checkpoint WHERE id=1")
       .get<{ revision: number }>()!.revision;
   }
-  claim(signature: string): QueryCheckpoint | undefined {
+  claim(signature: string, hasMetadata: boolean): QueryCheckpoint | undefined {
     return this.db.transaction(() => {
       const statement = this.db.prepare(
         "SELECT valid,revision,snapshot FROM collection_checkpoint WHERE id=1",
@@ -88,14 +88,28 @@ export class SessionQueryCheckpoint {
       }
       if (restored)
         for (const [table, columns] of Object.entries(TABLES)) {
-          // Restore Inbox visibility from the saved row JSON into the TEMP
-          // column used for filtering.
-          const derived =
-            table === "rows"
-              ? ", COALESCE(json_extract(item, '$.inboxVisibility'), 'default')"
-              : "";
+          let derived = "";
+          let source = `collection_cache_${table}`;
+          if (table === "rows")
+            derived =
+              ", COALESCE(json_extract(item, '$.inboxVisibility'), 'default')";
+          if (table === "api") {
+            // API index rows can exist without a browser collection row.
+            derived = ", NULL";
+            if (hasMetadata) {
+              source +=
+                " LEFT JOIN session_metadata ON session_id=collection_cache_api.id AND project_id IS NOT NULL";
+              derived = `, CASE WHEN json_valid(extra) THEN
+                CASE WHEN json_type(extra, '$.labels') = 'array'
+                THEN json_extract(extra, '$.labels') END END`;
+            }
+          }
+          const keys = columns
+            .split(",")
+            .map((column) => `collection_cache_${table}.${column}`)
+            .join(",");
           this.db.exec(
-            `INSERT INTO ${this.prefix}_${table} SELECT ${columns}${derived} FROM collection_cache_${table}`,
+            `INSERT INTO ${this.prefix}_${table} SELECT ${keys}${derived} FROM ${source}`,
           );
         }
       else

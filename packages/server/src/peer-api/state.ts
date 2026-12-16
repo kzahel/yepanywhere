@@ -587,6 +587,7 @@ export function peerGrantOperations(operations: readonly string[]) {
         "cancel",
         "stop",
         "switchRouterAccount",
+        "updateSessionMetadata",
         "resumeSession",
         "createSession",
         "prompt",

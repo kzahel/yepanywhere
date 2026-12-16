@@ -1,3 +1,5 @@
+import { SessionMetadataRequests } from "./session-metadata-requests.js";
+import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
 import { switchRouterAccountRequest } from "./router-account-switch-contracts.js";
 import type { ApiHttpRequest } from "./http-contracts.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
@@ -82,6 +84,10 @@ export interface CoreApiSources {
   /** Attached by the profile's schedule runtime once it owns the store. */
   schedules?: ScheduleApi;
   managementEnabled?: () => boolean;
+  updateSessionMetadata?(
+    sessionId: string,
+    patch: SessionMetadataPatch,
+  ): Promise<void>;
   projects(
     signal?: AbortSignal,
   ): Promise<{ items: ApiProject[]; catalog?: CatalogState }>;
@@ -129,6 +135,8 @@ const describePrincipal = (principal: ApiPrincipal) =>
 
 /** Local contract dispatcher, without provider-registry or discovery ownership. */
 export class CoreApi {
+  private readonly metadataRequests = new SessionMetadataRequests();
+
   constructor(
     readonly serverId: string,
     private readonly sources: CoreApiSources,
@@ -305,6 +313,12 @@ export class CoreApi {
         404,
       );
     }
+    if (input.query?.label !== undefined && operation !== "sessions")
+      throw new CoreApiError(
+        "invalid_request",
+        "label is only supported for the session catalog",
+        400,
+      );
     if (scheduleOperationIds.includes(operation)) {
       if (!this.sources.schedules)
         throw new CoreApiError(
@@ -357,7 +371,7 @@ export class CoreApi {
     if (!query.success)
       throw new CoreApiError(
         "invalid_request",
-        "Invalid pagination or project filter",
+        "Invalid pagination, projectId or label",
         400,
       );
     const visible = (projectId: string) =>
@@ -430,7 +444,9 @@ export class CoreApi {
             if (caller.kind === "peer")
               return (
                 caller.operations.includes(id) &&
-                ((id !== "switchRouterAccount" && id !== "resumeSession") ||
+                ((id !== "switchRouterAccount" &&
+                  id !== "resumeSession" &&
+                  id !== "updateSessionMetadata") ||
                   caller.operations.includes("session")) &&
                 (readOperationIds.includes(id) ||
                   Boolean(this.sources.commands?.enabled()))
@@ -451,6 +467,7 @@ export class CoreApi {
                 "cancel",
                 "stop",
                 "switchRouterAccount",
+                "updateSessionMetadata",
                 "followReceipt",
               ].includes(id)
             )
@@ -583,6 +600,24 @@ export class CoreApi {
         );
         await this.assertReceipt(caller, receipt, input.signal);
         return receipt;
+      }
+      case "updateSessionMetadata": {
+        const authorize = () => {
+          input.signal?.throwIfAborted();
+          this.commandAccess(caller, input.launch);
+          assertPeerOperation(caller, operation);
+          assertPeerOperation(caller, "session");
+        };
+        return this.metadataRequests.update({
+          caller,
+          launch: input.launch,
+          sessionId: input.sessionId!,
+          body: input.body,
+          authorize,
+          readSession: (sessionId) =>
+            this.readReadySession(caller, { ...input, sessionId }),
+          writeMetadata: this.sources.updateSessionMetadata,
+        });
       }
       case "switchRouterAccount": {
         const commands = this.commandAccess(caller, input.launch);
@@ -1134,7 +1169,7 @@ export class CoreApi {
             );
         }
         if (operation === "sessions" && this.sources.sessionPage) {
-          const { projectId, cursor, limit: pageSize } = query.data;
+          const { projectId, label, cursor, limit: pageSize } = query.data;
           const offset = Number(cursor ?? 0);
           const limit = Number(pageSize ?? 50);
           const hidden =
@@ -1159,7 +1194,7 @@ export class CoreApi {
                 ? { visibleProjects: caller.projects }
                 : {};
           const result = await this.sources.sessionPage(
-            { ...scope, projectId, offset, limit },
+            { ...scope, projectId, label, offset, limit },
             input.signal,
           );
           return {
@@ -1195,9 +1230,10 @@ export class CoreApi {
             await this.sources.backingStore?.(item, input.signal),
           );
         }
+        const { label } = query.data;
         const unique = [
           ...new Map(items.map((item) => [item.id, item])).values(),
-        ];
+        ].filter((item) => label === undefined || item.labels?.includes(label));
         unique.sort(
           (a, b) =>
             (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
@@ -1238,8 +1274,8 @@ export class CoreApi {
   private async readReadySession(
     caller: ApiPrincipal,
     input: NonNullable<Parameters<CoreApi["read"]>[2]>,
-  ): Promise<ApiSession> {
-    const session = sessionSchema.parse(
+  ) {
+    const session = sessionDetailSchema.parse(
       await this.read("session", caller, {
         ...input,
         query: undefined,

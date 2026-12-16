@@ -137,6 +137,35 @@ describe("launch-bound local agent adapter", () => {
       await runtime.close();
     }
   });
+  it("advertises metadata authority from the launch credential before controller attachment", async () => {
+    const runtime = await createAgentApiRuntime({ serverId: "A" });
+    try {
+      for (const [management, sessionId, allowed] of [
+        [false, "owner", false],
+        [true, null, false],
+        [true, "owner", true],
+      ] as const) {
+        const lease = runtime.issue({
+          principal: SUPERUSER,
+          sessionId: () => sessionId,
+          management,
+        });
+        const access = await request(
+          runtime,
+          "/v0/servers/self/access",
+          lease.environment.AGENT_YA_V0_AUTHORIZATION,
+        );
+        expect(access.status).toBe(200);
+        expect(access.json().operations.includes("updateSessionMetadata")).toBe(
+          allowed,
+        );
+        lease.dispose();
+      }
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it.each(
     process.platform === "win32"
       ? ["loopback" as const]
