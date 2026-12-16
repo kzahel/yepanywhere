@@ -1127,6 +1127,8 @@ describe("Antigravity durable child relationships", () => {
       await finished;
       await f.wait(
         () =>
+          reparentCommits.has(`public-${PARENT_ID}`) &&
+          reparentCommits.has(`public-${targetParentId}`) &&
           f.service.accepted(f.parent, "public-parent")?.length === 1 &&
           f.service
             .accepted(targetNative, `public-${targetParentId}`)
