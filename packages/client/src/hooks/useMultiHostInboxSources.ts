@@ -5,7 +5,7 @@
  * Merged Recent additionally retains a bounded Recent feed per background
  * host, because Inbox tiers omit sessions the user has already read; merged
  * Inbox retains each host's draft decorations for its rows' Draft badges. * Merged Inbox's Show hidden reads a host's `includeHidden` membership once
- * `useMultiHostHiddenInbox` has a fresh one for it.
+ * `useMultiHostHiddenInbox` reports it fresh.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { InboxResponse } from "../api/client";
@@ -108,45 +108,39 @@ function cached<T>(
 
 export interface MultiHostInboxSourcesOptions {
   /**
-   * Hosts that read their `includeHidden` Inbox, each with the earliest
-   * hidden snapshot start they may show (from `useMultiHostHiddenInbox`).
-   * Other hosts, and these until such a snapshot lands, read their default
-   * Inbox, so a host never flashes empty or shows a stale hidden membership.
+   * Hosts that read their `includeHidden` Inbox: those whose current hold
+   * already reports a fresh hidden membership (`useMultiHostHiddenInbox`).
+   * Every other host reads its default Inbox, so a host never flashes empty
+   * or shows a stale hidden membership.
    */
-  hiddenSince?: ReadonlyMap<string, number>;
+  hiddenHostIds?: ReadonlySet<string>;
 }
 
 function selectHostInbox(
   state: ClientSummaryState,
-  hiddenSince: number | undefined,
+  hidden: boolean,
 ): InboxResponse {
-  const hiddenStartedAt = state.hiddenInbox?.requestStartedAt;
-  if (
-    hiddenSince !== undefined &&
-    hiddenStartedAt !== undefined &&
-    hiddenStartedAt >= hiddenSince
-  ) {
-    return cached(hiddenInboxByState, state, (current) =>
-      selectInboxResponse(current, "includeHidden"),
-    );
-  }
-  return cached(inboxByState, state, selectInboxResponse);
+  return hidden
+    ? cached(hiddenInboxByState, state, (current) =>
+        selectInboxResponse(current, "includeHidden"),
+      )
+    : cached(inboxByState, state, selectInboxResponse);
 }
 
 /** Each live checked host's current Inbox tiers and drafts, in host order. */
 export function useMultiHostInboxSources(
   hosts: readonly MultiHostWorkspaceHostState[],
-  { hiddenSince }: MultiHostInboxSourcesOptions = {},
+  { hiddenHostIds }: MultiHostInboxSourcesOptions = {},
 ): readonly MultiHostInboxSource[] {
   const live = useLiveSources(hosts);
   return useMemo(
     () =>
       live.map(({ host, state }) => ({
         host,
-        inbox: selectHostInbox(state, hiddenSince?.get(host.hostId)),
+        inbox: selectHostInbox(state, hiddenHostIds?.has(host.hostId) === true),
         draftSessionIds: selectDraftSessionIds(state),
       })),
-    [live, hiddenSince],
+    [live, hiddenHostIds],
   );
 }
 

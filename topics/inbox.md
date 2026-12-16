@@ -182,15 +182,30 @@ Show hidden. The two toggles share that subscription when both are on for one
 host; turning either off leaves the other's running. The current host's
 single-host Show hidden setting has no effect here. Older hosts, and hosts
 whose connection is still unconfirmed or reconnecting, are never sent
-`includeHidden`. They keep contributing their default rows. Every host's
-default Inbox stays live and never contains hidden rows, so sidebar counts
-and the single-host Inbox are unaffected.
+`includeHidden`. They keep contributing their default rows. A host's hidden
+reads and subscription belong to the connection whose `/version` confirmed
+the capability: when that transport stops being ready, an in-flight hidden
+read is aborted and the hidden query leaves the collection subscription
+before a replacement connection can carry it. Hidden reads resume only
+after the new connection's own `/version` confirms the capability again.
+
+Every host's default Inbox query and subscription stay retained throughout,
+and its membership and counts stay separate from the hidden membership,
+which they never include. Sidebar counts and the single-host Inbox are
+therefore unaffected. A host carries all of its retained collection queries
+on one multiplexed stream, so adding or removing the hidden query
+re-subscribes that stream. The default query's membership is kept
+across that change, not reset.
 
 Merged rows, host chip counts, offered labels and the Labels filter all use
-each host's displayed membership. A host shows its default rows until a hidden
-read started after the toggle (or its current connection) has landed. Loading
-therefore never empties the Inbox, and a hidden membership left from an
-earlier toggle is never shown. Turning the toggle off, or a host leaving or
+each host's displayed membership. A host shows its default rows until its
+current hold has a fresh hidden membership. That happens when its own hidden
+read or streamed update lands, or when the hidden query is already live
+through another reader's stream. Freshness never depends on comparing
+timestamps. Loading therefore never empties the Inbox, and a hidden
+membership left from an earlier toggle or reader is never shown, even if it
+was written in the same millisecond. A hidden read that lands while the
+hidden query is live is discarded in favor of the streamed membership. Turning the toggle off, or a host leaving or
 reconnecting, stops that host's hidden reads and subscription at once. A
 hidden read still in flight is then discarded. A host whose hidden read fails
 keeps showing its default rows.

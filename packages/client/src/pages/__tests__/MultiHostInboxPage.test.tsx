@@ -1238,6 +1238,56 @@ describe("MultiHostInboxPage Show hidden", () => {
     expect(titles()).toEqual(["Alpha worker"]);
   });
 
+  it("never shows a hidden membership cached in the toggle's own millisecond, but shows a same-millisecond fresh read", async () => {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const alpha = makeHostState("alpha");
+      const worker = inboxItem("worker", { sessionTitle: "Alpha worker" });
+      reportInbox(alpha, { needsAttention: [worker] });
+      // Left by an earlier hold or another reader, in this very millisecond.
+      alpha.runtime!.summary.reportInboxCollectionSnapshot(
+        emptyInbox({
+          needsAttention: [worker],
+          unread8h: [inboxItem("stale", { sessionTitle: "Alpha stale" })],
+        }),
+        now,
+        "includeHidden",
+      );
+      let answer: ((inbox: InboxResponse) => void) | undefined;
+      serve(
+        alpha,
+        LABELS_VERSION,
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      renderWithWorkspace(
+        new FakeWorkspaceController(makeSnapshot([alpha])),
+        <MultiHostInboxStandalonePage />,
+      );
+      await act(async () => {});
+      await act(async () => {
+        fireEvent.click(showHidden()!);
+      });
+      expect(answer).toBeDefined();
+      expect(titles()).toEqual(["Alpha worker"]);
+
+      await act(async () => {
+        answer!(
+          emptyInbox({
+            needsAttention: [worker],
+            unread8h: [inboxItem("done", { sessionTitle: "Alpha done" })],
+          }),
+        );
+      });
+      expect(titles()).toEqual(["Alpha worker", "Alpha done"]);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
   it("stops a host's hidden reads while it reconnects, and resumes only if the new connection advertises labels", async () => {
     const alpha = makeHostState("alpha");
     reportInbox(alpha, {

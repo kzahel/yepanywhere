@@ -112,21 +112,54 @@ export function retainBackgroundInbox(
  * Refresh the host's `includeHidden` Inbox now and keep it live, whether or
  * not the host is the route's current source: that host's `InboxContext`
  * reads hidden rows only while its own single-host Show hidden is on.
- * `version` is this connection's own `/version`; a host it does not show
- * advertising `session-labels` is never sent `includeHidden`. Collection
- * updates are retained per consumer, so this and the route's own hidden
- * query never release each other's subscription.
+ * Collection updates are retained per consumer, so this and the route's own
+ * hidden query never release each other's subscription.
+ *
+ * The hold is bound to the transport connection `version` was read on: a
+ * host that does not advertise `session-labels`, or whose transport is not
+ * ready, is never sent `includeHidden`. The moment the transport stops being
+ * ready, the hold retires, synchronously aborting its read and releasing its
+ * collection query, before a replacement connection could carry either. It
+ * stays retired; the next connection needs a hold of its own, after its own
+ * `/version` read.
+ *
+ * `onFresh` reports, at most once per change, that the host's hidden
+ * membership now reflects this hold rather than an earlier one.
  */
 export function retainMultiHostHiddenInbox(
   runtime: YaSourceRuntime,
   version: VersionInfo | null,
+  onFresh?: () => void,
 ): () => void {
-  if (!serverHasCapability(version, SESSION_LABELS_CAPABILITY)) {
+  const { transport } = runtime;
+  const ready = () =>
+    runtime.transport === transport &&
+    transport.status.getSnapshot().state === "ready";
+  if (!serverHasCapability(version, SESSION_LABELS_CAPABILITY) || !ready()) {
     return () => {};
   }
-  return keepInboxViewLive(runtime, HIDDEN_INBOX_VIEW, () =>
-    Promise.resolve(version),
+  let retired = false;
+  let unsubscribe = () => {};
+  let stopLive: (() => void) | null = null;
+  const retire = () => {
+    if (retired) return;
+    retired = true;
+    unsubscribe();
+    stopLive?.();
+    stopLive = null;
+  };
+  unsubscribe = transport.status.subscribe(() => {
+    if (!ready()) retire();
+  });
+  stopLive = keepInboxViewLive(
+    runtime,
+    HIDDEN_INBOX_VIEW,
+    () => Promise.resolve(version),
+    () => {
+      if (!retired) onFresh?.();
+    },
   );
+  return retire;
 }
 
 /**
@@ -173,14 +206,22 @@ function keepInboxLive(runtime: YaSourceRuntime): () => void {
   });
 }
 
+/**
+ * `onFresh` runs whenever the store's membership for `query.view` is known to
+ * be no older than this retention: its own read or update landed, or the
+ * collection query is live, so its stream keeps that membership current.
+ */
 function keepInboxViewLive(
   runtime: YaSourceRuntime,
   query: InboxViewQuery,
   readVersion: () => Promise<VersionInfo | null>,
+  onFresh: () => void = () => {},
 ): () => void {
   const { sourceKey } = runtime;
   let stopped = false;
   let releaseUpdates: (() => void) | null = null;
+  // Aborting keeps a relay from re-issuing the read on a replacement socket.
+  const abort = new AbortController();
 
   const refresh = async (): Promise<void> => {
     const requestStartedAt = Date.now();
@@ -191,14 +232,21 @@ function keepInboxViewLive(
     if (stopped) return;
     const inbox = await runtime.transport.fetch<InboxResponse>(
       retained ? query.retainedPath : query.legacyPath,
+      { signal: abort.signal },
     );
     // A read still in flight when this retention ends is discarded.
     if (stopped || !isInboxResponse(inbox)) return;
-    runtime.summary.reportInboxCollectionSnapshot(
-      inbox,
-      requestStartedAt,
-      query.view,
-    );
+    // A live collection query already published a membership at least as
+    // new; this read may have been served before it, even within the same
+    // millisecond, so it must not replace it.
+    if (!collectionQueryIsLive(runtime, query.key)) {
+      runtime.summary.reportInboxCollectionSnapshot(
+        inbox,
+        requestStartedAt,
+        query.view,
+      );
+    }
+    onFresh();
   };
   const revalidation = retainQueryRevalidation({
     sourceKey,
@@ -219,6 +267,7 @@ function keepInboxViewLive(
     }),
   );
 
+  if (collectionQueryIsLive(runtime, query.key)) onFresh();
   void refresh().catch(() => {
     // The host's status reports connection loss; a later event refreshes.
   });
@@ -248,6 +297,7 @@ function keepInboxViewLive(
           Date.now(),
           query.view,
         );
+        onFresh();
       },
       fallback: () => revalidation.schedule(),
     });
@@ -255,6 +305,7 @@ function keepInboxViewLive(
 
   return () => {
     stopped = true;
+    abort.abort();
     for (const unsubscribe of unsubscribeActivity) unsubscribe();
     revalidation.release();
     releaseUpdates?.();

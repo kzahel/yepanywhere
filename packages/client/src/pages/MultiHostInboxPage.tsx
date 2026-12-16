@@ -237,12 +237,12 @@ function MultiHostInboxContent() {
   // Hidden rows come from each capable host's own `includeHidden` Inbox,
   // the current host's included; every default Inbox stays live for the
   // sidebar and single-host readers. Older hosts keep their default rows.
-  const hiddenSince = useMultiHostHiddenInbox(
+  const hiddenHostIds = useMultiHostHiddenInbox(
     snapshot.hosts,
     hostVersions,
     includeHidden,
   );
-  const sources = useMultiHostInboxSources(snapshot.hosts, { hiddenSince });
+  const sources = useMultiHostInboxSources(snapshot.hosts, { hiddenHostIds });
   useRetainedMultiHostDraftDecorations(snapshot.hosts);
   const sharedRelayUsernames = useMemo(
     () => sharedMultiHostRelayUsernames(snapshot.availableHosts),

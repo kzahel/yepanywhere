@@ -6,7 +6,7 @@ import {
   SESSION_LABELS_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { VersionInfo } from "../api/client";
 import { isMultiHostSourceLive } from "../lib/multiHostInbox";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
@@ -14,33 +14,35 @@ import { retainMultiHostHiddenInbox } from "../lib/multiHostWorkspaceInbox";
 import type { YaSourceRuntime } from "../lib/sourceRuntime";
 
 interface HiddenInboxHold {
+  hostId: string;
   runtime: YaSourceRuntime;
   version: VersionInfo | null;
-  /** Hidden snapshots that started before this hold are not shown. */
-  since: number;
-  /** Unique per hold, even when two start within one millisecond. */
+  /** Unique per hold, so a replaced hold's late report is not this one's. */
   generation: number;
 }
 
-const NO_HIDDEN_HOSTS: ReadonlyMap<string, number> = new Map();
+const NO_HIDDEN_HOSTS: ReadonlySet<string> = new Set();
+const NO_FRESH_HOLDS: ReadonlySet<number> = new Set();
 
 /**
  * While `enabled`, keeps the `includeHidden` Inbox live for every live host
  * whose current connection's `/version` advertises `session-labels`, and
- * returns those hosts' ids, each with the earliest hidden snapshot start a
- * reader may show. A host joins only once that read answers; a reconnect or
- * replaced runtime drops it until the new connection's read answers, so a
- * downgraded host is never sent `includeHidden`.
+ * returns the ids of those hosts whose hidden membership is already fresh. A
+ * host joins only once that read answers; a reconnect or replaced runtime
+ * drops it until the new connection's read answers, so a downgraded host is
+ * never sent `includeHidden`.
  *
- * A hold starts afresh each time, so a hidden membership left from an
- * earlier hold (or another reader) is not shown before this hold's first
- * read lands; until then the host reads its default Inbox.
+ * Freshness is per hold, not per clock: a host's hidden membership is shown
+ * only after its current hold reports that membership reflects it, so a
+ * membership left from an earlier hold (or another reader) is never shown,
+ * even if written within the same millisecond. Until then the host reads its
+ * default Inbox.
  */
 export function useMultiHostHiddenInbox(
   hosts: readonly MultiHostWorkspaceHostState[],
   versions: ReadonlyMap<string, VersionInfo | null>,
   enabled: boolean,
-): ReadonlyMap<string, number> {
+): ReadonlySet<string> {
   // Holds are derived while rendering, so a host whose connection changed
   // stops reading hidden rows in the same render that reports it.
   const holdsRef = useRef(new Map<string, HiddenInboxHold>());
@@ -57,9 +59,9 @@ export function useMultiHostHiddenInbox(
       const hold = holds.get(hostId);
       if (!hold || hold.runtime !== runtime || hold.version !== version) {
         holds.set(hostId, {
+          hostId,
           runtime,
           version: version ?? null,
-          since: Date.now(),
           generation: ++generationRef.current,
         });
       }
@@ -68,30 +70,51 @@ export function useMultiHostHiddenInbox(
   for (const hostId of holds.keys()) {
     if (!wanted.has(hostId)) holds.delete(hostId);
   }
-  const signature = [...holds]
-    .map(([hostId, hold]) => `${hostId}#${hold.generation}`)
+  const signature = [...holds.values()]
+    .map((hold) => `${hold.hostId}#${hold.generation}`)
     .join("|");
   const current = useMemo(() => {
     void signature;
-    return new Map(holdsRef.current);
+    return [...holdsRef.current.values()];
   }, [signature]);
 
+  const [freshHolds, setFreshHolds] = useState(NO_FRESH_HOLDS);
   const retainedRef = useRef(
     new Map<string, { hold: HiddenInboxHold; release: () => void }>(),
   );
   useEffect(() => {
     const retained = retainedRef.current;
+    const currentByHost = new Map(current.map((hold) => [hold.hostId, hold]));
     for (const [hostId, entry] of retained) {
-      if (current.get(hostId) === entry.hold) continue;
+      if (currentByHost.get(hostId) === entry.hold) continue;
       retained.delete(hostId);
       entry.release();
     }
-    for (const [hostId, hold] of current) {
-      if (retained.has(hostId)) continue;
-      retained.set(hostId, {
-        hold,
-        release: retainMultiHostHiddenInbox(hold.runtime, hold.version),
-      });
+    const generations = new Set(current.map((hold) => hold.generation));
+    setFreshHolds((previous) => {
+      const kept = [...previous].filter((generation) =>
+        generations.has(generation),
+      );
+      return kept.length === previous.size ? previous : new Set(kept);
+    });
+    for (const hold of current) {
+      if (retained.has(hold.hostId)) continue;
+      const markFresh = () => {
+        if (retained.get(hold.hostId)?.hold !== hold) return;
+        setFreshHolds((previous) =>
+          previous.has(hold.generation)
+            ? previous
+            : new Set(previous).add(hold.generation),
+        );
+      };
+      // Registered before retaining: a live hidden query reports at once.
+      const entry = { hold, release: () => {} };
+      retained.set(hold.hostId, entry);
+      entry.release = retainMultiHostHiddenInbox(
+        hold.runtime,
+        hold.version,
+        markFresh,
+      );
     }
   }, [current]);
   useEffect(() => {
@@ -103,7 +126,9 @@ export function useMultiHostHiddenInbox(
   }, []);
 
   return useMemo(() => {
-    if (current.size === 0) return NO_HIDDEN_HOSTS;
-    return new Map([...current].map(([hostId, hold]) => [hostId, hold.since]));
-  }, [current]);
+    const fresh = current
+      .filter((hold) => freshHolds.has(hold.generation))
+      .map((hold) => hold.hostId);
+    return fresh.length === 0 ? NO_HIDDEN_HOSTS : new Set(fresh);
+  }, [current, freshHolds]);
 }
