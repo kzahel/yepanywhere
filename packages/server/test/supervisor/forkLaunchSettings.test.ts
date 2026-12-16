@@ -547,6 +547,10 @@ describe("fork launch settings", () => {
     ).rejects.toBeInstanceOf(ForkSettingsPersistenceError);
   });
   it("coalesces a copy across dispatch generation and isolates saved intent from acceptance observers", async () => {
+    await metadata.updateMetadata("source", {
+      labels: ["triage"],
+      inboxVisibility: "attention-only",
+    });
     const { supervisor, forkSession } = owner("claude");
     let release!: () => void;
     const barrier = new Promise<void>((resolve) => {
@@ -604,6 +608,10 @@ describe("fork launch settings", () => {
     expect(saved.request?.copy?.title).toBe("Original copy title");
     const reopened = createTestSessionMetadataService(dataDir);
     await reopened.initialize();
+    expect(reopened.getMetadata(one.sessionId)).not.toHaveProperty("labels");
+    expect(reopened.getMetadata(one.sessionId)).not.toHaveProperty(
+      "inboxVisibility",
+    );
     const cold = owner("claude", reopened);
     expect((await cold.supervisor.forkSession({ ...options })).sessionId).toBe(
       one.sessionId,

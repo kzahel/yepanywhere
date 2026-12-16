@@ -97,6 +97,7 @@ export const SESSION_SCOPED_LOCAL_FILES_CAPABILITY =
   SERVER_CAPABILITIES.sessionScopedLocalFiles.name;
 export const SESSION_CREATION_PROVENANCE_CAPABILITY =
   SERVER_CAPABILITIES.sessionCreationProvenance.name;
+export const SESSION_LABELS_CAPABILITY = SERVER_CAPABILITIES.sessionLabels.name;
 export const ACLI_COMMENTARY_RENDERING_CAPABILITY =
   SERVER_CAPABILITIES.acliCommentaryRendering.name;
 export const PROJECT_QUEUE_CAPABILITY = SERVER_CAPABILITIES.projectQueue.name;

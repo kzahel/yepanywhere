@@ -81,6 +81,11 @@ export function productionApiSources(deps: {
       updatedAt: row.updatedAt,
       createdByUser: metadata?.createdByUser,
       apiClient: metadata?.apiClient,
+      labels: metadata?.labels?.length ? metadata.labels : undefined,
+      inboxVisibility:
+        metadata?.inboxVisibility === "default"
+          ? undefined
+          : metadata?.inboxVisibility,
       state:
         deps.sessionState?.(row.sessionId) ??
         (process ? apiSessionState(process) : "not-running"),

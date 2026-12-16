@@ -49,6 +49,8 @@ export function savedCreationView(
       isArchived: stored?.isArchived,
       isStarred: stored?.isStarred,
       creationProvenance: stored?.creationProvenance,
+      labels: stored?.labels,
+      inboxVisibility: stored?.inboxVisibility,
       routerBinding: stored?.routerBinding,
       effectiveLaunchSettings: stored?.effectiveLaunchSettings,
       workingProjectId: stored?.workingProjectId,
@@ -115,6 +117,8 @@ export function creationSessionSummary(
     isArchived: stored?.isArchived,
     isStarred: stored?.isStarred,
     creationProvenance: stored?.creationProvenance,
+    labels: stored?.labels,
+    inboxVisibility: stored?.inboxVisibility,
     creation: row.creation,
   };
 }

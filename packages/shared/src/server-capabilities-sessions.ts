@@ -1,3 +1,4 @@
+import { sessionLabels } from "./server-capabilities-session-labels.js";
 import { ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-antigravity.js";
 import { HOSTED_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-hosted.js";
 import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
@@ -705,6 +706,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
         "Older servers accept but discard unknown create fields and do not return provenance.",
     },
   },
+  sessionLabels,
   sessionContentSearch: {
     id: CAPABILITY_ID_ALLOCATIONS.sessionContentSearch.id,
     name: "session-content-search",

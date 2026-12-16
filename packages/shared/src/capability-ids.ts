@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  sessionLabels: {
+    id: 167,
+    direction: "server",
+    name: "session-labels",
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterAntigravitySessionSwitch: {
     id: 166,
     direction: "server",

@@ -95,6 +95,13 @@ it.each(["superuser", "peer"] as const)(
           ).length,
         );
         if (starts > 1) throw new Error("Scripted queued startup failure");
+        const saved = database
+          .cached("SELECT extra FROM session_metadata WHERE session_id=?")
+          .get<{ extra: string }>(request.publicSessionId!);
+        expect(JSON.parse(saved!.extra)).toMatchObject({
+          labels: ["triage", "agent"],
+          inboxVisibility: "attention-only",
+        });
         options = request;
         const queue = new MessageQueue();
         const incoming = queue.generator();
@@ -200,6 +207,8 @@ it.each(["superuser", "peer"] as const)(
         permissionMode: "bypassPermissions",
         prompt: "/clear",
         apiClient: "learn-harness",
+        labels: [" TRIAGE ", "agent", "triage"],
+        inboxVisibility: "attention-only",
         bootInstructions: { text: "Fixture boot" },
       });
       const creator =

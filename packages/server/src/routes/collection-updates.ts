@@ -47,7 +47,7 @@ export function collectionReadPath(query: string): string {
           "includeStats",
         ]
       : url.pathname === "/inbox"
-        ? ["summaryMode", "projectId"]
+        ? ["summaryMode", "projectId", "includeHidden"]
         : url.pathname === "/projects"
           ? ["summaryMode"]
           : url.pathname === "/project-queue"

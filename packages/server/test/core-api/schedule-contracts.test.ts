@@ -70,6 +70,21 @@ describe("createScheduleRequestSchema", () => {
     expect(parsed.enabled).toBe(true);
   });
 
+  it("keeps normalized labels and visibility on new-session targets", () => {
+    const state = createScheduleRequestSchema.parse({
+      ...recurringJob,
+      target: {
+        ...newSession,
+        labels: [" Review ", "batched", "review"],
+        inboxVisibility: "active-only",
+      },
+    });
+    expect(state.target).toMatchObject({
+      labels: ["review", "batched"],
+      inboxVisibility: "active-only",
+    });
+  });
+
   it("trims name and reason and keeps prompts exact", () => {
     const parsed = createScheduleRequestSchema.parse({
       ...oneShotReminder,

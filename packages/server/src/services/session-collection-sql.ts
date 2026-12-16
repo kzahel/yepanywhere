@@ -71,7 +71,8 @@ export class SessionCollectionSql {
       categorized INTEGER NOT NULL, unread INTEGER NOT NULL, attention INTEGER NOT NULL,
       active INTEGER NOT NULL, live INTEGER NOT NULL, provider TEXT NOT NULL,
       executor TEXT NOT NULL, ordinal INTEGER NOT NULL, native_key TEXT,
-      parent_json TEXT, name_json TEXT NOT NULL, option_visible INTEGER NOT NULL, search_json TEXT NOT NULL, item TEXT NOT NULL);
+      parent_json TEXT, name_json TEXT NOT NULL, option_visible INTEGER NOT NULL, search_json TEXT NOT NULL, item TEXT NOT NULL,
+      inbox_visibility TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_options(project_id TEXT PRIMARY KEY,name_json TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_projects(project_id TEXT PRIMARY KEY,project_path TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_counts (project_id TEXT, provider TEXT, executor TEXT,
@@ -340,7 +341,7 @@ export class SessionCollectionSql {
     // Callers write only rows `matchesRow` reported as changed.
     if (!this.building) this.remove(item.id);
     this.prepare(
-      `INSERT INTO ${this.prefix}_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO ${this.prefix}_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       item.id,
       item.projectId,
@@ -373,6 +374,7 @@ export class SessionCollectionSql {
         ].map((s) => (typeof s === "string" ? s.toLowerCase() : null)),
       ),
       json,
+      item.inboxVisibility ?? "default",
     );
   }
   /** Time changes only rows crossing an archive boundary, never a timer per row. */

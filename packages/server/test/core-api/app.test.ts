@@ -19,6 +19,10 @@ import { PeerAccessManager } from "../../src/peer-api/manager.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import { readServerIdentity } from "../../src/core-api/server-identity.js";
 import { randomUUID } from "node:crypto";
+import {
+  EventBus,
+  type SessionMetadataChangedEvent,
+} from "../../src/watcher/EventBus.js";
 
 import {
   closeTestDiscoveryDatabases,
@@ -85,6 +89,11 @@ it("uses the production authentication and catalog for direct reads, SRP reads, 
     const metadata = createTestSessionMetadataService(dataDir);
     await metadata.initialize();
     await metadata.setProvider("session-0", "claude");
+    const savedLabels = {
+      labels: ["triage"],
+      inboxVisibility: "attention-only" as const,
+    };
+    await metadata.updateMetadata("session-0", savedLabels);
     instance = createApp({
       provider: new ScriptedClaudeProvider(),
       dataDir,
@@ -153,7 +162,7 @@ it("uses the production authentication and catalog for direct reads, SRP reads, 
       );
       expect(response.status).toBe(200);
       expect((await response.json()).items).toMatchObject([
-        { id: "session-0", title: "visible title" },
+        { id: "session-0", title: "visible title", ...savedLabels },
       ]);
       expect(
         (
@@ -239,6 +248,11 @@ it("uses the production authentication and catalog for direct reads, SRP reads, 
       );
       expect(await response.json()).toMatchObject({ state: "accepted" });
     });
+    const detail = await instance.app.request(
+      `/v0/servers/${serverId}/sessions/session-0`,
+      { headers: { Cookie: operatorCookie } },
+    );
+    expect(await detail.json()).toMatchObject(savedLabels);
   } finally {
     await instance?.disposeSessionReaders();
     closeTestDiscoveryDatabases();
@@ -344,6 +358,188 @@ it("requires actual owner proof for peer administration even on an auth-disabled
     await instance?.disposeSessionReaders();
     await manager.close();
     database.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("creates and patches session labels and visibility through the production HTTP routes", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "ya-session-labels-api-"));
+  const bus = new EventBus();
+  const changes: SessionMetadataChangedEvent[] = [];
+  const unsubscribe = bus.subscribe((event) => {
+    if (event.type === "session-metadata-changed") changes.push(event);
+  });
+  let instance: AppResult | undefined;
+  try {
+    const projectPath = join(dataDir, "visible");
+    const projectId = toUrlProjectId(projectPath);
+    await mkdir(projectPath);
+    const projects = new ProjectMetadataService({ dataDir });
+    const metadata = createTestSessionMetadataService(dataDir);
+    const settings = new ServerSettingsService({ dataDir });
+    await Promise.all([
+      projects.initialize(),
+      metadata.initialize(),
+      settings.initialize(),
+    ]);
+    await projects.addProject(projectId, projectPath);
+    await settings.updateSettings({ agentApiManagementEnabled: true });
+    await seedTestCatalog(dataDir, []);
+    instance = createApp({
+      provider: new ScriptedClaudeProvider(),
+      dataDir,
+      projectsDir: join(dataDir, "empty-projects"),
+      sessionMetadataService: metadata,
+      projectMetadataService: projects,
+      serverSettingsService: settings,
+      eventBus: bus,
+      authDisabled: true,
+      externalSessionsEnabled: false,
+    });
+    const { app } = instance;
+    const server = "/v0/servers/self";
+    const sessions = `${server}/sessions`;
+    expect(await (await app.request("/api/version")).json()).toMatchObject({
+      capabilities: expect.arrayContaining(["session-labels"]),
+    });
+    expect(
+      await (await app.request(`${server}/capabilities`)).json(),
+    ).toMatchObject({
+      sessionLabels: true,
+    });
+    const help = await app.request("/v0/help?operation=createSession");
+    expect(await help.text()).toContain("inboxVisibility");
+    const schema = await app.request("/v0/schema?operation=createSession");
+    expect(schema.status).toBe(200);
+    expect(await schema.json()).toMatchObject({
+      paths: {
+        "/v0/servers/{serverId}/sessions": {
+          post: {
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    properties: {
+                      labels: { type: "array", items: { type: "string" } },
+                      inboxVisibility: {
+                        enum: ["default", "active-only", "attention-only"],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const create = (requestId: string, fields: Record<string, unknown>) => {
+      const command = apiCommand({
+        requestId,
+        projectId,
+        provider: "claude",
+        prompt: "Review pending work",
+        ...fields,
+      });
+      return app.request(sessions, {
+        ...command,
+        method: "POST",
+        headers: { ...command.headers, "X-Yep-Anywhere": "true" },
+      });
+    };
+    for (const [index, invalid] of [
+      { labels: ["valid", 1] },
+      { labels: ["invalid label"] },
+      { labels: Array.from({ length: 17 }, (_, i) => `label-${i}`) },
+      { inboxVisibility: "hidden" },
+    ].entries()) {
+      expect((await create(`bad-labels-${index}`, invalid)).status).toBe(400);
+    }
+    const launch = await create("with-labels", {
+      labels: [...Array<string>(17).fill(" Review "), " review ", " Agent "],
+      inboxVisibility: "active-only",
+    });
+    expect(launch.status, await launch.clone().text()).toBe(202);
+    const receipt = await launch.json();
+    const sessionId = await vi.waitFor(async () => {
+      const response = await app.request(`${server}/receipts/${receipt.id}`);
+      const settled = await response.json();
+      expect(settled).toMatchObject({
+        state: "accepted",
+        sessionId: expect.any(String),
+      });
+      return settled.sessionId as string;
+    });
+    const expected = {
+      id: sessionId,
+      labels: ["review", "agent"],
+      inboxVisibility: "active-only",
+    };
+    expect(await (await app.request(sessions)).json()).toMatchObject({
+      items: [expected],
+    });
+    const readDetail = async () => {
+      const response = await app.request(`${sessions}/${sessionId}`);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await readDetail()).toMatchObject(expected);
+
+    const patch = (fields: Record<string, unknown>) =>
+      app.request(`/api/sessions/${sessionId}/metadata`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Yep-Anywhere": "true",
+        },
+        body: JSON.stringify(fields),
+      });
+    const initialChanges = changes.length;
+    expect((await patch({ labels: 9, inboxVisibility: null })).status).toBe(
+      400,
+    );
+    expect((await patch({ labels: [], inboxVisibility: "quiet" })).status).toBe(
+      400,
+    );
+    expect(changes).toHaveLength(initialChanges);
+    expect(await readDetail()).toMatchObject(expected);
+    expect(
+      (
+        await patch({
+          labels: [" Later ", "later"],
+          inboxVisibility: "attention-only",
+        })
+      ).status,
+    ).toBe(200);
+    expect(changes.at(-1)).toMatchObject({
+      sessionId,
+      labels: ["later"],
+      inboxVisibility: "attention-only",
+    });
+    expect(await readDetail()).toMatchObject({
+      labels: ["later"],
+      inboxVisibility: "attention-only",
+    });
+
+    expect(
+      (await patch({ labels: [], inboxVisibility: "default" })).status,
+    ).toBe(200);
+    expect(changes.at(-1)).toMatchObject({
+      sessionId,
+      labels: null,
+      inboxVisibility: null,
+    });
+    const cleared = await readDetail();
+    expect(cleared).not.toHaveProperty("labels");
+    expect(cleared).not.toHaveProperty("inboxVisibility");
+    expect((await patch({ title: "Updated" })).status).toBe(200);
+    expect(changes.at(-1)?.labels).toBeUndefined();
+    expect(changes.at(-1)?.inboxVisibility).toBeUndefined();
+  } finally {
+    unsubscribe();
+    await instance?.disposeSessionReaders();
+    closeTestDiscoveryDatabases();
     await rm(dataDir, { recursive: true, force: true });
   }
 });

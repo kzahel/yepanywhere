@@ -19,6 +19,7 @@ import type {
   ProjectQueueChangedEvent,
   ProjectsChangedEvent,
   SessionCreationProvenance,
+  SessionInboxVisibility,
   SessionCreationStatus,
   ProviderRuntimeStatus,
   PromptSuggestionMode,
@@ -229,6 +230,10 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Updated sidebar category (if changed); null when removed. */
   sidebarCategory?: string | null;
+  /** Null clears the labels. */
+  labels?: string[] | null;
+  /** Null restores default Inbox visibility. */
+  inboxVisibility?: SessionInboxVisibility | null;
   /** Updated interactive Mother link for a YA-owned `/btw` aside. */
   parentSessionId?: string | null;
   /** Explicit meaning of parentSessionId. */

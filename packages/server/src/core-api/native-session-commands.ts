@@ -382,6 +382,8 @@ export function nativeSessionCommandOwner(
                 : {}),
             serviceTier: request.serviceTier,
             apiClient: request.apiClient,
+            labels: request.labels,
+            inboxVisibility: request.inboxVisibility,
             bootInstructions: request.bootInstructions ?? undefined,
             globalInstructions: deps.globalInstructions(),
             recapMode: "off",

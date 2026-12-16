@@ -19,6 +19,7 @@ import type {
   ProviderName,
   RecapMode,
   SessionSandboxEnforcement,
+  SessionInboxVisibility,
   SessionQueuedYaCommand,
   ThinkingConfig,
   UrlProjectId,
@@ -111,6 +112,8 @@ export interface SessionSummary {
   // Metadata fields (added from SessionMetadataService)
   /** Custom title that overrides auto-generated title */
   customTitle?: string;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** Whether the session is archived (hidden from default list) */
   isArchived?: boolean;
   /** Whether the session is starred/favorited */

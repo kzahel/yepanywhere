@@ -2,7 +2,10 @@ import {
   creationCollectionRows,
   creationSessionSummary,
 } from "../sessions/session-creation-view.js";
-import { fromUrlProjectId } from "@yep-anywhere/shared";
+import {
+  fromUrlProjectId,
+  type SessionInboxVisibility,
+} from "@yep-anywhere/shared";
 import { getProjectName } from "../projects/paths.js";
 /**
  * Inbox route - aggregates sessions across all projects into prioritized tiers.
@@ -141,6 +144,8 @@ export interface InboxItem {
   modelConfig?: InboxModelConfig;
   creation?: import("@yep-anywhere/shared").SessionCreationStatus;
   creationProvenance?: import("@yep-anywhere/shared").SessionCreationProvenance;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   nonHumanUserTurn?: import("@yep-anywhere/shared").NonHumanUserTurn | null;
   asyncQuestions?: SessionListSummary["asyncQuestions"];
   sessionId: string;
@@ -185,6 +190,8 @@ interface EnrichedInboxSession {
   nonHumanUserTurn?: InboxItem["nonHumanUserTurn"];
   creation?: InboxItem["creation"];
   creationProvenance?: InboxItem["creationProvenance"];
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   session: SessionListSummary;
   projectName: string;
   pendingInputType?: PendingInputType;
@@ -388,6 +395,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
           hasUnread,
           customTitle: metadata?.customTitle ?? session.customTitle,
           creationProvenance: metadata?.creationProvenance,
+          labels: metadata?.labels,
+          inboxVisibility: metadata?.inboxVisibility,
           isStarred: metadata?.isStarred ?? session.isStarred ?? false,
         });
       }
@@ -431,6 +440,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
           ),
           creation: row.creation,
           creationProvenance: summary.creationProvenance,
+          labels: summary.labels,
+          inboxVisibility: summary.inboxVisibility,
           customTitle: summary.customTitle,
           isStarred: summary.isStarred,
           hasUnread: false,
@@ -461,6 +472,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
   routes.get("/", async (c) => {
     const now = Date.now();
     const filterProjectId = c.req.query("projectId");
+    const hidden = c.req.query("includeHidden");
+    const includeHidden = hidden === "1" || hidden === "true";
 
     // Only the walk is retained. Tier membership is a wall-clock decision —
     // 30 minutes, 8 hours, 24 hours — so retaining a tiered response would
@@ -475,6 +488,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             projectId: filterProjectId,
             accessibleProjectIds: accessibleProjectIdsForRequest(c),
             queueIds: [...activeProjectQueueSessionIds],
+            includeHidden,
             now,
           })
         : undefined;
@@ -504,6 +518,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             hasUnread: item.hasUnread,
             customTitle: item.customTitle,
             creationProvenance: item.creationProvenance,
+            labels: item.labels,
+            inboxVisibility: item.inboxVisibility,
             creation: item.creation,
             nonHumanUserTurn: item.nonHumanUserTurn,
             isStarred: item.isStarred,
@@ -550,6 +566,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
         updatedAt: item.session.updatedAt,
         customTitle: item.customTitle,
         creationProvenance: item.creationProvenance,
+        labels: item.labels,
+        inboxVisibility: item.inboxVisibility,
         creation: item.creation,
         isStarred: item.isStarred,
         pendingInputType: item.pendingInputType,
@@ -575,6 +593,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     // Tier 2: active - live sessions and sessions with pending Project Queue work
     for (const item of allSessions) {
       if (assignedSessionIds.has(item.session.id)) continue;
+      if (!includeHidden && item.inboxVisibility === "attention-only") continue;
       if (
         item.activity === "in-turn" ||
         activeProjectQueueSessionIds.has(item.session.id)
@@ -584,8 +603,14 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       }
     }
 
+    const recentCandidates = includeHidden
+      ? allSessions
+      : allSessions.filter(
+          (item) => (item.inboxVisibility ?? "default") === "default",
+        );
+
     // Tier 3: recentActivity - updated in last 30 minutes
-    for (const item of allSessions) {
+    for (const item of recentCandidates) {
       if (assignedSessionIds.has(item.session.id)) continue;
       const updatedAt = new Date(item.session.updatedAt).getTime();
       if (now - updatedAt <= THIRTY_MINUTES_MS) {
@@ -595,7 +620,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     }
 
     // Tier 4: unread8h - unread and updated within 8 hours
-    for (const item of allSessions) {
+    for (const item of recentCandidates) {
       if (assignedSessionIds.has(item.session.id)) continue;
       if (item.hasUnread) {
         const updatedAt = new Date(item.session.updatedAt).getTime();
@@ -607,7 +632,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     }
 
     // Tier 5: unread24h - unread and updated within 24 hours
-    for (const item of allSessions) {
+    for (const item of recentCandidates) {
       if (assignedSessionIds.has(item.session.id)) continue;
       if (item.hasUnread) {
         const updatedAt = new Date(item.session.updatedAt).getTime();

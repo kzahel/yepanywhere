@@ -500,6 +500,27 @@ Optional `apiClient` names the calling program, and optional
 `bootInstructions` replaces the operator's user-level instructions and user
 skills for Claude and Codex; both are fixed for the session's life. Their
 contract is [session boot instructions](session-boot-instructions.md).
+
+Optional `labels` and `inboxVisibility` are saved with the session before
+provider launch. Labels are strings trimmed and lowercased, must match
+`^[a-z0-9][a-z0-9._-]{0,31}$`, and are deduplicated in first-occurrence order
+with a limit of 16 unique labels. Visibility accepts `default`,
+`active-only`, and `attention-only`. Invalid values return HTTP 400. Omit
+labels or send `[]` for no labels. Omit visibility or send `default` for
+normal [Inbox tiering](inbox.md#session-labels-and-inbox-visibility).
+
+Session list and detail reads return nonempty `labels` and non-default
+`inboxVisibility`. Missing fields mean no labels and default visibility.
+New-session schedule targets accept the same optional fields, and existing
+schedules retain their behavior. Resumes preserve the saved fields. Forks and
+clones start without inherited fields.
+
+Check `GET /v0/servers/{serverId}/capabilities` for `sessionLabels: true` on
+the target before sending either field in a create request or schedule
+target. Omit both fields when the target omits the flag, since older targets
+validate request fields strictly. This contract is also advertised in
+`/api/version` as `session-labels` (capability ID 167, introduced in 0.15.2).
+
 Blank creation, remote executors, worktree/cloning policy, managed delegation,
 terminal execution and provider upgrades are outside this slice. Global agent
 context and native launch ownership/admission remain shared with existing YA

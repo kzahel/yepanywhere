@@ -388,6 +388,8 @@ export function registerSessionDetailSubresourceRoutes(
         forkedFromSessionId:
           metadata?.forkedFromSessionId ?? sessionSummary?.forkedFromSessionId,
         creationProvenance: metadata?.creationProvenance,
+        labels: metadata?.labels,
+        inboxVisibility: metadata?.inboxVisibility,
         creation: creationStatusForSession(
           deps.sessionMetadataService,
           sessionId,

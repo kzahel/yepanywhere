@@ -471,6 +471,8 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
         parentSessionKind,
         forkedFromSessionId,
         creationProvenance: metadata?.creationProvenance,
+        labels: metadata?.labels,
+        inboxVisibility: metadata?.inboxVisibility,
       };
     });
   }

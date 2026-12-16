@@ -881,6 +881,8 @@ export function registerSessionDetailRoute(
             parentSessionKind: metadata?.parentSessionKind,
             forkedFromSessionId: metadata?.forkedFromSessionId,
             creationProvenance: metadata?.creationProvenance,
+            labels: metadata?.labels,
+            inboxVisibility: metadata?.inboxVisibility,
             creation: creationStatusForSession(
               deps.sessionMetadataService,
               sessionId,
@@ -1386,6 +1388,8 @@ export function registerSessionDetailRoute(
         forkedFromSessionId:
           metadata?.forkedFromSessionId ?? session.forkedFromSessionId,
         creationProvenance: metadata?.creationProvenance,
+        labels: metadata?.labels,
+        inboxVisibility: metadata?.inboxVisibility,
         creation: creationStatusForSession(
           deps.sessionMetadataService,
           sessionId,

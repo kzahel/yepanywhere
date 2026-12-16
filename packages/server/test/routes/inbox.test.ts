@@ -1,4 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  toUrlProjectId,
+  type SessionInboxVisibility,
+} from "@yep-anywhere/shared";
+import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
+import { closeTestDiscoveryDatabases } from "../utils/session-metadata-database.js";
 import type {
   ProjectQueueItemSummary,
   ProviderRuntimeStatus,
@@ -186,6 +195,157 @@ describe("Inbox Routes", () => {
     expect(response.status).toBe(200);
     return response.json();
   }
+
+  it.each([false, true])(
+    "filters visibility before tier limits (retained=%s)",
+    async (retained) => {
+      const projectId = toUrlProjectId("/fixture/inbox");
+      const project = createProject(projectId, "inbox", "/sessions/inbox");
+      const sessions: SessionSummary[] = [];
+      const add = (
+        id: string,
+        updatedAt: string,
+        visibility?: SessionInboxVisibility,
+      ) => {
+        sessions.push(createSession(id, projectId, updatedAt));
+        if (visibility)
+          metadataMap.set(id, {
+            labels: ["triage"],
+            inboxVisibility: visibility,
+          });
+        unreadMap.set(id, true);
+      };
+      add("needs-attention", hoursAgo(25), "attention-only");
+      processMap.set("needs-attention", {
+        getPendingInputRequest: () => ({ type: "tool-approval" }),
+        state: { type: "waiting-input" },
+      });
+      for (const [id, visibility] of [
+        ["active-visible", "active-only"],
+        ["active-hidden", "attention-only"],
+      ] as const) {
+        add(id, minutesAgo(3), visibility);
+        processMap.set(id, {
+          getPendingInputRequest: () => null,
+          state: { type: "in-turn" },
+        });
+      }
+      for (const [id, visibility] of [
+        ["queue-visible", "active-only"],
+        ["queue-hidden", "attention-only"],
+      ] as const) {
+        add(id, hoursAgo(25), visibility);
+        projectQueueItems.push(
+          createExistingSessionProjectQueueItem(id, projectId, id),
+        );
+      }
+      for (const [tier, visibleAt, hiddenAt] of [
+        ["recentActivity", minutesAgo(15), minutesAgo(5)],
+        ["unread8h", hoursAgo(3), hoursAgo(1)],
+        ["unread24h", hoursAgo(15), hoursAgo(10)],
+      ] as const) {
+        add(`${tier}-default`, visibleAt);
+        for (let i = 0; i < 25; i++)
+          add(
+            `${tier}-hidden-${i}`,
+            hiddenAt,
+            i % 2 ? "attention-only" : "active-only",
+          );
+      }
+      add("archived", minutesAgo(1), "attention-only");
+      metadataMap.set("archived", {
+        isArchived: true,
+        inboxVisibility: "attention-only",
+      });
+      vi.mocked(mockScanner.listProjects).mockResolvedValue([project]);
+      sessionsByDir.set(project.sessionDir, sessions);
+
+      const dir = retained
+        ? await mkdtemp(join(tmpdir(), "ya-inbox-labels-"))
+        : undefined;
+      const collections = dir
+        ? await seedRetainedCollection(
+            dir,
+            sessions.map((session) => ({
+              catalogFamily: "claude",
+              storeKey: "store",
+              sessionId: session.id,
+              projectId,
+              projectPath: "/fixture/inbox",
+              projectIdentityKey: "/fixture/inbox",
+              updatedAt: session.updatedAt,
+              title: session.title,
+              fidelity: "head",
+              sourceVersion: "v1",
+              location: { kind: "provider", recordId: session.id },
+            })),
+          )
+        : undefined;
+      try {
+        const inbox = createInboxRoutes({
+          scanner: mockScanner,
+          readerFactory: mockReaderFactory,
+          supervisor: mockSupervisor,
+          notificationService: mockNotificationService,
+          sessionIndexService: mockSessionIndexService,
+          sessionMetadataService: mockSessionMetadataService,
+          projectQueueService: mockProjectQueueService,
+          retainedCollections: collections,
+        });
+        const read = async (includeHidden = ""): Promise<InboxResponse> => {
+          const response = await inbox.request(
+            `/?summaryMode=${retained ? "retained" : "full"}&includeHidden=${includeHidden}`,
+          );
+          expect(response.status).toBe(200);
+          return response.json();
+        };
+        const visible = await read();
+        expect(visible.needsAttention).toMatchObject([
+          {
+            sessionId: "needs-attention",
+            labels: ["triage"],
+            inboxVisibility: "attention-only",
+          },
+        ]);
+        expect(visible.active.map((item) => item.sessionId)).toEqual([
+          "active-visible",
+          "queue-visible",
+        ]);
+        for (const tier of ["recentActivity", "unread8h", "unread24h"] as const)
+          expect(visible[tier].map((item) => item.sessionId)).toEqual([
+            `${tier}-default`,
+          ]);
+
+        const all = await read("1");
+        expect(all.needsAttention).toEqual(visible.needsAttention);
+        expect(all.active.map((item) => item.sessionId).sort()).toEqual([
+          "active-hidden",
+          "active-visible",
+          "queue-hidden",
+          "queue-visible",
+        ]);
+        for (const tier of [
+          "recentActivity",
+          "unread8h",
+          "unread24h",
+        ] as const) {
+          expect(all[tier]).toHaveLength(20);
+          expect(
+            all[tier].every((item) =>
+              item.sessionId.startsWith(`${tier}-hidden-`),
+            ),
+          ).toBe(true);
+        }
+        expect((await read("true")).active).toEqual(all.active);
+      } finally {
+        await collections?.dispose();
+        if (dir) {
+          closeTestDiscoveryDatabases();
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    },
+  );
 
   describe("tier categorization", () => {
     it("overlays applied model settings without promoting list summaries or scanning detail", async () => {

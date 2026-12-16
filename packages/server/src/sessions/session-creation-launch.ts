@@ -2,6 +2,8 @@ import {
   RECAP_MODES,
   PROMPT_SUGGESTION_MODES,
   SESSION_SANDBOX_LEVELS,
+  parseSessionInboxVisibility,
+  parseSessionLabels,
 } from "@yep-anywhere/shared";
 import type { ModelSettings } from "../supervisor/SessionActivationCoordinator.js";
 import {
@@ -35,6 +37,8 @@ export type CreationLaunchSnapshot = Pick<
   | "sandboxNetworkFirewall"
   | "sandboxStateKey"
   | "apiClient"
+  | "labels"
+  | "inboxVisibility"
   | "bootInstructions"
 > & {
   schemaVersion: 1;
@@ -139,6 +143,11 @@ export function snapshotCreationLaunch(
   }
   const apiClient = parseApiClient(input.apiClient);
   if (apiClient) result.apiClient = apiClient;
+  const labels = parseSessionLabels(input.labels);
+  if (labels?.length) result.labels = labels;
+  const inboxVisibility = parseSessionInboxVisibility(input.inboxVisibility);
+  if (inboxVisibility && inboxVisibility !== "default")
+    result.inboxVisibility = inboxVisibility;
   const bootInstructions = parseBootInstructions(input.bootInstructions);
   if (bootInstructions) result.bootInstructions = bootInstructions;
   if (input.sandboxLevel !== undefined) {

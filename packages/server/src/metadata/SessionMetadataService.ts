@@ -23,6 +23,7 @@ import {
   type RecapMode,
   type SessionClearloopJob,
   type SessionCreationProvenance,
+  type SessionInboxVisibility,
   type SessionPendingRewind,
   type SessionRewindRecord,
   type SessionSandboxLevel,
@@ -92,6 +93,8 @@ export interface SessionMetadata {
   createdByUser?: string;
   /** API program that created the session; immutable once saved. */
   apiClient?: string;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** Replacement user-level instructions; immutable once saved. */
   bootInstructions?: BootInstructions;
   /** Retain the acknowledged receipt so replay cannot raise it again. */
@@ -1180,6 +1183,8 @@ export class SessionMetadataService {
       archived?: boolean;
       starred?: boolean;
       sidebarCategory?: string | null;
+      labels?: string[] | null;
+      inboxVisibility?: SessionInboxVisibility | null;
       parentSessionId?: string | null;
       parentSessionKind?: "btw-aside" | null;
       forkedFromSessionId?: string | null;
@@ -1199,18 +1204,15 @@ export class SessionMetadataService {
       if (updates.routerBinding !== undefined)
         result.routerBinding = updates.routerBinding ?? undefined;
 
-      // Handle title
       if (updates.title !== undefined) {
         const trimmedTitle = sanitizeSessionTitle(updates.title);
         result.customTitle = trimmedTitle || undefined;
       }
 
-      // Handle archived
       if (updates.archived !== undefined) {
         result.isArchived = updates.archived || undefined;
       }
 
-      // Handle starred
       if (updates.starred !== undefined) {
         result.isStarred = updates.starred || undefined;
       }
@@ -1218,6 +1220,10 @@ export class SessionMetadataService {
       if (updates.sidebarCategory !== undefined) {
         result.sidebarCategory = updates.sidebarCategory || undefined;
       }
+      const { labels, inboxVisibility } = updates;
+      if (labels !== undefined) result.labels = labels ?? undefined;
+      if (inboxVisibility !== undefined)
+        result.inboxVisibility = inboxVisibility ?? undefined;
 
       if (updates.parentSessionId !== undefined) {
         result.parentSessionId = updates.parentSessionId?.trim() || undefined;
@@ -1311,6 +1317,9 @@ export class SessionMetadataService {
     if (updated.createdByUser) cleaned.createdByUser = updated.createdByUser;
     const apiClient = existing.apiClient ?? updated.apiClient;
     if (apiClient) cleaned.apiClient = apiClient;
+    if (updated.labels?.length) cleaned.labels = updated.labels;
+    if (updated.inboxVisibility && updated.inboxVisibility !== "default")
+      cleaned.inboxVisibility = updated.inboxVisibility;
     const boot = existing.bootInstructions ?? updated.bootInstructions;
     if (boot) cleaned.bootInstructions = boot;
     if (updated.nonHumanUserTurn) {

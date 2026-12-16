@@ -102,6 +102,35 @@ describe("SessionMetadataService", () => {
     expect(service.getMetadata("session-1")?.sidebarCategory).toBeUndefined();
   });
 
+  it("round-trips labels and visibility and clears both representations", async () => {
+    await service.initialize();
+    const stored = {
+      labels: ["triage", "new"],
+      inboxVisibility: "attention-only" as const,
+    };
+    await service.updateMetadata("session-1", stored);
+    await service.updateMetadata("session-1", { starred: true });
+
+    const reopen = async () => {
+      const restored = createTestSessionMetadataService(testDir);
+      await restored.initialize();
+      return restored.getMetadata("session-1");
+    };
+    expect(await reopen()).toMatchObject({ ...stored, isStarred: true });
+    await service.updateMetadata("session-1", {
+      labels: [],
+      inboxVisibility: "default",
+    });
+    expect(await reopen()).toEqual({ isStarred: true });
+
+    await service.updateMetadata("session-1", stored);
+    await service.updateMetadata("session-1", {
+      labels: null,
+      inboxVisibility: null,
+    });
+    expect(await reopen()).toEqual({ isStarred: true });
+  });
+
   describe("initialization", () => {
     it("saves active sessions without serializing the cold metadata corpus", async () => {
       const sessions = Object.fromEntries(

@@ -32,6 +32,7 @@ import {
   scheduleOperations,
 } from "./schedule-contracts.js";
 import { z } from "zod";
+import { SESSION_INBOX_VISIBILITIES } from "@yep-anywhere/shared";
 import { backingStoreSchema } from "./backing-store.js";
 import {
   conversationQuery,
@@ -195,6 +196,8 @@ export const sessionSchema = z.object({
     .string()
     .optional()
     .describe("The apiClient named when this session was created, if any."),
+  labels: z.array(z.string()).optional(),
+  inboxVisibility: z.enum(SESSION_INBOX_VISIBILITIES).optional(),
   state: z
     .string()
     .describe(
@@ -265,6 +268,12 @@ export const capabilitiesSchema = z.object({
   operations: z.array(z.string()),
   peerRouting: z.boolean(),
   peerAuthentication: z.literal("refresh-v1").optional(),
+  sessionLabels: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Supports labels and inboxVisibility on session creation and reads.",
+    ),
 });
 export const accessSchema = z.object({
   principal: principalSchema,
@@ -664,7 +673,7 @@ export const operationDocumentation: Record<
   createSession: {
     summary: "Create a native session with retry identity",
     description:
-      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?}. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and a configured local Claude, Codex or Antigravity harness. Use selection to discover model and router ids (including Antigravity native model IDs and supported thinking levels for both routing=aar and routing=direct). Set routing to "direct" to use the direct login for the requested provider on the target server. Direct cannot be combined with any router fields. An explicit pool or account requires a model from its catalog. With neither choice, a local routed caller on the same provider inherits its pool or account and its model when omitted. A provider mismatch needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
+      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,labels?,inboxVisibility?}. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and a configured local Claude, Codex or Antigravity harness. Use selection to discover model and router ids (including Antigravity native model IDs and supported thinking levels for both routing=aar and routing=direct). Set routing to "direct" to use the direct login for the requested provider on the target server. Direct cannot be combined with any router fields. An explicit pool or account requires a model from its catalog. With neither choice, a local routed caller on the same provider inherits its pool or account and its model when omitted. A provider mismatch needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
     example: "/v0/servers/{serverId}/sessions",
   },
   receipt: {

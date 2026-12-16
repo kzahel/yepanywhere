@@ -165,6 +165,7 @@ export class RetainedSessionQuery {
           Boolean(metadata),
           Boolean(seen),
           NAMED_SIDEBAR_SESSION_RULE,
+          "inbox-visibility-v1",
         ]);
         this.checkpoint = new SessionQueryCheckpoint(
           this.sql.db,
@@ -924,6 +925,7 @@ export class RetainedSessionQuery {
     accessibleProjectIds?: readonly string[];
     queueIds: readonly string[];
     now: number;
+    includeHidden?: boolean;
   }) {
     return this.run(async () => {
       await this.synchronize(options.now);
@@ -933,14 +935,22 @@ export class RetainedSessionQuery {
         limit: 20,
       };
       const queue = JSON.stringify(options.queueIds);
-      const none =
-        "attention=0 AND active=0 AND id NOT IN (SELECT value FROM json_each(?))";
+      const activeVisibility = options.includeHidden
+        ? ""
+        : " AND inbox_visibility != 'attention-only'";
+      const recentVisibility = options.includeHidden
+        ? ""
+        : " AND inbox_visibility = 'default'";
+      const none = `attention=0 AND active=0 AND id NOT IN (SELECT value FROM json_each(?))${recentVisibility}`;
       const active = new Map<string, CollectionStoredRow>();
       for (const row of [
-        ...this.sql.select(query, "attention=0 AND active=1"),
+        ...this.sql.select(
+          query,
+          `attention=0 AND active=1${activeVisibility}`,
+        ),
         ...this.sql.select(
           { ...query, sessionIds: options.queueIds },
-          "attention=0",
+          `attention=0${activeVisibility}`,
         ),
       ])
         active.set(row.id, row);

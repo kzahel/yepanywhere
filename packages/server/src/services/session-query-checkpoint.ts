@@ -87,10 +87,17 @@ export class SessionQueryCheckpoint {
         claim.finalize();
       }
       if (restored)
-        for (const table of Object.keys(TABLES))
+        for (const [table, columns] of Object.entries(TABLES)) {
+          // Restore Inbox visibility from the saved row JSON into the TEMP
+          // column used for filtering.
+          const derived =
+            table === "rows"
+              ? ", COALESCE(json_extract(item, '$.inboxVisibility'), 'default')"
+              : "";
           this.db.exec(
-            `INSERT INTO ${this.prefix}_${table} SELECT * FROM collection_cache_${table}`,
+            `INSERT INTO ${this.prefix}_${table} SELECT ${columns}${derived} FROM collection_cache_${table}`,
           );
+        }
       else
         for (const table of Object.keys(TABLES))
           this.db.exec(`DELETE FROM collection_cache_${table}`);
@@ -115,9 +122,9 @@ export class SessionQueryCheckpoint {
           .cached("SELECT owner FROM collection_checkpoint WHERE id=1")
           .get<{ owner: string }>()?.owner === this.owner;
       if (owned)
-        for (const table of Object.keys(TABLES)) {
+        for (const [table, columns] of Object.entries(TABLES)) {
           this.db.exec(
-            `DELETE FROM collection_cache_${table}; INSERT INTO collection_cache_${table} SELECT * FROM ${this.prefix}_${table}`,
+            `DELETE FROM collection_cache_${table}; INSERT INTO collection_cache_${table} (${columns}) SELECT ${columns} FROM ${this.prefix}_${table}`,
           );
         }
       this.mirrors(true);

@@ -174,6 +174,8 @@ export function registerSessionMetadataRoutes(
         archived: patch.archived,
         starred: patch.starred,
         sidebarCategory: patch.sidebarCategory,
+        labels: patch.labels,
+        inboxVisibility: patch.inboxVisibility,
         parentSessionId: patch.parentSessionId,
         parentSessionKind:
           patch.parentSessionId === undefined

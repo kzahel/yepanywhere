@@ -599,6 +599,11 @@ it("uses publication order when a new native alias precedes an existing public r
 
 it("restores a SQL query checkpoint without rehydrating cold metadata", async () => {
   const f = await fixture(600);
+  const hidden = f.id(0);
+  await f.metadata.updateMetadata(hidden, {
+    labels: ["triage"],
+    inboxVisibility: "active-only",
+  });
   await f.get();
   const expected = await f.get();
   const { retainedSessionQuery, RetainedSessionQuery } = await import(
@@ -623,6 +628,18 @@ it("restores a SQL query checkpoint without rehydrating cold metadata", async ()
     const page = await restored.page({ limit: 10 });
     expect(page.sessions).toEqual(expected.sessions);
     expect(page.stats).toEqual(expected.stats);
+    const inbox = await restored.inbox({ queueIds: [], now: Date.now() });
+    expect(inbox.sessions.some((row) => row.id === hidden)).toBe(false);
+    const includeHidden = await restored.inbox({
+      queueIds: [],
+      now: Date.now(),
+      includeHidden: true,
+    });
+    expect(includeHidden.sessions[0]).toMatchObject({
+      id: hidden,
+      labels: ["triage"],
+      inboxVisibility: "active-only",
+    });
     expect(metadata).not.toHaveBeenCalled();
   } finally {
     restored.dispose();

@@ -471,6 +471,7 @@ export class CoreApi {
             ? operationIds
             : operationIds.filter((id) => !scheduleOperationIds.includes(id)),
           peerRouting: false,
+          sessionLabels: true,
           ...(this.sources.peerAuthentication?.()
             ? { peerAuthentication: "refresh-v1" as const }
             : {}),

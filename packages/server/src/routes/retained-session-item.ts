@@ -83,6 +83,8 @@ export function retainedNativeItem(
     parentSessionKind: metadata?.parentSessionKind,
     forkedFromSessionId: metadata?.forkedFromSessionId,
     creationProvenance: metadata?.creationProvenance,
+    labels: metadata?.labels,
+    inboxVisibility: metadata?.inboxVisibility,
     executor: metadata?.executor,
     ...(row.asyncQuestions ? { asyncQuestions: row.asyncQuestions } : {}),
   };

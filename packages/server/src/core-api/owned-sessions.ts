@@ -42,6 +42,11 @@ export function ownedApiSessions(
         title: metadata?.customTitle ?? info.sessionTitle,
         createdByUser: metadata?.createdByUser,
         apiClient: metadata?.apiClient,
+        labels: metadata?.labels?.length ? metadata.labels : undefined,
+        inboxVisibility:
+          metadata?.inboxVisibility === "default"
+            ? undefined
+            : metadata?.inboxVisibility,
         updatedAt: info.startedAt,
         state: apiSessionState(process),
       };

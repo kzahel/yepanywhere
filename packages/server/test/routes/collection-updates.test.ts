@@ -17,7 +17,10 @@ import {
 } from "../../src/routes/collection-updates.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
-import { closeTestDiscoveryDatabases } from "../utils/session-metadata-database.js";
+import {
+  closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
+} from "../utils/session-metadata-database.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
 import { createInboxRoutes } from "../../src/routes/inbox.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
@@ -259,6 +262,97 @@ it.each([false, true])(
     expect(owner.getStats().views).toBe(0);
   },
 );
+
+it("publishes independent retained Inbox updates for includeHidden subscriptions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "collection-inbox-labels-"));
+  folders.push(dir);
+  const id = "inbox-session";
+  const retained = await seedRetainedCollection(dir, [
+    {
+      catalogFamily: "claude",
+      storeKey: "store",
+      sessionId: id,
+      projectId: toUrlProjectId("/collection/project"),
+      projectPath: "/collection/project",
+      projectIdentityKey: "/collection/project",
+      updatedAt: new Date().toISOString(),
+      title: "Inbox session",
+      fidelity: "head",
+      sourceVersion: "v1",
+      location: { kind: "provider", recordId: id },
+    },
+  ]);
+  collections.push(retained);
+  const metadata = createTestSessionMetadataService(dir);
+  await metadata.initialize();
+  const bus = new EventBus();
+  const owner = new CollectionUpdates(bus);
+  owners.push(owner);
+  const app = new Hono();
+  app.route(
+    "/api/inbox",
+    createInboxRoutes({
+      retainedCollections: retained,
+      sessionMetadataService: metadata,
+      eventBus: bus,
+      scanner: new ProjectScanner({ projectsDir: join(dir, "no-native") }),
+      readerFactory: () => {
+        throw new Error("Inbox subscription entered provider history");
+      },
+    }),
+  );
+  app.get(
+    "/api/activity/collections",
+    createCollectionUpdateStream(owner, (_context, path, signal) =>
+      Promise.resolve(app.request(path, { signal })),
+    ),
+  );
+  const standard = "/inbox?summaryMode=retained";
+  const inclusive = standard + "&includeHidden=1";
+  const response = await app.request(
+    "/api/activity/collections?queries=" +
+      encodeURIComponent(JSON.stringify([standard, inclusive])),
+  );
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  const views = new Map<string, ReturnType<typeof applyCollectionUpdate>>();
+  const readFrame = async () => {
+    const frame = JSON.parse(
+      new TextDecoder().decode((await reader.read()).value!),
+    ) as CollectionUpdate;
+    views.set(
+      frame.query,
+      applyCollectionUpdate(views.get(frame.query), frame),
+    );
+  };
+  try {
+    await readFrame();
+    await readFrame();
+    for (const query of [standard, inclusive])
+      expect(views.get(query)?.body.recentActivity).toMatchObject([
+        { sessionId: id },
+      ]);
+    await metadata.updateMetadata(id, {
+      labels: ["triage"],
+      inboxVisibility: "attention-only",
+    });
+    bus.emit({
+      type: "session-metadata-changed",
+      sessionId: id,
+      labels: ["triage"],
+      inboxVisibility: "attention-only",
+      timestamp: new Date().toISOString(),
+    });
+    await readFrame();
+    await readFrame();
+    expect(views.get(standard)?.body.recentActivity).toEqual([]);
+    expect(views.get(inclusive)?.body.recentActivity).toMatchObject([
+      { sessionId: id, labels: ["triage"], inboxVisibility: "attention-only" },
+    ]);
+  } finally {
+    await reader.cancel();
+  }
+});
 
 it("rejects arbitrary reads and enforces the subscription budget before allocation", () => {
   for (const path of [

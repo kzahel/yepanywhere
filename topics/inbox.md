@@ -100,6 +100,39 @@ The tier order is:
 Each tier is sorted by `updatedAt` descending and capped at 20 items. Archived
 sessions are skipped before tiering.
 
+### Session labels and Inbox visibility
+
+The `session-labels` capability (ID 167, introduced in 0.15.2) adds optional
+`labels` and `inboxVisibility` to session rows and details, including Inbox.
+Missing labels mean an empty list. Missing visibility means `default`.
+
+- `default` allows every tier when the session qualifies.
+- `active-only` allows Needs Attention and Active, including existing-session
+  Project Queue work.
+- `attention-only` allows Needs Attention. Pending tool approvals and user
+  questions qualify for that tier at every visibility.
+
+Both retained and unretained Inbox reads apply visibility before the
+20-item tier caps. `GET /api/inbox?includeHidden=1` (also `true`) uses the usual
+tier rules regardless of visibility. Retained Inbox subscriptions accept the
+same parameter. Archive exclusion, project scoping and tier caps still apply.
+Visibility affects Inbox membership. Labels are metadata and have no effect on
+tiering.
+
+`PUT /api/sessions/:sessionId/metadata` replaces either supplied field and
+preserves omitted fields. Labels are trimmed, lowercased, and deduplicated in
+first-occurrence order. Each label must match `^[a-z0-9][a-z0-9._-]{0,31}$`,
+and at most 16 unique labels are allowed. Invalid values return HTTP 400.
+Send `labels: []` or `null` to clear labels, and `inboxVisibility: "default"`
+or `null` to restore default visibility. The `session-metadata-changed` event
+reports normalized values for supplied fields and `null` for a clear. Rows
+omit cleared fields. Resumes keep saved values, and forks and clones start
+without inherited labels or visibility.
+
+On servers without capability 167, use the existing Inbox query and omit both
+fields from writes. Session rows from those servers use the same defaults as
+older records on servers that support the capability.
+
 **Retained tier selection is SQL-owned; time remains per request.** Retained
 Inbox and global lists share the [collection query owner](session-collection-queries.md).
 It updates affected rows, applies project grants before tier limits and decodes

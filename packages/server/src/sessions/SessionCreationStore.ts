@@ -853,6 +853,10 @@ export class SessionCreationStore {
           ...(request.launch?.apiClient
             ? { apiClient: request.launch.apiClient }
             : {}),
+          ...(request.launch?.labels ? { labels: request.launch.labels } : {}),
+          ...(request.launch?.inboxVisibility
+            ? { inboxVisibility: request.launch.inboxVisibility }
+            : {}),
           ...(request.launch?.bootInstructions
             ? { bootInstructions: request.launch.bootInstructions }
             : {}),

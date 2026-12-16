@@ -25,6 +25,7 @@ import {
   type ProviderName,
   type NonHumanUserTurn,
   type SessionCreationProvenance,
+  type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
@@ -156,6 +157,8 @@ export interface GlobalSessionItem {
   /** Source session whose provider transcript was cloned or forked. */
   forkedFromSessionId?: string;
   creationProvenance?: SessionCreationProvenance;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   creation?: SessionSummary["creation"];
   /** Initial prompt text accepted by YA for new-session recovery/copy. */
   initialPrompt?: string;
@@ -891,6 +894,8 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           parentSessionKind,
           forkedFromSessionId,
           creationProvenance: metadata?.creationProvenance,
+          labels: metadata?.labels,
+          inboxVisibility: metadata?.inboxVisibility,
           clearloop: deps.getClearloopBadge?.(overlaidSession.id),
           initialPrompt: initialPrompt ?? undefined,
           executor,

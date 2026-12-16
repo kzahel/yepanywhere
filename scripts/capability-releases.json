@@ -41,6 +41,7 @@
     "cli-installations": "2026-11-15",
     "project-app-direct-serving": "2026-11-25",
     "codex-cyber-access-daybreak-auto": "2026-12-16",
-    "agent-auth-router-antigravity-session-switch": "2026-12-16"
+    "agent-auth-router-antigravity-session-switch": "2026-12-16",
+    "session-labels": "2026-12-16"
   }
 }

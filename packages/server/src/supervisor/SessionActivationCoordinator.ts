@@ -9,6 +9,7 @@ import {
   type ProviderName,
   type RecapMode,
   type SessionSandboxLevel,
+  type SessionInboxVisibility,
   type ThinkingConfig,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
@@ -106,6 +107,8 @@ export interface ModelSettings {
   sandboxStateKey?: string;
   /** API program creating a new session; a saved value wins at later launches. */
   apiClient?: string;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** A new session's replacement user-level instructions; saved ones win later. */
   bootInstructions?: BootInstructions;
 }

@@ -2,6 +2,7 @@ import type {
   SessionCreationProvenance,
   SessionCreationStatus,
 } from "./session-creation.js";
+import type { SessionInboxVisibility } from "./session-labels.js";
 import type { NativeViewerFields } from "./session-identity.js";
 /**
  * App-specific types that extend SDK types with runtime/computed fields.
@@ -705,6 +706,8 @@ export interface AppSessionSummary
   forkedFromSessionId?: string;
   /** Client-declared creation provenance; absent for older or external sessions. */
   creationProvenance?: SessionCreationProvenance;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** Durable YA startup evidence; absent on legacy/external sessions. */
   creation?: SessionCreationStatus;
   /** Public, immutable account pin. Never contains transport credentials. */
