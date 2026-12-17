@@ -127,6 +127,11 @@ accepted, the common owner/worker queue owns startup, including worker deferral.
 Project Queue completes its item and returns the saved YA session id rather than
 owning another deferred-start/retry lifecycle. Provider-native ids never replace it.
 
+A routed new-session target can save `routerId` with a pool or account. At
+dispatch, YA selects that router even if the default has changed. A routed
+target with no `routerId` uses the default at launch. Existing-session
+targets use their session's pin.
+
 Repeated promotion recovers the existing admission. Confirmed delivery completes
 an interrupted Queue handoff without starting another provider. Unknown native
 effects retain the saved session and refuse initial-input replay. An explicit

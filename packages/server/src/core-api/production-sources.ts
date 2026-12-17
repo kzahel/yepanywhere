@@ -3,7 +3,7 @@ import { createSessionStateSubscriber } from "./session-follow.js";
 import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { describeBackingStore } from "./backing-store.js";
-import { selectionSchema } from "./selection-contracts.js";
+import { selectionSchema, type SelectionQuery } from "./selection-contracts.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
 import { CoreApiError } from "./errors.js";
@@ -71,7 +71,8 @@ export function productionApiSources(deps: {
     >)[];
   supervisor?: Pick<Supervisor, "getProcessForSession">;
   eventBus?: Pick<EventBus, "subscribe"> & Partial<Pick<EventBus, "emit">>;
-  agentAuthRouter?: Pick<AgentAuthRouter, "selection">;
+  agentAuthRouter?: Pick<AgentAuthRouter, "selection"> &
+    Partial<Pick<AgentAuthRouter, "selectionAll">>;
   sessionState?: (sessionId: string) => string;
   ownedSessions?: () => readonly import("./contracts.js").ApiSession[];
   hiddenProjects: NonNullable<CoreApiSources["hiddenProjects"]>;
@@ -270,43 +271,72 @@ export function productionApiSources(deps: {
           catalog,
         });
       }
-      const overview = await deps.agentAuthRouter?.selection(query.provider);
+      const router = deps.agentAuthRouter;
+      if (router && !router.selectionAll) {
+        const overview = await router.selection(query.provider, query.routerId);
+        signal?.throwIfAborted();
+        return selectionSchema.parse({
+          provider: query.provider,
+          routing: "aar",
+          available: !!overview,
+          observedAt: overview?.observedAt ?? observedAt,
+          ...(overview && {
+            ...routerSelectionFeatures(overview),
+            ...routerSelectionChoices(overview, query.provider),
+          }),
+        });
+      }
+
+      const discovery = await router?.selectionAll?.(query.provider);
       signal?.throwIfAborted();
+      const entries = (discovery?.routers ?? []).filter(
+        (entry) =>
+          query.routerId === undefined || query.routerId === entry.routerId,
+      );
+      const reachable = entries.flatMap(({ overview, ...entry }) =>
+        overview ? [{ ...entry, overview }] : [],
+      );
+      const preferred = (
+        reachable.find((entry) => entry.isDefault) ?? reachable[0]
+      )?.overview;
+      const choices = reachable.map(({ routerId, label, overview }) => {
+        const { pools, accounts } = routerSelectionChoices(
+          overview,
+          query.provider,
+        );
+        return {
+          pools: pools.map((pool) => ({
+            ...pool,
+            routerId,
+            routerLabel: label,
+          })),
+          accounts: accounts.map((account) => ({ ...account, routerId })),
+        };
+      });
       return selectionSchema.parse({
         provider: query.provider,
         routing: "aar",
-        available: !!overview,
-        observedAt,
-        ...(overview
-          ? {
+        defaultRouterId: discovery?.defaultRouterId ?? null,
+        available: reachable.length > 0,
+        observedAt: preferred?.observedAt ?? observedAt,
+        ...(preferred && routerSelectionFeatures(preferred)),
+        routers: entries.map(
+          ({ routerId, label, kind, host, isDefault, overview, error }) => ({
+            routerId,
+            label,
+            kind,
+            host,
+            isDefault,
+            error,
+            available: overview !== null,
+            ...(overview && {
               observedAt: overview.observedAt,
-              serviceTierSelection: overview.serviceTierSelection,
-              creditsSelection: overview.creditsSelection,
-              sessionSizeSelection: overview.sessionSizeSelection,
-              policies:
-                overview.policies ??
-                overview.supportedPolicies?.map((id) => ({ id, label: id })),
-              pools: overview.pools.filter(
-                (pool) => pool.provider === query.provider,
-              ),
-              accounts: overview.accounts
-                .filter((account) => account.provider === query.provider)
-                .map(({ quota, creditUse, ...rest }) => {
-                  // Credit fields come only from the sanitized quota read.
-                  const { credits: _raw, ...account } = rest as typeof rest & {
-                    credits?: unknown;
-                  };
-                  const credits = routerCredits(quota);
-                  return {
-                    ...account,
-                    ...(creditUse === "on-request" || creditUse === "blocked"
-                      ? { creditUse }
-                      : {}),
-                    ...(credits ? { credits } : {}),
-                  };
-                }),
-            }
-          : {}),
+              ...routerSelectionFeatures(overview),
+            }),
+          }),
+        ),
+        pools: choices.flatMap(({ pools }) => pools),
+        accounts: choices.flatMap(({ accounts }) => accounts),
       });
     },
     async projects(signal) {
@@ -403,6 +433,42 @@ export function productionApiSources(deps: {
  * outside this server, so a malformed row is dropped instead of failing the
  * whole selection response.
  */
+function routerSelectionFeatures(overview: AgentAuthRouterOverview) {
+  return {
+    serviceTierSelection: overview.serviceTierSelection,
+    creditsSelection: overview.creditsSelection,
+    sessionSizeSelection: overview.sessionSizeSelection,
+    policies:
+      overview.policies ??
+      overview.supportedPolicies?.map((id) => ({ id, label: id })),
+  };
+}
+
+function routerSelectionChoices(
+  overview: AgentAuthRouterOverview,
+  provider: SelectionQuery["provider"],
+) {
+  return {
+    pools: overview.pools.filter((pool) => pool.provider === provider),
+    accounts: overview.accounts
+      .filter((account) => account.provider === provider)
+      .map(({ quota, creditUse, ...rest }) => {
+        // Credit fields come only from the sanitized quota read.
+        const { credits: _raw, ...account } = rest as typeof rest & {
+          credits?: unknown;
+        };
+        const credits = routerCredits(quota);
+        return {
+          ...account,
+          ...(creditUse === "on-request" || creditUse === "blocked"
+            ? { creditUse }
+            : {}),
+          ...(credits ? { credits } : {}),
+        };
+      }),
+  };
+}
+
 function routerCredits(
   quota: AgentAuthRouterOverview["accounts"][number]["quota"],
 ) {

@@ -1,6 +1,8 @@
 # Agent Auth Router
 
-YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux, and a hosted connection on Windows.
+YA supports optional local and hosted HTTPS Agent Auth Router (AAR) connections
+for pinned native Claude, Codex and Antigravity sessions on macOS and Linux.
+Windows supports hosted connections.
 Router-owned pools offer every selection policy the connected AAR lists
 (currently Manual, Round robin, Most remaining and Weekly pace) for new sessions.
 A pool's policy is its default; New Session can choose another router policy or
@@ -40,6 +42,26 @@ The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-r
    If AAR is offline, YA persists `revocation-pending`, blocks new routed
    launches locally, and offers **Finish disconnecting**.
    Already-issued capabilities are not claimed revoked until AAR acknowledges.
+
+## Multiple router connections
+
+The optional `agent-auth-router-multi` capability advertises the owner-only
+`/api/agent-auth-router/connections` namespace. The collection lists saved
+connection statuses and `defaultRouterId`. Its `/recovery` and `/selection`
+reads report each router independently, so an unavailable router can appear
+alongside healthy results. Connection actions use the status row's `id` and
+affect that connection only. An owner can set a label or select a connected
+router as the default. The original router endpoints remain available for
+default-router operations.
+
+For fresh routed launches on `/api/projects/:projectId/session-creations` and
+`/api/session-creations`, supply `routerId` with the pool or account selection.
+Omit it to target the current default router. The same rule applies to the
+pool/account form of `/api/agent-auth-router/sessions/:sessionId/switch`. The
+Direct switch takes only `direct: true`. A router ID is a string of 1–200
+characters with no control characters. Pool and account IDs identify choices
+within their router. An explicit router that is unavailable causes a refusal.
+Resume uses the saved pairing, regardless of the current default.
 
 ## Status and recovery
 
@@ -802,9 +824,9 @@ their meanings.
 ## New Session defaults
 
 Since 2026-10-13, explicit Pool and Router account selections automatically
-save `routerPoolId`, optional `routerAccountId` and optional `routerPolicy` in
-server-owned `newSessionDefaults.providers[provider]`. Choosing Direct clears
-all three. Preferences belong to the connected YA host and provider, shared
+save `routerPoolId`, optional `routerId`, `routerAccountId` and `routerPolicy` in
+server-owned `newSessionDefaults.providers[provider]`. The server keeps
+`routerId` only with a pool. Choosing Direct clears the saved routing choices. Preferences belong to the connected YA host and provider, shared
 across its clients. They do not change existing session pins or API-created
 sessions, and no credential is stored in these defaults.
 
@@ -932,11 +954,10 @@ owner's explicit action, rather than starting background reconnect work.
 A connected router that later answers 401 is shown as removed/revoked and offers
 **Pair again**. This acknowledges the old revocation and creates a distinct
 integration for new sessions. Unreachable routers offer **Check status** and
-keep pins. One router is configured per installation: changing between local
-and hosted, or changing origins, requires Disconnect first. Old sessions retain
-their old router/integration binding and cannot move to a new pairing. Native
-Claude/Codex adapters receive the same per-binding token and `/claude` or
-`/codex` launch URL as before; only the validated origin changes.
+keep pins. Sessions retain their original router and pairing when the owner
+adds another router, changes the default, or pairs the same router again.
+Native Claude/Codex adapters receive a per-binding token and a `/claude` or
+`/codex` launch URL on the router that issued the binding.
 
 Optional capability 162 (`agent-auth-router-hosted`) covers the three hosted
 setup/status/cancel routes and their public status metadata. It is advertised

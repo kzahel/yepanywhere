@@ -4,6 +4,7 @@ import {
   RetryableSessionLaunchError,
   resumeColdWorker,
 } from "./session-worker-launches.js";
+import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
@@ -2785,8 +2786,7 @@ export class Supervisor {
       modelSettings,
     );
     const routed =
-      modelSettings?.routerAccountId ||
-      modelSettings?.routerPoolId ||
+      validateRouterLaunchSelection(modelSettings) ||
       this.sessionMetadataService?.getMetadata(tempSessionId)?.routerBinding;
     if (
       routed &&

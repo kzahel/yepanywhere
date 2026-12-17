@@ -490,8 +490,9 @@ target's `capabilities` and focused schemas for `sessions` and
 
 `switchRouterAccount` uses
 `POST /v0/servers/{serverId}/sessions/{sessionId}/router-account` with an
-`Idempotency-Key` header. Send either `{routerPoolId, routerAccountId}` or
-`{direct: true}`. Pool IDs use lowercase UUID syntax, and account IDs use
+`Idempotency-Key` header. Send either `{routerId?, routerPoolId, routerAccountId}`
+or `{direct: true}`. Omitting `routerId` selects the default router. Pool IDs
+use lowercase UUID syntax, and account IDs use
 1–128 letters, digits, underscores or hyphens. Both body forms reject extra
 fields. The operation uses the same management authority as `stop`. A peer
 needs both `switchRouterAccount` and `session` and access to the session's
@@ -1499,10 +1500,14 @@ to discovery implicitly.
   `operation` is the case-sensitive operation id, not a path alias. The full
   `/v0/schema` remains available; focused selectors serve exactly one operation.
 - `GET /v0/servers/{serverId}/selection?provider=claude|codex` reads AAR launch
-  choices on demand. The default `routing=aar` reports granted pools and their
-  ids, names, account membership, revision and default policy; enabled account
-  descriptors and their model catalogs; router policies; and tier-selection
-  support. `routing=direct` explicitly reads the configured provider catalog
+  choices on demand. The default `routing=aar` lists routers and their
+  availability, `defaultRouterId`, and the granted pools and account catalogs
+  for each reachable router. Pool and account rows include their `routerId`,
+  and pool rows also include `routerLabel`. Use `?routerId=…` to filter to one
+  connected router. An unknown router returns `available=false` and an empty
+  router list. Top-level policy and feature flags describe the requested
+  router, or the reachable default or first reachable router for an unfiltered
+  read. `routing=direct` rejects `routerId` and reads the configured provider catalog
   and its available provenance. Model rows preserve reported effort, thinking,
   fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
@@ -1512,12 +1517,14 @@ to discovery implicitly.
   new identity, credential, administration authority or grant type is added.
   All results are allow-listed projections: socket paths, authentication data,
   pin ids, quota payloads and arbitrary upstream fields are excluded.
-  A disconnected/unconfigured catalog yields `available=false`; discovery
-  errors yield `503 selection_unavailable`, never a direct-login fallback.
+  AAR discovery reports router failures on their own rows and keeps reachable
+  choices available. If no matching router offers the catalog, AAR discovery
+  returns `available=false`.
   Observations may be stale and launch rechecks eligibility and router grants.
-- Creation additionally accepts `routerPoolId`, `routerAccountId`,
-  `routerPolicy` and the app's explicit Claude connector choice. Policy needs a
-  pool; manual selection needs an account. Explicit selection also needs a
+- Creation accepts optional `routerId` with `routerPoolId` or
+  `routerAccountId`. Omission targets the default router for explicit
+  selections. Creation also accepts `routerPolicy` and the explicit Claude
+  connector choice. Policy needs a pool, and manual selection needs an account. Explicit selection also needs a
   model id from that selection's catalog, since the router has no default
   model; without one the receipt fails with `admission_rejected` and a message
   saying to name a model. A project whose directory no longer exists on the
@@ -1525,8 +1532,8 @@ to discovery implicitly.
   project while its transcripts remain. Explicit selection takes precedence
   over caller inheritance and may deliberately select another provider's
   routed pool or account. Without explicit selection, a local routed caller
-  retains its pool/policy or explicit account on the same provider, with its
-  model when omitted. A provider mismatch fails with `admission_rejected` and
+  retains its router and pool/policy or explicit account on the same provider,
+  with its model when omitted. A provider mismatch fails with `admission_rejected` and
   tells the caller how to choose routing for the requested provider. Launches
   without a local router binding use Direct when no routing is specified. V0
   creation ignores the UI's last-used pool. Thinking, tier and permission mode

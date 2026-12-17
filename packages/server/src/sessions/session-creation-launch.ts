@@ -5,6 +5,7 @@ import {
   parseSessionInboxVisibility,
   parseSessionLabels,
 } from "@yep-anywhere/shared";
+import { routerIdError } from "../services/router-launch-selection.js";
 import type { ModelSettings } from "../supervisor/SessionActivationCoordinator.js";
 import {
   parseApiClient,
@@ -16,6 +17,7 @@ export type CreationLaunchSnapshot = Pick<
   ModelSettings,
   | "model"
   | "clientName"
+  | "routerId"
   | "routerAccountId"
   | "routerPoolId"
   | "routerPolicy"
@@ -69,6 +71,8 @@ export function snapshotCreationLaunch(
     input.resumeDropsTurn !== undefined
   )
     throw new Error("New session creation cannot contain resume options");
+  const routerError = routerIdError(input);
+  if (routerError) throw new Error(routerError);
   const result: CreationLaunchSnapshot = { schemaVersion: 1 };
   if (input.runtimeOwner !== undefined) {
     if (input.runtimeOwner !== "local" && input.runtimeOwner !== "host")
@@ -78,6 +82,7 @@ export function snapshotCreationLaunch(
   for (const key of [
     "model",
     "clientName",
+    "routerId",
     "routerAccountId",
     "routerPoolId",
     "routerPolicy",

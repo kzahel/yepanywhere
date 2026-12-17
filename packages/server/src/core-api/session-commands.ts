@@ -752,6 +752,9 @@ export class SessionCommands {
           "direct" in request
             ? null
             : {
+                ...(request.routerId !== undefined
+                  ? { routerId: request.routerId }
+                  : {}),
                 poolId: request.routerPoolId,
                 accountId: request.routerAccountId,
               },

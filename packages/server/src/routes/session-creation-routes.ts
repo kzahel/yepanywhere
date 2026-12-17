@@ -22,6 +22,7 @@ import {
   routerCreditsError,
   routerSessionSizeError,
 } from "./session-launch-request.js";
+import { routerIdError } from "../services/router-launch-selection.js";
 import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
 import type { UserMessage } from "../sdk/types.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
@@ -142,6 +143,7 @@ export function registerSessionCreationRoutes(
 
     const modeError =
       permissionModeError(body.mode) ??
+      routerIdError(body) ??
       routerCreditsError(body) ??
       routerSessionSizeError(body);
     if (modeError) {
@@ -230,6 +232,7 @@ export function registerSessionCreationRoutes(
         effort,
         providerName: body.provider,
         routerAccountId: body.routerAccountId,
+        routerId: body.routerId,
         routerPoolId: body.routerPoolId,
         routerPolicy: body.routerPolicy,
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,
@@ -304,6 +307,7 @@ export function registerSessionCreationRoutes(
 
     const modeError =
       permissionModeError(body.mode) ??
+      routerIdError(body) ??
       routerCreditsError(body) ??
       routerSessionSizeError(body);
     if (modeError) {
@@ -377,6 +381,7 @@ export function registerSessionCreationRoutes(
         effort,
         providerName: body.provider,
         routerAccountId: body.routerAccountId,
+        routerId: body.routerId,
         routerPoolId: body.routerPoolId,
         routerPolicy: body.routerPolicy,
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,

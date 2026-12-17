@@ -478,14 +478,15 @@ export function createProcessesRoutes(deps: ProcessesDeps): Hono {
       return c.json({ error: "Process not found" }, 404);
     }
 
-    const routed = Boolean(
-      deps.sessionMetadataService?.getMetadata(process.sessionId)
-        ?.routerBinding,
-    );
+    const routerBinding = deps.sessionMetadataService?.getMetadata(
+      process.sessionId,
+    )?.routerBinding;
     const [models, serviceTierSelection] = await Promise.all([
       process.supportedModels(),
-      routed
-        ? (deps.agentAuthRouter?.supportsServiceTierSelection() ?? false)
+      routerBinding
+        ? (deps.agentAuthRouter?.supportsServiceTierSelection(
+            routerBinding.routerId,
+          ) ?? false)
         : undefined,
     ]);
     if (models !== null) {

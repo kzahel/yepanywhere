@@ -1382,6 +1382,7 @@ function routerSelection(
   target: Extract<ProjectQueueTarget, { type: "new-session" }>,
 ): Partial<ModelSettings> {
   return {
+    ...(target.routerId !== undefined ? { routerId: target.routerId } : {}),
     ...(target.routerPoolId ? { routerPoolId: target.routerPoolId } : {}),
     ...(target.routerAccountId
       ? { routerAccountId: target.routerAccountId }

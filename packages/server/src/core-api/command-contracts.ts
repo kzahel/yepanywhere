@@ -6,7 +6,7 @@ import {
   SESSION_LABEL_PATTERN,
 } from "@yep-anywhere/shared";
 import { attachmentIds } from "./attachment-contracts.js";
-import { selectableProvider } from "./selection-contracts.js";
+import { routerIdSchema, selectableProvider } from "./selection-contracts.js";
 import {
   API_CLIENT_PATTERN,
   BOOT_INSTRUCTIONS_MAX_CHARACTERS,
@@ -76,7 +76,12 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
+        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerId, routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
+      ),
+    routerId: routerIdSchema
+      .optional()
+      .describe(
+        "Router for an explicit pool or account. Omit to use the target server's default router.",
       ),
     routerPoolId: z
       .string()
@@ -180,13 +185,20 @@ export const createSessionRequest = z
   .refine(
     (body) =>
       body.routing !== "direct" ||
-      (body.routerPoolId === undefined &&
+      (body.routerId === undefined &&
+        body.routerPoolId === undefined &&
         body.routerAccountId === undefined &&
         body.routerPolicy === undefined &&
         body.routerClaudeAiConnectors === undefined &&
         body.routerAllowCredits === undefined &&
         body.routerSessionSize === undefined),
     "Direct routing cannot be combined with router fields",
+  )
+  .refine(
+    (body) =>
+      body.routerId === undefined ||
+      !!(body.routerPoolId || body.routerAccountId),
+    "routerId requires routerPoolId or routerAccountId",
   )
   .refine(
     (body) => !body.routerPolicy || !!body.routerPoolId,

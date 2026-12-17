@@ -3,6 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hono } from "hono";
+import type { AgentAuthRouterStatus } from "@yep-anywhere/shared";
+import { createAgentAuthRouterRoutes } from "../src/routes/agent-auth-router.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AgentAuthRouter,
@@ -24,6 +27,26 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   closeTestDiscoveryDatabases();
 });
+
+function routerHttp(router: AgentAuthRouter) {
+  const app = new Hono().route("/api", createAgentAuthRouterRoutes(router));
+  const request = (path: string, method = "GET", body?: object) =>
+    app.request(`/api/agent-auth-router/connections${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const json = async <T = unknown>(
+    path: string,
+    method?: string,
+    body?: object,
+  ): Promise<T> => {
+    const response = await request(path, method, body);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return response.json();
+  };
+  return { app, request, json };
+}
 
 async function tlsFixture() {
   const root = await mkdtemp(join(tmpdir(), "ya-router-multi-"));
@@ -250,9 +273,11 @@ describe.skipIf(process.platform === "win32")(
       await expect(
         router.connect(first.socketPath, { connectionId: b.id }),
       ).rejects.toMatchObject({ status: 409 });
-      await expect(
-        router.connect(undefined, { connectionId: b.id }),
-      ).resolves.toMatchObject({ id: b.id, routerId: "replacement" });
+      expect(
+        await routerHttp(router).json("/local", "POST", {
+          connectionId: b.id,
+        }),
+      ).toMatchObject({ id: b.id, routerId: "replacement" });
       expect(alias.requests.every((r) => r.path === "/v1/info")).toBe(true);
     });
   },
@@ -267,10 +292,19 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
       const first = await hosted("first");
       const second = await hosted("second");
       const alias = await hosted("first");
-      const a = await router.connect(local.socketPath);
+      const http = routerHttp(router);
+      const a = await http.json<AgentAuthRouterStatus>("/local", "POST", {
+        socketPath: local.socketPath,
+      });
       const [b, c] = await Promise.all([
-        router.connectHosted(first.origin, "YA pairing", "  Pe\u0000rsonal  "),
-        router.connectHosted(second.origin),
+        http.json<AgentAuthRouterStatus>("/hosted", "POST", {
+          url: first.origin,
+          name: "YA pairing",
+          label: "  Pe\u0000rsonal  ",
+        }),
+        http.json<AgentAuthRouterStatus>("/hosted", "POST", {
+          url: second.origin,
+        }),
       ]);
       expect(a).toMatchObject({ label: "Local router", isDefault: true });
       expect(b).toMatchObject({
@@ -287,10 +321,64 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
         status: 409,
       });
       expect(alias.count("/v1/pair")).toBe(0);
-      await expect(router.setDefaultRouter(c.id!)).resolves.toMatchObject({
-        routerId: "second",
-        isDefault: true,
+      expect(
+        await http.json(`/${c.id}`, "PATCH", {
+          label: "Work",
+          isDefault: true,
+        }),
+      ).toMatchObject({ routerId: "second", label: "Work", isDefault: true });
+      expect(await http.json("")).toMatchObject({
+        defaultRouterId: "second",
+        routers: expect.arrayContaining([
+          expect.objectContaining({ id: a.id }),
+          expect.objectContaining({ id: b.id }),
+          expect.objectContaining({ id: c.id, isDefault: true }),
+        ]),
       });
+      const legacy = await http.app.request("/api/agent-auth-router");
+      expect(await legacy.json()).toMatchObject({ id: c.id, label: "Work" });
+      for (const body of [
+        {},
+        { label: "x".repeat(201) },
+        { label: null, isDefault: false },
+      ])
+        expect((await http.request(`/${c.id}`, "PATCH", body)).status).toBe(
+          400,
+        );
+      expect(
+        await http.json(`/${c.id}`, "PATCH", { label: null }),
+      ).toMatchObject({
+        label: new URL(second.origin).host,
+      });
+      await http.json(`/${b.id}/overview`, "POST", { model: "fixture-model" });
+      const refreshed = await http.json(`/${b.id}/overview/refresh`, "POST", {
+        accountId: "account",
+      });
+      expect(refreshed).toMatchObject({ accounts: [first.account] });
+      expect(first.requests).toEqual(
+        expect.arrayContaining([
+          { path: "/v1/overview", body: { model: "fixture-model" } },
+          { path: "/v1/overview/refresh", body: { accountId: "account" } },
+        ]),
+      );
+      expect(second.count("/v1/overview")).toBe(0);
+      expect(second.count("/v1/overview/refresh")).toBe(0);
+      const pool = {
+        id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        revision: 1,
+        name: "Team",
+        provider: "codex",
+        policy: "manual",
+        accountIds: ["account"],
+      };
+      await http.json(`/${b.id}/pools/save`, "POST", pool);
+      await http.json(`/${b.id}/pools/remove`, "POST", {
+        id: pool.id,
+        revision: pool.revision,
+      });
+      expect(first.count("/v1/pools/save")).toBe(1);
+      expect(first.count("/v1/pools/remove")).toBe(1);
+      expect(second.count("/v1/pools/save")).toBe(0);
       await expect(
         router.renameConnection("first", "x".repeat(90)),
       ).resolves.toMatchObject({ label: "x".repeat(80) });
@@ -306,13 +394,39 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
       });
       expect(await router.supportsServiceTierSelection()).toBe(true);
       expect(await router.supportsServiceTierSelection("first")).toBe(false);
+      first.blocked.set("/v1/selection", Promise.resolve(false));
+      first.blocked.set("/v1/accounts", Promise.resolve(false));
+      const [selection, recovery] = await Promise.all([
+        http.json("/selection", "POST", { provider: "codex" }),
+        http.json("/recovery"),
+      ]);
+      expect(selection).toMatchObject({
+        defaultRouterId: "second",
+        routers: expect.arrayContaining([
+          expect.objectContaining({
+            routerId: "first",
+            overview: null,
+            error: expect.objectContaining({ code: "unavailable" }),
+          }),
+          expect.objectContaining({
+            routerId: "second",
+            overview: expect.objectContaining({ accounts: [second.account] }),
+          }),
+        ]),
+      });
+      expect(recovery).toMatchObject({
+        routers: expect.arrayContaining([
+          expect.objectContaining({ routerId: "first", reachable: false }),
+          expect.objectContaining({ routerId: "second", reachable: true }),
+        ]),
+      });
       await router.close();
       const restarted = new AgentAuthRouter(root);
       cleanups.push(() => restarted.close());
       expect(restarted.summaries().defaultRouterId).toBe("second");
       await restarted.disconnect();
       expect(restarted.summary().id).toBe(a.id);
-      await restarted.disconnect(a.id);
+      await routerHttp(restarted).json(`/${a.id}/disconnect`, "POST");
       expect(restarted.summary().id).toBe(b.id);
       await restarted.disconnect("first");
       expect(restarted.summaries()).toMatchObject({
@@ -344,8 +458,10 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     const pendingRetry = await restarted.connectHosted(second.origin);
     expect(pendingRetry.id).toBe(b.id);
     vi.setSystemTime(Date.now() + 60_001);
-    await restarted.pairingStatus(b.id);
-    expect(restarted.summary(b.id).pairingExpired).toBe(true);
+    const http = routerHttp(restarted);
+    expect(await http.json(`/${b.id}/pairing`)).toMatchObject({
+      pairingExpired: true,
+    });
     second.state.dropped = true;
     const retry = await restarted.connectHosted(
       second.origin,
@@ -354,8 +470,9 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     );
     expect(retry.id).not.toBe(b.id);
     expect(retry.label).toBe("Retried");
-    await restarted.cancelPairing(retry.id);
-    expect(restarted.summary(retry.id).state).toBe("revocation-pending");
+    expect(await http.json(`/${retry.id}/cancel`, "POST")).toMatchObject({
+      state: "revocation-pending",
+    });
     second.state.approved = true;
     await restarted.pairingStatus(retry.id);
     expect(second.state.revoked).toBe(true);

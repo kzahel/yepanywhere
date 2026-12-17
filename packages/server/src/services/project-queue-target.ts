@@ -7,6 +7,7 @@ import {
   type ShowThinking,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
+import { isRouterId } from "./router-launch-selection.js";
 
 /**
  * Validation of a Project Queue item's target (topics/project-queue.md),
@@ -106,6 +107,7 @@ function optionalSandboxNetworkFirewall(
 }
 
 const ROUTER_TARGET_FIELDS = [
+  "routerId",
   "routerPoolId",
   "routerAccountId",
   "routerPolicy",
@@ -138,6 +140,15 @@ function optionalRouterSelection(
   ) {
     throw new ProjectQueueValidationError("target.routerAccountId is invalid");
   }
+  const routerId = raw.routerId;
+  if (
+    routerId !== undefined &&
+    (!isRouterId(routerId) || !(routerPoolId || routerAccountId))
+  ) {
+    throw new ProjectQueueValidationError(
+      "target.routerId requires a valid router id and a pool or account",
+    );
+  }
   const routerPolicy = optionalString(raw.routerPolicy, "target.routerPolicy");
   if (
     routerPolicy !== undefined &&
@@ -157,6 +168,7 @@ function optionalRouterSelection(
     );
   }
   return {
+    ...(routerId !== undefined ? { routerId } : {}),
     ...(routerPoolId ? { routerPoolId } : {}),
     ...(routerAccountId ? { routerAccountId } : {}),
     ...(routerPolicy ? { routerPolicy } : {}),

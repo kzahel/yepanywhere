@@ -1,10 +1,18 @@
 import { z } from "zod";
+import { isRouterId } from "../services/router-launch-selection.js";
+
+export const routerIdSchema = z.string().min(1).max(200).refine(isRouterId);
 
 export const selectableProvider = z.enum(["claude", "codex", "antigravity"]);
 
 export const selectionQuery = z
   .object({
     provider: selectableProvider.describe("Configured launch harness."),
+    routerId: routerIdSchema
+      .optional()
+      .describe(
+        "Filter AAR discovery to this router. Omit to see all routers.",
+      ),
     routing: z
       .enum(["direct", "aar"])
       .default("aar")
@@ -12,7 +20,11 @@ export const selectionQuery = z
         "Choose the catalog to inspect. AAR is the default; direct explicitly reads the host provider's catalog. Neither launches a session.",
       ),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ routing, routerId }) => routing === "aar" || routerId === undefined,
+    "routerId requires AAR routing",
+  );
 
 /** Public launch choices only: never forward arbitrary provider/router fields. */
 export const selectionModelSchema = z.object({
@@ -46,6 +58,13 @@ export const selectionModelSchema = z.object({
     )
     .optional(),
 });
+const routerSelectionCapabilities = {
+  serviceTierSelection: z.boolean().optional(),
+  creditsSelection: z.boolean().optional(),
+  sessionSizeSelection: z.boolean().optional(),
+  policies: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
+};
+
 export const selectionSchema = z.object({
   provider: selectableProvider,
   routing: z.enum(["direct", "aar"]),
@@ -53,6 +72,22 @@ export const selectionSchema = z.object({
     .boolean()
     .describe("Discovery availability, not a launch/authentication guarantee."),
   observedAt: z.string(),
+  defaultRouterId: z.string().nullable().optional(),
+  routers: z
+    .array(
+      z.object({
+        routerId: z.string(),
+        label: z.string(),
+        kind: z.enum(["local", "hosted"]),
+        host: z.string().optional(),
+        isDefault: z.boolean(),
+        available: z.boolean(),
+        observedAt: z.string().optional(),
+        error: z.object({ code: z.string(), message: z.string() }).optional(),
+        ...routerSelectionCapabilities,
+      }),
+    )
+    .optional(),
   models: z.array(selectionModelSchema).optional(),
   catalog: z
     .object({
@@ -79,6 +114,8 @@ export const selectionSchema = z.object({
       z.object({
         id: z.string(),
         name: z.string(),
+        routerId: z.string().optional(),
+        routerLabel: z.string().optional(),
         provider: selectableProvider,
         accountIds: z.array(z.string()),
         policy: z.string(),
@@ -91,6 +128,7 @@ export const selectionSchema = z.object({
       z.object({
         id: z.string(),
         displayName: z.string().optional(),
+        routerId: z.string().optional(),
         provider: selectableProvider,
         enabled: z.boolean(),
         directAccountAccess: z.boolean().optional(),
@@ -168,6 +206,7 @@ export const effectiveSettingsSchema = z.object({
 export const routingSchema = z.object({
   mode: z.enum(["direct", "aar", "unknown"]),
   routerId: z.string().optional(),
+  routerLabel: z.string().optional(),
   poolId: z.string().optional(),
   poolName: z.string().optional(),
   accountId: z.string().optional(),

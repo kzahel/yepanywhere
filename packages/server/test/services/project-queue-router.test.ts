@@ -110,7 +110,7 @@ async function fixture() {
     scheduler,
     starts,
     projectId,
-    item: () =>
+    item: (routerId?: string) =>
       service.createItem({
         projectId,
         projectPath: project,
@@ -120,6 +120,7 @@ async function fixture() {
             type: "new-session",
             provider: "codex",
             model: "fixture-model",
+            routerId,
             routerPoolId: POOL,
             routerPolicy: "round-robin",
           },
@@ -152,6 +153,29 @@ describe.skipIf(process.platform === "win32")(
       expect(
         f.router.requests.find((r) => r.path === "/v1/pools/prepare")?.body,
       ).toMatchObject({ poolId: POOL, policy: "round-robin" });
+    });
+
+    it("dispatches to the queued router even when its pool id belongs to the default too", async () => {
+      const f = await fixture();
+      const second = await routerFixture(true);
+      second.identity();
+      await f.router.connector.connect(second.socketPath);
+      const queued = await f.item("replacement");
+      expect(queued.target).toMatchObject({
+        routerId: "replacement",
+        routerPoolId: POOL,
+      });
+      const result = await f.promote(queued.id);
+      expect(result, JSON.stringify(result)).toMatchObject({ promoted: true });
+      expect(
+        f.metadata.getMetadata(result.sessionId!)?.routerBinding,
+      ).toMatchObject({ routerId: "replacement", poolId: POOL });
+      expect(second.requests.some((r) => r.path === "/v1/pools/prepare")).toBe(
+        true,
+      );
+      expect(
+        f.router.requests.some((r) => r.path === "/v1/pools/prepare"),
+      ).toBe(false);
     });
 
     it("retries a refused pool item under its selection, then pauses it, never launching direct", async () => {
@@ -219,6 +243,16 @@ describe.skipIf(process.platform === "win32")(
           routerClaudeAiConnectors: true,
         }),
       ).rejects.toThrow("routerClaudeAiConnectors is invalid");
+      await expect(
+        create({ type: "new-session", routerId: "replacement" }),
+      ).rejects.toThrow("target.routerId");
+      await expect(
+        create({
+          type: "new-session",
+          routerId: "bad\nrouter",
+          routerPoolId: POOL,
+        }),
+      ).rejects.toThrow("target.routerId");
       await expect(
         create({
           type: "existing-session",

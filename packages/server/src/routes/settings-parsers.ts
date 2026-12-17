@@ -1,3 +1,4 @@
+import { isRouterId } from "../services/router-launch-selection.js";
 import {
   ALL_PERMISSION_MODES,
   ALL_PROVIDERS,
@@ -209,6 +210,10 @@ function parseProviderSessionDefaults(
   if (!isRecord(raw)) return null;
 
   const parsed: ProviderSessionDefaults = {};
+  if (raw.routerId !== undefined) {
+    if (!isRouterId(raw.routerId)) return null;
+    parsed.routerId = raw.routerId;
+  }
   if ("model" in raw) {
     const model = parseOptionalString(raw.model, 200);
     if (model === null) return null;
@@ -238,6 +243,7 @@ function parseProviderSessionDefaults(
     if (value === true) parsed.routerClaudeAiConnectors = true;
   }
   if (!parsed.routerPoolId) {
+    delete parsed.routerId;
     delete parsed.routerAccountId;
     delete parsed.routerPolicy;
     delete parsed.routerClaudeAiConnectors;

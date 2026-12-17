@@ -212,6 +212,31 @@ async function expectHttpError(
 }
 
 describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
+  it("moves a pin to another router and treats the router ID as part of the retry payload", async () => {
+    const s = await setup();
+    const second = await routerFixture(true);
+    second.identity();
+    second.secondAccount([model]);
+    await s.f.connector.connect(second.socketPath, { label: "Work" });
+    const first = await s.submit({ ...target, routerId: "replacement" });
+    expect(await s.settled(first.id)).toMatchObject({
+      state: "accepted",
+      result: {
+        routerBinding: { routerId: "replacement", routerLabel: "Work" },
+      },
+    });
+    await expectHttpError(
+      await s.post({ ...target, requestId }),
+      409,
+      "request_id_conflict",
+    );
+    const back = await s.submit(target, "router-switch-default");
+    expect(await s.settled(back.id)).toMatchObject({
+      state: "accepted",
+      result: { routerBinding: { routerId: "fixture-router" } },
+    });
+  });
+
   it.each([true, false])(
     "switches the Antigravity pin exactly once (running=%s)",
     async (running) => {
@@ -242,7 +267,7 @@ describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
       const { routerLabel, ...pin } = s.pin()!;
       expect(routerLabel).toBe("Local router");
       expect(receipt.result?.routerBinding).toEqual(
-        JSON.parse(JSON.stringify(pin)),
+        JSON.parse(JSON.stringify({ ...pin, routerLabel })),
       );
       expect(s.pin()?.id).not.toBe(old.id);
       expect(s.f.metadata.getRequestedModel("worker")).toBe(model.id);
@@ -317,6 +342,8 @@ describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
       {},
       { direct: false },
       { ...direct, ...target },
+      { ...direct, routerId: "replacement" },
+      { ...target, routerId: "invalid\nrouter" },
       { direct: true, extra: true },
       { routerPoolId: POOL },
       { ...target, routerPoolId: "a".repeat(36) },

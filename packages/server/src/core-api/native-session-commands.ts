@@ -370,6 +370,7 @@ export function nativeSessionCommandOwner(
             ...thinking,
             ...(explicitRouter
               ? {
+                  routerId: request.routerId,
                   routerPoolId: request.routerPoolId,
                   routerAccountId: request.routerAccountId,
                   routerPolicy: request.routerPolicy,

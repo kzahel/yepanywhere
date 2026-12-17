@@ -1,3 +1,4 @@
+import { registerAgentAuthRouterMultiRoutes } from "./agent-auth-router-multi.js";
 import { registerHostedRouterRoutes } from "./agent-auth-router-hosted.js";
 import { registerAgentAuthRouterPoolRoutes } from "./agent-auth-router-pools.js";
 import { Hono, type Env } from "hono";
@@ -29,6 +30,7 @@ export function createAgentAuthRouterRoutes(
   routes.post("/agent-auth-router/selection", async (c) =>
     c.json(await router.selection((await c.req.json()).provider)),
   );
+  registerAgentAuthRouterMultiRoutes(routes, router);
   registerHostedRouterRoutes(routes, router);
   registerAgentAuthRouterRecoveryRoutes(routes, router);
   registerAgentAuthRouterPoolRoutes(routes, router);

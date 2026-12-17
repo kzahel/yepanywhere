@@ -10,6 +10,8 @@ import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
+import { routerFixtureFor } from "../utils/agent-auth-router-fixture.js";
+import type { AgentAuthRouter } from "../../src/services/AgentAuthRouter.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import {
@@ -35,6 +37,7 @@ describe("a session start that waits for a worker", () => {
   let project: Project;
   let metadata: SessionMetadataService;
   const nativeCleanups: Array<() => Promise<void>> = [];
+  const routerFixture = routerFixtureFor(nativeCleanups);
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -77,7 +80,11 @@ describe("a session start that waits for a worker", () => {
     });
   }
 
-  function nativeRoutes(installed = true, maxWorkers = 0) {
+  function nativeRoutes(
+    installed = true,
+    maxWorkers = 0,
+    agentAuthRouter?: AgentAuthRouter,
+  ) {
     const owners: Array<
       { sessionId: string; queue: MessageQueue } & ReturnType<
         typeof createControllableIterator
@@ -125,6 +132,7 @@ describe("a session start that waits for a worker", () => {
     };
     const supervisor = new Supervisor({
       provider,
+      agentAuthRouter,
       sessionMetadataService: metadata,
       maxWorkers,
       idlePreemptThresholdMs: 0,
@@ -194,6 +202,71 @@ describe("a session start that waits for a worker", () => {
       creation: { delivery: "consumed" },
     });
   });
+
+  it.skipIf(process.platform === "win32")(
+    "saves and launches explicit and default router selections on both creation routes",
+    async () => {
+      const primary = await routerFixture(true, false, false, false, metadata);
+      const secondary = await routerFixture(true);
+      primary.claudeAccount();
+      secondary.claudeAccount();
+      secondary.identity();
+      await primary.connector.connect(primary.socketPath);
+      await primary.connector.connect(secondary.socketPath);
+      const f = nativeRoutes(true, 0, primary.connector);
+      const start = (path: string, requestId: string, selection: object) =>
+        f.routes.request(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestId,
+            provider: "claude",
+            model: "fixture-model",
+            message: "routed input",
+            ...selection,
+          }),
+        });
+      const projected = `/projects/${projectId}/session-creations`;
+      const pool = { routerPoolId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" };
+      for (const [path, requestId, routerId, expected] of [
+        [projected, "explicit-router", "replacement", "replacement"],
+        ["/session-creations", "default-router", undefined, "fixture-router"],
+      ] as const) {
+        const response = await start(path, requestId, { ...pool, routerId });
+        expect(response.status, await response.clone().text()).toBe(202);
+        const { sessionId } = await response.json();
+        expect(
+          metadata.creations.get({ kind: "superuser" }, requestId)?.request
+            ?.launch?.routerId,
+        ).toBe(routerId);
+        await waitFor(() =>
+          expect(
+            f.owners.find((owner) => owner.sessionId === sessionId),
+          ).toBeDefined(),
+        );
+        f.owners
+          .find((owner) => owner.sessionId === sessionId)!
+          .push({
+            type: "system",
+            subtype: "init",
+            session_id: sessionId,
+          });
+        await waitFor(() => {
+          expect(f.supervisor.getProcessForSession(sessionId)).toBeDefined();
+          expect(metadata.getMetadata(sessionId)?.routerBinding?.routerId).toBe(
+            expected,
+          );
+        });
+      }
+      for (const selection of [
+        { routerId: "replacement" },
+        { ...pool, routerId: "bad\nrouter" },
+      ])
+        expect(
+          (await start(projected, "invalid-router", selection)).status,
+        ).toBe(400);
+    },
+  );
 
   it("retains an accepted failed text request and its original result across database reopen", async () => {
     const f = nativeRoutes(false);

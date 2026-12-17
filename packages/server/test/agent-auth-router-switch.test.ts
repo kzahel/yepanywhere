@@ -61,6 +61,33 @@ async function setup() {
 }
 
 describe.skipIf(process.platform === "win32")("router account switch", () => {
+  it("switches by explicit router ID and uses the default when omitted", async () => {
+    const { f, routed, switchTo, cancelled } = await setup();
+    const second = await fixture(true);
+    second.identity();
+    await f.connector.connect(second.socketPath, { label: "Work" });
+    const old = await routed("s");
+    const target = { routerPoolId: POOL, routerAccountId: "account" };
+    for (const body of [
+      { ...target, routerId: "" },
+      { ...target, routerId: "bad\u0085id" },
+      { direct: true, routerId: "replacement" },
+    ])
+      expect((await switchTo("s", body)).status).toBe(400);
+    expect(cancelled()).toEqual([]);
+    const move = await switchTo("s", { ...target, routerId: "replacement" });
+    expect(move.status, await move.clone().text()).toBe(200);
+    expect(await move.json()).toMatchObject({
+      routerBinding: { routerId: "replacement", routerLabel: "Work" },
+    });
+    expect(cancelled()).toEqual([old.id]);
+    const defaultMove = await switchTo("s", target);
+    expect(defaultMove.status, await defaultMove.clone().text()).toBe(200);
+    expect(await defaultMove.json()).toMatchObject({
+      routerBinding: { routerId: "fixture-router" },
+    });
+  });
+
   it("commits the new pin before killing the process, then cancels the old one", async () => {
     const { f, abort, switchTo, routed, cancelled } = await setup();
     const old = await routed("s");

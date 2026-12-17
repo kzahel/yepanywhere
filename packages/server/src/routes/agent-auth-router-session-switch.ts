@@ -19,7 +19,8 @@ export function registerAgentAuthRouterSessionSwitchRoute(
 ) {
   routes.post("/agent-auth-router/sessions/:sessionId/switch", async (c) => {
     const sessionId = c.req.param("sessionId");
-    const target = parseLegacyRouterAccountTarget(await c.req.json());
+    const body = await c.req.json().catch(() => null);
+    const target = parseLegacyRouterAccountTarget(body);
     if (target === undefined)
       return c.json({ error: "Choose a pool account or Direct" }, 400);
     try {

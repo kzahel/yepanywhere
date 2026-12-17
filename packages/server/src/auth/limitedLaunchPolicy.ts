@@ -43,6 +43,7 @@ export interface LimitedLaunchBody {
   sandboxNetworkFirewall?: boolean;
   executor?: string;
   computerControl?: boolean;
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -86,6 +87,7 @@ export function actingUsername(c: Context): string | undefined {
 function hostEscapeError(options: {
   executor?: string;
   computerControl?: boolean;
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -94,6 +96,7 @@ function hostEscapeError(options: {
   routerSessionSize?: string;
 }): string | null {
   if (
+    options.routerId !== undefined ||
     options.routerAccountId !== undefined ||
     options.routerPoolId !== undefined ||
     options.routerPolicy !== undefined ||

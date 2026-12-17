@@ -1,3 +1,9 @@
+import { Hono } from "hono";
+import { SUPERUSER } from "../../src/auth/principal.js";
+import { CoreApi } from "../../src/core-api/service.js";
+import type { ApiLaunchContext } from "../../src/core-api/contracts.js";
+import { createV0Routes } from "../../src/routes/v0/index.js";
+import { apiCommand } from "../support/api-command-request.js";
 import { getLogger } from "../../src/logging/logger.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -601,23 +607,45 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     launchId: "launch",
     management: true as const,
   };
+  const api = new CoreApi("A", {
+    commands,
+    projects: async () => ({ items: [project] }),
+    providers: async () =>
+      ["claude", "codex"].map((id) => ({
+        id,
+        name: id,
+        supportsSteering: true,
+        supportsPermissionMode: true,
+      })),
+    sessions: async () => ({ items: [] }),
+  });
+  const app = new Hono<{
+    Variables: { yaPrincipal: typeof SUPERUSER; yaApiLaunch: ApiLaunchContext };
+  }>();
+  app.use("*", async (c, next) => {
+    c.set("yaPrincipal", SUPERUSER);
+    c.set("yaApiLaunch", launch);
+    await next();
+  });
+  app.route("/v0", createV0Routes(api));
   try {
     const create = async (
       requestId: string,
       provider: "claude" | "codex",
       extra: Record<string, unknown> = {},
     ) => {
-      const receipt = commands.create(
-        project,
-        createSessionRequest.parse({
+      const response = await app.request("/v0/servers/self/sessions", {
+        method: "POST",
+        ...apiCommand({
           requestId,
           projectId: project.id,
           provider,
           prompt: "child work",
           ...extra,
         }),
-        launch,
-      );
+      });
+      expect(response.status, await response.clone().text()).toBe(202);
+      const receipt = await response.json();
       await commands.idle();
       return store.get(receipt.id);
     };
@@ -629,6 +657,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     expect(startSession.mock.calls[0]![3]).toMatchObject({
       providerName: "claude",
       model: "claude-opus-4-8",
+      routerId: "router",
       routerPoolId: "pool",
       routerPolicy: "weekly-pace",
     });
@@ -647,6 +676,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     expect(startSession).toHaveBeenCalledTimes(1);
     expect(
       await create("explicit-pool", "codex", {
+        routerId: "work-router",
         routerPoolId: "other-pool",
         routerPolicy: "weekly-pace",
         model: "release-model",
@@ -662,6 +692,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     expect(startSession.mock.calls[1]![2]).toBe("plan");
     expect(startSession.mock.calls[1]![3]).toMatchObject({
       providerName: "codex",
+      routerId: "work-router",
       routerPoolId: "other-pool",
       routerPolicy: "weekly-pace",
       model: "release-model",
@@ -684,7 +715,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
           ...extra,
         }).success,
       ).toBe(false);
-    const sized = (extra: Record<string, unknown>) =>
+    const validRequest = (extra: Record<string, unknown>) =>
       createSessionRequest.safeParse({
         requestId: "session-size",
         projectId: "p",
@@ -694,7 +725,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     for (const routerSessionSize of ["small", "standard", "large"])
       for (const provider of ["claude", "codex", "antigravity"])
         expect(
-          sized({ provider, routerPoolId: "pool", routerSessionSize }),
+          validRequest({ provider, routerPoolId: "pool", routerSessionSize }),
         ).toBe(true);
     for (const extra of [
       { provider: "claude", routerPoolId: "pool", routerSessionSize: "huge" },
@@ -713,7 +744,13 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
         routerSessionSize: "small",
       },
     ])
-      expect(sized(extra)).toBe(false);
+      expect(validRequest(extra)).toBe(false);
+    for (const extra of [
+      { routerId: "work-router" },
+      { routing: "direct", routerId: "work-router", routerPoolId: "pool" },
+      { routerId: "bad\nrouter", routerPoolId: "pool" },
+    ])
+      expect(validRequest({ provider: "codex", ...extra })).toBe(false);
     expect(startSession.mock.calls[1]![3]).not.toHaveProperty(
       "routerAccountId",
       "acct",
@@ -765,6 +802,16 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
       expect(settings).not.toHaveProperty("routerPolicy");
     }
     expect(startSession).toHaveBeenCalledTimes(4);
+    expect(
+      await create("default-router-pool", "claude", {
+        routerPoolId: "default-pool",
+        model: "release-model",
+      }),
+    ).toMatchObject({ state: "accepted" });
+    expect(startSession.mock.lastCall![3]).toMatchObject({
+      routerId: undefined,
+      routerPoolId: "default-pool",
+    });
     startSession.mockImplementationOnce(async () => {
       throw new RouterRefusedBeforeProvider(routerCreditsRequired(["12.5"]));
     });

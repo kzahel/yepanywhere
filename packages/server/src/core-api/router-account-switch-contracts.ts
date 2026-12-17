@@ -4,9 +4,14 @@ import {
   ROUTER_SWITCH_POOL_PATTERN,
 } from "../services/session-router-account-target.js";
 import { requestIdSchema } from "./command-contracts.js";
-import { routingSchema } from "./selection-contracts.js";
+import { routerIdSchema, routingSchema } from "./selection-contracts.js";
 
 const poolAccount = z.strictObject({
+  routerId: routerIdSchema
+    .optional()
+    .describe(
+      "Router for the pool and account. Omit to use the target server's default router.",
+    ),
   routerPoolId: z.guid().regex(ROUTER_SWITCH_POOL_PATTERN),
   routerAccountId: z.string().regex(ROUTER_SWITCH_ACCOUNT_PATTERN),
 });
