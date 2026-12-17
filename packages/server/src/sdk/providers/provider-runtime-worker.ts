@@ -234,6 +234,7 @@ async function main(): Promise<void> {
             : undefined,
           onToolApproval: hooks.onToolApproval,
           onAgentApiRead: hooks.onAgentApiRead,
+          onAgentApiHttp: hooks.onAgentApiHttp,
           nativeOwnerHost: hooks.nativeOwnerHost,
           markOutputDelivery: hooks.markOutputDelivery,
           // The backend observes the store's summaries index and tells this

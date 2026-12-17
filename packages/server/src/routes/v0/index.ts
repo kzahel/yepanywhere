@@ -17,6 +17,25 @@ import {
 } from "../../core-api/contracts.js";
 import { type CoreApi, CoreApiError } from "../../core-api/service.js";
 
+export const V0_BODY_LIMIT = 256 * 1024;
+export const v0BodyTooLarge = () =>
+  new CoreApiError("invalid_request", "API request body exceeds 256 KiB", 400);
+
+export function v0ErrorResponse(error: unknown, c: Context) {
+  if (error instanceof CoreApiError) {
+    if (error.code === "controller_unavailable")
+      c.header("Connection", "close");
+    return c.json(
+      { error: { code: error.code, message: error.message } },
+      error.status,
+    );
+  }
+  return c.json(
+    { error: { code: "internal_error", message: "API read failed" } },
+    500,
+  );
+}
+
 /** Mount after the hosting app's authentication and principal resolution. */
 export function createV0Routes(
   api: {
@@ -41,35 +60,13 @@ export function createV0Routes(
     c.header("Cache-Control", "no-store");
     await next();
   });
-  routes.onError((error, c) => {
-    if (error instanceof CoreApiError) {
-      if (error.code === "controller_unavailable")
-        c.header("Connection", "close");
-      return c.json(
-        { error: { code: error.code, message: error.message } },
-        error.status,
-      );
-    }
-    return c.json(
-      { error: { code: "internal_error", message: "API read failed" } },
-      500,
-    );
-  });
+  routes.onError(v0ErrorResponse);
   if (!readBody)
     routes.use(
       "*",
       bodyLimit({
-        maxSize: 256 * 1024,
-        onError: (c) =>
-          c.json(
-            {
-              error: {
-                code: "invalid_request",
-                message: "API request body exceeds 256 KiB",
-              },
-            },
-            400,
-          ),
+        maxSize: V0_BODY_LIMIT,
+        onError: (c) => v0ErrorResponse(v0BodyTooLarge(), c),
       }),
     );
   const handle = async (

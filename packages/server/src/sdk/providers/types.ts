@@ -325,6 +325,13 @@ export interface StartSessionOptions {
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
   onAgentApiRead?: import("../../core-api/service.js").ApiReadPort;
+  /**
+   * Worker-owned opaque v0 forwarder to the attached controller; undefined
+   * while that controller only accepts legacy catalog reads.
+   */
+  onAgentApiHttp?: () =>
+    | import("../../agent-api/http-forwarding.js").AgentApiHttpForward
+    | undefined;
   /** Spawn-only connection credential. Never publish into a Bash bridge file. */
   agentApiEnvironment?: Record<string, string>;
   /** Public bootstrap fragment, independently refreshed on Codex resume. */

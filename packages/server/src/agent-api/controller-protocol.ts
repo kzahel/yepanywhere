@@ -70,6 +70,13 @@ export const agentCatalogRequest = z
       .strict(),
   })
   .strict();
+/**
+ * Opaque v0 HTTP, sent only to a controller whose attach advertised
+ * `agentApiHttp`, so the attached server's current routes and schemas answer.
+ */
+export const agentApiHttpRequest = z
+  .object({ request: httpRequestSchema, launch: launchContextSchema })
+  .strict();
 export const AGENT_CATALOG_TIMEOUT_MS = 10_000;
 export const AGENT_CATALOG_MAX_BYTES = 2 * 1024 * 1024;
 

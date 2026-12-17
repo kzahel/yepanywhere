@@ -1026,7 +1026,11 @@ cannot change that binding. The agent schema describes mandatory bearer auth.
 Own-context/help/schema and local server facts do not require a catalog
 controller. Catalog reads return `503 controller_unavailable` while detached,
 at the bounded catalog concurrency ceiling, or when their attachment becomes
-stale. Detach/replacement promptly cancels HTTP waiters and aborts source work
+stale. A controller may instead accept opaque v0 HTTP (see
+[local agent bootstrap](#local-agent-bootstrap)); while one is attached and
+below the ceiling, it answers every `/v0` GET/POST, including `/v0/me`,
+help and schema. At the ceiling, own context falls back to the adapter's local
+routes so `/v0/me` stays available. Detach/replacement promptly cancels HTTP waiters and aborts source work
 where supported; both stale errors and successes are rejected. Each attachment
 has its own generation even when it reuses the same CoreApi object. Source
 owners may retain independently shared work. Six real-transport regressions
@@ -1098,8 +1102,32 @@ that cannot parse its worker's request can only be a different version of the
 same code, since the worker validated it first; it answers
 `503 controller_unavailable` naming the version mismatch and the restart that
 resolves it, never a `400` that blames the caller. The authenticated
-worker socket dispatches only bounded catalog reads; stale replies and stalled
-reads are cancelled. An older source host without revocation support must be
+worker socket dispatches only bounded catalog requests; stale replies and
+stalled requests are cancelled.
+
+A hosted worker survives Safe Restart, so its startup-time routes and schemas
+can be older than the server that reattaches. A controller that advertises
+`agentApiHttp` on attach therefore receives each `/v0` GET/POST as an opaque
+`{method, path, contentType, body, key}` request with the launch the worker
+authenticated, and answers through its own current v0 routes with an opaque
+`{status, headers, body}` reply. Agents see the attached server's current
+help, schema, response fields and routes unmodified, including routes the
+worker's own code predates. The worker keeps the listener, bearer leases and
+revocation, Origin/Host rejection, the 256 KiB request body limit, the
+concurrency ceiling and detached own-context fallback. It forwards only paths
+under `/v0` without control characters, backslashes, fragments, dot segments or
+malformed percent-encoding, and rejects others as `400 invalid_request`. The
+body is read as UTF-8 text, as the server's own v0 routes read it; upload
+chunks are base64 inside JSON. The controller accepts peer authority
+from the stamped launch only when its own grant still matches, keeps a
+non-peer launch to its own profile (`404 server_not_found`), and bounds the
+reply at 2 MiB. Replies keep `X-YA-Receipt`, `Content-Type` and
+`Connection: close`; the worker sets `Cache-Control: no-store` and drops
+hop-by-hop headers. A controller that did not advertise `agentApiHttp` (an
+older server) still receives per-operation catalog reads, revalidated against
+the worker's startup schemas, and a newer server still serves those reads for
+workers that predate opaque forwarding. In-process launches already run the
+current routes and use catalog reads. An older source host without revocation support must be
 restarted before launching with this option. In-process desktop/Windows paths
 do not enable the source provider host.
 

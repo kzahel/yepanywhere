@@ -1,12 +1,6 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { randomUUID } from "node:crypto";
-import {
-  agentCatalogRequest,
-  agentCatalogInput,
-  parseAgentCatalogReply,
-  AGENT_CATALOG_TIMEOUT_MS,
-} from "../../agent-api/controller-protocol.js";
-import { CoreApiError, type ApiReadPort } from "../../core-api/service.js";
+import { AgentApiControllerClient } from "../../agent-api/controller-client.js";
 import type { PermissionMode } from "@yep-anywhere/shared";
 import type { AgentMessageQueue, MessageQueue } from "../messageQueue.js";
 import { WorkerNativeOwner } from "./provider-session-native-owner.js";
@@ -101,6 +95,7 @@ interface AttachedController {
   generation: string;
   write: (message: unknown) => void;
   isActive?: () => boolean;
+  agentApiHttp?: boolean;
 }
 
 export function providerSessionErrorMessage(error: unknown): string {
@@ -122,11 +117,9 @@ export class ProviderSessionOwner {
   private events: BufferedEvent[] = [];
   private snapshotEvents = new Map<string, BufferedEvent>();
   private pendingApprovals = new Map<string, PendingApproval>();
-  /** At most 16 finite catalog requests per active controller attachment. */
-  private pendingAgentReads = new Map<
-    string,
-    { controllerId: string; finish: (error?: Error, result?: unknown) => void }
-  >();
+  private readonly agentApi = new AgentApiControllerClient(
+    () => this.attachedController,
+  );
   private queueDepth = 0;
   private providerAlive = true;
   private providerActivity: ProviderActivitySnapshot = {};
@@ -269,7 +262,8 @@ export class ProviderSessionOwner {
       observeNativeStore: (listener) => this.nativeOwner.observeStore(listener),
       markOutputDelivery: () => this.nativeOwner.markDelivery(),
       onAgentApiRead: (operation, _caller, input = {}) =>
-        this.requestAgentApiRead(operation, input),
+        this.agentApi.read(operation, input),
+      onAgentApiHttp: () => this.agentApi.http(),
       onToolApproval: (toolName, input, approvalOptions) =>
         this.requestApproval(
           toolName,
@@ -405,6 +399,7 @@ export class ProviderSessionOwner {
       emitAttached?: boolean;
       isActive?: () => boolean;
       agentApiAllowed?: boolean;
+      agentApiHttp?: boolean;
       agentApiPeersAllowed?: boolean;
       agentApiPeerGrantId?: string;
       creation?: unknown;
@@ -433,6 +428,7 @@ export class ProviderSessionOwner {
       generation,
       write,
       isActive: options.isActive,
+      agentApiHttp: options.agentApiHttp === true,
     };
     this.session?.setAgentApiControllerAttached?.(true);
     if (options.agentApiAllowed !== true) {
@@ -477,14 +473,7 @@ export class ProviderSessionOwner {
     (
       this.session?.queue as AgentMessageQueue | undefined
     )?.setConfigurationInputHeld?.(false);
-    for (const pending of [...this.pendingAgentReads.values()])
-      pending.finish(
-        new CoreApiError(
-          "controller_unavailable",
-          "Catalog controller detached",
-          503,
-        ),
-      );
+    this.agentApi.failAll("Catalog controller detached");
     this.attachedController = null;
     this.emitSupervisor({ type: "controllerDetached", generation });
   }
@@ -555,19 +544,8 @@ export class ProviderSessionOwner {
       pending.resolve(request.result as ToolApprovalResult);
       return;
     }
-    if (request.type === "agentApiResult") {
-      const pending = this.pendingAgentReads.get(String(request.requestId));
-      if (pending?.controllerId === controllerId) {
-        if (request.ok === true) pending.finish(undefined, request.result);
-        else {
-          pending.finish(
-            CoreApiError.restore(request.error) ??
-              new Error("API operation failed"),
-          );
-        }
-      }
-      return;
-    }
+    if (request.type === "agentApiResult")
+      return this.agentApi.settle(controllerId, request);
     if (request.type !== "rpc" || typeof request.id !== "number") {
       throw new Error("Unknown provider worker request");
     }
@@ -1306,93 +1284,6 @@ export class ProviderSessionOwner {
     });
   }
 
-  private requestAgentApiRead(
-    operation: Parameters<ApiReadPort>[0],
-    input: NonNullable<Parameters<ApiReadPort>[2]>,
-  ): ReturnType<ApiReadPort> {
-    const parsed = agentCatalogRequest.safeParse({
-      operation,
-      input: agentCatalogInput(input),
-    });
-    if (!parsed.success)
-      return Promise.reject(
-        new CoreApiError(
-          "invalid_request",
-          "Invalid API request parameters",
-          400,
-        ),
-      );
-    const attached = this.attachedController;
-    if (!attached || this.pendingAgentReads.size >= 16)
-      return Promise.reject(
-        new CoreApiError(
-          "controller_unavailable",
-          "Catalog controller is unavailable or busy",
-          503,
-        ),
-      );
-    const requestId = randomUUID();
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => abort(), AGENT_CATALOG_TIMEOUT_MS);
-      const abort = () => {
-        try {
-          if (this.attachedController?.id === attached.id)
-            attached.write({
-              type: "agentApiCancel",
-              requestId,
-              authorityRevoked:
-                input.signal?.reason instanceof CoreApiError &&
-                input.signal.reason.code === "forbidden",
-            });
-        } catch {
-          /* The detach error below remains authoritative. */
-        }
-        finish(
-          new CoreApiError(
-            "controller_unavailable",
-            "Catalog read cancelled",
-            503,
-          ),
-        );
-      };
-      const finish = (error?: Error, result?: unknown) => {
-        if (!this.pendingAgentReads.delete(requestId)) return;
-        clearTimeout(timeout);
-        input.signal?.removeEventListener("abort", abort);
-        if (error) reject(error);
-        else {
-          const response = parseAgentCatalogReply(
-            parsed.data.operation,
-            input,
-            result,
-          );
-          if (!response.success) reject(new Error("Invalid catalog response"));
-          else resolve(response.data as Awaited<ReturnType<ApiReadPort>>);
-        }
-      };
-      this.pendingAgentReads.set(requestId, {
-        controllerId: attached.id,
-        finish,
-      });
-      input.signal?.addEventListener("abort", abort, { once: true });
-      if (input.signal?.aborted) {
-        abort();
-        return;
-      }
-      try {
-        attached.write({ type: "agentApiRead", requestId, ...parsed.data });
-      } catch {
-        finish(
-          new CoreApiError(
-            "controller_unavailable",
-            "Catalog controller write failed",
-            503,
-          ),
-        );
-      }
-    });
-  }
-
   private refreshRetention(): void {
     const session = this.session;
     if (!session) return;
@@ -1436,14 +1327,7 @@ export class ProviderSessionOwner {
     this.providerAlive = false;
     this.shuttingDown = (async () => {
       this.session?.setAgentApiControllerAttached?.(false);
-      for (const pending of [...this.pendingAgentReads.values()])
-        pending.finish(
-          new CoreApiError(
-            "controller_unavailable",
-            "Provider owner ended",
-            503,
-          ),
-        );
+      this.agentApi.failAll("Provider owner ended");
       for (const pending of this.pendingApprovals.values()) {
         pending.removeAbortListener();
         pending.resolve({

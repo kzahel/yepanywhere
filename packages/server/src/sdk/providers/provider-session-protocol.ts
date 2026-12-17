@@ -3,6 +3,7 @@ import type {
   SessionSandboxEnforcement,
 } from "@yep-anywhere/shared";
 import type { ApiReadPort } from "../../core-api/service.js";
+import type { AgentApiHttpForward } from "../../agent-api/http-forwarding.js";
 import type {
   CanUseTool,
   ProviderActivitySnapshot,
@@ -80,6 +81,7 @@ export interface ProviderSessionStartHooks {
   /** See `StartSessionOptions.markOutputDelivery`. */
   markOutputDelivery: () => () => number | undefined;
   onAgentApiRead: ApiReadPort;
+  onAgentApiHttp: () => AgentApiHttpForward | undefined;
   onToolApproval: CanUseTool;
   onPermissionModeApplied: (mode: PermissionMode) => void;
   onProviderRetentionChange: () => void;

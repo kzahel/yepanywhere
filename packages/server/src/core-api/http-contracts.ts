@@ -36,6 +36,26 @@ export type ApiHttpReply = z.infer<typeof httpReplySchema>;
 /** One target's v0 namespace only. Reject encoding ambiguity before URL normalization. */
 export function assertTargetPath(path: string, serverId: string) {
   const root = `/v0/servers/${encodeURIComponent(serverId)}`;
+  if (!isPathUnder(path, root) || /%2f|%5c|%25/i.test(path.split("?")[0]!))
+    throw new CoreApiError("invalid_request", "Invalid target v0 path", 400);
+}
+
+/**
+ * The whole v0 namespace a launch adapter forwards to its controller. Encoded
+ * separators stay allowed: both sides decode them with the same v0 routes.
+ */
+export function assertAgentV0Path(path: string) {
+  if (
+    !isPathUnder(path, "/v0") ||
+    /\s/.test(path) ||
+    new URL(path, "http://agent.internal").search !==
+      (path.includes("?") ? path.slice(path.indexOf("?")) : "")
+  )
+    throw new CoreApiError("invalid_request", "Invalid v0 path", 400);
+}
+
+/** Throws only for malformed percent-encoding, which no route can decode. */
+function isPathUnder(path: string, root: string) {
   const pathname = path.split("?")[0]!;
   let decoded: string;
   try {
@@ -43,13 +63,11 @@ export function assertTargetPath(path: string, serverId: string) {
   } catch {
     throw new CoreApiError("invalid_request", "Invalid path encoding", 400);
   }
-  if (
-    !(pathname === root || pathname.startsWith(`${root}/`)) ||
-    /[\\#]/.test(path) ||
-    [...path].some((char) => char.charCodeAt(0) < 32) ||
-    /%2f|%5c|%25/i.test(pathname) ||
-    decoded.split("/").some((part) => part === "." || part === "..") ||
-    new URL(path, "http://peer.internal").pathname !== pathname
-  )
-    throw new CoreApiError("invalid_request", "Invalid target v0 path", 400);
+  return (
+    (pathname === root || pathname.startsWith(`${root}/`)) &&
+    !/[\\#]/.test(path) &&
+    ![...path].some((char) => char.charCodeAt(0) < 32) &&
+    !decoded.split("/").some((part) => part === "." || part === "..") &&
+    new URL(path, "http://peer.internal").pathname === pathname
+  );
 }

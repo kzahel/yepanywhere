@@ -204,6 +204,7 @@ export async function startAgentSelfSession(
         peerGrantId: options.agentApi!.peerGrantId,
         sessionId: () => state.sessionId ?? null,
         read: options.onAgentApiRead,
+        forwardHttp: options.onAgentApiHttp,
       });
   } catch (error) {
     await lease?.dispose();

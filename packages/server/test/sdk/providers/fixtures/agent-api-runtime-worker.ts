@@ -48,7 +48,11 @@ process.on("disconnect", stop);
 const metadata = await owner.start(async (hooks) => ({
   session: await startAgentSelfSession(
     "claude",
-    { ...request.options, onAgentApiRead: hooks.onAgentApiRead },
+    {
+      ...request.options,
+      onAgentApiRead: hooks.onAgentApiRead,
+      onAgentApiHttp: hooks.onAgentApiHttp,
+    },
     async (options) => {
       const queue = new MessageQueue();
       const incoming = queue[Symbol.asyncIterator]();

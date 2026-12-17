@@ -2,6 +2,7 @@ import { SUPERUSER } from "../auth/principal.js";
 import type { ApiReadPort } from "../core-api/service.js";
 import {
   createAgentApiRuntime,
+  type AgentApiController,
   type AgentApiRuntime,
   type AgentApiLease,
 } from "./runtime.js";
@@ -22,6 +23,7 @@ export async function createAgentApiLaunch(options: {
   peerAccess?: boolean;
   peerGrantId?: string;
   read?: ApiReadPort;
+  forwardHttp?: AgentApiController["forwardHttp"];
 }) {
   let shared = runtimes.get(options.serverId);
   if (!shared) {
@@ -69,6 +71,7 @@ export async function createAgentApiLaunch(options: {
       record.detach = runtime.attachController({
         serverId: options.serverId,
         read: options.read,
+        forwardHttp: options.forwardHttp,
       });
     }
   };

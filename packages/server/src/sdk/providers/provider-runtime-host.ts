@@ -1,13 +1,7 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { agentApiEligible } from "../../agent-api/eligibility.js";
 import { agentSelfEnabled } from "./agent-self.js";
-import {
-  agentCatalogRequest,
-  cancelAgentCatalogRequest,
-  AGENT_CATALOG_MAX_BYTES,
-} from "../../agent-api/controller-protocol.js";
-import { CoreApiError } from "../../core-api/service.js";
-import { SUPERUSER } from "../../auth/principal.js";
+import { AgentApiControllerService } from "../../agent-api/controller-service.js";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1065,8 +1059,10 @@ class HostedAgentSession {
   private handledApprovals = new Set<string>();
   private queuedApprovals = new Map<string, Record<string, unknown>>();
   private approvalControllers = new Map<string, AbortController>();
-  /** Bound by the worker's 16-request agent catalog window. */
-  private agentApiControllers = new Map<string, AbortController>();
+  private agentApi = new AgentApiControllerService(
+    () => this.options,
+    (message) => this.replyAgentApi(message),
+  );
   private callbacksActive = false;
   private pendingAppliedPermissionMode: PermissionMode | undefined;
   private initializedSessionId: string | undefined;
@@ -1186,6 +1182,7 @@ class HostedAgentSession {
           agentApiAllowed: Boolean(
             this.options.agentApi && this.options.onAgentApiRead,
           ),
+          agentApiHttp: true,
         });
       });
       this.socket.on("data", (chunk) => {
@@ -1387,10 +1384,11 @@ class HostedAgentSession {
         void this.handleApproval(message);
         return;
       case "agentApiRead":
-        void this.handleAgentApiRead(message);
+      case "agentApiHttp":
+        void this.agentApi.serve(message);
         return;
       case "agentApiCancel":
-        cancelAgentCatalogRequest(this.agentApiControllers, message);
+        this.agentApi.cancel(message);
         return;
       case "approvalCancelled":
         this.cancelApproval(String(message.requestId));
@@ -1570,9 +1568,7 @@ class HostedAgentSession {
   }
 
   private cancelApprovals(): void {
-    for (const controller of this.agentApiControllers.values())
-      controller.abort();
-    this.agentApiControllers.clear();
+    this.agentApi.cancelAll();
     this.queuedApprovals.clear();
     for (const controller of this.approvalControllers.values()) {
       controller.abort();
@@ -1606,106 +1602,12 @@ class HostedAgentSession {
     return evidence;
   }
 
-  private async handleAgentApiRead(
-    message: Record<string, unknown>,
-  ): Promise<void> {
-    const requestId = String(message.requestId);
-    const parsed = agentCatalogRequest.safeParse({
-      operation: message.operation,
-      input: message.input,
-    });
-    const controller = new AbortController();
-    if (
-      this.agentApiControllers.has(requestId) ||
-      this.agentApiControllers.size >= 16
-    )
-      return;
-    this.agentApiControllers.set(requestId, controller);
-    let reply: Record<string, unknown>;
+  private replyAgentApi(message: Record<string, unknown>): void {
+    if (this.detaching || this.socket.destroyed) return;
     try {
-      if (!parsed.success)
-        throw new CoreApiError(
-          "controller_unavailable",
-          "This session's API runtime and the server are different versions; restart the server, then start a new session",
-          503,
-        );
-      if (!this.options.agentApi || !this.options.onAgentApiRead)
-        throw new CoreApiError(
-          "controller_unavailable",
-          "Agent API access is disabled",
-          503,
-        );
-      if (
-        parsed.data.input.launch &&
-        (!this.options.agentApi.peerAccess ||
-          parsed.data.input.launch.peerGrantId !==
-            this.options.agentApi.peerGrantId)
-      ) {
-        delete parsed.data.input.launch.peerAccess;
-        delete parsed.data.input.launch.peerGrantId;
-      }
-      let cancel!: () => void;
-      const cancelled = new Promise<never>((_, reject) => {
-        cancel = () =>
-          reject(
-            new CoreApiError(
-              "controller_unavailable",
-              "Catalog read cancelled",
-              503,
-            ),
-          );
-      });
-      controller.signal.addEventListener("abort", cancel, { once: true });
-      let result: Awaited<
-        ReturnType<NonNullable<StartSessionOptions["onAgentApiRead"]>>
-      >;
-      try {
-        if (controller.signal.aborted) cancel();
-        result = await Promise.race([
-          this.options.onAgentApiRead(parsed.data.operation, SUPERUSER, {
-            ...parsed.data.input,
-            signal: controller.signal,
-          }),
-          cancelled,
-        ]);
-      } finally {
-        controller.signal.removeEventListener("abort", cancel);
-      }
-      if (Buffer.byteLength(JSON.stringify(result)) > AGENT_CATALOG_MAX_BYTES)
-        throw new CoreApiError(
-          "invalid_request",
-          "Catalog response exceeds the transport limit; reduce page size",
-          400,
-        );
-      reply = { type: "agentApiResult", requestId, ok: true, result };
-    } catch (error) {
-      reply = {
-        type: "agentApiResult",
-        requestId,
-        ok: false,
-        error:
-          error instanceof CoreApiError
-            ? { code: error.code, message: error.message, status: error.status }
-            : {
-                code: "internal_error",
-                message: "Catalog read failed",
-                status: 500,
-              },
-      };
-    } finally {
-      if (this.agentApiControllers.get(requestId) === controller)
-        this.agentApiControllers.delete(requestId);
-    }
-    if (
-      !this.detaching &&
-      !this.socket.destroyed &&
-      !controller.signal.aborted
-    ) {
-      try {
-        this.send(reply);
-      } catch {
-        // The controller socket may close between the guard and the write.
-      }
+      this.send(message);
+    } catch {
+      // The controller socket may close between the guard and the write.
     }
   }
 

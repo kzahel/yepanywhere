@@ -105,6 +105,7 @@ export class ProviderRuntimeSocketAdapter {
         binding: request.binding,
         isActive: () => !socket.destroyed,
         agentApiAllowed: request.agentApiAllowed === true,
+        agentApiHttp: request.agentApiHttp === true,
         agentApiPeersAllowed: request.agentApiPeersAllowed === true,
         agentApiPeerGrantId:
           typeof request.agentApiPeerGrantId === "string"
