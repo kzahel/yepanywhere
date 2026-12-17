@@ -1,8 +1,5 @@
 import {
-  HostedRouterPairing,
-  defaultRouterPairingName,
-} from "./agent-auth-router-hosted.js";
-import {
+  routerConnectionLabel,
   routerEndpoint,
   type RouterConnection as Connection,
   type RouterInfo as Info,
@@ -12,7 +9,6 @@ import {
   RouterSwitchShutdownFailed,
   routerLoginRequired,
   routerOffline,
-  defaultRouterSocket,
   routerRequest,
 } from "./agent-auth-router-control.js";
 import {
@@ -27,9 +23,7 @@ export {
   routerRequest,
 } from "./agent-auth-router-control.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
@@ -47,16 +41,16 @@ import type {
   AgentAuthRouterOverview,
   AgentAuthRouterPoolInput,
   AgentAuthRouterPoolPolicy,
-  AgentAuthRouterRecovery,
   AgentAuthRouterSessionSize,
-  AgentAuthRouterStatus,
+  AgentAuthRouterSelectionList,
 } from "@yep-anywhere/shared";
 import type {
   SessionMetadata,
   SessionMetadataService,
 } from "../metadata/SessionMetadataService.js";
 import { mapClaudeCliModels } from "../sdk/providers/claude-model-catalog.js";
-import { writeFileAtomically } from "../utils/writeFileAtomically.js";
+import { RouterConnections } from "./agent-auth-router-connections.js";
+import { RouterStore, type Allocation } from "./agent-auth-router-store.js";
 
 /** AAR accepts the gateway token in `x-aar-gateway-token`. */
 const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
@@ -87,39 +81,6 @@ export interface RouterLaunch {
   baseUrl: string;
   token: string;
 }
-interface Allocation {
-  thinking?: ThinkingOption;
-  serviceTier?: string;
-  poolId?: string;
-  policy?: AgentAuthRouterPoolPolicy;
-  requestedAccountId?: string;
-  claudeAiConnectors?: boolean;
-  /** The session consented to paid Codex credits at pool admission. */
-  allowCredits?: true;
-  /**
-   * The capacity hint this fresh pool admission was prepared with. Kept so a
-   * retried prepare repeats the same request identity; never inherited.
-   */
-  sessionSize?: AgentAuthRouterSessionSize;
-  cancelled?: boolean;
-  /**
-   * The router refused this fresh allocation before it was committed, so no
-   * provider ever ran on its token. A retried creation may replace it.
-   */
-  refusedBeforeCommit?: boolean;
-  cancellationAcknowledged?: boolean;
-  id: string;
-  connectionId: string;
-  accountId: string;
-  provider: "claude" | "codex" | "antigravity";
-  model: string;
-  token: string;
-}
-interface PrivateState {
-  version: 1;
-  connection?: Connection;
-  allocations: Record<string, Allocation>;
-}
 export interface RouterAccount {
   displayName?: string;
   directAccountAccess?: boolean;
@@ -149,12 +110,14 @@ interface PreparedPin {
  * pin and token. Forks and clones use `inheritBinding` instead.
  */
 export function routerSelectionFromBinding(binding: RouterBindingRef): {
+  routerId: string;
   routerPoolId?: string;
   routerAccountId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: true;
 } {
   return {
+    routerId: binding.routerId,
     ...(binding.poolId
       ? {
           routerPoolId: binding.poolId,
@@ -214,335 +177,115 @@ function routerLabel(value: unknown): string | undefined {
   return label ? label.slice(0, 80) : undefined;
 }
 export class AgentAuthRouter {
-  private state: PrivateState;
-  private readonly directory: string;
+  private readonly store: RouterStore;
+  private readonly connections: RouterConnections;
   readonly antigravityProfileDir: string;
-  private readonly file: string;
-  private readonly hosted: HostedRouterPairing;
-  private tail: Promise<unknown> = Promise.resolve();
+
   constructor(
     dataDir: string,
     readonly metadata?: SessionMetadataService,
     /** This computer's claude.ai login, read without inference; null without one. */
     private readonly claudeAiLogin?: () => Promise<{ email?: string } | null>,
   ) {
-    this.directory = join(dataDir, "agent-auth-router");
-    this.antigravityProfileDir = join(this.directory, "antigravity-home");
-    this.file = join(this.directory, "private.json");
-    if (existsSync(this.directory)) {
-      const directory = lstatSync(this.directory);
-      if (
-        !directory.isDirectory() ||
-        (process.platform !== "win32" &&
-          (directory.mode & 0o077 || directory.uid !== process.getuid?.()))
-      )
-        throw new Error("Insecure router credential directory");
-    }
-    if (existsSync(this.file)) {
-      const st = lstatSync(this.file);
-      if (
-        !st.isFile() ||
-        (process.platform !== "win32" &&
-          (st.mode & 0o077 || st.uid !== process.getuid?.()))
-      )
-        throw new Error("Insecure router credential store");
-      this.state = JSON.parse(readFileSync(this.file, "utf8")) as PrivateState;
-      if (
-        this.state.version !== 1 ||
-        !this.state.allocations ||
-        typeof this.state.allocations !== "object"
-      )
-        throw new Error("Invalid router credential store");
-    } else this.state = { version: 1, allocations: {} };
-    this.hosted = new HostedRouterPairing({
-      get: () => this.state.connection,
-      save: (connection) => this.save({ ...this.state, connection }),
-      info: (connection) => this.info(connection),
-      observe: () => this.pairingStatus(),
-    });
+    const directory = join(dataDir, "agent-auth-router");
+    this.antigravityProfileDir = join(directory, "antigravity-home");
+    this.store = new RouterStore(directory);
+    this.connections = new RouterConnections(this.store);
   }
-  private serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(operation);
-    this.tail = result.catch(() => {});
-    return result;
-  }
-  private async save(next: PrivateState): Promise<void> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const st = lstatSync(this.directory);
-    if (
-      st.isSymbolicLink() ||
-      (process.platform !== "win32" &&
-        (st.mode & 0o077 || st.uid !== process.getuid?.()))
-    )
-      throw new Error("Insecure router credential directory");
-    await writeFileAtomically(this.file, JSON.stringify(next), {
-      mode: 0o600,
-      durable: true,
-    });
-    this.state = next;
-  }
+
   async close() {
-    this.hosted.close();
-    await this.tail;
+    this.connections.close();
+    await this.store.drain();
   }
-  connectHosted(url: string, name = defaultRouterPairingName()) {
-    return this.serialize(async () => {
-      await this.hosted.connect(url, name);
-      return this.summary();
-    });
+
+  connect(
+    socketPath?: string,
+    options?: { label?: string; connectionId?: string },
+  ) {
+    return this.connections.connect(socketPath, options);
   }
-  pairingStatus() {
-    return this.serialize(async () => {
-      await this.hosted.check();
-      return this.summary();
-    });
+
+  connectHosted(url: string, name?: string, label?: string) {
+    return this.connections.connectHosted(url, name, label);
   }
-  cancelPairing() {
-    return this.serialize(async () => {
-      await this.hosted.cancel();
-      return this.summary();
-    });
+
+  pairingStatus(target?: string) {
+    return this.connections.pairingStatus(target);
   }
-  summary(): AgentAuthRouterStatus {
-    const c = this.state.connection;
-    return {
-      state: c?.state ?? "disconnected",
-      routerId: c?.routerId ?? null,
-      defaultPairingName: defaultRouterPairingName(),
-      ...(c?.pairingIssue ? { pairingIssue: c.pairingIssue } : {}),
-      ...(c?.kind === "hosted"
-        ? {
-            connectionKind: "hosted" as const,
-            host: new URL(c.origin).host,
-            origin: c.origin,
-            pairingName: c.name,
-            ...(c.state === "pairing" && c.pairing
-              ? { pairing: c.pairing }
-              : {}),
-            ...(c.expired ? { pairingExpired: true } : {}),
-          }
-        : {}),
-      ...(c && c.kind !== "hosted" && c.state !== "disconnected"
-        ? { customSocket: c.socketPath !== defaultRouterSocket() }
-        : {}),
-    };
+
+  cancelPairing(target?: string) {
+    return this.connections.cancelPairing(target);
   }
-  /** An explicit observation; never pairs, revokes, or retries cleanup on read. */
-  recovery(): Promise<AgentAuthRouterRecovery> {
-    return this.serialize(async () => {
-      const c = this.state.connection;
-      const snapshot: AgentAuthRouterRecovery = {
-        ...this.summary(),
-        checkedAt: new Date().toISOString(),
-        reachable: null,
-        pendingCancellations:
-          c?.state !== "disconnected"
-            ? Object.values(this.state.allocations).filter(
-                (a) =>
-                  a.connectionId === c?.id &&
-                  a.cancelled &&
-                  !a.cancellationAcknowledged,
-              ).length
-            : 0,
-        accounts: [],
-      };
-      if (
-        !c ||
-        c.state === "disconnected" ||
-        (c.kind === "hosted" &&
-          (c.state === "pairing" ||
-            (c.state === "revocation-pending" && c.pendingApproval)))
-      )
-        return snapshot;
-      try {
-        await this.info(c);
-        snapshot.reachable = true;
-        const result = await routerRequest<{ accounts: RouterAccount[] }>(
-          routerEndpoint(c),
-          "/v1/accounts",
-          c.token,
-        );
-        snapshot.accounts = result.accounts;
-      } catch (error) {
-        const issue =
-          error instanceof RouterUnavailable ? error : routerOffline();
-        snapshot.reachable =
-          issue.code === "unavailable" ? false : snapshot.reachable;
-        snapshot.issue = { code: issue.code, message: issue.message };
-      }
-      return snapshot;
-    });
+
+  setDefaultRouter(target: string) {
+    return this.connections.setDefaultRouter(target);
   }
-  retryCancellations() {
-    return this.serialize(async () => {
-      const c = this.connection();
-      await this.info(c);
+
+  renameConnection(target: string, label: string | null) {
+    return this.connections.renameConnection(target, label);
+  }
+
+  summary(target?: string) {
+    return this.connections.summary(target);
+  }
+
+  summaries() {
+    return this.connections.summaries();
+  }
+
+  recovery(target?: string) {
+    return this.connections.recovery(target);
+  }
+
+  recoveryAll() {
+    return this.connections.recoveryAll();
+  }
+
+  disconnect(target?: string) {
+    return this.connections.disconnect(target);
+  }
+
+  async retryCancellations(target?: string) {
+    const { id } = this.connections.connected(target);
+    return this.store.serializeConnection(id, async () => {
+      const c = this.connections.requireConnected(this.store.byId(id));
+      await this.connections.info(c);
       await this.flushCancellations(c);
-      return this.summary();
+      return this.summary(id);
     });
   }
-  private connection(): Connection {
-    const c = this.state.connection;
-    if (c?.state !== "connected")
-      throw new RouterUnavailable(
-        409,
-        c?.state === "revocation-pending"
-          ? "Router disconnect is pending. Finish revocation in Settings → Providers. Routed sessions are blocked until it is acknowledged; existing workers may still have access."
-          : "Connect the router in Settings → Providers before launching this session. A session from a disconnected pairing requires a new session; its account pin cannot move.",
-        "unavailable",
-      );
-    return c;
-  }
-  private async info(c: Connection): Promise<Info> {
-    const info = await routerRequest<Info>(routerEndpoint(c), "/v1/info");
-    if (c.routerId && info.routerId !== c.routerId)
-      throw new RouterUnavailable(
-        409,
-        "Router identity changed. Restore the original AAR state and connection; this pairing and its sessions cannot move to another router.",
-        "identity-mismatch",
-      );
-    if (
-      info.protocol !== 1 ||
-      !Array.isArray(info.capabilities) ||
-      !info.capabilities.includes("manual-bindings") ||
-      typeof info.routerId !== "string" ||
-      !info.routerId ||
-      info.routerId.length > 200
-    )
-      throw new RouterUnavailable(
-        409,
-        "Router protocol mismatch. Run an AAR version supporting manual bindings (protocol 1), then retry.",
-        "protocol-mismatch",
-      );
-    if (c.kind === "hosted" && !info.capabilities.includes("remote-pairing-v1"))
-      throw new RouterUnavailable(
-        409,
-        "This router does not support hosted pairing. Update AAR and enable its public listener.",
-        "unsupported",
-      );
-    let origin: URL;
-    try {
-      origin = new URL(info.inferenceOrigin);
-    } catch {
-      throw new RouterUnavailable(
-        409,
-        "Router returned an invalid inference endpoint.",
-        "protocol-mismatch",
-      );
-    }
-    if (
-      (c.kind === "hosted"
-        ? origin.protocol !== "https:" || origin.origin !== c.origin
-        : origin.protocol !== "http:" ||
-          !["127.0.0.1", "[::1]"].includes(origin.hostname)) ||
-      origin.username ||
-      origin.password ||
-      origin.pathname !== "/" ||
-      origin.search ||
-      origin.hash
-    )
-      throw new RouterUnavailable(
-        409,
-        c.kind === "hosted"
-          ? "Router inference endpoint must use the configured HTTPS origin."
-          : "Router inference endpoint must be loopback. Fix the AAR listener and retry.",
-        "protocol-mismatch",
-      );
-    return { ...info, inferenceOrigin: origin.origin };
-  }
-  connect(socketPath?: string) {
-    return this.serialize(async () => {
-      const previous = this.state.connection;
-      if (previous?.state === "revocation-pending")
-        throw new RouterUnavailable(409, "Finish pending disconnect first");
-      if (previous?.kind === "hosted" && previous.state !== "disconnected")
-        throw new RouterUnavailable(
-          409,
-          "Disconnect the hosted router before connecting a local router",
-        );
-      const keep =
-        previous &&
-        previous.kind !== "hosted" &&
-        previous.state !== "disconnected";
-      const path = resolve(
-        socketPath ?? (keep ? previous.socketPath : defaultRouterSocket()),
-      );
-      const info = await this.info({
-        socketPath: path,
-        routerId: keep ? previous.routerId : "",
-        id: "",
-        token: "",
-        state: "pairing",
-      });
-      const connection: Connection = keep
-        ? { ...previous, socketPath: path }
-        : {
-            id: randomUUID(),
-            token: token("aar_ctl_"),
-            socketPath: path,
-            routerId: info.routerId,
-            state: "pairing",
-          };
-      await this.save({ ...this.state, connection });
-      await routerRequest(path, "/v1/pair", undefined, {
-        id: connection.id,
-        name: "Yep Anywhere",
-        tokenHash: hash(connection.token),
-      });
-      await this.save({
-        ...this.state,
-        connection: { ...connection, state: "connected" },
-      });
-      return this.summary();
-    });
-  }
-  disconnect() {
-    return this.serialize(async () => {
-      const c = this.state.connection;
-      if (!c || c.state === "disconnected") return this.summary();
-      if (c.kind === "hosted") {
-        await this.hosted.cancel();
-        return this.summary();
-      }
-      await this.save({
-        ...this.state,
-        connection: { ...c, state: "revocation-pending" },
-      });
-      await this.info(c);
-      try {
-        await routerRequest(routerEndpoint(c), "/v1/disconnect", c.token, {});
-      } catch (error) {
-        if (!(error instanceof RouterUnavailable && error.status === 401))
-          throw error;
-      }
-      await this.save({
-        ...this.state,
-        connection: { ...c, state: "disconnected" },
-      });
-      return this.summary();
-    });
-  }
-  async accounts(): Promise<{ accounts: RouterAccount[] }> {
-    const c = this.connection();
-    await this.info(c);
+  async accounts(target?: string): Promise<{ accounts: RouterAccount[] }> {
+    const c = this.connections.connected(target);
+    await this.connections.info(c);
     return routerRequest(routerEndpoint(c), "/v1/accounts", c.token);
   }
-  async catalog(accountId: string): Promise<{ models: RouterModel[] }> {
-    const c = this.connection();
-    await this.info(c);
+  async catalog(
+    accountId: string,
+    target?: string,
+  ): Promise<{ models: RouterModel[] }> {
+    return this.connectionCatalog(
+      this.connections.connected(target),
+      accountId,
+    );
+  }
+  private async connectionCatalog(
+    c: Connection,
+    accountId: string,
+  ): Promise<{ models: RouterModel[] }> {
+    await this.connections.info(c);
     return routerRequest(routerEndpoint(c), "/v1/catalog", c.token, {
       accountId,
     });
   }
-  async quotas(accountId: string): Promise<unknown> {
-    const c = this.connection();
-    await this.info(c);
+  async quotas(accountId: string, target?: string): Promise<unknown> {
+    const c = this.connections.connected(target);
+    await this.connections.info(c);
     return routerRequest(routerEndpoint(c), "/v1/quotas", c.token, {
       accountId,
     });
   }
   private async flushCancellations(c: Connection): Promise<void> {
-    for (const allocation of Object.values(this.state.allocations)) {
+    for (const allocation of Object.values(this.store.allocations)) {
       if (
         allocation.connectionId !== c.id ||
         !allocation.cancelled ||
@@ -552,19 +295,21 @@ export class AgentAuthRouter {
       await routerRequest(routerEndpoint(c), "/v1/bindings/cancel", c.token, {
         id: allocation.id,
       });
-      await this.save({
-        ...this.state,
-        allocations: {
-          ...this.state.allocations,
-          [allocation.id]: { ...allocation, cancellationAcknowledged: true },
-        },
+      await this.store.saveAllocation({
+        ...allocation,
+        cancellationAcknowledged: true,
       });
     }
   }
-  poolOperation<T>(path: string, body: object): Promise<T> {
-    return this.serialize(async () => {
-      const c = this.connection();
-      const info = await this.info(c);
+  async poolOperation<T>(
+    path: string,
+    body: object,
+    target?: string,
+  ): Promise<T> {
+    const { id } = this.connections.connected(target);
+    return this.store.serializeConnection(id, async () => {
+      const c = this.connections.requireConnected(this.store.byId(id));
+      const info = await this.connections.info(c);
       if (!info.capabilities.includes("pools-v1"))
         throw new RouterUnavailable(
           409,
@@ -619,54 +364,113 @@ export class AgentAuthRouter {
     Promise<AgentAuthRouterOverview | null>
   >();
   /** On-demand support observation, with no account/provider I/O or state mutation. */
-  async supportsServiceTierSelection(): Promise<boolean> {
-    const c = this.state.connection;
+  async supportsServiceTierSelection(routerId?: string): Promise<boolean> {
+    const c = this.store.resolveConnection(routerId);
     if (c?.state !== "connected") return false;
     try {
-      return (await this.info(c)).capabilities.includes("service-tiers-v1");
+      return (await this.connections.info(c)).capabilities.includes(
+        "service-tiers-v1",
+      );
     } catch (error) {
       if (error instanceof RouterUnavailable) return false;
       throw error;
     }
   }
-  async selection(provider: unknown): Promise<AgentAuthRouterOverview | null> {
+  private validateSelectionProvider(
+    provider: unknown,
+  ): asserts provider is "claude" | "codex" | "antigravity" {
     if (
       provider !== "claude" &&
       provider !== "codex" &&
       provider !== "antigravity"
     )
       throw new RouterUnavailable(400, "Invalid router provider");
-    if (this.summary().state === "disconnected") return null;
-    const c = this.connection();
-    const key = `${c.id}:${provider}`;
+  }
+
+  async selection(
+    provider: unknown,
+    target?: string,
+  ): Promise<AgentAuthRouterOverview | null> {
+    this.validateSelectionProvider(provider);
+    const c = this.store.resolveConnection(target);
+    if (!c) return null;
+    return this.selectionForConnection(
+      this.connections.requireConnected(c),
+      provider,
+    );
+  }
+
+  async selectionAll(provider: unknown): Promise<AgentAuthRouterSelectionList> {
+    this.validateSelectionProvider(provider);
+    const connections = this.store.connections.filter(
+      (c) => c.state === "connected",
+    );
+    const defaultRouterId = this.store.defaultRouterId;
+    const results = await Promise.allSettled(
+      connections.map((c) => this.selectionForConnection(c, provider)),
+    );
+    return {
+      defaultRouterId,
+      routers: connections.map((c, index) => {
+        const result = results[index]!;
+        const issue =
+          result.status === "rejected"
+            ? result.reason instanceof RouterUnavailable
+              ? result.reason
+              : routerOffline()
+            : undefined;
+        return {
+          routerId: c.routerId,
+          connectionId: c.id,
+          label: routerConnectionLabel(c),
+          kind: c.kind ?? "local",
+          ...(c.kind === "hosted" ? { host: new URL(c.origin).host } : {}),
+          isDefault: c.routerId === defaultRouterId,
+          overview: result.status === "fulfilled" ? result.value : null,
+          ...(issue
+            ? { error: { code: issue.code, message: issue.message } }
+            : {}),
+        };
+      }),
+    };
+  }
+
+  private selectionForConnection(
+    connection: Connection,
+    provider: "claude" | "codex" | "antigravity",
+  ): Promise<AgentAuthRouterOverview | null> {
+    const key = `${connection.id}:${provider}`;
     let job = this.discoveryJobs.get(key);
     if (!job) {
-      job = (async () => {
-        const info = await this.info(c);
-        if (
-          provider === "antigravity" &&
-          !info.capabilities.includes(ANTIGRAVITY_CONTROL)
-        )
-          return null;
-        const result = await routerRequest<AgentAuthRouterOverview>(
-          routerEndpoint(c),
-          "/v1/selection",
-          c.token,
-          { provider },
-        );
-        if (this.connection().id !== c.id)
-          throw new RouterUnavailable(409, "Router connection changed");
-        if (
-          provider === "claude" &&
-          this.claudeAiLogin &&
-          info.capabilities.includes(GATEWAY_TOKEN_HEADER)
-        )
-          return {
-            ...withCliModels(result, info),
-            claudeAiConnectors: { login: await this.claudeAiLogin() },
-          };
-        return withCliModels(result, info);
-      })().finally(() => this.discoveryJobs.delete(key));
+      job = this.store
+        .serializeConnection(connection.id, async () => {
+          const c = this.connections.requireConnected(
+            this.store.byId(connection.id),
+          );
+          const info = await this.connections.info(c);
+          if (
+            provider === "antigravity" &&
+            !info.capabilities.includes(ANTIGRAVITY_CONTROL)
+          )
+            return null;
+          const result = await routerRequest<AgentAuthRouterOverview>(
+            routerEndpoint(c),
+            "/v1/selection",
+            c.token,
+            { provider },
+          );
+          if (
+            provider === "claude" &&
+            this.claudeAiLogin &&
+            info.capabilities.includes(GATEWAY_TOKEN_HEADER)
+          )
+            return {
+              ...withCliModels(result, info),
+              claudeAiConnectors: { login: await this.claudeAiLogin() },
+            };
+          return withCliModels(result, info);
+        })
+        .finally(() => this.discoveryJobs.delete(key));
       this.discoveryJobs.set(key, job);
     }
     return job;
@@ -677,39 +481,54 @@ export class AgentAuthRouter {
       model?: string;
       policy?: AgentAuthRouterPoolPolicy;
     } = {},
+    target?: string,
   ): Promise<AgentAuthRouterOverview> {
-    return this.poolOperation("/v1/overview", body);
+    return this.poolOperation("/v1/overview", body, target);
   }
-  refreshOverview(body: {
-    accountId: string;
-    poolId?: string;
-    model?: string;
-  }): Promise<AgentAuthRouterOverview> {
-    return this.poolOperation("/v1/overview/refresh", body);
+  refreshOverview(
+    body: {
+      accountId: string;
+      poolId?: string;
+      model?: string;
+    },
+    target?: string,
+  ): Promise<AgentAuthRouterOverview> {
+    return this.poolOperation("/v1/overview/refresh", body, target);
   }
-  savePool(body: AgentAuthRouterPoolInput): Promise<unknown> {
-    return this.poolOperation("/v1/pools/save", body);
+  savePool(body: AgentAuthRouterPoolInput, target?: string): Promise<unknown> {
+    return this.poolOperation("/v1/pools/save", body, target);
   }
-  removePool(body: { id: string; revision: number }): Promise<unknown> {
-    return this.poolOperation("/v1/pools/remove", body);
+  removePool(
+    body: { id: string; revision: number },
+    target?: string,
+  ): Promise<unknown> {
+    return this.poolOperation("/v1/pools/remove", body, target);
   }
   /** Failed fresh launches never leave a usable credential intentionally retained. */
   cancel(sessionId: string): Promise<void> {
-    return this.serialize(async () => {
+    return this.store.serializeSession(sessionId, async () => {
       const ref = this.metadata?.getMetadata(sessionId)?.routerBinding;
-      const allocation = ref && this.state.allocations[ref.id];
-      if (!allocation || this.switchedInIds.has(allocation.id)) return;
-      await this.save({
-        ...this.state,
-        allocations: {
-          ...this.state.allocations,
-          [allocation.id]: { ...allocation, cancelled: true },
+      const allocation = ref && this.store.allocations[ref.id];
+      if (!ref || !allocation || this.switchedInIds.has(allocation.id)) return;
+      await this.store.serializeConnection(
+        allocation.connectionId,
+        async () => {
+          const current = this.store.allocations[allocation.id]!;
+          await this.store.saveAllocation({ ...current, cancelled: true });
+          const c = this.connections.requireConnected(
+            this.boundConnection(ref),
+          );
+          await this.connections.info(c);
+          await this.flushCancellations(c);
         },
-      });
-      const c = this.connection();
-      await this.info(c);
-      await this.flushCancellations(c);
+      );
     });
+  }
+
+  private boundConnection(binding: RouterBindingRef): Connection | undefined {
+    const allocation = this.store.allocations[binding.id];
+    const c = allocation && this.store.byId(allocation.connectionId);
+    return c?.routerId === binding.routerId ? c : undefined;
   }
   /**
    * Refuse before copying a transcript whose child could not inherit this
@@ -723,14 +542,13 @@ export class AgentAuthRouter {
     c: Connection;
     source: Allocation;
   } {
-    const c = this.connection();
-    const source = this.state.allocations[binding.id];
+    const c = this.boundConnection(binding);
+    const source = this.store.allocations[binding.id];
     if (
       !source ||
       source.cancelled ||
       !source.accountId ||
-      source.connectionId !== c.id ||
-      binding.routerId !== c.routerId
+      c?.state !== "connected"
     )
       throw new RouterUnavailable(
         409,
@@ -751,57 +569,63 @@ export class AgentAuthRouter {
     parentSessionId: string,
     childSessionId: string,
   ): Promise<void> {
-    return this.serialize(async () => {
-      if (!this.metadata)
+    return this.store.serializeSession(parentSessionId, async () => {
+      const metadata = this.metadata;
+      if (!metadata)
         throw new RouterUnavailable(409, "Router metadata unavailable");
-      const parent = this.metadata.getMetadata(parentSessionId)?.routerBinding;
+      const parent = metadata.getMetadata(parentSessionId)?.routerBinding;
       if (!parent) return;
-      const id = randomUUID();
-      await this.metadata.updateMetadata(childSessionId, {
-        routerBinding: {
-          id,
-          routerId: parent.routerId,
-          accountId: parent.accountId,
-          accountDisplayName: parent.accountDisplayName,
-          provider: parent.provider,
-          ...(parent.poolId
-            ? {
-                poolId: parent.poolId,
-                poolName: parent.poolName,
-                policy: "manual",
-              }
-            : {}),
-          ...(parent.claudeAiConnectors ? { claudeAiConnectors: true } : {}),
-          reason: "Inherited from the copied session's account",
-        },
-      });
-      const { c, source } = this.inheritable(parent);
-      await this.save({
-        ...this.state,
-        allocations: {
-          ...this.state.allocations,
-          [id]: {
+      const writeInheritance = async () => {
+        const c = this.boundConnection(parent);
+        const id = randomUUID();
+        await metadata.updateMetadata(childSessionId, {
+          routerBinding: {
             id,
-            connectionId: c.id,
-            accountId: source.accountId,
-            ...(source.poolId
+            routerId: parent.routerId,
+            routerLabel: c ? routerConnectionLabel(c) : parent.routerLabel,
+            accountId: parent.accountId,
+            accountDisplayName: parent.accountDisplayName,
+            provider: parent.provider,
+            ...(parent.poolId
               ? {
-                  poolId: source.poolId,
-                  policy: "manual" as const,
-                  requestedAccountId: source.accountId,
+                  poolId: parent.poolId,
+                  poolName: parent.poolName,
+                  policy: "manual",
                 }
               : {}),
-            provider: source.provider,
-            model: source.model,
-            thinking: source.thinking,
-            serviceTier:
-              this.metadata.getMetadata(childSessionId)?.effectiveLaunchSettings
-                ?.serviceTier ?? undefined,
-            ...(source.claudeAiConnectors ? { claudeAiConnectors: true } : {}),
-            token: token("aar_"),
+            ...(parent.claudeAiConnectors ? { claudeAiConnectors: true } : {}),
+            reason: "Inherited from the copied session's account",
           },
-        },
-      });
+        });
+        const { c: connected, source } = this.inheritable(parent);
+        await this.store.saveAllocation({
+          id,
+          connectionId: connected.id,
+          accountId: source.accountId,
+          ...(source.poolId
+            ? {
+                poolId: source.poolId,
+                policy: "manual" as const,
+                requestedAccountId: source.accountId,
+              }
+            : {}),
+          provider: source.provider,
+          model: source.model,
+          thinking: source.thinking,
+          serviceTier:
+            metadata.getMetadata(childSessionId)?.effectiveLaunchSettings
+              ?.serviceTier ?? undefined,
+          ...(source.claudeAiConnectors ? { claudeAiConnectors: true } : {}),
+          token: token("aar_"),
+        });
+      };
+      const allocation = this.store.allocations[parent.id];
+      if (allocation)
+        await this.store.serializeConnection(
+          allocation.connectionId,
+          writeInheritance,
+        );
+      else await writeInheritance();
     });
   }
   async validateSessionSettings(
@@ -815,15 +639,11 @@ export class AgentAuthRouter {
   ): Promise<void> {
     const binding = this.metadata?.getMetadata(sessionId)?.routerBinding;
     if (!binding) return;
-    const allocation = this.state.allocations[binding.id];
-    const c = this.connection();
-    if (
-      !allocation ||
-      allocation.connectionId !== c.id ||
-      binding.routerId !== c.routerId
-    )
+    const allocation = this.store.allocations[binding.id];
+    const c = this.boundConnection(binding);
+    if (!allocation || c?.state !== "connected")
       throw new RouterUnavailable(409, "Session router binding unavailable");
-    const info = await this.info(c);
+    const info = await this.connections.info(c);
     if (
       settings?.serviceTier &&
       !info.capabilities.includes("service-tiers-v1")
@@ -834,6 +654,7 @@ export class AgentAuthRouter {
         "unsupported",
       );
     await this.servedCatalog(
+      c,
       binding.accountId,
       model ?? allocation.model,
       routerThinkingOption(settings),
@@ -843,13 +664,14 @@ export class AgentAuthRouter {
   }
   /** The account's catalog, refusing a model, thinking or tier it cannot serve. */
   private async servedCatalog(
+    c: Connection,
     accountId: string,
     model: string,
     thinking: ThinkingOption,
     serviceTier: string | undefined,
     provider: string,
   ): Promise<ModelInfo[]> {
-    const { models } = await this.catalog(accountId);
+    const { models } = await this.connectionCatalog(c, accountId);
     const row = models.find((m) => m.id === model);
     if (!routerModelSupportsThinking(row, thinking, provider))
       throw new RouterUnavailable(
@@ -927,6 +749,7 @@ export class AgentAuthRouter {
     return {
       id: allocation.id,
       routerId: c.routerId,
+      routerLabel: routerConnectionLabel(c),
       accountId: selected.accountId,
       accountDisplayName: names.account,
       provider: allocation.provider,
@@ -946,16 +769,10 @@ export class AgentAuthRouter {
     c: Connection,
     allocation: Allocation,
   ): Promise<void> {
-    await this.save({
-      ...this.state,
-      allocations: {
-        ...this.state.allocations,
-        [allocation.id]: {
-          ...allocation,
-          cancelled: true,
-          refusedBeforeCommit: true,
-        },
-      },
+    await this.store.saveAllocation({
+      ...allocation,
+      cancelled: true,
+      refusedBeforeCommit: true,
     });
     try {
       await this.flushCancellations(c);
@@ -964,20 +781,18 @@ export class AgentAuthRouter {
     }
   }
   /** Cancel a replaced allocation; failed cleanup stays retryable in Settings. */
-  private retire(id: string): Promise<void> {
-    return this.serialize(async () => {
-      const allocation = this.state.allocations[id];
+  private async retire(binding: RouterBindingRef): Promise<void> {
+    const saved = this.store.allocations[binding.id];
+    if (!saved) return;
+    await this.store.serializeConnection(saved.connectionId, async () => {
+      const allocation = this.store.allocations[binding.id];
       if (!allocation || allocation.cancelled) return;
-      await this.save({
-        ...this.state,
-        allocations: {
-          ...this.state.allocations,
-          [id]: { ...allocation, cancelled: true },
-        },
-      });
+      await this.store.saveAllocation({ ...allocation, cancelled: true });
       try {
-        const c = this.connection();
-        await this.info(c);
+        const c = this.connections.requireConnected(
+          this.boundConnection(binding),
+        );
+        await this.connections.info(c);
         await this.flushCancellations(c);
       } catch {
         /* Durable cleanup remains available in Settings. */
@@ -995,7 +810,7 @@ export class AgentAuthRouter {
    */
   async switchBinding(
     sessionId: string,
-    target: { poolId: string; accountId: string } | null,
+    target: { routerId?: string; poolId: string; accountId: string } | null,
     session: {
       provider: "claude" | "codex" | "antigravity";
       /** The session's model ids, preferred first; aliases resolve here. */
@@ -1010,163 +825,176 @@ export class AgentAuthRouter {
     model?: string;
     effort?: EffortLevel;
   }> {
-    const { previous, next, model, effort } = await this.serialize(async () => {
-      const metadata = this.metadata;
-      if (!metadata)
-        throw new RouterUnavailable(409, "Router metadata unavailable");
-      const previous = metadata.getMetadata(sessionId)?.routerBinding;
-      if (session.provider === "antigravity" && (!target || !previous))
-        throw new RouterUnavailable(409, ANTIGRAVITY_ROUTER_SWITCH_STORES);
-      let next: RouterBindingRef | undefined;
-      let model: string | undefined;
-      let effort: EffortLevel | undefined;
-      if (target) {
-        const c = this.connection(),
-          info = await this.info(c);
-        if (
-          session.provider === "antigravity" &&
-          !info.capabilities.includes(ANTIGRAVITY_CONTROL)
-        )
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to route Antigravity sessions.",
-            "unsupported",
-          );
-        if (!info.capabilities.includes("pools-v1"))
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to use pools.",
-            "unsupported",
-          );
-        if (
-          session.serviceTier &&
-          !info.capabilities.includes("service-tiers-v1")
-        )
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to select a speed tier.",
-            "unsupported",
-          );
-        await this.flushCancellations(c);
-        const { accounts } = await routerRequest<{
-          accounts: RouterAccount[];
-        }>(routerEndpoint(c), "/v1/accounts", c.token);
-        const account = accounts.find(
-          (a) =>
-            a.id === target.accountId &&
-            a.provider === session.provider &&
-            a.enabled,
-        );
-        if (!account)
-          throw new RouterUnavailable(
-            409,
-            "That router account is disabled, removed, or no longer granted.",
-            "account-unavailable",
-          );
-        const accountName = routerLabel(account.displayName);
-        // A routed session falls back to its current pin's model.
-        const candidates = [
-          ...session.models,
-          previous && this.state.allocations[previous.id]?.model,
-        ].filter((id): id is string => !!id);
-        if (!candidates.length)
-          throw new RouterUnavailable(
-            409,
-            "YA does not know this session's model yet. Send a message first, then switch accounts.",
-          );
-        const { models } = await this.catalog(target.accountId);
-        const resolved = resolveRouterSessionModel(
-          session.provider,
-          candidates,
-          models,
-        );
-        if (!resolved)
-          throw new RouterUnavailable(
-            409,
-            `${accountName ?? "That account"} does not serve this session's model (${candidates[0]}).`,
-          );
-        model = resolved.modelId;
-        effort =
-          session.effort === undefined && session.thinking?.type !== "disabled"
-            ? resolved.embeddedEffort
-            : undefined;
-        const thinking = routerThinkingOption(session, effort);
-        const allocation = {
-          id: randomUUID(),
-          connectionId: c.id,
-          accountId: target.accountId,
-          poolId: target.poolId,
-          policy: "manual",
-          requestedAccountId: target.accountId,
-          provider: session.provider,
-          model,
-          thinking,
-          ...(session.serviceTier ? { serviceTier: session.serviceTier } : {}),
-          ...(session.provider === "claude" && previous?.claudeAiConnectors
-            ? { claudeAiConnectors: true }
-            : {}),
-          token: token("aar_"),
-        } satisfies Allocation;
-        await this.save({
-          ...this.state,
-          allocations: {
-            ...this.state.allocations,
-            [allocation.id]: allocation,
-          },
-        });
-        try {
-          const selected = await this.preparePin(c, info, allocation);
-          if (selected.accountId !== target.accountId)
-            throw new RouterUnavailable(
-              409,
-              "Router returned a conflicting account pin",
-            );
-          await this.servedCatalog(
-            target.accountId,
-            model,
-            thinking,
-            session.serviceTier,
-            session.provider,
-          );
-          // A pin that could not launch must not replace one that is running.
-          this.bindingTransport(
-            info,
-            c,
-            allocation,
-            "prepared-or-committed",
-            selected,
-          );
-          this.bindingTransport(
-            info,
-            c,
-            allocation,
-            "committed",
-            await routerRequest<unknown>(
-              routerEndpoint(c),
-              "/v1/bindings/commit",
-              c.token,
-              { id: allocation.id },
-            ),
-          );
-          next = await this.poolBinding(c, info, allocation, selected, {
-            account: accountName,
+    const { previous, next, model, effort } = await this.store.serializeSession(
+      sessionId,
+      async () => {
+        const metadata = this.metadata;
+        if (!metadata)
+          throw new RouterUnavailable(409, "Router metadata unavailable");
+        const previous = metadata.getMetadata(sessionId)?.routerBinding;
+        if (session.provider === "antigravity" && (!target || !previous))
+          throw new RouterUnavailable(409, ANTIGRAVITY_ROUTER_SWITCH_STORES);
+        let next: RouterBindingRef | undefined;
+        let model: string | undefined;
+        let effort: EffortLevel | undefined;
+        const install = async () => {
+          await metadata.updateMetadata(sessionId, {
+            routerBinding: next ?? null,
           });
-        } catch (error) {
-          // No session names this allocation yet, so whatever failed (a
-          // refusal or a lost reply), cancel it rather than orphan it.
-          await this.discardRefused(c, allocation);
-          if (error instanceof RouterUnavailable && error.loginRequired)
-            throw routerLoginRequired(accountName);
-          throw error;
+          // Reject late registrations from processes starting on the old pin.
+          if (previous) this.switchedAwayIds.add(previous.id);
+          if (next) this.switchedInIds.add(next.id);
+        };
+        if (target) {
+          const { id } = this.connections.connected(target.routerId);
+          await this.store.serializeConnection(id, async () => {
+            const c = this.connections.requireConnected(this.store.byId(id));
+            const info = await this.connections.info(c);
+            if (
+              session.provider === "antigravity" &&
+              !info.capabilities.includes(ANTIGRAVITY_CONTROL)
+            )
+              throw new RouterUnavailable(
+                409,
+                "Update AAR to route Antigravity sessions.",
+                "unsupported",
+              );
+            if (!info.capabilities.includes("pools-v1"))
+              throw new RouterUnavailable(
+                409,
+                "Update AAR to use pools.",
+                "unsupported",
+              );
+            if (
+              session.serviceTier &&
+              !info.capabilities.includes("service-tiers-v1")
+            )
+              throw new RouterUnavailable(
+                409,
+                "Update AAR to select a speed tier.",
+                "unsupported",
+              );
+            await this.flushCancellations(c);
+            const { accounts } = await routerRequest<{
+              accounts: RouterAccount[];
+            }>(routerEndpoint(c), "/v1/accounts", c.token);
+            const account = accounts.find(
+              (a) =>
+                a.id === target.accountId &&
+                a.provider === session.provider &&
+                a.enabled,
+            );
+            if (!account)
+              throw new RouterUnavailable(
+                409,
+                "That router account is disabled, removed, or no longer granted.",
+                "account-unavailable",
+              );
+            const accountName = routerLabel(account.displayName);
+            // A routed session falls back to its current pin's model.
+            const candidates = [
+              ...session.models,
+              previous && this.store.allocations[previous.id]?.model,
+            ].filter((id): id is string => !!id);
+            if (!candidates.length)
+              throw new RouterUnavailable(
+                409,
+                "YA does not know this session's model yet. Send a message first, then switch accounts.",
+              );
+            const { models } = await this.connectionCatalog(
+              c,
+              target.accountId,
+            );
+            const resolved = resolveRouterSessionModel(
+              session.provider,
+              candidates,
+              models,
+            );
+            if (!resolved)
+              throw new RouterUnavailable(
+                409,
+                `${accountName ?? "That account"} does not serve this session's model (${candidates[0]}).`,
+              );
+            model = resolved.modelId;
+            effort =
+              session.effort === undefined &&
+              session.thinking?.type !== "disabled"
+                ? resolved.embeddedEffort
+                : undefined;
+            const thinking = routerThinkingOption(session, effort);
+            const allocation = {
+              id: randomUUID(),
+              connectionId: c.id,
+              accountId: target.accountId,
+              poolId: target.poolId,
+              policy: "manual",
+              requestedAccountId: target.accountId,
+              provider: session.provider,
+              model,
+              thinking,
+              ...(session.serviceTier
+                ? { serviceTier: session.serviceTier }
+                : {}),
+              ...(session.provider === "claude" && previous?.claudeAiConnectors
+                ? { claudeAiConnectors: true }
+                : {}),
+              token: token("aar_"),
+            } satisfies Allocation;
+            await this.store.saveAllocation(allocation);
+            try {
+              const selected = await this.preparePin(c, info, allocation);
+              if (selected.accountId !== target.accountId)
+                throw new RouterUnavailable(
+                  409,
+                  "Router returned a conflicting account pin",
+                );
+              await this.servedCatalog(
+                c,
+                target.accountId,
+                model,
+                thinking,
+                session.serviceTier,
+                session.provider,
+              );
+              // A pin that could not launch must not replace one that is running.
+              this.bindingTransport(
+                info,
+                c,
+                allocation,
+                "prepared-or-committed",
+                selected,
+              );
+              this.bindingTransport(
+                info,
+                c,
+                allocation,
+                "committed",
+                await routerRequest<unknown>(
+                  routerEndpoint(c),
+                  "/v1/bindings/commit",
+                  c.token,
+                  { id: allocation.id },
+                ),
+              );
+              next = await this.poolBinding(c, info, allocation, selected, {
+                account: accountName,
+              });
+            } catch (error) {
+              // No session names this allocation yet, so whatever failed (a
+              // refusal or a lost reply), cancel it rather than orphan it.
+              await this.discardRefused(c, allocation);
+              if (error instanceof RouterUnavailable && error.loginRequired)
+                throw routerLoginRequired(accountName);
+              throw error;
+            }
+            await install();
+          });
+        } else {
+          await install();
         }
-      }
-      await metadata.updateMetadata(sessionId, { routerBinding: next ?? null });
-      // Synchronously with the save: a process that started on the old pin
-      // and registers after `stop` is refused at registration.
-      if (previous) this.switchedAwayIds.add(previous.id);
-      if (next) this.switchedInIds.add(next.id);
-      return { previous, next, model, effort };
-    });
+        return { previous, next, model, effort };
+      },
+    );
     try {
       await stop();
     } catch (error) {
@@ -1175,7 +1003,7 @@ export class AgentAuthRouter {
         `The account was switched, but the old provider process did not stop (${error instanceof Error ? error.message : String(error)}). Terminate the session before sending.`,
       );
     } finally {
-      if (previous) await this.retire(previous.id);
+      if (previous) await this.retire(previous);
     }
     return { routerBinding: next ?? null, model, effort };
   }
@@ -1209,6 +1037,7 @@ export class AgentAuthRouter {
       routerClaudeAiConnectors?: boolean;
       routerAllowCredits?: boolean;
       routerSessionSize?: AgentAuthRouterSessionSize;
+      routerId?: string;
     },
   ): Promise<RouterLaunch | undefined> {
     if (
@@ -1223,20 +1052,22 @@ export class AgentAuthRouter {
       (!SESSION_SIZES.includes(settings.routerSessionSize) || !poolId)
     )
       throw new Error("Invalid router session size");
-    return this.serialize(async () => {
-      let existing = this.metadata?.getMetadata(sessionId)?.routerBinding;
+    return this.store.serializeSession(sessionId, async () => {
+      const metadata = this.metadata;
+      const binding = metadata?.getMetadata(sessionId)?.routerBinding;
+      let existing = binding;
       // A retried creation names its selection again. When the router refused
       // the previous attempt's fresh allocation before commit, nothing ran on
       // it, so the retry allocates afresh instead of staying refused.
       if (
         existing &&
         (accountId || poolId) &&
-        this.state.allocations[existing.id]?.refusedBeforeCommit
+        this.store.allocations[existing.id]?.refusedBeforeCommit
       )
         existing = undefined;
       if (!existing && !accountId && !poolId) return undefined;
       if (
-        !this.metadata ||
+        !metadata ||
         (provider !== "claude" &&
           provider !== "codex" &&
           provider !== "antigravity")
@@ -1245,256 +1076,253 @@ export class AgentAuthRouter {
           409,
           "Router requires a retained native Claude, Codex or Antigravity session",
         );
-      const c = this.connection(),
-        info = await this.info(c);
-      if (
-        provider === "antigravity" &&
-        !info.capabilities.includes(ANTIGRAVITY_CONTROL)
-      )
-        throw new RouterUnavailable(
-          409,
-          "Update AAR to route Antigravity sessions.",
-          "unsupported",
-        );
-      if (poolId && !info.capabilities.includes("pools-v1"))
-        throw new RouterUnavailable(
-          409,
-          "Update AAR to use pools.",
-          "unsupported",
-        );
-      if (
-        settings?.serviceTier &&
-        !info.capabilities.includes("service-tiers-v1")
-      )
-        throw new RouterUnavailable(
-          409,
-          "Update AAR to select a speed tier.",
-          "unsupported",
-        );
-      const allowCredits =
-        !existing && !!poolId && settings?.routerAllowCredits === true;
-      if (allowCredits && !info.capabilities.includes(CREDITS))
-        throw new RouterUnavailable(
-          409,
-          "Update AAR to allow Codex credits.",
-          "unsupported",
-        );
-      // A capacity hint shapes only this creation's fresh pool admission.
-      const sessionSize =
-        !existing && poolId ? settings?.routerSessionSize : undefined;
-      if (sessionSize && !info.capabilities.includes(SESSION_SIZE))
-        throw new RouterUnavailable(
-          409,
-          "Update AAR to use session size hints.",
-          "unsupported",
-        );
-      await this.flushCancellations(c);
-      let allocation = existing
-        ? this.state.allocations[existing.id]
-        : undefined;
-      if (
-        existing &&
-        (!allocation ||
-          allocation.connectionId !== c.id ||
-          existing.routerId !== c.routerId)
-      )
+      const selectedConnection = binding
+        ? this.boundConnection(binding)
+        : this.connections.connected(settings?.routerId);
+      if (binding && !selectedConnection && this.store.connections.length)
         throw new RouterUnavailable(
           409,
           "This session lost its router binding; it cannot use a different account",
         );
-      if (allocation?.cancelled)
-        throw new RouterUnavailable(
-          409,
-          "This failed launch was cancelled; create a new session. If cleanup is pending, retry failed-launch cleanup in Settings → Providers first.",
-        );
-      if (
-        allocation &&
-        (allocation.provider !== provider ||
-          (accountId && allocation.accountId !== accountId) ||
-          (poolId && allocation.poolId !== poolId))
-      )
-        throw new RouterUnavailable(409, "Session account pin cannot change");
-      const selectedId = allocation?.accountId ?? accountId;
-      const { accounts } = await routerRequest<{ accounts: RouterAccount[] }>(
-        routerEndpoint(c),
-        "/v1/accounts",
-        c.token,
-      );
-      const accountName = (id: string | undefined) =>
-        routerLabel(accounts.find((a) => a.id === id)?.displayName);
-      if (
-        selectedId &&
-        !accounts.some(
-          (a) => a.id === selectedId && a.provider === provider && a.enabled,
+      const { id } = this.connections.requireConnected(selectedConnection);
+      return this.store.serializeConnection(id, async () => {
+        const c = this.connections.requireConnected(this.store.byId(id));
+        const info = await this.connections.info(c);
+        if (
+          provider === "antigravity" &&
+          !info.capabilities.includes(ANTIGRAVITY_CONTROL)
         )
-      ) {
-        const pinned = existing?.accountDisplayName;
-        throw new RouterUnavailable(
-          409,
-          `The pinned router account${pinned ? ` (${pinned})` : ""} is disabled, removed, or no longer granted. Re-enable the same account in AAR and retry, or start a new session with an available account. This session's pin will not change.`,
-          "account-unavailable",
-        );
-      }
-      // A rename in AAR reaches the saved label whenever the pin resumes.
-      const currentName = existing && accountName(existing.accountId);
-      if (
-        existing &&
-        currentName &&
-        currentName !== existing.accountDisplayName
-      )
-        await this.metadata.updateMetadata(sessionId, {
-          routerBinding: { ...existing, accountDisplayName: currentName },
-        });
-      const requestedThinking = routerThinkingOption(settings);
-      if (!allocation) {
-        if (!model || (!accountId && !poolId))
           throw new RouterUnavailable(
-            400,
-            "Choose a router account and catalog model",
+            409,
+            "Update AAR to route Antigravity sessions.",
+            "unsupported",
           );
-        allocation = {
-          id: randomUUID(),
-          connectionId: c.id,
-          accountId: accountId ?? "",
-          ...(poolId ? { poolId, policy, requestedAccountId: accountId } : {}),
-          provider,
-          model,
-          thinking: requestedThinking,
-          ...(settings?.serviceTier
-            ? { serviceTier: settings.serviceTier }
-            : {}),
-          ...(provider === "claude" && settings?.routerClaudeAiConnectors
-            ? { claudeAiConnectors: true }
-            : {}),
-          ...(allowCredits ? { allowCredits: true as const } : {}),
-          ...(sessionSize ? { sessionSize } : {}),
-          token: token("aar_"),
-        };
-        await this.save({
-          ...this.state,
-          allocations: {
-            ...this.state.allocations,
-            [allocation.id]: allocation,
-          },
-        });
-        await this.metadata.updateMetadata(sessionId, {
-          routerBinding: {
-            id: allocation.id,
-            routerId: c.routerId,
-            accountId: accountId ?? "",
-            ...(poolId
-              ? { poolId, policy }
-              : { accountDisplayName: accountName(accountId) }),
-            ...(allocation.claudeAiConnectors
-              ? { claudeAiConnectors: true }
-              : {}),
-            provider,
-          },
-        });
-      }
-      let accountModels: ModelInfo[] = [];
-      let transport: RouterTransport;
-      try {
-        const selected = await this.preparePin(c, info, allocation);
-        const pinnedPoolId = allocation.poolId;
-        if (pinnedPoolId) {
-          if (
-            !selected.accountId ||
-            (allocation.accountId &&
-              allocation.accountId !== selected.accountId)
+        if (poolId && !info.capabilities.includes("pools-v1"))
+          throw new RouterUnavailable(
+            409,
+            "Update AAR to use pools.",
+            "unsupported",
+          );
+        if (
+          settings?.serviceTier &&
+          !info.capabilities.includes("service-tiers-v1")
+        )
+          throw new RouterUnavailable(
+            409,
+            "Update AAR to select a speed tier.",
+            "unsupported",
+          );
+        const allowCredits =
+          !existing && !!poolId && settings?.routerAllowCredits === true;
+        if (allowCredits && !info.capabilities.includes(CREDITS))
+          throw new RouterUnavailable(
+            409,
+            "Update AAR to allow Codex credits.",
+            "unsupported",
+          );
+        // A capacity hint shapes only this creation's fresh pool admission.
+        const sessionSize =
+          !existing && poolId ? settings?.routerSessionSize : undefined;
+        if (sessionSize && !info.capabilities.includes(SESSION_SIZE))
+          throw new RouterUnavailable(
+            409,
+            "Update AAR to use session size hints.",
+            "unsupported",
+          );
+        await this.flushCancellations(c);
+        let allocation = existing
+          ? this.store.allocations[existing.id]
+          : undefined;
+        if (allocation?.cancelled)
+          throw new RouterUnavailable(
+            409,
+            "This failed launch was cancelled; create a new session. If cleanup is pending, retry failed-launch cleanup in Settings → Providers first.",
+          );
+        if (
+          allocation &&
+          (allocation.provider !== provider ||
+            (accountId && allocation.accountId !== accountId) ||
+            (poolId && allocation.poolId !== poolId))
+        )
+          throw new RouterUnavailable(409, "Session account pin cannot change");
+        const selectedId = allocation?.accountId ?? accountId;
+        const { accounts } = await routerRequest<{ accounts: RouterAccount[] }>(
+          routerEndpoint(c),
+          "/v1/accounts",
+          c.token,
+        );
+        const accountName = (id: string | undefined) =>
+          routerLabel(accounts.find((a) => a.id === id)?.displayName);
+        if (
+          selectedId &&
+          !accounts.some(
+            (a) => a.id === selectedId && a.provider === provider && a.enabled,
           )
-            throw new RouterUnavailable(
-              409,
-              "Router returned a conflicting account pin",
-            );
-          allocation = { ...allocation, accountId: selected.accountId };
-          await this.save({
-            ...this.state,
-            allocations: {
-              ...this.state.allocations,
-              [allocation.id]: allocation,
+        ) {
+          const pinned = existing?.accountDisplayName;
+          throw new RouterUnavailable(
+            409,
+            `The pinned router account${pinned ? ` (${pinned})` : ""} is disabled, removed, or no longer granted. Re-enable the same account in AAR and retry, or start a new session with an available account. This session's pin will not change.`,
+            "account-unavailable",
+          );
+        }
+        const currentName = existing && accountName(existing.accountId);
+        const connectionLabel = routerConnectionLabel(c);
+        if (
+          existing &&
+          (connectionLabel !== existing.routerLabel ||
+            (currentName && currentName !== existing.accountDisplayName))
+        )
+          await metadata.updateMetadata(sessionId, {
+            routerBinding: {
+              ...existing,
+              routerLabel: connectionLabel,
+              accountDisplayName: currentName ?? existing.accountDisplayName,
             },
           });
-          await this.metadata.updateMetadata(sessionId, {
-            routerBinding: await this.poolBinding(
-              c,
-              info,
-              { ...allocation, poolId: pinnedPoolId },
-              selected,
-              {
-                account:
-                  accountName(selected.accountId) ??
-                  existing?.accountDisplayName,
-                pool: existing?.poolName,
-              },
-            ),
+        const requestedThinking = routerThinkingOption(settings);
+        if (!allocation) {
+          if (!model || (!accountId && !poolId))
+            throw new RouterUnavailable(
+              400,
+              "Choose a router account and catalog model",
+            );
+          allocation = {
+            id: randomUUID(),
+            connectionId: c.id,
+            accountId: accountId ?? "",
+            ...(poolId
+              ? { poolId, policy, requestedAccountId: accountId }
+              : {}),
+            provider,
+            model,
+            thinking: requestedThinking,
+            ...(settings?.serviceTier
+              ? { serviceTier: settings.serviceTier }
+              : {}),
+            ...(provider === "claude" && settings?.routerClaudeAiConnectors
+              ? { claudeAiConnectors: true }
+              : {}),
+            ...(allowCredits ? { allowCredits: true as const } : {}),
+            ...(sessionSize ? { sessionSize } : {}),
+            token: token("aar_"),
+          };
+          await this.store.saveAllocation(allocation);
+          await metadata.updateMetadata(sessionId, {
+            routerBinding: {
+              id: allocation.id,
+              routerId: c.routerId,
+              routerLabel: connectionLabel,
+              accountId: accountId ?? "",
+              ...(poolId
+                ? { poolId, policy }
+                : { accountDisplayName: accountName(accountId) }),
+              ...(allocation.claudeAiConnectors
+                ? { claudeAiConnectors: true }
+                : {}),
+              provider,
+            },
           });
         }
-        accountModels = await this.servedCatalog(
-          allocation.accountId,
-          model ?? allocation.model,
-          requestedThinking,
-          settings?.serviceTier,
-          provider,
-        );
-        // An unusable transport is refused before commit, while a fresh
-        // reservation has not yet taken its turn in the pool.
-        this.bindingTransport(
-          info,
-          c,
-          allocation,
-          "prepared-or-committed",
-          selected,
-        );
-        transport = this.bindingTransport(
-          info,
-          c,
-          allocation,
-          "committed",
-          await routerRequest<unknown>(
-            routerEndpoint(c),
-            "/v1/bindings/commit",
-            c.token,
-            { id: allocation.id },
-          ),
-        );
-      } catch (error) {
-        // Definitive rejection of a fresh launch must not leave a usable reservation.
-        // Lost replies remain recoverable through the persisted allocation identity.
-        // An inherited binding is an existing pin: a rejection stays retryable.
-        if (
-          !existing &&
-          error instanceof RouterUnavailable &&
-          [400, 404, 409].includes(error.status)
-        )
-          await this.discardRefused(c, allocation);
-        if (error instanceof RouterUnavailable && error.loginRequired)
-          throw routerLoginRequired(
-            accountName(allocation.accountId) ?? existing?.accountDisplayName,
+        let accountModels: ModelInfo[] = [];
+        let transport: RouterTransport;
+        try {
+          const selected = await this.preparePin(c, info, allocation);
+          const pinnedPoolId = allocation.poolId;
+          if (pinnedPoolId) {
+            if (
+              !selected.accountId ||
+              (allocation.accountId &&
+                allocation.accountId !== selected.accountId)
+            )
+              throw new RouterUnavailable(
+                409,
+                "Router returned a conflicting account pin",
+              );
+            allocation = { ...allocation, accountId: selected.accountId };
+            await this.store.saveAllocation(allocation);
+            await metadata.updateMetadata(sessionId, {
+              routerBinding: await this.poolBinding(
+                c,
+                info,
+                { ...allocation, poolId: pinnedPoolId },
+                selected,
+                {
+                  account:
+                    accountName(selected.accountId) ??
+                    existing?.accountDisplayName,
+                  pool: existing?.poolName,
+                },
+              ),
+            });
+          }
+          accountModels = await this.servedCatalog(
+            c,
+            allocation.accountId,
+            model ?? allocation.model,
+            requestedThinking,
+            settings?.serviceTier,
+            provider,
           );
-        throw error;
-      }
-      // Header mode needs a claude.ai login: without one Claude Code refuses
-      // to start, so such a launch keeps the token-only transport instead.
-      const claudeAiConnectors =
-        allocation.claudeAiConnectors === true &&
-        transport.authMethods.includes("aar-gateway-header") &&
-        (await this.claudeAiLogin?.()) != null;
-      return {
-        models: accountModels,
-        ...(transport.modelCatalogUrl
-          ? { modelCatalogUrl: transport.modelCatalogUrl }
-          : {}),
-        ...(transport.supportsWebsockets ? { supportsWebsockets: true } : {}),
-        ...(claudeAiConnectors ? { claudeAiConnectors } : {}),
-        ...(provider === "antigravity"
-          ? { profileDir: this.antigravityProfileDir }
-          : {}),
-        bindingId: allocation.id,
-        accountId: allocation.accountId,
-        baseUrl: transport.baseUrl,
-        token: allocation.token,
-      };
+          // An unusable transport is refused before commit, while a fresh
+          // reservation has not yet taken its turn in the pool.
+          this.bindingTransport(
+            info,
+            c,
+            allocation,
+            "prepared-or-committed",
+            selected,
+          );
+          transport = this.bindingTransport(
+            info,
+            c,
+            allocation,
+            "committed",
+            await routerRequest<unknown>(
+              routerEndpoint(c),
+              "/v1/bindings/commit",
+              c.token,
+              { id: allocation.id },
+            ),
+          );
+        } catch (error) {
+          // Definitive rejection of a fresh launch must not leave a usable reservation.
+          // Lost replies remain recoverable through the persisted allocation identity.
+          // An inherited binding is an existing pin: a rejection stays retryable.
+          if (
+            !existing &&
+            error instanceof RouterUnavailable &&
+            [400, 404, 409].includes(error.status)
+          )
+            await this.discardRefused(c, allocation);
+          if (error instanceof RouterUnavailable && error.loginRequired)
+            throw routerLoginRequired(
+              accountName(allocation.accountId) ?? existing?.accountDisplayName,
+            );
+          throw error;
+        }
+        // Header mode needs a claude.ai login: without one Claude Code refuses
+        // to start, so such a launch keeps the token-only transport instead.
+        const claudeAiConnectors =
+          allocation.claudeAiConnectors === true &&
+          transport.authMethods.includes("aar-gateway-header") &&
+          (await this.claudeAiLogin?.()) != null;
+        return {
+          models: accountModels,
+          ...(transport.modelCatalogUrl
+            ? { modelCatalogUrl: transport.modelCatalogUrl }
+            : {}),
+          ...(transport.supportsWebsockets ? { supportsWebsockets: true } : {}),
+          ...(claudeAiConnectors ? { claudeAiConnectors } : {}),
+          ...(provider === "antigravity"
+            ? { profileDir: this.antigravityProfileDir }
+            : {}),
+          bindingId: allocation.id,
+          accountId: allocation.accountId,
+          baseUrl: transport.baseUrl,
+          token: allocation.token,
+        };
+      });
     });
   }
 }

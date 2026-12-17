@@ -97,6 +97,11 @@ export const OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS = {
     index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterPools.id,
     introducedIn: "0.9.4",
   },
+  agentAuthRouterMulti: {
+    name: "agent-auth-router-multi",
+    index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterMulti.id,
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterHosted: {
     name: "agent-auth-router-hosted",
     index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterHosted.id,

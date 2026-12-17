@@ -1842,20 +1842,21 @@ export {
   EMPTY_DRAFT,
   mergeDrafts,
 } from "./drafts.js";
-export type {
-  AgentAuthRouterStatus,
-  AgentAuthRouterIssueCode,
-  AgentAuthRouterAccount,
-  AgentAuthRouterRecovery,
-  AgentAuthRouterPoolPolicy,
-  AgentAuthRouterSessionSize,
-  AgentAuthRouterPool,
-  AgentAuthRouterPoolInput,
-  AgentAuthRouterOverview,
-  AgentAuthRouterCliModel,
-} from "./agent-auth-router.js";
-
 export {
+  type AgentAuthRouterStatus,
+  type AgentAuthRouterIssueCode,
+  type AgentAuthRouterAccount,
+  type AgentAuthRouterRecovery,
+  type AgentAuthRouterConnectionsResponse,
+  type AgentAuthRouterRecoveryList,
+  type AgentAuthRouterSelectionEntry,
+  type AgentAuthRouterSelectionList,
+  type AgentAuthRouterPoolPolicy,
+  type AgentAuthRouterSessionSize,
+  type AgentAuthRouterPool,
+  type AgentAuthRouterPoolInput,
+  type AgentAuthRouterOverview,
+  type AgentAuthRouterCliModel,
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   resolveRouterModel,
@@ -1863,7 +1864,6 @@ export {
   routerCliModelTarget,
   sanitizeRouterCliModels,
 } from "./agent-auth-router.js";
-
 export type {
   PeerServerIdentity,
   PeerConnectionRoute,

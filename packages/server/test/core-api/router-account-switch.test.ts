@@ -239,8 +239,10 @@ describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
           },
         },
       });
+      const { routerLabel, ...pin } = s.pin()!;
+      expect(routerLabel).toBe("Local router");
       expect(receipt.result?.routerBinding).toEqual(
-        JSON.parse(JSON.stringify(s.pin())),
+        JSON.parse(JSON.stringify(pin)),
       );
       expect(s.pin()?.id).not.toBe(old.id);
       expect(s.f.metadata.getRequestedModel("worker")).toBe(model.id);

@@ -223,8 +223,8 @@ test("recovers lost pairing replies and restarts with private credentials, then 
   const privateFile = join(f.root, "agent-auth-router/private.json");
   if (process.platform !== "win32")
     expect((await stat(privateFile)).mode & 0o777).toBe(0o600);
-  const credential = JSON.parse(readFileSync(privateFile, "utf8")).connection
-    .token;
+  const credential = JSON.parse(readFileSync(privateFile, "utf8"))
+    .connections[0].token;
   expect(pairs[0]!.body.tokenHash).toMatch(/^[a-f0-9]{64}$/);
   f.state.approved = true;
   f.state.inferenceOrigin = `${f.origin}/`;
@@ -245,7 +245,9 @@ test("recovers lost pairing replies and restarts with private credentials, then 
       .filter((r) => !r.path.endsWith("/pair") && !r.path.endsWith("/info"))
       .every((r) => r.authorization === `Bearer ${credential}`),
   ).toBe(true);
-  await expect(resumed.connect("/some/socket")).rejects.toThrow(/Disconnect/);
+  await expect(resumed.connect("/some/socket")).rejects.toMatchObject({
+    code: process.platform === "win32" ? "unsupported" : "unavailable",
+  });
   f.state.provider = "claude";
   const claude = await resumed.launch(
     "claude-session",

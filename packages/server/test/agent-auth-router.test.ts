@@ -313,6 +313,7 @@ describe.skipIf(process.platform === "win32")(
       assert(ref, "Expected the sized session's binding");
       expect(ref).not.toHaveProperty("sessionSize");
       expect(routerSelectionFromBinding(ref)).toEqual({
+        routerId: ref.routerId,
         routerPoolId: pool,
         routerPolicy: "round-robin",
       });

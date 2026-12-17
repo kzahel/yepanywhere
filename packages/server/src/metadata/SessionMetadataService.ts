@@ -11,6 +11,7 @@ import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 import { MetadataWorkingSet } from "./metadata-working-set.js";
 import * as path from "node:path";
 import {
+  type AppSessionSummary,
   type CacheMissBillingRecord,
   type NonHumanUserTurn,
   type DurableRecapMessage,
@@ -68,20 +69,7 @@ export interface ForkOrdinalClaim {
 }
 
 export interface SessionMetadata {
-  routerBinding?: {
-    poolId?: string;
-    poolName?: string;
-    accountDisplayName?: string;
-    policy?: string;
-    policyLabel?: string;
-    reason?: string;
-    observedAt?: string;
-    claudeAiConnectors?: boolean;
-    id: string;
-    routerId: string;
-    accountId: string;
-    provider: "claude" | "codex" | "antigravity";
-  };
+  routerBinding?: AppSessionSummary["routerBinding"];
   /** Client-declared UI that first created this YA-owned session. */
   creationProvenance?: SessionCreationProvenance;
   /**

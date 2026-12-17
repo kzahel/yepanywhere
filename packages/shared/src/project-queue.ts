@@ -241,6 +241,7 @@ export type ProjectQueueTarget =
        * dispatches, so a pool picks its account against quota at that time;
        * a refusal pauses the item and never launches on the direct login.
        */
+      routerId?: string;
       routerPoolId?: string;
       routerAccountId?: string;
       /** Only with `routerPoolId`. */

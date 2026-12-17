@@ -1,10 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import type {
-  RouterConnection,
-  RouterInfo,
-  RouterPairing,
+import {
+  sanitizeRouterNickname,
+  type RouterConnection,
+  type RouterInfo,
+  type RouterPairing,
 } from "./agent-auth-router-connection.js";
+import type { RouterStore } from "./agent-auth-router-store.js";
 import {
   hostedRouterOrigin,
   RouterUnavailable,
@@ -16,27 +18,29 @@ type HostedConnection = Extract<RouterConnection, { kind: "hosted" }>;
 export const defaultRouterPairingName = () => `Yep Anywhere on ${hostname()}`;
 
 export class HostedRouterPairing {
-  private timer?: NodeJS.Timeout;
+  private readonly timers = new Map<string, NodeJS.Timeout>();
   private closed = false;
+  private lastExpiredPairingId?: string;
+
   constructor(
-    private readonly owner: {
-      get: () => RouterConnection | undefined;
-      save: (connection: RouterConnection) => Promise<void>;
-      info: (connection: RouterConnection) => Promise<RouterInfo>;
-      observe: () => Promise<unknown>;
-    },
+    private readonly store: RouterStore,
+    private readonly info: (
+      connection: RouterConnection,
+    ) => Promise<RouterInfo>,
   ) {
-    this.schedule();
+    for (const c of store.connections) this.schedule(c.id);
   }
 
   close() {
     this.closed = true;
-    clearTimeout(this.timer);
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
   }
-  private schedule() {
-    clearTimeout(this.timer);
-    const c = this.owner.get();
-    // One installation-owned deadline timer; no account/session polling.
+
+  private schedule(id: string) {
+    clearTimeout(this.timers.get(id));
+    this.timers.delete(id);
+    const c = this.store.byId(id);
     if (
       this.closed ||
       c?.kind !== "hosted" ||
@@ -47,26 +51,51 @@ export class HostedRouterPairing {
       c.expired
     )
       return;
-    this.timer = runOutsideRequestContext(() =>
+    const timer = runOutsideRequestContext(() =>
       setTimeout(
         () => {
-          void this.owner
-            .observe()
-            .catch(() => {})
-            .finally(() => this.schedule());
+          this.timers.delete(id);
+          void this.check(id).catch(() => {});
         },
         (c.pairing?.interval ?? 5) * 1000,
       ),
     );
-    this.timer.unref();
+    this.timers.set(id, timer);
+    timer.unref();
   }
-  async connect(url: string, name: string) {
+
+  wasPairingDropped(target?: string): boolean {
+    return (
+      this.lastExpiredPairingId !== undefined &&
+      (target === undefined || target === this.lastExpiredPairingId)
+    );
+  }
+
+  target(target?: string): HostedConnection | undefined {
+    if (target !== undefined) {
+      const c = this.store.resolveConnection(target);
+      return c?.kind === "hosted" ? c : undefined;
+    }
+    const pending = this.store.connections.filter(
+      (c): c is HostedConnection =>
+        c.kind === "hosted" && c.state !== "connected",
+    );
+    if (pending.length === 1) return pending[0];
+    const primary = this.store.resolveConnection(
+      this.store.defaultRouterId ?? undefined,
+    );
+    return this.store.defaultRouterId !== null && primary?.kind === "hosted"
+      ? primary
+      : undefined;
+  }
+
+  async connect(url: string, name: string, nickname?: string): Promise<string> {
     const origin = hostedRouterOrigin(url);
-    const label = name.trim();
+    const pairingName = name.trim();
     if (
-      !label ||
-      label.length > 120 ||
-      [...label].some(
+      !pairingName ||
+      pairingName.length > 120 ||
+      [...pairingName].some(
         (character) =>
           character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
       )
@@ -76,49 +105,80 @@ export class HostedRouterPairing {
         "Enter a name of 1–120 characters",
         "operation-rejected",
       );
-    let previous = this.owner.get();
-    if (previous && previous.state !== "disconnected") {
-      if (
-        previous.kind !== "hosted" ||
-        previous.origin !== origin ||
-        previous.state === "revocation-pending"
-      )
-        throw new RouterUnavailable(
-          409,
-          "Disconnect the current router before pairing another one",
+    return this.store.serializeEndpoint(origin, async () => {
+      const previous = this.store.connections.find(
+        (c) => c.kind === "hosted" && c.origin === origin,
+      );
+      if (previous) {
+        const reused = await this.store.serializeConnection(
+          previous.id,
+          async () => {
+            let c = this.store.byId(previous.id);
+            if (c?.kind !== "hosted") return false;
+            if (c.state === "revocation-pending")
+              throw new RouterUnavailable(
+                409,
+                "Disconnect the current pairing before trying again.",
+              );
+            if (c.state === "connected")
+              throw new RouterUnavailable(
+                409,
+                "A connection already exists for this hosted router.",
+              );
+            try {
+              if (
+                c.expired ||
+                (c.pairing && Date.parse(c.pairing.expiresAt) <= Date.now())
+              ) {
+                await this.observe(c);
+                c = this.store.byId(c.id);
+                if (c?.kind !== "hosted") return false;
+                if (c.state === "connected") return true;
+              }
+              const next =
+                nickname === undefined
+                  ? c
+                  : { ...c, label: sanitizeRouterNickname(nickname) };
+              if (next !== c) await this.store.saveConnection(next);
+              await this.prepare(next);
+              return true;
+            } finally {
+              this.schedule(previous.id);
+            }
+          },
         );
-      if (previous.expired) {
-        await this.check();
-        previous = this.owner.get();
+        if (reused) return previous.id;
       }
-      if (previous?.state !== "disconnected") {
-        if (previous?.state === "connected") return;
-        if (previous?.kind === "hosted") return this.prepare(previous);
-      }
-    }
-    const connection: HostedConnection = {
-      kind: "hosted",
-      origin,
-      name: label,
-      id: randomUUID(),
-      token: `aar_ctl_${randomBytes(32).toString("base64url")}`,
-      routerId: "",
-      state: "pairing",
-      startedAt: Date.now(),
-      pendingApproval: true,
-    };
-    const info = await this.owner.info(connection);
-    connection.routerId = info.routerId;
-    // Persist the identity before sending its hash: a lost reply reuses it.
-    await this.owner.save(connection);
-    try {
-      await this.prepare(connection);
-    } finally {
-      this.schedule();
-    }
+
+      const connection: HostedConnection = {
+        kind: "hosted",
+        origin,
+        name: pairingName,
+        label: sanitizeRouterNickname(nickname),
+        id: randomUUID(),
+        token: `aar_ctl_${randomBytes(32).toString("base64url")}`,
+        routerId: "",
+        state: "pairing",
+        startedAt: Date.now(),
+        pendingApproval: true,
+      };
+      const info = await this.info(connection);
+      connection.routerId = info.routerId;
+      return this.store.serializeConnection(connection.id, async () => {
+        // The store checks duplicate identities before any credential is sent.
+        await this.store.saveConnection(connection);
+        this.lastExpiredPairingId = undefined;
+        try {
+          await this.prepare(connection);
+          return connection.id;
+        } finally {
+          this.schedule(connection.id);
+        }
+      });
+    });
   }
   private async prepare(c: HostedConnection) {
-    await this.owner.info(c);
+    await this.info(c);
     const result = await routerRequest<Record<string, unknown>>(
       { origin: c.origin },
       "/v1/pair",
@@ -130,7 +190,7 @@ export class HostedRouterPairing {
       },
     );
     if (result.state === "active") {
-      await this.owner.save({
+      await this.store.saveConnection({
         ...c,
         state: "connected",
         pairing: undefined,
@@ -180,23 +240,25 @@ export class HostedRouterPairing {
       expiresAt: new Date(expiry).toISOString(),
       interval: result.interval,
     };
-    await this.owner.save({
+    await this.store.saveConnection({
       ...c,
       pairing,
       expired: undefined,
       pairingIssue: undefined,
     });
-    this.schedule();
   }
-  async check() {
-    const c = this.owner.get();
-    if (
-      c?.kind !== "hosted" ||
-      !["pairing", "revocation-pending"].includes(c.state)
-    )
-      return;
+
+  check(target?: string): Promise<void> {
+    const c = this.target(target);
+    return c
+      ? this.run(c.id, (current) => this.observe(current))
+      : Promise.resolve();
+  }
+
+  private async observe(c: HostedConnection): Promise<void> {
+    if (c.state === "connected") return;
     try {
-      await this.owner.info(c);
+      await this.info(c);
       if (!c.pairing && c.state === "pairing") return await this.prepare(c);
       const result = await routerRequest<{ state: string; routerId?: string }>(
         { origin: c.origin },
@@ -219,7 +281,7 @@ export class HostedRouterPairing {
           c.token,
           {},
         );
-        await this.owner.save({
+        await this.store.saveConnection({
           ...c,
           state: "disconnected",
           pairing: undefined,
@@ -228,7 +290,7 @@ export class HostedRouterPairing {
           pairingIssue: undefined,
         });
       } else
-        await this.owner.save({
+        await this.store.saveConnection({
           ...c,
           state: "connected",
           pairing: undefined,
@@ -238,32 +300,33 @@ export class HostedRouterPairing {
         });
     } catch (error) {
       if (error instanceof RouterUnavailable && error.status === 401) {
-        await this.owner.save({
+        await this.store.saveConnection({
           ...c,
           state: "disconnected",
-          expired: c.pendingApproval === true,
           pendingApproval: undefined,
           pairingIssue: undefined,
         });
+        if (c.state === "pairing" && c.pendingApproval)
+          this.lastExpiredPairingId = c.id;
       } else if (
         error instanceof RouterUnavailable &&
         error.code === "pairing-pending"
       ) {
         if (c.pairing && Date.parse(c.pairing.expiresAt) <= Date.now())
-          await this.owner.save({
+          await this.store.saveConnection({
             ...c,
             expired: true,
             pairingIssue: undefined,
           });
         else if (c.pairingIssue)
-          await this.owner.save({ ...c, pairingIssue: undefined });
+          await this.store.saveConnection({ ...c, pairingIssue: undefined });
       } else {
         const expired =
           Date.now() >=
           (c.pairing
             ? Date.parse(c.pairing.expiresAt)
             : (c.startedAt ?? 0) + 10 * 60_000);
-        await this.owner.save({
+        await this.store.saveConnection({
           ...c,
           expired: expired || c.expired,
           pairingIssue:
@@ -277,18 +340,31 @@ export class HostedRouterPairing {
         });
         throw error;
       }
-    } finally {
-      this.schedule();
     }
   }
-  async cancel() {
-    const c = this.owner.get();
-    if (c?.kind !== "hosted" || c.state === "disconnected") return;
-    await this.owner.save({ ...c, state: "revocation-pending" });
-    try {
-      await this.check();
-    } finally {
-      this.schedule();
-    }
+
+  cancel(target?: string): Promise<void> {
+    const c = this.target(target);
+    if (!c) return Promise.resolve();
+    return this.run(c.id, async (current) => {
+      const pending = { ...current, state: "revocation-pending" as const };
+      await this.store.saveConnection(pending);
+      await this.observe(pending);
+    });
+  }
+
+  private run(
+    id: string,
+    operation: (c: HostedConnection) => Promise<void>,
+  ): Promise<void> {
+    return this.store.serializeConnection(id, async () => {
+      const c = this.store.byId(id);
+      if (this.closed || c?.kind !== "hosted") return;
+      try {
+        await operation(c);
+      } finally {
+        this.schedule(id);
+      }
+    });
   }
 }

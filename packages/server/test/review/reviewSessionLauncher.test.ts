@@ -97,6 +97,7 @@ describe("createSupervisorReviewLauncher.startReviewSession", () => {
       thinking: undefined,
       effort: undefined,
       serviceTier: "priority",
+      routerId: "router",
       routerPoolId: "pool",
       routerPolicy: "round-robin",
       globalInstructions: "be kind",

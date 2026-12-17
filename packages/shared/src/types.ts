@@ -726,6 +726,8 @@ export interface ProviderSessionDefaults {
   model?: string;
   /** Provider-visible service tier. undefined means provider/default behavior. */
   serviceTier?: string;
+  /** Router that owns the preferred pool and account. */
+  routerId?: string;
   /** Preferred router pool for this provider; absent means Direct. */
   routerPoolId?: string;
   /** Explicit account within the preferred pool. */

@@ -725,6 +725,7 @@ export interface AppSessionSummary
     claudeAiConnectors?: boolean;
     id: string;
     routerId: string;
+    routerLabel?: string;
     accountId: string;
     provider: "claude" | "codex" | "antigravity";
   };

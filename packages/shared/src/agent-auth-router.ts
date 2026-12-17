@@ -7,6 +7,13 @@ import type {
 } from "./types.js";
 
 export interface AgentAuthRouterStatus {
+  /** YA pairing identity. Connecting again after disconnect creates a new id. */
+  id?: string;
+  /** Effective display label, including the fallback when there is no nickname. */
+  label?: string;
+  /** Explicit YA nickname. Hosted pairing names are sent to AAR separately. */
+  nickname?: string;
+  isDefault?: boolean;
   state: "pairing" | "connected" | "revocation-pending" | "disconnected";
   routerId: string | null;
   connectionKind?: "hosted";
@@ -61,6 +68,34 @@ export interface AgentAuthRouterRecovery extends AgentAuthRouterStatus {
   pendingCancellations: number;
   accounts: AgentAuthRouterAccount[];
   issue?: { code: AgentAuthRouterIssueCode; message: string };
+}
+
+export interface AgentAuthRouterConnectionsResponse {
+  routers: AgentAuthRouterStatus[];
+  defaultRouterId: string | null;
+  defaultPairingName: string;
+}
+
+export interface AgentAuthRouterRecoveryList {
+  routers: AgentAuthRouterRecovery[];
+  defaultRouterId: string | null;
+  defaultPairingName: string;
+}
+
+export interface AgentAuthRouterSelectionEntry {
+  routerId: string;
+  connectionId: string;
+  label: string;
+  kind: "local" | "hosted";
+  host?: string;
+  isDefault: boolean;
+  overview: AgentAuthRouterOverview | null;
+  error?: { code: AgentAuthRouterIssueCode; message: string };
+}
+
+export interface AgentAuthRouterSelectionList {
+  routers: AgentAuthRouterSelectionEntry[];
+  defaultRouterId: string | null;
 }
 
 /**

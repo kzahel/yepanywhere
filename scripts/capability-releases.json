@@ -23,6 +23,7 @@
     "0.15.1": "2026-12-04"
   },
   "sourceIntroductions": {
+    "agent-auth-router-multi": "2026-12-17",
     "session-relationships": "2026-11-06",
     "file-folder-listing": "2026-10-29",
     "agent-api-bootstrap": "2026-10-30",

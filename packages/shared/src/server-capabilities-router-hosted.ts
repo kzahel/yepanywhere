@@ -38,4 +38,28 @@ export const HOSTED_ROUTER_SERVER_CAPABILITIES = {
       reason: "Optional router transport; the owner must opt in to pairing.",
     },
   },
+  agentAuthRouterMulti: {
+    id: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterMulti.id,
+    name: "agent-auth-router-multi",
+    kind: "permanent",
+    area: "sessions",
+    introducedIn: "0.15.2",
+    advertisement: {
+      kind: "optional-bit",
+      index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterMulti.id,
+    },
+    description:
+      "Multiple named router connections with a default and router-qualified session selection.",
+    clientFallback: "Use the single-router Settings and selection endpoints.",
+    serverContract: {
+      // The multi-router HTTP slice owns its route declarations and advertisement.
+      routes: [],
+      requestFields: ["routerId", "label"],
+      responseFields: ["routers", "defaultRouterId", "defaultPairingName"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Optional support for more than one router connection.",
+    },
+  },
 } as const satisfies Record<string, ServerCapabilityDefinition>;
