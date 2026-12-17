@@ -36,6 +36,7 @@ export async function agentAuthRouterFixture(
   let routerId = "fixture-router",
     revoked = false,
     failCommit = false,
+    refusePairing = false,
     failCancel = false,
     rejectPrepare: string | false = false,
     enabled = true,
@@ -119,6 +120,10 @@ export async function agentAuthRouterFixture(
     if (revoked) {
       res.statusCode = 401;
       return res.end("{}");
+    }
+    if (req.url === "/v1/pair" && refusePairing) {
+      res.statusCode = 409;
+      return res.end(JSON.stringify({ error: "Pairing refused" }));
     }
     if (req.url === "/v1/catalog" && loginLapsed) {
       res.statusCode = 409;
@@ -296,6 +301,9 @@ export async function agentAuthRouterFixture(
     requests,
     metadata,
     connector,
+    refusePairing: (refused: boolean) => {
+      refusePairing = refused;
+    },
     serviceTiers: (supported = true) => {
       serviceTiers = supported;
     },

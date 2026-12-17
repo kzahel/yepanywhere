@@ -86,14 +86,9 @@ export function registerAgentAuthRouterMultiRoutes(
   );
   routes.patch(
     "/agent-auth-router/connections/:id",
-    jsonBody(connectionUpdate, async ({ label, isDefault }, c) => {
-      const id = c.req.param("id")!;
-      const renamed =
-        label !== undefined
-          ? await router.renameConnection(id, label)
-          : undefined;
-      return isDefault ? router.setDefaultRouter(id) : renamed;
-    }),
+    jsonBody(connectionUpdate, (body, c) =>
+      router.updateConnection(c.req.param("id")!, body),
+    ),
   );
   routes.post("/agent-auth-router/connections/:id/disconnect", async (c) =>
     c.json(await router.disconnect(c.req.param("id"))),

@@ -415,7 +415,7 @@ test("groups duplicate pools and keeps prompt typing responsive during router re
   await verifyTyping(prompt, samples, "keep this entire prompt");
 });
 
-test("router Settings preserves nickname typing while another card is checked", async ({
+test("router Settings preserves nickname and socket typing while another card is checked", async ({
   page,
 }) => {
   await page.goto(`${origin}/e2e/fixtures/router-pools.html?multi&settings`);
@@ -459,4 +459,24 @@ test("router Settings preserves nickname typing while another card is checked", 
   await rename.focus();
   const renameSamples = await watchTyping(rename);
   await verifyTyping(rename, renameSamples, "Laptop accounts");
+  await local.getByRole("button", { name: "Cancel", exact: true }).click();
+  for (const size of [
+    { width: 1000, height: 600 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await local.getByRole("button", { name: "Change socket" }).click();
+    const socket = local.getByRole("textbox", {
+      name: "Socket path (optional)",
+    });
+    await hosted.getByRole("button", { name: "Check status" }).click();
+    await socket.focus();
+    const samples = await watchTyping(socket);
+    await verifyTyping(socket, samples, "/tmp/router.sock");
+    const cancel = local.getByRole("button", { name: "Cancel", exact: true });
+    await cancel.scrollIntoViewIfNeeded();
+    await recordUiCapture(page, `multi-router-socket-${size.width}`, size);
+    await cancel.click();
+    await expect(socket).toHaveCount(0);
+  }
 });

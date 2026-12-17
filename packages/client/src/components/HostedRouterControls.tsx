@@ -38,9 +38,25 @@ export function HostedRouterControls({
   }, [expiresAt, status.pairingExpired]);
   const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = status.pairingExpired || (pairing && seconds === 0);
+  const pairingUrl = connectionId && status.origin ? status.origin : url;
   if (status.state === "connected" || status.state === "revocation-pending")
     return status.state === "connected" ? null : (
       <p>{t("routerHostedCancelPending")}</p>
+    );
+  const cancelPairing = status.state === "pairing" &&
+    !status.pairingExpired && (
+      <Button
+        disabled={busy}
+        onClick={() =>
+          void run(() =>
+            connectionId
+              ? api.routerCancelConnectionPairing(connectionId)
+              : hostedRouterApi.cancel(),
+          )
+        }
+      >
+        {t("routerHostedCancel")}
+      </Button>
     );
   return (
     <>
@@ -50,7 +66,8 @@ export function HostedRouterControls({
           <Field label={t("routerHostedUrl")}>
             <TextInput
               type="url"
-              value={url}
+              value={pairingUrl}
+              readOnly={!!(connectionId && status.origin)}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://aar.example.com"
             />
@@ -65,20 +82,21 @@ export function HostedRouterControls({
           <div className={styles.actions}>
             <Button
               variant="primary"
-              disabled={busy || !url.trim() || !name.trim()}
+              disabled={busy || !pairingUrl.trim() || !name.trim()}
               onClick={() =>
                 void run(() =>
                   connectionId
                     ? api.routerConnectHosted({
-                        url: url.trim(),
+                        url: pairingUrl.trim(),
                         name: name.trim(),
                       })
-                    : hostedRouterApi.connect(url.trim(), name.trim()),
+                    : hostedRouterApi.connect(pairingUrl.trim(), name.trim()),
                 )
               }
             >
               {expired ? t("routerHostedNewCode") : t("routerHostedConnect")}
             </Button>
+            {cancelPairing}
           </div>
         </>
       ) : (
@@ -104,18 +122,7 @@ export function HostedRouterControls({
           ) : (
             <p>{t("routerHostedPreparing")}</p>
           )}
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void run(() =>
-                connectionId
-                  ? api.routerCancelConnectionPairing(connectionId)
-                  : hostedRouterApi.cancel(),
-              )
-            }
-          >
-            {t("routerHostedCancel")}
-          </Button>
+          {cancelPairing}
         </div>
       )}
     </>

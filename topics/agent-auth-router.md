@@ -51,8 +51,17 @@ connection statuses and `defaultRouterId`. Its `/recovery` and `/selection`
 reads report each router independently, so an unavailable router can appear
 alongside healthy results. Connection actions use the status row's `id` and
 affect that connection only. An owner can set a label or select a connected
-router as the default. The original router endpoints remain available for
-default-router operations.
+router as the default. A request that changes both applies both together. The
+original router endpoints remain available for default-router operations.
+
+In **Settings → Providers → Agent Auth Router**, **Add router** creates another
+local or hosted pairing. Each card has its own nickname, status and controls.
+Choose **Set as default** on a connected card to set the fallback for fresh routed
+launches that omit a router. If one router is unreachable, healthy cards and
+their pools stay usable. The **Pool** dropdown groups choices by router in
+**New Session** and the session **Account** tab, so identical pool names can be
+distinguished. After a rollback to a server with single-router discovery, a
+saved pool preference matches by pool ID when it remains usable.
 
 For fresh routed launches on `/api/projects/:projectId/session-creations` and
 `/api/session-creations`, supply `routerId` with the pool or account selection.
@@ -61,7 +70,17 @@ pool/account form of `/api/agent-auth-router/sessions/:sessionId/switch`. The
 Direct switch takes only `direct: true`. A router ID is a string of 1–200
 characters with no control characters. Pool and account IDs identify choices
 within their router. An explicit router that is unavailable causes a refusal.
-Resume uses the saved pairing, regardless of the current default.
+Resume and service-tier discovery use the original pairing. A retry after a
+definitive refusal of a fresh allocation before commit can select another router.
+Once a pin has been retained, an explicit retry selection must match its router
+as well as its account and pool.
+
+The private credential file stays at format version 1 and exposes the primary
+pairing to servers through v0.15.1 on rollback. Multi-router servers can also
+read the version 2 format written by earlier development builds. Older servers
+operate on the primary pairing and their connection edits can diverge from the
+multi-router records, so the startup compatibility is limited to reading the
+primary pairing and its allocations.
 
 ## Status and recovery
 
@@ -86,7 +105,9 @@ scrubs of secrets and paths.
 
 - **Pairing incomplete:** Retry connection reuses the saved pairing and socket
   unless the operator explicitly supplies another socket. Identity checks still
-  forbid substituting another router.
+  forbid substituting another router. An incomplete local pairing can be retried
+  by socket path even with several routers configured. The optional **Change
+  socket** editor can be cancelled without changing the pairing.
 - **Router unavailable:** Start AAR on the YA server and check again. A saved
   pairing does not establish that existing workers can currently infer.
 - **Account disabled:** Settings labels it and disables usage refresh. The new
@@ -936,9 +957,12 @@ One server-owned timer polls pairing status at AAR's bounded interval, with no
 overlap. Pending URL, name, integration identity, credential, code and deadline
 live in the private durable store, so closing the tab or restarting YA resumes
 waiting. Approval stops polling and exposes the ordinary accounts, pools,
-quotas and pinned-session behavior. Expiry stops waiting and offers **Get a new
-code**. A pending request dropped by AAR (401, including a router restart) is
-shown as expired. Lost replies or unreachable routers stop automatic work at
+quotas and pinned-session behavior. At the code deadline the multi-router card
+makes a final status check and keeps cancellation available. **Get a new code**
+on a retained card uses its saved HTTPS origin and the edited pairing name.
+A pending request dropped by AAR (401, including a router restart) leaves a
+named expiry notice in Settings after its card is removed. Lost replies or
+unreachable routers stop automatic work at
 the pending deadline; the private identity remains available for explicit
 recovery. An unacknowledged request gets a ten-minute recovery budget.
 
@@ -947,9 +971,10 @@ pending-request deletion operation: YA retains the private credential and
 boundedly observes the original request. If approval raced cancellation, YA
 revokes it before declaring disconnection; a 401 acknowledges that no active
 grant remains. Expiry or unavailable AAR leaves explicit disconnect/recovery
-available. YA does not claim that issued credentials were revoked without an
-acknowledgement. Disconnecting an established connection retries only on the
-owner's explicit action, rather than starting background reconnect work.
+available. With multiple pending connections, the legacy cancel endpoint
+requires the owner to use a connection-specific control. YA does not claim
+that issued credentials were revoked without an acknowledgement. Disconnecting
+an established connection retries only on the owner's explicit action.
 
 A connected router that later answers 401 is shown as removed/revoked and offers
 **Pair again**. This acknowledges the old revocation and creates a distinct
@@ -967,8 +992,8 @@ Without it, clients show only local controls and send no hosted requests. The
 (2026-11-12) and `v0.11.0` (2026-10-24): both have the local routes and neither
 has hosted operations. Existing capability meanings and the remote protocol
 level are unchanged. Older clients can observe additive status fields and
-Disconnect; they cannot initiate hosted pairing. Downgrading routed app data
-remains unsupported.
+Disconnect; they cannot initiate hosted pairing. See the [multi-router
+credential file](#multiple-router-connections) for rollback behavior.
 
 HTTPS service tests cover trusted and rejected certificates, endpoint and
 router-identity checks, lost pairing/commit replies, private file permissions,

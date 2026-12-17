@@ -5017,6 +5017,8 @@
   "routerHostedDashboard": "Open router dashboard",
   "routerHostedExpiry": "Code expires in {time}",
   "routerHostedExpired": "The code expired. Get a new code to pair again.",
+  "routerHostedPairingDropped": "Pairing expired or was denied. Try again under Add router.",
+  "routerHostedDismissExpired": "Dismiss pairing notice",
   "routerHostedWaiting": "Waiting for router approval",
   "routerHostedRevocationHelp": "New routed launches are blocked. Existing workers may still have access until the router confirms revocation. Retry when the router is reachable.",
   "routerHostedPreparing": "Requesting a pairing code…",

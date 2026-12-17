@@ -145,6 +145,20 @@ it("restores only usable pool, account and policy preferences", () => {
       thinking,
     );
   expect(restore()).toEqual(preference);
+  const qualified = { ...preference, routerId: "saved-router" };
+  expect(restore(qualified)).toEqual(preference);
+  expect(
+    restoreRouterSelection(
+      qualified,
+      legacyRouter(data).map((router) => ({
+        ...router,
+        routerId: "other-router",
+      })),
+      "claude",
+      "opus",
+      "on:high",
+    ),
+  ).toBeNull();
   expect(restore(preference, null)).toBeNull();
   expect(restore({ ...preference, poolId: "deleted" })).toBeNull();
   expect(restore(preference, data, "codex")).toBeNull();

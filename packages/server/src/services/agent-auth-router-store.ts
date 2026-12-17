@@ -40,16 +40,28 @@ export interface Allocation {
 }
 
 interface PrivateState {
-  version: 2;
   connections: RouterConnection[];
   defaultRouterId?: string;
   allocations: Record<string, Allocation>;
 }
 
-interface LegacyPrivateState {
+interface SavedPrivateStateV1 {
   version: 1;
   connection?: RouterConnection;
+  connections?: RouterConnection[];
+  defaultRouterId?: string | null;
   allocations: Record<string, Allocation>;
+}
+
+function primaryConnection(state: PrivateState): RouterConnection | undefined {
+  const primary = state.connections.find(
+    (c) => c.routerId === state.defaultRouterId,
+  );
+  if (primary) return primary;
+  const connected = state.connections.filter((c) => c.state === "connected");
+  return connected.length === 1
+    ? connected[0]
+    : state.connections.find((c) => c.state !== "disconnected");
 }
 
 function checkPermissions(path: string, kind: "directory" | "store"): void {
@@ -72,29 +84,35 @@ export class RouterStore {
     this.file = join(directory, "private.json");
     if (existsSync(directory)) checkPermissions(directory, "directory");
     if (!existsSync(this.file)) {
-      this.state = { version: 2, connections: [], allocations: {} };
+      this.state = { connections: [], allocations: {} };
       return;
     }
     checkPermissions(this.file, "store");
     const saved = JSON.parse(readFileSync(this.file, "utf8")) as
-      | PrivateState
-      | LegacyPrivateState;
+      | (PrivateState & { version: 2 })
+      | SavedPrivateStateV1;
     if (
       !saved?.allocations ||
       typeof saved.allocations !== "object" ||
       Array.isArray(saved.allocations)
     )
       throw new Error("Invalid router credential store");
-    if (saved.version === 1) {
+    if (saved.version === 1 && saved.connections === undefined) {
       const c = saved.connection;
       this.state = {
-        version: 2,
         connections: c && c.state !== "disconnected" ? [c] : [],
         defaultRouterId: c?.state === "connected" ? c.routerId : undefined,
         allocations: saved.allocations,
       };
-    } else if (saved.version === 2 && Array.isArray(saved.connections)) {
-      this.state = saved;
+    } else if (
+      (saved.version === 1 || saved.version === 2) &&
+      Array.isArray(saved.connections)
+    ) {
+      this.state = {
+        connections: saved.connections,
+        defaultRouterId: saved.defaultRouterId ?? undefined,
+        allocations: saved.allocations,
+      };
     } else {
       throw new Error("Invalid router credential store");
     }
@@ -117,22 +135,20 @@ export class RouterStore {
       return (
         this.byId(target) ?? this.connections.find((c) => c.routerId === target)
       );
-    const primary = this.connections.find(
-      (c) => c.routerId === this.defaultRouterId,
-    );
-    if (primary) return primary;
-    const connected = this.connections.filter((c) => c.state === "connected");
-    return connected.length === 1
-      ? connected[0]
-      : this.connections.find((c) => c.state !== "disconnected");
+    return primaryConnection(this.state);
   }
 
   byId(id: string): RouterConnection | undefined {
     return this.connections.find((c) => c.id === id);
   }
 
-  saveConnection(connection: RouterConnection): Promise<void> {
+  saveConnection(
+    connection: RouterConnection,
+    isDefault = false,
+  ): Promise<void> {
     return this.save((state) => {
+      if (isDefault && connection.state !== "connected")
+        throw new RouterUnavailable(409, "Choose a connected default router.");
       const { connections } = state;
       const other = connections.find(
         (c) =>
@@ -161,7 +177,8 @@ export class RouterStore {
       } else {
         connections[index] = connection;
       }
-      if (
+      if (isDefault) state.defaultRouterId = connection.routerId;
+      else if (
         !connections.some(
           (c) =>
             c.state === "connected" && c.routerId === state.defaultRouterId,
@@ -170,15 +187,6 @@ export class RouterStore {
         state.defaultRouterId = connections.find(
           (c) => c.state === "connected",
         )?.routerId;
-    });
-  }
-
-  setDefaultRouter(connectionId: string): Promise<void> {
-    return this.save((state) => {
-      const c = state.connections.find((c) => c.id === connectionId);
-      if (c?.state !== "connected")
-        throw new RouterUnavailable(409, "Choose a connected default router.");
-      state.defaultRouterId = c.routerId;
     });
   }
 
@@ -198,7 +206,14 @@ export class RouterStore {
       update(next);
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       checkPermissions(this.directory, "directory");
-      await writeFileAtomically(this.file, JSON.stringify(next), {
+      const saved: SavedPrivateStateV1 = {
+        version: 1,
+        ...next,
+        defaultRouterId: next.defaultRouterId ?? null,
+        // Older servers read only the primary pairing when rolled back.
+        connection: primaryConnection(next),
+      };
+      await writeFileAtomically(this.file, JSON.stringify(saved), {
         mode: 0o600,
         durable: true,
       });

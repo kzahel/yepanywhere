@@ -51,7 +51,10 @@ export interface ProcessesDeps {
   ) => { reader: ISessionReader; sessionDir: string };
   sessionIndexService?: SessionIndexService;
   sessionMetadataService?: SessionMetadataService;
-  agentAuthRouter?: Pick<AgentAuthRouter, "supportsServiceTierSelection">;
+  agentAuthRouter?: Pick<
+    AgentAuthRouter,
+    "supportsServiceTierSelectionForSession"
+  >;
   getClearloopBadge?: ClearloopBadgeResolver;
   /**
    * Exempt an explicitly killed session from YA-owned auto-resume. Invoked
@@ -484,8 +487,8 @@ export function createProcessesRoutes(deps: ProcessesDeps): Hono {
     const [models, serviceTierSelection] = await Promise.all([
       process.supportedModels(),
       routerBinding
-        ? (deps.agentAuthRouter?.supportsServiceTierSelection(
-            routerBinding.routerId,
+        ? (deps.agentAuthRouter?.supportsServiceTierSelectionForSession(
+            process.sessionId,
           ) ?? false)
         : undefined,
     ]);

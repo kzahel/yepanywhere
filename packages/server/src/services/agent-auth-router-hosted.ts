@@ -15,12 +15,14 @@ import {
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 
 type HostedConnection = Extract<RouterConnection, { kind: "hosted" }>;
+const MAX_DROPPED_PAIRINGS = 32;
 export const defaultRouterPairingName = () => `Yep Anywhere on ${hostname()}`;
 
 export class HostedRouterPairing {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private closed = false;
-  private lastExpiredPairingId?: string;
+  private readonly droppedPairings = new Set<string>();
+  private legacyPairingDropped = false;
 
   constructor(
     private readonly store: RouterStore,
@@ -65,10 +67,9 @@ export class HostedRouterPairing {
   }
 
   wasPairingDropped(target?: string): boolean {
-    return (
-      this.lastExpiredPairingId !== undefined &&
-      (target === undefined || target === this.lastExpiredPairingId)
-    );
+    return target === undefined
+      ? this.legacyPairingDropped
+      : this.droppedPairings.has(target);
   }
 
   target(target?: string): HostedConnection | undefined {
@@ -81,6 +82,7 @@ export class HostedRouterPairing {
         c.kind === "hosted" && c.state !== "connected",
     );
     if (pending.length === 1) return pending[0];
+    if (pending.length > 1) return undefined;
     const primary = this.store.resolveConnection(
       this.store.defaultRouterId ?? undefined,
     );
@@ -135,11 +137,16 @@ export class HostedRouterPairing {
                 if (c?.kind !== "hosted") return false;
                 if (c.state === "connected") return true;
               }
-              const next =
-                nickname === undefined
-                  ? c
-                  : { ...c, label: sanitizeRouterNickname(nickname) };
-              if (next !== c) await this.store.saveConnection(next);
+              const next = {
+                ...c,
+                name: pairingName,
+                label:
+                  nickname === undefined
+                    ? c.label
+                    : sanitizeRouterNickname(nickname),
+              };
+              if (next.name !== c.name || next.label !== c.label)
+                await this.store.saveConnection(next);
               await this.prepare(next);
               return true;
             } finally {
@@ -167,7 +174,7 @@ export class HostedRouterPairing {
       return this.store.serializeConnection(connection.id, async () => {
         // The store checks duplicate identities before any credential is sent.
         await this.store.saveConnection(connection);
-        this.lastExpiredPairingId = undefined;
+        this.legacyPairingDropped = false;
         try {
           await this.prepare(connection);
           return connection.id;
@@ -306,8 +313,14 @@ export class HostedRouterPairing {
           pendingApproval: undefined,
           pairingIssue: undefined,
         });
-        if (c.state === "pairing" && c.pendingApproval)
-          this.lastExpiredPairingId = c.id;
+        if (c.state === "pairing" && c.pendingApproval) {
+          this.legacyPairingDropped = true;
+          this.droppedPairings.add(c.id);
+          if (this.droppedPairings.size > MAX_DROPPED_PAIRINGS) {
+            const oldest = this.droppedPairings.values().next().value;
+            if (oldest !== undefined) this.droppedPairings.delete(oldest);
+          }
+        }
       } else if (
         error instanceof RouterUnavailable &&
         error.code === "pairing-pending"

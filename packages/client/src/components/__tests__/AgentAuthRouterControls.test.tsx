@@ -8,7 +8,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { AgentAuthRouterRecovery } from "@yep-anywhere/shared";
+import type {
+  AgentAuthRouterRecovery,
+  AgentAuthRouterStatus,
+} from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import english from "../../i18n/en.json";
 import { AgentAuthRouterSettings } from "../AgentAuthRouterControls";
@@ -618,7 +621,7 @@ it("polls only active hosted pairings and tears down polling at expiry or unmoun
     const ids = fixture.api.routerConnectionPairing.mock.calls.map(
       ([id]) => id,
     );
-    expect(ids.filter((id) => id === "active")).toHaveLength(2);
+    expect(ids.filter((id) => id === "active")).toHaveLength(3);
     expect(ids).not.toContain("healthy");
     expect(ids).not.toContain("expired");
     await act(async () => {
@@ -626,11 +629,114 @@ it("polls only active hosted pairings and tears down polling at expiry or unmoun
     });
     expect(
       fixture.api.routerConnectionPairing.mock.calls.map(([id]) => id),
-    ).toEqual(["active", "active", "pending"]);
+    ).toEqual(["active", "active", "active", "pending"]);
     view.unmount();
     await vi.advanceTimersByTimeAsync(600_000);
-    expect(fixture.api.routerConnectionPairing).toHaveBeenCalledTimes(3);
+    expect(fixture.api.routerConnectionPairing).toHaveBeenCalledTimes(4);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("checks at the hosted deadline, keeps Cancel available, and reports a dropped pairing after removing its card", async () => {
+  vi.useFakeTimers();
+  try {
+    const pairing: AgentAuthRouterRecovery = {
+      ...recovery,
+      id: "work-connection",
+      state: "pairing",
+      connectionKind: "hosted",
+      label: "Work",
+      origin: "https://aar.example.com",
+      pairing: {
+        userCode: "ABCD-EFGH",
+        verificationUri: "https://aar.example.com/#pair",
+        expiresAt: new Date(Date.now() + 1000).toISOString(),
+        interval: 5,
+      },
+    };
+    const routers = setMultiRecovery(pairing, {
+      ...pairing,
+      id: "personal-connection",
+      origin: "https://personal.example.com",
+      label: "Personal",
+    });
+    let settlePairing!: (status: AgentAuthRouterStatus) => void;
+    const result = new Promise<AgentAuthRouterStatus>((resolve) => {
+      settlePairing = resolve;
+    });
+    fixture.api.routerConnectionPairing.mockReturnValue(result);
+    render(<AgentAuthRouterSettings />);
+    await act(async () => {});
+    const card = within(screen.getByRole("region", { name: "Work" }));
+    expect(card.getByText("ABCD-EFGH")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(fixture.api.routerConnectionPairing.mock.calls).toEqual([
+      ["work-connection"],
+      ["personal-connection"],
+    ]);
+    expect(card.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(
+      card.getByRole("textbox", { name: english.routerHostedUrl }),
+    ).toHaveProperty("readOnly", true);
+    await act(async () => {
+      routers.splice(0);
+      settlePairing({
+        state: "disconnected",
+        routerId: null,
+        pairingExpired: true,
+      });
+    });
+    expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Personal" })).toBeNull();
+    expect(
+      screen.getAllByText(english.routerHostedPairingDropped),
+    ).toHaveLength(2);
+    expect(screen.getByText("Work")).toBeTruthy();
+    expect(screen.getByText("Personal")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers retry on a failed initial multi-router load and shows Add router after recovery", async () => {
+  setMultiRecovery();
+  fixture.api.routerConnectionsRecovery.mockRejectedValueOnce(
+    new Error("Load failed"),
+  );
+  render(<AgentAuthRouterSettings />);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Load failed",
+  );
+  expect(screen.queryByRole("form", { name: "Add router" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("form", { name: "Add router" })).toBeTruthy();
+});
+
+it("cancels an optional socket edit and trims the submitted path", async () => {
+  setMultiRecovery({ ...recovery, id: "local-connection", label: "Laptop" });
+  render(<AgentAuthRouterSettings />);
+  const card = within(await screen.findByRole("region", { name: "Laptop" }));
+  const change = () =>
+    fireEvent.click(card.getByRole("button", { name: "Change socket" }));
+  const socket = () =>
+    card.getByRole("textbox", { name: english.routerSocket });
+  change();
+  fireEvent.change(socket(), { target: { value: "/discard.sock" } });
+  fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+  expect(
+    card.queryByRole("textbox", { name: english.routerSocket }),
+  ).toBeNull();
+  expect(fixture.api.routerConnectLocal).not.toHaveBeenCalled();
+  change();
+  fireEvent.change(socket(), { target: { value: "  /tmp/router.sock  " } });
+  fireEvent.click(card.getByRole("button", { name: "Retry connection" }));
+  await waitFor(() =>
+    expect(fixture.api.routerConnectLocal).toHaveBeenCalledExactlyOnceWith({
+      connectionId: "local-connection",
+      socketPath: "/tmp/router.sock",
+    }),
+  );
 });

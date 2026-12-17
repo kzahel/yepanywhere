@@ -99,15 +99,9 @@ export class RouterConnections {
     };
   }
 
-  async setDefaultRouter(target: string): Promise<AgentAuthRouterStatus> {
-    const c = this.connected(target);
-    await this.store.setDefaultRouter(c.id);
-    return this.summary(c.id);
-  }
-
-  renameConnection(
+  updateConnection(
     target: string,
-    label: string | null,
+    { label, isDefault }: { label?: string | null; isDefault?: true },
   ): Promise<AgentAuthRouterStatus> {
     const c = this.store.resolveConnection(target);
     if (!c) throw new RouterUnavailable(404, "Router connection not found");
@@ -115,10 +109,12 @@ export class RouterConnections {
       const current = this.store.byId(c.id);
       if (!current)
         throw new RouterUnavailable(404, "Router connection not found");
-      await this.store.saveConnection({
-        ...current,
-        label: sanitizeRouterNickname(label),
-      });
+      await this.store.saveConnection(
+        label === undefined
+          ? current
+          : { ...current, label: sanitizeRouterNickname(label) },
+        isDefault,
+      );
       return this.summary(c.id);
     });
   }
@@ -165,14 +161,17 @@ export class RouterConnections {
     const path = resolve(
       socketPath ?? requested?.socketPath ?? defaultRouterSocket(),
     );
-    const expected =
-      requested && (connectionId !== undefined || requested.socketPath === path)
-        ? requested
-        : undefined;
     return this.store.serializeEndpoint(path, async () => {
       const existingSocket = this.store.connections.find(
         (c) => c.kind !== "hosted" && c.socketPath === path,
       );
+      const expected =
+        requested &&
+        (connectionId !== undefined || requested.socketPath === path)
+          ? requested
+          : connectionId === undefined && existingSocket?.state === "pairing"
+            ? existingSocket
+            : undefined;
       if (existingSocket && existingSocket.id !== expected?.id)
         throw new RouterUnavailable(
           409,

@@ -91,7 +91,11 @@ async function tlsFixture() {
   await metadata.initialize();
   const router = new AgentAuthRouter(root, metadata);
 
-  async function hosted(id: string, startApproved = true) {
+  async function hosted(
+    id: string,
+    startApproved = true,
+    serviceTiers = id === "second",
+  ) {
     const requests: { path: string; body: Record<string, unknown> }[] = [];
     const cancelled: unknown[] = [];
     const blocked = new Map<string, Promise<boolean>>();
@@ -127,7 +131,7 @@ async function tlsFixture() {
             "manual-bindings",
             "remote-pairing-v1",
             "pools-v1",
-            ...(id === "second" ? ["service-tiers-v1"] : []),
+            ...(serviceTiers ? ["service-tiers-v1"] : []),
           ],
         });
       if (path === "/v1/pair") {
@@ -246,12 +250,58 @@ describe.skipIf(process.platform === "win32")(
         bindingId: allocation.id,
         token: allocation.token,
       });
-      await router.renameConnection(connection.routerId, "Imported");
+      await router.updateConnection(connection.routerId, { label: "Imported" });
+      const imported = { ...connection, label: "Imported" };
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
-        version: 2,
-        connections: [{ ...connection, label: "Imported" }],
+        version: 1,
+        connection: imported,
+        connections: [imported],
         defaultRouterId: connection.routerId,
         allocations,
+      });
+    });
+
+    it("loads a v2 store and saves a v1 primary without losing the other connection", async () => {
+      const first = await localFixture();
+      const second = await localFixture();
+      const connection = {
+        id: "first-connection",
+        routerId: "fixture-router",
+        socketPath: first.socketPath,
+        token: "aar_ctl_first",
+        state: "connected",
+      };
+      const primary = {
+        ...connection,
+        id: "second-connection",
+        routerId: "replacement",
+        socketPath: second.socketPath,
+        token: "aar_ctl_second",
+      };
+      const directory = join(first.root, "agent-auth-router");
+      const file = join(directory, "private.json");
+      const saved = {
+        version: 2,
+        connections: [connection, primary],
+        defaultRouterId: primary.routerId,
+        allocations: {},
+      };
+      await mkdir(directory, { mode: 0o700 });
+      await writeFile(file, JSON.stringify(saved), { mode: 0o600 });
+      const router = new AgentAuthRouter(first.root);
+      expect(router.summary()).toMatchObject({ id: primary.id });
+      await router.updateConnection(primary.id, { label: "Primary" });
+      const renamed = { ...primary, label: "Primary" };
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+        ...saved,
+        version: 1,
+        connection: renamed,
+        connections: [connection, renamed],
+      });
+      const reopened = new AgentAuthRouter(first.root);
+      expect(reopened.summaries()).toMatchObject({
+        defaultRouterId: primary.routerId,
+        routers: [{ id: connection.id }, { id: primary.id, isDefault: true }],
       });
     });
 
@@ -280,6 +330,74 @@ describe.skipIf(process.platform === "win32")(
       ).toMatchObject({ id: b.id, routerId: "replacement" });
       expect(alias.requests.every((r) => r.path === "/v1/info")).toBe(true);
     });
+
+    it("reuses an incomplete local pairing by socket when another local router is connected", async () => {
+      const first = await localFixture();
+      const second = await localFixture();
+      second.identity();
+      const router = first.connector;
+      await router.connect(first.socketPath);
+      second.refusePairing(true);
+      await expect(router.connect(second.socketPath)).rejects.toMatchObject({
+        status: 409,
+      });
+      const incomplete = router.summary("replacement");
+      expect(incomplete.state).toBe("pairing");
+      second.refusePairing(false);
+      await expect(
+        routerHttp(router).json("/local", "POST", {
+          socketPath: second.socketPath,
+        }),
+      ).resolves.toMatchObject({ id: incomplete.id, state: "connected" });
+      const pairings = second.requests.filter(
+        ({ path }) => path === "/v1/pair",
+      );
+      expect(pairings).toHaveLength(2);
+      expect(pairings[1]?.body).toEqual(pairings[0]?.body);
+    });
+
+    it.each([false, true])(
+      "retries refused creation on another router (original disconnected: %s)",
+      async (disconnectOriginal) => {
+        const first = await localFixture(true);
+        const second = await localFixture(true);
+        second.identity();
+        const router = first.connector;
+        const original = await router.connect(first.socketPath);
+        await router.connect(second.socketPath);
+        first.rejectPoolPrepare();
+        const start = (routerId?: string) =>
+          router.launch(
+            "retry",
+            "codex",
+            "fixture-model",
+            "account",
+            "pool",
+            "manual",
+            { routerId },
+          );
+        await expect(start(original.routerId!)).rejects.toMatchObject({
+          status: 409,
+        });
+        const refused = first.metadata.getMetadata("retry")?.routerBinding;
+        expect(refused).toMatchObject({ routerId: original.routerId });
+        if (disconnectOriginal) await router.disconnect(original.id);
+        const launch = await start(
+          disconnectOriginal ? undefined : "replacement",
+        );
+        expect(launch?.bindingId).not.toBe(refused?.id);
+        expect(
+          first.metadata.getMetadata("retry")?.routerBinding,
+        ).toMatchObject({
+          id: launch?.bindingId,
+          routerId: "replacement",
+        });
+        expect(
+          second.requests.find(({ path }) => path === "/v1/pools/prepare")?.body
+            .id,
+        ).toBe(launch?.bindingId);
+      },
+    );
   },
 );
 
@@ -380,20 +498,20 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
       expect(first.count("/v1/pools/remove")).toBe(1);
       expect(second.count("/v1/pools/save")).toBe(0);
       await expect(
-        router.renameConnection("first", "x".repeat(90)),
+        router.updateConnection("first", { label: "x".repeat(90) }),
       ).resolves.toMatchObject({ label: "x".repeat(80) });
-      const cleared = await router.renameConnection(b.id!, " \u0000 ");
+      const cleared = await router.updateConnection(b.id!, {
+        label: " \u0000 ",
+      });
       expect(cleared.label).toBe(new URL(first.origin).host);
       expect(cleared).not.toHaveProperty("nickname");
-      await router.renameConnection(a.id!, "Office");
-      await expect(router.renameConnection(a.id!, null)).resolves.toMatchObject(
-        { label: "Local router" },
-      );
+      await router.updateConnection(a.id!, { label: "Office" });
+      await expect(
+        router.updateConnection(a.id!, { label: null }),
+      ).resolves.toMatchObject({ label: "Local router" });
       await expect(router.accounts()).resolves.toMatchObject({
         accounts: [second.account],
       });
-      expect(await router.supportsServiceTierSelection()).toBe(true);
-      expect(await router.supportsServiceTierSelection("first")).toBe(false);
       first.blocked.set("/v1/selection", Promise.resolve(false));
       first.blocked.set("/v1/accounts", Promise.resolve(false));
       const [selection, recovery] = await Promise.all([
@@ -441,22 +559,39 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     const first = await hosted("first", false);
     const second = await hosted("second", false);
     const a = await router.connectHosted(first.origin);
-    const b = await router.connectHosted(second.origin);
-    await expect(router.setDefaultRouter(b.id!)).rejects.toMatchObject({
-      status: 409,
+    const b = await router.connectHosted(second.origin, "Original", "Work");
+    const failedPatch = await routerHttp(router).request(`/${b.id}`, "PATCH", {
+      label: "Should not be saved",
+      isDefault: true,
     });
+    expect(failedPatch.status).toBe(409);
     await router.close();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const restarted = new AgentAuthRouter(root);
     cleanups.push(() => restarted.close());
+    expect(restarted.summary(b.id)).toMatchObject({
+      label: "Work",
+      isDefault: false,
+    });
     first.state.approved = true;
     await vi.advanceTimersByTimeAsync(5000);
     await vi.waitFor(() => {
       expect(restarted.summary(a.id).state).toBe("connected");
       expect(second.count("/v1/pair/status")).toBe(1);
     });
-    const pendingRetry = await restarted.connectHosted(second.origin);
-    expect(pendingRetry.id).toBe(b.id);
+    const pendingRetry = await restarted.connectHosted(
+      second.origin,
+      "New name",
+      "New label",
+    );
+    expect(pendingRetry).toMatchObject({
+      id: b.id,
+      pairingName: "New name",
+      label: "New label",
+    });
+    expect(
+      second.requests.findLast(({ path }) => path === "/v1/pair")?.body.name,
+    ).toBe("New name");
     vi.setSystemTime(Date.now() + 60_001);
     const http = routerHttp(restarted);
     expect(await http.json(`/${b.id}/pairing`)).toMatchObject({
@@ -483,6 +618,34 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     expect(first.requests.length + second.requests.length).toBe(reads);
   });
 
+  it("keeps the connected default when legacy cancel is ambiguous and remembers dropped pairings by ID", async () => {
+    const { router, hosted } = await tlsFixture();
+    const primary = await hosted("primary");
+    const first = await hosted("first", false);
+    const second = await hosted("second", false);
+    const defaultPairing = await router.connectHosted(primary.origin);
+    const a = await router.connectHosted(first.origin);
+    const b = await router.connectHosted(second.origin);
+    const http = routerHttp(router);
+    const cancel = await http.app.request(
+      "/api/agent-auth-router/hosted/cancel",
+      { method: "POST" },
+    );
+    expect(cancel.status).toBe(200);
+    expect(primary.count("/v1/disconnect")).toBe(0);
+    expect(router.summary(defaultPairing.id).state).toBe("connected");
+    expect(router.summary(a.id).state).toBe("pairing");
+    expect(router.summary(b.id).state).toBe("pairing");
+    first.state.dropped = true;
+    second.state.dropped = true;
+    for (const id of [a.id, b.id, a.id]) {
+      expect(await http.json(`/${id}/pairing`)).toMatchObject({
+        state: "disconnected",
+        pairingExpired: true,
+      });
+    }
+  });
+
   it("coalesces selection and isolates a blocked connection from healthy selection, recovery and writes", async () => {
     const { router, hosted } = await tlsFixture();
     const first = await hosted("first");
@@ -502,7 +665,7 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
         expect(first.count("/v1/accounts")).toBe(0);
       });
       await expect(
-        router.renameConnection("second", "Healthy"),
+        router.updateConnection("second", { label: "Healthy" }),
       ).resolves.toMatchObject({ label: "Healthy" });
       first.blocked.set("/v1/info", Promise.resolve(false));
     } finally {
@@ -560,25 +723,39 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     }
     const old = await launchOnFirst;
     expect(old?.baseUrl).toBe(`${first.origin}/codex`);
-    await router.setDefaultRouter("second");
-    await router.renameConnection("first", "Home");
+    await router.updateConnection("second", { isDefault: true });
+    await router.updateConnection("first", { label: "Home" });
     await router.close();
     const restarted = new AgentAuthRouter(root, metadata);
     cleanups.push(() => restarted.close());
     const [firstResume, secondResume] = await Promise.all([
-      restarted.launch(
-        "a",
-        "codex",
-        "fixture-model",
-        undefined,
-        undefined,
-        undefined,
-        { routerId: "second" },
-      ),
+      restarted.launch("a", "codex", "fixture-model"),
       restarted.launch("b", "codex", "fixture-model"),
     ]);
     expect(firstResume).toEqual(old);
     expect(secondResume?.baseUrl).toBe(`${second.origin}/codex`);
+    expect(await restarted.supportsServiceTierSelectionForSession("a")).toBe(
+      false,
+    );
+    expect(await restarted.supportsServiceTierSelectionForSession("b")).toBe(
+      true,
+    );
+    await expect(
+      restarted.launch(
+        "a",
+        "codex",
+        "fixture-model",
+        "account",
+        "pool",
+        "manual",
+        {
+          routerId: "second",
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "Session account pin cannot change",
+    });
     expect(metadata.getMetadata("a")?.routerBinding?.routerLabel).toBe("Home");
     expect(metadata.getMetadata("b")?.routerBinding?.routerLabel).toBe("Work");
     await restarted.inheritBinding("a", "copy");
@@ -613,9 +790,12 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
     expect(first.cancelled).toEqual([old?.bindingId]);
     expect(second.cancelled).toEqual([]);
     await restarted.disconnect(a.id);
-    const replacement = await hosted("first");
+    const replacement = await hosted("first", true, true);
     const repaired = await restarted.connectHosted(replacement.origin);
     expect(repaired.id).not.toBe(a.id);
+    expect(await restarted.supportsServiceTierSelectionForSession("copy")).toBe(
+      false,
+    );
     await expect(
       restarted.launch("copy", "codex", "fixture-model"),
     ).rejects.toThrow("lost its router binding");

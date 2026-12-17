@@ -94,10 +94,13 @@ export function restoreRouterSelection(
   thinking: ThinkingOption,
 ): RouterSelection | null {
   if (!preference || !provider) return null;
+  const legacyDiscovery = routers.every(({ routerId }) => !routerId);
   const choice = routerPoolChoices(routers, provider).find(
     ({ pool, routerId }) =>
       pool.id === preference.poolId &&
-      (!preference.routerId || routerId === preference.routerId),
+      (legacyDiscovery ||
+        !preference.routerId ||
+        routerId === preference.routerId),
   );
   if (!choice) return null;
   const { pool, data, routerId } = choice;

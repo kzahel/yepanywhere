@@ -217,12 +217,11 @@ export class AgentAuthRouter {
     return this.connections.cancelPairing(target);
   }
 
-  setDefaultRouter(target: string) {
-    return this.connections.setDefaultRouter(target);
-  }
-
-  renameConnection(target: string, label: string | null) {
-    return this.connections.renameConnection(target, label);
+  updateConnection(
+    target: string,
+    update: { label?: string | null; isDefault?: true },
+  ) {
+    return this.connections.updateConnection(target, update);
   }
 
   summary(target?: string) {
@@ -364,8 +363,11 @@ export class AgentAuthRouter {
     Promise<AgentAuthRouterOverview | null>
   >();
   /** On-demand support observation, with no account/provider I/O or state mutation. */
-  async supportsServiceTierSelection(routerId?: string): Promise<boolean> {
-    const c = this.store.resolveConnection(routerId);
+  async supportsServiceTierSelectionForSession(
+    sessionId: string,
+  ): Promise<boolean> {
+    const binding = this.metadata?.getMetadata(sessionId)?.routerBinding;
+    const c = binding && this.boundConnection(binding);
     if (c?.state !== "connected") return false;
     try {
       return (await this.connections.info(c)).capabilities.includes(
@@ -1076,10 +1078,16 @@ export class AgentAuthRouter {
           409,
           "Router requires a retained native Claude, Codex or Antigravity session",
         );
-      const selectedConnection = binding
-        ? this.boundConnection(binding)
+      if (
+        existing &&
+        settings?.routerId &&
+        settings.routerId !== existing.routerId
+      )
+        throw new RouterUnavailable(409, "Session account pin cannot change");
+      const selectedConnection = existing
+        ? this.boundConnection(existing)
         : this.connections.connected(settings?.routerId);
-      if (binding && !selectedConnection && this.store.connections.length)
+      if (existing && !selectedConnection && this.store.connections.length)
         throw new RouterUnavailable(
           409,
           "This session lost its router binding; it cannot use a different account",

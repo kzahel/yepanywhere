@@ -66,7 +66,13 @@ export function MultiRouterSettings() {
   const { t } = useI18n();
   const [recovery, setRecovery] = useState<AgentAuthRouterRecoveryList>();
   const [error, setError] = useState("");
+  const [expiredRouters, setExpiredRouters] = useState(
+    new Map<string, string>(),
+  );
   const [adding, setAdding] = useState(false);
+  const onPairingExpired = useCallback((id: string, label: string) => {
+    setExpiredRouters((current) => new Map(current).set(id, label));
+  }, []);
   const request = useRef(0);
   const reload = useCallback(async () => {
     const id = ++request.current;
@@ -120,12 +126,30 @@ export function MultiRouterSettings() {
           {error}
         </Banner>
       )}
-      {!loading && (
+      {[...expiredRouters].map(([id, label]) => (
+        <Banner
+          key={id}
+          tone="warning"
+          compact
+          title={label}
+          onDismiss={() =>
+            setExpiredRouters((current) => {
+              const next = new Map(current);
+              next.delete(id);
+              return next;
+            })
+          }
+          dismissLabel={t("routerHostedDismissExpired")}
+        >
+          {t("routerHostedPairingDropped")}
+        </Banner>
+      ))}
+      {recovery && (
         // Keep the form's position and key while independently refreshing cards.
         <div className={styles.addRouter}>
           {adding || routers.length === 0 ? (
             <AddRouterForm
-              defaultName={recovery?.defaultPairingName}
+              defaultName={recovery.defaultPairingName}
               reload={reload}
               onAdded={() => setAdding(false)}
               onCancel={routers.length ? () => setAdding(false) : undefined}
@@ -148,6 +172,7 @@ export function MultiRouterSettings() {
               id={id}
               recovery={router}
               reload={reload}
+              onPairingExpired={onPairingExpired}
             />
           )
         );
@@ -190,7 +215,7 @@ function AddRouterForm({
             });
           else
             await api.routerConnectLocal({
-              socketPath: socketPath || undefined,
+              socketPath: socketPath.trim() || undefined,
               label: label.trim() || undefined,
             });
         }).then((added) => {
@@ -277,26 +302,34 @@ function RouterConnectionCard({
   id,
   recovery,
   reload,
+  onPairingExpired,
 }: {
   id: string;
   recovery: AgentAuthRouterRecovery;
   reload: Reload;
+  onPairingExpired: (id: string, label: string) => void;
 }) {
   const { t } = useI18n();
   const { busy, error, run } = useRouterAction(reload);
   const [checks, setChecks] = useState(0);
   const [nickname, setNickname] = useState<string | null>(null);
   const [socketPath, setSocketPath] = useState<string | null>(null);
-  const status = useHostedPairingStatus(id, recovery, busy, reload);
+  const label = recovery.label || recovery.host || t("routerLocalLabel");
+  const status = useHostedPairingStatus(
+    id,
+    recovery,
+    busy,
+    reload,
+    label,
+    onPairingExpired,
+  );
   const hosted = status.connectionKind === "hosted";
   const connected = status.state === "connected";
   const revoking = status.state === "revocation-pending";
   const pairing = status.state === "pairing";
-  const label = recovery.label || recovery.host || t("routerLocalLabel");
+  const needsSocketRetry = pairing || recovery.reachable === false;
   const showSocket =
-    !hosted &&
-    !revoking &&
-    (socketPath !== null || pairing || recovery.reachable === false);
+    !hosted && !revoking && (socketPath !== null || needsSocketRetry);
   const healthy = connected && recovery.reachable !== false && !recovery.issue;
   const issue = status.pairingIssue ?? recovery.issue;
   const stateLabel = connected
@@ -395,7 +428,7 @@ function RouterConnectionCard({
             void run(async () => {
               await api.routerConnectLocal({
                 connectionId: id,
-                socketPath: socketPath || undefined,
+                socketPath: socketPath?.trim() || undefined,
               });
               setSocketPath(null);
               setChecks((count) => count + 1);
@@ -413,6 +446,11 @@ function RouterConnectionCard({
             <Button type="submit" disabled={busy}>
               {t("routerRetryConnection")}
             </Button>
+            {!needsSocketRetry && (
+              <Button disabled={busy} onClick={() => setSocketPath(null)}>
+                {t("cancel")}
+              </Button>
+            )}
           </div>
         </form>
       )}
@@ -497,6 +535,8 @@ function useHostedPairingStatus(
   recovery: AgentAuthRouterRecovery,
   busy: boolean,
   reload: Reload,
+  label: string,
+  onPairingExpired: (id: string, label: string) => void,
 ) {
   const [observation, setObservation] = useState<{
     baseline: AgentAuthRouterRecovery;
@@ -520,21 +560,27 @@ function useHostedPairingStatus(
     if (busy || pairingExpired) return;
     if (fallback.current?.state !== state)
       fallback.current = { state, deadline: Date.now() + 10 * 60_000 };
-    const deadline = expiresAt
-      ? Date.parse(expiresAt)
-      : fallback.current.deadline;
+    const expiry = Date.parse(expiresAt ?? "");
+    const hasExpiry = Number.isFinite(expiry);
+    const deadline = hasExpiry ? expiry : fallback.current.deadline;
     const wait = Math.max(1, interval) * 1000;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
-      if (Date.now() + wait < deadline) timer = setTimeout(poll, wait);
+      const remaining = deadline - Date.now();
+      if (hasExpiry)
+        timer = setTimeout(poll, Math.max(0, Math.min(wait, remaining)));
+      else if (wait < remaining) timer = setTimeout(poll, wait);
     };
     const poll = async () => {
-      if (Date.now() >= deadline) return;
+      const finalCheck = Date.now() >= deadline;
+      if (finalCheck && !hasExpiry) return;
       try {
         const result = await api.routerConnectionPairing(id);
         if (!active) return;
         if (result.state === "connected" || result.state === "disconnected") {
+          if (result.state === "disconnected" && result.pairingExpired)
+            onPairingExpired(id, label);
           announceConnectionChange();
           void reload();
           return;
@@ -544,7 +590,7 @@ function useHostedPairingStatus(
       } catch {
         // A status check can retry while the server owns the pairing.
       }
-      if (active) schedule();
+      if (active && !finalCheck) schedule();
     };
     schedule();
     return () => {
@@ -561,6 +607,8 @@ function useHostedPairingStatus(
     interval,
     busy,
     reload,
+    label,
+    onPairingExpired,
   ]);
   return status;
 }
