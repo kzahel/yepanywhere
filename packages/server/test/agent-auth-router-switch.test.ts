@@ -61,10 +61,11 @@ async function setup() {
 }
 
 describe.skipIf(process.platform === "win32")("router account switch", () => {
-  it("switches by explicit router ID and uses the default when omitted", async () => {
+  it("switches by explicit router ID and resolves the pool's router when omitted", async () => {
     const { f, routed, switchTo, cancelled } = await setup();
     const second = await fixture(true);
     second.identity();
+    f.offerPools([POOL]);
     await f.connector.connect(second.socketPath, { label: "Work" });
     const old = await routed("s");
     const target = { routerPoolId: POOL, routerAccountId: "account" };
@@ -86,6 +87,10 @@ describe.skipIf(process.platform === "win32")("router account switch", () => {
     expect(await defaultMove.json()).toMatchObject({
       routerBinding: { routerId: "fixture-router" },
     });
+    second.offerPools([POOL]);
+    const ambiguous = await switchTo("s", target);
+    expect(ambiguous.status).toBe(409);
+    expect(await ambiguous.text()).toContain("Specify routerId");
   });
 
   it("commits the new pin before killing the process, then cancels the old one", async () => {

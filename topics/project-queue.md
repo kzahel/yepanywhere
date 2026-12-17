@@ -129,7 +129,9 @@ owning another deferred-start/retry lifecycle. Provider-native ids never replace
 
 A routed new-session target can save `routerId` with a pool or account. At
 dispatch, YA selects that router even if the default has changed. A routed
-target with no `routerId` uses the default at launch. Existing-session
+target with no `routerId` resolves at launch to the connected router that
+offers its pool or account
+([rules](agent-auth-router.md#multiple-router-connections)). Existing-session
 targets use their session's pin.
 
 Repeated promotion recovers the existing admission. Confirmed delivery completes

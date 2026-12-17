@@ -81,7 +81,7 @@ export const createSessionRequest = z
     routerId: routerIdSchema
       .optional()
       .describe(
-        "Router for an explicit pool or account. Omit to use the target server's default router.",
+        "Router for an explicit pool or account; launch uses exactly this router. Omit it to use the only connected router, or the one connected router that offers routerPoolId (or a bare routerAccountId). Several matches fail with 409 asking for routerId.",
       ),
     routerPoolId: z
       .string()

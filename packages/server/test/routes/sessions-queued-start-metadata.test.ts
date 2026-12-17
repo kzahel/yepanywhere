@@ -204,13 +204,17 @@ describe("a session start that waits for a worker", () => {
   });
 
   it.skipIf(process.platform === "win32")(
-    "saves and launches explicit and default router selections on both creation routes",
+    "saves explicit and unpinned router selections and launches each on the router offering the pool",
     async () => {
+      const pool = { routerPoolId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" };
       const primary = await routerFixture(true, false, false, false, metadata);
       const secondary = await routerFixture(true);
       primary.claudeAccount();
       secondary.claudeAccount();
       secondary.identity();
+      // The default router lacks the pool, so an unpinned launch must find it.
+      primary.offerPools([]);
+      secondary.offerPools([pool.routerPoolId]);
       await primary.connector.connect(primary.socketPath);
       await primary.connector.connect(secondary.socketPath);
       const f = nativeRoutes(true, 0, primary.connector);
@@ -227,10 +231,9 @@ describe("a session start that waits for a worker", () => {
           }),
         });
       const projected = `/projects/${projectId}/session-creations`;
-      const pool = { routerPoolId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" };
       for (const [path, requestId, routerId, expected] of [
         [projected, "explicit-router", "replacement", "replacement"],
-        ["/session-creations", "default-router", undefined, "fixture-router"],
+        ["/session-creations", "unpinned-router", undefined, "replacement"],
       ] as const) {
         const response = await start(path, requestId, { ...pool, routerId });
         expect(response.status, await response.clone().text()).toBe(202);

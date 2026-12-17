@@ -51,6 +51,10 @@ import type {
 import { mapClaudeCliModels } from "../sdk/providers/claude-model-catalog.js";
 import { RouterConnections } from "./agent-auth-router-connections.js";
 import { RouterStore, type Allocation } from "./agent-auth-router-store.js";
+import {
+  resolveUnpinnedRouter,
+  type UnpinnedRouterSelection,
+} from "./router-target-resolution.js";
 
 /** AAR accepts the gateway token in `x-aar-gateway-token`. */
 const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
@@ -527,6 +531,55 @@ export class AgentAuthRouter {
     });
   }
 
+  /**
+   * The router for a fresh pin: exactly the explicit `routerId`, or the only
+   * connected router, or the connected router that offers the selection.
+   */
+  private async freshConnection(
+    routerId: string | undefined,
+    selection: UnpinnedRouterSelection,
+  ): Promise<Connection> {
+    const connected = this.store.connections.filter(
+      (c) => c.state === "connected",
+    );
+    if (routerId !== undefined || connected.length <= 1)
+      return this.connections.connected(routerId);
+    const { provider, poolId, accountId } = selection;
+    return resolveUnpinnedRouter(connected, selection, async (c) => {
+      const info = await this.connections.info(c);
+      if (poolId) {
+        if (
+          !info.capabilities.includes("pools-v1") ||
+          (provider === "antigravity" &&
+            !info.capabilities.includes(ANTIGRAVITY_CONTROL))
+        )
+          return false;
+        const { pools } = await routerRequest<{ pools?: unknown }>(
+          routerEndpoint(c),
+          "/v1/selection",
+          c.token,
+          { provider },
+        );
+        return (
+          Array.isArray(pools) &&
+          pools.some((p) => (p as { id?: unknown } | null)?.id === poolId)
+        );
+      }
+      const { accounts } = await routerRequest<{ accounts?: unknown }>(
+        routerEndpoint(c),
+        "/v1/accounts",
+        c.token,
+      );
+      return (
+        Array.isArray(accounts) &&
+        accounts.some(
+          (a: Partial<RouterAccount> | null) =>
+            a?.id === accountId && a?.provider === provider,
+        )
+      );
+    });
+  }
+
   private boundConnection(binding: RouterBindingRef): Connection | undefined {
     const allocation = this.store.allocations[binding.id];
     const c = allocation && this.store.byId(allocation.connectionId);
@@ -848,7 +901,11 @@ export class AgentAuthRouter {
           if (next) this.switchedInIds.add(next.id);
         };
         if (target) {
-          const { id } = this.connections.connected(target.routerId);
+          const { id } = await this.freshConnection(target.routerId, {
+            provider: session.provider,
+            poolId: target.poolId,
+            accountId: target.accountId,
+          });
           await this.store.serializeConnection(id, async () => {
             const c = this.connections.requireConnected(this.store.byId(id));
             const info = await this.connections.info(c);
@@ -1086,7 +1143,11 @@ export class AgentAuthRouter {
         throw new RouterUnavailable(409, "Session account pin cannot change");
       const selectedConnection = existing
         ? this.boundConnection(existing)
-        : this.connections.connected(settings?.routerId);
+        : await this.freshConnection(settings?.routerId, {
+            provider,
+            poolId,
+            accountId,
+          });
       if (existing && !selectedConnection && this.store.connections.length)
         throw new RouterUnavailable(
           409,

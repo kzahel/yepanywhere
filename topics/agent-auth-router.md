@@ -56,8 +56,9 @@ original router endpoints remain available for default-router operations.
 
 In **Settings → Providers → Agent Auth Router**, **Add router** creates another
 local or hosted pairing. Each card has its own nickname, status and controls.
-Choose **Set as default** on a connected card to set the fallback for fresh routed
-launches that omit a router. If one router is unreachable, healthy cards and
+Choose **Set as default** on a connected card to choose the router that the
+original single-router endpoints and unfiltered discovery's top-level fields
+describe. If one router is unreachable, healthy cards and
 their pools stay usable. The **Pool** dropdown groups choices by router in
 **New Session** and the session **Account** tab, so identical pool names can be
 distinguished. After a rollback to a server with single-router discovery, a
@@ -65,11 +66,36 @@ saved pool preference matches by pool ID when it remains usable.
 
 For fresh routed launches on `/api/projects/:projectId/session-creations` and
 `/api/session-creations`, supply `routerId` with the pool or account selection.
-Omit it to target the current default router. The same rule applies to the
-pool/account form of `/api/agent-auth-router/sessions/:sessionId/switch`. The
-Direct switch takes only `direct: true`. A router ID is a string of 1–200
-characters with no control characters. Pool and account IDs identify choices
-within their router. An explicit router that is unavailable causes a refusal.
+The same rule applies to the pool/account form of
+`/api/agent-auth-router/sessions/:sessionId/switch`, the v0 `createSession` and
+`switchRouterAccount` operations, and Project Queue targets. The Direct switch
+takes only `direct: true`. A router ID is a string of 1–200 characters with no
+control characters. Pool and account IDs identify choices within their router.
+An explicit `routerId` pins that router. If it is unavailable or lacks the pool
+or account, the launch is refused and no other router is tried.
+
+Without `routerId`, the launch resolves its router as follows:
+
+- With at most one connected router, that router is used without discovery.
+- A pool, including a pool with a manual account, resolves by pool ID. YA asks
+  every connected router's `/v1/selection` for the provider. One reachable
+  router offering the pool is used even if another router is unreachable,
+  since router-generated pool IDs do not recur on another router.
+- A bare account ID resolves among accounts of the launch's provider that each
+  router lists, enabled or not. Account IDs are human slugs that another router
+  may reuse, so a single match is used only when every connected router
+  answered. A match plus an unreachable router is refused with 503 asking for
+  `routerId`.
+- A selection offered by more than one router, as with cloned AAR state, is
+  refused with 409 naming the routers and asking for `routerId`.
+- A selection found nowhere is refused with 503 when a connected router could
+  not be checked, otherwise with 404.
+
+These refusals precede any allocation. Creation fails before provider start
+with the message, and v0 `switchRouterAccount` receipts fail with
+`router_ambiguous`, `router_unavailable` or `router_selection_not_found` and
+that message. Every connected router is consulted, so an unreachable hosted
+router can delay an unpinned launch by up to its 20-second request deadline.
 Resume and service-tier discovery use the original pairing. A retry after a
 definitive refusal of a fresh allocation before commit can select another router.
 Once a pin has been retained, an explicit retry selection must match its router

@@ -212,13 +212,17 @@ async function expectHttpError(
 }
 
 describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
-  it("moves a pin to another router and treats the router ID as part of the retry payload", async () => {
+  it("moves a pin to the router offering the pool, requires routerId when several do, and treats it as part of the retry payload", async () => {
     const s = await setup();
     const second = await routerFixture(true);
+    const workPool = "bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb";
     second.identity();
     second.secondAccount([model]);
+    s.f.offerPools([POOL]);
+    second.offerPools([workPool]);
     await s.f.connector.connect(second.socketPath, { label: "Work" });
-    const first = await s.submit({ ...target, routerId: "replacement" });
+    const work = { ...target, routerPoolId: workPool };
+    const first = await s.submit(work);
     expect(await s.settled(first.id)).toMatchObject({
       state: "accepted",
       result: {
@@ -226,14 +230,31 @@ describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
       },
     });
     await expectHttpError(
-      await s.post({ ...target, requestId }),
+      await s.post({ ...work, routerId: "replacement", requestId }),
       409,
       "request_id_conflict",
     );
-    const back = await s.submit(target, "router-switch-default");
+    const back = await s.submit(target, "router-switch-home");
     expect(await s.settled(back.id)).toMatchObject({
       state: "accepted",
       result: { routerBinding: { routerId: "fixture-router" } },
+    });
+    second.offerPools([workPool, POOL]);
+    const ambiguous = await s.submit(target, "router-switch-ambiguous");
+    const refused = await s.settled(ambiguous.id);
+    expect(refused).toMatchObject({
+      state: "failed",
+      failure: { code: "router_ambiguous" },
+    });
+    expect(refused.failure?.message).toContain("Work (replacement)");
+    expect(s.pin()).toMatchObject({ routerId: "fixture-router" });
+    const pinned = await s.submit(
+      { ...target, routerId: "replacement" },
+      "router-switch-pinned",
+    );
+    expect(await s.settled(pinned.id)).toMatchObject({
+      state: "accepted",
+      result: { routerBinding: { routerId: "replacement", poolId: POOL } },
     });
   });
 

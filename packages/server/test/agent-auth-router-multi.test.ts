@@ -398,6 +398,125 @@ describe.skipIf(process.platform === "win32")(
         ).toBe(launch?.bindingId);
       },
     );
+
+    const HOME_POOL = "11111111-1111-4111-8111-111111111111";
+    const WORK_POOL = "22222222-2222-4222-8222-222222222222";
+    async function twoRouters() {
+      const first = await localFixture(true);
+      const second = await localFixture(true);
+      second.identity();
+      second.secondAccount([{ id: "fixture-model", name: "Fixture" }]);
+      first.offerPools([HOME_POOL]);
+      second.offerPools([WORK_POOL]);
+      const router = first.connector;
+      await router.connect(first.socketPath, { label: "Home" });
+      await router.connect(second.socketPath, { label: "Work" });
+      const count = (f: typeof first, path: string) =>
+        f.requests.filter((r) => r.path === path).length;
+      const start = (
+        sessionId: string,
+        selection: { accountId?: string; poolId?: string; routerId?: string },
+      ) =>
+        router.launch(
+          sessionId,
+          "codex",
+          "fixture-model",
+          selection.accountId,
+          selection.poolId,
+          selection.poolId ? "round-robin" : undefined,
+          selection.routerId ? { routerId: selection.routerId } : undefined,
+        );
+      return { first, second, router, count, start };
+    }
+
+    it("resolves an unpinned pool or account to the one router offering it and keeps an explicit router strict", async () => {
+      const { first, second, router, count, start } = await twoRouters();
+      const pinned = (id: string) =>
+        first.metadata.getMetadata(id)?.routerBinding?.routerId;
+      expect(router.summaries().defaultRouterId).toBe("fixture-router");
+
+      await start("pool", { poolId: WORK_POOL });
+      expect(pinned("pool")).toBe("replacement");
+      expect(count(first, "/v1/pools/prepare")).toBe(0);
+      await start("account", { accountId: "account-b" });
+      expect(pinned("account")).toBe("replacement");
+
+      await start("home", { poolId: HOME_POOL });
+      const switched = await router.switchBinding(
+        "home",
+        { poolId: WORK_POOL, accountId: "account-b" },
+        { provider: "codex", models: ["fixture-model"] },
+        async () => {},
+      );
+      expect(switched.routerBinding).toMatchObject({
+        routerId: "replacement",
+        routerLabel: "Work",
+        poolId: WORK_POOL,
+      });
+
+      const prepares = count(second, "/v1/pools/prepare");
+      await expect(
+        start("strict", { poolId: WORK_POOL, routerId: "fixture-router" }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(count(second, "/v1/pools/prepare")).toBe(prepares);
+
+      // One connected router needs no discovery.
+      await router.disconnect("replacement");
+      const discovery = count(first, "/v1/selection");
+      await start("single", { poolId: HOME_POOL });
+      expect(pinned("single")).toBe("fixture-router");
+      expect(count(first, "/v1/selection")).toBe(discovery);
+    });
+
+    it("refuses ambiguous unpinned selections and handles an unreachable router by id kind", async () => {
+      const { first, second, router, count, start } = await twoRouters();
+      const refusal = (sessionId: string, selection: object) =>
+        start(sessionId, selection).then(
+          () => expect.unreachable("launch should be refused"),
+          (error: { status: number; message: string }) => error,
+        );
+
+      second.offerPools([WORK_POOL, HOME_POOL]);
+      for (const selection of [
+        { poolId: HOME_POOL },
+        { poolId: HOME_POOL, accountId: "account" },
+        { accountId: "account" },
+      ]) {
+        const error = await refusal("ambiguous", selection);
+        expect(error.status).toBe(409);
+        expect(error.message).toContain("Home (fixture-router)");
+        expect(error.message).toContain("Work (replacement)");
+        expect(error.message).toContain("routerId");
+      }
+      await expect(
+        router.switchBinding(
+          "ambiguous",
+          { poolId: HOME_POOL, accountId: "account" },
+          { provider: "codex", models: ["fixture-model"] },
+          async () => {},
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(first.metadata.getMetadata("ambiguous")).toBeUndefined();
+      expect(
+        count(first, "/v1/pools/prepare") + count(second, "/v1/pools/prepare"),
+      ).toBe(0);
+
+      const missing = "33333333-3333-4333-8333-333333333333";
+      expect((await refusal("missing", { poolId: missing })).status).toBe(404);
+      expect((await refusal("missing", { accountId: "nobody" })).status).toBe(
+        404,
+      );
+
+      second.offline();
+      await start("reachable", { poolId: HOME_POOL });
+      expect(
+        first.metadata.getMetadata("reachable")?.routerBinding?.routerId,
+      ).toBe("fixture-router");
+      const unchecked = await refusal("slug", { accountId: "account" });
+      expect(unchecked.status).toBe(503);
+      expect(unchecked.message).toContain("Work (replacement)");
+      expect((await refusal("missing", { poolId: missing })).status).toBe(503);
+    });
   },
 );
 
@@ -702,6 +821,7 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
       "account",
       "pool",
       "manual",
+      { routerId: "first" },
     );
     try {
       await vi.waitFor(() => expect(first.count("/v1/pools/prepare")).toBe(1));

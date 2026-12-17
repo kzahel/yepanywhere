@@ -491,7 +491,10 @@ target's `capabilities` and focused schemas for `sessions` and
 `switchRouterAccount` uses
 `POST /v0/servers/{serverId}/sessions/{sessionId}/router-account` with an
 `Idempotency-Key` header. Send either `{routerId?, routerPoolId, routerAccountId}`
-or `{direct: true}`. Omitting `routerId` selects the default router. Pool IDs
+or `{direct: true}`. An explicit `routerId` pins that router. Omitting it
+selects the one connected router that offers the pool, as described in
+[Agent Auth Router](agent-auth-router.md#multiple-router-connections); an
+ambiguous pool fails the receipt with `router_ambiguous`. Pool IDs
 use lowercase UUID syntax, and account IDs use
 1–128 letters, digits, underscores or hyphens. Both body forms reject extra
 fields. The operation uses the same management authority as `stop`. A peer
@@ -1522,8 +1525,11 @@ to discovery implicitly.
   returns `available=false`.
   Observations may be stale and launch rechecks eligibility and router grants.
 - Creation accepts optional `routerId` with `routerPoolId` or
-  `routerAccountId`. Omission targets the default router for explicit
-  selections. Creation also accepts `routerPolicy` and the explicit Claude
+  `routerAccountId`. An explicit `routerId` pins that router. Omission uses
+  the only connected router, or the one connected router that offers the pool
+  or bare account; several matches are refused asking for `routerId`
+  ([resolution rules](agent-auth-router.md#multiple-router-connections)).
+  Creation also accepts `routerPolicy` and the explicit Claude
   connector choice. Policy needs a pool, and manual selection needs an account. Explicit selection also needs a
   model id from that selection's catalog, since the router has no default
   model; without one the receipt fails with `admission_rejected` and a message

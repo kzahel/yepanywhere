@@ -43,6 +43,9 @@ export async function agentAuthRouterFixture(
     accountName: string | undefined,
     secondAccountModels: ModelInfo[] | undefined,
     poolName: string | undefined,
+    /** Pool ids this router offers; prepare refuses others. Unset offers any. */
+    offeredPools: string[] | undefined,
+    offline = false,
     overviewAccounts: unknown[] = [],
     cliModels = false,
     serviceTiers = false,
@@ -79,6 +82,10 @@ export async function agentAuthRouterFixture(
     };
   };
   const server = http.createServer(async (req, res) => {
+    if (offline) {
+      req.socket.destroy();
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
@@ -167,6 +174,14 @@ export async function agentAuthRouterFixture(
         }),
       );
     }
+    if (
+      req.url === "/v1/pools/prepare" &&
+      offeredPools &&
+      !offeredPools.includes(body.poolId)
+    ) {
+      res.statusCode = 404;
+      return res.end(JSON.stringify({ error: "pool not found" }));
+    }
     if (req.url === "/v1/pools/prepare" && rejectPrepare !== false) {
       res.statusCode = 409;
       return res.end(JSON.stringify({ error: rejectPrepare }));
@@ -207,9 +222,11 @@ export async function agentAuthRouterFixture(
       return res.end(
         JSON.stringify({
           accounts: overviewAccounts,
-          pools: poolName
-            ? [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: poolName }]
-            : [],
+          pools: offeredPools
+            ? offeredPools.map((id) => ({ id, name: poolName ?? "Pool" }))
+            : poolName
+              ? [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: poolName }]
+              : [],
           observedAt: "2026-10-03T08:00:00Z",
           quotaFreshSeconds: 120,
           ...(policyList
@@ -316,8 +333,16 @@ export async function agentAuthRouterFixture(
     sessionSizes: () => {
       sessionSizes = true;
     },
-    identity: () => {
-      routerId = "replacement";
+    identity: (id = "replacement") => {
+      routerId = id;
+    },
+    /** List exactly these pools in discovery and refuse to prepare others. */
+    offerPools: (ids: string[]) => {
+      offeredPools = ids;
+    },
+    /** Drop every request, as an unreachable router would. */
+    offline: (unreachable = true) => {
+      offline = unreachable;
     },
     rejectPoolPrepare: (
       reason = "no eligible pool account; refresh usage or choose Manual",

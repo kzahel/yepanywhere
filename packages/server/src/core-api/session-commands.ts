@@ -32,6 +32,7 @@ import {
   RouterUnavailable,
 } from "../services/agent-auth-router-control.js";
 import type { RouterBindingRef } from "../services/AgentAuthRouter.js";
+import { RouterTargetUnresolved } from "../services/router-target-resolution.js";
 
 function routerAccountSwitchFailure(
   error: unknown,
@@ -43,6 +44,16 @@ function routerAccountSwitchFailure(
       code: "switch_shutdown_failed",
       message:
         "The account switched, but the old provider process did not stop. Terminate the session before sending.",
+    };
+  if (error instanceof RouterTargetUnresolved)
+    return {
+      code:
+        error.status === 409
+          ? "router_ambiguous"
+          : error.status >= 500
+            ? "router_unavailable"
+            : "router_selection_not_found",
+      message: error.message,
     };
   if (error instanceof RouterUnavailable) {
     if (error.loginRequired)

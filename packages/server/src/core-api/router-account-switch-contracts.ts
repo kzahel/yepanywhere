@@ -10,7 +10,7 @@ const poolAccount = z.strictObject({
   routerId: routerIdSchema
     .optional()
     .describe(
-      "Router for the pool and account. Omit to use the target server's default router.",
+      "Router for the pool and account; the switch uses exactly this router. Omit it to use the one connected router that offers routerPoolId. Several matches fail with router_ambiguous asking for routerId.",
     ),
   routerPoolId: z.guid().regex(ROUTER_SWITCH_POOL_PATTERN),
   routerAccountId: z.string().regex(ROUTER_SWITCH_ACCOUNT_PATTERN),
