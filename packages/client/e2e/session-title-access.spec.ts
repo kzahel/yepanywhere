@@ -82,6 +82,23 @@ test("reads the full session title on phone and desktop without losing the draft
   await page.route("**/api/agent-auth-router/selection", (route) =>
     route.fulfill({ json: overview }),
   );
+  await page.route("**/api/agent-auth-router/connections/selection", (route) =>
+    route.fulfill({
+      json: {
+        defaultRouterId: "example-router",
+        routers: [
+          {
+            routerId: "example-router",
+            connectionId: "example-router",
+            label: "Local router",
+            kind: "local",
+            isDefault: true,
+            overview,
+          },
+        ],
+      },
+    }),
+  );
   await page.route(
     `**/api/agent-auth-router/sessions/${sessionId}/switch`,
     async (route) => {

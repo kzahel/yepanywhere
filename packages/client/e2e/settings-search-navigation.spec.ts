@@ -55,7 +55,7 @@ for (const viewport of [
     ).toHaveCount(0);
     await expect(panel.locator("strong mark").first()).toHaveText("Router");
     await expect(
-      panel.getByRole("button", { name: "Check status" }),
+      panel.getByRole("button", { name: "Connect local router" }),
     ).toBeVisible();
     await recordUiCapture(page, `settings-search-router-${viewport.width}`);
     await panel.locator("[data-settings-origin]").click();

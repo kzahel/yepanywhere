@@ -104,6 +104,29 @@ test("remembers speed and router choices across clients while discovery preserve
       await new Promise((resolve) => setTimeout(resolve, 150));
       await route.fulfill({ json: overview });
     });
+    await target.route(
+      "**/api/agent-auth-router/connections/selection",
+      async (route) => {
+        discoveries++;
+        await discoveryGate;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await route.fulfill({
+          json: {
+            defaultRouterId: "local-router",
+            routers: [
+              {
+                routerId: "local-router",
+                connectionId: "local-router",
+                label: "Local router",
+                kind: "local",
+                isDefault: true,
+                overview,
+              },
+            ],
+          },
+        });
+      },
+    );
     await target.route("**/api/settings", async (route) => {
       if (!legacyParser || route.request().method() !== "PUT")
         return route.continue();
@@ -111,6 +134,7 @@ test("remembers speed and router choices across clients while discovery preserve
       for (const defaults of Object.values(
         body.newSessionDefaults?.providers ?? {},
       ) as Record<string, unknown>[]) {
+        delete defaults.routerId;
         delete defaults.routerPoolId;
         delete defaults.routerAccountId;
         delete defaults.routerPolicy;
