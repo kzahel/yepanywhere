@@ -116,6 +116,7 @@ The observations come from changing revisions.
 | Late relationship publication, desktop | [December 6 CI run](https://github.com/kzahel/yepanywhere/actions/runs/47710115628/job/146273593309) | 107.6 ms |
 | Session harness typing (`non-human-user-turn.spec.ts`, composer after history jump) | [December 10 CI run](https://github.com/kzahel/yepanywhere/actions/runs/48661124042/job/149562006691) | 100.9 ms |
 | Collection live updates with concurrent project/queue writes (`collection-updates.spec.ts`) | [December 16 CI run](https://github.com/kzahel/yepanywhere/actions/runs/49784317166/job/153375313604) | 343.0 ms |
+| Web citations and Codex directives during concurrent transcript updates (`web-citations.spec.ts`) | [December 17 CI run](https://github.com/kzahel/yepanywhere/actions/runs/50054213118/job/154308121520) | 105.4 ms |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The
