@@ -109,7 +109,7 @@ async function setup(
   const queues = new Map<string, MessageQueue>();
   const startSession = vi.fn(async (launch: StartSessionOptions) => {
     await options.beforeProviderStart?.(launch);
-    const id = launch.resumeSessionId!;
+    const id = launch.resumeSessionId ?? launch.publicSessionId!;
     const queue = new MessageQueue();
     const native = createControllableIterator();
     const nativeId = options.reportNativeId?.(id) ?? id;
@@ -134,6 +134,11 @@ async function setup(
   });
   const provider = Object.assign(controlledProvider({ startSession }), {
     name: providerName,
+    // A created session's native store must match its provider.
+    getNewSessionNamespace: async () => ({
+      family: providerName,
+      storageScope: root,
+    }),
   });
   const supervisor = new Supervisor({
     provider,
@@ -445,6 +450,53 @@ it.skipIf(process.platform === "win32")(
     expect(await f.receipt(refused.id)).toMatchObject({
       state: "failed",
       failure: { code: "login_required" },
+    });
+    expect(f.startSession).toHaveBeenCalledOnce();
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "creates an unpinned pool session on the router offering it and reports an ambiguous pool",
+  async () => {
+    const home = await routerFixture(true);
+    const work = await routerFixture(true);
+    work.identity();
+    const pool = "bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb";
+    home.offerPools([]);
+    work.offerPools([pool]);
+    await home.connector.connect(home.socketPath, { label: "Home" });
+    await home.connector.connect(work.socketPath, { label: "Work" });
+    const f = await setup({ provider: "codex", router: home.connector });
+    const create = async (requestId: string) => {
+      const response = await f.post(`${server}/sessions`, {
+        requestId,
+        projectId: f.projectId,
+        provider: "codex",
+        prompt,
+        model,
+        routerPoolId: pool,
+      });
+      expect(response.status, await response.clone().text()).toBe(202);
+      const { id } = await response.json();
+      await f.commands.idle();
+      return f.receipt(id);
+    };
+    const created = await create("unpinned-pool");
+    expect(created, JSON.stringify(created.failure)).toMatchObject({
+      state: "accepted",
+    });
+    expect(
+      f.metadata.getMetadata(created.sessionId!)?.routerBinding,
+    ).toMatchObject({ routerId: "replacement", poolId: pool });
+
+    home.offerPools([pool]);
+    const ambiguous = await create("ambiguous-pool");
+    expect(ambiguous).toMatchObject({
+      state: "failed",
+      failure: {
+        code: "router_ambiguous",
+        message: expect.stringContaining("Work (replacement)"),
+      },
     });
     expect(f.startSession).toHaveBeenCalledOnce();
   },

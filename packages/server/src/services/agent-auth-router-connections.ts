@@ -330,8 +330,14 @@ export class RouterConnections {
     return snapshot;
   }
 
-  async info(c: Connection): Promise<Info> {
-    const info = await routerRequest<Info>(routerEndpoint(c), "/v1/info");
+  async info(c: Connection, timeoutMs?: number): Promise<Info> {
+    const info = await routerRequest<Info>(
+      routerEndpoint(c),
+      "/v1/info",
+      undefined,
+      undefined,
+      { timeoutMs },
+    );
     if (c.routerId && info.routerId !== c.routerId)
       throw new RouterUnavailable(
         409,

@@ -46,6 +46,9 @@ export async function agentAuthRouterFixture(
     /** Pool ids this router offers; prepare refuses others. Unset offers any. */
     offeredPools: string[] | undefined,
     offline = false,
+    stalled: Promise<unknown> | undefined,
+    protocol = 1,
+    directAccess = true,
     overviewAccounts: unknown[] = [],
     cliModels = false,
     serviceTiers = false,
@@ -86,6 +89,7 @@ export async function agentAuthRouterFixture(
       req.socket.destroy();
       return;
     }
+    if (stalled) await stalled;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
@@ -98,7 +102,7 @@ export async function agentAuthRouterFixture(
     if (req.url === "/v1/info")
       return res.end(
         JSON.stringify({
-          protocol: 1,
+          protocol,
           routerId,
           inferenceOrigin: "http://127.0.0.1:8417",
           capabilities: [
@@ -222,11 +226,14 @@ export async function agentAuthRouterFixture(
       return res.end(
         JSON.stringify({
           accounts: overviewAccounts,
-          pools: offeredPools
-            ? offeredPools.map((id) => ({ id, name: poolName ?? "Pool" }))
-            : poolName
-              ? [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: poolName }]
-              : [],
+          pools: (
+            offeredPools ??
+            (poolName ? ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"] : [])
+          ).map((id) => ({
+            id,
+            name: poolName ?? "Pool",
+            provider: accountProvider,
+          })),
           observedAt: "2026-10-03T08:00:00Z",
           quotaFreshSeconds: 120,
           ...(policyList
@@ -283,6 +290,7 @@ export async function agentAuthRouterFixture(
             provider: accountProvider,
             enabled,
             renewal: "manual",
+            ...(directAccess ? {} : { directAccountAccess: false }),
             ...(accountName ? { displayName: accountName } : {}),
           },
           ...(secondAccountModels
@@ -343,6 +351,18 @@ export async function agentAuthRouterFixture(
     /** Drop every request, as an unreachable router would. */
     offline: (unreachable = true) => {
       offline = unreachable;
+    },
+    /** Hold every request until `until` settles; undefined answers again. */
+    stall: (until: Promise<unknown> | undefined) => {
+      stalled = until;
+    },
+    /** Report an unsupported control protocol from `/v1/info`. */
+    breakProtocol: () => {
+      protocol = 2;
+    },
+    /** List `account` as reachable only through a pool. */
+    poolOnlyAccount: (poolOnly = true) => {
+      directAccess = !poolOnly;
     },
     rejectPoolPrepare: (
       reason = "no eligible pool account; refresh usage or choose Manual",

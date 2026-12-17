@@ -25,6 +25,7 @@ import {
   SessionRouterSwitchError,
 } from "../services/session-router-account-switch.js";
 import { routerAccountSwitchResult } from "./router-account-switch-contracts.js";
+import { routerTargetFailureCode } from "../services/router-target-resolution.js";
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
@@ -421,15 +422,20 @@ export function nativeSessionCommandOwner(
       } catch (error) {
         // A router refusal precedes any provider start: a known rejection,
         // not an uncertain launch.
-        if (error instanceof RouterRefusedBeforeProvider)
+        if (error instanceof RouterRefusedBeforeProvider) {
+          // Typed, so a caller can retry with routerAllowCredits or a
+          // routerId without parsing prose.
+          const code =
+            routerTargetFailureCode(error) ??
+            (error.code === "credits-required"
+              ? "credits_required"
+              : undefined);
           return {
             rejected: true,
             message: error.message,
-            // Typed, so a caller can retry with routerAllowCredits without parsing prose.
-            ...(error.code === "credits-required"
-              ? { code: "credits_required" }
-              : {}),
+            ...(code ? { code } : {}),
           };
+        }
         throw error;
       }
       if ("error" in result) return { rejected: true };

@@ -39,6 +39,7 @@ import type {
   EffortLevel,
   ThinkingOption,
   AgentAuthRouterOverview,
+  AgentAuthRouterPool,
   AgentAuthRouterPoolInput,
   AgentAuthRouterPoolPolicy,
   AgentAuthRouterSessionSize,
@@ -52,7 +53,10 @@ import { mapClaudeCliModels } from "../sdk/providers/claude-model-catalog.js";
 import { RouterConnections } from "./agent-auth-router-connections.js";
 import { RouterStore, type Allocation } from "./agent-auth-router-store.js";
 import {
+  ROUTER_POOL_GRACE_MS,
+  ROUTER_PROBE_TIMEOUT_MS,
   resolveUnpinnedRouter,
+  type RouterOffer,
   type UnpinnedRouterSelection,
 } from "./router-target-resolution.js";
 
@@ -531,6 +535,8 @@ export class AgentAuthRouter {
     });
   }
 
+  /** Grace a found pool gives slower routers; tests shorten it. */
+  unpinnedPoolGraceMs = ROUTER_POOL_GRACE_MS;
   /**
    * The router for a fresh pin: exactly the explicit `routerId`, or the only
    * connected router, or the connected router that offers the selection.
@@ -542,42 +548,60 @@ export class AgentAuthRouter {
     const connected = this.store.connections.filter(
       (c) => c.state === "connected",
     );
-    if (routerId !== undefined || connected.length <= 1)
+    if (routerId === undefined && connected.length === 1) return connected[0]!;
+    if (routerId !== undefined || !connected.length)
       return this.connections.connected(routerId);
     const { provider, poolId, accountId } = selection;
-    return resolveUnpinnedRouter(connected, selection, async (c) => {
-      const info = await this.connections.info(c);
-      if (poolId) {
-        if (
-          !info.capabilities.includes("pools-v1") ||
-          (provider === "antigravity" &&
-            !info.capabilities.includes(ANTIGRAVITY_CONTROL))
-        )
-          return false;
-        const { pools } = await routerRequest<{ pools?: unknown }>(
+    const timeoutMs = ROUTER_PROBE_TIMEOUT_MS;
+    return resolveUnpinnedRouter(
+      connected,
+      selection,
+      async (c): Promise<RouterOffer> => {
+        const info = await this.connections.info(c, timeoutMs);
+        if (poolId) {
+          if (
+            !info.capabilities.includes("pools-v1") ||
+            (provider === "antigravity" &&
+              !info.capabilities.includes(ANTIGRAVITY_CONTROL))
+          )
+            return "none";
+          // The overview reads AAR's registry; selection would probe upstream.
+          const { pools } = await routerRequest<{ pools?: unknown }>(
+            routerEndpoint(c),
+            "/v1/overview",
+            c.token,
+            {},
+            { timeoutMs },
+          );
+          return Array.isArray(pools) &&
+            pools.some((p: Partial<AgentAuthRouterPool> | null) => {
+              return p?.id === poolId && p.provider === provider;
+            })
+            ? "offered"
+            : "none";
+        }
+        const { accounts } = await routerRequest<{ accounts?: unknown }>(
           routerEndpoint(c),
-          "/v1/selection",
+          "/v1/accounts",
           c.token,
-          { provider },
+          undefined,
+          { timeoutMs },
         );
-        return (
-          Array.isArray(pools) &&
-          pools.some((p) => (p as { id?: unknown } | null)?.id === poolId)
-        );
-      }
-      const { accounts } = await routerRequest<{ accounts?: unknown }>(
-        routerEndpoint(c),
-        "/v1/accounts",
-        c.token,
-      );
-      return (
-        Array.isArray(accounts) &&
-        accounts.some(
-          (a: Partial<RouterAccount> | null) =>
-            a?.id === accountId && a?.provider === provider,
-        )
-      );
-    });
+        // A pool-only account cannot be pinned directly.
+        const account = Array.isArray(accounts)
+          ? (accounts as (Partial<RouterAccount> | null)[]).find(
+              (a) =>
+                !!a &&
+                a.id === accountId &&
+                a.provider === provider &&
+                a.directAccountAccess !== false,
+            )
+          : undefined;
+        if (!account) return "none";
+        return account.enabled === false ? "disabled" : "offered";
+      },
+      this.unpinnedPoolGraceMs,
+    );
   }
 
   private boundConnection(binding: RouterBindingRef): Connection | undefined {

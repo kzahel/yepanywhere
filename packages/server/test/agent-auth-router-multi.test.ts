@@ -95,6 +95,8 @@ async function tlsFixture() {
     id: string,
     startApproved = true,
     serviceTiers = id === "second",
+    /** Pool ids this router lists in its overview. */
+    pools: string[] = [],
   ) {
     const requests: { path: string; body: Record<string, unknown> }[] = [];
     const cancelled: unknown[] = [];
@@ -159,7 +161,7 @@ async function tlsFixture() {
         return reply(200, { accountId: account.id, policy: "manual" });
       return reply(200, {
         accounts: [account],
-        pools: [],
+        pools: pools.map((id) => ({ id, name: id, provider: "codex" })),
         models: [{ id: "fixture-model", name: id }],
       });
     });
@@ -438,6 +440,10 @@ describe.skipIf(process.platform === "win32")(
       await start("pool", { poolId: WORK_POOL });
       expect(pinned("pool")).toBe("replacement");
       expect(count(first, "/v1/pools/prepare")).toBe(0);
+      // Discovery reads the overview; selection would probe upstream.
+      expect(
+        count(first, "/v1/selection") + count(second, "/v1/selection"),
+      ).toBe(0);
       await start("account", { accountId: "account-b" });
       expect(pinned("account")).toBe("replacement");
 
@@ -460,12 +466,20 @@ describe.skipIf(process.platform === "win32")(
       ).rejects.toMatchObject({ status: 404 });
       expect(count(second, "/v1/pools/prepare")).toBe(prepares);
 
-      // One connected router needs no discovery.
+      await expect(
+        router.launch("wrong", "claude", "fixture-model", undefined, HOME_POOL),
+      ).rejects.toMatchObject({
+        status: 404,
+        message: expect.stringContaining("not offered for claude"),
+      });
+
+      // One connected router needs no discovery: the only overview read is
+      // the launch's best-effort pool label.
       await router.disconnect("replacement");
-      const discovery = count(first, "/v1/selection");
+      const overviews = count(first, "/v1/overview");
       await start("single", { poolId: HOME_POOL });
       expect(pinned("single")).toBe("fixture-router");
-      expect(count(first, "/v1/selection")).toBe(discovery);
+      expect(count(first, "/v1/overview")).toBe(overviews + 1);
     });
 
     it("refuses ambiguous unpinned selections and handles an unreachable router by id kind", async () => {
@@ -516,6 +530,68 @@ describe.skipIf(process.platform === "win32")(
       expect(unchecked.status).toBe(503);
       expect(unchecked.message).toContain("Work (replacement)");
       expect((await refusal("missing", { poolId: missing })).status).toBe(503);
+    });
+
+    it("does not wait past the grace for a hanging router once a pool is found, yet refuses a duplicate that answers within it", async () => {
+      const { first, second, router, start } = await twoRouters();
+      router.unpinnedPoolGraceMs = 20;
+      const hold = Promise.withResolvers<void>();
+      second.stall(hold.promise);
+      try {
+        const started = Date.now();
+        await start("found", { poolId: HOME_POOL });
+        // Well under the 5-second probe deadline the stalled router would hit.
+        expect(Date.now() - started).toBeLessThan(2_000);
+        expect(
+          first.metadata.getMetadata("found")?.routerBinding?.routerId,
+        ).toBe("fixture-router");
+      } finally {
+        hold.resolve();
+      }
+      router.unpinnedPoolGraceMs = 2_000;
+      second.offerPools([WORK_POOL, HOME_POOL]);
+      second.stall(new Promise((resolve) => setTimeout(resolve, 50)));
+      await expect(
+        start("late-twin", { poolId: HOME_POOL }),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("ignores definitively failed routers, pool-only accounts and disabled twins when resolving a bare account", async () => {
+      const { first, second, router, start } = await twoRouters();
+      const third = await localFixture(true);
+      third.identity("third");
+      await router.connect(third.socketPath, { label: "Third" });
+      const pinned = (id: string) =>
+        first.metadata.getMetadata(id)?.routerBinding?.routerId;
+
+      second.revoke();
+      third.breakProtocol();
+      await start("survivor", { accountId: "account" });
+      expect(pinned("survivor")).toBe("fixture-router");
+      await expect(
+        start("nobody", { accountId: "nobody" }),
+      ).rejects.toMatchObject({ status: 404 });
+
+      const fresh = await twoRouters();
+      fresh.second.poolOnlyAccount();
+      await fresh.start("pool-only-twin", { accountId: "account" });
+      expect(
+        fresh.first.metadata.getMetadata("pool-only-twin")?.routerBinding
+          ?.routerId,
+      ).toBe("fixture-router");
+      fresh.second.poolOnlyAccount(false);
+      fresh.first.disableAccount();
+      await fresh.start("disabled-twin", { accountId: "account" });
+      expect(
+        fresh.first.metadata.getMetadata("disabled-twin")?.routerBinding
+          ?.routerId,
+      ).toBe("replacement");
+      // With no enabled match, the disabled one is chosen so AAR's refusal
+      // names the problem rather than a missing account.
+      fresh.second.poolOnlyAccount();
+      await expect(
+        fresh.start("only-disabled", { accountId: "account" }),
+      ).rejects.toMatchObject({ status: 409, code: "account-unavailable" });
     });
   },
 );
@@ -808,7 +884,7 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
 
   it("resumes by allocation, inherits the source router, and retires a switched pin on its original router", async () => {
     const { root, metadata, router, hosted } = await tlsFixture();
-    const first = await hosted("first");
+    const first = await hosted("first", true, false, ["pool"]);
     const second = await hosted("second");
     const a = await router.connectHosted(first.origin);
     await router.connectHosted(second.origin, undefined, "Work");
@@ -821,7 +897,6 @@ describe.skipIf(!hasOpenSsl)("multiple hosted connections", () => {
       "account",
       "pool",
       "manual",
-      { routerId: "first" },
     );
     try {
       await vi.waitFor(() => expect(first.count("/v1/pools/prepare")).toBe(1));

@@ -25,8 +25,11 @@ export class RouterSwitchShutdownFailed extends RouterUnavailable {}
  * start. Creation records it as a known failure, not uncertain delivery.
  */
 export class RouterRefusedBeforeProvider extends RouterUnavailable {
-  constructor(cause: RouterUnavailable) {
-    super(cause.status, cause.message, cause.code, cause.loginRequired);
+  constructor(
+    /** The refusal as raised, so callers can keep its classification. */
+    readonly refusal: RouterUnavailable,
+  ) {
+    super(refusal.status, refusal.message, refusal.code, refusal.loginRequired);
   }
 }
 /** The account itself is fine; only its owner can restore its login. */
@@ -236,6 +239,7 @@ export async function routerRequest<T>(
   path: string,
   credential?: string,
   body?: object,
+  { timeoutMs = 20_000 }: { timeoutMs?: number } = {},
 ): Promise<T> {
   if (typeof endpoint === "string") validateRouterSocket(endpoint);
   else hostedRouterOrigin(endpoint.origin);
@@ -319,7 +323,7 @@ export async function routerRequest<T>(
     );
     const timer = setTimeout(
       () => request.destroy(new Error("deadline")),
-      20_000,
+      timeoutMs,
     );
     request.on("close", () => clearTimeout(timer));
     request.on("error", (error) => reject(transportFailure(endpoint, error)));

@@ -77,25 +77,32 @@ or account, the launch is refused and no other router is tried.
 Without `routerId`, the launch resolves its router as follows:
 
 - With at most one connected router, that router is used without discovery.
-- A pool, including a pool with a manual account, resolves by pool ID. YA asks
-  every connected router's `/v1/selection` for the provider. One reachable
-  router offering the pool is used even if another router is unreachable,
-  since router-generated pool IDs do not recur on another router.
-- A bare account ID resolves among accounts of the launch's provider that each
-  router lists, enabled or not. Account IDs are human slugs that another router
-  may reuse, so a single match is used only when every connected router
-  answered. A match plus an unreachable router is refused with 503 asking for
-  `routerId`.
+- A pool, including a pool with a manual account, resolves by pool ID and
+  provider among the pools each connected router's `/v1/overview` lists, a
+  registry read that starts no upstream discovery. Router-generated pool IDs
+  do not recur on another router, so once one router offers the pool, routers
+  still answering get one more second and are then skipped. A pool offered by
+  a second router within that time is still refused as ambiguous.
+- A bare account ID resolves among the accounts each router's `/v1/accounts`
+  lists for the launch's provider with direct access; pool-only accounts do
+  not count. One router with the account enabled is used. When none has it
+  enabled, a single router listing it disabled is used, so AAR's refusal can
+  say so. Account IDs are human slugs that another router may reuse, so a bare
+  account resolves only when every connected router answered; a match plus a
+  router that could not be checked is refused with 503 asking for `routerId`.
 - A selection offered by more than one router, as with cloned AAR state, is
-  refused with 409 naming the routers and asking for `routerId`.
+  refused with 409 naming the routers and asking for `routerId`. For accounts,
+  this counts enabled matches, or disabled ones when none is enabled.
 - A selection found nowhere is refused with 503 when a connected router could
   not be checked, otherwise with 404.
+- Each discovery request has a 5-second deadline. Only a transport failure,
+  timeout or server error leaves a router unchecked. A revoked, incompatible
+  or mismatched router cannot serve the launch and counts as offering nothing.
 
-These refusals precede any allocation. Creation fails before provider start
-with the message, and v0 `switchRouterAccount` receipts fail with
-`router_ambiguous`, `router_unavailable` or `router_selection_not_found` and
-that message. Every connected router is consulted, so an unreachable hosted
-router can delay an unpinned launch by up to its 20-second request deadline.
+These refusals precede any allocation. v0 `createSession` and
+`switchRouterAccount` receipts fail with `router_ambiguous`,
+`router_unavailable` or `router_selection_not_found` and the message naming
+the routers; the Web UI routes return the status with that message.
 Resume and service-tier discovery use the original pairing. A retry after a
 definitive refusal of a fresh allocation before commit can select another router.
 Once a pin has been retained, an explicit retry selection must match its router

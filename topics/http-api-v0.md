@@ -526,7 +526,11 @@ binding or null for Direct), or `state: "failed"` and `failure: {code, message}`
 Provider and execution restrictions settle the receipt as `invalid_provider`,
 `separate_stores`, `session_reconnecting` or `unsupported`. Router failures
 can report `router_unavailable`, `router_refused`, `account_unavailable`,
-`login_required` or `unsupported`. Refusal to allocate the new pin preserves
+`login_required` or `unsupported`. Without `routerId`, a pool offered by
+several connected routers fails with `router_ambiguous`, a pool offered by
+none with `router_selection_not_found`, and a pool not found while another
+router could not be checked with `router_unavailable`; each message names
+the routers. Refusal to allocate the new pin preserves
 the old pin. `switch_shutdown_failed` means the new pin was already saved
 when stopping the old process failed. For `switch_failed`, inspect the
 current pin and provider state. Outcome details contain only public metadata
@@ -1527,8 +1531,12 @@ to discovery implicitly.
 - Creation accepts optional `routerId` with `routerPoolId` or
   `routerAccountId`. An explicit `routerId` pins that router. Omission uses
   the only connected router, or the one connected router that offers the pool
-  or bare account; several matches are refused asking for `routerId`
+  or bare account
   ([resolution rules](agent-auth-router.md#multiple-router-connections)).
+  An unresolved selection fails the receipt before any allocation with
+  `router_ambiguous` (several routers offer it; specify `routerId`),
+  `router_selection_not_found`, or `router_unavailable` (a connected router
+  could not be checked), and a message naming the routers.
   Creation also accepts `routerPolicy` and the explicit Claude
   connector choice. Policy needs a pool, and manual selection needs an account. Explicit selection also needs a
   model id from that selection's catalog, since the router has no default
