@@ -120,6 +120,7 @@ export type AntigravityLogRecord = {
       type: "GENERIC";
       status: AntigravityResultStatus;
       content: string;
+      exitCode?: number;
     }
   /**
    * A line whose step is readable but whose record is not. It keeps the
@@ -382,13 +383,16 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
         ...stepUsage(field),
       };
     }
-    case "GENERIC":
+    case "GENERIC": {
+      const exitCode = field("exit_code");
       return {
         ...base,
         type: "GENERIC",
         status: status as AntigravityResultStatus,
         content: text("content")!,
+        ...(typeof exitCode === "number" ? { exitCode } : {}),
       };
+    }
     case "SYSTEM_MESSAGE": {
       const content = text("content")!;
       if (
@@ -628,6 +632,8 @@ interface OpenGroup {
   seen: boolean[];
   /** Normalized `ask_question` inputs by call index, preserved across window splits. */
   askQuestions?: Array<AntigravityNormalizedAskQuestionInput | undefined>;
+  /** Whether each call index is a `run_command` (normalized to `Bash`), preserved across window splits. */
+  commandCalls?: boolean[];
   /** The calls' messages, when this window projected the planner record. */
   calls?: Message[];
 }
@@ -818,6 +824,7 @@ export class AntigravityLogProjection {
           record.status === "ERROR" ||
           record.status === "CANCELED";
         const askQuestion = !isError ? owner.askQuestions?.[index] : undefined;
+        const isCommand = owner.commandCalls?.[index] === true;
         const toolUseResult = askQuestion
           ? {
               questions: askQuestion.questions,
@@ -826,7 +833,11 @@ export class AntigravityLogProjection {
                 content,
               ),
             }
-          : undefined;
+          : isCommand &&
+              record.type === "GENERIC" &&
+              record.status !== "RUNNING"
+            ? normalizeAntigravityCommandResult(content, record.exitCode)
+            : undefined;
         const resultMessage = this.push({
           type: "user",
           uuid: `${id}:result`,
@@ -887,10 +898,14 @@ export class AntigravityLogProjection {
             )
           : undefined,
       );
+      const commandCalls = record.calls.map(
+        (call) => call.name === "run_command",
+      );
       this.group = {
         step,
         seen: record.calls.map(() => false),
         ...(askQuestions.some(Boolean) ? { askQuestions } : {}),
+        ...(commandCalls.some(Boolean) ? { commandCalls } : {}),
         ...(record.error || record.canceled ? { failed: true as const } : {}),
         ...(project ? { calls: [] } : {}),
       };
@@ -1107,6 +1122,61 @@ function asPositiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0
     ? value
     : undefined;
+}
+
+const ANTIGRAVITY_COMMAND_EXIT_RE =
+  /(?:^|\n)Command exited with code (-?\d+)\./;
+const ANTIGRAVITY_COMMAND_OUTPUT_RE = /(?:^|\n)Command output:\r?\n([\s\S]*)$/;
+
+export interface AntigravityCommandToolResult {
+  stdout: string;
+  stderr: string;
+  interrupted: boolean;
+  isImage: boolean;
+  exitCode?: number;
+}
+
+/**
+ * Unwrap Antigravity's `run_command` text or ACP `{ output }` envelope into the
+ * canonical Bash `toolUseResult` surface (`topics/provider-output-contract.md`).
+ * Keeps providers free of commentary logic while letting downstream renderers
+ * (Bash metadata, ACLI commentary, workflow tags) read clean `stdout`.
+ */
+export function unwrapAntigravityToolOutput(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (
+    raw &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    typeof (raw as { output?: unknown }).output === "string"
+  ) {
+    return (raw as { output: string }).output;
+  }
+  return raw === undefined || raw === null ? "" : JSON.stringify(raw);
+}
+
+export function normalizeAntigravityCommandResult(
+  raw: unknown,
+  explicitExitCode?: number,
+): AntigravityCommandToolResult | undefined {
+  const text = unwrapAntigravityToolOutput(raw);
+  const exitMatch = ANTIGRAVITY_COMMAND_EXIT_RE.exec(text);
+  const outputMatch = ANTIGRAVITY_COMMAND_OUTPUT_RE.exec(text);
+  const parsedExit = exitMatch?.[1]
+    ? Number.parseInt(exitMatch[1], 10)
+    : undefined;
+  const exitCode = explicitExitCode ?? parsedExit;
+  if (!exitMatch && !outputMatch && exitCode === undefined) {
+    return undefined;
+  }
+  const stdout = outputMatch?.[1] ?? "";
+  return {
+    stdout,
+    stderr: "",
+    interrupted: false,
+    isImage: false,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+  };
 }
 
 export function normalizeAntigravityLogToolCall(

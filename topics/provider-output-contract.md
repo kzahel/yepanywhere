@@ -399,27 +399,43 @@ calls keep the same file affordances before and after reload. Native OSS parity
 uses the durable `exec_command_end` record for result text and exit code;
 function-output wrappers alone are not the authoritative execution record.
 
-## Command execution metadata (exit code, runtime)
+## Command execution metadata and clean output streams
 
 Command-like tool results (Bash and shell-session polls such as Codex
-`write_stdin`/`wait`) normalize per-command execution metadata into the
-structured tool result when the provider reports it, instead of leaving it
+`write_stdin`/`wait`) normalize per-command execution metadata and clean
+unwrapped output streams into the structured tool result (`toolUseResult`)
+when the provider reports them, instead of leaving provider headers/envelopes
 embedded in output text or raw provider records:
 
+- `stdout?: string` / `stderr?: string` — unwrapped command output stream(s)
+  with provider headers (exit-code banners, timestamps, JSON wrappers)
+  removed.
 - `exitCode?: number` — the command's exit status.
 - `durationSeconds?: number` — provider-reported wall time for the command.
+
+**No commentary obligation in providers:** providers do not parse or understand
+[ACLI tool commentary](acli-commentary.md) or workflow tags. Exposing clean
+unwrapped `stdout` (and `stderr` when separated) on `toolUseResult`—either via
+the canonical `Bash` structured result or as ancillary `stdout`/`stderr` fields
+alongside a custom tool renderer's structured payload—is the single
+provider-contract surface that downstream commentary/workflow presentation
+reads (`packages/client/src/lib/toolCommentarySource.ts`).
 
 Provider sources normalized today: Codex unified-exec chunk records
 (`{chunk_id, wall_time_seconds, exit_code, output, session_id}` printed as
 tool output — the chunk's `output` becomes the result text, raw chunk fields
 pass through structured per the pass-through rule, and a `stdout` alias
-rides alongside so renderers need no chunk knowledge), and Codex shell text
+rides alongside so renderers need no chunk knowledge), Codex shell text
 envelopes (`Wall time[:] N seconds`, `Process exited with code N`,
-`Exit code[:] N`). Claude SDK Bash successes carry structured output, while
-failures may carry `is_error: true` plus a string beginning `Error: Exit code
-N`; transcript projection normalizes that authoritative failure envelope into
-combined output and `exitCode`. Without `is_error: true`, identical text
-remains command output.
+`Exit code[:] N`), Antigravity `run_command` envelopes (`Command exited with
+code N.` / `Command output:\n...` in both persisted logs and live ACP
+`{ output }` wrappers), Grok `Bash` results (`buildBashResult`), Pi `Bash`
+success results (`normalizePiToolResult`), and Claude SDK Bash successes
+(while Claude failures may carry `is_error: true` plus a string beginning
+`Error: Exit code N`, which transcript projection normalizes into combined
+output and `exitCode`; without `is_error: true`, identical text remains
+command output). Remaining provider gaps are tracked in
+[`gaps/provider-shell-result-normalization-audit.md`](../gaps/provider-shell-result-normalization-audit.md).
 
 Display rules (client, `getCommandResultMeta`/`formatCommandDuration` in
 `packages/shared/src/transcript/shellToolOutput.ts`):

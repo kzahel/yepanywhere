@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { initialAcliFormat } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import {
   AntigravityLogProjection,
@@ -1102,5 +1103,43 @@ describe("Antigravity log projection", () => {
       : undefined;
     expect(block?.is_error).toBe(true);
     expect(block?.content).toContain("Tool execution was canceled");
+  });
+
+  it("normalizes persisted run_command envelopes into Bash toolUseResult with unwrapped stdout and exitCode", async () => {
+    const acliBody =
+      '# acli: 1 +commentary\r\n{"ok":true,"_acli":{"commentary":[{"text":"**Gate OK**"}]}}\r\n';
+    const records = [
+      user(0, "run gate"),
+      planner(1, {
+        tool_calls: [
+          {
+            name: "run_command",
+            args: { CommandLine: "gate push --dry-run" },
+          },
+        ],
+      }),
+      {
+        ...result(2, "DONE", { exit_code: 0 }),
+        content: `Created At: ${at}\nCompleted At: ${at}\nCommand exited with code 0.\n\nCommand output:\n${acliBody}`,
+      },
+    ];
+    const whole = await project(records);
+    expect(whole.status).toBe("known");
+    if (whole.status !== "known") return;
+    const resultMsg = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:result`,
+    );
+    expect(resultMsg?.toolUseResult).toEqual({
+      stdout: acliBody,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      exitCode: 0,
+    });
+    const structured = resultMsg?.toolUseResult as
+      | { stdout?: string }
+      | undefined;
+    expect(initialAcliFormat(structured?.stdout ?? "", true)).toBe("json");
+    expectEverySplitMatches(records.map(recordOf), whole.messages);
   });
 });

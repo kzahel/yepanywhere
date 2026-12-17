@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAppMessage } from "@yep-anywhere/shared";
+import { initialAcliFormat, isAppMessage } from "@yep-anywhere/shared";
 import {
   AntigravityTranscript,
   antigravityCommandsChanged,
@@ -100,7 +100,7 @@ describe("AntigravityTranscript", () => {
     expect(bashMessages).toHaveLength(1);
     const bashContent = bashMessages[0]?.message?.content;
     expect(Array.isArray(bashContent)).toBe(true);
-    expect((bashContent as Array<Record<string, unknown>>)[0]).toEqual({
+    expect(Array.isArray(bashContent) ? bashContent[0] : undefined).toEqual({
       type: "tool_use",
       id: "call_bash_1",
       name: "Bash",
@@ -119,11 +119,48 @@ describe("AntigravityTranscript", () => {
     });
     expect(readMessages).toHaveLength(1);
     const readContent = readMessages[0]?.message?.content;
-    expect((readContent as Array<Record<string, unknown>>)[0]).toEqual({
+    expect(Array.isArray(readContent) ? readContent[0] : undefined).toEqual({
       type: "tool_use",
       id: "call_read_1",
       name: "Read",
       input: { file_path: "/repo/GLOSSARY.agents.md", offset: 1, limit: 20 },
     });
+  });
+
+  it("unwraps live ACP run_command { output } envelopes into Bash toolUseResult for downstream commentary", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+    transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_gate_1",
+      kind: "execute",
+      title: "gate push --dry-run",
+      rawInput: {
+        CommandLine: "gate push --dry-run",
+        toolSummary: "Dry-run gate push",
+      },
+    });
+    const acliBody =
+      '# acli: 1 +commentary\r\n{"ok":true,"_acli":{"commentary":[{"text":"**Gate OK**"}]}}\r\n';
+    const results = transcript.accept({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_gate_1",
+      status: "completed",
+      rawOutput: {
+        output: `Command exited with code 0.\n\nCommand output:\n${acliBody}`,
+      },
+    });
+    expect(results).toHaveLength(1);
+    const resultMsg = results[0];
+    expect(resultMsg?.toolUseResult).toEqual({
+      stdout: acliBody,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      exitCode: 0,
+    });
+    const structured = resultMsg?.toolUseResult as
+      | { stdout?: string }
+      | undefined;
+    expect(initialAcliFormat(structured?.stdout ?? "", true)).toBe("json");
   });
 });

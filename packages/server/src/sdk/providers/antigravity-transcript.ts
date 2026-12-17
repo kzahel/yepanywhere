@@ -7,7 +7,11 @@ import {
   normalizeAntigravityAskQuestionInput,
   parseAntigravityAskQuestionAnswers,
 } from "../../sessions/antigravity-ask-question.js";
-import { normalizeAntigravityToolCall } from "../../sessions/antigravity-log-projection.js";
+import {
+  normalizeAntigravityCommandResult,
+  normalizeAntigravityToolCall,
+  unwrapAntigravityToolOutput,
+} from "../../sessions/antigravity-log-projection.js";
 import {
   type AntigravitySubagentCall,
   formatSpawnAgentResult,
@@ -96,6 +100,7 @@ export class AntigravityTranscript {
     string,
     AntigravityNormalizedAskQuestionInput
   >();
+  private commandCalls = new Set<string>();
   private hasTrailingAssistantText = false;
 
   /** Message IDs are `<prefix>:<n>`, numbered in arrival order. */
@@ -323,6 +328,12 @@ export class AntigravityTranscript {
           this.askQuestions.set(id, askQuestionInput);
           trimOldest(this.askQuestions);
         }
+        if (toolName === "Bash") {
+          this.commandCalls.add(id);
+          while (this.commandCalls.size > LIVE_CALLS) {
+            this.commandCalls.delete(this.commandCalls.values().next().value!);
+          }
+        }
         message = {
           type: "assistant",
           uuid: `${id}:call`,
@@ -350,8 +361,12 @@ export class AntigravityTranscript {
     }
     if (update.status !== "completed" && update.status !== "failed") return out;
     const output = update.rawOutput ?? update.content ?? "";
-    const rawContent =
-      typeof output === "string" ? output : JSON.stringify(output);
+    const isCommand = this.commandCalls.has(id);
+    const rawContent = isCommand
+      ? unwrapAntigravityToolOutput(output)
+      : typeof output === "string"
+        ? output
+        : JSON.stringify(output);
     const subagent = this.subagents.get(id);
     if (subagent) {
       subagent.completed = update.status === "completed";
@@ -375,7 +390,9 @@ export class AntigravityTranscript {
                 content,
               ),
           }
-        : undefined;
+        : isCommand
+          ? normalizeAntigravityCommandResult(output)
+          : undefined;
     const message: SDKMessage = {
       type: "user",
       uuid: `${id}:result`,
