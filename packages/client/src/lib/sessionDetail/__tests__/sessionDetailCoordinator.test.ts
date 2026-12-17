@@ -957,24 +957,42 @@ describe("SessionDetailCoordinator", () => {
     ]);
   });
 
-  it("suppresses automatic trimming for the rest of an expanded mount", () => {
+  it("suppresses trimming until the next user turn, then re-arms with a courtesy 30-turn window", () => {
     const planner = vi.fn(planActiveWindowTrim);
     const detail = coordinator({
       enabled: true,
       nowMs: () => Date.parse("2026-07-04T00:10:00.000Z"),
       planner,
     });
-    const messages = Array.from({ length: 31 }, (_, index) =>
+    const messages = Array.from({ length: 35 }, (_, index) =>
       userMessage(`user-${index}`),
     );
 
-    detail.applyInitialLoad(sessionResponse(messages, pagination(31)));
+    detail.applyInitialLoad(sessionResponse(messages, pagination(35)));
     detail.suppressActiveWindowTrimForHistoryExpansion();
     detail.setActiveWindowFollowingBottom(true);
-    detail.applyStreamMessage(userMessage("user-31"));
-
+    // Assistant streaming while back at bottom does not re-arm trimming.
+    detail.applyStreamMessage(message("assistant-still-suppressed"));
     expect(planner).not.toHaveBeenCalled();
-    expect(detail.readSelected(selectSessionDetailMessages)?.length).toBe(32);
+
+    // Next real user turn re-arms trimming, but with the courtesy 30-turn
+    // target (45-turn trigger), so 36 turns stay intact.
+    detail.applyStreamMessage(userMessage("user-35"));
+    expect(planner).toHaveBeenCalledTimes(1);
+    expect(planner).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tailTurns: 30 }),
+    );
+    expect(detail.readSelected(selectSessionDetailMessages)?.length).toBe(37);
+
+    // Crossing the courtesy trigger (> 45 user turns) trims back to 30 user
+    // turns (+ the 1 retained assistant message between user-34 and user-35).
+    for (let index = 36; index <= 45; index += 1) {
+      detail.applyStreamMessage(userMessage(`user-${index}`));
+    }
+    const retained = detail.readSelected(selectSessionDetailMessages);
+    expect(retained?.length).toBe(31);
+    expect(retained?.[0]?.uuid).toBe("user-16");
+    expect(retained?.at(-1)?.uuid).toBe("user-45");
   });
 
   it("builds reveal snapshots from store-backed runtime state", () => {

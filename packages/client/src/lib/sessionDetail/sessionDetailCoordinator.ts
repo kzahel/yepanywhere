@@ -11,6 +11,7 @@ import type {
 } from "../sourceRuntime";
 import type { ProviderRuntimeStatusSnapshot } from "../clientSummaryCollections";
 import {
+  DEFAULT_ACTIVE_WINDOW_TURN_TARGET,
   getActiveWindowStructuralKind,
   planActiveWindowTrim,
   shouldConsiderActiveWindowTrim,
@@ -178,6 +179,12 @@ export type SessionDetailRevealSnapshotInput = Omit<
   "maxPersistedTimestampMs"
 >;
 
+/** Courtesy retained user-turn target after a mount expands history and re-arms. */
+const EXPANDED_HISTORY_COURTESY_TURN_TARGET = Math.max(
+  DEFAULT_ACTIVE_WINDOW_TURN_TARGET,
+  30,
+);
+
 export class SessionDetailCoordinator {
   readonly entryKey: SessionDetailEntryKeyInput;
   readonly runtime: YaSourceRuntime;
@@ -192,6 +199,7 @@ export class SessionDetailCoordinator {
   private readonly activeWindowTrimPlanner: ActiveWindowTrimPlanner;
   private activeWindowFollowingBottom = false;
   private activeWindowHistoryExpanded = false;
+  private activeWindowCourtesyExpanded = false;
   private activeWindowStructuralRevision = 0;
   private activeWindowLastEvaluatedStructuralRevision = 0;
   private activeWindowPendingCandidate: ActiveWindowTrimCandidate | undefined;
@@ -277,6 +285,7 @@ export class SessionDetailCoordinator {
 
   suppressActiveWindowTrimForHistoryExpansion(): void {
     this.activeWindowHistoryExpanded = true;
+    this.activeWindowCourtesyExpanded = true;
     this.activeWindowPendingCandidate = undefined;
   }
 
@@ -861,13 +870,25 @@ export class SessionDetailCoordinator {
       next.messages.length > (previousMessages?.length ?? 0);
     if (change.invalidateStructure) {
       this.invalidateActiveWindowStructure();
-    } else if (
-      change.structuralMessages?.some(
-        (message) => getActiveWindowStructuralKind(message) !== null,
-      )
-    ) {
-      this.activeWindowStructuralRevision += 1;
-      this.activeWindowPendingCandidate = undefined;
+    } else if (change.structuralMessages) {
+      let sawStructural = false;
+      let sawUserTurn = false;
+      for (const message of change.structuralMessages) {
+        const kind = getActiveWindowStructuralKind(message);
+        if (kind !== null) {
+          sawStructural = true;
+          if (kind === "user_turn") {
+            sawUserTurn = true;
+          }
+        }
+      }
+      if (sawUserTurn && this.activeWindowHistoryExpanded) {
+        this.activeWindowHistoryExpanded = false;
+      }
+      if (sawStructural) {
+        this.activeWindowStructuralRevision += 1;
+        this.activeWindowPendingCandidate = undefined;
+      }
     }
     this.maybeTrimActiveWindow(completedTranscriptGrowth);
     return next;
@@ -914,10 +935,15 @@ export class SessionDetailCoordinator {
     if (!messages) {
       return;
     }
+    const effectiveTailTurns =
+      this.entryKey.tailTurns ??
+      (this.activeWindowCourtesyExpanded
+        ? EXPANDED_HISTORY_COURTESY_TURN_TARGET
+        : undefined);
     const result = this.activeWindowTrimPlanner({
       messages,
       nowMs,
-      tailTurns: this.entryKey.tailTurns,
+      tailTurns: effectiveTailTurns,
     });
     this.activeWindowLastEvaluatedStructuralRevision =
       this.activeWindowStructuralRevision;

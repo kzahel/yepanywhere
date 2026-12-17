@@ -50,8 +50,10 @@ automatic dispatch. Slices 4–6 remain pending.
 
 The session-detail coordinator now owns mount-scoped active-window lifecycle
 state: bottom-follow intent, structural and evaluated revisions, one cached
-age-deferred candidate, and irreversible Load older suppression for that
-coordinator lifetime. Initial/catch-up/tail/stream transcript paths notify the
+age-deferred candidate, and Load older suppression (initially mount-lifetime;
+updated 2026-12-17 per graehl to re-arm after the next real user turn with a
+courtesy 30-turn retained target / 45-turn trigger so a single scroll-up does
+not permanently disable default-on trimming on long sessions). Initial/catch-up/tail/stream transcript paths notify the
 lifecycle, while ordinary messages use constant-time gates and do not enter the
 planner unless a cached candidate has crossed its strict age boundary.
 
