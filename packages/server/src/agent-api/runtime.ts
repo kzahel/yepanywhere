@@ -104,13 +104,18 @@ export async function createAgentApiRuntime(options: {
   let controller: Attachment | undefined;
   let catalogReads = 0;
   let closing = false;
-  const unavailable = async (): Promise<never> => {
-    throw new CoreApiError(
+  const unavailableError = () =>
+    new CoreApiError(
       "controller_unavailable",
       "Catalog controller is temporarily unavailable",
       503,
     );
+  const unavailable = async (): Promise<never> => {
+    throw unavailableError();
   };
+  // Each request's attachment, fixed when it was admitted, so a slow body or
+  // a local route can never carry it onto a replacement controller.
+  const admitted = new WeakMap<AbortSignal, Attachment | undefined>();
   const own = new CoreApi(options.serverId, {
     projects: unavailable,
     sessions: unavailable,
@@ -130,6 +135,7 @@ export async function createAgentApiRuntime(options: {
       current.abort.signal,
       ...(requestSignal ? [requestSignal] : []),
     ]);
+    if (signal.aborted) return unavailable();
     let rejectCancelled!: (error: Error) => void;
     const cancelled = new Promise<never>((_, reject) => {
       rejectCancelled = reject;
@@ -145,7 +151,6 @@ export async function createAgentApiRuntime(options: {
     signal.addEventListener("abort", onAbort, { once: true });
     catalogReads++;
     try {
-      if (signal.aborted) onAbort();
       const result = await Promise.race([run(signal), cancelled]);
       if (current !== controller || signal.aborted) return unavailable();
       return result;
@@ -169,7 +174,7 @@ export async function createAgentApiRuntime(options: {
         (!input.serverId || input.serverId === options.serverId)
       )
         return own.read(operation, caller, input);
-      const current = controller;
+      const current = input.signal ? admitted.get(input.signal) : undefined;
       return whileAttached(current, input.signal, (signal) =>
         current!.api.read(operation, caller, { ...input, signal }),
       );
@@ -216,10 +221,9 @@ export async function createAgentApiRuntime(options: {
         },
         403,
       );
-    c.set(
-      API_SIGNAL_VARIABLE,
-      AbortSignal.any([c.req.raw.signal, entry.abort.signal]),
-    );
+    const signal = AbortSignal.any([c.req.raw.signal, entry.abort.signal]);
+    admitted.set(signal, controller);
+    c.set(API_SIGNAL_VARIABLE, signal);
     c.set(PRINCIPAL_VARIABLE, entry.principal);
     c.set(API_LAUNCH_VARIABLE, {
       id: entry.sessionId(),
@@ -233,23 +237,31 @@ export async function createAgentApiRuntime(options: {
   });
   // An attached current controller answers all of v0 with its own routes, so
   // a worker that outlives a server upgrade never serves stale contracts.
-  // Detached, legacy or saturated, the local routes keep own context usable.
+  // Detached or legacy, the local routes serve own context and catalog reads.
   app.use("*", async (c, next) => {
-    const current = controller;
-    const { pathname } = new URL(c.req.url);
+    const signal = c.get(API_SIGNAL_VARIABLE);
+    const current = admitted.get(signal);
+    // Gate on the decoded path Hono routes, so an encoded /v0 prefix cannot
+    // reach stale local routes; the forwarded raw path is validated below.
+    const path = c.req.path;
     const forward =
-      current &&
-      catalogReads < 16 &&
-      (c.req.method === "GET" || c.req.method === "POST") &&
-      (pathname === "/v0" || pathname.startsWith("/v0/"))
+      current && (path === "/v0" || path.startsWith("/v0/"))
         ? current.api.forwardHttp?.()
         : undefined;
     if (!forward) return await next();
+    const method = c.req.method;
+    if (catalogReads >= 16 || (method !== "GET" && method !== "POST")) {
+      // Saturated: own context stays usable from the local routes, but no
+      // body is awaited and no catalog read bypasses the current contracts.
+      if (method === "POST") return v0ErrorResponse(unavailableError(), c);
+      admitted.set(signal, undefined);
+      return await next();
+    }
     try {
       const request = await readAgentV0Request(c.req.raw);
       return agentV0Response(
-        await whileAttached(current, c.get(API_SIGNAL_VARIABLE), (signal) =>
-          forward(request, c.get(API_LAUNCH_VARIABLE), signal),
+        await whileAttached(current, signal, (forwardSignal) =>
+          forward(request, c.get(API_LAUNCH_VARIABLE), forwardSignal),
         ),
       );
     } catch (error) {

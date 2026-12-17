@@ -63,9 +63,19 @@ const LOCAL_HEADERS = new Set([
   "upgrade",
 ]);
 
-/** Pass new response headers through, bounded; keep only `Connection: close`. */
-function forwardedReplyHeaders(entries: Iterable<[string, string]>) {
+/**
+ * Pass new response headers through, bounded. Fields a `Connection` header
+ * names are hop-by-hop too (RFC 9110 §7.6.1); only its `close` survives.
+ */
+function forwardedReplyHeaders(entries: [string, string][]) {
+  const connection = new Set(
+    entries
+      .filter(([name]) => name.toLowerCase() === "connection")
+      .flatMap(([, value]) => value.split(","))
+      .map((token) => token.trim().toLowerCase()),
+  );
   const headers: Record<string, string> = {};
+  if (connection.has("close")) headers.connection = "close";
   let count = 0;
   for (const [rawName, value] of entries) {
     const name = rawName.toLowerCase();
@@ -75,7 +85,8 @@ function forwardedReplyHeaders(entries: Iterable<[string, string]>) {
       value.length > 8192 ||
       /[\r\n\0]/.test(value) ||
       LOCAL_HEADERS.has(name) ||
-      (name === "connection" && value.toLowerCase() !== "close")
+      name === "connection" ||
+      connection.has(name)
     )
       continue;
     headers[name] = value;
@@ -168,30 +179,35 @@ export function createAgentApiHttpExecutor(
     c.set(API_SIGNAL_VARIABLE, c.env.signal);
     await next();
   });
+  // The worker already bounded and decoded the body. Handing the text over
+  // directly avoids re-encoding it, a second size check after any U+FFFD
+  // expansion, and the text/plain Content-Type Fetch gives a string body.
+  const bodies = new WeakMap<Request, string>();
   app.route(
     "/v0",
-    createV0Routes({
-      read: (operation, caller, input = {}) =>
-        read(operation, caller, agentApiReadScope(serverId, input)),
-    }),
+    createV0Routes(
+      {
+        read: (operation, caller, input = {}) =>
+          read(operation, caller, agentApiReadScope(serverId, input)),
+      },
+      async (received) => bodies.get(received) ?? "",
+    ),
   );
   return async (request, launch, signal) => {
     assertAgentV0Path(request.path);
-    const response = await app.fetch(
-      new Request(new URL(request.path, "http://127.0.0.1"), {
-        method: request.method,
-        headers: {
-          ...(request.contentType
-            ? { "Content-Type": request.contentType }
-            : {}),
-          ...(request.key ? { "Idempotency-Key": request.key } : {}),
-        },
-        ...(request.method === "POST" ? { body: request.body ?? "" } : {}),
-      }),
-      { launch, signal },
-    );
+    const received = new Request(new URL(request.path, "http://127.0.0.1"), {
+      method: request.method,
+      headers: {
+        ...(request.contentType ? { "Content-Type": request.contentType } : {}),
+        ...(request.key ? { "Idempotency-Key": request.key } : {}),
+      },
+    });
+    if (request.body !== undefined) bodies.set(received, request.body);
+    const response = await app.fetch(received, { launch, signal });
     const entries: [string, string][] = [];
-    response.headers.forEach((value, name) => entries.push([name, value]));
+    response.headers.forEach((value, name) => {
+      entries.push([name, value]);
+    });
     return {
       status: response.status,
       headers: forwardedReplyHeaders(entries),

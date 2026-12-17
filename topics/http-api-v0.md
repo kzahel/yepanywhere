@@ -1029,9 +1029,12 @@ at the bounded catalog concurrency ceiling, or when their attachment becomes
 stale. A controller may instead accept opaque v0 HTTP (see
 [local agent bootstrap](#local-agent-bootstrap)); while one is attached and
 below the ceiling, it answers every `/v0` GET/POST, including `/v0/me`,
-help and schema. At the ceiling, own context falls back to the adapter's local
-routes so `/v0/me` stays available. Detach/replacement promptly cancels HTTP waiters and aborts source work
-where supported; both stale errors and successes are rejected. Each attachment
+help and schema. At the ceiling, own-context GETs such as `/v0/me` fall back
+to the adapter's local routes; other requests, including every POST, return
+`503 controller_unavailable` without reading a body. Each request stays bound
+to the attachment that admitted it, so neither a slow body nor a local route
+can carry it to a replacement controller. Detach/replacement promptly cancels
+HTTP waiters and aborts source work where supported; both stale errors and successes are rejected. Each attachment
 has its own generation even when it reuses the same CoreApi object. Source
 owners may retain independently shared work. Six real-transport regressions
 cover identity, auth, lease lifecycle and controller handoff races. The bundled
@@ -1114,21 +1117,27 @@ authenticated, and answers through its own current v0 routes with an opaque
 help, schema, response fields and routes unmodified, including routes the
 worker's own code predates. The worker keeps the listener, bearer leases and
 revocation, Origin/Host rejection, the 256 KiB request body limit, the
-concurrency ceiling and detached own-context fallback. It forwards only paths
-under `/v0` without control characters, backslashes, fragments, dot segments or
-malformed percent-encoding, and rejects others as `400 invalid_request`. The
-body is read as UTF-8 text, as the server's own v0 routes read it; upload
-chunks are base64 inside JSON. The controller accepts peer authority
-from the stamped launch only when its own grant still matches, keeps a
-non-peer launch to its own profile (`404 server_not_found`), and bounds the
-reply at 2 MiB. Replies keep `X-YA-Receipt`, `Content-Type` and
-`Connection: close`; the worker sets `Cache-Control: no-store` and drops
-hop-by-hop headers. A controller that did not advertise `agentApiHttp` (an
+concurrency ceiling and detached own-context fallback. A request routed to
+`/v0` after percent-decoding is forwarded only when its undecoded path is also
+under `/v0`; an encoded prefix such as `/%76%30/schema`, or malformed
+percent-encoding, returns `400 invalid_request` rather than reaching the
+worker's local routes. The controller rejects any forwarded path outside
+`/v0` or containing whitespace, control characters, backslashes, fragments or
+dot segments the same way. The body is read once, bounded and decoded as UTF-8
+text as the server's own v0 routes read it, and handed to the controller's
+routes as that text; its `Content-Type` is forwarded only when the agent sent
+one. Upload chunks are base64 inside JSON. The controller accepts peer
+authority from the stamped launch only when its own grant still matches,
+keeps a non-peer launch to its own profile (`404 server_not_found`), and
+bounds the reply at 2 MiB. Replies keep `X-YA-Receipt`, `Content-Type`, other
+end-to-end headers and `Connection: close`; the worker sets
+`Cache-Control: no-store` and drops hop-by-hop headers, including any field a
+`Connection` header names. A controller that did not advertise `agentApiHttp` (an
 older server) still receives per-operation catalog reads, revalidated against
 the worker's startup schemas, and a newer server still serves those reads for
 workers that predate opaque forwarding. In-process launches already run the
-current routes and use catalog reads. An older source host without revocation support must be
-restarted before launching with this option. In-process desktop/Windows paths
+current routes and use catalog reads. An older source host without
+revocation support must be restarted before launching with this option. In-process desktop/Windows paths
 do not enable the source provider host.
 
 The desktop application still starts bundled Bun on loopback HTTP and loads its

@@ -27,7 +27,11 @@ interface AgentApiGrant {
 export class AgentApiControllerService {
   /** Bound by the worker's 16-request agent catalog window. */
   private readonly pending = new Map<string, AbortController>();
-  private executor?: { read: ApiReadPort; forward: AgentApiHttpForward };
+  private executor?: {
+    read: ApiReadPort;
+    serverId: string;
+    forward: AgentApiHttpForward;
+  };
 
   constructor(
     private readonly source: () => {
@@ -124,9 +128,13 @@ export class AgentApiControllerService {
     try {
       if (signal.aborted) cancel();
       if ("request" in parsed.data) {
-        if (this.executor?.read !== read)
+        if (
+          this.executor?.read !== read ||
+          this.executor.serverId !== agentApi.serverId
+        )
           this.executor = {
             read,
+            serverId: agentApi.serverId,
             forward: createAgentApiHttpExecutor(agentApi.serverId, read),
           };
         const launch = trustedLaunch(parsed.data.launch, agentApi);

@@ -1,6 +1,13 @@
 import { request as httpRequest } from "node:http";
 import { afterEach, expect, it } from "vitest";
+import { SUPERUSER } from "../../src/auth/principal.js";
 import { AgentApiControllerService } from "../../src/agent-api/controller-service.js";
+import {
+  createAgentApiRuntime,
+  type AgentApiController,
+} from "../../src/agent-api/runtime.js";
+import type { PeerOutboundStore } from "../../src/peer-api/outbound-store.js";
+import { PeerApiRouter } from "../../src/peer-api/router.js";
 import {
   CoreApi,
   CoreApiError,
@@ -27,17 +34,17 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-function call(
+function send(
   path: string,
   options: {
     method?: string;
     headers?: Record<string, string>;
-    body?: string;
     authorization?: string | null;
   } = {},
 ) {
-  return new Promise<Reply>((resolve, reject) => {
-    const req = httpRequest(
+  let req!: ReturnType<typeof httpRequest>;
+  const response = new Promise<Reply>((resolve, reject) => {
+    req = httpRequest(
       new URL(path, env.AGENT_YA_V0_URL),
       {
         socketPath: env.AGENT_YA_V0_SOCKET,
@@ -52,16 +59,16 @@ function call(
           ...options.headers,
         },
       },
-      (response) => {
+      (reply) => {
         let body = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => {
+        reply.setEncoding("utf8");
+        reply.on("data", (chunk) => {
           body += chunk;
         });
-        response.on("end", () =>
+        reply.on("end", () =>
           resolve({
-            status: response.statusCode!,
-            headers: response.headers,
+            status: reply.statusCode!,
+            headers: reply.headers,
             body,
             json: () => JSON.parse(body),
           }),
@@ -70,8 +77,35 @@ function call(
     );
     req.on("error", reject);
     req.setTimeout(5000, () => req.destroy(new Error("Fixture timed out")));
-    req.end(options.body);
   });
+  return { req, response };
+}
+
+function call(
+  path: string,
+  options: Parameters<typeof send>[1] & { body?: string } = {},
+) {
+  const { req, response } = send(path, options);
+  req.end(options.body);
+  return response;
+}
+
+/** A POST whose body stops after its first bytes until `end` is called. */
+function slowPost(path: string) {
+  const { req, response } = send(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "slow-post-1",
+    },
+  });
+  req.flushHeaders();
+  req.write('{"type":"prompt",');
+  return {
+    response,
+    end: () => req.end('"text":"late"}'),
+    abandon: () => req.destroy(),
+  };
 }
 
 async function startOwner() {
@@ -124,6 +158,7 @@ function attachController(
     marker: string;
     agentApiHttp?: boolean;
     peerAccess?: boolean;
+    peerGrantId?: string;
     read?: ApiReadPort;
   },
 ) {
@@ -161,7 +196,7 @@ function attachController(
       agentApi: {
         serverId: "A",
         peerAccess: options.peerAccess ?? true,
-        peerGrantId: GRANT,
+        peerGrantId: options.peerGrantId ?? GRANT,
       },
       onAgentApiRead: read,
     }),
@@ -256,7 +291,7 @@ it("keeps adapter authentication, bounds, launch authority and revocation over f
   const restricted = attachController(owner, "restricted", {
     marker: "restricted",
     peerAccess: false,
-    read: async (operation, _caller, input = {}) => {
+    read: async (_operation, _caller, input = {}) => {
       launches.push(input.launch);
       if (input.serverId === "B") return { items: [{ id: "peer-project" }] };
       return undefined;
@@ -362,11 +397,189 @@ it("keeps adapter authentication, bounds, launch authority and revocation over f
   expect(peer.seen).toContain("cancel:true");
   expect(blockedSignal?.aborted).toBe(true);
   expect(blockedSignal?.reason).toBeInstanceOf(CoreApiError);
-  expect((blockedSignal?.reason as CoreApiError).code).toBe("forbidden");
+  expect(blockedSignal?.reason).toMatchObject({ code: "forbidden" });
   expect([0, 401]).toContain(
     await call("/v0/me").then(
       (reply) => reply.status,
       () => 0,
     ),
   );
+});
+
+it("binds each request to its admitting attachment and refuses saturated commands", async () => {
+  const runtime = await createAgentApiRuntime({
+    serverId: "A",
+    transport: "loopback",
+  });
+  cleanup.push(() => runtime.close());
+  let onAdmitted: (() => void) | undefined;
+  const lease = runtime.issue({
+    principal: SUPERUSER,
+    sessionId: () => {
+      onAdmitted?.();
+      return "s";
+    },
+  });
+  env = lease.environment;
+  const calls: string[] = [];
+  let forwarded = 0;
+  let saturate!: () => void;
+  const saturated = new Promise<void>((resolve) => {
+    saturate = resolve;
+  });
+  const controller = (
+    name: string,
+    mode: "block" | "answer" | "legacy",
+  ): AgentApiController => ({
+    serverId: "A",
+    read: async (operation) => {
+      calls.push(`${name} read ${operation}`);
+      return { items: [] };
+    },
+    ...(mode === "legacy"
+      ? {}
+      : {
+          forwardHttp: () => async (request, _launch, signal) => {
+            calls.push(`${name} ${request.method} ${request.path}`);
+            if (mode === "answer")
+              return { status: 200, headers: {}, body: "{}" };
+            if (++forwarded === 16) saturate();
+            return await new Promise<never>((_, reject) =>
+              signal.addEventListener("abort", () => reject(signal.reason)),
+            );
+          },
+        }),
+  });
+  const admittedOnce = () =>
+    new Promise<void>((resolve) => {
+      onAdmitted = () => {
+        onAdmitted = undefined;
+        resolve();
+      };
+    });
+
+  runtime.attachController(controller("first", "block"));
+  const blocked = Array.from({ length: 16 }, () =>
+    call("/v0/servers/A/projects").then((reply) => reply.status),
+  );
+  await saturated;
+  // At capacity a command is refused before its body is awaited.
+  const saturatedPost = slowPost("/v0/servers/A/sessions/s/inputs");
+  const refused = await saturatedPost.response;
+  saturatedPost.abandon();
+  expect(refused.status).toBe(503);
+  expect(refused.headers.connection).toBe("close");
+  expect((await call("/v0/me")).json().session.id).toBe("s");
+  expect((await call("/v0/servers/A/sessions/s")).status).toBe(503);
+  expect(calls.filter((entry) => !entry.startsWith("first GET"))).toEqual([]);
+
+  runtime.attachController(controller("second", "answer"));
+  expect(await Promise.all(blocked)).toEqual(Array(16).fill(503));
+  // A forwarded body still arriving at handoff never reaches either side.
+  let admitted = admittedOnce();
+  const crossing = slowPost("/v0/servers/A/sessions/s/inputs");
+  await admitted;
+  runtime.attachController(controller("third", "answer"));
+  crossing.end();
+  expect((await crossing.response).status).toBe(503);
+  // Nor does a legacy local command admitted under the previous controller.
+  runtime.attachController(controller("legacy", "legacy"));
+  admitted = admittedOnce();
+  const legacyCrossing = slowPost("/v0/servers/A/sessions/s/inputs");
+  await admitted;
+  runtime.attachController(controller("replacement", "legacy"));
+  legacyCrossing.end();
+  expect((await legacyCrossing.response).status).toBe(503);
+  expect(calls.filter((entry) => !entry.startsWith("first GET"))).toEqual([]);
+});
+
+it("forwards exact paths, content types and end-to-end headers through real peer routing", async () => {
+  if (process.platform === "win32") return; // Unix adapter fixture.
+  const owner = await startOwner();
+  const peerCalls: unknown[] = [];
+  const router = new PeerApiRouter(
+    new CoreApi("A", {
+      projects: async () => ({ items: [] }),
+      sessions: async () => ({ items: [] }),
+      providers: async () => [],
+    }),
+    {} as PeerOutboundStore,
+    [
+      {
+        serverId: "B",
+        operations: ["projects"],
+        allowAgentSessions: true,
+        transport: {
+          serverId: "B",
+          async request(_operation, input) {
+            peerCalls.push(input.http);
+            return {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                connection: "X-Hop-Secret, close",
+                "x-hop-secret": "peer",
+                "x-peer-revision": "2",
+              },
+              body: '{"items":[{"id":"peer-project"}]}',
+            };
+          },
+        },
+      },
+    ],
+    (id) => id,
+    () => ({ enabled: true, grantId: GRANT }),
+  );
+  const received: unknown[] = [];
+  const read: ApiReadPort = async (operation, caller, input = {}) => {
+    if (input.serverId === "B") return router.read(operation, caller, input);
+    if (operation === "createInput") {
+      received.push(input.http);
+      return {
+        status: 202,
+        headers: {
+          "content-type": "application/json",
+          connection: "X-Hop-Secret, close",
+          "x-hop-secret": "local",
+        },
+        body: "{}",
+      };
+    }
+    return undefined;
+  };
+  attachController(owner, "current", { marker: "current", read });
+  const encoded = await call("/%76%30/schema");
+  expect(encoded.status).toBe(400);
+  expect(encoded.json().error.code).toBe("invalid_request");
+  const posted = await call("/v0/servers/A/sessions/s1/inputs", {
+    method: "POST",
+    headers: { "Idempotency-Key": "untyped-input-1" },
+    body: '{"type":"prompt","text":"caf\u00e9"}',
+  });
+  expect(posted.status).toBe(202);
+  expect(posted.headers.connection).toBe("close");
+  expect(posted.headers).not.toHaveProperty("x-hop-secret");
+  expect(received).toEqual([
+    {
+      method: "POST",
+      path: "/v0/servers/A/sessions/s1/inputs",
+      body: '{"type":"prompt","text":"caf\u00e9"}',
+      key: "untyped-input-1",
+    },
+  ]);
+  const peer = await call("/v0/servers/B/projects");
+  expect(peer.json().items[0].id).toBe("peer-project");
+  expect(peer.headers["x-peer-revision"]).toBe("2");
+  expect(peer.headers).not.toHaveProperty("x-hop-secret");
+  expect(peerCalls).toHaveLength(1);
+  owner.detach("current");
+
+  // The server no longer holds this launch's peer grant generation.
+  attachController(owner, "rotated", {
+    marker: "rotated",
+    peerGrantId: "a0f91728-4f90-40b5-a14e-cee011990459",
+    read,
+  });
+  expect((await call("/v0/servers/B/projects")).status).toBe(404);
+  expect(peerCalls).toHaveLength(1);
 });
