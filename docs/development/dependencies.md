@@ -109,6 +109,13 @@ scoped `"@earendil-works/pi-coding-agent>semver": "7.8.6"` override; drop that
 override once Pi's pin reaches 7.8.6 or newer. No new audit exclusions are
 added.
 
+The 2026-12-17 CI audit repair raises `vite` in `packages/client` to `^6.4.6`
+(resolving 6.4.6) and in `packages/desktop` to `^7.3.8` (resolving 7.3.8 across
+desktop and workspace Vitest consumers) for
+[network-exposed dev server RCE](https://github.com/advisories/GHSA-p4f5-76q4-ffq7),
+preserving the separate Vite 6 and 7 majors without new overrides or audit
+exclusions.
+
 ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
 Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
 with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
