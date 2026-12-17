@@ -568,6 +568,7 @@ export function newSessionDefaultsToSave({
     {
       model: state.selectedModel ?? undefined,
       serviceTier: state.selectedServiceTier ?? undefined,
+      routerId: currentRouterPreference?.routerId,
       routerPoolId: currentRouterPreference?.poolId,
       routerAccountId: currentRouterPreference?.accountId || undefined,
       routerPolicy: currentRouterPreference?.policy,

@@ -19,9 +19,11 @@ import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { FilterDropdown } from "./FilterDropdown";
 import {
   bestRemaining,
+  encodeRouterPoolChoice,
   poolReason,
   type RouterBinding,
   RouterDropdownSection,
+  RouterDiscoveryWarning,
   routedAccounts,
   routedModels,
   routerAccountIssue,
@@ -30,6 +32,7 @@ import {
   routerDirectOption,
   routerHeldOption,
   routerPoolAccounts,
+  routerPoolChoices,
   routerPoolOption,
 } from "./RouterPoolSelector";
 import styles from "./SessionRouterAccountPane.module.css";
@@ -81,11 +84,15 @@ export function SessionRouterAccountPane({
   const supportsDirect = provider !== "antigravity";
   const canSwitch = eligible && principal.username === null;
   const discovery = useRouterDiscovery(provider, canSwitch);
+  const currentRouterId = discovery.supportsMulti
+    ? binding?.routerId
+    : undefined;
   const currentPoolId = binding ? (binding.poolId ?? "unpooled") : "";
   const source = useClientSummarySourceKey();
   const scope = `${source}:${sessionId}:${provider}:${binding?.id ?? "direct"}`;
   const [draft, setDraft] = useState<{
     scope: string;
+    routerId?: string;
     poolId: string;
     accountId: string;
   } | null>(null);
@@ -93,17 +100,18 @@ export function SessionRouterAccountPane({
     draft?.scope === scope
       ? draft
       : {
+          routerId: currentRouterId,
           poolId: currentPoolId,
           accountId: binding?.accountId ?? "",
         };
   const [busy, setBusy] = useState(false);
   const switching = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const data = discovery.data ?? null;
-  const pools = (data?.pools ?? []).filter(
-    (item) => item.provider === provider,
-  );
-  const pool = pools.find((item) => item.id === selection.poolId);
+  const choices = routerPoolChoices(discovery.routers, provider);
+  const selectedKey = encodeRouterPoolChoice(selection);
+  const selected = choices.find((choice) => choice.key === selectedKey);
+  const pool = selected?.pool;
+  const data = selected?.data ?? null;
   const candidates = modelCandidates(launch);
   const model = candidates[0] ?? null;
   const serviceTier = launch.serviceTier;
@@ -132,6 +140,7 @@ export function SessionRouterAccountPane({
   };
   const accounts = routerPoolAccounts(data, selection.poolId, provider);
   const changed =
+    selection.routerId !== currentRouterId ||
     selection.poolId !== currentPoolId ||
     selection.accountId !== (binding?.accountId ?? "");
   const valid =
@@ -145,14 +154,19 @@ export function SessionRouterAccountPane({
             item.id === selection.accountId && !issueFor(item)?.blocking,
         ),
     );
-  const choose = (poolId: string, accountId: string) => {
-    setDraft({ scope, poolId, accountId });
+  const choose = (
+    routerId: string | undefined,
+    poolId: string,
+    accountId: string,
+  ) => {
+    setDraft({ scope, routerId, poolId, accountId });
     setError(null);
   };
   const apply = async () => {
     if (switching.current || !canSwitch || !changed || !valid) return;
     const target = selection.poolId
       ? {
+          ...(selection.routerId ? { routerId: selection.routerId } : {}),
           routerPoolId: selection.poolId,
           routerAccountId: selection.accountId,
         }
@@ -176,54 +190,61 @@ export function SessionRouterAccountPane({
   };
   const poolLabel = t("sessionAccountPool");
   const accountLabel = t("routerAccount");
+  const onCurrentRouter = selection.routerId === currentRouterId;
   const heldPoolLabel =
     selection.poolId === "unpooled"
       ? t("sessionAccountUnpooled")
-      : binding?.poolId === selection.poolId
+      : onCurrentRouter && binding?.poolId === selection.poolId
         ? (binding.poolName ?? selection.poolId)
         : selection.poolId;
   const heldAccountLabel =
-    binding?.accountId === selection.accountId
+    onCurrentRouter && binding?.accountId === selection.accountId
       ? (binding.accountDisplayName ?? selection.accountId)
       : selection.accountId;
   const accountHeld =
     !!selection.accountId &&
     !accounts.some((item) => item.id === selection.accountId);
-  const poolOptions = pools.map((item) => {
-    const members = routerPoolAccounts(data, item.id, provider);
-    const compatible = members.filter((a) => !issueFor(a)?.blocking);
-    const poolModels = routedModels(data, provider, item.id);
-    const routedModel = supportsDirect
-      ? undefined
-      : resolveRouterSessionModel(provider, candidates, poolModels);
-    const concrete = supportsDirect
-      ? resolveRouterModel(
-          model,
-          poolModels,
-          routerAliasTargets(routedAccounts(data, provider, item.id)),
-        )
-      : routedModel?.modelId;
-    const modelLabel =
-      poolModels.find((m) => m.id === concrete)?.name ?? model ?? "";
-    return routerPoolOption(t, item, {
-      compatible: compatible.length,
-      modelLabel,
-      reason: poolReason(
-        t,
-        members,
-        model,
-        modelLabel,
-        concrete,
-        routerThinkingOption(launch, routedModel?.embeddedEffort),
-        serviceTier,
-      ),
-      best: bestRemaining(
-        compatible,
-        (account) => accountModel(account)?.modelId,
-      ),
-      disabled: busy,
-    });
-  });
+  const poolOptions = choices.map(
+    ({ pool: item, data, key, groupLabelBefore }) => {
+      const members = routerPoolAccounts(data, item.id, provider);
+      const compatible = members.filter((a) => !issueFor(a)?.blocking);
+      const poolModels = routedModels(data, provider, item.id);
+      const routedModel = supportsDirect
+        ? undefined
+        : resolveRouterSessionModel(provider, candidates, poolModels);
+      const concrete = supportsDirect
+        ? resolveRouterModel(
+            model,
+            poolModels,
+            routerAliasTargets(routedAccounts(data, provider, item.id)),
+          )
+        : routedModel?.modelId;
+      const modelLabel =
+        poolModels.find((m) => m.id === concrete)?.name ?? model ?? "";
+      return {
+        ...routerPoolOption(t, item, {
+          compatible: compatible.length,
+          modelLabel,
+          reason: poolReason(
+            t,
+            members,
+            model,
+            modelLabel,
+            concrete,
+            routerThinkingOption(launch, routedModel?.embeddedEffort),
+            serviceTier,
+          ),
+          best: bestRemaining(
+            compatible,
+            (account) => accountModel(account)?.modelId,
+          ),
+          disabled: busy || discovery.error,
+        }),
+        value: key,
+        groupLabelBefore,
+      };
+    },
+  );
   return (
     <div className={styles.root}>
       <p className={styles.current}>
@@ -253,7 +274,7 @@ export function SessionRouterAccountPane({
           {discovery.loaded && discovery.error && (
             <Banner tone="warning">{t("routerSwitchUnavailable")}</Banner>
           )}
-          {discovery.loaded && !discovery.error && !pools.length && (
+          {discovery.loaded && !discovery.error && !choices.length && (
             <p>{t("routerSwitchNoPools")}</p>
           )}
           <div className={styles.fields}>
@@ -271,19 +292,28 @@ export function SessionRouterAccountPane({
                       ]
                     : []),
                   ...(selection.poolId && !pool
-                    ? [routerHeldOption(selection.poolId, heldPoolLabel)]
+                    ? [routerHeldOption(selectedKey, heldPoolLabel)]
                     : []),
                   ...poolOptions,
                 ]}
-                selected={[selection.poolId]}
-                onChange={([poolId]) => {
-                  if (busy || poolId === undefined) return;
-                  choose(poolId, "");
+                selected={[selectedKey]}
+                triggerContent={selected?.triggerLabel}
+                onChange={([key]) => {
+                  if (busy || key === undefined) return;
+                  if (key === "") return choose(undefined, "", "");
+                  const choice = choices.find((item) => item.key === key);
+                  if (choice) choose(choice.routerId, choice.pool.id, "");
                 }}
                 multiSelect={false}
                 fullWidth
                 triggerClassName={styles.trigger}
               />
+              {!discovery.error && (
+                <RouterDiscoveryWarning
+                  failedRouters={discovery.failedRouters}
+                  retry={() => void discovery.reload()}
+                />
+              )}
             </RouterDropdownSection>
             {selection.poolId && (
               <RouterDropdownSection label={accountLabel}>
@@ -305,7 +335,8 @@ export function SessionRouterAccountPane({
                         index,
                         issueFor(account),
                         busy || !pool || discovery.error,
-                        binding?.accountId === account.id &&
+                        onCurrentRouter &&
+                          binding?.accountId === account.id &&
                           binding.poolId === selection.poolId
                           ? t("sessionAccountCurrentOption")
                           : undefined,
@@ -315,7 +346,7 @@ export function SessionRouterAccountPane({
                   selected={selection.accountId ? [selection.accountId] : []}
                   onChange={([accountId]) => {
                     if (busy || accountId === undefined) return;
-                    choose(selection.poolId, accountId);
+                    choose(selection.routerId, selection.poolId, accountId);
                   }}
                   multiSelect={false}
                   placeholder={t("sessionAccountChooseAccount")}

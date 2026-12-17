@@ -1,4 +1,5 @@
 import { hostedRouterApi } from "../api/hostedRouter";
+import { MultiRouterSettings } from "./MultiRouterSettings";
 import { HostedRouterControls } from "./HostedRouterControls";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { AgentAuthRouterPools } from "./AgentAuthRouterPools";
@@ -30,8 +31,24 @@ export function AgentAuthRouterSettings() {
   return <RouterSettingsForSource key={source} />;
 }
 function RouterSettingsForSource() {
-  const { t } = useI18n();
   const { version } = useVersion();
+  const supportsMulti = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+  );
+  return supportsMulti ? (
+    <MultiRouterSettings />
+  ) : (
+    <SingleRouterSettings version={version} />
+  );
+}
+
+function SingleRouterSettings({
+  version,
+}: {
+  version: ReturnType<typeof useVersion>["version"];
+}) {
+  const { t } = useI18n();
   const supportsHosted = serverHasCapability(
     version,
     SERVER_CAPABILITIES.agentAuthRouterHosted.name,

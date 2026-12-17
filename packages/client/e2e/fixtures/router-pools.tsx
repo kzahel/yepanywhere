@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import type { AgentAuthRouterOverview } from "@yep-anywhere/shared";
+import type {
+  AgentAuthRouterOverview,
+  AgentAuthRouterRecovery,
+} from "@yep-anywhere/shared";
 import { api, type VersionInfo } from "../../src/api/client";
+import { AgentAuthRouterSettings } from "../../src/components/AgentAuthRouterControls";
 import { AgentAuthRouterPools } from "../../src/components/AgentAuthRouterPools";
 import {
   RouterPoolSelector,
@@ -16,10 +20,13 @@ import "../../src/styles/purposeGlobals";
 // real control/native boundaries. This fixture never contacts a provider.
 const modern = !new URLSearchParams(location.search).has("legacy");
 const ownerManaged = new URLSearchParams(location.search).has("owner");
+const multi = new URLSearchParams(location.search).has("multi");
+const settings = new URLSearchParams(location.search).has("settings");
 api.getVersion = async () =>
   ({
     current: "0.9.4",
     capabilities: [
+      ...(multi ? ["agent-auth-router-multi"] : []),
       ...(ownerManaged ? ["agent-auth-router-owned-pools"] : []),
       ...(modern ? ["agent-auth-router-most-remaining"] : []),
     ],
@@ -168,6 +175,83 @@ api.routerRemovePool = async (body) => {
   state.pools = state.pools.filter((p) => p.id !== body.id);
   return {};
 };
+const localRouter: AgentAuthRouterRecovery = {
+  id: "connection-local",
+  routerId: "router-local",
+  label: "Laptop router",
+  state: "connected",
+  isDefault: true,
+  reachable: true,
+  customSocket: false,
+  checkedAt: new Date().toISOString(),
+  pendingCancellations: 0,
+  accounts: [],
+};
+const hostedRouter: AgentAuthRouterRecovery = {
+  id: "connection-hosted",
+  routerId: "router-hosted",
+  label: "Work router",
+  state: "connected",
+  connectionKind: "hosted",
+  host: "router.example.com",
+  reachable: false,
+  checkedAt: new Date().toISOString(),
+  pendingCancellations: 0,
+  accounts: [],
+  issue: { code: "unavailable", message: "Could not reach the hosted router." },
+};
+api.routerConnectionsRecovery = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  return {
+    routers: [structuredClone(hostedRouter), structuredClone(localRouter)],
+    defaultRouterId: localRouter.routerId,
+    defaultPairingName: "Yep Anywhere on test-host",
+  };
+};
+api.routerConnectionOverview = async () => ({
+  ...state,
+  canManagePools: false,
+});
+api.routerConnectionsSelection = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  return {
+    defaultRouterId: localRouter.routerId,
+    routers: [
+      {
+        routerId: "router-hosted",
+        connectionId: "connection-hosted",
+        label: "Work router",
+        kind: "hosted",
+        isDefault: false,
+        overview: structuredClone(state),
+      },
+      {
+        routerId: "router-local",
+        connectionId: "connection-local",
+        label: "Laptop router",
+        kind: "local",
+        isDefault: true,
+        overview: structuredClone(state),
+      },
+      {
+        routerId: "router-offline",
+        connectionId: "connection-offline",
+        label: "Travel router",
+        kind: "hosted",
+        isDefault: false,
+        overview: null,
+        error: { code: "unavailable", message: "Router is offline" },
+      },
+    ],
+  };
+};
+function SettingsFixture() {
+  return (
+    <main style={{ padding: 12, maxWidth: 950, margin: "auto" }}>
+      <AgentAuthRouterSettings />
+    </main>
+  );
+}
 function Fixture() {
   const discovery = useRouterDiscovery("codex", true);
   const [prompt, setPrompt] = useState("");
@@ -182,7 +266,7 @@ function Fixture() {
       style={{ padding: 12, maxWidth: 950, margin: "auto" }}
       data-updates={updates}
     >
-      <AgentAuthRouterPools />
+      {!multi && <AgentAuthRouterPools />}
       <section aria-label="New session">
         <label>
           Prompt
@@ -192,7 +276,8 @@ function Fixture() {
           />
         </label>
         <RouterPoolSelector
-          data={discovery.data}
+          routers={discovery.routers}
+          failedRouters={discovery.failedRouters}
           model="fixture-model"
           thinking="on:high"
           sourceKey="fixture"
@@ -211,8 +296,6 @@ function Fixture() {
 }
 createRoot(document.getElementById("root")!).render(
   <I18nProvider>
-    <MemoryRouter>
-      <Fixture />
-    </MemoryRouter>
+    <MemoryRouter>{settings ? <SettingsFixture /> : <Fixture />}</MemoryRouter>
   </I18nProvider>,
 );

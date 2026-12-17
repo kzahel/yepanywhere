@@ -379,6 +379,8 @@ vi.mock("../../api/client", () => ({
     })),
     routerStatus: vi.fn(async () => ({ state: "connected" })),
     routerRefreshOverview: vi.fn(async () => ({})),
+    routerConnectionsSelection: vi.fn(),
+    routerConnectionRefreshOverview: vi.fn(async () => ({})),
     routerAccounts: vi.fn(async () => ({
       accounts: [{ id: "routed-account", provider: "claude", enabled: true }],
     })),
@@ -2060,7 +2062,7 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it("lists the pool accounts' CLI rows and launches the model they select", async () => {
+  it("refreshes and launches with the selected router's CLI catalog", async () => {
     const opus = {
       id: "claude-opus-4-8",
       name: "Claude Opus 4.8",
@@ -2099,8 +2101,31 @@ describe("NewSessionForm", () => {
         },
       ],
     };
-    vi.mocked(api.routerSelection).mockResolvedValue(selection as never);
-    versionState.version = { capabilities: ["agent-auth-router"] };
+    const router = {
+      routerId: "work-router",
+      connectionId: "work-connection",
+      label: "Work router",
+      kind: "hosted",
+      isDefault: false,
+      overview: selection,
+    };
+    vi.mocked(api.routerConnectionsSelection).mockResolvedValue({
+      defaultRouterId: "other-router",
+      routers: [
+        {
+          ...router,
+          routerId: "other-router",
+          connectionId: "other-connection",
+          label: "Other router",
+          isDefault: true,
+          overview: null,
+        },
+        router,
+      ],
+    } as never);
+    versionState.version = {
+      capabilities: ["agent-auth-router", "agent-auth-router-multi"],
+    };
     modelSettingsState.thinkingMode = "on";
     serverSettingsState.isLoading = false;
     try {
@@ -2129,9 +2154,12 @@ describe("NewSessionForm", () => {
         screen.getByRole("button", { name: "newSessionModelCatalogRefresh" }),
       );
       await waitFor(() =>
-        expect(api.routerRefreshOverview).toHaveBeenCalledWith({
-          accountId: "routed-account",
-        }),
+        expect(api.routerConnectionRefreshOverview).toHaveBeenCalledWith(
+          "work-router",
+          {
+            accountId: "routed-account",
+          },
+        ),
       );
 
       fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
@@ -2142,12 +2170,13 @@ describe("NewSessionForm", () => {
       );
       await waitFor(() => expect(mockStartSession).toHaveBeenCalledTimes(1));
       expect(mockStartSession.mock.calls[0]?.[2]).toMatchObject({
+        routerId: "work-router",
         routerPoolId: "work",
         model: "claude-opus-4-8",
         thinking: "on:high",
       });
     } finally {
-      vi.mocked(api.routerSelection).mockReset();
+      vi.mocked(api.routerConnectionsSelection).mockReset();
     }
   });
 
@@ -3633,7 +3662,7 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it("uses Ctrl+Enter to queue a restored pool preference with its pool", async () => {
+  it("uses Ctrl+Enter to queue a restored legacy pool preference with the matching router", async () => {
     toolbarVisibilityState.projectQueue = true;
     inboxState.active = [
       { sessionId: "session-active", projectId: "project-1" },
@@ -3643,6 +3672,7 @@ describe("NewSessionForm", () => {
       capabilities: [
         PROJECT_QUEUE_CAPABILITY,
         "agent-auth-router",
+        "agent-auth-router-multi",
         "project-queue-router-selection",
       ],
     };
@@ -3652,7 +3682,7 @@ describe("NewSessionForm", () => {
         providers: { claude: { model: "opus", routerPoolId: "work" } },
       },
     };
-    vi.mocked(api.routerSelection).mockResolvedValueOnce({
+    const overview = {
       accounts: [
         {
           id: "routed-account",
@@ -3670,6 +3700,19 @@ describe("NewSessionForm", () => {
           policy: "round-robin",
         },
       ],
+    };
+    vi.mocked(api.routerConnectionsSelection).mockResolvedValueOnce({
+      defaultRouterId: "queue-router",
+      routers: [
+        {
+          routerId: "queue-router",
+          connectionId: "connection",
+          kind: "local",
+          label: "Local router",
+          isDefault: true,
+          overview,
+        },
+      ],
     } as never);
 
     render(
@@ -3683,7 +3726,9 @@ describe("NewSessionForm", () => {
     const composer = screen.getByPlaceholderText("newSessionPlaceholder");
     openAdvancedOptions();
     await waitFor(() =>
-      expect(selectedDropdownValue("routerPool")).toBe("work"),
+      expect(selectedDropdownValue("routerPool")).toBe(
+        JSON.stringify(["queue-router", "work"]),
+      ),
     );
     fireEvent.change(composer, {
       target: { value: "queued project shortcut" },
@@ -3707,9 +3752,10 @@ describe("NewSessionForm", () => {
       }),
     );
     expect(mockStartSession).not.toHaveBeenCalled();
-    expect(
-      mockCreateProjectQueueItem.mock.calls[0]![1].target.routerPoolId,
-    ).toBe("work");
+    expect(mockCreateProjectQueueItem.mock.calls[0]![1].target).toMatchObject({
+      routerId: "queue-router",
+      routerPoolId: "work",
+    });
   });
 
   it("expands for long-form editing and makes Ctrl+Enter start", async () => {

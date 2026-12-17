@@ -154,12 +154,13 @@ export function planNewSessionStart(input: {
 
 /** The router selection a start or a queued start sends. */
 export function routerLaunchFields(input: {
-  routed: { poolId?: string } | null;
+  routed: { routerId?: string; poolId?: string } | null;
   routerAccountId: string | undefined;
   routerPolicy: string | undefined;
   routerClaudeAiConnectors: boolean;
 }): {
   routerAccountId?: string;
+  routerId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: true;
@@ -169,6 +170,9 @@ export function routerLaunchFields(input: {
   return {
     ...(input.routerAccountId
       ? { routerAccountId: input.routerAccountId }
+      : {}),
+    ...(routed.routerId && (routed.poolId || input.routerAccountId)
+      ? { routerId: routed.routerId }
       : {}),
     ...(routed.poolId
       ? {
@@ -189,7 +193,7 @@ export function buildNewSessionStartOptions(input: {
   machineControlSelected: boolean;
   machineControlEligible: boolean;
   mode: PermissionMode;
-  routed: { poolId?: string } | null;
+  routed: { routerId?: string; poolId?: string } | null;
   routedModel: string | undefined;
   selectedModel: string | null;
   routerCapable: boolean;
@@ -352,7 +356,7 @@ export function buildProjectQueueNewSessionTarget(input: {
   launchLock: LaunchLock;
   title: string;
   t: Translate;
-  routed?: { poolId?: string } | null;
+  routed?: { routerId?: string; poolId?: string } | null;
   routedModel?: string;
   routerAccountId?: string;
   routerPolicy?: string;

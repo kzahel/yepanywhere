@@ -3,13 +3,9 @@ import type { FileAccessInfo, FileAccessSettings } from "./fileAccess";
 import type {
   AgentAuthRouterOverview,
   AgentAuthRouterPoolInput,
-} from "@yep-anywhere/shared";
-import type {
   SessionClearloopBadge,
   AgentAuthRouterStatus,
   AgentAuthRouterRecovery,
-} from "@yep-anywhere/shared";
-import type {
   AppSessionSummary,
   RetainedSessionCollectionState,
   ProjectCaption,
@@ -108,6 +104,7 @@ import { serverMetadataApi } from "./serverMetadataClient";
 import { networkBindingApi } from "./networkBindingClient";
 import { fetchJSON } from "./sourceApiFetch";
 import { createSessionApi } from "./sessionClient";
+import { agentAuthRouterConnectionApi } from "./hostedRouter";
 
 /** Pagination metadata for compact-boundary-based session loading */
 export interface PaginationInfo {
@@ -260,6 +257,8 @@ export function isUnchangedGlobalSessionsResponse(
 }
 
 export interface SessionOptions {
+  /** The router for a routed launch; omitted to use the server default. */
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -360,6 +359,7 @@ function getGlobalSessionsRequest(
 
 export const api = {
   ...createSessionApi(fetchJSON),
+  ...agentAuthRouterConnectionApi,
   routerSelection: (provider: string) =>
     fetchJSON<AgentAuthRouterOverview | null>("/agent-auth-router/selection", {
       method: "POST",

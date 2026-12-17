@@ -197,6 +197,57 @@ describe("startNewSession reconnect recovery", () => {
     );
   });
 
+  it("sends the router identity in durable session admission", async () => {
+    const receipt: SessionCreationReceipt = {
+      requestId: "req-router",
+      sessionId: "sess-router",
+      projectId: "proj-1",
+      provider: "claude",
+      creation: {
+        state: "saved",
+        attemptId: "attempt-1",
+        updatedAt: "2026-12-03T18:00:00.000Z",
+        delivery: "not-admitted",
+      },
+      serverTimestamp: 1700000000000,
+    };
+    const transportFetch = vi.fn(async (path: string, _init?: RequestInit) => {
+      if (path === "/projects/proj-1/session-creations") return receipt;
+      throw new Error(`Unexpected path: ${path}`);
+    });
+    const deps = createDeps({
+      transportFetch,
+      principalResolved: true,
+      routedModel: "claude-sonnet-4-6",
+      routerSelection: {
+        sourceKey: "local",
+        routerId: "work-router",
+        poolId: "shared-pool",
+        accountId: "account",
+      },
+      routerAccountId: "account",
+      routerPolicy: "manual",
+      versionInfo: {
+        current: "0.15.2",
+        latest: null,
+        updateAvailable: false,
+        capabilities: [
+          SERVER_CAPABILITIES.sessionCreationAdmission.name,
+          SERVER_CAPABILITIES.agentAuthRouter.name,
+          SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+        ],
+      },
+    });
+    expect(await startNewSession(deps)).toBe(true);
+    expect(
+      JSON.parse(transportFetch.mock.calls[0]?.[1]?.body as string),
+    ).toMatchObject({
+      routerId: "work-router",
+      routerPoolId: "shared-pool",
+      routerAccountId: "account",
+    });
+  });
+
   it("resolves missing versionInfo and principal on submit after an offline boot", async () => {
     const receipt: SessionCreationReceipt = {
       requestId: "req-2",

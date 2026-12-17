@@ -85,13 +85,24 @@ function sourceMap<T>(
   return created;
 }
 
+function providerUsageKey(
+  provider: string,
+  accountId?: string,
+  routerId?: string,
+) {
+  return accountId
+    ? `${provider}:router:${routerId ?? "default"}:${accountId}`
+    : provider;
+}
+
 async function loadUsage(
   sourceKey: ClientSummarySourceKey,
   provider: ProviderName,
   forceRefresh: boolean,
   accountId: string | undefined,
+  routerId: string | undefined,
 ): Promise<ProviderSubscriptionUsage | null> {
-  const key = accountId ? `${provider}:router:${accountId}` : provider;
+  const key = providerUsageKey(provider, accountId, routerId);
   const cache = sourceMap(usageCaches, sourceKey);
   const cached = cache.get(key);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -103,9 +114,13 @@ async function loadUsage(
   if (!forceRefresh && pending) return pending;
 
   const request = accountId
-    ? (forceRefresh
-        ? api.routerRefreshOverview({ accountId })
-        : api.routerOverview()
+    ? (routerId
+        ? forceRefresh
+          ? api.routerConnectionRefreshOverview(routerId, { accountId })
+          : api.routerConnectionOverview(routerId)
+        : forceRefresh
+          ? api.routerRefreshOverview({ accountId })
+          : api.routerOverview()
       ).then((overview) => routedUsage(overview, accountId, provider))
     : api
         .getProviderSubscriptionUsage(provider, { refresh: forceRefresh })
@@ -148,14 +163,18 @@ export function useProviderSubscriptionUsage(
   const { version } = useVersion();
   const routed = useContext(RoutedSessionContext);
   const accountId = routed?.accountId;
+  const supportsMulti = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+  );
+  const routerId = supportsMulti ? routed?.routerId : undefined;
   const supported =
     !routed ||
     serverHasCapability(version, SERVER_CAPABILITIES.agentAuthRouterPools);
   const normalizedProvider = provider ?? null;
   const usageKey =
-    normalizedProvider && accountId
-      ? `${normalizedProvider}:router:${accountId}`
-      : normalizedProvider;
+    normalizedProvider &&
+    providerUsageKey(normalizedProvider, accountId, routerId);
   const [state, setState] = useState<UsageState>({
     sourceKey,
     provider: usageKey,
@@ -193,6 +212,7 @@ export function useProviderSubscriptionUsage(
           normalizedProvider,
           forceRefresh,
           accountId,
+          routerId,
         );
         if (sequence === sequenceRef.current) {
           setState({
@@ -217,7 +237,7 @@ export function useProviderSubscriptionUsage(
         return null;
       }
     },
-    [normalizedProvider, usageKey, accountId, sourceKey, supported],
+    [normalizedProvider, usageKey, accountId, routerId, sourceKey, supported],
   );
 
   useEffect(() => {

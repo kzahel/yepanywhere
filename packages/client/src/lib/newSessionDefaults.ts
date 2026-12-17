@@ -91,6 +91,8 @@ function compactProviderDefaults(
   const routerPoolId = nonEmpty(defaults.routerPoolId);
   if (routerPoolId) {
     compacted.routerPoolId = routerPoolId;
+    const routerId = nonEmpty(defaults.routerId);
+    if (routerId) compacted.routerId = routerId;
     const routerAccountId = nonEmpty(defaults.routerAccountId);
     const routerPolicy = nonEmpty(defaults.routerPolicy);
     if (routerAccountId) compacted.routerAccountId = routerAccountId;
@@ -121,6 +123,7 @@ export function getProviderSessionDefaults(
       scoped.serviceTier ??
       (legacyMatchesProvider ? defaults?.serviceTier : undefined) ??
       nonEmpty(seed.serviceTier),
+    routerId: scoped.routerId,
     routerPoolId: scoped.routerPoolId,
     routerAccountId: scoped.routerAccountId,
     routerPolicy: scoped.routerPolicy,

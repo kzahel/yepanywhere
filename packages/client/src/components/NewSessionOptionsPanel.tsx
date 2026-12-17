@@ -1,7 +1,7 @@
 import { composerOptionDotStateClasses } from "./composerStateClasses";
 import dotStyles from "./ComposerOptionDot.module.css";
 import optionStyles from "./NewSessionOptionsPanel.module.css";
-import { RouterPoolSelector } from "./RouterPoolSelector";
+import { RouterPoolSelector, type RouterSelection } from "./RouterPoolSelector";
 import { RouterClaudeAiConnectorsSelection } from "./RouterClaudeAiConnectorsSelection";
 import { MachineControlSessionSelection } from "./MachineControlSessionSelection";
 import {
@@ -14,7 +14,7 @@ import {
   type SessionSandboxLevel,
   type ShowThinking,
 } from "@yep-anywhere/shared";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import styles from "./NewSessionForm.module.css";
 import { Banner } from "./ui/Banner";
 import { Button, IconButton } from "./ui/Button";
@@ -404,6 +404,20 @@ export function NewSessionOptionsPanel({
     (!selectedProviderQuery.fresh || availableModels.length === 0);
   const modelCatalog = selectedProviderInfo?.modelCatalog;
   const modelCatalogAge = formatBriefAge(modelCatalog?.fetchedAt);
+  const retryRouterDiscovery = useCallback(
+    () => void routerDiscovery.reload(),
+    [routerDiscovery.reload],
+  );
+  const chooseRouter = useCallback(
+    (selection: RouterSelection | null, options?: { model?: string }) => {
+      customizeOptions({
+        type: "chooseRouter",
+        selection,
+        model: options?.model,
+      });
+    },
+    [customizeOptions],
+  );
   const routerCatalogAge = formatBriefAge(routerCatalogAt);
   // Pool launches read their rows from the router, not this provider list.
   const routerCatalogNotice =
@@ -1076,24 +1090,19 @@ export function NewSessionOptionsPanel({
               model={selectedModel}
               thinking={routerThinking}
               serviceTier={effectiveServiceTier}
-              data={routerDiscovery.data}
+              routers={routerDiscovery.routers}
+              failedRouters={routerDiscovery.failedRouters}
               busy={routerDiscovery.busy}
               restorePending={routerRestorePending}
               error={routerDiscovery.error}
-              retry={() => void routerDiscovery.reload()}
+              retry={retryRouterDiscovery}
               sourceKey={clientSummarySourceKey}
               value={
                 routerSelection?.sourceKey === clientSummarySourceKey
                   ? routerSelection
                   : null
               }
-              onChange={(selection, options) => {
-                customizeOptions({
-                  type: "chooseRouter",
-                  selection,
-                  model: options?.model,
-                });
-              }}
+              onChange={chooseRouter}
               disabled={isStarting}
               showCaption={showOptionCaptions}
             />

@@ -480,6 +480,7 @@ describe("newSessionDefaultsToSave", () => {
       supportsSessionSandboxing: true,
       currentRouterPreference: {
         sourceKey: "host:a",
+        routerId: "work-router",
         poolId: "work",
         accountId: "",
         policy: "round-robin",
@@ -503,6 +504,7 @@ describe("newSessionDefaultsToSave", () => {
         claude: {
           model: "opus",
           serviceTier: "priority",
+          routerId: "work-router",
           routerPoolId: "work",
           routerPolicy: "round-robin",
           routerClaudeAiConnectors: true,

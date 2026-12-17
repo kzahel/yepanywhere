@@ -25,6 +25,7 @@ import { api } from "../api/client";
 import { useMachineControlStatus } from "./useMachineControlStatus";
 import type { FilterOption } from "../components/FilterDropdown";
 import {
+  overviewForRouter,
   restoreRouterSelection,
   routedAccounts,
   routedModels,
@@ -244,7 +245,7 @@ export function useNewSessionOptions({
         : routerEnabled && !launch
           ? restoreRouterSelection(
               currentRouterPreference,
-              routerDiscovery.error ? null : routerDiscovery.data,
+              routerDiscovery.error ? [] : routerDiscovery.routers,
               selectedProvider,
               selectedModel,
               routerThinking,
@@ -255,7 +256,7 @@ export function useNewSessionOptions({
       currentRouterPreference,
       routerEnabled,
       launch,
-      routerDiscovery.data,
+      routerDiscovery.routers,
       routerDiscovery.error,
       selectedProvider,
       selectedModel,
@@ -274,23 +275,27 @@ export function useNewSessionOptions({
     routerSelection ? null : selectedProvider,
     { bootstrapTier: "supplementary" },
   );
+  const routerId = routerSelection?.routerId;
+  const selectedRouterOverview = routerSelection
+    ? overviewForRouter(routerDiscovery.routers, routerId)
+    : null;
   const routerAccounts = useMemo(
     () =>
       routedAccounts(
-        routerDiscovery.data,
+        selectedRouterOverview,
         selectedProvider,
         routerSelection?.poolId,
       ),
-    [routerDiscovery.data, selectedProvider, routerSelection?.poolId],
+    [selectedRouterOverview, selectedProvider, routerSelection?.poolId],
   );
   const accountModels = useMemo(
     () =>
       routedModels(
-        routerDiscovery.data,
+        selectedRouterOverview,
         selectedProvider,
         routerSelection?.poolId,
       ),
-    [routerDiscovery.data, selectedProvider, routerSelection?.poolId],
+    [selectedRouterOverview, selectedProvider, routerSelection?.poolId],
   );
   const routerAliases = useMemo(
     () => routerAliasTargets(routerAccounts),
@@ -315,23 +320,54 @@ export function useNewSessionOptions({
   );
   const availableModels = routerModelList.models;
   // The pool's rows are as old as its least recently read member.
-  const routerCatalogAt = routerAccounts
-    .flatMap((a) => [a.catalogAt, a.cliModelsAt])
-    .filter((at): at is string => !!at)
-    .sort()[0];
-  const [routerCatalogRefresh, setRouterCatalogRefresh] = useState<
-    "idle" | "refreshing" | "failed"
-  >("idle");
+  const routerCatalogAt = useMemo(
+    () =>
+      routerAccounts
+        .flatMap((a) => [a.catalogAt, a.cliModelsAt])
+        .filter((at): at is string => !!at)
+        .sort()[0],
+    [routerAccounts],
+  );
+  const catalogKey = JSON.stringify([
+    clientSummarySourceKey,
+    selectedProvider,
+    routerId,
+    routerSelection?.poolId,
+  ]);
+  const [catalogRefresh, setCatalogRefresh] = useState<{
+    key: string;
+    status: "idle" | "refreshing" | "failed";
+  }>();
+  const routerCatalogRefresh =
+    catalogRefresh?.key === catalogKey ? catalogRefresh.status : "idle";
   const refreshRouterCatalog = useCallback(async () => {
-    setRouterCatalogRefresh("refreshing");
+    const refresh = { key: catalogKey, status: "refreshing" as const };
+    setCatalogRefresh(refresh);
     const results = await Promise.allSettled(
-      routerAccounts.map((a) => api.routerRefreshOverview({ accountId: a.id })),
+      routerAccounts.map(({ id: accountId }) =>
+        routerDiscovery.supportsMulti && routerId
+          ? api.routerConnectionRefreshOverview(routerId, { accountId })
+          : api.routerRefreshOverview({ accountId }),
+      ),
     );
-    await routerDiscovery.reload();
-    setRouterCatalogRefresh(
-      results.some((r) => r.status === "rejected") ? "failed" : "idle",
+    await routerDiscovery.reload(true);
+    setCatalogRefresh((current) =>
+      current === refresh
+        ? {
+            key: catalogKey,
+            status: results.some((r) => r.status === "rejected")
+              ? "failed"
+              : "idle",
+          }
+        : current,
     );
-  }, [routerAccounts, routerDiscovery.reload]);
+  }, [
+    catalogKey,
+    routerAccounts,
+    routerDiscovery.reload,
+    routerDiscovery.supportsMulti,
+    routerId,
+  ]);
   const visibleModels = useMemo(
     () =>
       withProviderVisibleModelSelection(
@@ -356,7 +392,7 @@ export function useNewSessionOptions({
     (model) => model.id === selectedModel,
   );
   const routerTierSelection =
-    routerDiscovery.data?.serviceTierSelection === true;
+    selectedRouterOverview?.serviceTierSelection === true;
   const tierModel = routerSelection
     ? routerSelection.accountId
       ? routerAccounts
@@ -375,7 +411,7 @@ export function useNewSessionOptions({
       : null;
   const compatibleMembers = routerSelection?.poolId
     ? routerPoolMembers(
-        routerDiscovery.data,
+        selectedRouterOverview,
         routerSelection.poolId,
         selectedProvider,
         selectedModel,
@@ -383,7 +419,7 @@ export function useNewSessionOptions({
         effectiveServiceTier,
       )
     : [];
-  const selectedRouterPool = routerDiscovery.data?.pools.find(
+  const selectedRouterPool = selectedRouterOverview?.pools.find(
     (p) => p.id === routerSelection?.poolId,
   );
   // A picked account always pins with "manual"; otherwise the chosen policy
@@ -398,7 +434,7 @@ export function useNewSessionOptions({
   const routerPolicy = routerAccountId ? "manual" : routerSelection?.policy;
   const claudeAiConnectorsSupport =
     selectedProvider === "claude" && routerSelection && !routerDiscovery.error
-      ? routerDiscovery.data?.claudeAiConnectors
+      ? selectedRouterOverview?.claudeAiConnectors
       : undefined;
   const savedClaudeAiConnectors =
     getProviderSessionDefaults(settings?.newSessionDefaults, "claude")

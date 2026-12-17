@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
 import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
 let vite: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -308,4 +308,155 @@ test("router-owned pools expose selection and usage without integration administ
     await recordUiCapture(page, `router-owned-pools-${size.width}`, size);
   }
   expect(errors).toEqual([]);
+});
+
+async function watchTyping(input: Locator) {
+  return input.evaluateHandle((element) => {
+    const field = element as HTMLInputElement | HTMLTextAreaElement;
+    const samples: {
+      elapsed: number;
+      expected: string;
+      value: string;
+      focused: boolean;
+    }[] = [];
+    let start = 0;
+    field.addEventListener("keydown", (event) => {
+      start = event.timeStamp;
+    });
+    field.addEventListener("input", () => {
+      const expected = field.value;
+      const keyTime = start;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          samples.push({
+            elapsed: performance.now() - keyTime,
+            expected,
+            value: field.value,
+            focused: field === document.activeElement && field.isConnected,
+          });
+        }),
+      );
+    });
+    return samples;
+  });
+}
+
+async function verifyTyping(
+  input: Locator,
+  samples: Awaited<ReturnType<typeof watchTyping>>,
+  text: string,
+) {
+  await input.pressSequentially(text, { delay: 35 });
+  await expect(input).toHaveValue(text);
+  await expect
+    .poll(() => samples.evaluate((list) => list.length))
+    .toBe(text.length);
+  const acknowledgements = await samples.jsonValue();
+  for (const [index, sample] of acknowledgements.entries()) {
+    expect(sample.expected).toBe(text.slice(0, index + 1));
+    expect(sample.value.startsWith(sample.expected) && sample.focused).toBe(
+      true,
+    );
+  }
+  const max = Math.max(...acknowledgements.map((sample) => sample.elapsed));
+  expect(max).toBeLessThan(100);
+  console.log(
+    `Router field typing: ${text.length} keys, maximum ${max.toFixed(1)} ms`,
+  );
+  await samples.dispose();
+}
+
+test("groups duplicate pools and keeps prompt typing responsive during router rediscovery", async ({
+  page,
+}) => {
+  await page.goto(`${origin}/e2e/fixtures/router-pools.html?multi`);
+  await expect(page.getByText("Could not reach: Travel router")).toBeVisible();
+  const pool = page.getByRole("button", {
+    name: "Filter by Pool",
+    exact: true,
+  });
+  const menu = page.getByRole("menu", { name: "Filter by Pool" });
+  for (const size of [
+    { width: 1000, height: 600 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await pool.click();
+    await expect(menu.getByRole("menuitemradio").first()).toContainText(
+      "This computer (direct login)",
+    );
+    await expect(
+      menu
+        .getByRole("group", { name: "Laptop router" })
+        .getByRole("menuitemradio", { name: /^Personal Codex/ }),
+    ).toBeEnabled();
+    const hosted = menu
+      .getByRole("group", { name: "Work router" })
+      .getByRole("menuitemradio", { name: /^Personal Codex/ });
+    await expect(hosted).toBeEnabled();
+    await recordUiCapture(page, `multi-router-pool-groups-${size.width}`, size);
+    await hosted.click();
+    await expect(pool).toContainText("Personal Codex · Work router");
+    await expect(page.getByLabel("Selected route")).toContainText(
+      '"routerId":"router-hosted"',
+    );
+    await recordUiCapture(
+      page,
+      `multi-router-pool-selected-${size.width}`,
+      size,
+    );
+  }
+  const prompt = page.getByRole("textbox", { name: "Prompt" });
+  await prompt.focus();
+  const samples = await watchTyping(prompt);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("router-connection-changed")),
+  );
+  await verifyTyping(prompt, samples, "keep this entire prompt");
+});
+
+test("router Settings preserves nickname typing while another card is checked", async ({
+  page,
+}) => {
+  await page.goto(`${origin}/e2e/fixtures/router-pools.html?multi&settings`);
+  const hosted = page.getByRole("region", { name: "Work router" });
+  const local = page.getByRole("region", { name: "Laptop router" });
+  await expect(
+    hosted.getByText("Could not reach the hosted router."),
+  ).toBeVisible();
+  await expect(local.getByText("Default", { exact: true })).toBeVisible();
+  for (const size of [
+    { width: 1000, height: 600 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await recordUiCapture(page, `multi-router-settings-${size.width}`, size);
+  }
+  await page.getByRole("button", { name: "+ Add router" }).click();
+  const add = page.getByRole("form", { name: "Add router" });
+  await add.getByRole("radio", { name: "Hosted", exact: true }).click();
+  const nickname = add.getByRole("textbox", { name: "Nickname (optional)" });
+  for (const size of [
+    { width: 1000, height: 600 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await nickname.clear();
+    await hosted.getByRole("button", { name: "Check status" }).click();
+    await nickname.focus();
+    const samples = await watchTyping(nickname);
+    await verifyTyping(nickname, samples, "Spare router");
+    await expect(
+      local.getByRole("button", { name: "Change socket" }),
+    ).toBeEnabled();
+    await add.evaluate((form) => form.scrollIntoView({ block: "start" }));
+    await recordUiCapture(page, `multi-router-add-${size.width}`, size);
+  }
+  await expect(local.getByText("account-48", { exact: true })).toBeAttached();
+  await local.getByRole("button", { name: "Rename", exact: true }).click();
+  const rename = local.getByRole("textbox", { name: "Nickname (optional)" });
+  await hosted.getByRole("button", { name: "Check status" }).click();
+  await rename.focus();
+  const renameSamples = await watchTyping(rename);
+  await verifyTyping(rename, renameSamples, "Laptop accounts");
 });

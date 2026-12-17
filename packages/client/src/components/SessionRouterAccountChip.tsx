@@ -30,11 +30,17 @@ export function SessionRouterAccountChip({
   // A direct session offers the router only when one of its pools serves this
   // provider: a connected router with no such pool has nothing to move to.
   const discovery = useRouterDiscovery(provider, !binding && canSwitch);
-  const routable = (discovery.data?.pools ?? []).some(
-    (pool) =>
-      pool.provider === provider &&
-      routedAccounts(discovery.data, provider, pool.id).length > 0,
-  );
+  const routable =
+    !discovery.error &&
+    discovery.routers.some(
+      ({ overview, error }) =>
+        !error &&
+        overview?.pools.some(
+          (pool) =>
+            pool.provider === provider &&
+            routedAccounts(overview, provider, pool.id).length > 0,
+        ),
+    );
 
   if (!binding && !(canSwitch && routable)) return null;
   const chip = binding

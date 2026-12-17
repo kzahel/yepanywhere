@@ -610,6 +610,7 @@ export function planProjectQueue<Provider>({
 
 /** Launch fields a composer New session keeps from its source session. */
 export interface DerivedNewSessionSettings {
+  routerId?: string;
   routerPoolId?: string;
   routerAccountId?: string;
   routerPolicy?: string;
@@ -697,6 +698,13 @@ export function deriveComposerNewSessionSettings({
       )
     )
       return { refuse: "routerLaunchUnsupported" };
+    if (
+      serverHasCapability(
+        version,
+        SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+      )
+    )
+      settings.routerId = binding.routerId;
     if (binding.poolId) {
       settings.routerPoolId = binding.poolId;
       if (binding.policy) settings.routerPolicy = binding.policy;

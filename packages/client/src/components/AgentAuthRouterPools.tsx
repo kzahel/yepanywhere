@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   SERVER_CAPABILITIES,
   serverHasCapability,
@@ -33,6 +33,7 @@ const reasonKeys = {
 } as const;
 
 function useOverview(
+  connectionId: string | undefined,
   reloadToken: number,
   poolId?: string,
   model?: string,
@@ -51,15 +52,16 @@ function useOverview(
       try {
         if (action) await action();
         if (request.current !== id) return;
-        const result = await api.routerOverview(
-          clearSelection
-            ? {}
-            : {
-                poolId: poolId || undefined,
-                model: model || undefined,
-                policy,
-              },
-        );
+        const body = clearSelection
+          ? {}
+          : {
+              poolId: poolId || undefined,
+              model: model || undefined,
+              policy,
+            };
+        const result = await (connectionId
+          ? api.routerConnectionOverview(connectionId, body)
+          : api.routerOverview(body));
         if (request.current === id) {
           setData(result);
           return true;
@@ -71,7 +73,7 @@ function useOverview(
         if (request.current === id) setBusy(false);
       }
     },
-    [poolId, model, policy, t],
+    [connectionId, poolId, model, policy, t],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken asks for a reread.
   useEffect(() => {
@@ -96,14 +98,18 @@ function useOverview(
     async (accountId: string) => {
       let failure: unknown;
       try {
-        await api.routerRefreshOverview({ accountId });
+        if (connectionId)
+          await api.routerConnectionRefreshOverview(connectionId, {
+            accountId,
+          });
+        else await api.routerRefreshOverview({ accountId });
       } catch (e) {
         failure = e;
       }
       if (!mounted.current) return;
       await run(failure ? () => Promise.reject(failure) : undefined);
     },
-    [run],
+    [connectionId, run],
   );
   return { data, error, busy, run, refreshAccount };
 }
@@ -113,9 +119,11 @@ function useOverview(
  * refresh. A changed `reloadToken` (each router status check) rereads it, so
  * newly granted pools appear without a separate reload.
  */
-export function AgentAuthRouterPools({
+export const AgentAuthRouterPools = memo(function AgentAuthRouterPools({
+  connectionId,
   reloadToken = 0,
 }: {
+  connectionId?: string;
   reloadToken?: number;
 }) {
   const { t } = useI18n();
@@ -126,6 +134,7 @@ export function AgentAuthRouterPools({
   // its own button while the rest of the overview stays usable.
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
   const { data, error, busy, run, refreshAccount } = useOverview(
+    connectionId,
     reloadToken,
     poolId,
     model,
@@ -342,7 +351,11 @@ export function AgentAuthRouterPools({
               }
               onClick={() => {
                 const saved = { ...draft };
-                void run(() => api.routerSavePool(saved)).then((ok) => {
+                void run(() =>
+                  connectionId
+                    ? api.routerConnectionSavePool(connectionId, saved)
+                    : api.routerSavePool(saved),
+                ).then((ok) => {
                   if (ok) setDraft(null);
                 });
               }}
@@ -358,15 +371,19 @@ export function AgentAuthRouterPools({
                 disabled={busy}
                 onClick={() => {
                   const removed = { id: draft.id, revision: draft.revision };
-                  void run(() => api.routerRemovePool(removed), true).then(
-                    (ok) => {
-                      if (ok) {
-                        setPoolId("");
-                        setModel("");
-                        setDraft(null);
-                      }
-                    },
-                  );
+                  void run(
+                    () =>
+                      connectionId
+                        ? api.routerConnectionRemovePool(connectionId, removed)
+                        : api.routerRemovePool(removed),
+                    true,
+                  ).then((ok) => {
+                    if (ok) {
+                      setPoolId("");
+                      setModel("");
+                      setDraft(null);
+                    }
+                  });
                 }}
               >
                 {t("routerPoolDelete")}
@@ -498,4 +515,4 @@ export function AgentAuthRouterPools({
       </div>
     </section>
   );
-}
+});

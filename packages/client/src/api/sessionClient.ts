@@ -119,7 +119,11 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
     /** Move a session to a pool account, or to Direct; kills its process. */
     switchSessionRouterAccount: (
       sessionId: string,
-      target: { routerPoolId: string; routerAccountId: string } | null,
+      target: {
+        routerId?: string;
+        routerPoolId: string;
+        routerAccountId: string;
+      } | null,
     ) =>
       fetchJSON<{ routerBinding: AppSessionSummary["routerBinding"] | null }>(
         `/agent-auth-router/sessions/${encodeURIComponent(sessionId)}/switch`,

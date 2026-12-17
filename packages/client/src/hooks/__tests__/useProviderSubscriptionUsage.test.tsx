@@ -10,10 +10,19 @@ import {
 import type { ClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import { useProviderSubscriptionUsage } from "../useProviderSubscriptionUsage";
 
-const { mockGetUsage, mockOverview, mockRefresh, state } = vi.hoisted(() => ({
+const {
+  mockGetUsage,
+  mockOverview,
+  mockRefresh,
+  mockScopedOverview,
+  mockScopedRefresh,
+  state,
+} = vi.hoisted(() => ({
   mockGetUsage: vi.fn(),
   mockOverview: vi.fn(),
   mockRefresh: vi.fn(),
+  mockScopedOverview: vi.fn(),
+  mockScopedRefresh: vi.fn(),
   state: {
     capabilities: [] as string[],
     sourceKey: "usage-source-1",
@@ -25,6 +34,8 @@ vi.mock("../../api/client", () => ({
     getProviderSubscriptionUsage: mockGetUsage,
     routerOverview: mockOverview,
     routerRefreshOverview: mockRefresh,
+    routerConnectionOverview: mockScopedOverview,
+    routerConnectionRefreshOverview: mockScopedRefresh,
   },
 }));
 
@@ -102,6 +113,59 @@ describe("useProviderSubscriptionUsage", () => {
     });
     expect(mockRefresh).toHaveBeenCalledWith({ accountId: "pinned" });
     expect(result.current.usage?.windows[0]?.remainingCapacityUnits).toBe(0.2);
+    expect(mockGetUsage).not.toHaveBeenCalled();
+  });
+
+  it("isolates identical account ids in different router usage caches and refreshes the active router", async () => {
+    state.capabilities = ["agent-auth-router-pools", "agent-auth-router-multi"];
+    const overview = (displayName: string) => ({
+      accounts: [
+        {
+          id: "pinned",
+          provider: "codex",
+          displayName,
+          quota: { observedAt: "2026-11-05T00:00:00Z" },
+          windows: [],
+        },
+      ],
+    });
+    mockScopedOverview.mockImplementation(async (routerId) =>
+      overview(routerId),
+    );
+    mockScopedRefresh.mockResolvedValue(overview("refreshed"));
+    const binding = { accountId: "pinned", routerId: "work" };
+    const { result, rerender } = renderHook(
+      () => useProviderSubscriptionUsage("codex"),
+      {
+        wrapper: ({ children }) => (
+          <RoutedSessionContext value={{ ...binding }}>
+            {children}
+          </RoutedSessionContext>
+        ),
+      },
+    );
+    await waitFor(() =>
+      expect(result.current.usage?.accountLabel).toBe("work"),
+    );
+    binding.routerId = "personal";
+    rerender();
+    expect(result.current.usage?.accountLabel).toBeUndefined();
+    await waitFor(() =>
+      expect(result.current.usage?.accountLabel).toBe("personal"),
+    );
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(mockScopedRefresh).toHaveBeenCalledWith("personal", {
+      accountId: "pinned",
+    });
+    expect(result.current.usage?.accountLabel).toBe("refreshed");
+    binding.routerId = "work";
+    rerender();
+    await waitFor(() =>
+      expect(result.current.usage?.accountLabel).toBe("work"),
+    );
+    expect(mockScopedOverview.mock.calls).toEqual([["work"], ["personal"]]);
     expect(mockGetUsage).not.toHaveBeenCalled();
   });
 
