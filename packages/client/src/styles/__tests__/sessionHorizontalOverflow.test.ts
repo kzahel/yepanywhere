@@ -19,16 +19,32 @@ const sessionPageStylesheetUrl = new URL(
   "../../pages/SessionPage.module.css",
   import.meta.url,
 );
+const toolLabelStylesheetUrl = new URL(
+  "../../components/ToolLabel.module.css",
+  import.meta.url,
+);
+const conversationActivityStylesheetUrl = new URL(
+  "../../components/ConversationActivity.module.css",
+  import.meta.url,
+);
 
 describe("session horizontal overflow contract", () => {
   it("keeps a contained transcript fallback alongside local scrollers", async () => {
-    const [sessionCss, galleryCss, rendererCss, sessionPageCss] =
-      await Promise.all([
-        readFile(sessionStylesheetUrl, "utf8"),
-        readFile(galleryStylesheetUrl, "utf8"),
-        readFile(rendererStylesheetUrl, "utf8"),
-        readFile(sessionPageStylesheetUrl, "utf8"),
-      ]);
+    const [
+      sessionCss,
+      galleryCss,
+      rendererCss,
+      sessionPageCss,
+      toolLabelCss,
+      conversationActivityCss,
+    ] = await Promise.all([
+      readFile(sessionStylesheetUrl, "utf8"),
+      readFile(galleryStylesheetUrl, "utf8"),
+      readFile(rendererStylesheetUrl, "utf8"),
+      readFile(sessionPageStylesheetUrl, "utf8"),
+      readFile(toolLabelStylesheetUrl, "utf8"),
+      readFile(conversationActivityStylesheetUrl, "utf8"),
+    ]);
 
     expect(sessionCss).toMatch(
       /\.session-messages\s*\{[^}]*overflow:\s*auto\s*;/s,
@@ -44,5 +60,14 @@ describe("session horizontal overflow contract", () => {
       /\.rows\s*\{[^}]*overflow:\s*auto\s+hidden\s*;/s,
     );
     expect(rendererCss).toMatch(/\.codeBlock\s*\{[^}]*overflow-x:\s*auto\s*;/s);
+    expect(toolLabelCss).toMatch(
+      /\.toolName\s*\{[^}]*min-width:\s*0\s*;[^}]*max-width:\s*100%\s*;/s,
+    );
+    expect(toolLabelCss).toMatch(
+      /\.toolNameText\s*\{[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;/s,
+    );
+    expect(conversationActivityCss).toMatch(
+      /\.conversationRecentActivityName\s*\{[^}]*min-width:\s*0\s*;[^}]*overflow:\s*hidden\s*;[^}]*text-overflow:\s*ellipsis\s*;/s,
+    );
   });
 });

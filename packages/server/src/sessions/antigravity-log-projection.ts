@@ -247,6 +247,13 @@ const SYSTEM_CLOSE = "\n</SYSTEM_MESSAGE>";
 const CANCELED_CONTENT = "Step was canceled";
 /** `agy`'s inbox delivery, as a wake and a notice begin. */
 const INBOX_MESSAGE = "[Message] ";
+/** Background task launch line emitted by Antigravity `run_command` when async. */
+const BACKGROUND_TASK_ID_RE =
+  /Tool is running as a background task with task id:\s*(\S+)/;
+/** Inbox notification emitted when a background task is canceled or fails. */
+const BACKGROUND_TASK_TERMINAL_ERROR_RE =
+  /^Task id "([^"]+)" (?:was canceled|failed) with result:/;
+
 /** The time lines `agy` puts before a tool's output; the step has its time. */
 const RESULT_TIMES =
   /^(?:(?:Created|Completed) At: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\n)+/;
@@ -647,6 +654,7 @@ export class AntigravityLogProjection {
   records = 0;
   private previous?: number;
   private group?: OpenGroup;
+  private readonly backgroundTaskResults = new Map<string, Message>();
   /** A projected planner error, dropped if the next record repeats it. */
   private plannerError?: { message: Message; text: string };
   private failure?: string;
@@ -819,7 +827,7 @@ export class AntigravityLogProjection {
               ),
             }
           : undefined;
-        this.push({
+        const resultMessage = this.push({
           type: "user",
           uuid: `${id}:result`,
           timestamp: record.createdAt,
@@ -836,6 +844,12 @@ export class AntigravityLogProjection {
           },
           ...(toolUseResult ? { toolUseResult } : {}),
         });
+        if (record.type === "GENERIC" && record.status === "RUNNING") {
+          const taskMatch = BACKGROUND_TASK_ID_RE.exec(content);
+          if (taskMatch?.[1]) {
+            this.backgroundTaskResults.set(taskMatch[1], resultMessage);
+          }
+        }
       }
       if (owner.seen.every(Boolean)) this.group = undefined;
       return true;
@@ -983,10 +997,29 @@ export class AntigravityLogProjection {
         // inbox delivery, such as a task's wake, explains the reply after it.
         if (!record.oversized && !record.content.startsWith(INBOX_MESSAGE))
           return;
-        const preview = summarizeFirstLine(
-          extractAntigravityInboxContent(record.content),
-          120,
-        );
+        const inboxBody = extractAntigravityInboxContent(record.content);
+        const terminalErrorMatch = inboxBody
+          ? BACKGROUND_TASK_TERMINAL_ERROR_RE.exec(inboxBody)
+          : null;
+        if (terminalErrorMatch?.[1]) {
+          const taskResult = this.backgroundTaskResults.get(
+            terminalErrorMatch[1],
+          );
+          const blocks = taskResult?.message?.content;
+          if (
+            Array.isArray(blocks) &&
+            blocks[0] &&
+            typeof blocks[0] === "object" &&
+            (blocks[0] as { type?: unknown }).type === "tool_result"
+          ) {
+            const block = blocks[0] as { content?: string; is_error?: boolean };
+            block.is_error = true;
+            if (typeof block.content === "string") {
+              block.content = `${block.content}\n\n${inboxBody}`;
+            }
+          }
+        }
+        const preview = summarizeFirstLine(inboxBody, 120);
         this.push({
           type: "system",
           subtype: "informational",

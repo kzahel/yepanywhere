@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SlashCommand } from "@yep-anywhere/shared";
+import { isRecord, type SlashCommand } from "@yep-anywhere/shared";
 import {
   type AntigravityAskQuestionOutcome,
   type AntigravityNormalizedAskQuestionInput,
@@ -7,6 +7,7 @@ import {
   normalizeAntigravityAskQuestionInput,
   parseAntigravityAskQuestionAnswers,
 } from "../../sessions/antigravity-ask-question.js";
+import { normalizeAntigravityToolCall } from "../../sessions/antigravity-log-projection.js";
 import {
   type AntigravitySubagentCall,
   formatSpawnAgentResult,
@@ -39,6 +40,37 @@ const LIVE_CALLS = 256;
 const LIVE_TEXT_BYTES = 8 * 1024 * 1024;
 function trimOldest<V>(map: Map<string, V>): void {
   while (map.size > LIVE_CALLS) map.delete(map.keys().next().value!);
+}
+
+function inferAntigravityNativeToolName(
+  update: AntigravityUpdate,
+  rawInput: Record<string, unknown>,
+): string | undefined {
+  if (typeof update.name === "string" && update.name.trim().length > 0) {
+    return update.name.trim();
+  }
+  if (typeof rawInput.CommandLine === "string") return "run_command";
+  if (typeof rawInput.Path === "string") {
+    if (typeof rawInput.Target === "string") return "edit_file";
+    if (typeof rawInput.Content === "string") return "write_file";
+    if (
+      update.kind === "read" ||
+      (typeof update.title === "string" && update.title.startsWith("File "))
+    ) {
+      return "read_file";
+    }
+  }
+  if (typeof rawInput.query === "string" && update.kind === "search") {
+    return "search_web";
+  }
+  if (
+    typeof rawInput.Recipient === "string" &&
+    typeof rawInput.Message === "string"
+  ) {
+    return "send_message";
+  }
+  if (Array.isArray(rawInput.steps)) return "update_steps";
+  return undefined;
 }
 
 /**
@@ -249,8 +281,30 @@ export class AntigravityTranscript {
         const subagentInput = isSubagent
           ? normalizeInvokeSubagentInput(update.rawInput)
           : undefined;
+        const rawInputRecord = isRecord(update.rawInput)
+          ? update.rawInput
+          : undefined;
+        const nativeName =
+          !isSubagent && !askQuestionInput && rawInputRecord
+            ? inferAntigravityNativeToolName(update, rawInputRecord)
+            : undefined;
+        const normalizedTool =
+          nativeName && rawInputRecord
+            ? normalizeAntigravityToolCall(nativeName, rawInputRecord)
+            : undefined;
+        const toolName = isSubagent
+          ? "spawn_agent"
+          : askQuestionInput
+            ? "AskUserQuestion"
+            : normalizedTool
+              ? normalizedTool.name
+              : update.title || "Antigravity tool";
         const normalizedInput =
-          subagentInput ?? askQuestionInput ?? update.rawInput ?? {};
+          subagentInput ??
+          askQuestionInput ??
+          normalizedTool?.input ??
+          update.rawInput ??
+          {};
         if (subagentInput) {
           this.subagents.set(id, {
             toolUseId: id,
@@ -280,11 +334,7 @@ export class AntigravityTranscript {
               {
                 type: "tool_use",
                 id,
-                name: isSubagent
-                  ? "spawn_agent"
-                  : askQuestionInput
-                    ? "AskUserQuestion"
-                    : update.title || "Antigravity tool",
+                name: toolName,
                 input: normalizedInput,
               },
             ],

@@ -81,4 +81,49 @@ describe("AntigravityTranscript", () => {
     expect(next[0]?.uuid).not.toBe(settled?.uuid);
     expect(next[0]?.message?.content).toBe("Next reply");
   });
+
+  it("normalizes live ACP run_command and read_file tool_call updates instead of leaking raw titles into toolName", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+    const longCommand = `python3 - <<'PY'\n${"x".repeat(3000)}\nPY`;
+
+    const bashMessages = transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_bash_1",
+      kind: "execute",
+      title: longCommand,
+      rawInput: {
+        CommandLine: longCommand,
+        WaitMsBeforeAsync: 5000,
+        toolSummary: "Run provenance audit",
+      },
+    });
+    expect(bashMessages).toHaveLength(1);
+    const bashContent = bashMessages[0]?.message?.content;
+    expect(Array.isArray(bashContent)).toBe(true);
+    expect((bashContent as Array<Record<string, unknown>>)[0]).toEqual({
+      type: "tool_use",
+      id: "call_bash_1",
+      name: "Bash",
+      input: {
+        command: longCommand,
+        description: "Run provenance audit",
+      },
+    });
+
+    const readMessages = transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_read_1",
+      kind: "read",
+      title: "File GLOSSARY.agents.md",
+      rawInput: { Path: "/repo/GLOSSARY.agents.md", StartLine: 1, EndLine: 20 },
+    });
+    expect(readMessages).toHaveLength(1);
+    const readContent = readMessages[0]?.message?.content;
+    expect((readContent as Array<Record<string, unknown>>)[0]).toEqual({
+      type: "tool_use",
+      id: "call_read_1",
+      name: "Read",
+      input: { file_path: "/repo/GLOSSARY.agents.md", offset: 1, limit: 20 },
+    });
+  });
 });

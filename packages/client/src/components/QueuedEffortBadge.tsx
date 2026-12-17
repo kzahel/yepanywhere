@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   resolveTurnEffort,
   type EffortLevel,
@@ -14,6 +15,29 @@ export interface QueuedEffortContext {
   normal: ThinkingOption;
   model: ModelInfo;
   provider?: ProviderName;
+}
+
+export function resolveQueuedEffortContext(
+  models: readonly ModelInfo[] | undefined,
+  modelId: string | undefined,
+  normal: ThinkingOption | undefined,
+  provider?: ProviderName,
+): QueuedEffortContext | undefined {
+  if (!modelId || !normal) return undefined;
+  const model = models?.find((candidate) => candidate.id === modelId);
+  return model ? { model, normal, provider } : undefined;
+}
+
+export function useQueuedEffortContext(
+  models: readonly ModelInfo[] | undefined,
+  modelId: string | undefined,
+  normal: ThinkingOption | undefined,
+  provider?: ProviderName,
+): QueuedEffortContext | undefined {
+  return useMemo(
+    () => resolveQueuedEffortContext(models, modelId, normal, provider),
+    [models, modelId, normal, provider],
+  );
 }
 
 export function QueuedEffortBadge({

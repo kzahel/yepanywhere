@@ -186,18 +186,10 @@ function computeCommandElapsedTitle(
   params: CommandElapsedParams,
 ): string | null {
   const elapsed = computeCommandElapsed(params);
-  if (!elapsed) {
-    return null;
-  }
+  if (!elapsed) return null;
   const duration = formatCommandDuration(elapsed.seconds);
-  switch (elapsed.kind) {
-    case "running":
-      return `running for ${duration}`;
-    case "reported":
-      return `took ${duration}`;
-    case "approximate":
-      return `took ~${duration}`;
-  }
+  if (elapsed.kind === "running") return `running for ${duration}`;
+  return elapsed.kind === "reported" ? `took ${duration}` : `took ~${duration}`;
 }
 
 function getCommandPreview(
@@ -630,21 +622,21 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
   const isGrepTool = rendererToolName === "Grep";
   const handleToolNamePointerEnter = useCallback(
     (event: React.PointerEvent<HTMLSpanElement>) => {
-      if (!isBashTool) {
-        return;
-      }
-      setElementTextTooltip(
-        event.currentTarget,
-        computeCommandElapsedTitle({
-          toolInput,
-          structuredResult,
-          status,
-          startTimestampMs,
-          resultTimestampMs,
-          nowMs: Date.now(),
-        }),
-        tooltipMode,
-      );
+      const target = event.currentTarget;
+      const textEl = target.lastElementChild as HTMLElement | null;
+      const tip = isBashTool
+        ? computeCommandElapsedTitle({
+            toolInput,
+            structuredResult,
+            status,
+            startTimestampMs,
+            resultTimestampMs,
+            nowMs: Date.now(),
+          })
+        : textEl && textEl.scrollWidth > textEl.clientWidth
+          ? textEl.textContent
+          : null;
+      setElementTextTooltip(target, tip, tooltipMode);
     },
     [
       isBashTool,
@@ -1266,7 +1258,9 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
               />
             )}
           </span>
-          {prepared.getDisplayName()}
+          <span className={toolLabelStyles.toolNameText}>
+            {prepared.getDisplayName()}
+          </span>
         </span>
 
         {hasInteractiveSummary && canRenderInteractiveSummary ? (

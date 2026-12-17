@@ -5,8 +5,10 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
   min-height: 20px;
   padding: 2px 4px;
+  box-sizing: border-box;
   cursor: pointer;
   border-radius: 2px;
   transition: background-color 0.1s;
@@ -174,6 +176,7 @@
 
 .disclosureAnchor {
   display: inline-block;
+  flex-shrink: 0;
   position: relative;
   width: 0;
   height: 1cap;

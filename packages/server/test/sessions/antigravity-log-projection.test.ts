@@ -1059,4 +1059,48 @@ describe("Antigravity log projection", () => {
     });
     expectEverySplitMatches(records.map(recordOf), whole.messages);
   });
+
+  it("marks a backgrounded run_command tool_result as error when a later SYSTEM_MESSAGE cancels the task", async () => {
+    const records = [
+      user(0, "audit rules"),
+      planner(1, {
+        tool_calls: [
+          {
+            name: "run_command",
+            args: {
+              CommandLine: "python3 slow.py",
+              toolSummary: "Slow audit",
+            },
+          },
+        ],
+      }),
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        created_at: at,
+        content: `Created At: ${at}\nTool is running as a background task with task id: ${ID}/task-2`,
+      },
+      system(3, "SYSTEM_MESSAGE", {
+        content: wrap(
+          `[Message] timestamp=${at} sender=${ID}/task-2 priority=MESSAGE_PRIORITY_LOW content=Task id "${ID}/task-2" was canceled with result:\nTool execution was canceled`,
+        ),
+      }),
+    ];
+    const whole = await project(records);
+    expect(whole.status).toBe("known");
+    if (whole.status !== "known") return;
+    const resultMsg = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:result`,
+    );
+    const block = Array.isArray(resultMsg?.message?.content)
+      ? (resultMsg.message.content[0] as {
+          is_error?: boolean;
+          content?: string;
+        })
+      : undefined;
+    expect(block?.is_error).toBe(true);
+    expect(block?.content).toContain("Tool execution was canceled");
+  });
 });
