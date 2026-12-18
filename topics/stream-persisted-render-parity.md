@@ -532,3 +532,24 @@ printed JSON. See [the association contract](codex-code-mode-render-convergence.
 All positive assertions are ordinary passing tests. Refresh captures in new
 versioned directories; retain old evidence unless retirement is deliberate and
 documented.
+
+### Pi baseline — 2026-12-18
+
+`pi-basic-2026-12-18` adds the real Pi 1.10.0 CLI, launched with YA's
+extension in `--mode rpc` against a disposable workspace and a **scripted local
+OpenAI-compatible model**. Its manifest says `provenance:
+"real-cli-scripted-model"`: pi's process, extension, tools, file edits and
+session writer are real, the model replies are not. Live rows are every agent
+event delivered to `PiRpcClient.subscribe` (the `mapPiEvent` input); native is
+pi's complete session file after two settled turns. Redaction replaces only the
+workspace, the disposable root and the pinned package path in pi's persisted
+system prompt.
+
+Replay reads native through `PiSessionReader` and live through `mapPiEvent`
+(`agent_settled` boundary) with same-uuid snapshots and the Edit patch
+re-commit folded the way the client replaces them. Beyond the shared facts
+(Read, Write, Edit, Bash success/failure, continuation Read), the Pi tests
+require every native line to satisfy `PiSessionEntrySchema` and the live and
+cold paths to produce identical item ids (`yaMessageId`,
+`pi-tool-result-*`, tool call ids). Compaction, steering, permission prompts
+and cold resume are outside this capture.

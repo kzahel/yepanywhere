@@ -1,0 +1,124 @@
+{
+  "provider": "pi",
+  "sessionId": "01a28b51-5832-77a8-bdea-4d022492ec18",
+  "projectPath": "/fixture/project",
+  "provenance": "real-cli-scripted-model",
+  "nativeRecords": 20,
+  "liveRecords": 133,
+  "capturedAt": "2026-12-18",
+  "platform": "linux x64",
+  "yaCommit": "6ef6c7ea76d7150054f48158a1991918a7a461f3",
+  "providerVersion": "1.10.0",
+  "sdkVersion": null,
+  "model": "owned/m1 (scripted local OpenAI-compatible chat server)",
+  "effort": "medium",
+  "seam": "PiRpcClient.subscribe agent events -> mapPiEvent",
+  "requests": [
+    {
+      "message": "This is a disposable fixture capture. Work only in this directory. First say \"Starting fixture work.\" Read notes.txt, then create pi-result.txt containing exactly \"alpha beta\\n\" with the write tool, then use the edit tool to change it to \"alpha beta gamma\\n\". Run a shell command that prints FIXTURE_OK, then run a separate shell command that prints FIXTURE_FAILURE to stderr and exits with code 7. The failure is intentional; do not retry it. End with exactly \"Fixture complete: read, write, edit, success, failure.\"",
+      "provider": "pi",
+      "model": "owned/m1",
+      "thinking": "medium"
+    },
+    {
+      "message": "Read pi-result.txt again using a tool. Do not change anything or use other tools. Then reply exactly \"Continuation verified.\""
+    }
+  ],
+  "expected": {
+    "userMessages": 2,
+    "finalTexts": [
+      "Fixture complete: read, write, edit, success, failure.",
+      "Continuation verified."
+    ],
+    "tools": [
+      {
+        "name": "Read",
+        "status": "complete",
+        "resultIncludes": {
+          "native": "alpha",
+          "live": "alpha"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      },
+      {
+        "name": "Write",
+        "status": "complete",
+        "resultIncludes": {
+          "native": "Successfully wrote",
+          "live": "Successfully wrote"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      },
+      {
+        "name": "Edit",
+        "status": "complete",
+        "resultIncludes": {
+          "native": "Successfully replaced",
+          "live": "Successfully replaced"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      },
+      {
+        "name": "Bash",
+        "status": "complete",
+        "resultIncludes": {
+          "native": "FIXTURE_OK",
+          "live": "FIXTURE_OK"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      },
+      {
+        "name": "Bash",
+        "status": "error",
+        "resultIncludes": {
+          "native": "FIXTURE_FAILURE",
+          "live": "FIXTURE_FAILURE"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      },
+      {
+        "name": "Read",
+        "status": "complete",
+        "resultIncludes": {
+          "native": "alpha beta gamma",
+          "live": "alpha beta gamma"
+        },
+        "display": {
+          "native": "rich",
+          "live": "rich"
+        }
+      }
+    ]
+  },
+  "captureScope": {
+    "native": "Complete pi session file at the checkpoint after both user messages settled (get_state sessionFile), before process shutdown; no fork or compaction sidecars.",
+    "live": "Every pi RPC stdout line delivered to PiRpcClient.subscribe listeners (agent events), in order; RPC responses and extension_ui_request lines are outside this capture. No YA server or browser subscriber was attached.",
+    "redactions": "Literal substitutions only: disposable workspace -> /fixture/project, disposable root -> /fixture, pinned pi package install path (in pi's persisted system prompt docs section) -> /fixture/pi-coding-agent. Field names, IDs, yaMessageId values, tool call IDs, timestamps, order and tool joins preserved.",
+    "limitations": [
+      "Model replies are scripted by a local OpenAI-compatible chat-completions stub; pi's process, extension, tools, file edits and session writer are real.",
+      "Turn boundary uses agent_settled, as pi.ts selects for pi >= 0.80.4.",
+      "No cold provider resume/fork, compaction, steering, permission bridge, media, subagent, disconnect or transport/auth replay.",
+      "Adapter replay does not feed snapshots through the browser streaming reducer; user prompts come from pi.ts, not mapPiEvent, so live replay has no user rows."
+    ],
+    "observations": [
+      "Pi 1.10 persists its system prompt as a role=system message entry with sections and toolsAdded; PiSessionReader does not render it.",
+      "YA's extension stamps yaMessageId on every assistant message_start/message_end and the saved entry; live and native assistant ids therefore match.",
+      "Edit results carry details.diff and details.patch; the failed bash result is isError=true with 'Command exited with code 7'."
+    ]
+  }
+}

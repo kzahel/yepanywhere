@@ -16,8 +16,13 @@ import {
   convertNotificationToSDKMessages,
   createLiveEventState,
 } from "../../src/sdk/providers/codex-live-event-conversion.js";
+import {
+  createPiStreamState,
+  mapPiEvent,
+} from "../../src/sdk/providers/pi-event-mapping.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import {
   runPersistedPipeline,
   runStreamPipeline,
@@ -27,10 +32,12 @@ export const captureRoot = fileURLToPath(
   new URL("../fixtures/captured/", import.meta.url),
 );
 const manifestSchema = z.object({
-  provider: z.enum(["claude", "codex"]),
+  provider: z.enum(["claude", "codex", "pi"]),
   sessionId: z.string().uuid(),
   projectPath: z.literal("/fixture/project"),
-  provenance: z.literal("sanitized-real-capture"),
+  // A real CLI driven by a scripted local model server is labelled as such:
+  // the provider loop, tools and files are real, the model replies are not.
+  provenance: z.enum(["sanitized-real-capture", "real-cli-scripted-model"]),
   capturedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   platform: z.string().min(1),
   yaCommit: z.string().regex(/^[0-9a-f]{40}$/),
@@ -103,28 +110,44 @@ export async function loadCapture(name: string, root = captureRoot) {
 }
 export type Capture = Awaited<ReturnType<typeof loadCapture>>;
 
+function nativeLayout(capture: Capture, directory: string) {
+  const { provider, sessionId, capturedAt } = capture.manifest;
+  const sessionsDir = join(directory, "sessions");
+  if (provider === "claude")
+    return {
+      file: join(sessionsDir, `${sessionId}.jsonl`),
+      reader: new ClaudeSessionReader({ sessionDir: sessionsDir }),
+    };
+  if (provider === "pi")
+    return {
+      // Pi's own layout: one directory per encoded cwd, `<ts>_<id>.jsonl`.
+      file: join(
+        sessionsDir,
+        "--fixture-project--",
+        `${capturedAt}T00-00-00-000Z_${sessionId}.jsonl`,
+      ),
+      reader: new PiSessionReader({ sessionsDir }),
+    };
+  return {
+    file: join(
+      sessionsDir,
+      "2026",
+      "09",
+      "12",
+      `rollout-2026-09-12T00-00-00-${sessionId}.jsonl`,
+    ),
+    reader: new CodexSessionReader({
+      sessionsDir,
+      dataDir: join(directory, "data"),
+    }),
+  };
+}
+
 /** Cold reads use only the declared recording, in disposable reader storage. */
 export async function replayNative(capture: Capture) {
   const directory = await mkdtemp(join(tmpdir(), "ya-captured-reader-"));
   const { provider, sessionId, projectPath } = capture.manifest;
-  const sessionsDir = join(directory, "sessions");
-  const file =
-    provider === "claude"
-      ? join(sessionsDir, `${sessionId}.jsonl`)
-      : join(
-          sessionsDir,
-          "2026",
-          "09",
-          "12",
-          `rollout-2026-09-12T00-00-00-${sessionId}.jsonl`,
-        );
-  const reader =
-    provider === "claude"
-      ? new ClaudeSessionReader({ sessionDir: sessionsDir })
-      : new CodexSessionReader({
-          sessionsDir,
-          dataDir: join(directory, "data"),
-        });
+  const { file, reader } = nativeLayout(capture, directory);
   try {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(
@@ -144,6 +167,40 @@ export async function replayNative(capture: Capture) {
   }
 }
 
+/** The unfolded SDKMessages production `mapPiEvent` emits for a Pi capture. */
+export function mapPiCaptureEvents(
+  capture: Capture,
+  end = capture.live.length,
+) {
+  // Pi 1.10 ends a YA turn at `agent_settled` (0.80.4+), as pi.ts selects.
+  const stream = createPiStreamState("agent_settled");
+  const now = Date.parse(`${capture.manifest.capturedAt}T00:00:00.000Z`);
+  return capture.live
+    .slice(0, end)
+    .flatMap((row) =>
+      mapPiEvent(
+        z.object({ type: z.string() }).passthrough().parse(row),
+        capture.manifest.sessionId,
+        stream,
+        () => now,
+      ),
+    ) as unknown as Array<Record<string, unknown>>;
+}
+
+/**
+ * Pi publishes `_isStreaming` snapshots, a commit, and (for tools whose result
+ * carries input detail, e.g. Edit's patch) a re-emitted commit, all under one
+ * deterministic uuid. The client replaces a row with the same uuid in place;
+ * keep the latest copy at its first position, as that replacement does.
+ */
+export function foldPiSnapshots(
+  messages: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const latest = new Map<unknown, Record<string, unknown>>();
+  for (const message of messages) latest.set(message.uuid ?? message, message);
+  return [...latest.values()];
+}
+
 /** Replay the actual adapter input, not an SDKMessage reconstructed from UI data.
  * This deliberately does not claim to exercise the provider RPC/session loop.
  */
@@ -160,6 +217,10 @@ export async function replayLive(capture: Capture, end = capture.live.length) {
       ),
     );
   }
+  if (capture.manifest.provider === "pi")
+    return await runStreamPipeline(
+      foldPiSnapshots(mapPiCaptureEvents(capture, end)),
+    );
   const state = createLiveEventState();
   const usage = new Map();
   return await runStreamPipeline(

@@ -20,10 +20,10 @@ export class PiProvider implements Provider {
 
   readonly metadata: ProviderMetadata = {
     description:
-      "Mario Zechner's provider-agnostic coding agent, driven headless via `pi --mode rpc`. Bring-your-own keys across many model providers.",
+      "Mario Zechner's provider-agnostic coding agent, driven headless via `pi --mode rpc`. Bring-your-own keys across many model providers, with live model/effort controls, mid-turn steering, permission modes, compaction, and the Yep Anywhere agent API and Machine Control.",
     limitations: [
       "Requires the pi CLI to be installed",
-      "Some provider-specific controls are still rough-draft compared with the pi TUI",
+      "Local sessions only — remote SSH executors and session sandboxes are not supported",
     ],
     website: "https://github.com/earendil-works/pi",
     cliName: "pi",
