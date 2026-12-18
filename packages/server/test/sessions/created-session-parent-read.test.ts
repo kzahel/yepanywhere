@@ -7,7 +7,10 @@ import {
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
-import { PRINCIPAL_VARIABLE, type Principal } from "../../src/auth/principal.js";
+import {
+  PRINCIPAL_VARIABLE,
+  type Principal,
+} from "../../src/auth/principal.js";
 import type {
   ApiCreator,
   ApiReceipt,
@@ -102,9 +105,14 @@ it("batches unique local creators, excludes peer namespaces and ambiguity, and s
   recordCreation(database, "r3", "child-3", localCreator(database, "parent-b"));
   // More anchors than one bulk read holds.
   const bulk = Array.from({ length: 70 }, (_, i) => `bulk-${i}`);
-  bulk.forEach((child, i) =>
-    recordCreation(database, `b${i}`, child, localCreator(database, "parent-b")),
-  );
+  bulk.forEach((child, i) => {
+    recordCreation(
+      database,
+      `b${i}`,
+      child,
+      localCreator(database, "parent-b"),
+    );
+  });
   // A peer's session id equal to a local id names a different session.
   recordCreation(database, "peer", "child-peer", {
     serverId: "remote-server",
