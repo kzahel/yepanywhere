@@ -699,6 +699,14 @@ YA follows these moves:
   A running process keeps accepting input, and a retained hosted worker is
   still claimed by its session after a server reload (a Provider Host started
   before this change still requires the launch-time folder).
+- **Directory spelling.** New and resumed local Claude sessions launch from
+  the physical project path. New session bindings use that same path to
+  locate Claude's transcript folder. Listing repairs an older binding whose
+  folder spelling resolves to the exact same physical folder in the same
+  store. The folder must hold the store's only transcript for that id, as a
+  regular file with the exact native filename. A link or second copy cannot
+  authorize the repair. The public id and saved project stay the same, and
+  no `relocated` record is required because the file stayed in place.
 - **Resume.** Without a selector (no `CLAUDE_CONFIG_DIR`), resuming from a
   directory whose folder is not the bound folder proceeds only when the bound
   file is the store's only copy of the session, counting folders reached

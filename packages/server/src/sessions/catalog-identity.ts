@@ -144,9 +144,10 @@ export async function projectCatalogIdentityResult(
   // A followed Claude move leaves earlier projections of the old folder.
   for (const row of nativeRows)
     if (
+      identities &&
       row.catalogFamily === "claude" &&
       row.nativeStorageScope &&
-      claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+      claudeBindingLeft(identities, row.nativeStorageScope, row.sessionId)
     )
       cached?.delete(row);
   const rows = nativeRows.map(
@@ -207,7 +208,7 @@ export async function projectCatalogIdentityResult(
     };
     const candidates: DiscoveredSessionIdentity[] = [];
     const positions: number[] = [];
-    // Conflicting observations: followed as Claude moves, or withheld.
+    // Conflicting observations need filesystem proof before a Claude rebind.
     const relocations: Array<{ position: number; native: NativeSessionRef }> =
       [];
     // After an await, a binding may have landed since the batch read; later
@@ -329,11 +330,9 @@ export async function projectCatalogIdentityResult(
       else if (identity) project(position, identity);
       else excluded.add(position);
     }
-    // A conflict is usually Claude having moved a bound transcript into a
-    // worktree's folder or back; only a verified move is followed.
     for (const { position, native } of relocations) {
       const row = nativeRows[position]!;
-      const moved = await followClaudeRelocation(row, native, identities);
+      const moved = await followClaudeRelocation(native, identities, signal);
       if (signal?.aborted) return { rows: [], conflicts };
       if (moved) project(position, moved);
       else {
@@ -347,7 +346,7 @@ export async function projectCatalogIdentityResult(
         if (
           row.catalogFamily === "claude" &&
           row.nativeStorageScope &&
-          claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+          claudeBindingLeft(identities, row.nativeStorageScope, row.sessionId)
         ) {
           cached.delete(row);
           excluded.add(position);

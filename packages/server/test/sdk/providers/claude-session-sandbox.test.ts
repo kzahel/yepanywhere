@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeProvider } from "../../../src/sdk/providers/claude.js";
 import {
@@ -123,7 +123,7 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
       );
 
       const session = await new ClaudeProvider().startSession({
-        cwd: projectPath,
+        cwd: projectPath + sep,
         resumeSessionId,
         sessionSandbox,
       });
@@ -140,6 +140,7 @@ describe("Claude sandboxed launch", { timeout: 20_000 }, () => {
       expect(query).toHaveBeenLastCalledWith(
         expect.objectContaining({
           options: expect.objectContaining({
+            cwd: sessionSandbox.projectPath,
             strictMcpConfig: true,
             mcpServers: {},
             settings: expect.objectContaining({

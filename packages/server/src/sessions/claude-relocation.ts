@@ -1,5 +1,5 @@
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fromUrlProjectId, type NativeSessionRef } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
 import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
@@ -7,7 +7,6 @@ import type {
   SessionIdentity,
   SessionIdentityStore,
 } from "./SessionIdentityStore.js";
-import type { SessionCatalogRow } from "./catalog-types.js";
 
 /*
  * Claude Code keeps one transcript per session in the projects-store folder
@@ -52,6 +51,28 @@ async function claudeTranscriptFolders(
   return folders.filter((_, index) => held[index]);
 }
 
+/** A spelling alias must name a real directory entry in the same store. */
+async function isClaudeScopeAlias(bound: string, observed: string) {
+  if (bound === observed || dirname(bound) !== dirname(observed)) return false;
+  const [previous, physical] = await Promise.all([
+    lstat(resolve(bound)),
+    realpath(bound),
+  ]).catch(() => []);
+  return previous?.isDirectory() === true && physical === observed;
+}
+
+async function inspectClaudeTranscript(scope: string, nativeId: string) {
+  const name = `${nativeId}.jsonl`;
+  const file = await lstat(join(scope, name)).catch(() => undefined);
+  if (!file?.isFile()) return { reason: "transcript-not-a-regular-file" };
+  if ((await realpath(scope).catch(() => undefined)) !== scope)
+    return { reason: "observed-scope-not-physical" };
+  // A case-insensitive stat can succeed even when the stored name differs.
+  const names = await readdir(scope).catch(() => undefined);
+  if (!names?.includes(name)) return { reason: "transcript-filename-mismatch" };
+  return { file };
+}
+
 /**
  * Refuse a selector-free resume unless the bound file is the only copy of the
  * session in its store, so Claude's id search can resolve to nothing else.
@@ -60,13 +81,17 @@ export async function assertSoleClaudeTranscript(
   scope: string,
   nativeId: string,
 ): Promise<void> {
-  const folders: string[] = await claudeTranscriptFolders(
-    dirname(scope),
-    nativeId,
-  ).catch(() => []);
-  if (folders.length !== 1 || folders[0] !== scope)
+  const physical = await realpath(scope).catch(() => undefined);
+  const verified =
+    physical !== undefined &&
+    (scope === physical || (await isClaudeScopeAlias(scope, physical))) &&
+    (await inspectClaudeTranscript(physical, nativeId)).file !== undefined;
+  const folders = verified
+    ? await claudeTranscriptFolders(dirname(physical), nativeId).catch(() => [])
+    : [];
+  if (folders.length !== 1 || folders[0] !== physical)
     throw new Error(
-      folders.includes(scope)
+      physical && folders.includes(physical)
         ? "Claude native source cannot be addressed by the native project selector or cwd: another copy of this session's transcript exists"
         : "Claude native source cannot be addressed by the native project selector or cwd: the bound transcript is missing",
     );
@@ -210,49 +235,44 @@ async function transcriptRelocationRefusal(
   return "relocation-outside-saved-project";
 }
 
-/**
- * Why `observed` is not the bound session's transcript after a Claude move.
- * Undefined means it is: the bound file is gone, `observed` holds the only
- * copy in the same store as a regular file, and the session's latest
- * relocation record names its directory as the saved project or a worktree
- * Claude recorded for it.
- */
-async function claudeRelocationRefusal(
+/** Prove a physical scope alias or a transcript move within one store. */
+async function proveClaudeRelocation(
   bound: NativeSessionRef,
   observed: NativeSessionRef,
   savedProjectPath: string,
-): Promise<string | undefined> {
+): Promise<{ kind: "scope-alias" | "move" } | { reason: string }> {
   const root = dirname(observed.storageScope);
-  if (
-    bound.family !== "claude" ||
-    observed.family !== "claude" ||
-    bound.id !== observed.id ||
-    bound.storageScope === observed.storageScope ||
-    dirname(bound.storageScope) !== root
-  )
-    return "not-a-same-store-move";
-  if (await present(join(bound.storageScope, `${bound.id}.jsonl`)))
-    return "bound-transcript-present";
+  const boundPresent = await present(
+    join(bound.storageScope, `${bound.id}.jsonl`),
+  );
+  const alias =
+    boundPresent &&
+    (await isClaudeScopeAlias(bound.storageScope, observed.storageScope));
+  if (boundPresent && !alias) return { reason: "bound-transcript-present" };
   const scanKey = `${root}\0${observed.id}`;
   const scannedAt = ambiguousScans.get(scanKey);
   if (
     scannedAt !== undefined &&
     Date.now() - scannedAt < AMBIGUOUS_SCAN_REUSE_MS
   )
-    return "transcript-copies-ambiguous";
+    return { reason: "transcript-copies-ambiguous" };
   const folders = await claudeTranscriptFolders(root, observed.id).catch(
     () => undefined,
   );
   if (folders?.length !== 1 || folders[0] !== observed.storageScope) {
     if (ambiguousScans.size >= AMBIGUOUS_SCAN_LIMIT) ambiguousScans.clear();
     ambiguousScans.set(scanKey, Date.now());
-    return "transcript-copies-ambiguous";
+    return { reason: "transcript-copies-ambiguous" };
   }
   ambiguousScans.delete(scanKey);
-  const file = await lstat(
-    join(observed.storageScope, `${observed.id}.jsonl`),
-  ).catch(() => undefined);
-  if (!file?.isFile()) return "transcript-not-a-regular-file";
+  const transcript = await inspectClaudeTranscript(
+    observed.storageScope,
+    observed.id,
+  );
+  if (!transcript.file) return { reason: transcript.reason };
+  if (alias) return { kind: "scope-alias" };
+
+  const { file } = transcript;
   const key = JSON.stringify([
     observed.storageScope,
     observed.id,
@@ -269,7 +289,8 @@ async function claudeRelocationRefusal(
     verdict = transcriptRelocationRefusal(observed, savedProjectPath);
     transcriptVerdicts.set(key, verdict);
   }
-  return verdict;
+  const reason = await verdict;
+  return reason ? { reason } : { kind: "move" };
 }
 
 /** Bindings of this Claude native id in other folders of the same store. */
@@ -292,12 +313,16 @@ function sameStoreClaims(
  * Folders a followed binding has left, per native id. A cached projection of
  * a row observed there before the move names the old file and is dropped.
  */
-const movedAway = new Set<string>();
+const movedAway = new WeakMap<SessionIdentityStore, Set<string>>();
 const MOVED_AWAY_LIMIT = 1024;
 
 /** Whether a followed binding of `nativeId` has left `scope`. */
-export function claudeBindingLeft(scope: string, nativeId: string) {
-  return movedAway.size > 0 && movedAway.has(`${scope}\0${nativeId}`);
+export function claudeBindingLeft(
+  identities: SessionIdentityStore,
+  scope: string,
+  nativeId: string,
+) {
+  return movedAway.get(identities)?.has(`${scope}\0${nativeId}`) ?? false;
 }
 
 /** Withheld observations already logged, so a re-read does not repeat them. */
@@ -306,14 +331,14 @@ const REPORTED_WITHHELD_LIMIT = 1024;
 
 /** Log a withheld catalogue observation once per row, binding and reason. */
 function reportWithheldObservation(
-  row: Readonly<SessionCatalogRow>,
+  observed: NativeSessionRef,
   reason: string,
   boundScopes: readonly string[],
 ) {
   const key = JSON.stringify([
-    row.catalogFamily,
-    row.nativeStorageScope,
-    row.sessionId,
+    observed.family,
+    observed.storageScope,
+    observed.id,
     reason,
     boundScopes,
   ]);
@@ -324,9 +349,9 @@ function reportWithheldObservation(
   getLogger().warn(
     {
       event: "session_identity_observation_withheld",
-      family: row.catalogFamily,
-      nativeSessionId: row.sessionId,
-      observedScope: row.nativeStorageScope,
+      family: observed.family,
+      nativeSessionId: observed.id,
+      observedScope: observed.storageScope,
       boundScopes,
       reason,
     },
@@ -334,57 +359,71 @@ function reportWithheldObservation(
   );
 }
 
-/**
- * Rebind a conflicting Claude observation to its session when Claude moved
- * the bound transcript there. Anything unverified stays withheld and logged.
- */
+/** Rebind a conflicting observation after proving a Claude move or scope alias. */
 export async function followClaudeRelocation(
-  row: Readonly<SessionCatalogRow>,
   observed: NativeSessionRef,
-  identities: Pick<
-    SessionIdentityStore,
-    "lookupViewerNative" | "relocateNative"
-  >,
+  identities: SessionIdentityStore,
+  signal?: AbortSignal,
 ): Promise<SessionIdentity | undefined> {
+  if (signal?.aborted) return undefined;
   const claims =
-    row.catalogFamily === "claude" ? sameStoreClaims(identities, observed) : [];
+    observed.family === "claude" ? sameStoreClaims(identities, observed) : [];
   const boundScopes = claims.map((identity) => identity.native!.storageScope);
   const bound = claims.length === 1 ? claims[0] : undefined;
-  const reason =
-    row.catalogFamily !== "claude"
-      ? "identity-conflict"
-      : !bound
+  if (!bound?.native) {
+    reportWithheldObservation(
+      observed,
+      observed.family === "claude"
         ? "no-single-bound-session"
-        : await claudeRelocationRefusal(
-            bound.native!,
-            observed,
-            fromUrlProjectId(bound.projectId),
-          );
-  if (reason || !bound) {
-    reportWithheldObservation(row, reason ?? "identity-conflict", boundScopes);
+        : "identity-conflict",
+      boundScopes,
+    );
     return undefined;
   }
-  // Claude may have moved the file again while it was read. A move that
-  // lands between this check and the update is followed back on a later read.
-  const stillMoved =
-    (await present(join(observed.storageScope, `${observed.id}.jsonl`))) &&
-    !(await present(join(bound.native!.storageScope, `${observed.id}.jsonl`)));
-  const moved = stillMoved
-    ? identities.relocateNative(bound.sessionId, bound.native!, observed)
+  const previous = bound.native;
+  const proof = await proveClaudeRelocation(
+    previous,
+    observed,
+    fromUrlProjectId(bound.projectId),
+  );
+  if (signal?.aborted) return undefined;
+  if ("reason" in proof) {
+    reportWithheldObservation(observed, proof.reason, boundScopes);
+    return undefined;
+  }
+  // Claude may have moved the source again while YA read the proof.
+  const stillMatches =
+    (await inspectClaudeTranscript(observed.storageScope, observed.id)).file &&
+    (proof.kind === "scope-alias"
+      ? await isClaudeScopeAlias(previous.storageScope, observed.storageScope)
+      : !(await present(join(previous.storageScope, `${previous.id}.jsonl`))));
+  if (signal?.aborted) return undefined;
+  const moved = stillMatches
+    ? identities.relocateNative(bound.sessionId, previous, observed)
     : undefined;
   if (moved) {
-    if (movedAway.size >= MOVED_AWAY_LIMIT) movedAway.clear();
-    movedAway.add(`${bound.native!.storageScope}\0${observed.id}`);
-    movedAway.delete(`${observed.storageScope}\0${observed.id}`);
+    let departed = movedAway.get(identities);
+    if (!departed) {
+      departed = new Set();
+      movedAway.set(identities, departed);
+    }
+    if (departed.size >= MOVED_AWAY_LIMIT) departed.clear();
+    departed.add(`${previous.storageScope}\0${observed.id}`);
+    departed.delete(`${observed.storageScope}\0${observed.id}`);
     getLogger().info(
       {
-        event: "claude_transcript_relocation_followed",
+        event:
+          proof.kind === "scope-alias"
+            ? "claude_transcript_scope_canonicalized"
+            : "claude_transcript_relocation_followed",
         sessionId: bound.sessionId,
-        fromScope: bound.native!.storageScope,
+        fromScope: previous.storageScope,
         toScope: observed.storageScope,
       },
-      "Followed Claude's move of a session transcript",
+      proof.kind === "scope-alias"
+        ? "Canonicalized a Claude session transcript folder"
+        : "Followed Claude's move of a session transcript",
     );
-  } else reportWithheldObservation(row, "binding-changed", boundScopes);
+  } else reportWithheldObservation(observed, "binding-changed", boundScopes);
   return moved;
 }

@@ -14,6 +14,7 @@ import {
 import {
   resolveNativeSessionRef,
   selectStoredIdentity,
+  SessionIdentityConflict,
   type SessionIdentityStore,
   type SessionIdentityLookup,
   type DiscoveredSessionIdentity,
@@ -37,6 +38,7 @@ import { GrokSessionReader } from "./grok-reader.js";
 import { OPENCODE_STORAGE_DIR } from "./opencode-reader.js";
 import { PiSessionReader } from "./pi-reader.js";
 import { ClaudeSessionReader } from "./reader.js";
+import { followClaudeRelocation } from "./claude-relocation.js";
 import type { SummaryParserWorkerMode } from "./summary-parser-worker-protocol.js";
 import {
   type GetSessionSummaryOptions,
@@ -311,11 +313,21 @@ async function publicSessionSummaries<T extends SessionListSummary>(
   }
   if (deps.signal?.aborted) return [];
   const result = [...sessions];
-  for (const [index, identity] of store
-    .adoptDiscoveredBatch(candidates)
-    .entries()) {
+  const observations = isClaudeProviderName(source.provider)
+    ? store.observeDiscoveredBatch(candidates)
+    : store.adoptDiscoveredBatch(candidates);
+  for (const [index, observation] of observations.entries()) {
     const position = positions[index]!;
-    if (!identity) {
+    const identity =
+      observation instanceof SessionIdentityConflict
+        ? await followClaudeRelocation(
+            candidates[index]!.native,
+            store,
+            deps.signal,
+          )
+        : observation;
+    if (deps.signal?.aborted) return [];
+    if (!identity || identity.projectId !== sessions[position]!.projectId) {
       excluded.add(position);
       continue;
     }
