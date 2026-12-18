@@ -646,26 +646,36 @@ nativeDisplayCases.push({
   text: "contract content",
 });
 
-import { PiProvider } from "../../src/sdk/providers/pi.js";
+import {
+  createPiStreamState,
+  mapPiEvent,
+} from "../../src/sdk/providers/pi-event-mapping.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 async function runPiPair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
-  const provider = new PiProvider();
-  const state: Parameters<PiProvider["mapEvent"]>[2] = {
-    currentAssistantId: null,
-    text: "",
-    thinking: "",
-    runUsage: null,
-    runCostUsd: null,
-    terminalEvent: "agent_settled",
-    turnError: null,
-    toolStates: new Map(),
-  };
+  const state = createPiStreamState("agent_settled");
   const output = {
     content: [{ type: "text", text: "Contract text output" }],
     details: { exitCode: 0 },
   };
+  // pi commits the assistant message holding the call before running it.
   const messages = [
+    { type: "message_start", message: { role: "assistant" } },
+    {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        timestamp,
+        content: [
+          {
+            type: "toolCall",
+            id: callId,
+            name: fixture.nativeName,
+            arguments: fixture.input,
+          },
+        ],
+      },
+    },
     {
       type: "tool_execution_start",
       toolName: fixture.nativeName,
@@ -679,7 +689,7 @@ async function runPiPair(fixture: NativeDisplayCase) {
       result: output,
       isError: false,
     },
-  ].flatMap((event) => provider["mapEvent"](event, "display-corpus", state));
+  ].flatMap((event) => mapPiEvent(event, "display-corpus", state));
   const reader = new PiSessionReader();
   const toolStates: Parameters<PiSessionReader["mapNode"]>[2] = new Map();
   const nodes = [

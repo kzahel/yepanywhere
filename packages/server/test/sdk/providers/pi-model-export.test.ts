@@ -94,6 +94,22 @@ describe("pi model registry export", () => {
     ).toEqual(HAND_WRITTEN);
   });
 
+  it("creates pi's agent directory when pi has not run yet", async () => {
+    agentDir = join(agentDir, "not-yet", "agent");
+
+    const result = await syncPiModelExport({
+      services: [service()],
+      enabled: true,
+      models: new Map([["vllm", [model]]]),
+      agentDir,
+    });
+
+    expect(result.changed).toBe(true);
+    expect(Object.keys((await readRegistry()).providers as object)).toEqual([
+      "ya-vllm",
+    ]);
+  });
+
   it("withdraws its providers when the export is switched off", async () => {
     const models = new Map([["vllm", [model]]]);
     await syncPiModelExport({

@@ -1,7 +1,17 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import type { UrlProjectId } from "@yep-anywhere/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StreamAugmenter } from "../../../src/augments/index.js";
+import { PiSessionReader } from "../../../src/sessions/pi-reader.js";
+import { createSessionSubscription } from "../../../src/subscriptions.js";
+import type { Process } from "../../../src/supervisor/Process.js";
+import type { ProcessEvent } from "../../../src/supervisor/types.js";
+import { transcriptMessages } from "../../sessions/provider-session-fixtures.js";
 import { MessageQueue } from "../../../src/sdk/messageQueue.js";
 import { PI_EFFORT_RETRY_COMMAND } from "../../../src/sdk/providers/pi-effort-retry.js";
 import {
@@ -13,47 +23,33 @@ import {
   loweredEffortForRejection,
   piVersionUsesAgentSettled,
 } from "../../../src/sdk/providers/pi.js";
+import {
+  createPiStreamState,
+  mapPiEvent,
+} from "../../../src/sdk/providers/pi-event-mapping.js";
+import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 
 type PiEvent = { type: string; [key: string]: unknown };
 
-const originalPiExecutable = process.env.PI_EXECUTABLE;
+const originalPiEnv = {
+  PI_EXECUTABLE: process.env.PI_EXECUTABLE,
+  PI_PATH: process.env.PI_PATH,
+};
 
 afterEach(() => {
-  if (originalPiExecutable === undefined) {
-    delete process.env.PI_EXECUTABLE;
-  } else {
-    process.env.PI_EXECUTABLE = originalPiExecutable;
+  for (const [name, value] of Object.entries(originalPiEnv)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
   }
 });
 
-function makeStream(terminalEvent: "agent_end" | "agent_settled") {
-  return {
-    currentAssistantId: null,
-    text: "",
-    thinking: "",
-    runUsage: null,
-    runCostUsd: null,
-    terminalEvent,
-    turnError: null,
-    toolStates: new Map(),
-  };
-}
-
-function mapPiEvent(
-  provider: PiProvider,
-  event: PiEvent,
-  sessionId: string,
-  stream: ReturnType<typeof makeStream>,
+function eventMapper(
+  terminalEvent: "agent_end" | "agent_settled",
+  sessionId = "pi-session",
 ) {
-  const privateProvider = provider as unknown as {
-    mapEvent(
-      event: PiEvent,
-      sessionId: string,
-      stream: ReturnType<typeof makeStream>,
-    ): unknown[];
-  };
-  return privateProvider.mapEvent(event, sessionId, stream);
+  const stream = createPiStreamState(terminalEvent);
+  return (event: PiEvent) => mapPiEvent(event, sessionId, stream);
 }
 
 describe("PiProvider event mapping", () => {
@@ -74,10 +70,7 @@ describe("PiProvider event mapping", () => {
   });
 
   it("waits for agent_settled before completing a YA turn", () => {
-    const provider = new PiProvider();
-    const stream = makeStream("agent_settled");
-    const mapEvent = (event: PiEvent) =>
-      mapPiEvent(provider, event, "pi-session", stream);
+    const mapEvent = eventMapper("agent_settled");
 
     expect(
       mapEvent({
@@ -118,10 +111,7 @@ describe("PiProvider event mapping", () => {
   });
 
   it("reports every model request of the run on its result, not the last", () => {
-    const provider = new PiProvider();
-    const stream = makeStream("agent_settled");
-    const mapEvent = (event: PiEvent) =>
-      mapPiEvent(provider, event, "pi-session", stream);
+    const mapEvent = eventMapper("agent_settled");
 
     // A tool round makes a second request; both are charged.
     mapEvent({
@@ -163,10 +153,7 @@ describe("PiProvider event mapping", () => {
   });
 
   it("keeps agent_end as the legacy pre-0.80.4 boundary", () => {
-    const provider = new PiProvider();
-    const stream = makeStream("agent_end");
-    const mapEvent = (event: PiEvent) =>
-      mapPiEvent(provider, event, "legacy-pi-session", stream);
+    const mapEvent = eventMapper("agent_end", "legacy-pi-session");
 
     expect(mapEvent({ type: "agent_settled" })).toEqual([]);
     expect(mapEvent({ type: "agent_end", willRetry: false })).toEqual([
@@ -220,6 +207,7 @@ describe("thinking level a rejected pi turn retries at", () => {
 function refusingPiProcess(options: {
   extensionLoaded: boolean;
   commandFails?: boolean;
+  refusal?: string;
 }) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -277,7 +265,8 @@ function refusingPiProcess(options: {
           message: {
             role: "assistant",
             stopReason: "error",
-            errorMessage: VLLM_REFUSAL,
+            errorMessage: options.refusal ?? VLLM_REFUSAL,
+            content: [],
           },
         });
       } else {
@@ -308,6 +297,8 @@ function refusingPiProcess(options: {
 
 async function runRefusedTurn(
   pi: ReturnType<typeof refusingPiProcess>,
+  options: Partial<StartSessionOptions> = { effort: "high" },
+  piThinkingLevel?: string,
 ): Promise<SDKMessage[]> {
   const provider = new PiProvider();
   const queue = new MessageQueue();
@@ -323,9 +314,10 @@ async function runRefusedTurn(
     "pi-session",
     queue,
     abort.signal,
-    { cwd: "/tmp", effort: "high" },
+    { cwd: "/tmp", ...options },
     { lastRawProviderEventAt: null, lastRawProviderEventSource: null },
     "agent_settled",
+    piThinkingLevel,
   );
   const yielded: SDKMessage[] = [];
   for await (const message of run) {
@@ -337,7 +329,14 @@ async function runRefusedTurn(
 }
 
 function textOf(message: SDKMessage | undefined): string {
-  return String(message?.message?.content ?? "");
+  const content = message?.message?.content;
+  if (!Array.isArray(content)) return String(content ?? "");
+  return content.map((block) => block.text ?? "").join("");
+}
+
+/** What a turn showed once streaming snapshots are set aside. */
+function committed(messages: SDKMessage[]): SDKMessage[] {
+  return messages.filter((message) => message._isStreaming !== true);
 }
 
 describe("PiProvider turn refused over its thinking level", () => {
@@ -351,15 +350,16 @@ describe("PiProvider turn refused over its thinking level", () => {
       "set_thinking_level medium",
       "prompt ping",
     ]);
-    expect(yielded.map((message) => message.type)).toEqual([
+    const shown = committed(yielded);
+    expect(shown.map((message) => message.type)).toEqual([
       "system",
       "user",
       "assistant",
       "assistant",
       "result",
     ]);
-    expect(textOf(yielded[2])).toContain("retried at **medium**");
-    expect(textOf(yielded[3])).toBe("pong");
+    expect(textOf(shown[2])).toContain("retried at **medium**");
+    expect(textOf(shown[3])).toBe("pong");
     expect(yielded.at(-1)).not.toHaveProperty("error");
   });
 
@@ -462,18 +462,18 @@ describe("PiProvider prompt consumed by an extension command", () => {
       "system",
       "user",
       "assistant",
+      "assistant",
       "result",
     ]);
-    expect(textOf(yielded[2])).toBe("from command");
+    expect(yielded[2]).toMatchObject({ _isStreaming: true });
+    expect(textOf(yielded[3])).toBe("from command");
+    expect(yielded[3]).not.toHaveProperty("_isStreaming");
   });
 });
 
 describe("PiProvider turn failure reporting", () => {
   it("carries pi's error message into the turn result", () => {
-    const provider = new PiProvider();
-    const stream = makeStream("agent_settled");
-    const mapEvent = (event: PiEvent) =>
-      mapPiEvent(provider, event, "pi-session", stream);
+    const mapEvent = eventMapper("agent_settled");
 
     expect(
       mapEvent({
@@ -514,4 +514,516 @@ describe("PiProvider model list", () => {
       error: "pi is not installed",
     });
   });
+});
+
+const EDIT_PATCH = "--- src/a.ts\n+++ src/a.ts\n@@ -1 +1 @@\n-one\n+two";
+const EDIT_CALL = {
+  type: "toolCall",
+  id: "edit-1",
+  name: "edit",
+  arguments: { path: "src/a.ts", edits: [{ oldText: "one", newText: "two" }] },
+};
+const EDIT_RESULT = {
+  content: [{ type: "text", text: "Successfully replaced 1 block(s)." }],
+  details: { patch: EDIT_PATCH },
+};
+const ASSISTANT_CONTENT = [
+  { type: "thinking", thinking: "Looking" },
+  { type: "text", text: "Editing a.ts" },
+  EDIT_CALL,
+];
+
+function messageUpdate(event: Record<string, unknown>): PiEvent {
+  return { type: "message_update", assistantMessageEvent: event };
+}
+
+/** The live messages pi 1.x produces for one thinking + text + edit step. */
+function liveEditStep(): SDKMessage[] {
+  const mapEvent = eventMapper("agent_settled");
+  return [
+    { type: "message_start", message: { role: "assistant" } },
+    messageUpdate({ type: "thinking_start", contentIndex: 0 }),
+    messageUpdate({ type: "thinking_delta", contentIndex: 0, delta: "Look" }),
+    messageUpdate({ type: "thinking_delta", contentIndex: 0, delta: "ing" }),
+    messageUpdate({
+      type: "thinking_end",
+      contentIndex: 0,
+      content: "Looking",
+    }),
+    messageUpdate({ type: "text_start", contentIndex: 1 }),
+    messageUpdate({
+      type: "text_delta",
+      contentIndex: 1,
+      delta: "Editing a.ts",
+    }),
+    messageUpdate({ type: "toolcall_start", contentIndex: 2, id: "edit-1" }),
+    {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        timestamp: Date.parse("2026-12-18T00:00:02.000Z"),
+        content: ASSISTANT_CONTENT,
+      },
+    },
+    {
+      type: "tool_execution_start",
+      toolCallId: "edit-1",
+      toolName: "edit",
+      args: EDIT_CALL.arguments,
+    },
+    {
+      type: "tool_execution_end",
+      toolCallId: "edit-1",
+      toolName: "edit",
+      result: EDIT_RESULT,
+      isError: false,
+    },
+  ].flatMap((event) => mapEvent(event));
+}
+
+/** The same step as PiSessionReader reads it back from pi's session file. */
+async function durableEditStep(): Promise<SDKMessage[]> {
+  const root = await mkdtemp(join(tmpdir(), "ya-pi-live-shape-"));
+  try {
+    const sessionsDir = join(root, "sessions");
+    const projectPath = join(root, "project");
+    await mkdir(join(sessionsDir, "--fixture--"), { recursive: true });
+    await mkdir(projectPath);
+    const lines = [
+      {
+        type: "session",
+        version: 3,
+        id: "live-shape",
+        cwd: projectPath,
+        timestamp: "2026-12-18T00:00:00.000Z",
+      },
+      {
+        type: "message",
+        id: "u1",
+        parentId: null,
+        timestamp: "2026-12-18T00:00:01.000Z",
+        message: { role: "user", content: "edit it" },
+      },
+      {
+        type: "message",
+        id: "a1",
+        parentId: "u1",
+        timestamp: "2026-12-18T00:00:02.000Z",
+        message: { role: "assistant", content: ASSISTANT_CONTENT },
+      },
+      {
+        type: "message",
+        id: "r1",
+        parentId: "a1",
+        timestamp: "2026-12-18T00:00:03.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "edit-1",
+          toolName: "edit",
+          ...EDIT_RESULT,
+          isError: false,
+        },
+      },
+    ];
+    await writeFile(
+      join(sessionsDir, "--fixture--", "2026-12-18_live-shape.jsonl"),
+      `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+    );
+    const reader = new PiSessionReader({ sessionsDir, projectPath });
+    const loaded = await reader.getSession(
+      "live-shape",
+      "pi-project" as UrlProjectId,
+    );
+    return transcriptMessages(loaded, "pi") as unknown as SDKMessage[];
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+describe("pi live message shape", () => {
+  it("streams one combined snapshot and commits it under the same uuid", () => {
+    const live = liveEditStep();
+    const snapshots = live.filter((message) => message._isStreaming);
+    expect(snapshots.map((message) => message.message?.content)).toEqual([
+      [{ type: "thinking", thinking: "Look" }],
+      [{ type: "thinking", thinking: "Looking" }],
+      [
+        { type: "thinking", thinking: "Looking" },
+        { type: "text", text: "Editing a.ts" },
+      ],
+    ]);
+    const uuid = snapshots[0]?.uuid;
+    expect(uuid).toMatch(/^pi-/);
+    expect(snapshots.every((message) => message.uuid === uuid)).toBe(true);
+
+    const [commit, ...rest] = live.filter((message) => !message._isStreaming);
+    expect(commit).toMatchObject({
+      type: "assistant",
+      uuid,
+      timestamp: "2026-12-18T00:00:02.000Z",
+      toolUse: { id: "edit-1", name: "Edit" },
+    });
+    // tool_execution_start repeats nothing the commit already showed; the
+    // result re-emits the commit with the patch the Edit diff needs.
+    const [reemitted, result] = rest;
+    expect(rest).toHaveLength(2);
+    expect(reemitted).toMatchObject({
+      uuid,
+      timestamp: commit?.timestamp,
+      message: {
+        content: [
+          { type: "thinking" },
+          { type: "text" },
+          { type: "tool_use", input: { _rawPatch: EDIT_PATCH } },
+        ],
+      },
+    });
+    expect(result).toMatchObject({
+      type: "user",
+      uuid: "pi-tool-result-edit-1",
+    });
+    expect(result).not.toHaveProperty("_isStreaming");
+  });
+
+  it("commits what PiSessionReader stores for the same step", async () => {
+    const live = liveEditStep().filter((message) => !message._isStreaming);
+    const durable = await durableEditStep();
+    const liveAssistant = live.filter((m) => m.type === "assistant").at(-1);
+    const durableAssistant = durable.find((m) => m.type === "assistant");
+    expect(liveAssistant?.message?.content).toEqual(
+      durableAssistant?.message?.content,
+    );
+    expect(liveAssistant?.toolUse).toEqual(durableAssistant?.toolUse);
+    const liveResult = live.find((m) => m.type === "user");
+    const durableResult = durable.filter((m) => m.type === "user").at(-1);
+    expect(liveResult?.toolUseResult).toEqual(durableResult?.toolUseResult);
+    expect(liveResult?.message?.content).toEqual(
+      durableResult?.message?.content,
+    );
+  });
+
+  it("commits streamed blocks when message_end carries no content", () => {
+    const mapEvent = eventMapper("agent_settled");
+    mapEvent(messageUpdate({ type: "thinking_delta", delta: "hm" }));
+    const [snapshot] = mapEvent(
+      messageUpdate({ type: "text_delta", delta: "hi" }),
+    );
+    expect(
+      mapEvent({ type: "message_end", message: { role: "assistant" } }),
+    ).toEqual([
+      expect.objectContaining({
+        uuid: snapshot?.uuid,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "hm" },
+            { type: "text", text: "hi" },
+          ],
+        },
+      }),
+    ]);
+    // An error reply with no content commits nothing.
+    expect(
+      mapEvent({
+        type: "message_end",
+        message: { role: "assistant", stopReason: "error", content: [] },
+      }),
+    ).toEqual([]);
+  });
+
+  it("keys every live tool message and streams Bash output as a replaceable result", () => {
+    const mapEvent = eventMapper("agent_settled");
+    const [use] = mapEvent({
+      type: "tool_execution_start",
+      toolCallId: "bash-1",
+      toolName: "bash",
+      args: { command: "ls" },
+    });
+    const [partial] = mapEvent({
+      type: "tool_execution_update",
+      toolCallId: "bash-1",
+      toolName: "bash",
+      partialResult: { content: [{ type: "text", text: "a\n" }] },
+    });
+    const [final] = mapEvent({
+      type: "tool_execution_end",
+      toolCallId: "bash-1",
+      toolName: "bash",
+      result: { content: [{ type: "text", text: "a\nb\n" }] },
+      isError: false,
+    });
+    expect(use).toMatchObject({
+      type: "assistant",
+      uuid: "pi-tool-bash-1",
+      message: {
+        content: [{ type: "tool_use", id: "bash-1", input: { command: "ls" } }],
+      },
+    });
+    expect(partial).toEqual({
+      type: "user",
+      session_id: "pi-session",
+      uuid: "pi-tool-result-bash-1",
+      _isStreaming: true,
+      toolUseResult: {
+        stdout: "a\n",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+      },
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "bash-1",
+            content: "a\n",
+            is_error: false,
+          },
+        ],
+      },
+    });
+    expect(final).toMatchObject({
+      uuid: "pi-tool-result-bash-1",
+      toolUseResult: { stdout: "a\nb\n" },
+    });
+    expect(final).not.toHaveProperty("_isStreaming");
+    // The preview travels as a result; the call's input stays as pi wrote it.
+    expect(JSON.stringify(use)).not.toContain("_previewResult");
+  });
+});
+
+function piSubscriptionProcess() {
+  let listener: ((event: ProcessEvent) => Promise<void> | void) | null = null;
+  const process = {
+    id: "proc-pi",
+    sessionId: "pi-session",
+    state: { type: "in-turn" },
+    permissionMode: "default",
+    modeVersion: 1,
+    provider: "pi",
+    subscribe: vi.fn((fn: typeof listener) => {
+      listener = fn;
+      return () => {
+        listener = null;
+      };
+    }),
+    getMessageHistory: vi.fn(() => []),
+    getReplaySeq: vi.fn(() => undefined),
+    getReplayCursor: vi.fn(() => 0),
+    getStreamingContent: vi.fn(() => null),
+    accumulateStreamingText: vi.fn(),
+    clearStreamingText: vi.fn(),
+    hasLiveDeltaSubscribers: vi.fn(() => false),
+    registerLiveDeltaSubscriber: vi.fn(() => vi.fn()),
+    hasViewers: vi.fn(() => false),
+    registerViewer: vi.fn(() => vi.fn()),
+    getDeferredQueueSummary: vi.fn(() => []),
+    getLivenessSnapshot: vi.fn(() => null),
+    getProviderRuntimeStatus: vi.fn(() => null),
+  } as unknown as Process;
+  return {
+    process,
+    deliver: async (messages: SDKMessage[]) => {
+      for (const message of messages) {
+        await listener?.({ type: "message", message } as ProcessEvent);
+      }
+    },
+  };
+}
+
+const NO_AUGMENT: StreamAugmenter = {
+  processMessage: async () => {},
+  processFinalizedMessage: async () => null,
+  processStreamingMessage: async () => {},
+  processTextChunk: async () => {},
+  flush: async () => {},
+  reset: () => {},
+  getCurrentMessageId: () => null,
+  processCatchUp: async () => {},
+};
+
+async function deliveredTo(
+  options: { wantsLiveDeltas?: boolean; wantsLiveToolOutput?: boolean },
+  messages: SDKMessage[],
+): Promise<SDKMessage[]> {
+  const { process, deliver } = piSubscriptionProcess();
+  const sent: SDKMessage[] = [];
+  const subscription = createSessionSubscription(
+    process,
+    (type, data) => {
+      if (type === "message") sent.push(data as SDKMessage);
+    },
+    { ...options, createAugmenter: async () => NO_AUGMENT },
+  );
+  try {
+    await deliver(messages);
+  } finally {
+    subscription.cleanup();
+  }
+  return sent;
+}
+
+describe("pi live messages with streaming off", () => {
+  function liveTurn(): SDKMessage[] {
+    const mapEvent = eventMapper("agent_settled");
+    return [
+      { type: "message_start", message: { role: "assistant" } },
+      messageUpdate({ type: "text_delta", contentIndex: 0, delta: "Run" }),
+      messageUpdate({ type: "text_delta", contentIndex: 0, delta: "ning" }),
+      {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Running" },
+            {
+              type: "toolCall",
+              id: "bash-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+        },
+      },
+      {
+        type: "tool_execution_start",
+        toolCallId: "bash-1",
+        toolName: "bash",
+        args: { command: "ls" },
+      },
+      {
+        type: "tool_execution_update",
+        toolCallId: "bash-1",
+        toolName: "bash",
+        partialResult: { content: [{ type: "text", text: "a\n" }] },
+      },
+      {
+        type: "tool_execution_end",
+        toolCallId: "bash-1",
+        toolName: "bash",
+        result: { content: [{ type: "text", text: "a\n" }] },
+        isError: false,
+      },
+    ].flatMap((event) => mapEvent(event));
+  }
+
+  it("withholds deltas and tool previews but delivers the commits", async () => {
+    const sent = await deliveredTo({ wantsLiveDeltas: false }, liveTurn());
+    expect(sent.some((message) => message._isStreaming)).toBe(false);
+    // A committed message is sent raw and again once enriched.
+    const shown = new Set(
+      sent.map(
+        (message) => `${message.type}:${textOf(message) || message.uuid}`,
+      ),
+    );
+    expect([...shown]).toEqual([
+      "assistant:Running",
+      "user:pi-tool-result-bash-1",
+    ]);
+  });
+
+  it("withholds only tool previews from a viewer that declines them", async () => {
+    const sent = await deliveredTo({ wantsLiveToolOutput: false }, liveTurn());
+    expect(
+      sent.filter((message) => message._isStreaming).map((m) => m.type),
+    ).toEqual(["assistant", "assistant"]);
+    expect(
+      sent.filter(
+        (message) =>
+          message.uuid === "pi-tool-result-bash-1" && message._isStreaming,
+      ),
+    ).toEqual([]);
+  });
+});
+
+/** Pi's vLLM refusal of its own default level, for a model like Qwen4. */
+const QWEN4_REFUSAL =
+  '400: {"error":{"message":"unsupported reasoning_effort value: ' +
+  "'medium', expected one of ('xhigh', 'high', 'low', 'off')\"," +
+  '"type":"BadRequestError","param":null,"code":400}}';
+
+describe("pi thinking level YA did not choose", () => {
+  it("retries a refusal of pi's default level lower", async () => {
+    const pi = refusingPiProcess({
+      extensionLoaded: true,
+      refusal: QWEN4_REFUSAL,
+    });
+    const yielded = await runRefusedTurn(pi, {}, "medium");
+    expect(pi.commands).toEqual([
+      "prompt ping",
+      "get_commands",
+      `command /${PI_EFFORT_RETRY_COMMAND}`,
+      "set_thinking_level low",
+      "prompt ping",
+    ]);
+    expect(textOf(committed(yielded)[2])).toContain("retried at **low**");
+    expect(yielded.at(-1)).not.toHaveProperty("error");
+  });
+
+  it("leaves a refusal alone when thinking is off", async () => {
+    const pi = refusingPiProcess({
+      extensionLoaded: true,
+      refusal: QWEN4_REFUSAL,
+    });
+    const yielded = await runRefusedTurn(
+      pi,
+      { thinking: { type: "disabled" }, effort: "high" },
+      "off",
+    );
+    expect(pi.commands).toEqual(["prompt ping"]);
+    expect(yielded.at(-1)).toMatchObject({ error: QWEN4_REFUSAL });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "turns pi's thinking off at launch when thinking is disabled",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "ya-pi-thinking-off-"));
+      const log = join(root, "rpc.jsonl");
+      const cli = join(root, "pi");
+      await writeFile(
+        cli,
+        `#!${process.execPath}
+const { appendFileSync } = require("node:fs");
+const readline = require("node:readline");
+if (process.argv.includes("--version")) { console.log("1.10.0"); process.exit(0); }
+const send = (x) => console.log(JSON.stringify(x));
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const q = JSON.parse(line);
+  appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  const data = q.type === "get_state"
+    ? { sessionId: "pi-thinking-off", isStreaming: false, thinkingLevel: "medium" }
+    : undefined;
+  send({ type: "response", id: q.id, command: q.type, success: true, data });
+});
+`,
+        { mode: 0o755 },
+      );
+      delete process.env.PI_EXECUTABLE;
+      delete process.env.PI_PATH;
+      const session = await new PiProvider({ piPath: cli }).startSession({
+        cwd: root,
+        thinking: { type: "disabled" },
+      } as StartSessionOptions);
+      try {
+        await vi.waitFor(
+          async () => {
+            const sent = (await readFile(log, "utf8").catch(() => ""))
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => JSON.parse(line) as { type: string });
+            expect(sent).toContainEqual(
+              expect.objectContaining({
+                type: "set_thinking_level",
+                level: "off",
+              }),
+            );
+          },
+          { timeout: 5000 },
+        );
+      } finally {
+        session.abort();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

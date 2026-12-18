@@ -19,9 +19,16 @@
 
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   gatewayServiceDisplayName,
   piProviderName,
@@ -257,6 +264,8 @@ export async function syncPiModelExport(options: {
   if (!next) return { path, providers: [...owned.keys()], changed: false };
 
   try {
+    // A freshly installed pi has not created its agent directory yet.
+    await mkdir(dirname(path), { recursive: true });
     await backUpOnce(path);
     await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
