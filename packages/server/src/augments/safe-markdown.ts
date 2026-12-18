@@ -644,6 +644,7 @@ function localMarkdownImageExists(absolutePath: string): boolean {
   );
   const normalizedPath = resolveProjectPath(absolutePath, "", flavor);
   if (!isPathInsideProject(normalizedPath, projectRoot, flavor)) {
+    projectOptions.onUnversionedLookup?.();
     return defaultProjectFileExists(normalizedPath);
   }
 

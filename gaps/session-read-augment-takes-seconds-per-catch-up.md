@@ -1,4 +1,4 @@
-# A catch-up session read spends seconds augmenting, cached or not
+# Live catch-up spends seconds in the augment phase on cache hits
 
 A session read that returns rows spends nearly all its time in the phase the
 route reports as `augment` (`packages/server/src/routes/session-detail-routes.ts`,
@@ -14,19 +14,25 @@ average about 33, repeating one incremental read from an hour-old cursor:
 | Claude, in turn | 244 | 1.19 MB | 2.0 s | 11.2 s | 0 hit, 10 miss |
 | same, repeated | 244 | 1.19 MB | 4.3 s | 7.8 s | 0 hit, 10 miss |
 
-Two things are unexplained. The Codex repeat was served almost entirely from
-the augment cache and still took three times longer, so the time is not in
-the cached work. The Claude repeat misses the same ten entries every time,
-so those are either not retained or keyed on something that changes between
-identical requests. Earlier totals of 14 to 25 s for the same requests were
-observed minutes after a reload.
+The Codex repeat took 8 s in the augment phase with 22 Markdown cache hits
+and one miss. The route timing covers more than the work measured by those
+counters, so the remaining latency is still unattributed.
+
+[Plan 204 Stage 4.1](../docs/tactical/204-performance-lock-in-and-cleanup.md#4--close-tier-1-hot-path-defects-with-paired-layer-1-work-budget-tests)
+fixed a cause of the Claude repeat misses. Absolute and `~/` file probes
+used to make the entire Markdown augment unretainable. The byte-bounded
+cache now retains the Markdown and Shiki HTML before those probes. The
+persisted-augment [work-budget test](../packages/server/test/perf-budgets/augment-cache-retention-budget.test.ts)
+verifies byte-identical HTML, zero Markdown misses, and zero Shiki jobs on
+the second Claude and Codex pass. Links disappear and reappear as the
+external files are removed and recreated at the same project index revision.
 
 A tab catching up after a server reload, a sleep or a reconnect makes this
 request, and several tabs make it together, which is the remaining cost of
 the reconnect herd in `sidebar-slow-after-server-restart.md`. Identical
 concurrent reads now share one run, which bounds the herd but not one read.
 
-The likely explanation is event-loop wait, not augment work. The three
+Event-loop contention was a candidate explanation on that host. Three
 stall profiles in `{dataDir}/logs/stalls/` from 01:20–01:21 that night (60 s
 of main-thread samples, captured only around stalls of a second or more, so
 biased toward bad moments) put about half the main thread inside synchronous
@@ -44,11 +50,9 @@ SQLite calls, attributed by nearest application caller:
 - `synchronize` in `services/retained-session-query.ts` 14.1%.
 - `save` in `services/session-query-checkpoint.ts` 12.1%.
 
-Augmenting awaits per message and per block, so each await queues behind
-that work. Next: keep the Antigravity snapshot off the event loop or answer
-it from the database file's size and mtime when unchanged, then see what
-calls `synchronize` and checkpoint `save` so often. Why the Claude entries
-are never cache hits is still open.
+Retiming live cache-hit catch-up remains open. Correlate the augment phase
+with event-loop stalls and distinguish wait time from the work in message
+detachment, media materialization, path linking, and overlay merging.
 
 Found 2026-12-10 while re-timing session reads after making no-change reads
 cheap.

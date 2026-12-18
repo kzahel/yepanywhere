@@ -630,13 +630,18 @@ async function resolveMentionedDirectoryFiles(
  * Returns the input unchanged when the project has no indexed paths, so an
  * unavailable index degrades to today's plain content rather than an error.
  */
-export async function linkifyProjectPaths(
+export function linkifyProjectPaths(
   html: string,
   options: ProjectPathLinkOptions,
 ): Promise<string> {
-  if (!html) return html;
+  return prepareProjectPathLinks(html, options).link();
+}
+
+export function prepareProjectPathLinks(
+  html: string,
+  options: ProjectPathLinkOptions,
+): { hasAbsoluteCandidates: boolean; link: () => Promise<string> } {
   const {
-    projectPath,
     projectId,
     knownAbsoluteFilePaths,
     selfRelativePath,
@@ -673,10 +678,28 @@ export async function linkifyProjectPaths(
           ),
         ].slice(0, MAX_ABSOLUTE_PATH_PROBES)
       : [];
-  if (occurrences.length === 0) {
-    return html;
-  }
+  return {
+    hasAbsoluteCandidates: absoluteCandidates.length > 0,
+    link: () =>
+      applyProjectPathLinks(
+        html,
+        options,
+        occurrences,
+        relativeCandidates,
+        absoluteCandidates,
+      ),
+  };
+}
 
+async function applyProjectPathLinks(
+  html: string,
+  options: ProjectPathLinkOptions,
+  occurrences: HtmlPathOccurrence[],
+  relativeCandidates: string[],
+  absoluteCandidates: string[],
+): Promise<string> {
+  if (occurrences.length === 0) return html;
+  const { projectPath, projectId } = options;
   const [resolved, directoryFiles] = await Promise.all([
     resolveProjectPathCandidates(
       relativeCandidates,

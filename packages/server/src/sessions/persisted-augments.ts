@@ -16,6 +16,7 @@ export interface PersistedAugmentDiagnostics {
   cacheHits: number;
   cacheJoins: number;
   cacheMisses: number;
+  unretainedCount: number;
   changedMessages: number;
   inputMessages: number;
 }
@@ -109,11 +110,14 @@ export async function augmentExitPlanModeAndReadResults(
  */
 function countCacheResults(
   diagnostics: PersistedAugmentDiagnostics,
-): (result: MarkdownAugmentCacheResult) => void {
-  return (result) => {
+): (result: MarkdownAugmentCacheResult, retained: boolean) => void {
+  return (result, retained) => {
     if (result === "hit") diagnostics.cacheHits += 1;
     else if (result === "joined") diagnostics.cacheJoins += 1;
-    else diagnostics.cacheMisses += 1;
+    else {
+      diagnostics.cacheMisses += 1;
+      if (!retained) diagnostics.unretainedCount += 1;
+    }
   };
 }
 
@@ -133,6 +137,7 @@ export async function augmentPersistedSessionMessages(
     cacheHits: 0,
     cacheJoins: 0,
     cacheMisses: 0,
+    unretainedCount: 0,
     changedMessages: 0,
     inputMessages: messages.length,
   };

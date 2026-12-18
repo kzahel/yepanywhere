@@ -193,6 +193,42 @@ describe("assistant markdown augments", () => {
     });
   });
 
+  it("refreshes extensionless external image detection inside the Markdown render", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ya-external-image-"));
+    const projectPath = join(root, "project");
+    const index = await getProjectPathIndex(projectPath);
+    try {
+      await mkdir(projectPath);
+      const image = join(root, "preview").replaceAll("\\", "/");
+      const note = join(root, "note.md").replaceAll("\\", "/");
+      await writeFile(note, "fixture");
+      const markdown = `See \`${note}\` and ![preview](preview).`;
+      const options = {
+        localFileBasePath: root,
+        projectFileLinks: {
+          projectId: "project",
+          projectPath,
+          index,
+          resolveAbsoluteFilePaths: async (paths: readonly string[]) =>
+            new Set(paths.filter((path) => path === note)),
+        },
+      };
+      const first = await renderMarkdownToHtml(markdown, options);
+      expect(first).toContain(`data-ya-path="${note}"`);
+      expect(first).not.toContain("local-media-link");
+      await writeFile(`${image}.png`, "fixture");
+      const second = await renderMarkdownToHtml(markdown, options);
+      expect(second).toContain("local-media-link");
+      expect(markdownAugmentCacheDiagnostics()).toMatchObject({
+        retainedEntries: 0,
+        unretainedCompletions: 2,
+      });
+    } finally {
+      index.release();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("coalesces but does not retain inline local-image output", async () => {
     const options = {
       inlineLocalImages: true,

@@ -20,6 +20,8 @@ import {
 } from "./citation-sources.js";
 import {
   linkifyProjectPaths,
+  prepareProjectPathLinks,
+  type ProjectPathLinkOptions,
   resolveShapedPaths,
 } from "./project-path-links.js";
 import {
@@ -36,6 +38,7 @@ interface CachedMarkdownHtml {
   html: string;
   retainedBytes: number;
   retainable: boolean;
+  needsPathLinking?: boolean;
 }
 
 function createMarkdownHtmlOwner(): SourceVersionedSingleFlight<
@@ -57,11 +60,11 @@ let fileExistsIdentities = new WeakMap<(...args: never[]) => unknown, number>();
 export type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
 
 const markdownCacheObserver = new AsyncLocalStorage<
-  (result: MarkdownAugmentCacheResult) => void
+  (result: MarkdownAugmentCacheResult, retained: boolean) => void
 >();
 
 export function observeMarkdownAugmentCache<T>(
-  observer: (result: MarkdownAugmentCacheResult) => void,
+  observer: (result: MarkdownAugmentCacheResult, retained: boolean) => void,
   work: () => Promise<T>,
 ): Promise<T> {
   return markdownCacheObserver.run(observer, work);
@@ -142,7 +145,8 @@ async function getGenerator(): Promise<AugmentGenerator> {
 async function renderMarkdownToHtmlUncached(
   markdown: string,
   key: string,
-  safeMarkdownOptions?: SafeMarkdownRenderOptions,
+  safeMarkdownOptions: SafeMarkdownRenderOptions,
+  pathLinkOptions: ProjectPathLinkOptions | undefined,
 ): Promise<CachedMarkdownHtml> {
   if (!markdown.trim()) {
     return {
@@ -225,25 +229,41 @@ async function renderMarkdownToHtmlUncached(
     }
   }
 
-  const renderedHtml = htmlParts.join("\n");
-  const linkedHtml =
-    index && projectLinks
-      ? await linkifyProjectPaths(renderedHtml, {
-          projectId: projectLinks.projectId,
-          projectPath: projectLinks.projectPath,
-          index,
-          pathDiscovery: projectLinks.pathDiscovery,
-          gateLookupsByShape: true,
-          mentionedDirectories: !projectLinks.publicShare,
-          onUnversionedLookup: markUnversionedLookup,
-          knownAbsoluteFilePaths: projectLinks.knownAbsoluteFilePaths,
-          resolveAbsoluteFilePaths: projectLinks.resolveAbsoluteFilePaths,
-        })
-      : renderedHtml;
+  let html = htmlParts.join("\n");
+  const pathLinks = pathLinkOptions
+    ? prepareProjectPathLinks(html, {
+        ...pathLinkOptions,
+        onUnversionedLookup: markUnversionedLookup,
+      })
+    : undefined;
+  // External path answers (including negative ones) can change without a
+  // project index revision. Keep the pre-link HTML so they can be checked
+  // again without parsing Markdown or highlighting code again.
+  const needsPathLinking = pathLinks?.hasAbsoluteCandidates ?? false;
+  if (pathLinks && !needsPathLinking) html = await pathLinks.link();
   return {
-    html: linkedHtml,
-    retainedBytes: Buffer.byteLength(key) + Buffer.byteLength(linkedHtml),
+    html,
+    retainedBytes: Buffer.byteLength(key) + Buffer.byteLength(html),
     retainable,
+    needsPathLinking,
+  };
+}
+
+function projectPathLinkOptions(
+  options: SafeMarkdownRenderOptions,
+): ProjectPathLinkOptions | undefined {
+  const links = options.projectFileLinks;
+  if (!links?.index) return undefined;
+  return {
+    projectId: links.projectId,
+    projectPath: links.projectPath,
+    index: links.index,
+    pathDiscovery: links.pathDiscovery,
+    gateLookupsByShape: true,
+    mentionedDirectories: !links.publicShare,
+    onUnversionedLookup: links.onUnversionedLookup,
+    knownAbsoluteFilePaths: links.knownAbsoluteFilePaths,
+    resolveAbsoluteFilePaths: links.resolveAbsoluteFilePaths,
   };
 }
 
@@ -256,31 +276,44 @@ export async function renderMarkdownToHtml(
     ...citationOptionsForText(markdown, safeMarkdownOptions),
   };
   const key = markdownCacheKey(markdown, safeMarkdownOptions);
-  const index = safeMarkdownOptions?.projectFileLinks?.index;
+  const pathLinkOptions = projectPathLinkOptions(safeMarkdownOptions);
+  const compute = () =>
+    renderMarkdownToHtmlUncached(
+      markdown,
+      key,
+      safeMarkdownOptions,
+      pathLinkOptions,
+    );
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const sourceVersion = markdownSourceVersion(safeMarkdownOptions);
+    const isCurrent = () =>
+      markdownSourceVersion(safeMarkdownOptions) === sourceVersion;
     const result = await markdownHtmlOwner.run({
       key,
       sourceVersion,
-      compute: async () =>
-        renderMarkdownToHtmlUncached(markdown, key, safeMarkdownOptions),
-      isCurrent: () =>
-        !index || markdownSourceVersion(safeMarkdownOptions) === sourceVersion,
+      compute,
+      isCurrent,
     });
-    if (result.status !== "stale") {
-      markdownCacheObserver.getStore()?.(
-        result.status === "computed" ? "miss" : result.status,
-      );
-      return result.value.html;
+    if (result.status === "stale") continue;
+    let { html } = result.value;
+    if (result.value.needsPathLinking && pathLinkOptions) {
+      html = await linkifyProjectPaths(html, pathLinkOptions);
+      if (!isCurrent()) continue;
     }
+    markdownCacheObserver.getStore()?.(
+      result.status === "computed" ? "miss" : result.status,
+      result.retained,
+    );
+    return html;
   }
 
   // Continuous watcher churn must not prevent the response itself. The direct
   // result is deliberately outside retention after two fenced attempts.
-  markdownCacheObserver.getStore()?.("miss");
-  return (
-    await renderMarkdownToHtmlUncached(markdown, key, safeMarkdownOptions)
-  ).html;
+  markdownCacheObserver.getStore()?.("miss", false);
+  const result = await compute();
+  return result.needsPathLinking && pathLinkOptions
+    ? linkifyProjectPaths(result.html, pathLinkOptions)
+    : result.html;
 }
 
 export function markdownAugmentCacheDiagnostics() {
