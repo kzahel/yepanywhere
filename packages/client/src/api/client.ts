@@ -3,13 +3,10 @@ import type { FileAccessInfo, FileAccessSettings } from "./fileAccess";
 import type {
   AgentAuthRouterOverview,
   AgentAuthRouterPoolInput,
-  SessionClearloopBadge,
   AgentAuthRouterStatus,
   AgentAuthRouterRecovery,
-  AppSessionSummary,
   RetainedSessionCollectionState,
   ProjectCaption,
-  AgentActivity,
   AgentContextHints,
   CacheMissBillingRecord,
   CacheMissBillingSettings,
@@ -37,7 +34,6 @@ import type {
   HostIdentity,
   ModelInfo,
   NewSessionDefaults,
-  PendingInputType,
   ProjectQueueItemSummary,
   ProjectQueueListResponse,
   ProjectQueuePromoteNowRequest,
@@ -51,7 +47,6 @@ import type {
   PromptCacheKeepaliveSettings,
   LongContextEffortWarningSettings,
   ProviderLoginFlow,
-  ProviderChildSessionSummary,
   ProviderName,
   ProviderSubscriptionUsage,
   RecapMode,
@@ -85,7 +80,6 @@ import type {
   InputRequest,
   PermissionMode,
   Project,
-  SessionStatus,
 } from "../types";
 import { authApi } from "./authClient";
 import type { CodexUpdateStatus } from "./codexUpdateStatus";
@@ -121,63 +115,8 @@ export interface PaginationInfo {
 
 export type { InboxItem, InboxResponse } from "./inbox";
 
-/** An item in the global sessions list. */
-export interface GlobalSessionItem
-  extends Pick<
-    AppSessionSummary,
-    "nativeSessionId" | "nativeSessionFamily" | "labels" | "inboxVisibility"
-  > {
-  creationProvenance?: SessionCreationProvenance;
-  nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
-  asyncQuestions?: AppSessionSummary["asyncQuestions"];
-  id: string;
-  title?: string | null;
-  fullTitle?: string | null;
-  createdAt?: string;
-  updatedAt: string;
-  messageCount?: number;
-  provider: ProviderName;
-  /** Last active model for this session (from JSONL), for list/badge display. */
-  model?: string;
-  projectId: string;
-  projectName: string;
-  ownership: SessionStatus;
-  pendingInputType?: PendingInputType;
-  activity?: AgentActivity;
-  hasUnread?: boolean;
-  customTitle?: string;
-  isArchived?: boolean;
-  isStarred?: boolean;
-  /** User-named sidebar category; absent when the session has none. */
-  sidebarCategory?: string;
-  /** Limited user who started the session; absent means the superuser. */
-  createdByUser?: string;
-  /** API program that created the session; it lists under its own section. */
-  apiClient?: string;
-  /** True when an explicit manual termination disabled resume. */
-  autoResumeDisabled?: boolean;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /** Iterations a running `/clearloop` still has to do; absent when none runs. */
-  clearloop?: SessionClearloopBadge;
-  /** Initial prompt text accepted by YA for new-session recovery/copy. */
-  initialPrompt?: string;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Capped excerpt of the most recent regular agent turn (hover card). */
-  lastAgentText?: string;
-  /**
-   * When someone last wrote into this session. Sidebar chronology is stated in
-   * the reader's own turns, and taking it from the server means a browser that
-   * has never opened the session still places it where the others do.
-   */
-  lastHumanTurnAt?: string;
-  /** Provider-launched child work nested under this parent. Absent on older servers. */
-  providerChildren?: ProviderChildSessionSummary[];
-}
+import type { GlobalSessionItem } from "./globalSessionItem";
+export type { GlobalSessionItem } from "./globalSessionItem";
 
 /** Stats about all sessions (computed during full scan on server) */
 export interface GlobalSessionStats {

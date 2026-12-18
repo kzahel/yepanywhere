@@ -80,6 +80,7 @@ import { createEmptyInboxTierRecord, INBOX_TIERS } from "./inboxTiers";
 import {
   mergeRemappedSessionRecords,
   NO_OBSERVATION,
+  resolveSessionRecordReferences,
 } from "./sessionRecordRemapMerge";
 
 const CREATED_SESSION_QUERY_MEMBERSHIP_TTL_MS = 60_000;
@@ -133,17 +134,10 @@ function resolveRecordIds(
   record: SessionCollectionRecord,
 ): SessionCollectionRecord {
   const id = resolveSessionCollectionId(state, record.id);
-  const parentSessionId = record.parentSessionId
-    ? resolveSessionCollectionId(state, record.parentSessionId)
-    : record.parentSessionId;
-  const forkedFromSessionId = record.forkedFromSessionId
-    ? resolveSessionCollectionId(state, record.forkedFromSessionId)
-    : record.forkedFromSessionId;
-  return id === record.id &&
-    parentSessionId === record.parentSessionId &&
-    forkedFromSessionId === record.forkedFromSessionId
-    ? record
-    : { ...record, id, parentSessionId, forkedFromSessionId };
+  const resolved = resolveSessionRecordReferences(record, (sessionId) =>
+    resolveSessionCollectionId(state, sessionId),
+  );
+  return id === record.id ? resolved : { ...resolved, id };
 }
 
 function putRecord(
@@ -1547,22 +1541,10 @@ export function applySessionCollectionIdRemapped(
     entities.set(newSessionId, mergedRecord);
   }
   for (const [sessionId, record] of entities) {
-    const parentSessionId = record.parentSessionId
-      ? resolveSessionCollectionId(next, record.parentSessionId)
-      : undefined;
-    const forkedFromSessionId = record.forkedFromSessionId
-      ? resolveSessionCollectionId(next, record.forkedFromSessionId)
-      : undefined;
-    if (
-      parentSessionId !== record.parentSessionId ||
-      forkedFromSessionId !== record.forkedFromSessionId
-    ) {
-      entities.set(sessionId, {
-        ...record,
-        parentSessionId,
-        forkedFromSessionId,
-      });
-    }
+    const resolved = resolveSessionRecordReferences(record, (referenceId) =>
+      resolveSessionCollectionId(next, referenceId),
+    );
+    if (resolved !== record) entities.set(sessionId, resolved);
   }
 
   const queries = new Map(next.sessions.queries);
