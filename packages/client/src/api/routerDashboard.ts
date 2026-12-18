@@ -40,6 +40,12 @@ export type RouterDashboardStreamExit =
   | { kind: "revoked" }
   | { kind: "closed" };
 
+export function isRevokedRouterError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; status?: unknown };
+  return candidate.code === "revoked" || candidate.status === 401;
+}
+
 function nextSseBoundary(buffer: string): { index: number; length: number } {
   const lf = buffer.indexOf("\n\n");
   const crlf = buffer.indexOf("\r\n\r\n");
@@ -75,7 +81,8 @@ export async function streamRouterDashboard(
   signal: AbortSignal,
 ): Promise<RouterDashboardStreamExit> {
   if (signal.aborted) return { kind: "aborted" };
-  const transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport;
+  const transport =
+    getSourceRuntimeRegistry().getCurrentSourceRuntime().transport;
   const path = `${CONNECTIONS}/${encodeURIComponent(connectionId)}/dashboard/stream?range=${encodeURIComponent(range)}`;
   const init: RequestInit = {
     headers: { Accept: "text/event-stream" },
@@ -98,15 +105,29 @@ export async function streamRouterDashboard(
     !response.body
   ) {
     let message = `Router dashboard stream failed (${response.status})`;
+    let code: string | undefined;
     try {
-      const payload = (await response.json()) as { error?: unknown };
+      const payload = (await response.json()) as {
+        error?: unknown;
+        code?: unknown;
+      };
       if (typeof payload.error === "string" && payload.error) {
         message = payload.error;
+      }
+      if (typeof payload.code === "string" && payload.code) {
+        code = payload.code;
       }
     } catch {
       await response.body?.cancel().catch(() => {});
     }
-    throw new Error(message);
+    if (code === "revoked" || response.status === 401) {
+      handlers.onRevoked();
+      return { kind: "revoked" };
+    }
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      ...(code ? { code } : {}),
+    });
   }
 
   const reader = response.body.getReader();

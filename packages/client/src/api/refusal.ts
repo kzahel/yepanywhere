@@ -13,6 +13,8 @@ import {
  */
 export interface ApiRefusalFields {
   reloadFailure?: DevReloadFailure;
+  /** Stable machine-readable error code, e.g. `revoked`. */
+  code?: string;
   /** Stable refusal reason, e.g. `stale-session`. */
   reason?: string;
   /**
@@ -41,6 +43,7 @@ export function refusalFields(body: unknown): ApiRefusalFields {
   } = body as Record<string, unknown>;
   const impact = parseConnectionImpact(connectionImpact);
   return {
+    ...(typeof code === "string" ? { code } : {}),
     ...(typeof reason === "string" ? { reason } : {}),
     ...(staleRedirect === "stale-handoff" ? { staleRedirect } : {}),
     ...(typeof recovery === "string" ? { recovery } : {}),

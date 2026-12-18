@@ -51,10 +51,7 @@ export function LiveKpiStrip({
     minuteInput > 0 ? Math.round((minuteCacheRead / minuteInput) * 100) : null;
 
   return (
-    <div
-      className={styles.kpiStrip}
-      data-testid="router-dashboard-kpi-strip"
-    >
+    <div className={styles.kpiStrip} data-testid="router-dashboard-kpi-strip">
       <div className={styles.kpiTiles}>
         <div className={styles.kpiTile}>
           <span className={styles.kpiLabel}>

@@ -79,6 +79,33 @@ function formatCreditsBalance(balance: string | null): string {
   return formatCompactNumber(Math.floor(numeric));
 }
 
+/**
+ * Prefer live quota readings only when they are at least as recent as the
+ * account's overview observation so a manual refresh isn't masked by an older
+ * live snapshot.
+ */
+function resolveAccountQuota(
+  account: OverviewAccount,
+  live: AgentAuthRouterDashboardLive | null,
+  showFableQuota: boolean,
+): {
+  windows: AgentAuthRouterDashboardQuotaWindow[];
+  observedAtMs: number;
+} {
+  const overviewAt = Date.parse(account.quota?.observedAt ?? "");
+  const liveWindows = live?.quota?.[account.id];
+  const liveAt = live?.quotaAt?.[account.id] ?? Number.NaN;
+  const useLive =
+    !!liveWindows &&
+    (!Number.isFinite(overviewAt) ||
+      (Number.isFinite(liveAt) && liveAt >= overviewAt));
+  const rawWindows = useLive ? liveWindows : account.windows;
+  return {
+    windows: rawWindows.filter((w) => quotaVisible(w.bucket, showFableQuota)),
+    observedAtMs: useLive ? liveAt : overviewAt,
+  };
+}
+
 function Sparkline({
   values,
   max,
@@ -244,7 +271,9 @@ function QuotaMeters({
                   />
                 )}
               </span>
-              <span className={styles.meterValue}>{`${Math.round(used)}%`}</span>
+              <span
+                className={styles.meterValue}
+              >{`${Math.round(used)}%`}</span>
             </div>
           );
         })}
@@ -454,7 +483,8 @@ export function AccountsQuotaSection({
                 <option value="">{t("routerPoolAllAccounts")}</option>
                 {overview.pools.map((pool) => (
                   <option key={pool.id} value={pool.id}>
-                    {pool.name} · {PROVIDER_LABELS[pool.provider] ?? pool.provider}
+                    {pool.name} ·{" "}
+                    {PROVIDER_LABELS[pool.provider] ?? pool.provider}
                   </option>
                 ))}
               </Select>
@@ -472,10 +502,7 @@ export function AccountsQuotaSection({
               <thead>
                 <tr>
                   <th scope="col">{t("routerDashColAccount")}</th>
-                  <th
-                    scope="col"
-                    title={t("routerDashColQuotaTooltip")}
-                  >
+                  <th scope="col" title={t("routerDashColQuotaTooltip")}>
                     {t("routerDashColQuota")}
                   </th>
                   {telemetryActive && (
@@ -495,13 +522,11 @@ export function AccountsQuotaSection({
               <tbody>
                 {filteredAccounts.map((account) => {
                   const scope = live?.scopes[`account:${account.id}`];
-                  const liveWindows = live?.quota?.[account.id];
-                  const windows = (liveWindows ?? account.windows).filter((w) =>
-                    quotaVisible(w.bucket, showFableQuota),
+                  const { windows, observedAtMs } = resolveAccountQuota(
+                    account,
+                    live,
+                    showFableQuota,
                   );
-                  const observedAtMs = liveWindows
-                    ? (live?.quotaAt?.[account.id] ?? Number.NaN)
-                    : Date.parse(account.quota?.observedAt ?? "");
                   const isChecking =
                     refreshingAccounts.has(account.id) ||
                     !!live?.quotaChecking?.includes(account.id);
@@ -577,13 +602,11 @@ export function AccountsQuotaSection({
           <div className={styles.mobileCards}>
             {filteredAccounts.map((account) => {
               const scope = live?.scopes[`account:${account.id}`];
-              const liveWindows = live?.quota?.[account.id];
-              const windows = (liveWindows ?? account.windows).filter((w) =>
-                quotaVisible(w.bucket, showFableQuota),
+              const { windows, observedAtMs } = resolveAccountQuota(
+                account,
+                live,
+                showFableQuota,
               );
-              const observedAtMs = liveWindows
-                ? (live?.quotaAt?.[account.id] ?? Number.NaN)
-                : Date.parse(account.quota?.observedAt ?? "");
               const isChecking =
                 refreshingAccounts.has(account.id) ||
                 !!live?.quotaChecking?.includes(account.id);

@@ -24,6 +24,16 @@ export const DASHBOARD_TELEMETRY_CAPABILITY = "dashboard-telemetry-v1";
 const DASHBOARD_MAX_BYTES = 4 * 1024 * 1024;
 const STREAM_HEADER_TIMEOUT_MS = 15_000;
 const STREAM_MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const STREAM_HIGH_WATER_MARK_BYTES = 256 * 1024;
+const STREAM_SLOW_CONSUMER_TIMEOUT_MS = 30_000;
+
+const ALLOWED_SSE_EVENTS = new Set([
+  "snapshot",
+  "live",
+  "request",
+  "overview",
+  "revoked",
+]);
 
 export type OverviewNormalizer = (
   overview: AgentAuthRouterOverview,
@@ -42,6 +52,13 @@ export interface DashboardStreamUnsupportedResult {
 export type DashboardStreamResult =
   | DashboardStreamOpenResult
   | DashboardStreamUnsupportedResult;
+
+export interface DashboardStreamOptions {
+  /** Override queuing strategy high-water mark (bytes) for tests. */
+  highWaterMarkBytes?: number;
+  /** Override slow-consumer disconnect timeout (ms) for tests. */
+  slowConsumerTimeoutMs?: number;
+}
 
 export async function fetchRouterDashboard(
   connection: RouterConnection,
@@ -85,59 +102,90 @@ export async function fetchRouterDashboard(
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Strictly allowlist known AAR SSE events and drop unknown or unparseable
+ * frames. Pure comment frames (e.g. `: keepalive`) pass through unchanged.
+ */
 function sanitizeSseFrame(
   rawFrame: string,
   info: RouterInfo,
   normalizeOverview: OverviewNormalizer,
-): { frame: string; revoked: boolean } {
+): { frame: string; revoked: boolean } | null {
   const normalized = rawFrame.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n").filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+
+  if (lines.every((line) => line.startsWith(":"))) {
+    return { frame: `${lines.join("\n")}\n\n`, revoked: false };
+  }
+
   let eventName = "";
   const dataLines: string[] = [];
-  for (const line of normalized.split("\n")) {
+  for (const line of lines) {
+    if (line.startsWith(":")) continue;
     if (line.startsWith("event:")) {
       eventName = line.slice(6).trim();
     } else if (line.startsWith("data:")) {
       dataLines.push(line.slice(5).trimStart());
     }
   }
+
+  if (!ALLOWED_SSE_EVENTS.has(eventName)) {
+    return null;
+  }
+
   if (eventName === "revoked") {
-    return { frame: `${normalized}\n\n`, revoked: true };
+    return { frame: "event: revoked\ndata: {}\n\n", revoked: true };
   }
-  if (
-    (eventName === "snapshot" || eventName === "overview") &&
-    dataLines.length > 0
-  ) {
-    try {
-      const parsed = JSON.parse(dataLines.join("\n")) as unknown;
-      if (eventName === "snapshot" && parsed && typeof parsed === "object") {
-        const snapshot = parsed as AgentAuthRouterDashboardSnapshot;
-        const sanitized: AgentAuthRouterDashboardSnapshot = {
-          ...snapshot,
-          overview: normalizeOverview(
-            sanitizeRouterOverview(snapshot.overview),
-            info,
-          ),
-        };
-        return {
-          frame: `event: snapshot\ndata: ${JSON.stringify(sanitized)}\n\n`,
-          revoked: false,
-        };
-      }
-      if (eventName === "overview" && parsed && typeof parsed === "object") {
-        const overview = normalizeOverview(
-          sanitizeRouterOverview(parsed as AgentAuthRouterOverview),
-          info,
-        );
-        return {
-          frame: `event: overview\ndata: ${JSON.stringify(overview)}\n\n`,
-          revoked: false,
-        };
-      }
-    } catch {
-      // Forward original frame if JSON cannot be parsed; client validates too.
-    }
+
+  if (dataLines.length === 0) {
+    return null;
   }
-  return { frame: `${normalized}\n\n`, revoked: false };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(dataLines.join("\n"));
+  } catch {
+    return null;
+  }
+  if (!isPlainRecord(parsed)) {
+    return null;
+  }
+
+  if (eventName === "snapshot") {
+    const snapshot = parsed as unknown as AgentAuthRouterDashboardSnapshot;
+    const sanitized: AgentAuthRouterDashboardSnapshot = {
+      ...snapshot,
+      overview: normalizeOverview(
+        sanitizeRouterOverview(snapshot.overview),
+        info,
+      ),
+    };
+    return {
+      frame: `event: snapshot\ndata: ${JSON.stringify(sanitized)}\n\n`,
+      revoked: false,
+    };
+  }
+
+  if (eventName === "overview") {
+    const overview = normalizeOverview(
+      sanitizeRouterOverview(parsed as unknown as AgentAuthRouterOverview),
+      info,
+    );
+    return {
+      frame: `event: overview\ndata: ${JSON.stringify(overview)}\n\n`,
+      revoked: false,
+    };
+  }
+
+  return {
+    frame: `event: ${eventName}\ndata: ${JSON.stringify(parsed)}\n\n`,
+    revoked: false,
+  };
 }
 
 function nextFrameBoundary(buffer: string): { index: number; length: number } {
@@ -154,6 +202,7 @@ export async function openRouterDashboardStream(
   range: AgentAuthRouterDashboardRange,
   signal: AbortSignal,
   normalizeOverview: OverviewNormalizer,
+  options: DashboardStreamOptions = {},
 ): Promise<DashboardStreamResult> {
   if (!info.capabilities.includes(DASHBOARD_TELEMETRY_CAPABILITY)) {
     return { supported: false };
@@ -165,6 +214,11 @@ export async function openRouterDashboardStream(
   if (signal.aborted) {
     throw new RouterUnavailable(499, "Client disconnected", "unavailable");
   }
+
+  const highWaterMarkBytes =
+    options.highWaterMarkBytes ?? STREAM_HIGH_WATER_MARK_BYTES;
+  const slowConsumerTimeoutMs =
+    options.slowConsumerTimeoutMs ?? STREAM_SLOW_CONSUMER_TIMEOUT_MS;
 
   return new Promise<DashboardStreamResult>((resolveResult, reject) => {
     const remote =
@@ -235,95 +289,140 @@ export async function openRouterDashboardStream(
         const decoder = new TextDecoder();
         let buffer = "";
         let streamClosed = false;
+        let pausedForBackpressure = false;
+        let backpressureTimer: ReturnType<typeof setTimeout> | undefined;
 
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const closeDownstream = () => {
-              if (streamClosed) return;
-              streamClosed = true;
-              cleanup();
-              try {
-                controller.close();
-              } catch {
-                // Controller already closed or errored.
-              }
-            };
+        const clearBackpressureTimer = () => {
+          if (backpressureTimer !== undefined) {
+            clearTimeout(backpressureTimer);
+            backpressureTimer = undefined;
+          }
+        };
 
-            const onAbortAfterOpen = () => {
-              destroyUpstream();
-              closeDownstream();
-            };
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            start(controller) {
+              const closeDownstream = () => {
+                if (streamClosed) return;
+                streamClosed = true;
+                clearBackpressureTimer();
+                cleanup();
+                try {
+                  controller.close();
+                } catch {
+                  // Controller already closed or errored.
+                }
+              };
 
-            if (signal.aborted) {
-              onAbortAfterOpen();
-              return;
-            }
-            signal.addEventListener("abort", onAbortAfterOpen, { once: true });
-
-            const removePostOpenAbort = () => {
-              signal.removeEventListener("abort", onAbortAfterOpen);
-            };
-
-            response.on("data", (chunk: Buffer) => {
-              if (streamClosed) return;
-              buffer += decoder.decode(chunk, { stream: true });
-              if (buffer.length > STREAM_MAX_FRAME_BYTES) {
+              const onAbortAfterOpen = () => {
                 destroyUpstream();
-                removePostOpenAbort();
                 closeDownstream();
+              };
+
+              if (signal.aborted) {
+                onAbortAfterOpen();
                 return;
               }
-              let boundary = nextFrameBoundary(buffer);
-              while (boundary.index !== -1) {
-                const rawFrame = buffer.slice(0, boundary.index);
-                buffer = buffer.slice(boundary.index + boundary.length);
-                if (rawFrame.length > 0) {
-                  const { frame, revoked } = sanitizeSseFrame(
-                    rawFrame,
-                    info,
-                    normalizeOverview,
-                  );
-                  try {
-                    controller.enqueue(encoder.encode(frame));
-                  } catch {
-                    destroyUpstream();
-                    removePostOpenAbort();
-                    streamClosed = true;
-                    cleanup();
-                    return;
-                  }
-                  if (revoked) {
-                    destroyUpstream();
-                    removePostOpenAbort();
-                    closeDownstream();
-                    return;
-                  }
+              signal.addEventListener("abort", onAbortAfterOpen, {
+                once: true,
+              });
+
+              const removePostOpenAbort = () => {
+                signal.removeEventListener("abort", onAbortAfterOpen);
+              };
+
+              response.on("data", (chunk: Buffer) => {
+                if (streamClosed) return;
+                buffer += decoder.decode(chunk, { stream: true });
+                if (buffer.length > STREAM_MAX_FRAME_BYTES) {
+                  destroyUpstream();
+                  removePostOpenAbort();
+                  closeDownstream();
+                  return;
                 }
-                boundary = nextFrameBoundary(buffer);
+                let boundary = nextFrameBoundary(buffer);
+                while (boundary.index !== -1) {
+                  const rawFrame = buffer.slice(0, boundary.index);
+                  buffer = buffer.slice(boundary.index + boundary.length);
+                  if (rawFrame.length > 0) {
+                    const sanitized = sanitizeSseFrame(
+                      rawFrame,
+                      info,
+                      normalizeOverview,
+                    );
+                    if (sanitized) {
+                      try {
+                        controller.enqueue(encoder.encode(sanitized.frame));
+                      } catch {
+                        destroyUpstream();
+                        removePostOpenAbort();
+                        streamClosed = true;
+                        clearBackpressureTimer();
+                        cleanup();
+                        return;
+                      }
+                      if (sanitized.revoked) {
+                        destroyUpstream();
+                        removePostOpenAbort();
+                        closeDownstream();
+                        return;
+                      }
+                      if (
+                        controller.desiredSize !== null &&
+                        controller.desiredSize <= 0 &&
+                        !pausedForBackpressure
+                      ) {
+                        pausedForBackpressure = true;
+                        response.pause();
+                        backpressureTimer = setTimeout(() => {
+                          backpressureTimer = undefined;
+                          destroyUpstream();
+                          removePostOpenAbort();
+                          closeDownstream();
+                        }, slowConsumerTimeoutMs);
+                      }
+                    }
+                  }
+                  boundary = nextFrameBoundary(buffer);
+                }
+              });
+
+              response.on("end", () => {
+                removePostOpenAbort();
+                closeDownstream();
+              });
+
+              response.on("close", () => {
+                removePostOpenAbort();
+                closeDownstream();
+              });
+
+              response.on("error", () => {
+                removePostOpenAbort();
+                closeDownstream();
+              });
+            },
+            pull() {
+              clearBackpressureTimer();
+              if (
+                pausedForBackpressure &&
+                !streamClosed &&
+                !response.destroyed
+              ) {
+                pausedForBackpressure = false;
+                response.resume();
               }
-            });
-
-            response.on("end", () => {
-              removePostOpenAbort();
-              closeDownstream();
-            });
-
-            response.on("close", () => {
-              removePostOpenAbort();
-              closeDownstream();
-            });
-
-            response.on("error", () => {
-              removePostOpenAbort();
-              closeDownstream();
-            });
+            },
+            cancel() {
+              streamClosed = true;
+              pausedForBackpressure = false;
+              clearBackpressureTimer();
+              destroyUpstream();
+              cleanup();
+            },
           },
-          cancel() {
-            streamClosed = true;
-            destroyUpstream();
-            cleanup();
-          },
-        });
+          new ByteLengthQueuingStrategy({ highWaterMark: highWaterMarkBytes }),
+        );
 
         settled = true;
         resolveResult({ supported: true, stream });

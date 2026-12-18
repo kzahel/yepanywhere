@@ -17,6 +17,7 @@ import type {
 import { api } from "../../api/client";
 import {
   fetchRouterDashboard,
+  isRevokedRouterError,
   streamRouterDashboard,
 } from "../../api/routerDashboard";
 import { useActingPrincipal } from "../../hooks/useActingPrincipal";
@@ -252,6 +253,13 @@ export function useRouterDashboardData(): RouterDashboardState {
   const activeConnectionId = activeRouter?.id ?? null;
   const activeConnected = activeRouter?.state === "connected";
 
+  const activeConnectionIdRef = useRef<string | null>(activeConnectionId);
+  const routerGenerationRef = useRef(0);
+  if (activeConnectionIdRef.current !== activeConnectionId) {
+    activeConnectionIdRef.current = activeConnectionId;
+    routerGenerationRef.current += 1;
+  }
+
   const resetTelemetryState = useCallback(() => {
     setTelemetryActive(false);
     setStreamConnected(false);
@@ -267,9 +275,9 @@ export function useRouterDashboardData(): RouterDashboardState {
   }, []);
 
   const applySnapshot = useCallback(
-    (snapshot: AgentAuthRouterDashboardSnapshot) => {
+    (snapshot: AgentAuthRouterDashboardSnapshot, isStream: boolean) => {
       setTelemetryActive(true);
-      setStreamConnected(true);
+      setStreamConnected(isStream);
       setStreamRevoked(false);
       setGrantAll(snapshot.grantAll);
       setShowFableQuota(snapshot.showFableQuota);
@@ -286,11 +294,12 @@ export function useRouterDashboardData(): RouterDashboardState {
     [],
   );
 
-  // Clear stale data when switching router tabs.
+  // Clear stale data and in-flight refresh badges when switching router tabs.
   useEffect(() => {
     void activeConnectionId;
     setOverview(null);
     setDataError("");
+    setRefreshingAccounts(new Set());
     resetTelemetryState();
   }, [activeConnectionId, resetTelemetryState]);
 
@@ -330,6 +339,11 @@ export function useRouterDashboardData(): RouterDashboardState {
         }
       } catch (failure) {
         if (signal.aborted) return;
+        if (isRevokedRouterError(failure)) {
+          setStreamRevoked(true);
+          setDataError("");
+          return;
+        }
         setDataError(
           failure instanceof Error
             ? failure.message
@@ -394,7 +408,7 @@ export function useRouterDashboardData(): RouterDashboardState {
             onSnapshot: (snapshot) => {
               if (!active || signal.aborted) return;
               retryDelayMs = INITIAL_RETRY_MS;
-              applySnapshot(snapshot);
+              applySnapshot(snapshot, true);
             },
             onLive: (nextLive) => {
               if (!active || signal.aborted) return;
@@ -428,7 +442,7 @@ export function useRouterDashboardData(): RouterDashboardState {
           );
           if (!active || signal.aborted) return;
           if (fallback.telemetrySupported) {
-            applySnapshot(fallback);
+            applySnapshot(fallback, false);
           } else {
             setOverview(fallback.overview);
             setDataLoading(false);
@@ -450,6 +464,11 @@ export function useRouterDashboardData(): RouterDashboardState {
         if (!active || signal.aborted) return;
         setStreamConnected(false);
         setDataLoading(false);
+        if (isRevokedRouterError(failure)) {
+          setStreamRevoked(true);
+          setDataError("");
+          return;
+        }
         setDataError(
           failure instanceof Error
             ? failure.message
@@ -488,7 +507,13 @@ export function useRouterDashboardData(): RouterDashboardState {
   const refreshAccount = useCallback(
     async (accountId: string) => {
       if (!activeConnected) return;
-      const targetConnectionId = activeConnectionId;
+      const targetConnectionId = activeConnectionIdRef.current;
+      const generation = routerGenerationRef.current;
+      const isStillCurrent = () =>
+        mountedRef.current &&
+        routerGenerationRef.current === generation &&
+        activeConnectionIdRef.current === targetConnectionId;
+
       setRefreshingAccounts((current) => {
         const next = new Set(current);
         next.add(accountId);
@@ -501,12 +526,12 @@ export function useRouterDashboardData(): RouterDashboardState {
                 accountId,
               })
             : await api.routerRefreshOverview({ accountId });
-        if (mountedRef.current && targetConnectionId === activeConnectionId) {
+        if (isStillCurrent()) {
           setOverview(updated);
           setDataError("");
         }
       } catch (failure) {
-        if (mountedRef.current) {
+        if (isStillCurrent()) {
           setDataError(
             failure instanceof Error
               ? failure.message
@@ -514,7 +539,7 @@ export function useRouterDashboardData(): RouterDashboardState {
           );
         }
       } finally {
-        if (mountedRef.current) {
+        if (isStillCurrent()) {
           setRefreshingAccounts((current) => {
             if (!current.has(accountId)) return current;
             const next = new Set(current);
@@ -524,15 +549,21 @@ export function useRouterDashboardData(): RouterDashboardState {
         }
       }
     },
-    [activeConnected, activeConnectionId, supportsMulti],
+    [activeConnected, supportsMulti],
   );
 
   const refreshAllAccounts = useCallback(
     async (accountIds: readonly string[]) => {
       if (!activeConnected || accountIds.length === 0) return;
+      const targetConnectionId = activeConnectionIdRef.current;
+      const generation = routerGenerationRef.current;
+      const isStillCurrent = () =>
+        mountedRef.current &&
+        routerGenerationRef.current === generation &&
+        activeConnectionIdRef.current === targetConnectionId;
       const queue = [...accountIds];
       const worker = async () => {
-        while (queue.length > 0 && mountedRef.current) {
+        while (queue.length > 0 && isStillCurrent()) {
           const nextId = queue.shift();
           if (nextId) await refreshAccount(nextId);
         }

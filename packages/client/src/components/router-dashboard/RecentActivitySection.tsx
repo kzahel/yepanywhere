@@ -289,7 +289,10 @@ export function RecentActivitySection({
                         ) : req.outcome === "client_closed" ? (
                           t("routerDashCancelled")
                         ) : (
-                          String(req.status ?? formatRelativeAgo(req.startedAt, nowMs))
+                          String(
+                            req.status ??
+                              formatRelativeAgo(req.startedAt, nowMs),
+                          )
                         )}
                       </td>
                     </tr>

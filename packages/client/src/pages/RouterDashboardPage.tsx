@@ -40,7 +40,7 @@ export function RouterDashboardPage() {
   const dashboard = useRouterDashboardData();
   const [clientScope, setClientScope] = useState<ClientScope>("all");
 
-  const nowMs = dashboard.live?.at ?? minuteNow;
+  const nowMs = Math.max(dashboard.live?.at ?? 0, minuteNow);
   const settingsProvidersHref = `${basePath}/settings/providers`;
 
   const routerTabs: TabItem<string>[] = dashboard.routers.map((router) => {
@@ -205,6 +205,7 @@ export function RouterDashboardPage() {
         {dashboard.overview && (
           <>
             <AccountsQuotaSection
+              key={dashboard.selectedRouterId ?? "default"}
               overview={dashboard.overview}
               live={dashboard.live}
               requests={dashboard.requests}

@@ -11,9 +11,7 @@ import type {
   AgentAuthRouterOverview,
   AgentAuthRouterRecovery,
 } from "@yep-anywhere/shared";
-import type {
-  AgentAuthRouterDashboardSnapshot,
-} from "@yep-anywhere/shared/agent-auth-router";
+import type { AgentAuthRouterDashboardSnapshot } from "@yep-anywhere/shared/agent-auth-router";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -75,10 +73,15 @@ const translate = (key: string, params?: Record<string, unknown>) => {
 };
 
 vi.mock("../../api/client", () => ({ api: fixture.api }));
-vi.mock("../../api/routerDashboard", () => ({
-  fetchRouterDashboard: fixture.dashboardApi.fetchRouterDashboard,
-  streamRouterDashboard: fixture.dashboardApi.streamRouterDashboard,
-}));
+vi.mock("../../api/routerDashboard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../api/routerDashboard")>();
+  return {
+    ...actual,
+    fetchRouterDashboard: fixture.dashboardApi.fetchRouterDashboard,
+    streamRouterDashboard: fixture.dashboardApi.streamRouterDashboard,
+  };
+});
 vi.mock("../../hooks/useVersion", () => ({
   useVersion: () => ({
     version: { capabilities: fixture.capabilities },
@@ -396,16 +399,17 @@ describe("quotaUtils pure calculations", () => {
     const now = Date.parse("2026-12-18T12:00:00.000Z");
     // 5-hour window resetting in 2 hours -> 3h / 5h = 60% elapsed.
     const resetsAt = new Date(now + 2 * 3_600_000).toISOString();
-    expect(
-      elapsedPercent({ windowMinutes: 300, resetsAt }, now),
-    ).toBeCloseTo(60, 5);
+    expect(elapsedPercent({ windowMinutes: 300, resetsAt }, now)).toBeCloseTo(
+      60,
+      5,
+    );
     expect(quotaLabel({ bucket: "five_hour", windowMinutes: 300 })).toBe("5h");
     expect(quotaLabel({ bucket: "seven_day", windowMinutes: 10080 })).toBe(
       "7d all",
     );
-    expect(quotaLabel({ bucket: "seven_day_fable", windowMinutes: 10080 })).toBe(
-      "7d Fable",
-    );
+    expect(
+      quotaLabel({ bucket: "seven_day_fable", windowMinutes: 10080 }),
+    ).toBe("7d Fable");
     expect(quotaLabel({ bucket: "codex:primary", windowMinutes: 300 })).toBe(
       "5h",
     );
@@ -461,7 +465,9 @@ describe("RouterDashboardPage", () => {
     expect(screen.getAllByTestId("pace-mark-five_hour").length).toBeGreaterThan(
       0,
     );
-    expect(screen.getByText(english.routerDashResetsExpiringToday)).toBeTruthy();
+    expect(
+      screen.getByText(english.routerDashResetsExpiringToday),
+    ).toBeTruthy();
     expect(screen.getByText(english.routerDashResetsThisWeek)).toBeTruthy();
     expect(screen.queryByTestId("router-dashboard-kpi-strip")).toBeNull();
     expect(fixture.dashboardApi.fetchRouterDashboard).not.toHaveBeenCalled();
@@ -489,9 +495,9 @@ describe("RouterDashboardPage", () => {
     });
 
     // Both self and other client sessions are shown under "All clients".
-    expect(screen.getAllByText(/Yep Anywhere → Work Claude/).length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      screen.getAllByText(/Yep Anywhere → Work Claude/).length,
+    ).toBeGreaterThan(0);
     expect(
       screen.getAllByText(/Other Client → Personal Codex/).length,
     ).toBeGreaterThan(0);
@@ -500,12 +506,10 @@ describe("RouterDashboardPage", () => {
     fireEvent.click(
       screen.getByRole("radio", { name: english.routerDashScopeThisServer }),
     );
+    expect(screen.queryByText(/Other Client → Personal Codex/)).toBeNull();
     expect(
-      screen.queryByText(/Other Client → Personal Codex/),
-    ).toBeNull();
-    expect(screen.getAllByText(/Yep Anywhere → Work Claude/).length).toBeGreaterThan(
-      0,
-    );
+      screen.getAllByText(/Yep Anywhere → Work Claude/).length,
+    ).toBeGreaterThan(0);
 
     // Switch to Hosted Router tab -> previous stream aborts immediately and new stream opens.
     fireEvent.click(screen.getByRole("tab", { name: "Hosted Router" }));
@@ -555,6 +559,206 @@ describe("RouterDashboardPage", () => {
     fireEvent.click(sw);
     expect(localStorage.getItem(UI_KEYS.routerDashboardSidebarEnabled)).toBe(
       "true",
+    );
+  });
+
+  it("ignores late refresh responses from router A after switching to router B", async () => {
+    const now = Date.now();
+    const localSnapshot = makeSnapshot(now);
+    const hostedOverview = makeOverview(now);
+    hostedOverview.accounts = [
+      {
+        ...hostedOverview.accounts[0]!,
+        id: "hosted-acct",
+        displayName: "Hosted Only Account",
+      },
+    ];
+    const hostedSnapshot = makeSnapshot(now, { overview: hostedOverview });
+
+    let resolveSlowRefresh!: (overview: AgentAuthRouterOverview) => void;
+    fixture.api.routerConnectionRefreshOverview.mockImplementationOnce(
+      () =>
+        new Promise<AgentAuthRouterOverview>((resolve) => {
+          resolveSlowRefresh = resolve;
+        }),
+    );
+
+    render(
+      <MemoryRouter>
+        <RouterDashboardPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(fixture.streamCalls).toHaveLength(1));
+    await act(async () => {
+      fixture.streamCalls[0]!.handlers.onSnapshot(localSnapshot);
+    });
+
+    // Start a slow refresh on router A ("conn-local").
+    const refreshButtons = screen.getAllByRole("button", {
+      name: "Refresh usage for Work Claude",
+    });
+    fireEvent.click(refreshButtons[0]!);
+    expect(fixture.api.routerConnectionRefreshOverview).toHaveBeenCalledWith(
+      "conn-local",
+      { accountId: "acct-a" },
+    );
+
+    // Switch to router B ("conn-hosted") before router A's refresh resolves.
+    fireEvent.click(screen.getByRole("tab", { name: "Hosted Router" }));
+    await waitFor(() => expect(fixture.streamCalls).toHaveLength(2));
+    await act(async () => {
+      fixture.streamCalls[1]!.handlers.onSnapshot(hostedSnapshot);
+    });
+    expect(screen.getAllByText("Hosted Only Account").length).toBeGreaterThan(
+      0,
+    );
+
+    // Router A's slow refresh resolves late; router B's overview must stay intact.
+    await act(async () => {
+      resolveSlowRefresh(makeOverview(now + 10_000));
+    });
+    expect(screen.getAllByText("Hosted Only Account").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Work Claude")).toBeNull();
+  });
+
+  it("stops retrying and displays revoked banner when the stream fails with code: revoked", async () => {
+    vi.useFakeTimers();
+    try {
+      fixture.dashboardApi.streamRouterDashboard.mockRejectedValue(
+        Object.assign(new Error("Router connection revoked"), {
+          status: 409,
+          code: "revoked",
+        }),
+      );
+      render(
+        <MemoryRouter>
+          <RouterDashboardPage />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByText(english.routerDashStreamRevoked)).toBeTruthy();
+      expect(fixture.dashboardApi.streamRouterDashboard).toHaveBeenCalledTimes(
+        1,
+      );
+
+      // Advance well past reconnect backoff: zero retries should happen.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(fixture.dashboardApi.streamRouterDashboard).toHaveBeenCalledTimes(
+        1,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("displays a newer manual refresh immediately even when live.quota holds an older reading", async () => {
+    const now = Date.now();
+    const snapshot = makeSnapshot(now);
+    snapshot.live.quota = {
+      "acct-a": [
+        {
+          bucket: "five_hour",
+          windowMinutes: 300,
+          usedPercent: 88,
+          remainingPercent: 12,
+          resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
+        },
+      ],
+    };
+    snapshot.live.quotaAt = { "acct-a": now - 5_000 };
+
+    const refreshedOverview = makeOverview(now);
+    refreshedOverview.accounts[0]!.quota = {
+      observedAt: new Date(now + 10_000).toISOString(),
+      source: "probe",
+    };
+    refreshedOverview.accounts[0]!.windows = [
+      {
+        bucket: "five_hour",
+        windowMinutes: 300,
+        usedPercent: 15,
+        remainingPercent: 85,
+        resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
+        scope: "all",
+      },
+    ];
+    fixture.api.routerConnectionRefreshOverview.mockResolvedValueOnce(
+      refreshedOverview,
+    );
+
+    render(
+      <MemoryRouter>
+        <RouterDashboardPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(fixture.streamCalls).toHaveLength(1));
+    await act(async () => {
+      fixture.streamCalls[0]!.handlers.onSnapshot(snapshot);
+    });
+    expect(screen.getAllByText("88%").length).toBeGreaterThan(0);
+
+    const refreshButtons = screen.getAllByRole("button", {
+      name: "Refresh usage for Work Claude",
+    });
+    fireEvent.click(refreshButtons[0]!);
+    await waitFor(() => {
+      expect(screen.getAllByText("15%").length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText("88%")).toBeNull();
+  });
+
+  it("excludes expired resets from the Limit Resets header count badge", async () => {
+    const now = Date.now();
+    const snapshot = makeSnapshot(now);
+    snapshot.overview.accounts[0]!.quota!.limitResets = {
+      observedAt: new Date(now).toISOString(),
+      available: 3,
+      resets: [
+        {
+          label: "Active reset",
+          available: 1,
+          total: 1,
+          expiresAt: new Date(now + 6 * 3_600_000).toISOString(),
+          usableNow: true,
+        },
+        {
+          label: "Old expired reset",
+          available: 2,
+          total: 2,
+          expiresAt: new Date(now - 3_600_000).toISOString(),
+          usableNow: false,
+        },
+      ],
+    };
+
+    render(
+      <MemoryRouter>
+        <RouterDashboardPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(fixture.streamCalls).toHaveLength(1));
+    await act(async () => {
+      fixture.streamCalls[0]!.handlers.onSnapshot(snapshot);
+    });
+
+    const resetsSection = screen.getByRole("region", {
+      name: english.routerDashResetsHeading,
+    });
+    const heading = resetsSection.querySelector("h2")!;
+    // Active count badge next to the heading counts only the 1 non-expired reset.
+    expect(heading.parentElement?.textContent).toBe(
+      `${english.routerDashResetsHeading}1`,
     );
   });
 });

@@ -1,7 +1,10 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AgentAuthRouterDashboardRange } from "@yep-anywhere/shared/agent-auth-router";
-import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
+import {
+  type AgentAuthRouter,
+  RouterUnavailable,
+} from "../services/AgentAuthRouter.js";
 import { isRouterId } from "../services/router-launch-selection.js";
 import { readLimitedJsonObject } from "./limited-json-body.js";
 
@@ -16,6 +19,13 @@ function parseRangeParam(
   if (value === undefined || value === "") return "1h";
   const parsed = dashboardRange.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+function respondRouterError(c: Context, error: unknown): Response {
+  if (error instanceof RouterUnavailable) {
+    return c.json({ error: error.message, code: error.code }, 409);
+  }
+  throw error;
 }
 
 export function registerAgentAuthRouterDashboardRoutes(
@@ -35,7 +45,11 @@ export function registerAgentAuthRouterDashboardRoutes(
       return c.json({ error: "Invalid router dashboard request" }, 400);
     }
     const range: AgentAuthRouterDashboardRange = parsed.data.range ?? "1h";
-    return c.json(await router.dashboard(range, id));
+    try {
+      return c.json(await router.dashboard(range, id));
+    } catch (error) {
+      return respondRouterError(c, error);
+    }
   });
 
   routes.get(
@@ -49,11 +63,12 @@ export function registerAgentAuthRouterDashboardRoutes(
       if (!range) {
         return c.json({ error: "Invalid router dashboard range" }, 400);
       }
-      const result = await router.openDashboardStream(
-        range,
-        id,
-        c.req.raw.signal,
-      );
+      let result: Awaited<ReturnType<AgentAuthRouter["openDashboardStream"]>>;
+      try {
+        result = await router.openDashboardStream(range, id, c.req.raw.signal);
+      } catch (error) {
+        return respondRouterError(c, error);
+      }
       if (!result.supported) {
         return c.json(
           {

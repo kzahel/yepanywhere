@@ -119,17 +119,26 @@ function makeSnapshot(range = "1h") {
   };
 }
 
-async function localDashboardFixture(options: {
-  advertiseTelemetry?: boolean;
-  dashboardStatus?: number;
-  streamStatus?: number;
-  emitRevoked?: boolean;
-} = {}) {
+async function localDashboardFixture(
+  options: {
+    advertiseTelemetry?: boolean;
+    dashboardStatus?: number;
+    streamStatus?: number;
+    emitRevoked?: boolean;
+    extraStreamFrames?: string[];
+    onStreamSocket?: (
+      req: http.IncomingMessage,
+      res: http.ServerResponse,
+    ) => void;
+  } = {},
+) {
   const {
     advertiseTelemetry = true,
     dashboardStatus = 200,
     streamStatus = 200,
     emitRevoked = false,
+    extraStreamFrames = [],
+    onStreamSocket,
   } = options;
   const root = await mkdtemp(join(tmpdir(), "ya-dash-local-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -165,9 +174,21 @@ async function localDashboardFixture(options: {
         "content-type": "text/event-stream",
         "cache-control": "no-store",
       });
+      if (onStreamSocket) {
+        req.on("close", () => {
+          streamClosedResolve();
+        });
+        onStreamSocket(req, res);
+        return;
+      }
       const range =
         new URL(req.url, "http://localhost").searchParams.get("range") ?? "1h";
-      res.write(`event: snapshot\ndata: ${JSON.stringify(makeSnapshot(range))}\n\n`);
+      res.write(
+        `event: snapshot\ndata: ${JSON.stringify(makeSnapshot(range))}\n\n`,
+      );
+      for (const frame of extraStreamFrames) {
+        res.write(frame);
+      }
       res.write(
         `event: live\ndata: ${JSON.stringify(makeSnapshot(range).live)}\n\n`,
       );
@@ -370,7 +391,10 @@ describe("agent-auth-router dashboard proxy routes", () => {
     await Promise.race([
       fixture.streamClosed,
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Upstream stream did not close")), 2000),
+        setTimeout(
+          () => reject(new Error("Upstream stream did not close")),
+          2000,
+        ),
       ),
     ]);
     expect(fixture.getStreamOpenCount()).toBe(1);
@@ -387,7 +411,10 @@ describe("agent-auth-router dashboard proxy routes", () => {
     await Promise.race([
       fixture.streamClosed,
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Upstream stream did not close")), 2000),
+        setTimeout(
+          () => reject(new Error("Upstream stream did not close")),
+          2000,
+        ),
       ),
     ]);
   });
@@ -405,6 +432,101 @@ describe("agent-auth-router dashboard proxy routes", () => {
       const body = await res.json();
       expect(body.telemetrySupported).toBe(false);
     }
+  });
+
+  it("propagates code: revoked when upstream AAR returns 401 on /dashboard and /dashboard/stream", async () => {
+    const fixture = await localDashboardFixture({
+      dashboardStatus: 401,
+      streamStatus: 401,
+    });
+    const postRes = await fixture.app.request(
+      `/api/agent-auth-router/connections/${fixture.connectionId}/dashboard`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ range: "1h" }),
+      },
+    );
+    expect(postRes.status).toBe(409);
+    const postBody = await postRes.json();
+    expect(postBody.code).toBe("revoked");
+
+    const streamRes = await fixture.app.request(
+      `/api/agent-auth-router/connections/${fixture.connectionId}/dashboard/stream`,
+    );
+    expect(streamRes.status).toBe(409);
+    const streamBody = await streamRes.json();
+    expect(streamBody.code).toBe("revoked");
+  });
+
+  it("drops unknown or unparseable SSE events while forwarding allowlisted events and keepalives", async () => {
+    const fixture = await localDashboardFixture({
+      emitRevoked: true,
+      extraStreamFrames: [
+        ": keepalive\n\n",
+        'event: debug_internal\ndata: {"secret":"/etc/shadow"}\n\n',
+        'data: {"noEventName":true}\n\n',
+        "event: snapshot\ndata: {not-valid-json\n\n",
+        "event: live\ndata: [1,2,3]\n\n",
+      ],
+    });
+    const res = await fixture.app.request(
+      `/api/agent-auth-router/connections/${fixture.connectionId}/dashboard/stream`,
+    );
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain(": keepalive");
+    expect(body).toContain("event: snapshot");
+    expect(body).toContain("event: live");
+    expect(body).toContain("event: revoked");
+    expect(body).not.toContain("debug_internal");
+    expect(body).not.toContain("/etc/shadow");
+    expect(body).not.toContain("noEventName");
+    expect(body).not.toContain("not-valid-json");
+  });
+
+  it("pauses upstream under backpressure and resumes on downstream pull", async () => {
+    let serverRes: http.ServerResponse | undefined;
+    const fixture = await localDashboardFixture({
+      onStreamSocket: (_req, res) => {
+        serverRes = res;
+        // Write two frames large enough to exceed the small test highWaterMark.
+        const payload = JSON.stringify({
+          ...makeSnapshot("1h").live,
+          pad: "x".repeat(512),
+        });
+        res.write(`event: live\ndata: ${payload}\n\n`);
+        res.write(`event: live\ndata: ${payload}\n\n`);
+      },
+    });
+
+    const controller = new AbortController();
+    const opened = await fixture.router.openDashboardStream(
+      "1h",
+      fixture.connectionId,
+      controller.signal,
+      { highWaterMarkBytes: 128, slowConsumerTimeoutMs: 5_000 },
+    );
+    expect(opened.supported).toBe(true);
+    if (!opened.supported) throw new Error("Expected open stream");
+
+    const reader = opened.stream.getReader();
+    const decoder = new TextDecoder();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    expect(decoder.decode(first.value)).toContain("event: live");
+
+    const second = await reader.read();
+    expect(second.done).toBe(false);
+    expect(decoder.decode(second.value)).toContain("event: live");
+
+    // Push a third event after pull() resumed the upstream socket.
+    serverRes!.write("event: revoked\ndata: {}\n\n");
+    const third = await reader.read();
+    expect(decoder.decode(third.value)).toContain("event: revoked");
+    const end = await reader.read();
+    expect(end.done).toBe(true);
+    await fixture.streamClosed;
   });
 
   it("rejects invalid ranges with 400", async () => {

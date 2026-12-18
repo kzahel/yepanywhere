@@ -35,6 +35,9 @@ export function LimitResetsSection({
   const { t } = useI18n();
   const groups = groupAccountResets(accounts, nowMs);
   const totalAvailable = groups.reduce((sum, g) => sum + g.totalCount, 0);
+  const activeAvailable = groups
+    .filter((g) => g.urgency !== "expired")
+    .reduce((sum, g) => sum + g.totalCount, 0);
   const soonCount = countExpiringSoonResets(accounts, nowMs);
   const [expanded, setExpanded] = useState(true);
 
@@ -74,7 +77,7 @@ export function LimitResetsSection({
             shape="count"
             tone={soonCount > 0 ? "warning" : "neutral"}
           >
-            {totalAvailable}
+            {activeAvailable}
           </Badge>
         </div>
         <Button
@@ -113,10 +116,7 @@ export function LimitResetsSection({
                       className={styles.resetRow}
                     >
                       <div className={styles.resetDetails}>
-                        <Badge
-                          size="small"
-                          tone={URGENCY_TONE[group.urgency]}
-                        >
+                        <Badge size="small" tone={URGENCY_TONE[group.urgency]}>
                           {formatExpiresIn(reset.expiresAt, nowMs)}
                         </Badge>
                         <span>{`${reset.label ?? t("routerDashResetDefaultLabel")}${quantity}`}</span>

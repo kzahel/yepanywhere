@@ -15,6 +15,7 @@ import {
 import {
   fetchRouterDashboard,
   openRouterDashboardStream,
+  type DashboardStreamOptions,
   type DashboardStreamResult,
 } from "./agent-auth-router-dashboard.js";
 import {
@@ -533,11 +534,17 @@ export class AgentAuthRouter {
     range: AgentAuthRouterDashboardRange,
     target: string | undefined,
     signal: AbortSignal,
+    options?: DashboardStreamOptions,
   ): Promise<DashboardStreamResult> {
     const c = this.connections.connected(target);
     const info = await this.connections.info(c);
-    return openRouterDashboardStream(c, info, range, signal, (overview, i) =>
-      this.normalizeDashboardOverview(overview, i),
+    return openRouterDashboardStream(
+      c,
+      info,
+      range,
+      signal,
+      (overview, i) => this.normalizeDashboardOverview(overview, i),
+      options,
     );
   }
   refreshOverview(

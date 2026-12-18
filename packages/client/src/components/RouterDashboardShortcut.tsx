@@ -9,10 +9,8 @@ import { Switch } from "./ui/Switch";
 export function RouterDashboardShortcut() {
   const { t } = useI18n();
   const basePath = useRemoteBasePath();
-  const {
-    routerDashboardSidebarEnabled,
-    setRouterDashboardSidebarEnabled,
-  } = useRouterDashboardSidebar();
+  const { routerDashboardSidebarEnabled, setRouterDashboardSidebarEnabled } =
+    useRouterDashboardSidebar();
 
   return (
     <div className={styles.shortcutRow}>

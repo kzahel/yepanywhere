@@ -10,10 +10,8 @@ export function RouterSidebarSetting() {
   const { t } = useI18n();
   const { version } = useVersion();
   const { principal } = useActingPrincipal();
-  const {
-    routerDashboardSidebarEnabled,
-    setRouterDashboardSidebarEnabled,
-  } = useRouterDashboardSidebar();
+  const { routerDashboardSidebarEnabled, setRouterDashboardSidebarEnabled } =
+    useRouterDashboardSidebar();
 
   if (
     principal.username !== null ||

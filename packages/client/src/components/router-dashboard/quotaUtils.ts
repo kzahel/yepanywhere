@@ -95,7 +95,9 @@ export function quotaPaceLevel(
   if (usedPercent >= 95) return "critical";
   if (
     usedPercent >= 80 ||
-    (pacePercent !== null && usedPercent - pacePercent >= 15 && usedPercent >= 50)
+    (pacePercent !== null &&
+      usedPercent - pacePercent >= 15 &&
+      usedPercent >= 50)
   ) {
     return "warning";
   }
@@ -169,7 +171,8 @@ export function formatExpiresIn(
   if (left <= 0) return "expired";
   const unit = (n: number, name: string) =>
     `in ${n} ${name}${n === 1 ? "" : "s"}`;
-  if (left < HOUR_MS) return unit(Math.max(1, Math.floor(left / 60_000)), "min");
+  if (left < HOUR_MS)
+    return unit(Math.max(1, Math.floor(left / 60_000)), "min");
   if (left < DAY_MS) return unit(Math.floor(left / HOUR_MS), "hr");
   if (left < 60 * DAY_MS) return unit(Math.floor(left / DAY_MS), "day");
   return unit(Math.floor(left / (30 * DAY_MS)), "mo");
@@ -200,7 +203,9 @@ export function groupAccountResets(
 ): { urgency: ResetUrgency; rows: AccountLimitReset[]; totalCount: number }[] {
   const rows = collectAccountResets(accounts);
   return RESET_URGENCY_ORDER.map((urgency) => {
-    const matching = rows.filter((r) => resetUrgency(r.expiresAt, now) === urgency);
+    const matching = rows.filter(
+      (r) => resetUrgency(r.expiresAt, now) === urgency,
+    );
     return {
       urgency,
       rows: matching,
@@ -238,7 +243,10 @@ export function formatCost(cost: number): string {
   return `$${cost.toFixed(3)}`;
 }
 
-export function formatRelativeAgo(timestampMs: number, now = Date.now()): string {
+export function formatRelativeAgo(
+  timestampMs: number,
+  now = Date.now(),
+): string {
   if (!Number.isFinite(timestampMs)) return "–";
   const diff = Math.max(0, now - timestampMs);
   if (diff < 60_000) return `${Math.max(1, Math.floor(diff / 1000))}s ago`;
