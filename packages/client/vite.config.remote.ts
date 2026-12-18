@@ -121,6 +121,7 @@ export default defineConfig(({ command }) => ({
       output: {
         manualChunks: {
           "react-runtime": ["react", "react-dom/client"],
+          "react-router": ["react-router-dom"],
           katex: ["katex"],
         },
       },

@@ -75,6 +75,8 @@ export default defineConfig(({ command }) => ({
             /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/.test(id)
           )
             return "react-runtime";
+          if (/[\\/]node_modules[\\/]react-router(?:-dom)?[\\/]/.test(id))
+            return "react-router";
           if (/[\\/]node_modules[\\/]katex[\\/]/.test(id)) return "katex";
           // Queries import the summary store lazily; it needs its own chunk for
           // that import to stay lazy, as the hosted entry's graph gives it.
