@@ -65,7 +65,7 @@ all five calls and eliminate the warnings without disabling diagnostics.
    (`reconcileLinearMessages`, `hasEquivalentJsonlMessage`) merges
    same-fingerprint (type+role+content) cross-source copies within a tight
    timestamp window. Gated by the provider capability
-   `needsApproxMessageDedup` (codex-oss, opencode, pi). The window is
+   `needsApproxMessageDedup` (codex-oss, opencode). The window is
    **2s** (default and replay): a human does not send two identical turns
    that fast, so this minimizes the real risk — silently merging two
    genuinely-distinct identical messages (the old 90s replay window made
@@ -467,60 +467,43 @@ existed only in the merged client array.
 
 ## pi
 
-Same shape as OpenCode's user echo, and the durable copy only began to exist
-when `PiSessionReader` landed (`e7428b09`) — before that pi routed to
-`NullSessionReader`, so there was no second copy to collide with. The divergence:
+### Pi deterministic IDs
 
-| Source | User-turn uuid | Where |
+pi needs no content-similarity backstop: every row except the user prompt has
+one id on both paths.
+
+| Row | Live (`pi-event-mapping.ts`) | Durable (`pi-reader.ts`) |
 |---|---|---|
-| Live stream echo | YA queue `message.uuid` | `pi.ts` (`yield {type:"user", uuid: message.uuid}`) |
-| Durable backfill | pi JSONL node `id` | `pi-reader.ts` `mapNode` (`uuid = node.id`) |
+| Assistant step (snapshots, commit, Edit patch re-commit) | `message.yaMessageId` | saved entry's `message.yaMessageId` |
+| Tool result (streaming preview and final) | `pi-tool-result-<toolCallId>` | `pi-tool-result-<toolCallId>` |
+| Tool call | `toolCallId` block id | `toolCallId` block id |
+| Compaction boundary | extension-announced entry id | compaction node id (the same) |
+| User prompt | YA queue `message.uuid` | pi node `id` |
 
-They never match, and pi originally shipped `needsApproxMessageDedup: false`, so
-by-id dedup left the **first turn double-rendered** — visible only on that turn
-because it is the one actively-streaming turn whose user node is already
-persisted+loaded while the assistant is still single-sourced from the live
-stream; later owned turns don't merge durable rows mid-stream (`handleFileChange`
-early-return). The server-side uuid duplicate-guard (`Process.ts` ~2663) only
-catches same-uuid optimistic+echo collisions; the durable copy arrives via the
-REST path and never enters that bucket.
+Upstream pi exposes no node id over RPC, so the alignment comes from YA's own
+extension rather than a fork: `pi-yep-anywhere-extension.mjs` sets
+`yaMessageId` on the assistant message at `message_start` and returns it from
+`message_end`, which pi awaits before notifying RPC listeners and appending the
+entry. Older saved entries without `yaMessageId` fall back to the node id.
 
-- **User echo: on the backstop (landed).** `PiProvider.needsApproxMessageDedup =
-  true`. Both copies carry timestamps — the live echo is stamped at emit time by
-  `Process.withTimestamp` (`Process.ts:2650`) and stored for replay, the durable
-  copy carries pi's node timestamp — and they are co-temporal (same moment pi
-  persists the user node), identical content, so the 2s reconcile merges them.
-  Residual gap: two identical prompts <2s apart, plus the long-turn assistant
-  case below.
+The client capability follows from that table: `usesDurableOrderAnchors` (catch-up
+adopts saved order, e.g. parallel tool results in saved order),
+`usesDurableReplayIdentity` (a replayed row whose id is already saved is
+dropped, without the timestamp watermark), `needsApproxMessageDedup: false`, and
+`dedupSelfSendUserEchoes: true` for the one divergent row: the unconfirmed
+self-send echo folds into pi's saved user node. Two distinct replies with
+identical content stay distinct. Same-id repeats (streaming snapshots, the
+Edit patch re-commit) replace in place.
 
-### Deferred: deterministic alignment needs a `graehl/pi` fork
+Evidence: `piConvergence.test.ts` covers parallel Read+Bash with an Edit
+re-commit, a compaction boundary through live→catch-up→cold, buffered replay
+after a persisted load, and streaming-off thinking slots. The captured Pi
+1.10.0 baseline (`captured-provider.test.ts`, `pi-basic-2026-12-18`) asserts
+that the live and cold paths produce identical item ids.
 
-Unlike OpenCode (whose send API accepts a client `messageID`), **pi exposes no id
-hook over RPC**, verified against `~/pi` (`@earendil-works/pi`):
-
-- pi mints node ids itself: `appendMessage` → `createEntryId()` →
-  `uuidv7().slice(0,8)` with collision retry (`harness/session/jsonl-storage.ts`,
-  `session.ts`). Random and unpredictable, so YA cannot pre-compute them.
-- The `prompt`/`steer`/`follow_up` RPC commands' `id?` field is the **request
-  correlation id**, not a node id (`modes/rpc/rpc-types.ts`); there is no
-  message-id parameter pi would adopt.
-- pi never *surfaces* the persisted node id either: `message_start` is emitted
-  for user messages but carries only the logical `AgentMessage` (no entry id;
-  `agent-loop.ts:112`), and `get_messages`/`get_state` return
-  `AgentMessage[]` / session meta — also no entry ids (`agent-session.ts:839`,
-  `modes/rpc/rpc-mode.ts`). The entry id lives **only** in the durable JSONL,
-  which is exactly what `PiSessionReader` reads.
-
-So a YA-only deterministic fix is impossible. The clean fix is a fork change to
-`graehl/pi` (the designated integration target): add an optional `id` to
-`appendMessage` and thread a client-supplied id from the `prompt` RPC down to the
-user-message append, then YA passes its queue `message.uuid`. Note this is
-*simpler* than OpenCode's deferred option A — YA's queue uuid path is unchanged
-(pi adopts YA's existing uuid; YA's `tempId` reconciliation is untouched). A
-complete version surfaces session entry ids in the message-lifecycle events
-(harness injects the id at append time) so assistant/tool uuids align too,
-retiring the backstop dependence entirely. Deferred while we stay on upstream
-pi (no fork); the backstop covers the reported symptom in the meantime.
+Before the extension stamped `yaMessageId`, pi used the 2s approximate
+backstop for the user echo, and live assistant rows had minted ids that never
+matched. Git history keeps that analysis.
 
 ### Resume uuid is already pi's id (not gated on the first turn)
 
@@ -537,8 +520,10 @@ anyway (pi doesn't emit it; see above).
 ## Key files
 
 - `packages/client/src/providers/implementations/PiProvider.ts` — pi capability.
-- `packages/server/src/sessions/pi-reader.ts` — durable pi node-id mapping.
+- `packages/server/src/sessions/pi-reader.ts` — durable pi id mapping.
 - `packages/server/src/sdk/providers/pi.ts` — pi live stream user-echo uuid.
+- `packages/server/src/sdk/providers/pi-yep-anywhere-extension.mjs` —
+  `yaMessageId` stamping; `pi-event-mapping.ts` — live pi ids.
 - `packages/client/src/lib/linearMessageDedup.ts` — the shared backstop.
 - `packages/client/src/providers/types.ts` — `needsApproxMessageDedup`.
 - `packages/client/src/hooks/useSessionMessages.ts` — merge + dedup gates.

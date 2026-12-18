@@ -2,11 +2,13 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PiSessionEntrySchema } from "@yep-anywhere/shared/pi-schema";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import {
   captureRoot,
   discoverCaptures,
   loadCapture,
+  mapPiCaptureEvents,
   replayLive,
   replayNative,
   type Capture,
@@ -42,9 +44,10 @@ function assertFacts(
   const firstFinal = items.findIndex(
     (item) => item.type === "text" && item.text === expected.finalTexts[0],
   );
+  // Every scenario ends with a one-tool continuation turn.
   expect(
     items.slice(0, firstFinal).filter((item) => item.type === "tool_call"),
-  ).toHaveLength(4);
+  ).toHaveLength(expected.tools.length - 1);
   expect(
     items.slice(firstFinal).filter((item) => item.type === "tool_call"),
   ).toHaveLength(1);
@@ -56,9 +59,10 @@ function assertFacts(
 }
 
 describe("captured provider transcripts (no provider processes or credentials)", () => {
-  it("discovers both required baseline captures", () => {
+  it("discovers the required baseline captures", () => {
     expect(names).toContain("claude-basic-2026-09-12");
     expect(names).toContain("codex-basic-2026-09-12");
+    expect(names).toContain("pi-basic-2026-12-18");
   });
 
   for (const capture of captures) {
@@ -68,6 +72,60 @@ describe("captured provider transcripts (no provider processes or credentials)",
       assertFacts(capture, (await replayLive(capture)).renderItems, "live");
     });
   }
+
+  it("pi: every native line satisfies the Pi 1.10 session schema", async () => {
+    const capture = await loadCapture("pi-basic-2026-12-18");
+    for (const [index, row] of capture.native.entries()) {
+      const parsed = PiSessionEntrySchema.safeParse(row);
+      expect(parsed.error, `native.jsonl line ${index + 1}`).toBeUndefined();
+    }
+  });
+
+  it("pi: live and cold paths share every durable item id (yaMessageId, tool call ids)", async () => {
+    const capture = await loadCapture("pi-basic-2026-12-18");
+    const ids = (items: RenderItem[]) =>
+      items
+        .filter((item) => item.type !== "user_prompt")
+        .map((item) => item.id);
+    const native = await replayNative(capture);
+    const live = await replayLive(capture);
+    expect(ids(live.renderItems)).toEqual(ids(native.renderItems));
+    // Saved assistant entries carry the id YA's extension stamped live.
+    const yaIds = capture.native.flatMap((row) => {
+      const message = row.message as Record<string, unknown> | undefined;
+      return message?.role === "assistant" ? [message.yaMessageId] : [];
+    });
+    expect(yaIds).toHaveLength(8);
+    expect(
+      native.messages.filter((m) => m.type === "assistant").map((m) => m.uuid),
+    ).toEqual(yaIds);
+    expect(
+      native.messages
+        .filter((m) => m.type === "user" && m.uuid?.startsWith("pi-tool-"))
+        .map((m) => m.uuid),
+    ).toEqual(
+      live.messages.filter((m) => m.type === "user").map((m) => m.uuid),
+    );
+  });
+
+  it("pi: replaces streaming snapshots and the Edit patch re-commit under one uuid", async () => {
+    const capture = await loadCapture("pi-basic-2026-12-18");
+    const raw = mapPiCaptureEvents(capture);
+    expect(raw.some((message) => message._isStreaming === true)).toBe(true);
+    const editOwner = raw.filter(
+      (message) =>
+        message.type === "assistant" &&
+        message._isStreaming !== true &&
+        JSON.stringify(message).includes('"id":"call_e5Hn1RgWq9MxC4oL"'),
+    );
+    // The commit, then the same uuid again once the result's patch detail
+    // is attached to the tool input.
+    expect(editOwner).toHaveLength(2);
+    expect(new Set(editOwner.map((message) => message.uuid)).size).toBe(1);
+    const live = await replayLive(capture);
+    const uuids = live.messages.map((message) => message.uuid);
+    expect(new Set(uuids).size).toBe(uuids.length);
+  });
 
   it.each([
     "missing",
