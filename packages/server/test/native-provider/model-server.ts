@@ -110,6 +110,36 @@ export class Exchange {
     if (final) this.end();
   }
 
+  chatReasoning(text: string) {
+    if (this.wire !== "chat") throw Error("chatReasoning needs the chat wire");
+    this.start();
+    this.chat({ role: "assistant", reasoning_content: text }, null);
+  }
+
+  chatTools(calls: readonly { name: string; args: unknown }[]) {
+    if (this.wire !== "chat") throw Error("chatTools needs the chat wire");
+    this.start();
+    const ids = calls.map((_, index) =>
+      index === 0 ? `call_${this.id}` : `call_${this.id}_${index}`,
+    );
+    this.chat(
+      {
+        role: "assistant",
+        tool_calls: calls.map(({ name, args }, index) => ({
+          index,
+          id: ids[index],
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        })),
+      },
+      null,
+    );
+    this.chat({}, "tool_calls");
+    this.response.write("data: [DONE]\n\n");
+    this.end();
+    return ids;
+  }
+
   partial(text: string) {
     this.start();
     const itemId = `msg_${this.id}`;
@@ -298,22 +328,8 @@ export class Exchange {
         response: this.responseInfo("completed", [item]),
       });
     } else if (this.wire === "chat") {
-      this.chat(
-        {
-          role: "assistant",
-          tool_calls: [
-            {
-              index: 0,
-              id: `call_${this.id}`,
-              type: "function",
-              function: { name, arguments: JSON.stringify(args) },
-            },
-          ],
-        },
-        null,
-      );
-      this.chat({}, "tool_calls");
-      this.response.write("data: [DONE]\n\n");
+      this.chatTools([{ name, args }]);
+      return;
     } else this.gemini([{ functionCall: { name, args } }], true);
     this.end();
   }

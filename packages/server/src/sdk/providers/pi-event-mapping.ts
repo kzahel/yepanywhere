@@ -28,6 +28,7 @@ import {
   attachPiResultDetailToToolInput,
   normalizePiTool,
   normalizePiToolResult,
+  piToolResultText,
   stringifyPiToolResult,
   type PiToolState,
 } from "./pi-tools.js";
@@ -476,19 +477,16 @@ function mapToolExecutionUpdate(
   const id = String(event.toolCallId ?? "");
   const state = stream.toolStates.get(id);
   if (state?.name !== "Bash") return [];
-  const preview = normalizePiToolResult(
-    state.name,
-    event.partialResult,
-    state.input,
-    false,
-  );
-  if (preview === undefined) return [];
+  // Pi sends an empty update before Bash writes anything. The JSON fallback
+  // for a final tool result would show the protocol envelope as live stdout.
+  const text = piToolResultText(event.partialResult);
+  if (!text) return [];
   return [
     toolResultMessage(
       sessionId,
       id,
-      preview,
-      stringifyPiToolResult(event.partialResult),
+      normalizePiToolResult(state.name, text),
+      text,
       false,
       true,
     ),

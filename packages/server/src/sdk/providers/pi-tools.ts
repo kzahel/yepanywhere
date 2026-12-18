@@ -225,6 +225,11 @@ function resultPayload(rawResult: unknown): PiToolResultPayload {
   };
 }
 
+/** Text bytes from the tool, including empty output on an initial update. */
+export function piToolResultText(result: unknown): string {
+  return textFromContent(resultPayload(result).content);
+}
+
 export function attachPiResultDetailToToolInput(
   toolName: string,
   input: Record<string, unknown>,
