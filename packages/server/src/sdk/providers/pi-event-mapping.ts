@@ -218,12 +218,8 @@ function streamContentBlocks(stream: PiStreamState): ContentBlock[] {
   return blocks;
 }
 
-function piTimestamp(value: unknown): string {
-  if (typeof value === "string" && value.trim()) return value;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return new Date(value).toISOString();
-  }
-  return new Date().toISOString();
+function commitTimestamp(now: () => number): string {
+  return new Date(now()).toISOString();
 }
 
 function hasVisibleBlock(content: ContentBlock[]): boolean {
@@ -389,6 +385,7 @@ function mapMessageEnd(
   event: PiEvent,
   sessionId: string,
   stream: PiStreamState,
+  now: () => number,
 ): SDKMessage[] {
   const message = event.message as PiAgentMessage | undefined;
   if (message?.role !== undefined && message.role !== "assistant") return [];
@@ -404,9 +401,12 @@ function mapMessageEnd(
     streamContentBlocks(stream);
   resetPiAssistantStream(stream);
   if (!hasVisibleBlock(content)) return [];
+  // Pi stamps `message.timestamp` at message_start, but writes the JSONL
+  // entry's `timestamp` at message_end. Stamp the commit at message_end so
+  // live and durable timestamps stay within milliseconds on long turns.
   const commit: PiAssistantCommit = {
     uuid,
-    timestamp: piTimestamp(message?.timestamp),
+    timestamp: commitTimestamp(now),
     content,
   };
   for (const block of content) {
@@ -567,6 +567,7 @@ export function mapPiEvent(
   event: PiEvent,
   sessionId: string,
   stream: PiStreamState,
+  now: () => number = Date.now,
 ): SDKMessage[] {
   switch (event.type) {
     case "message_start": {
@@ -580,7 +581,7 @@ export function mapPiEvent(
     case "message_update":
       return mapMessageUpdate(event, sessionId, stream);
     case "message_end":
-      return mapMessageEnd(event, sessionId, stream);
+      return mapMessageEnd(event, sessionId, stream, now);
     case "turn_end":
       return mapTurnEnd(event, stream);
     case "tool_execution_start":

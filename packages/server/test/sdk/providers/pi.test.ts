@@ -47,9 +47,10 @@ afterEach(() => {
 function eventMapper(
   terminalEvent: "agent_end" | "agent_settled",
   sessionId = "pi-session",
+  now: () => number = Date.now,
 ) {
   const stream = createPiStreamState(terminalEvent);
-  return (event: PiEvent) => mapPiEvent(event, sessionId, stream);
+  return (event: PiEvent) => mapPiEvent(event, sessionId, stream, now);
 }
 
 describe("PiProvider event mapping", () => {
@@ -539,7 +540,12 @@ function messageUpdate(event: Record<string, unknown>): PiEvent {
 
 /** The live messages pi 1.x produces for one thinking + text + edit step. */
 function liveEditStep(): SDKMessage[] {
-  const mapEvent = eventMapper("agent_settled");
+  const completedAt = Date.parse("2026-12-18T00:00:02.000Z");
+  const mapEvent = eventMapper(
+    "agent_settled",
+    "pi-session",
+    () => completedAt,
+  );
   return [
     { type: "message_start", message: { role: "assistant" } },
     messageUpdate({ type: "thinking_start", contentIndex: 0 }),
@@ -561,7 +567,10 @@ function liveEditStep(): SDKMessage[] {
       type: "message_end",
       message: {
         role: "assistant",
-        timestamp: Date.parse("2026-12-18T00:00:02.000Z"),
+        // Pi stamps message.timestamp at message_start (often >10s before
+        // message_end), whereas the JSONL entry timestamp is written at
+        // message_end. Commit timestamps must track completion time.
+        timestamp: completedAt - 18_000,
         content: ASSISTANT_CONTENT,
       },
     },
