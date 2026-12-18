@@ -740,3 +740,90 @@ it("cancels an optional socket edit and trims the submitted path", async () => {
     }),
   );
 });
+
+it("shows renewal and imminent login-expiry warnings on unblocked pool account cards only", async () => {
+  fixture.capabilities.push("agent-auth-router-pools");
+  const soon = new Date(Date.now() + 36 * 3_600_000).toISOString();
+  const later = new Date(Date.now() + 20 * 86_400_000).toISOString();
+  fixture.api.routerOverview.mockResolvedValue({
+    pools: [],
+    accounts: [
+      {
+        id: "renew-warn",
+        provider: "codex",
+        enabled: true,
+        renewal: "auto",
+        freshness: "fresh",
+        models: [],
+        catalogAt: null,
+        quota: null,
+        windows: [],
+        attemptedAt: null,
+        error: null,
+        renewalWarning: { state: "login_required", expiresAt: soon },
+      },
+      {
+        id: "login-soon",
+        provider: "claude",
+        enabled: true,
+        renewal: "manual",
+        freshness: "fresh",
+        models: [],
+        catalogAt: null,
+        quota: null,
+        windows: [],
+        attemptedAt: null,
+        error: null,
+        loginExpiresAt: soon,
+      },
+      {
+        id: "blocked-warn",
+        provider: "codex",
+        enabled: true,
+        renewal: "auto",
+        freshness: "fresh",
+        models: [],
+        catalogAt: null,
+        quota: null,
+        windows: [],
+        attemptedAt: null,
+        error: null,
+        blocked: "auth-unavailable",
+        renewalWarning: { state: "renewal_failed", expiresAt: soon },
+      },
+      {
+        id: "healthy-far",
+        provider: "claude",
+        enabled: true,
+        renewal: "manual",
+        freshness: "fresh",
+        models: [],
+        catalogAt: null,
+        quota: null,
+        windows: [],
+        attemptedAt: null,
+        error: null,
+        loginExpiresAt: later,
+      },
+    ],
+  });
+  render(<AgentAuthRouterSettings />);
+  await screen.findByText("renew-warn");
+
+  const card = (id: string) => {
+    const article = screen.getByText(id).closest("article");
+    expect(article).toBeTruthy();
+    return within(article!);
+  };
+  expect(card("renew-warn").getByRole("status").textContent).toContain(
+    "Token renewal failed — sign in again in AAR before",
+  );
+  expect(card("login-soon").getByRole("status").textContent).toContain(
+    "Saved login expires",
+  );
+  expect(card("blocked-warn").queryByRole("status")).toBeNull();
+  expect(
+    card("blocked-warn").getByText(english.routerPoolAuthUnavailable),
+  ).toBeTruthy();
+  expect(card("healthy-far").queryByRole("status")).toBeNull();
+});

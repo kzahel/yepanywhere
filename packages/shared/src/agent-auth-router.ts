@@ -52,6 +52,11 @@ export type AgentAuthRouterIssueCode =
   | "credits-required"
   | "operation-rejected";
 
+export interface AgentAuthRouterRenewalWarning {
+  state: "login_required" | "renewal_failed";
+  expiresAt: string;
+}
+
 export interface AgentAuthRouterAccount {
   displayName?: string;
   directAccountAccess?: boolean;
@@ -158,6 +163,10 @@ export interface AgentAuthRouterOverview {
     error: string | null;
     blocked?: "auth-unavailable" | "cooldown";
     cooldownUntil?: string;
+    /** ISO timestamp when the saved login expires; absent on older routers. */
+    loginExpiresAt?: string | null;
+    /** Early renewal failure while the current access token remains usable until `expiresAt`. */
+    renewalWarning?: AgentAuthRouterRenewalWarning | null;
     /** Codex accounts on `credits-v1` routers: whether the AAR owner lets sessions spend credits. */
     creditUse?: "on-request" | "blocked";
     /** `source` is absent from routers without quota-inference-headers-v1. */

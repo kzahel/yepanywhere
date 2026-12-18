@@ -421,6 +421,62 @@ export function tightestRemaining(
     : remaining;
 }
 
+const LOGIN_EXPIRY_WARN_MS = 3 * 86_400_000;
+
+/**
+ * Non-blocking warning for an upcoming login expiry or early token renewal
+ * failure, giving a heads-up before the account stops working.
+ */
+export function routerAccountLoginWarning(
+  t: Translate,
+  account: Pick<OverviewAccount, "loginExpiresAt" | "renewalWarning">,
+  now = Date.now(),
+): string | null {
+  const loginExpiresAt =
+    typeof account.loginExpiresAt === "string" ? account.loginExpiresAt : null;
+  const loginExpiresAtMs = loginExpiresAt ? Date.parse(loginExpiresAt) : NaN;
+  const hasValidLoginExpiry = Number.isFinite(loginExpiresAtMs);
+
+  const warning = account.renewalWarning;
+  if (
+    warning &&
+    (warning.state === "login_required" ||
+      warning.state === "renewal_failed") &&
+    typeof warning.expiresAt === "string"
+  ) {
+    const renewalExpiresAtMs = Date.parse(warning.expiresAt);
+    if (Number.isFinite(renewalExpiresAtMs)) {
+      const useLoginExpiry =
+        warning.state === "login_required" &&
+        hasValidLoginExpiry &&
+        loginExpiresAtMs < renewalExpiresAtMs;
+      const effectiveMs = useLoginExpiry
+        ? loginExpiresAtMs
+        : renewalExpiresAtMs;
+      const effectiveIso = useLoginExpiry
+        ? (loginExpiresAt as string)
+        : warning.expiresAt;
+      if (effectiveMs <= now) return t("routerReasonLoginExpired");
+      return t(
+        warning.state === "login_required"
+          ? "routerReasonRenewalLoginRequired"
+          : "routerReasonRenewalFailed",
+        { time: formatReset(effectiveIso, now) },
+      );
+    }
+  }
+
+  if (hasValidLoginExpiry) {
+    const remainingMs = loginExpiresAtMs - now;
+    if (remainingMs <= 0) return t("routerReasonLoginExpired");
+    if (remainingMs <= LOGIN_EXPIRY_WARN_MS)
+      return t("routerReasonLoginExpiring", {
+        time: formatReset(loginExpiresAt as string, now),
+      });
+  }
+  return null;
+}
+
 /**
  * Why an account cannot, or may not, serve the selection, derived only from
  * the overview YA already holds. Cached quota and auth states are advice:
@@ -434,6 +490,7 @@ export function routerAccountIssue(
   concreteModel: string | undefined,
   thinking: ThinkingOption,
   serviceTier?: string | null,
+  now = Date.now(),
 ): RouterAccountIssue | null {
   if (!account.enabled)
     return { blocking: true, text: t("routerReasonDisabled") };
@@ -466,6 +523,8 @@ export function routerAccountIssue(
     };
   if (quotaExhausted(account, concreteModel))
     return { blocking: false, text: t("routerReasonExhausted") };
+  const loginWarning = routerAccountLoginWarning(t, account, now);
+  if (loginWarning) return { blocking: false, text: loginWarning };
   return null;
 }
 

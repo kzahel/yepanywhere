@@ -59,6 +59,7 @@
       "revision": 0,
       "renewal": "unverified",
       "loginExpiresAt": null,
+      "renewalWarning": null,
       "quota": {
         "accountId": "work",
         "provider": "claude",

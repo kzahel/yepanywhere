@@ -51,6 +51,11 @@ const overview = {
       attemptedAt: null,
       error: null,
       creditUse: "on-request",
+      loginExpiresAt: "2026-11-15T00:00:00Z",
+      renewalWarning: {
+        state: "login_required",
+        expiresAt: "2026-11-14T00:00:00Z",
+      },
       quota: {
         observedAt: "2026-11-12T00:01:00Z",
         ordinaryUsageAllowed: false,
@@ -185,6 +190,8 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
     id: "untrusted",
     credits: { balance: null, observedAt: "2026-11-12T00:01:00Z" },
   });
+  expect(result.accounts[0]).not.toHaveProperty("renewalWarning");
+  expect(result.accounts[0]).not.toHaveProperty("loginExpiresAt");
   expect(result.accounts[1]).not.toHaveProperty("creditUse");
   expect(result.accounts[2]).not.toHaveProperty("credits");
   expect(JSON.stringify(result)).not.toMatch(

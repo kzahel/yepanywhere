@@ -21,6 +21,7 @@ import {
   observationAge,
   poolReason,
   routerAccountIssue,
+  routerAccountLoginWarning,
   routerBindingChip,
   encodeRouterPoolChoice,
   routerPoolMembers,
@@ -1207,4 +1208,207 @@ it("groups colliding pools by router and keeps healthy choices after partial dis
       "auto",
     ),
   ).toBeNull();
+});
+
+it("surfaces non-blocking advice warnings for renewal failures and imminent login expiry", () => {
+  const t = ((key: string, params?: Record<string, unknown>) =>
+    params ? `${key}:${Object.values(params).join(",")}` : key) as Parameters<
+    typeof routerAccountIssue
+  >[0];
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  const inHours = (hours: number) =>
+    new Date(now + hours * 3_600_000).toISOString();
+  const inDays = (days: number) =>
+    new Date(now + days * 86_400_000).toISOString();
+  const base = overview().accounts[0]!;
+  const issue = (patch: Partial<typeof base>) =>
+    routerAccountIssue(
+      t,
+      { ...base, ...patch },
+      "opus",
+      "Opus",
+      "claude-opus-4-8",
+      "on:high",
+      undefined,
+      now,
+    );
+
+  // Renewal warnings surface as non-blocking advice; login_required picks the earlier valid deadline.
+  expect(
+    issue({
+      loginExpiresAt: inDays(2),
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalLoginRequired:${formatReset(inHours(12), now)}`,
+  });
+  expect(
+    issue({
+      loginExpiresAt: inHours(6),
+      renewalWarning: { state: "login_required", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalLoginRequired:${formatReset(inHours(6), now)}`,
+  });
+  expect(
+    issue({
+      loginExpiresAt: inHours(-1),
+      renewalWarning: { state: "login_required", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(
+    issue({
+      renewalWarning: { state: "renewal_failed", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalFailed:${formatReset(inDays(2), now)}`,
+  });
+
+  // Past renewalWarning deadlines report expired rather than a past future-tense time.
+  expect(
+    issue({
+      renewalWarning: { state: "login_required", expiresAt: inHours(-2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(
+    issue({
+      renewalWarning: { state: "renewal_failed", expiresAt: inHours(-2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+
+  // Malformed renewalWarning.expiresAt or unknown state falls back cleanly to loginExpiresAt (or null).
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        loginExpiresAt: inDays(1),
+        renewalWarning: { state: "login_required", expiresAt: "not-a-date" },
+      },
+      now,
+    ),
+  ).toBe(`routerReasonLoginExpiring:${formatReset(inDays(1), now)}`);
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        renewalWarning: { state: "login_required", expiresAt: "not-a-date" },
+      },
+      now,
+    ),
+  ).toBeNull();
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        loginExpiresAt: inDays(1),
+        renewalWarning: {
+          state: "unknown_state" as "login_required",
+          expiresAt: inHours(4),
+        },
+      },
+      now,
+    ),
+  ).toBe(`routerReasonLoginExpiring:${formatReset(inDays(1), now)}`);
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        renewalWarning: {
+          state: "unknown_state" as "login_required",
+          expiresAt: inHours(4),
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+
+  // Login expiry warns within 3 days or once expired, stays quiet further out.
+  expect(issue({ loginExpiresAt: inDays(3) })).toEqual({
+    blocking: false,
+    text: `routerReasonLoginExpiring:${formatReset(inDays(3), now)}`,
+  });
+  expect(issue({ loginExpiresAt: inHours(-1) })).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(issue({ loginExpiresAt: inDays(20) })).toBeNull();
+  expect(
+    routerAccountLoginWarning(t, { loginExpiresAt: "not-a-date" }, now),
+  ).toBeNull();
+
+  // Blocked and exhausted-quota states take precedence over renewalWarning and loginExpiresAt.
+  expect(
+    issue({
+      blocked: "auth-unavailable",
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+      loginExpiresAt: inDays(1),
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonAuthBlocked",
+  });
+  expect(
+    issue({
+      windows: [quotaWindow("five_hour", 0, "all", null)],
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+      loginExpiresAt: inDays(1),
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonExhausted",
+  });
+
+  // In the selector, accounts with renewal/expiry warnings stay selectable.
+  const data = overview();
+  data.accounts[0]!.renewalWarning = {
+    state: "login_required",
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+  data.accounts[1]!.loginExpiresAt = new Date(
+    Date.now() + 20 * 86_400_000,
+  ).toISOString();
+  const change = vi.fn();
+  render(
+    <RouterPoolSelector
+      routers={legacyRouter(data)}
+      provider="claude"
+      model="opus"
+      thinking="on:high"
+      value={{ sourceKey: "local", poolId: "work", accountId: "" }}
+      onChange={change}
+      sourceKey="local"
+      busy={false}
+      error={false}
+      retry={vi.fn()}
+      disabled={false}
+    />,
+  );
+  const accountButtons = dropdown("routerAccount")
+    .getAllByRole("button")
+    .slice(3);
+  expect(
+    accountButtons.map((b) => [b.title, (b as HTMLButtonElement).disabled]),
+  ).toEqual([
+    ["routerReasonRenewalLoginRequired", false],
+    ["", false],
+  ]);
+  fireEvent.click(accountButtons[0]!);
+  expect(change).toHaveBeenLastCalledWith({
+    sourceKey: "local",
+    poolId: "work",
+    accountId: "a",
+    policy: undefined,
+  });
 });
