@@ -110,18 +110,6 @@
       "count": 2,
       "reason": "Legacy synchronous canonical path comparison for retained session query file matching."
     },
-    "packages/server/src/sessions/antigravity-db-errors.ts::assertConversationFileInStoreSync::realpathSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity DB path verification; scheduled for worker migration in Plan 204 Stage 2."
-    },
-    "packages/server/src/sessions/antigravity-db-errors.ts::assertConversationFileInStoreSync::statSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity DB file stat; scheduled for worker migration in Plan 204 Stage 2."
-    },
-    "packages/server/src/sessions/antigravity-db-errors.ts::openAntigravityConversationDbReadOnly::realpathSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity DB store-dir resolution; scheduled for worker migration in Plan 204 Stage 2."
-    },
     "packages/server/src/sessions/antigravity-metadata.ts::isAntigravityModelProbeCwd::realpathSync": {
       "count": 2,
       "reason": "Legacy synchronous realpath check filtering Antigravity model-probe working directories."
@@ -134,21 +122,9 @@
       "count": 1,
       "reason": "Legacy synchronous stat check for Antigravity subagent transcript position."
     },
-    "packages/server/src/sessions/antigravity-summaries.ts::AntigravitySummariesReader.ensureDb::realpathSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity summaries DB path resolution; scheduled for worker migration in Plan 204 Stage 2."
-    },
     "packages/server/src/sessions/antigravity-summaries.ts::antigravityWatchOptions::realpathSync": {
       "count": 1,
       "reason": "One-time Antigravity store root realpath resolution when constructing watch options."
-    },
-    "packages/server/src/sessions/antigravity-summaries.ts::assertInStoreSync::realpathSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity summaries file containment check; scheduled for worker migration in Plan 204 Stage 2."
-    },
-    "packages/server/src/sessions/antigravity-summaries.ts::assertInStoreSync::statSync": {
-      "count": 1,
-      "reason": "Legacy main-thread Antigravity summaries file stat check; scheduled for worker migration in Plan 204 Stage 2."
     },
     "packages/server/src/sessions/catalog-adapters/antigravity-catalog-adapter.ts::AntigravitySessionCatalogAdapter.ownsPath::realpathSync": {
       "count": 2,

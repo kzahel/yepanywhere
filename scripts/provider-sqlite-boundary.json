@@ -11,18 +11,5 @@
     "packages/server/src/identity-service/store.ts": "YA-owned standalone identity-service SQLite store.",
     "packages/server/src/services/voice/vocabulary-database.ts": "YA-owned opt-in speech vocabulary SQLite store."
   },
-  "pendingMigration": {
-    "packages/server/src/sessions/antigravity-db-errors.ts": {
-      "count": 1,
-      "reason": "Direct Antigravity conversation DB open; Stage 2 of Plan 204 moves error-range splicing into provider-sqlite-worker.mjs."
-    },
-    "packages/server/src/sessions/antigravity-summaries.ts": {
-      "count": 1,
-      "reason": "Direct Antigravity summaries DB open; Stage 2 of Plan 204 migrates subagent-tracker callers onto ProviderSqliteWorkerHost."
-    },
-    "packages/server/src/sessions/codex-thread-index.ts": {
-      "count": 1,
-      "reason": "Direct Codex state_5.sqlite open for parent lookup; Stage 2 of Plan 204 routes it through ProviderSqliteWorkerHost."
-    }
-  }
+  "pendingMigration": {}
 }
