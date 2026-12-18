@@ -81,6 +81,43 @@ describe("ProviderSqliteWorkerHost", () => {
     expect(host.getStats().completedJobs).toBe(2);
   });
 
+  it("evicts a cached batch connection when rollback fails", async () => {
+    const path = makeDb();
+    const worker = new URL(
+      "../../src/storage/provider-sqlite-worker.mjs",
+      import.meta.url,
+    );
+    const script = `
+      import { DatabaseSync } from "node:sqlite";
+      import ${JSON.stringify(worker.href)};
+      const exec = DatabaseSync.prototype.exec;
+      DatabaseSync.prototype.exec = function(sql) {
+        if (sql === "ROLLBACK") throw new Error("simulated rollback failure");
+        return exec.call(this, sql);
+      };
+    `;
+    const host = new ProviderSqliteWorkerHost({
+      workerUrl: new URL(`data:text/javascript,${encodeURIComponent(script)}`),
+    });
+    hosts.push(host);
+    const batch = (sql: string) =>
+      host.run({
+        op: "batchQuery",
+        path,
+        keepOpen: true,
+        transactional: true,
+        steps: [{ mode: "get", sql }],
+      });
+    await expect(batch("SELECT * FROM missing")).rejects.toThrow(
+      "no such table: missing",
+    );
+    // Reusing the failed transaction would make the next BEGIN fail.
+    expect(await batch("SELECT val FROM items")).toMatchObject({
+      results: [{ val: 42 }],
+    });
+    expect(host.getStats().workersStarted).toBe(1);
+  });
+
   it("enforces read-only access and recycles the worker after a stall timeout", async () => {
     const dbPath = makeDb();
     const host = new ProviderSqliteWorkerHost({ stallMs: 250 });

@@ -444,7 +444,7 @@ export class AntigravitySummariesReader {
         },
       })
       .catch(() => undefined);
-    if (!reply) return undefined;
+    if (this.closed || !reply) return undefined;
     const { versionKey, nextCursorRowId } = reply;
     if (reply.skippedUnchanged) {
       if (options.knownCompletedVersion === undefined) return cached;

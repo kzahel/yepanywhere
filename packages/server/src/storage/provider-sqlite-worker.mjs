@@ -15,6 +15,7 @@
  * without a TypeScript loader in the worker.
  */
 
+import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
@@ -66,6 +67,10 @@ function loadReadOnlyDriver() {
 
 /** LRU map of physical path -> cached read-only handle + statement cache. */
 const handles = new Map();
+// PRAGMA data_version is comparable only within one SQLite connection.
+// A new worker starts its own counter, even when reading the same files.
+const workerToken = randomUUID();
+let nextOpenId = 0;
 
 function closeEntry(entry) {
   if (!entry) return;
@@ -160,6 +165,7 @@ function openEntry(
     immutable,
   );
   const entry = {
+    openId: `${workerToken}:${++nextOpenId}`,
     db,
     stamp,
     requestedPath,
@@ -284,7 +290,7 @@ function runBatchQuery(req) {
         try {
           entry.db.exec("ROLLBACK");
         } catch {
-          // ignore
+          if (!ephemeral) closePath(req.path);
         }
         throw error;
       }
@@ -322,21 +328,26 @@ function assertInStoreSync(storeDir, filePath, required) {
 }
 
 function openAntigravityEntry(databasePath, keepOpen) {
-  const storeDir = realpathSync(dirname(databasePath));
-  const info = assertInStoreSync(storeDir, databasePath, true);
-  const wal = assertInStoreSync(storeDir, `${databasePath}-wal`, false);
-  const shm = assertInStoreSync(storeDir, `${databasePath}-shm`, false);
-  const physicalPath = join(storeDir, basename(databasePath));
-  const stamp = statStamp(info);
-  const sidecar = (s) => (s ? statStamp(s) : "none");
-  const fileStateStamp = `${stamp}|${sidecar(wal)}|${sidecar(shm)}`;
-  const { entry, ephemeral } = openEntry(
-    physicalPath,
-    databasePath,
-    stamp,
-    keepOpen,
-  );
-  return { entry, ephemeral, fileStateStamp };
+  try {
+    const storeDir = realpathSync(dirname(databasePath));
+    const info = assertInStoreSync(storeDir, databasePath, true);
+    const wal = assertInStoreSync(storeDir, `${databasePath}-wal`, false);
+    const shm = assertInStoreSync(storeDir, `${databasePath}-shm`, false);
+    const physicalPath = join(storeDir, basename(databasePath));
+    const stamp = statStamp(info);
+    const sidecar = (s) => (s ? statStamp(s) : "none");
+    const fileStateStamp = `${stamp}|${sidecar(wal)}|${sidecar(shm)}`;
+    const { entry, ephemeral } = openEntry(
+      physicalPath,
+      databasePath,
+      stamp,
+      keepOpen,
+    );
+    return { entry, ephemeral, fileStateStamp };
+  } catch (error) {
+    if (keepOpen) closePath(databasePath);
+    throw error;
+  }
 }
 
 function readAntigravityColumns(entry) {
@@ -659,14 +670,10 @@ function handleAntigravityReadRelationshipSnapshot(req) {
     if (currentScope !== req.expectedScopeDir.scope) return null;
   }
   const keepOpen = req.keepOpen !== false;
-  let opened;
-  try {
-    opened = openAntigravityEntry(req.databasePath, keepOpen);
-  } catch (error) {
-    closePath(req.databasePath);
-    throw error;
-  }
-  const { entry, ephemeral, fileStateStamp } = opened;
+  const { entry, ephemeral, fileStateStamp } = openAntigravityEntry(
+    req.databasePath,
+    keepOpen,
+  );
   try {
     if (entry.relationshipSnapshots.state !== fileStateStamp) {
       entry.relationshipSnapshots = {
@@ -769,7 +776,7 @@ function readActiveDirectChildren(entry, stamp, parentId, options) {
   } = options;
   const version = getStatement(entry, "PRAGMA data_version").get()
     ?.data_version;
-  const versionKey = `${stamp}#${version}`;
+  const versionKey = `${stamp}#${entry.openId}:${version}`;
   if (options.knownCompletedVersion === versionKey)
     return { versionKey, skippedUnchanged: true };
   const columns = readAntigravityColumns(entry);

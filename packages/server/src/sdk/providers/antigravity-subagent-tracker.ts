@@ -58,9 +58,23 @@ interface ReconcileOptions {
   root?: boolean;
 }
 
+// A retry precedes any queued updates. Keep the latest explicit turn state,
+// check the root if either pass requested it, and never silence a live update.
+function mergeReconciliations(
+  earlier: ReconcileOptions = { silent: true },
+  later: ReconcileOptions = { silent: true },
+): ReconcileOptions {
+  return {
+    inTurn: later.inTurn ?? earlier.inTurn,
+    root: Boolean(earlier.root || later.root),
+    silent: Boolean(earlier.silent && later.silent),
+  };
+}
+
 export class AntigravitySubagentTracker {
   private closed = false;
   private reconciling?: Promise<void>;
+  private inFlightRoot = false;
   private pendingReconcile?: ReconcileOptions;
   private summariesReader: AntigravitySummariesReader | undefined;
   // Bounded to the most recent: a new call's child is found only among its
@@ -329,11 +343,11 @@ export class AntigravitySubagentTracker {
   reconcile(opts: ReconcileOptions = {}): Promise<void> {
     if (this.stopped) return Promise.resolve();
     if (this.reconciling) {
-      if (!opts.silent) {
-        this.pendingReconcile = {
-          ...opts,
-          root: opts.root || this.pendingReconcile?.root,
-        };
+      if (!opts.silent || (opts.root && !this.inFlightRoot)) {
+        this.pendingReconcile = mergeReconciliations(
+          this.pendingReconcile,
+          opts,
+        );
       }
       return this.reconciling;
     }
@@ -350,11 +364,14 @@ export class AntigravitySubagentTracker {
         await this.refresh(next);
       }
     } finally {
+      this.inFlightRoot = false;
+      this.pendingReconcile = undefined;
       this.reconciling = undefined;
     }
   }
 
   private async refresh(opts: ReconcileOptions): Promise<void> {
+    this.inFlightRoot = Boolean(opts.root);
     const reader = this.getSummariesReader();
     let changedState = false;
     // Always track verified active direct children from summaries DB
@@ -421,7 +438,14 @@ export class AntigravitySubagentTracker {
       if (
         this.opts.background.activeSubagentIds().some((id) => !queried.has(id))
       ) {
-        this.pendingReconcile = { ...opts, ...this.pendingReconcile };
+        this.pendingReconcile = mergeReconciliations(
+          opts,
+          this.pendingReconcile,
+        );
+        // The retry will see the discovered children as already tracked.
+        if (!this.stopped && changedState && opts.silent) {
+          this.opts.onProviderRetentionChange?.();
+        }
         return;
       }
       if (
@@ -783,6 +807,7 @@ export class AntigravitySubagentTracker {
 
   close(): void {
     this.closed = true;
+    this.pendingReconcile = undefined;
     this.invalidateTranscriptAnchors();
     this.summariesReader?.close();
     this.summariesReader = undefined;

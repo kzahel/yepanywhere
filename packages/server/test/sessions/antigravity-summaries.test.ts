@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AntigravityBackground } from "../../src/sdk/providers/antigravity-background.js";
+import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { readAntigravityMetadata } from "../../src/sessions/antigravity-metadata.js";
@@ -110,6 +112,87 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
     reader,
   };
 }
+
+describe("Antigravity tracker reconciliation", () => {
+  async function trackingFixture() {
+    const f = await createSummariesFixture();
+    f.db.exec(`
+      INSERT INTO conversation_summaries
+        (conversation_id, workspace_uris, parent_conversation_id, status, last_modified_time)
+      VALUES
+        ('${PARENT_ID}', '[]', '', 'CASCADE_RUN_STATUS_IDLE', '2099-01-01 00:00:00+00:00'),
+        ('${CHILD_ID}', '[]', '${PARENT_ID}', 'CASCADE_RUN_STATUS_RUNNING', '');
+    `);
+    const background = new AntigravityBackground();
+    background.trackRoot();
+    background.observe({ sessionUpdate: "agent_message_chunk" }, false);
+    const notifications: boolean[] = [];
+    const tracker = new AntigravitySubagentTracker({
+      sessionId: PARENT_ID,
+      storageScope: f.conversationsDir,
+      signal: new AbortController().signal,
+      background,
+      isInTurn: () => false,
+      publish: () => {},
+      onProviderRetentionChange: () =>
+        notifications.push(background.hasUnsettledRoot()),
+    });
+    cleanup.push(async () => tracker.close());
+    return { tracker, background, notifications };
+  }
+
+  it("publishes silent discovery and preserves root settlement across a mid-query launch", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    const statuses = vi.spyOn(background, "reconcileSubagents");
+    const activeIds = background.activeSubagentIds.bind(background);
+    vi.spyOn(background, "activeSubagentIds").mockImplementationOnce(() => {
+      // Run between submitting the status query and receiving its answer.
+      queueMicrotask(() => {
+        background.trackSubagent(FOURTH_ID, "New launch", undefined, false);
+        void tracker.reconcile({ inTurn: false, root: false });
+      });
+      return activeIds();
+    });
+    await tracker.reconcile({ silent: true, root: true });
+    expect(background.activeSubagentIds()).toEqual([CHILD_ID, FOURTH_ID]);
+    // Discovery must notify while the root is still pending, then the retry settles it.
+    expect(notifications).toEqual([true, false]);
+    // The passive update requested a non-silent retry.
+    expect(statuses).toHaveBeenCalledWith(
+      expect.any(Map),
+      expect.objectContaining({ notify: true }),
+    );
+  });
+
+  it("coalesces silent root polls behind a child-only refresh", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    const passes = vi.spyOn(background, "hasActiveSubagents");
+    const first = tracker.reconcile({ root: false });
+    for (let i = 0; i < 5; i++)
+      void tracker.reconcile({ silent: true, root: true });
+    await first;
+    expect(background.hasUnsettledRoot()).toBe(false);
+    expect(notifications).toEqual([false]);
+    expect(passes).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards queued root checks after a failed refresh or close", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    vi.spyOn(background, "hasActiveSubagents").mockImplementationOnce(() => {
+      throw new Error("interrupted refresh");
+    });
+    const failed = tracker.reconcile();
+    void tracker.reconcile({ root: true });
+    await expect(failed).rejects.toThrow("interrupted refresh");
+    await tracker.reconcile();
+    expect(background.hasUnsettledRoot()).toBe(true);
+    const pending = tracker.reconcile();
+    void tracker.reconcile({ root: true });
+    tracker.close();
+    await pending;
+    expect(notifications).toEqual([]);
+  });
+});
 
 describe("AntigravitySummariesReader & top-level child exclusion", () => {
   it("parses space-separated timestamps, ignores year-0001 sentinels, and picks the first workspace URI", async () => {
@@ -247,6 +330,59 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     await rm(`${f.dbPath}-shm`, { force: true });
     expect((await f.reader.readRow(FOURTH_ID))?.title).toBe("Replaced Title");
     expect(await f.reader.readRow(CHILD_ID)).toBeUndefined();
+  });
+
+  it("never reuses a completed scan across connection or worker lifetimes", async () => {
+    const f = await createSummariesFixture();
+    const host = new ProviderSqliteWorkerHost();
+    cleanup.push(() => host.close());
+    const reader = new AntigravitySummariesReader(f.dbPath, {
+      workerHost: host,
+    });
+    const initial = await reader.readActiveDirectChildren(PARENT_ID);
+    expect(initial).toBeDefined();
+    const scan = () =>
+      reader.readActiveDirectChildren(PARENT_ID, {
+        knownCompletedVersion: initial?.versionKey,
+      });
+    expect((await scan())?.skippedUnchanged).toBe(true);
+    await host.closePath(f.dbPath);
+    const reopened = await scan();
+    expect(reopened?.children).toEqual([]);
+    expect(reopened?.skippedUnchanged).toBeUndefined();
+    expect(reopened?.versionKey).not.toBe(initial?.versionKey);
+    // The next worker starts its connection counter at the same value as the first.
+    await host.close();
+    const recycled = await scan();
+    expect(recycled?.children).toEqual([]);
+    expect(recycled?.skippedUnchanged).toBeUndefined();
+    expect(recycled?.versionKey).not.toBe(initial?.versionKey);
+    expect(host.getStats().workersStarted).toBe(2);
+  });
+
+  it("evicts cached summaries handles after a failed store validation", async () => {
+    const f = await createSummariesFixture();
+    f.db.exec("PRAGMA journal_mode=DELETE");
+    const first = await f.reader.readActiveDirectChildren(PARENT_ID);
+    expect(first).toBeDefined();
+    // A transient invalid sidecar leaves the database and its stamp untouched.
+    const sidecar = `${f.dbPath}-shm`;
+    await mkdir(sidecar);
+    expect(await f.reader.readActiveDirectChildren(PARENT_ID)).toBeUndefined();
+    await rm(sidecar, { recursive: true });
+    const recovered = await f.reader.readActiveDirectChildren(PARENT_ID, {
+      knownCompletedVersion: first?.versionKey,
+    });
+    expect(recovered?.children).toEqual([]);
+    expect(recovered?.skippedUnchanged).toBeUndefined();
+    expect(recovered?.versionKey).not.toBe(first?.versionKey);
+  });
+
+  it("discards an active-child query that completes after reader close", async () => {
+    const { reader } = await createSummariesFixture();
+    const pending = reader.readActiveDirectChildren(PARENT_ID);
+    await reader.close();
+    expect(await pending).toBeUndefined();
   });
 
   it("reuses unchanged lineage and rolls back a failed commit before retrying", async () => {
