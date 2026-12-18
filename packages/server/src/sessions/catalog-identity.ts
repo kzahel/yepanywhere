@@ -332,7 +332,12 @@ export async function projectCatalogIdentityResult(
     }
     for (const { position, native } of relocations) {
       const row = nativeRows[position]!;
-      const moved = await followClaudeRelocation(native, identities, signal);
+      const moved = await followClaudeRelocation(
+        native,
+        identities,
+        signal,
+        row.provider ?? row.catalogFamily,
+      );
       if (signal?.aborted) return { rows: [], conflicts };
       if (moved) project(position, moved);
       else {

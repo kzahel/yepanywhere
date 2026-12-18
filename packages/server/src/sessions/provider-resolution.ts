@@ -15,6 +15,7 @@ import {
   resolveNativeSessionRef,
   selectStoredIdentity,
   SessionIdentityConflict,
+  type SessionIdentity,
   type SessionIdentityStore,
   type SessionIdentityLookup,
   type DiscoveredSessionIdentity,
@@ -29,6 +30,7 @@ import {
   COPILOT_SESSIONS_DIR,
   PI_SESSIONS_DIR,
   canonicalizeProjectPath,
+  getProjectIdentityKey,
 } from "../projects/paths.js";
 import type { Project, SessionSummary } from "../supervisor/types.js";
 import { CodexSessionReader } from "./codex-reader.js";
@@ -239,10 +241,11 @@ async function publicSessionSummaries<T extends SessionListSummary>(
   deps: ProviderResolutionDeps,
 ): Promise<T[]> {
   const store = deps.identities;
+  const claude = isClaudeProviderName(source.provider);
   if (
     !store ||
     !(
-      isClaudeProviderName(source.provider) ||
+      claude ||
       source.provider === "codex" ||
       source.provider === "codex-oss" ||
       ((source.provider === "opencode" ||
@@ -255,6 +258,27 @@ async function publicSessionSummaries<T extends SessionListSummary>(
     )
   )
     return sessions;
+  const result = [...sessions];
+  const matchesProject = (saved: UrlProjectId, listed: UrlProjectId) => {
+    if (saved === listed) return true;
+    if (!claude) return false;
+    try {
+      return (
+        getProjectIdentityKey(fromUrlProjectId(saved)) ===
+        getProjectIdentityKey(fromUrlProjectId(listed))
+      );
+    } catch {
+      return false;
+    }
+  };
+  const project = (position: number, identity: SessionIdentity) => {
+    result[position] = {
+      ...sessions[position]!,
+      id: identity.sessionId,
+      provider: identity.provider,
+      projectId: identity.projectId,
+    };
+  };
   const excluded = new Set<number>();
   const candidates: DiscoveredSessionIdentity[] = [];
   const positions: number[] = [];
@@ -282,27 +306,32 @@ async function publicSessionSummaries<T extends SessionListSummary>(
             excluded.add(offset + index);
             return null;
           }
-          // A session bound to another project belongs to that listing; one
-          // misattributed row must not fail the whole discovery batch.
-          if (native) {
-            const bound = store.lookupNative(native);
-            if (bound && bound.projectId !== summary.projectId) {
-              excluded.add(offset + index);
+          if (!native) return null;
+          const position = offset + index;
+          const provider = summary.provider ?? source.provider;
+          const bound = store.lookupNative(native);
+          if (bound) {
+            // A transcript in another project's folder still belongs to its
+            // saved project. Windows spelling variants share one project.
+            if (!matchesProject(bound.projectId, summary.projectId)) {
+              excluded.add(position);
+              return null;
+            }
+            if (native.family === "claude" && isClaudeProviderName(provider)) {
+              project(position, bound);
               return null;
             }
           }
-          return native
-            ? {
-                position: offset + index,
-                input: {
-                  native,
-                  provider: summary.provider ?? source.provider,
-                  legacyProvider: deps.getRecordedProvider?.(summary.id),
-                  projectId: summary.projectId,
-                  createdAt: summary.createdAt ?? summary.updatedAt,
-                },
-              }
-            : null;
+          return {
+            position,
+            input: {
+              native,
+              provider,
+              legacyProvider: deps.getRecordedProvider?.(summary.id),
+              projectId: summary.projectId,
+              createdAt: summary.createdAt ?? summary.updatedAt,
+            },
+          };
         }),
     );
     for (const entry of batch) {
@@ -312,8 +341,7 @@ async function publicSessionSummaries<T extends SessionListSummary>(
     }
   }
   if (deps.signal?.aborted) return [];
-  const result = [...sessions];
-  const observations = isClaudeProviderName(source.provider)
+  const observations = claude
     ? store.observeDiscoveredBatch(candidates)
     : store.adoptDiscoveredBatch(candidates);
   for (const [index, observation] of observations.entries()) {
@@ -324,18 +352,18 @@ async function publicSessionSummaries<T extends SessionListSummary>(
             candidates[index]!.native,
             store,
             deps.signal,
+            candidates[index]!.provider,
           )
         : observation;
     if (deps.signal?.aborted) return [];
-    if (!identity || identity.projectId !== sessions[position]!.projectId) {
+    if (
+      !identity ||
+      !matchesProject(identity.projectId, sessions[position]!.projectId)
+    ) {
       excluded.add(position);
       continue;
     }
-    result[position] = {
-      ...sessions[position]!,
-      id: identity.sessionId,
-      provider: identity.provider,
-    };
+    project(position, identity);
   }
   return result.filter((_, index) => !excluded.has(index));
 }

@@ -707,6 +707,10 @@ YA follows these moves:
   regular file with the exact native filename. A link or second copy cannot
   authorize the repair. The public id and saved project stay the same, and
   no `relocated` record is required because the file stayed in place.
+  Non-retained lists include Claude sessions when the discovered and saved
+  project IDs share the same project identity key, including Windows path
+  spelling variants. Each result carries the saved project ID. A worktree
+  with its own identity key cannot list a session saved to another project.
 - **Resume.** Without a selector (no `CLAUDE_CONFIG_DIR`), resuming from a
   directory whose folder is not the bound folder proceeds only when the bound
   file is the store's only copy of the session, counting folders reached

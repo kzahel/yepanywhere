@@ -1,6 +1,11 @@
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { fromUrlProjectId, type NativeSessionRef } from "@yep-anywhere/shared";
+import {
+  fromUrlProjectId,
+  isClaudeProviderName,
+  type NativeSessionRef,
+  type ProviderName,
+} from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
 import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
 import type {
@@ -249,7 +254,7 @@ async function proveClaudeRelocation(
     boundPresent &&
     (await isClaudeScopeAlias(bound.storageScope, observed.storageScope));
   if (boundPresent && !alias) return { reason: "bound-transcript-present" };
-  const scanKey = `${root}\0${observed.id}`;
+  const scanKey = `${observed.storageScope}\0${observed.id}`;
   const scannedAt = ambiguousScans.get(scanKey);
   if (
     scannedAt !== undefined &&
@@ -326,26 +331,42 @@ export function claudeBindingLeft(
 }
 
 /** Withheld observations already logged, so a re-read does not repeat them. */
-const reportedWithheld = new Set<string>();
+const reportedWithheld = new WeakMap<
+  SessionIdentityStore,
+  Map<string, string>
+>();
 const REPORTED_WITHHELD_LIMIT = 1024;
+
+function withheldTranscriptKey(observed: NativeSessionRef) {
+  return JSON.stringify([
+    observed.family,
+    dirname(observed.storageScope),
+    observed.id,
+  ]);
+}
 
 /** Log a withheld catalogue observation once per row, binding and reason. */
 function reportWithheldObservation(
+  identities: SessionIdentityStore,
   observed: NativeSessionRef,
   reason: string,
   boundScopes: readonly string[],
 ) {
+  const transcript = withheldTranscriptKey(observed);
   const key = JSON.stringify([
-    observed.family,
+    transcript,
     observed.storageScope,
-    observed.id,
     reason,
     boundScopes,
   ]);
-  if (reportedWithheld.has(key)) return;
-  if (reportedWithheld.size >= REPORTED_WITHHELD_LIMIT)
-    reportedWithheld.clear();
-  reportedWithheld.add(key);
+  let reports = reportedWithheld.get(identities);
+  if (!reports) {
+    reports = new Map();
+    reportedWithheld.set(identities, reports);
+  }
+  if (reports.has(key)) return;
+  if (reports.size >= REPORTED_WITHHELD_LIMIT) reports.clear();
+  reports.set(key, transcript);
   getLogger().warn(
     {
       event: "session_identity_observation_withheld",
@@ -364,18 +385,23 @@ export async function followClaudeRelocation(
   observed: NativeSessionRef,
   identities: SessionIdentityStore,
   signal?: AbortSignal,
+  provider: ProviderName = observed.family,
 ): Promise<SessionIdentity | undefined> {
   if (signal?.aborted) return undefined;
-  const claims =
-    observed.family === "claude" ? sameStoreClaims(identities, observed) : [];
+  const claude = observed.family === "claude" && isClaudeProviderName(provider);
+  const claims = claude ? sameStoreClaims(identities, observed) : [];
+  if (claude && claims.length === 0) {
+    // Another reader can finish the rebind after discovery reported a conflict.
+    const rebound = identities.lookupNative(observed);
+    if (rebound) return rebound;
+  }
   const boundScopes = claims.map((identity) => identity.native!.storageScope);
   const bound = claims.length === 1 ? claims[0] : undefined;
   if (!bound?.native) {
     reportWithheldObservation(
+      identities,
       observed,
-      observed.family === "claude"
-        ? "no-single-bound-session"
-        : "identity-conflict",
+      claude ? "no-single-bound-session" : "identity-conflict",
       boundScopes,
     );
     return undefined;
@@ -388,7 +414,7 @@ export async function followClaudeRelocation(
   );
   if (signal?.aborted) return undefined;
   if ("reason" in proof) {
-    reportWithheldObservation(observed, proof.reason, boundScopes);
+    reportWithheldObservation(identities, observed, proof.reason, boundScopes);
     return undefined;
   }
   // Claude may have moved the source again while YA read the proof.
@@ -402,6 +428,12 @@ export async function followClaudeRelocation(
     ? identities.relocateNative(bound.sessionId, previous, observed)
     : undefined;
   if (moved) {
+    const transcript = withheldTranscriptKey(observed);
+    const reports = reportedWithheld.get(identities);
+    if (reports) {
+      for (const [key, reportedTranscript] of reports)
+        if (reportedTranscript === transcript) reports.delete(key);
+    }
     let departed = movedAway.get(identities);
     if (!departed) {
       departed = new Set();
@@ -424,6 +456,12 @@ export async function followClaudeRelocation(
         ? "Canonicalized a Claude session transcript folder"
         : "Followed Claude's move of a session transcript",
     );
-  } else reportWithheldObservation(observed, "binding-changed", boundScopes);
+  } else
+    reportWithheldObservation(
+      identities,
+      observed,
+      "binding-changed",
+      boundScopes,
+    );
   return moved;
 }

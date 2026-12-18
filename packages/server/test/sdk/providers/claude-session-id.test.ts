@@ -58,9 +58,9 @@ describe("Claude session ids", () => {
   it("launches in the physical cwd used for first-transcript binding and scoped resume", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "ya-claude-launch-"));
     try {
-      const physicalCwd = await realpath(
-        (await mkdir(join(scratch, "Project"), { recursive: true })) as string,
-      );
+      const project = join(scratch, "Project");
+      await mkdir(project);
+      const physicalCwd = await realpath(project);
       const caseAlias = join(scratch, "project");
       const cwd =
         (await realpath(caseAlias).catch(() => undefined)) === physicalCwd
@@ -79,7 +79,7 @@ describe("Claude session ids", () => {
           physicalCwd,
           ".claude-test",
           "projects",
-          claudeCwdProjectDirectory(launch.cwd as string),
+          claudeCwdProjectDirectory(physicalCwd),
         ),
       );
       await mkdir(namespace.storageScope, { recursive: true });
