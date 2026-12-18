@@ -80,7 +80,7 @@ test("detects direct, aliased, namespace, bracket, inline require, namespace cre
   ]);
 });
 
-test("respects lexical scope shadowing and does not falsely flag shadowed locals", () => {
+test("respects lexical scope shadowing and 2-pass closure/later-declaration resolution", () => {
   const source = `
     import { statSync, readFileSync } from "node:fs";
     import * as fs from "node:fs";
@@ -95,10 +95,21 @@ test("respects lexical scope shadowing and does not falsely flag shadowed locals
       return [readFileSync(), fs.existsSync()];
     }
 
+    function shadowedLaterLocal() {
+      const invoke = () => statSync("safe");
+      const statSync = () => 0;
+      return invoke();
+    }
+
     function shadowedNestedFn() {
       function statSync() { return 0; }
       return statSync();
     }
+
+    function closesOverLaterBinding(p: string) {
+      return lateRead(p, "utf8");
+    }
+    const lateRead = fs.readFileSync;
 
     function realOuterCall(p: string) {
       return statSync(p);
@@ -108,7 +119,7 @@ test("respects lexical scope shadowing and does not falsely flag shadowed locals
   const sites = findSyncIoSites(HOT_FILE, source);
   assert.deepEqual(
     sites.map((s) => `${s.owner}:${s.api}:${s.mode}`),
-    ["realOuterCall:statSync:call"],
+    ["closesOverLaterBinding:readFileSync:call", "realOuterCall:statSync:call"],
   );
 });
 

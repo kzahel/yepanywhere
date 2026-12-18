@@ -4,6 +4,7 @@ import {
   lstatSync,
   openSync,
   readdirSync,
+  readFile as readFileCallback,
   readFileSync,
   readSync,
   statSync,
@@ -159,6 +160,33 @@ describe("sqlite-counter helper", () => {
     expect(afterReturning.readCalls).toBe(0);
     expect(afterReturning.rowsReturned).toBe(1);
     expect(afterReturning.rowsChanged).toBe(1);
+
+    // Quoted CTE name (`WITH "targets" AS (...) UPDATE ... RETURNING`) must also
+    // classify as a write with accurate returned and changed row counts.
+    counter.reset();
+    const quotedCte = db
+      .cached(
+        "WITH \"targets\" AS (VALUES ('a')) UPDATE items SET kind = 'v3' WHERE id IN (SELECT column1 FROM \"targets\") RETURNING id",
+      )
+      .all<{ id: string }>();
+    expect(quotedCte).toEqual([{ id: "a" }]);
+    const afterQuotedCte = counter.snapshot();
+    expect(afterQuotedCte.writeCalls).toBe(1);
+    expect(afterQuotedCte.readCalls).toBe(0);
+    expect(afterQuotedCte.rowsReturned).toBe(1);
+    expect(afterQuotedCte.rowsChanged).toBe(1);
+
+    // Multi-statement `exec("BEGIN; SELECT ...; UPDATE ...; COMMIT;")` must
+    // split statements rather than letting `BEGIN` swallow the rest of the batch.
+    counter.reset();
+    db.exec(
+      "BEGIN; SELECT id FROM items; UPDATE items SET kind = 'v4'; COMMIT;",
+    );
+    const afterTxBatch = counter.snapshot();
+    expect(afterTxBatch.execCalls).toBe(1);
+    expect(afterTxBatch.readCalls).toBe(1);
+    expect(afterTxBatch.writeCalls).toBe(1);
+    expect(afterTxBatch.rowsChanged).toBe(2);
 
     counter.restoreAll();
     expect(db.prepare).toBe(origPrepare);
@@ -316,6 +344,55 @@ describe("fs-counter helper", () => {
     expect(resultB.counts.readFile).toBe(2);
     expect(resultB.counts.bytesRead).toBe(12);
   });
+
+  it("reports exact raw bytes independent of encoding even for invalid UTF-8 binary data", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fs-counter-raw-bytes-"));
+    tempDirs.push(dir);
+    const binFile = join(dir, "invalid-utf8.bin");
+    // 10 raw bytes containing invalid UTF-8 sequences (0xff, 0xfe, 0xfd, 0x80, 0xc0, 0xaf)
+    // which inflate to >20 bytes when reconstructed from decoded UTF-8 text.
+    const raw = Buffer.from([
+      0xff, 0xfe, 0xfd, 0x80, 0x41, 0x42, 0xc0, 0xaf, 0xe0, 0x80,
+    ]);
+    await writeFile(binFile, raw);
+
+    const { counts } = await withFsCounters({ root: dir }, async () => {
+      // 1. fs/promises readFile with "utf8"
+      const textAsync = await readFile(binFile, "utf8");
+      expect(textAsync).toBe(raw.toString("utf8"));
+
+      // 2. fs.readFileSync with "utf8"
+      const textSync = readFileSync(binFile, "utf8");
+      expect(textSync).toBe(raw.toString("utf8"));
+
+      // 3. callback fs.readFile with "utf8"
+      const textCb = await new Promise<string>((resolve, reject) => {
+        readFileCallback(binFile, "utf8", (err, data) => {
+          if (err) reject(err);
+          else resolve(data);
+        });
+      });
+      expect(textCb).toBe(raw.toString("utf8"));
+
+      // 4. FileHandle.readFile with "utf8"
+      const handle = await open(binFile, "r");
+      try {
+        const textHandle = await handle.readFile("utf8");
+        expect(textHandle).toBe(raw.toString("utf8"));
+      } finally {
+        await handle.close();
+      }
+
+      // 5. createReadStream with { encoding: "utf8" }
+      const stream = createReadStream(binFile, { encoding: "utf8" });
+      let streamed = "";
+      for await (const chunk of stream) streamed += chunk;
+      expect(streamed).toBe(raw.toString("utf8"));
+    });
+
+    expect(counts.readFile).toBe(4);
+    expect(counts.bytesRead).toBe(raw.byteLength * 5);
+  });
 });
 
 describe("query-plan helper", () => {
@@ -371,8 +448,10 @@ describe("query-plan helper", () => {
       ]),
     ).toThrow(/full-table SCAN/i);
 
-    // Aliased table scans (`FROM entries AS a` / `FROM entries a`) must still
-    // be caught when `targetTables: ["entries"]` is specified.
+    // Aliased table scans (`FROM entries AS a`, `FROM entries a`, and comma-joins
+    // `FROM other, entries AS a`) must all be caught when `targetTables: ["entries"]`
+    // is specified.
+    db.exec("CREATE TABLE other (id TEXT PRIMARY KEY);");
     expect(() =>
       assertNoFullTableScan(
         db,
@@ -389,5 +468,17 @@ describe("query-plan helper", () => {
         { targetTables: ["entries"] },
       ),
     ).toThrow(/full-table SCAN/i);
+    expect(() =>
+      assertNoFullTableScan(db, "SELECT * FROM other, entries AS a", [], {
+        targetTables: ["entries"],
+      }),
+    ).toThrow(/full-table SCAN/i);
+    // Non-targeted table scans in the same comma-join should not fail when
+    // `targetTables` explicitly scopes to an unrelated table.
+    expect(
+      assertNoFullTableScan(db, "SELECT * FROM other, entries AS a", [], {
+        targetTables: ["unrelated"],
+      }).length,
+    ).toBeGreaterThan(0);
   });
 });

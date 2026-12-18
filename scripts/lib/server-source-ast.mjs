@@ -378,9 +378,10 @@ export function scanScopedModuleUsages(file, source, spec) {
       ts.isStringLiteral(statement.moduleSpecifier)
     ) {
       const clause = statement.importClause;
-      if (!clause || clause.isTypeOnly) continue;
+      if (clause?.isTypeOnly) continue;
       const mod = statement.moduleSpecifier.text;
       notifyModuleLoad(statement, mod, "import");
+      if (!clause) continue;
 
       if (clause.name) {
         currentScope().set(clause.name.text, { kind: "module", module: mod });
@@ -433,14 +434,60 @@ export function scanScopedModuleUsages(file, source, spec) {
     }
   }
 
-  const hoistDeclarations = (statements) => {
+  const predeclareScope = (statements) => {
     const scope = currentScope();
+    // First register hoisted functions, classes, and non-alias variable shadows
+    // so closures and statements earlier in the scope observe them accurately.
+    const varDecls = [];
     for (const stmt of statements) {
       if (ts.isFunctionDeclaration(stmt) && stmt.name) {
         scope.set(stmt.name.text, null);
       } else if (ts.isClassDeclaration(stmt) && stmt.name) {
         scope.set(stmt.name.text, null);
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          varDecls.push(decl);
+          bindPatternIdentifiers(decl.name, scope, null);
+        }
       }
+    }
+    // Resolve tracked variable bindings (e.g. `const rf = fs.readFileSync`,
+    // `const req = mod.createRequire(...)`, `const { loadSqliteDriver } = await import(...)`)
+    // in a small fixed-point pass so chains and out-of-order references resolve.
+    for (let pass = 0; pass < 3 && varDecls.length > 0; pass += 1) {
+      let changed = false;
+      for (const decl of varDecls) {
+        if (!decl.initializer) continue;
+        const binding = resolveBindingFromInit(decl.initializer);
+        if (!binding) continue;
+        if (ts.isIdentifier(decl.name)) {
+          const prev = scope.get(decl.name.text);
+          if (!prev) {
+            scope.set(decl.name.text, binding);
+            changed = true;
+          }
+        } else if (
+          ts.isObjectBindingPattern(decl.name) &&
+          binding.kind === "module"
+        ) {
+          for (const el of decl.name.elements) {
+            if (!ts.isIdentifier(el.name)) continue;
+            const prop = propertyNameText(el.propertyName) ?? el.name.text;
+            let resolved = null;
+            if (isModuleBuiltin(binding.module) && prop === "createRequire") {
+              resolved = { kind: "createRequire" };
+            } else {
+              const api = spec.resolveApi(binding.module, prop);
+              if (api) resolved = { kind: "api", api };
+            }
+            if (resolved && !scope.get(el.name.text)) {
+              scope.set(el.name.text, resolved);
+              changed = true;
+            }
+          }
+        }
+      }
+      if (!changed) break;
     }
   };
 
@@ -537,7 +584,7 @@ export function scanScopedModuleUsages(file, source, spec) {
       }
       if (fnNode.body) {
         if (ts.isBlock(fnNode.body)) {
-          hoistDeclarations(fnNode.body.statements);
+          predeclareScope(fnNode.body.statements);
           for (const stmt of fnNode.body.statements) visit(stmt);
         } else {
           visit(fnNode.body);
@@ -598,7 +645,7 @@ export function scanScopedModuleUsages(file, source, spec) {
     if (ts.isBlock(node)) {
       scopes.push(new Map());
       try {
-        hoistDeclarations(node.statements);
+        predeclareScope(node.statements);
         for (const stmt of node.statements) visit(stmt);
       } finally {
         scopes.pop();
@@ -689,7 +736,7 @@ export function scanScopedModuleUsages(file, source, spec) {
     ts.forEachChild(node, visit);
   };
 
-  hoistDeclarations(sourceFile.statements);
+  predeclareScope(sourceFile.statements);
   for (const statement of sourceFile.statements) {
     visit(statement);
   }

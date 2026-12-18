@@ -52,7 +52,32 @@ test("detects builtin SQLite imports, namespace createRequire, destructured dyna
   );
 });
 
-test("ignores comments, type-only imports, and lexically shadowed driver bindings", () => {
+test("detects side-effect SQLite imports, star re-exports of the driver shim, and closures over later bindings", () => {
+  const source = `
+    import "node:sqlite";
+    import "bun:sqlite";
+    export * from "../storage/sqlite.js";
+    import * as sqliteMod from "../storage/sqlite.js";
+
+    export function openViaLaterAlias() {
+      return lateDriver();
+    }
+    const lateDriver = sqliteMod.loadSqliteDriver;
+  `;
+
+  const sites = findProviderSqliteSites(SESSION_FILE, source);
+  assert.deepEqual(
+    sites.map((s) => `${s.kind}:${s.detail}`),
+    [
+      "builtin-import:node:sqlite",
+      "builtin-import:bun:sqlite",
+      "driver-reexport:../storage/sqlite.js",
+      "driver-call:loadSqliteDriver",
+    ],
+  );
+});
+
+test("ignores comments, type-only imports, and lexically shadowed driver bindings (including later locals)", () => {
   const source = `
     // Mentions node:sqlite, bun:sqlite, better-sqlite3, and loadSqliteDriver in a comment.
     import type { SqliteDatabase } from "../storage/sqlite.js";
@@ -66,6 +91,12 @@ test("ignores comments, type-only imports, and lexically shadowed driver binding
     export function shadowedLocal() {
       const loadSqliteDriver = () => undefined;
       return loadSqliteDriver();
+    }
+
+    export function shadowedLaterLocal() {
+      const invoke = () => loadSqliteDriver();
+      const loadSqliteDriver = () => undefined;
+      return invoke();
     }
   `;
   assert.deepEqual(findProviderSqliteSites(ROUTE_FILE, source), []);

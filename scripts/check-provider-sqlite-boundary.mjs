@@ -71,6 +71,16 @@ export function findProviderSqliteSites(file, source) {
     resolveApi(_mod, propName) {
       return DRIVER_APIS.has(propName) ? propName : undefined;
     },
+    resolveStarReexport(mod) {
+      if (
+        /(?:^|\/)sqlite(?:\.(?:[cm]?[jt]s))?$/.test(mod) ||
+        mod === "@yep-anywhere/shared/sqlite" ||
+        mod === "@yep-anywhere/shared"
+      ) {
+        return mod;
+      }
+      return undefined;
+    },
     onApiUsage({ line, api, mode }) {
       sites.push({
         file,

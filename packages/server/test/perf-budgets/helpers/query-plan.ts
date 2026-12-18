@@ -57,10 +57,135 @@ const SQL_CLAUSE_KEYWORDS = new Set([
   "NOT",
 ]);
 
+function skipWs(sql: string, start: number): number {
+  let i = start;
+  while (i < sql.length && /\s/.test(sql[i]!)) i += 1;
+  return i;
+}
+
+function skipBalancedParens(sql: string, start: number): number {
+  let i = start;
+  let depth = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function readSqlIdent(
+  sql: string,
+  start: number,
+): { ident: string; quoted: boolean; next: number } | null {
+  const i = skipWs(sql, start);
+  if (i >= sql.length) return null;
+  const ch = sql[i]!;
+  if (ch === '"' || ch === "`") {
+    let end = i + 1;
+    let out = "";
+    while (end < sql.length) {
+      if (sql[end] === ch) {
+        if (sql[end + 1] === ch) {
+          out += ch;
+          end += 2;
+          continue;
+        }
+        return { ident: out, quoted: true, next: end + 1 };
+      }
+      out += sql[end]!;
+      end += 1;
+    }
+    return { ident: out, quoted: true, next: end };
+  }
+  if (ch === "[") {
+    const close = sql.indexOf("]", i + 1);
+    if (close === -1) return null;
+    return { ident: sql.slice(i + 1, close), quoted: true, next: close + 1 };
+  }
+  if (/[A-Za-z_]/.test(ch)) {
+    let end = i + 1;
+    while (end < sql.length && /[\w$]/.test(sql[end]!)) end += 1;
+    return { ident: sql.slice(i, end), quoted: false, next: end };
+  }
+  return null;
+}
+
+function parseTableRef(
+  sql: string,
+  start: number,
+  aliases: Map<string, string>,
+): number {
+  let cursor = skipWs(sql, start);
+  if (cursor >= sql.length) return cursor;
+
+  // Subquery table source: `(SELECT ...) [AS] alias`
+  if (sql[cursor] === "(") {
+    cursor = skipBalancedParens(sql, cursor);
+    const maybeAs = readSqlIdent(sql, cursor);
+    if (maybeAs && !maybeAs.quoted && maybeAs.ident.toUpperCase() === "AS") {
+      const subAlias = readSqlIdent(sql, maybeAs.next);
+      return subAlias ? subAlias.next : maybeAs.next;
+    }
+    if (
+      maybeAs &&
+      (maybeAs.quoted || !SQL_CLAUSE_KEYWORDS.has(maybeAs.ident.toUpperCase()))
+    ) {
+      return maybeAs.next;
+    }
+    return cursor;
+  }
+
+  const first = readSqlIdent(sql, cursor);
+  if (!first) return cursor;
+  let table = first.ident;
+  cursor = first.next;
+
+  // Optional `schema.table`
+  const afterDot = skipWs(sql, cursor);
+  if (sql[afterDot] === ".") {
+    const second = readSqlIdent(sql, afterDot + 1);
+    if (second) {
+      table = second.ident;
+      cursor = second.next;
+    }
+  }
+
+  // Optional table-valued function arguments `json_each(?)`
+  const afterTable = skipWs(sql, cursor);
+  if (sql[afterTable] === "(") {
+    cursor = skipBalancedParens(sql, afterTable);
+  }
+
+  // Optional `[AS] alias`
+  const nextTok = readSqlIdent(sql, cursor);
+  if (nextTok) {
+    if (!nextTok.quoted && nextTok.ident.toUpperCase() === "AS") {
+      const aliasTok = readSqlIdent(sql, nextTok.next);
+      if (aliasTok) {
+        aliases.set(aliasTok.ident.toLowerCase(), table);
+        return aliasTok.next;
+      }
+    } else if (
+      nextTok.quoted ||
+      !SQL_CLAUSE_KEYWORDS.has(nextTok.ident.toUpperCase())
+    ) {
+      aliases.set(nextTok.ident.toLowerCase(), table);
+      return nextTok.next;
+    }
+  }
+  return cursor;
+}
+
 /**
- * Extract `alias -> tableName` mappings from SQL `FROM`/`JOIN` clauses so
- * `targetTables` and `allowedScanTables` match even when SQLite prints
- * `SCAN <alias>` instead of `SCAN <table> AS <alias>`.
+ * Extract `alias -> tableName` mappings from SQL `FROM` (including
+ * comma-separated `FROM u, t AS a`) and `JOIN` clauses so `targetTables` and
+ * `allowedScanTables` match even when SQLite prints `SCAN <alias>` instead of
+ * `SCAN <table> AS <alias>`.
  */
 function extractTableAliases(sql: string): Map<string, string> {
   const aliases = new Map<string, string>();
@@ -68,14 +193,22 @@ function extractTableAliases(sql: string): Map<string, string> {
     .replace(/--[^\n]*/g, " ")
     .replace(/\/\*[\s\S]*?\*\//g, " ")
     .replace(/'(?:''|[^'])*'/g, "''");
-  const clauseRe =
-    /\b(?:FROM|JOIN)\s+(?:["`[\]]?([A-Za-z_][\w$]*)["`[\]]?)(?:\.(?:["`[\]]?([A-Za-z_][\w$]*)["`[\]]?))?(?:\s+(?:AS\s+)?["`[\]]?([A-Za-z_][\w$]*)["`[\]]?)?/gi;
-  for (const match of stripped.matchAll(clauseRe)) {
-    const table = match[2] ?? match[1];
-    const alias = match[3];
-    if (!table || !alias) continue;
-    if (SQL_CLAUSE_KEYWORDS.has(alias.toUpperCase())) continue;
-    aliases.set(alias.toLowerCase(), table);
+
+  const keywordRe = /\b(FROM|JOIN)\b/gi;
+  for (const match of stripped.matchAll(keywordRe)) {
+    const keyword = match[1]!.toUpperCase();
+    let cursor = parseTableRef(
+      stripped,
+      match.index + match[0].length,
+      aliases,
+    );
+    if (keyword === "FROM") {
+      for (;;) {
+        const commaPos = skipWs(stripped, cursor);
+        if (stripped[commaPos] !== ",") break;
+        cursor = parseTableRef(stripped, commaPos + 1, aliases);
+      }
+    }
   }
   return aliases;
 }

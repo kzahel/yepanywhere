@@ -114,6 +114,37 @@ function readWord(sql: string, start: number): { word: string; next: number } {
   return { word: sql.slice(i, end).toUpperCase(), next: end };
 }
 
+function readIdentifier(
+  sql: string,
+  start: number,
+): { ident: string; next: number } {
+  const i = skipWhitespaceAndComments(sql, start);
+  if (i >= sql.length) return { ident: "", next: i };
+  const ch = sql[i]!;
+  if (ch === '"' || ch === "`") {
+    let end = i + 1;
+    while (end < sql.length) {
+      if (sql[end] === ch) {
+        if (sql[end + 1] === ch) {
+          end += 2;
+          continue;
+        }
+        return { ident: sql.slice(i + 1, end), next: end + 1 };
+      }
+      end += 1;
+    }
+    return { ident: sql.slice(i + 1), next: end };
+  }
+  if (ch === "[") {
+    const close = sql.indexOf("]", i + 1);
+    if (close !== -1) {
+      return { ident: sql.slice(i + 1, close), next: close + 1 };
+    }
+  }
+  const { word, next } = readWord(sql, i);
+  return { ident: word, next };
+}
+
 function skipBalancedParens(sql: string, start: number): number {
   let i = start;
   let depth = 0;
@@ -174,10 +205,10 @@ function primaryVerb(statement: string): string {
   }
 
   for (;;) {
-    // Skip CTE name and optional column list `(col1, col2)`
+    // Skip CTE name (quoted or unquoted) and optional column list `(col1, col2)`.
     cursor = skipWhitespaceAndComments(statement, cursor);
-    const cteName = readWord(statement, cursor);
-    if (!cteName.word) return "";
+    const cteName = readIdentifier(statement, cursor);
+    if (!cteName.ident) return "";
     cursor = skipWhitespaceAndComments(statement, cteName.next);
     if (statement[cursor] === "(") {
       cursor = skipBalancedParens(statement, cursor);
@@ -210,6 +241,8 @@ function splitSqlStatements(sql: string): string[] {
   let start = 0;
   let quote: string | null = null;
   let beginDepth = 0;
+  let stmtWords: string[] = [];
+  let inTrigger = false;
   let i = 0;
   while (i < sql.length) {
     const ch = sql[i]!;
@@ -244,8 +277,24 @@ function splitSqlStatements(sql: string): string[] {
       let end = i + 1;
       while (end < sql.length && /[A-Za-z0-9_]/.test(sql[end]!)) end += 1;
       const word = sql.slice(i, end).toUpperCase();
-      if (word === "BEGIN") beginDepth += 1;
-      else if (word === "END" && beginDepth > 0) beginDepth -= 1;
+      if (stmtWords.length < 3) {
+        stmtWords.push(word);
+        if (
+          stmtWords[0] === "CREATE" &&
+          (stmtWords[1] === "TRIGGER" ||
+            ((stmtWords[1] === "TEMP" || stmtWords[1] === "TEMPORARY") &&
+              stmtWords[2] === "TRIGGER"))
+        ) {
+          inTrigger = true;
+        }
+      }
+      // Only compound `CREATE [TEMP] TRIGGER ... BEGIN ... END;` blocks contain
+      // semicolons inside `BEGIN ... END`. Standalone `BEGIN; ... COMMIT;`
+      // transactions split normally on `;`.
+      if (inTrigger) {
+        if (word === "BEGIN") beginDepth += 1;
+        else if (word === "END" && beginDepth > 0) beginDepth -= 1;
+      }
       i = end;
       continue;
     }
@@ -253,6 +302,8 @@ function splitSqlStatements(sql: string): string[] {
       const chunk = sql.slice(start, i).trim();
       if (chunk) parts.push(chunk);
       start = i + 1;
+      stmtWords = [];
+      inTrigger = false;
     }
     i += 1;
   }

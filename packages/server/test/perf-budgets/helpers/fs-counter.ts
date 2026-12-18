@@ -50,6 +50,7 @@ interface PristineOriginals {
   fsLstatSync: typeof fs.lstatSync;
   fsReaddirSync: typeof fs.readdirSync;
   fsReadFileSync: typeof fs.readFileSync;
+  fsReadFile: typeof fs.readFile;
   fsOpenSync: typeof fs.openSync;
   fsReadSync: typeof fs.readSync;
   fsFstatSync: typeof fs.fstatSync;
@@ -63,9 +64,10 @@ const activeScopes = new Set<ScopeState>();
 const wrappedHandles = new WeakMap<fsp.FileHandle, HandleRecord>();
 let pristine: PristineOriginals | null = null;
 // Node's `fs.readFileSync(path)` calls `fs.openSync`, `fs.fstatSync`,
-// `fs.readSync`, and `fs.closeSync` internally; suppress inner accounting so a
-// single `readFileSync` is never double-counted.
-let syncReadFileDepth = 0;
+// `fs.readSync`, and `fs.closeSync` internally. Track a per-call-stack raw
+// byte accumulator so inner calls are not double-counted while text-encoded
+// `readFileSync` still observes the exact raw bytes read from the OS.
+const syncReadFileBytesStack: number[] = [];
 
 function emptyCounts(): FsCounterSnapshot {
   return {
@@ -145,16 +147,27 @@ function matchesScope(
 }
 
 function extractEncoding(options: unknown): BufferEncoding | undefined {
-  if (typeof options === "string") return options as BufferEncoding;
+  if (typeof options === "string") {
+    return Buffer.isEncoding(options) ? (options as BufferEncoding) : undefined;
+  }
   if (
     options &&
     typeof options === "object" &&
     "encoding" in options &&
     typeof (options as { encoding?: unknown }).encoding === "string"
   ) {
-    return (options as { encoding: BufferEncoding }).encoding;
+    const enc = (options as { encoding: string }).encoding;
+    return Buffer.isEncoding(enc) ? (enc as BufferEncoding) : undefined;
   }
   return undefined;
+}
+
+function stripEncodingOption(options: unknown): unknown {
+  if (typeof options === "string") return undefined;
+  if (options && typeof options === "object" && "encoding" in options) {
+    return { ...(options as Record<string, unknown>), encoding: null };
+  }
+  return options;
 }
 
 function payloadByteLength(value: unknown, encoding?: BufferEncoding): number {
@@ -228,10 +241,28 @@ function attachHandleToScopes(
 
     mutable.readFile = async function (...readArgs: unknown[]) {
       const encoding = extractEncoding(readArgs[0]);
+      if (encoding) {
+        const rawArgs = [
+          stripEncodingOption(readArgs[0]),
+          ...readArgs.slice(1),
+        ];
+        const rawResult = await (
+          activeRecord.origReadFile as (...a: unknown[]) => Promise<unknown>
+        ).apply(this, rawArgs);
+        const bytes = payloadByteLength(rawResult);
+        for (const scope of activeRecord.scopes) {
+          if (!scope.active) continue;
+          scope.counts.readFile += 1;
+          scope.counts.bytesRead += bytes;
+        }
+        return Buffer.isBuffer(rawResult)
+          ? rawResult.toString(encoding)
+          : rawResult;
+      }
       const result = await (
         activeRecord.origReadFile as (...a: unknown[]) => Promise<unknown>
       ).apply(this, readArgs);
-      const bytes = payloadByteLength(result, encoding);
+      const bytes = payloadByteLength(result);
       for (const scope of activeRecord.scopes) {
         if (!scope.active) continue;
         scope.counts.readFile += 1;
@@ -260,7 +291,8 @@ function attachHandleToScopes(
 /**
  * Observe `fs.ReadStream` chunks passively via `stream.push` so the stream
  * never transitions into flowing mode prematurely and delayed consumers still
- * receive every byte.
+ * receive every byte. Uses `stream.bytesRead` deltas so encoded streams count
+ * exact raw bytes read from disk rather than decoded UTF-8 replacement bytes.
  */
 function observeReadStream(
   stream: fs.ReadStream,
@@ -268,14 +300,28 @@ function observeReadStream(
   streamEncoding: BufferEncoding | undefined,
 ): void {
   if (matchingScopes.length === 0) return;
+  let lastBytesRead = stream.bytesRead ?? 0;
   const origPush = stream.push;
   stream.push = function (chunk: unknown, encoding?: BufferEncoding) {
+    const currentBytesRead =
+      typeof this.bytesRead === "number" ? this.bytesRead : lastBytesRead;
+    const rawDelta = currentBytesRead - lastBytesRead;
+    if (rawDelta > 0) lastBytesRead = currentBytesRead;
+
     if (chunk !== null && chunk !== undefined) {
-      const bytes = payloadByteLength(chunk, encoding ?? streamEncoding);
+      const bytes =
+        rawDelta > 0
+          ? rawDelta
+          : payloadByteLength(chunk, encoding ?? streamEncoding);
       for (const scope of matchingScopes) {
         if (!scope.active) continue;
         scope.counts.read += 1;
         scope.counts.bytesRead += bytes;
+      }
+    } else if (rawDelta > 0) {
+      for (const scope of matchingScopes) {
+        if (!scope.active) continue;
+        scope.counts.bytesRead += rawDelta;
       }
     }
     return origPush.call(this, chunk, encoding);
@@ -294,6 +340,7 @@ function installGlobalHooks(): void {
     fsLstatSync: fs.lstatSync,
     fsReaddirSync: fs.readdirSync,
     fsReadFileSync: fs.readFileSync,
+    fsReadFile: fs.readFile,
     fsOpenSync: fs.openSync,
     fsReadSync: fs.readSync,
     fsFstatSync: fs.fstatSync,
@@ -359,11 +406,26 @@ function installGlobalHooks(): void {
         }
       }
     }
-    const encoding = extractEncoding(args[0]);
+    const encoding = matched.size > 0 ? extractEncoding(args[0]) : undefined;
+    if (encoding) {
+      const rawArgs = [stripEncodingOption(args[0]), ...args.slice(1)];
+      const rawResult = await (
+        orig.fspReadFile as (...a: unknown[]) => Promise<unknown>
+      ).call(this, target, ...rawArgs);
+      const bytes = payloadByteLength(rawResult);
+      for (const scope of matched) {
+        if (!scope.active) continue;
+        scope.counts.readFile += 1;
+        scope.counts.bytesRead += bytes;
+      }
+      return Buffer.isBuffer(rawResult)
+        ? rawResult.toString(encoding)
+        : rawResult;
+    }
     const result = await (
       orig.fspReadFile as (...a: unknown[]) => unknown
     ).call(this, target, ...args);
-    const bytes = payloadByteLength(result, encoding);
+    const bytes = payloadByteLength(result);
     for (const scope of matched) {
       if (!scope.active) continue;
       scope.counts.readFile += 1;
@@ -410,6 +472,79 @@ function installGlobalHooks(): void {
     );
   };
 
+  mutableFs.readFile = function (
+    target: PathLike | number,
+    optionsOrCallback: unknown,
+    maybeCallback?: unknown,
+  ) {
+    const hasOptions = typeof optionsOrCallback !== "function";
+    const callback = (hasOptions ? maybeCallback : optionsOrCallback) as
+      | ((err: NodeJS.ErrnoException | null, data: Buffer | string) => void)
+      | undefined;
+    const matched =
+      typeof target === "number"
+        ? [...activeScopes].filter(
+            (scope) => scope.active && scope.trackedFds.has(target),
+          )
+        : findMatchingScopes(target);
+    if (matched.length === 0 || typeof callback !== "function") {
+      return hasOptions
+        ? (orig.fsReadFile as (...a: unknown[]) => unknown).call(
+            this,
+            target,
+            optionsOrCallback,
+            maybeCallback,
+          )
+        : (orig.fsReadFile as (...a: unknown[]) => unknown).call(
+            this,
+            target,
+            optionsOrCallback,
+          );
+    }
+    const encoding = hasOptions
+      ? extractEncoding(optionsOrCallback)
+      : undefined;
+    const wrappedCallback = (
+      err: NodeJS.ErrnoException | null,
+      data: Buffer | string,
+    ) => {
+      if (!err) {
+        const bytes = payloadByteLength(data);
+        for (const scope of matched) {
+          if (!scope.active) continue;
+          scope.counts.readFile += 1;
+          scope.counts.bytesRead += bytes;
+        }
+        callback(
+          null,
+          encoding && Buffer.isBuffer(data) ? data.toString(encoding) : data,
+        );
+        return;
+      }
+      callback(err, data);
+    };
+    if (encoding) {
+      return (orig.fsReadFile as (...a: unknown[]) => unknown).call(
+        this,
+        target,
+        stripEncodingOption(optionsOrCallback),
+        wrappedCallback,
+      );
+    }
+    return hasOptions
+      ? (orig.fsReadFile as (...a: unknown[]) => unknown).call(
+          this,
+          target,
+          optionsOrCallback,
+          wrappedCallback,
+        )
+      : (orig.fsReadFile as (...a: unknown[]) => unknown).call(
+          this,
+          target,
+          wrappedCallback,
+        );
+  };
+
   mutableFs.readFileSync = function (
     target: PathLike | number,
     ...args: unknown[]
@@ -421,14 +556,37 @@ function installGlobalHooks(): void {
           )
         : findMatchingScopes(target);
     const encoding = extractEncoding(args[0]);
-    syncReadFileDepth += 1;
+    syncReadFileBytesStack.push(0);
+    let capturedRawBytes = 0;
     try {
       const result = (orig.fsReadFileSync as (...a: unknown[]) => unknown).call(
         this,
         target,
         ...args,
       );
-      const bytes = payloadByteLength(result, encoding);
+      capturedRawBytes =
+        syncReadFileBytesStack[syncReadFileBytesStack.length - 1] ?? 0;
+      let bytes: number;
+      if (Buffer.isBuffer(result) || ArrayBuffer.isView(result)) {
+        bytes = payloadByteLength(result);
+      } else if (capturedRawBytes > 0) {
+        bytes = capturedRawBytes;
+      } else if (typeof result === "string" && result.length > 0) {
+        try {
+          const info =
+            typeof target === "number"
+              ? orig.fsFstatSync.call(this, target)
+              : orig.fsStatSync.call(this, target);
+          bytes =
+            typeof info?.size === "number"
+              ? info.size
+              : payloadByteLength(result, encoding);
+        } catch {
+          bytes = payloadByteLength(result, encoding);
+        }
+      } else {
+        bytes = 0;
+      }
       for (const scope of matched) {
         if (!scope.active) continue;
         scope.counts.readFile += 1;
@@ -436,7 +594,7 @@ function installGlobalHooks(): void {
       }
       return result;
     } finally {
-      syncReadFileDepth -= 1;
+      syncReadFileBytesStack.pop();
     }
   };
 
@@ -446,7 +604,7 @@ function installGlobalHooks(): void {
       target,
       ...args,
     );
-    if (syncReadFileDepth === 0) {
+    if (syncReadFileBytesStack.length === 0) {
       for (const scope of findMatchingScopes(target)) {
         scope.counts.open += 1;
         scope.trackedFds.add(fd);
@@ -461,7 +619,9 @@ function installGlobalHooks(): void {
       fd,
       ...args,
     );
-    if (syncReadFileDepth === 0) {
+    if (syncReadFileBytesStack.length > 0) {
+      syncReadFileBytesStack[syncReadFileBytesStack.length - 1]! += bytes;
+    } else {
       for (const scope of activeScopes) {
         if (scope.active && scope.trackedFds.has(fd)) {
           scope.counts.read += 1;
@@ -473,7 +633,7 @@ function installGlobalHooks(): void {
   };
 
   mutableFs.fstatSync = function (fd: number, ...args: unknown[]) {
-    if (syncReadFileDepth === 0) {
+    if (syncReadFileBytesStack.length === 0) {
       for (const scope of activeScopes) {
         if (scope.active && scope.trackedFds.has(fd)) {
           scope.counts.stat += 1;
@@ -533,6 +693,7 @@ function uninstallGlobalHooksIfEmpty(): void {
   mutableFs.lstatSync = orig.fsLstatSync;
   mutableFs.readdirSync = orig.fsReaddirSync;
   mutableFs.readFileSync = orig.fsReadFileSync;
+  mutableFs.readFile = orig.fsReadFile;
   mutableFs.openSync = orig.fsOpenSync;
   mutableFs.readSync = orig.fsReadSync;
   mutableFs.fstatSync = orig.fsFstatSync;
