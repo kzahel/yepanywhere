@@ -24,7 +24,6 @@ export class PiProvider implements Provider {
     limitations: [
       "Requires the pi CLI to be installed",
       "Some provider-specific controls are still rough-draft compared with the pi TUI",
-      "Tools run autonomously — YA permission-mode approval bridge not wired yet",
     ],
     website: "https://github.com/earendil-works/pi",
     cliName: "pi",

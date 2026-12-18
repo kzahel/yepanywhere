@@ -61,6 +61,10 @@ import {
 } from "./pi-effort-retry.js";
 import { PiRpcClient } from "./pi-rpc-client.js";
 import {
+  attachPiPermissionBridge,
+  PI_PERMISSION_GATE_ENV,
+} from "./pi-permissions.js";
+import {
   createPiSteering,
   type PiImageContent,
   piSteeringCapabilities,
@@ -246,10 +250,8 @@ export class PiProvider implements AgentProvider {
   readonly displayName = "pi";
   readonly supportsNativeResumeSource = true;
   readonly supportsInlineImages = true;
-  // pi runs tools autonomously; the YA approval bridge (tool_execution_start
-  // "can block" hook over extension_ui_request) is a documented follow-up, so
-  // YA permission modes do not yet gate pi tools.
-  readonly supportsPermissionMode = false;
+  // YA's pi extension holds each tool call for onToolApproval (pi-permissions.ts).
+  readonly supportsPermissionMode = true;
   readonly supportsThinkingToggle = true;
   // pi's extension commands, prompt templates and skills, plus /compact.
   readonly supportsSlashCommands = true;
@@ -485,7 +487,7 @@ export class PiProvider implements AgentProvider {
     options: StartSessionOptions,
   ): Promise<AgentSession> {
     const log = getLogger();
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       // Ambient YA credentials never reach pi; this launch's own grants do.
       ...stripYaControlPlaneCredentials({
         ...process.env,
@@ -494,6 +496,8 @@ export class PiProvider implements AgentProvider {
       ...options.agentEnvironment,
       ...agentServerEnvironmentFor(options),
       ...agentApiEnvironmentFor(options),
+      // Gate tools only when YA can answer; spawn drops undefined values.
+      [PI_PERMISSION_GATE_ENV]: options.onToolApproval ? "1" : undefined,
     };
     if (options.publicSessionId && !options.resumeSessionId) {
       if (
@@ -547,6 +551,11 @@ export class PiProvider implements AgentProvider {
     });
 
     const client = new PiRpcClient(proc);
+    const abortController = new AbortController();
+    attachPiPermissionBridge(client, {
+      onToolApproval: options.onToolApproval,
+      signal: abortController.signal,
+    });
 
     // Resolve the pi session id synchronously (relative to Supervisor startup)
     // so the first init yield carries the native binding.
@@ -618,7 +627,6 @@ export class PiProvider implements AgentProvider {
     thinking.model = piModel;
 
     const queue = new MessageQueue();
-    const abortController = new AbortController();
     const runtime: PiRuntimeState = {
       turnActive: false,
       lastRawProviderEventAt: null,

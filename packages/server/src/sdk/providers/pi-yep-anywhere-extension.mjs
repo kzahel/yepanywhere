@@ -1,7 +1,8 @@
 /**
  * Yep Anywhere's pi extension, loaded into every pi session YA launches
- * (`pi --extension <this file>`). It supplies live-to-saved transcript identity
- * and registers a command used by YA's effort fallback.
+ * (`pi --extension <this file>`). It supplies live-to-saved transcript identity,
+ * registers a command used by YA's effort fallback, and, when YA asks for it,
+ * holds each tool call for YA's permission decision (see pi-permissions.ts).
  *
  * `/yep-anywhere-effort-retry <json>` sets aside a turn the model server
  * refused over its thinking level, so YA can send the prompt again without
@@ -25,6 +26,7 @@ import { randomUUID } from "node:crypto";
 
 const EFFORT_RETRY_COMMAND = "yep-anywhere-effort-retry";
 const EFFORT_RETRY_ENTRY_TYPE = "yep-anywhere.effort-retry";
+const TOOL_APPROVAL_TITLE = "yep-anywhere:tool-approval";
 
 export default function yepAnywherePiExtension(pi) {
   pi.registerCommand(EFFORT_RETRY_COMMAND, {
@@ -80,6 +82,39 @@ export default function yepAnywherePiExtension(pi) {
     assistantId = undefined;
     return { message: { ...event.message, yaMessageId } };
   });
+
+  // YA's permission-mode bridge (pi-permissions.ts). YA sets the marker only
+  // when it can answer, so pi run any other way keeps running tools freely.
+  // A dialog that ends unanswered or unreadable denies the tool.
+  if (process.env.YEP_PI_PERMISSION_GATE === "1") {
+    pi.on("tool_call", async (event, ctx) => {
+      if (!ctx.hasUI) return undefined;
+      const raw = await ctx.ui.input(
+        TOOL_APPROVAL_TITLE,
+        JSON.stringify({
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          input: event.input,
+        }),
+        ctx.signal ? { signal: ctx.signal } : undefined,
+      );
+      let decision;
+      try {
+        decision = raw === undefined ? undefined : JSON.parse(raw);
+      } catch {
+        decision = undefined;
+      }
+      if (decision?.allow === true) return undefined;
+      return {
+        block: true,
+        reason:
+          typeof decision?.reason === "string" && decision.reason
+            ? decision.reason
+            : "Tool execution denied by Yep Anywhere",
+        ...(decision?.terminate === true ? { terminate: true } : {}),
+      };
+    });
+  }
 
   pi.on("session_compact", (_event, ctx) => {
     // The RPC result omits the saved node ID. Read the leaf because Pi's
