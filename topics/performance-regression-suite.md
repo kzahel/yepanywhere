@@ -10,7 +10,9 @@ Topic: performance-regression-suite
 Historical surveys and recovery measurements live in the
 [`performance-regression-suite.runs`](performance-regression-suite.runs/README.md)
 ledger. This document owns only the current harness and interpretation
-contract.
+contract. For the overarching performance stance, provider tiers, and
+three-layer PR/nightly/live-host lock-in model, see
+[Performance Contract](performance-contract.md).
 
 ## Execution and fixture ownership
 
@@ -229,10 +231,17 @@ targets but does not thereby establish a same-machine improvement. Native
 browser-process bytes are capacity-specific; content-addressed CDP object
 counts may remain portable.
 
-The manual `.github/workflows/performance.yml` workflow is diagnostic, not a
-push/PR gate. It uploads result, history, and logs on failure as well as success
-and emits the capacity registration needed for later review. Small cloud hosts
-follow the same eligibility, marker, teardown, and deletion rules.
+The manual `.github/workflows/performance.yml` workflow is currently
+dispatch-only and diagnostic, not a push/PR gate. It uploads result, history,
+and logs on failure as well as success and emits the capacity registration
+needed for later review. Small cloud hosts follow the same eligibility, marker,
+teardown, and deletion rules.
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 6
+plans to add a scheduled nightly Layer-2 scale, reload-herd, and slow-storage
+profile to this workflow (per
+[Performance Contract](performance-contract.md#layer-2--nightly-github-actions-free-runners-and-manual-dispatch))
+that hard-fails on deterministic work counts and coarse hang guards while
+recording hosted-runner wall-clock timings as trend telemetry.
 Ordinary `.github/workflows/ci.yml` separately runs the small retained-sidebar
 scenario as a push/PR gate.
 

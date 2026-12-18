@@ -223,6 +223,11 @@ that request's data until they close. Details and the owner table are in
   — approved direction for a stable server ingest kernel, bounded transcript
   windows with prefix facts, and a versioned presentation compiler shared by
   web, Android, and iOS while platform renderers remain native to each surface.
+- [`topics/performance-contract.md`](topics/performance-contract.md) — durable
+  performance stance (asymptotic flatness + user-visible budgets, superseding
+  Plan 190's CPU-per-write micro-targets), Tier-1 vs. Tier-2 provider
+  boundaries, finite definition of done, and three-layer PR/nightly/live-host
+  enforcement.
 - [`topics/provider-history-facts.md`](topics/provider-history-facts.md)
   — the rule: a history question costs in proportion to the answer, not the
   session's length, and index upkeep costs in proportion to what changed, not

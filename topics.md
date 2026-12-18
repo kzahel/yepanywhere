@@ -524,3 +524,4 @@
 - relay-fleet - Regional relay nodes, username ownership, and compatibility.
 - marketing-onboarding-demo-refresh - Plan 202: PR policy opening, public site accuracy, feature guides, onboarding polish, comparison/news, screenshot capture, static /demo and website deployment.
 - unified-subagent-ui - Issue #17: one session shell and above-composer rail for native provider subagents and v0 child sessions.
+- performance-contract - Durable performance stance (asymptotic flatness + user-visible budgets superseding Plan 190's CPU-per-write micro-targets), Tier-1/Tier-2 provider contracts, three-layer PR/nightly/live-host enforcement, and Plan 204 cleanup.

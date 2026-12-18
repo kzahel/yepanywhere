@@ -202,6 +202,7 @@ are not a requirement to read every neighboring document.
 | UI rendering boundaries or shared views | [UI architecture](topics/ui-architecture.md). |
 | React state ownership, effects that publish state, external-store snapshots, or subscriptions | [React state patterns](topics/react-state-patterns.md): convergence, stable snapshots, narrow subscriptions, and lifecycle ownership. |
 | Rendering or rich-renderer changes | [Rendering performance](packages/client/RENDERING_PERFORMANCE.md). |
+| Performance changes, scale budgets, provider-SQLite access, or closing a performance gap | [Performance contract](topics/performance-contract.md): Tier-1 flatness, Tier-2 non-toxicity, finite done bar, and the Layer-1 regression-test rule. |
 | Benchmark/regression evidence or measurement-host selection | [Performance regression suite](topics/performance-regression-suite.md#performance-measurement-hosts), before treating measurements as regression evidence. |
 | Device streaming, `/api/devices`, `deviceBridge`, or `packages/device-bridge` | [Device control testing](docs/development/testing.md#device-control-testing): emulator testing is scoped to this feature. |
 | Chromebook testing or debugging | [ChromeOS debugging](docs/development/testing.md#chromeos-debugging): use the chromeos-testbed CLI. |

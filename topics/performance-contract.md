@@ -1,0 +1,288 @@
+# Performance Contract
+
+Topic: performance-contract
+
+Status: active contract (adopted 2026-12-18). This document owns Yep Anywhere's
+durable performance stance, provider tier boundaries, finite "definition of
+done" bar, and three-layer enforcement model. Concrete implementation slices,
+test file paths, internal symbols, and rollout choreography live in
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md).
+
+Terminology used throughout performance documentation:
+
+- **Tier 1 / Tier 2** refer strictly to **provider classes** (bounded full
+  contract vs. non-toxicity contract).
+- **Layer 1 / Layer 2 / Layer 3** refer strictly to **enforcement layers**
+  (PR gates, nightly hosted scale checks, and live-host tripwires).
+
+## Stance and supersession
+
+Yep Anywhere's binding performance invariant is **asymptotic flatness paired with
+user-visible responsiveness and retention budgets**:
+
+> Answering an eligible question about a session's history costs in proportion
+> to the answer, not the session's length. Keeping lists, indexes, and live
+> views current costs in proportion to what changed, not to how many sessions or
+> projects exist. Slow or hostile provider storage must never stall the event
+> loop or unrelated user traffic.
+
+Measured surveys showed per-write CPU fluctuating by roughly 2× with host load
+and fixed framework/React overhead, and 60 Hz presentation (`16.7 ms`) does not
+require aggregate browser CPU per append to fit inside 5 ms. Real user pain
+comes from `O(corpus)` or `O(history)` work amplification, main-event-loop
+stalls, uncoalesced reconnect herds, and storage contention blocking unrelated
+views.
+
+### Disposition of Plan 190 targets
+
+Every target in [Plan 190](../docs/tactical/190-active-session-cost-at-scale.md#targets)
+has an explicit status under this contract:
+
+| Plan 190 target | Status under this contract |
+| --- | --- |
+| Server main-thread CPU per write (`<= 5 ms`) | **Superseded** — diagnostic attribution telemetry only. |
+| Server process CPU per write (`<= 15 ms`) | **Superseded** — diagnostic attribution telemetry only. |
+| Each further open tab (`<= 1 ms` more per write) | **Superseded** — diagnostic attribution telemetry only. |
+| Browser tab work per write (`<= 5 ms` / `<= 1%` core) | **Superseded** — diagnostic attribution telemetry only. |
+| Requests per write per tab (0 list reloads; <= 1 pushed change or small incremental fetch) | **Retained** as work-amplification budget. |
+| Event-loop delay p99 (`<= 50 ms`) | **Retained** as controlled-host responsiveness budget. |
+| Write to visible in open tab (`<= 250 ms` p95, 0 missing) | **Retained** as controlled-host interaction budget. |
+| Sequential typing (`<= 100 ms` per key) | **Retained** on controlled hosts; exact prefix retention, focus, and input identity mandatory in all environments ([sequential typing latency](ui-testing.md#sequential-typing-latency)). |
+| Warm list page or Inbox (`<= 10 ms` server time, paged) | **Retained** as controlled-host server budget. |
+| Cold open of a long session (`<= 300 ms` server time) | **Retained** for eligible indexed/bounded Tier-1 history on a controlled host (see [Provider tiers](#provider-tiers)). |
+| Restart with nothing changed (~1 s usable lists; 0 rescan) | **Retained** as controlled-host target, alongside a separate **under 4 s recovery budget** for already-known facts under load. |
+| Idle server memory (~300 MiB at 50,000 sessions) | **Diagnostic RSS baseline** on the controlled-host fixture; separated from enforceable cache/DOM retention bounds below. |
+
+Legacy pass/fail threshold checks (including the four CPU targets and idle RSS)
+remain in the opt-in Plan 190 metrics helper until updated by
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md).
+
+## Provider tiers
+
+Providers are governed by two explicit tiers:
+
+| Tier | Providers | Binding contract |
+| --- | --- | --- |
+| **Tier 1** | Claude, Codex, Antigravity | **Full bounded contract on eligible ordinary paths:** bounded history windows (`O(window)` for tail/older pages and previews; `O(delta)` for unchanged/append catch-up; zero unrelated transcript-body reads on warm open, unchanged follow, or known-file append), store-scoped discovery and keyed SQL catalog updates (including scoped change reconciliation and bounded live-owner windows), all provider-owned SQLite reads/writes off the main event loop, shared work per request key and source version, explicit named-reason complete reads recorded in [provider history facts](provider-history-facts.md#consumers), and scale-invariant work budgets enforced on every PR. |
+| **Tier 2** | Pi, Copilot, OpenCode, Grok, Gemini (read-only) | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
+
+### Eligible ordinary paths versus permitted exceptional reads
+
+Tier-1 guarantees distinguish three acquisition states:
+
+1. **Warm process or cold process with existing on-disk cache/index (eligible
+   ordinary path):** warm open, unchanged follow, known-file append, and
+   cold-process open of already-indexed Claude transcripts, eligible uncompressed
+   Codex rollouts above the small-rollout threshold with sufficient compaction
+   boundaries and a valid summary hint, or Antigravity brain logs must scale as
+   `O(window)` / `O(delta)` with zero unrelated transcript-body reads and zero
+   full-catalog materializations.
+2. **Cold index or genuinely unseen history (permitted one-time build):** the
+   first read of an unseen Claude file streams once to build its durable index;
+   a cold-process open of an unmemoized Codex rollout with fewer than the
+   requested compaction boundaries scans once to memoize its boundary positions.
+3. **Permitted deliberate complete reads:**
+   - Explicit `fullHistory=1` requests, public shares, exports, and maintenance
+     diagnostics.
+   - Instruction restoration on resumed launches, and explicit fork/clone
+     copies.
+   - Explicit user restart and handoff source loading.
+   - Claude exceptional rewind/branch selection, and Claude resume-guard safety
+     fallback when bounded branch traversal cannot certify safety.
+   - Codex rollouts at or below the small-rollout threshold (`<= 4 MiB`),
+     missing or stale Codex summary hints, Codex reference-backed forks,
+     rollouts with fewer than the requested compaction boundaries, old or
+     unknown cursors, results needing omitted tool context, oversized final-turn
+     launch-settings recovery (beyond the tail byte budget), and compressed
+     Codex rollouts (streamed line-by-line, still `O(history)`).
+
+Every permitted exceptional or complete read must carry an explicit acquisition
+mode and reason at the reader boundary, appear in
+[provider history facts](provider-history-facts.md#consumers), and carry
+reason-specific regression coverage so an ordinary path cannot silently fall
+back to a full read.
+
+## Definition of done
+
+Performance work for the current scale-ownership effort is **done** when all four
+measurable criteria below hold simultaneously:
+
+### 1. Zero unapproved `O(corpus)` or `O(history)` hot-path violators
+
+- Every eligible Tier-1 ordinary path scales with the requested window or
+  changed bytes/records across independent session-population and history-length
+  axes, verified by both work counts and index-backed SQL query plans.
+- Every permitted exceptional or complete read is enumerated in
+  [provider history facts](provider-history-facts.md#consumers) and tagged with
+  its acquisition mode and reason at the reader boundary.
+- Every Tier-2 provider satisfies the [non-toxicity contract](#provider-tiers).
+- Zero production provider-owned SQLite opens run on the main event loop.
+
+### 2. Measurable acceptance budgets across five operational regimes
+
+| Regime | Measurable acceptance criteria |
+| --- | --- |
+| **Startup and reload** | Controlled-host restart with unchanged stores reaches usable retained lists within ~1 s with zero full-store rescan; restart recovery under load returns already-known facts within 4 s (certified on a controlled host, not from noisy hosted-runner diagnostic timings). Across a 20-client reconnect herd carrying saved cursors, identical request keys coalesce to a single execution per key and source version across retained sidebar, retained Inbox, and session detail catch-up, including staggered arrivals and source-version transitions. |
+| **Session open and switch** | Retained sidebar switch stays `<= 200 ms` p95 with reused retained layer identity. Warm paged list and Inbox server time stays `<= 10 ms` on controlled hosts. Eligible Tier-1 cold-process open stays `<= 300 ms` server time on controlled hosts and maintains a `<= 1.2×` native-byte scaling ratio across 1× vs. 10× backing history length. |
+| **Active streaming, typing, and retention** | Controlled-host write-to-visible stays `<= 250 ms` p95 with zero missed or duplicate markers, zero list reloads, at most one incremental fetch or pushed update per write, and event-loop p99 `<= 50 ms`. Sequential typing stays `<= 100 ms` per keystroke on controlled hosts with zero dropped or corrupted prefixes, stable focus, and stable input identity in all environments. Enforceable retention bounds (distinct from the ~300 MiB diagnostic RSS baseline): on the fixed qualification fixture across `>= 3` repeated open/append/evict cycles, process caches stay within declared entry/byte ceilings with flat post-GC retention (zero monotonic growth), active-window trimming keeps mounted DOM rows within the render-window ceiling, and repeated identical catch-up reads produce zero unexpected augment cache misses. |
+| **Idle quiescence** | Over a settled 30–60 s idle observation window with zero file or client activity: zero full-store scans, zero SQLite write transactions, zero per-session or per-project timers ([architecture mandates](architecture-mandates.md)), zero self-induced periodic profiler stalls, and quiet-host maximum event-loop delay `< 50 ms`. |
+| **Hostile or slow storage** | While one provider discovery pass or provider-SQLite query is held behind an explicit barrier, the **main event loop and all non-provider-DB / retained list and detail requests** still complete before barrier release without event-loop freeze. Because provider-owned SQLite currently shares a single-worker FIFO with a 15 s stall recycle, distinct queued provider-DB jobs complete cleanly after barrier release or worker recycle (cross-provider-DB worker isolation is not claimed today and remains an explicit follow-up only if measured contention warrants it). Once storage unblocks, queued updates drain to fresh state within a `<= 5 s` starting deadline (calibrated from hosted samples) with zero leaked processes or handles. |
+
+Every controlled-host qualification run must use a fixed, versioned fixture and
+record host capacity, CPU pressure, memory/swap headroom, phase work counts,
+latency distributions, and RSS attribution
+([measurement hosts](performance-regression-suite.md#performance-measurement-hosts)).
+
+### 3. Always-on Layer-3 live-host tripwires
+
+Live servers continuously emit lightweight, structured warnings for slow routes
+and phases, unexpected full-read fallbacks, unretained augment misses, slow
+provider-SQLite worker jobs, and event-loop stalls without self-induced 30 s
+profiling pauses, and expose existing in-memory cache/worker/catalog metrics on
+maintenance `GET /status`. All diagnostics obey the privacy contract in
+[server performance observability](server-performance-observability.md#performance-events):
+never persist raw filesystem paths, command lines, credentials, or transcript
+content; identify provider databases by bounded logical identifiers.
+
+### 4. Automated Layer-1 and Layer-2 lock-in plus runtime/platform qualification
+
+Deterministic Layer-1 work-budget tests, SQL plan assertions, and static
+structural guards run on every PR; the scheduled Layer-2 mixed-provider scale,
+reload-herd, and slow-storage workflow runs nightly on GitHub Actions free
+hosted runners; and focused runtime/platform qualification covers Node and Bun
+SQLite parity, macOS focused-watch behavior, and Windows watcher/locking
+behavior (preserving the documented Windows Antigravity cold-history
+limitation). Remaining blockers tracked in
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) are closed or
+explicitly narrowed with verified evidence.
+
+## Explicitly outside the done bar
+
+Stop here once the four criteria above hold. Do not block completion on:
+
+- **Superseded Plan 190 CPU-ms micro-targets:** `<= 5 ms` server main-thread
+  CPU/write, `<= 15 ms` process CPU/write, `<= 1 ms` per extra tab, and
+  `<= 5 ms` browser tab work/write remain diagnostic telemetry only.
+- **Explicit user restart and handoff source loading:** low-frequency
+  user-initiated actions (restart, fork, handoff, rewind, clearloop); the
+  associated hover-preview fallback applies only to Tier-2 readers without a
+  bounded latest-excerpt path.
+- **Opt-in speech vocabulary re-paging and live-tail ingestion:** default-off
+  feature whose catalog walk is already incremental from its saved cursor
+  ([vocabulary live tail](../gaps/vocabulary-learning-has-no-live-tail.md)).
+- **All-sessions full-text search index:** separate downstream project
+  ([all-sessions search index](../gaps/all-sessions-search-index.md)).
+- **Post-normalization v0 slicing, cancellation plumbing, Tier-2 v0 bounded
+  acquisition, and retiring the legacy conversation-acquisition fallback:**
+  Claude and Codex v0 conversation reads are already bounded upstream, and
+  Antigravity v0 conversation window behavior is verified under Plan 204; these
+  remaining follow-ups stay deferred
+  ([conversation acquisition](../gaps/conversation-window-acquisition-cost.md)).
+- **Whole-file Tier-2 session detail and hover-preview reads:** Pi, Copilot,
+  OpenCode, Grok, and read-only Gemini may read whole transcripts on explicit
+  user open unless promoted to Tier 1.
+- **Compressed Codex compact-tail windows:** compressed rollouts already stream
+  line-by-line; a compact-tail index is deliberately not built
+  ([provider history facts](provider-history-facts.md#delivery-order)).
+- **YA-owned SQLite worker/process splits (Shapes 2–4) and per-provider SQLite
+  worker pools:** WAL+NORMAL, zero-write unchanged polls, and the shared
+  off-loop provider-SQLite worker satisfy the bar unless live-host tripwires
+  demonstrate YA-DB or cross-provider-DB contention
+  ([blocking-work sketch](../gaps/sketches/blocking-work-off-the-event-loop.md)).
+- **Client typing edge-case polish outside the server-scale bar** (early typing
+  before transcript load, older-page prepend, queued compaction, large-draft CI
+  latency, settings-search reconnect, Android emulator input budgets) and
+  routine storage/JSON hygiene ([sqlite cleanup](../gaps/sqlite-cleanup-and-wins.md))
+  unless an item violates Tier-1 flatness or Tier-2 non-toxicity.
+
+## Three-layer lock-in architecture
+
+Performance is enforced across three complementary layers. Each layer states
+what is **enforced today** separately from **pending work tracked in
+[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md)**.
+
+### Layer 1 — Every PR (fast, deterministic, zero timing flake)
+
+- **Enforced today:**
+  - Static timer-ownership ledger in `pnpm lint`
+    ([architecture mandates](architecture-mandates.md#timer-ownership)).
+  - Existing server unit work-count, byte-budget, single-flight, query-plan,
+    and SQLite statement-ceiling tests in `pnpm test`.
+  - Fast UI and rendering PR gates in CI: retained-sidebar switching (retained
+    layer identity and `<= 200 ms` p95 switch), safe Markdown scaling (`< 40×`
+    median growth 16→256 KiB), E2E sequential-typing gates, and client
+    render-window/active-window trim unit tests.
+- **Pending in Plan 204 (Stages 1–5):**
+  - Dedicated deterministic work-budget tests in `pnpm test` scaling session
+    population and history length 1× vs. 10× (native bytes across Tier-1
+    readers and Antigravity v0, filesystem walks, SQL counts, index-backed
+    query plans, cached-statement retention, 20-client reconnect herd
+    coalescing across retained sidebar/Inbox/detail including staggered
+    arrivals and version changes, augment cache retention on absolute and `~/`
+    paths, controlled-barrier off-loop provider SQLite progress and shared-FIFO
+    recovery, Tier-2 non-toxicity across populated and empty projects and
+    single-file edits, Antigravity scoped reconciliation and live-window caps,
+    and loud statement-ceiling failures).
+  - Performance-suite harness module unit tests wired into root `pnpm test`.
+  - Static provider-SQLite worker boundary guard and narrow shrink-only hot-path
+    synchronous fs/subprocess ledger in `pnpm lint`, plus typed acquisition
+    mode/reason enforcement at Tier-1 complete-read choke points.
+
+### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
+
+- **Enforced today:**
+  - Manual dispatch runs of the performance workflow across the existing four
+    timing legs, plus opt-in controlled-host qualification runs on registered
+    [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
+- **Pending in Plan 204 (Stage 6):**
+  - Daily scheduled runs on free Linux GitHub Actions runners covering
+    mixed-provider scale (all Tier-1 and Tier-2 providers including Gemini),
+    fixed offered work across 1k→10k sessions and 1→100 MiB history, a genuine
+    persisted-state backend restart with a 20-client reconnect herd, an explicit
+    slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
+    repeated retention cycles, and a compact built-client Chromium leg.
+  - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
+    updates, work counts, retention bounds, surviving processes, missing
+    evidence, and coarse hang ceilings, decoupled from noisy-runner timing
+    eligibility; record wall-clock latency, CPU, event-loop delay, capacity, and
+    RSS as **trend/advisory telemetry**.
+  - Focused runtime and platform qualification covering Bun SQLite worker
+    parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
+
+### Layer 3 — Live-host dogfood and production tripwires
+
+- **Enforced today:**
+  - Slow-route warnings on Inbox, global sessions, and session detail;
+    `Server-Timing` clocks on sidebar and session detail; reader/watcher slow
+    warnings; 60 s resource-sample telemetry; stall-timeout recycles on the
+    provider-SQLite and highlight workers; and baseline cache/worker/watcher/
+    relay metrics on maintenance `GET /status`.
+- **Pending in Plan 204 (Stage 3):**
+  - Decoupling stall recording from resource sampling and replacing always-on
+    30 s V8 profiler rotations with a lightweight event-loop delay watcher plus
+    lazy/opt-in profiling (documenting the first-stall stack trade-off, Node
+    vs. Bun differences, and `>= 1 s` stall handling).
+  - Extending slow-route and phase-breakdown warnings to project and v0 routes
+    (including logged `503` conversation timeouts), enriching slow detail logs
+    with read mode and unretained augment-miss reasons, adding structured
+    full-read fallback warnings, emitting slow provider-SQLite worker warnings
+    with privacy-safe logical identifiers (never raw paths), escalating slow
+    catalog/scanner/fallback warnings, and wiring the missing worker/catalog/
+    index/highlight-cache stats into maintenance `GET /status`.
+
+### Regression-response rule
+
+Whenever a real-world stall, Layer-3 tripwire, or user-reported performance
+incident is diagnosed, **add a deterministic Layer-1 work-budget or invariant
+regression test** reproducing the root work amplification or event-loop block
+before closing its `gaps/` entry. A one-off timing measurement does not close a
+performance regression.
+
+## Related documents
+
+- [Plan 204 — Performance lock-in and cleanup](../docs/tactical/204-performance-lock-in-and-cleanup.md)
+- [Provider history facts and queries](provider-history-facts.md)
+- [Performance regression suite](performance-regression-suite.md)
+- [Server performance observability](server-performance-observability.md)
+- [Architecture mandates](architecture-mandates.md)
+- [UI testing — sequential typing latency](ui-testing.md#sequential-typing-latency)

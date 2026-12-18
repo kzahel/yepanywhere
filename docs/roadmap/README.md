@@ -1305,6 +1305,16 @@ and does not gate this work.
 
 This maintenance work does not displace release delivery or concurrent design work.
 
+Update 2026-12-18: [Performance Contract](../../topics/performance-contract.md)
+supersedes [Plan 190](../tactical/190-active-session-cost-at-scale.md#targets)'s
+four CPU-per-write micro-targets with asymptotic flatness plus user-visible
+budgets, and defines Tier-1 (Claude, Codex, Antigravity) vs. Tier-2
+non-toxicity provider contracts. It also updates the reader priority order
+above by deferring restart/handoff source loading and opt-in speech vocabulary
+outside the done bar while tracking the Claude index tip, safe bounded resume
+guard, Layers 1–3 lock-in, and script cleanup in
+[Plan 204](../tactical/204-performance-lock-in-and-cleanup.md).
+
 ## Design language unification
 
 Selected by the maintainer on 2026-11-08 as active client work. The client has

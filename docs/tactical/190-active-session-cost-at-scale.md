@@ -2,6 +2,20 @@
 
 Topic: catalog-identity-projection-cost
 
+> **Supersession notice (2026-12-18):** The four CPU-per-write micro-targets
+> in [Targets](#targets) (`<= 5 ms` server main-thread CPU/write, `<= 15 ms`
+> server process CPU/write, `<= 1 ms` per extra tab, and `<= 5 ms` browser tab
+> work/write) are superseded by
+> [Performance Contract](../../topics/performance-contract.md#disposition-of-plan-190-targets),
+> which retains them — alongside the ~300 MiB idle RSS baseline — only as
+> diagnostic telemetry while keeping the requests-per-write, responsiveness,
+> list, cold-open, typing, and restart budgets. Note that
+> `scripts/perf-repro/active-session-metrics.mjs` still enforces those legacy
+> CPU and `idle.rssMiB` thresholds until updated in
+> [Plan 204](204-performance-lock-in-and-cleanup.md) Stage 7. Remaining
+> hot-path fixes, automated Layer-1/Layer-2 lock-in, and script cleanup continue
+> in [Plan 204](204-performance-lock-in-and-cleanup.md).
+
 Status: in progress. Shared Codex discovery ownership is implemented as the
 first bounded-working-set slice; correctness, measurements and qualification
 are recorded below. Retained list/Inbox SQL queries form the second slice,

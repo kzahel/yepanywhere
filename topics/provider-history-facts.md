@@ -4,6 +4,9 @@ Topic: provider-history-facts
 
 Status: the rule is in force. Trimmed 2026-11-15 from a proposed shared query
 architecture to a list of concrete readers; each fix updates the tables here.
+[Performance Contract](performance-contract.md#provider-tiers) defines the
+Tier-1 (Claude, Codex, Antigravity) full bounded-history contract versus the
+Tier-2 (Pi, Copilot, OpenCode, Grok, read-only Gemini) non-toxicity contract.
 
 ## The rule
 
@@ -133,9 +136,9 @@ consumer adds its row here before adding a reader.
 | First build of an unseen Claude file; exceptional branch, rewind and queue selection | Whole history | **Deliberate.** One streaming pass, then indexed. |
 | Shares, exports, diagnostics (`PublicShareService`, `maintenance/debug-routes.ts`) | Window or whole history | **Deliberate.** Complete traversal is legitimate here. |
 | Complete summaries, model/context (`sessions/reader.ts`, `sessions/codex-reader.ts`, `indexes/SqliteSessionSummaryIndex.ts`) | Summary facts | Not audited. Head and tail facts have different freshness; reducers keep token/context semantics. |
-| Async questions (`sessions/codex-async-questions.ts`) | Latest state, forward | Not audited. Answer and dismissal state is domain state, not a rebuildable fact. |
+| Async questions (`sessions/codex-async-questions.ts`) | Latest state, forward | **Done.** Skips compressed rollouts, caps tail reads at 2 MiB / 32 turns / 128 questions, and coalesces via an 8 MiB `SourceVersionedSingleFlight`. Answer and dismissal state remains domain state, not a rebuildable fact. |
 | Tool details and media ([media handles](session-media-handles.md)) | One record by location | Large bodies load on demand; an omitted body is not an absent result. |
-| Children, nested harness evidence, lineage (`ProviderChildRelationshipService`, `claude-harness-history.ts`) | Latest state | Not audited. Prefer native headers and sidecars; evidence is not authority. |
+| Children, nested harness evidence, lineage (`ProviderChildRelationshipService`, `claude-harness-history.ts`) | Latest state | **Done.** `ProviderChildRelationshipService` serves requests from SQL (per-page batch bound 64×32, not a total relationship-read cap) with bounded background scans (`MAX_SOURCES=128`, `MAX_CONCURRENT=2`, OpenCode/Antigravity off-thread); `claude-harness-history.ts` uses an incremental cursor capped at 256 records/blocks and 256K JavaScript command characters per call. Prefer native headers and sidecars; evidence is not authority. |
 | Fork and clone (`sessions/fork.ts`) | Whole history | **Deliberate.** The copy is proportional to the history. It holds the source file as one string rather than streaming it. |
 | Content search (`routes/session-content-search.ts`, `sessions/issue-text-reader.ts`) | Forward | Separate project; see below. |
 | Issue associations (`services/issues/IssueIndexer.ts`) | Forward | Keeps its scheduler, eligibility and atomic output/checkpoint commits. |
@@ -253,15 +256,22 @@ here.
    and that the streamed read removed the memory cost. The what-if above is
    the evidence for anyone who revisits it. Forks are rare here, and the at-or-below-4-MiB class is small by
    design.
-4. **Restart and handoff source.** Audit what each of the ten calls uses;
-   calls that need only the title and latest user message take the summary
-   plus a tail read.
-5. **Speech vocabulary.** Resume from a saved position instead of re-paging.
-6. **Claude index tip, then the resume guard.** Fix the divergence in place:
-   track parent ids that are referenced but not yet present, and send an
-   append matching one through the existing full selector. Gate it on a
-   comparison of the index against `buildDag` across real transcripts and
-   synthesized out-of-order cases. Then the guard reads the indexed tip.
+4. **Restart and handoff source (deferred outside done bar, 2026-12-18).**
+   Explicitly deferred under [Performance Contract](performance-contract.md#explicitly-outside-the-done-bar)
+   as low-frequency user-initiated actions; if revisited later, calls that need
+   only the title and latest user message can take the summary plus a tail read.
+5. **Speech vocabulary (deferred outside done bar, 2026-12-18).** Opt-in
+   default-off feature whose catalog walk is already incremental via
+   `readChanges`; resuming per-session re-paging from a saved position stays
+   deferred under [Performance Contract](performance-contract.md#explicitly-outside-the-done-bar).
+6. **Claude index tip, then the resume guard (prioritized in
+   [Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 4).**
+   Fix the divergence in place: track durable unresolved parent ids that are
+   referenced but not yet present, verify progress-row parity against
+   `buildDag` across real transcripts and synthesized out-of-order cases, and
+   bound the resume guard (locating both the latest assistant and preceding
+   successful assistant across an API-error tail, with deliberate complete-read
+   fallback when bounded traversal cannot certify safety).
 7. **Later, when measured:** a durable instruction-restoration fold, Codex
    position facts that survive a restart, and the unaudited readers above.
 
