@@ -1,4 +1,5 @@
 import {
+  closeSync,
   createReadStream,
   lstatSync,
   openSync,
@@ -6,7 +7,6 @@ import {
   readFileSync,
   readSync,
   statSync,
-  closeSync,
 } from "node:fs";
 import {
   lstat,
@@ -16,11 +16,13 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { openDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import {
   loadSqliteDriver,
   type SqliteDatabase,
@@ -31,6 +33,7 @@ import {
   explainQueryPlan,
 } from "./helpers/query-plan.js";
 import {
+  createSqliteCounter,
   instrumentSqliteDatabase,
   instrumentSqliteDriver,
 } from "./helpers/sqlite-counter.js";
@@ -56,6 +59,8 @@ function openMemoryDb(): SqliteDatabase {
 describe("sqlite-counter helper", () => {
   it("tracks all six SqliteDatabase methods including db.cached() and restores cleanly", () => {
     const db = openMemoryDb();
+    const origPrepare = db.prepare;
+    const origCached = db.cached;
     const tracked = instrumentSqliteDatabase(db);
 
     db.exec(
@@ -73,11 +78,13 @@ describe("sqlite-counter helper", () => {
     expect(afterWrite.writeTransactions).toBe(1);
     expect(afterWrite.readTransactions).toBe(0);
     expect(afterWrite.prepareCalls).toBe(1);
-    expect(afterWrite.writeCalls).toBe(3); // 1 CREATE TABLE exec + 2 INSERT runs
+    // 2 DDL statements in exec() + 2 INSERT runs.
+    expect(afterWrite.writeCalls).toBe(4);
     expect(afterWrite.rowsChanged).toBe(2);
 
     // Reset and measure read-only cached() queries in a readTransaction.
     tracked.reset();
+    const savedPrepared = db.prepare("SELECT id FROM items WHERE id = ?");
     const rows = db.readTransaction(() => {
       const one = db
         .cached("SELECT id, kind FROM items WHERE id = ?")
@@ -95,7 +102,7 @@ describe("sqlite-counter helper", () => {
     expect(afterRead.readTransactions).toBe(1);
     expect(afterRead.writeTransactions).toBe(0);
     expect(afterRead.cachedCalls).toBe(2);
-    expect(afterRead.prepareCalls).toBe(0);
+    expect(afterRead.prepareCalls).toBe(1);
     expect(afterRead.readCalls).toBe(2);
     expect(afterRead.writeCalls).toBe(0);
     expect(afterRead.rowsReturned).toBe(2);
@@ -105,48 +112,103 @@ describe("sqlite-counter helper", () => {
       "SELECT id, kind FROM items WHERE kind = ?",
     ]);
 
-    // Pause / resume and restore.
+    // Pause / resume and restore (including detaching already-prepared statements).
     tracked.setEnabled(false);
-    db.cached("SELECT id FROM items").all();
+    savedPrepared.get("a");
     expect(tracked.snapshot().readCalls).toBe(2);
 
     tracked.setEnabled(true);
     tracked.restore();
+    expect(db.prepare).toBe(origPrepare);
+    expect(db.cached).toBe(origCached);
+    savedPrepared.get("a");
     db.cached("SELECT id FROM items").all();
     expect(tracked.snapshot().readCalls).toBe(2);
+    savedPrepared.finalize();
   });
 
-  it("wraps driver.open() via loadDriver injection and tracks close()", () => {
+  it("classifies WITH ... UPDATE ... RETURNING and exec() reads/DML accurately and handles double attach", () => {
+    const db = openMemoryDb();
+    const origPrepare = db.prepare;
+    const counter = createSqliteCounter();
+    counter.attach(db);
+    counter.attach(db); // idempotent double-attach
+
+    db.exec("CREATE TABLE items (id TEXT PRIMARY KEY, kind TEXT NOT NULL)");
+    counter.reset();
+
+    db.exec(
+      "INSERT INTO items (id, kind) VALUES ('a', 'v1'), ('b', 'v1'); SELECT id FROM items;",
+    );
+    const afterExec = counter.snapshot();
+    expect(afterExec.execCalls).toBe(1);
+    expect(afterExec.writeCalls).toBe(1);
+    expect(afterExec.readCalls).toBe(1);
+    expect(afterExec.rowsChanged).toBe(2);
+
+    counter.reset();
+    const returned = db
+      .cached(
+        "WITH targets(id) AS (VALUES ('a')) UPDATE items SET kind = 'v2' WHERE id IN (SELECT id FROM targets) RETURNING id, kind",
+      )
+      .all<{ id: string; kind: string }>();
+    expect(returned).toEqual([{ id: "a", kind: "v2" }]);
+
+    const afterReturning = counter.snapshot();
+    expect(afterReturning.writeCalls).toBe(1);
+    expect(afterReturning.readCalls).toBe(0);
+    expect(afterReturning.rowsReturned).toBe(1);
+    expect(afterReturning.rowsChanged).toBe(1);
+
+    counter.restoreAll();
+    expect(db.prepare).toBe(origPrepare);
+  });
+
+  it("instruments openDiscoveryDatabase through the loadDriver injection seam", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "sqlite-counter-driver-"));
+    tempDirs.push(dataDir);
     const trackedDriver = instrumentSqliteDriver();
-    const db = trackedDriver.driver.open(":memory:");
-    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
-    db.cached("INSERT INTO t (id) VALUES (?)").run(1);
-    db.cached("SELECT id FROM t WHERE id = ?").get(1);
+    const db = openDiscoveryDatabase({
+      dataDir,
+      loadDriver: () => trackedDriver.driver,
+      probeNetworkFilesystem: () => undefined,
+    });
+    openDbs.push(db);
+
+    const afterOpen = trackedDriver.snapshot();
+    expect(afterOpen.execCalls).toBeGreaterThan(0);
+
+    trackedDriver.reset();
+    db.cached("SELECT 1 AS ok").get<{ ok: number }>();
     db.close();
+    openDbs.pop();
 
     const snap = trackedDriver.snapshot();
-    expect(snap.execCalls).toBe(1);
-    expect(snap.cachedCalls).toBe(2);
-    expect(snap.writeCalls).toBe(2);
+    expect(snap.cachedCalls).toBe(1);
     expect(snap.readCalls).toBe(1);
+    expect(snap.writeCalls).toBe(0);
     expect(snap.rowsReturned).toBe(1);
-    expect(snap.rowsChanged).toBe(1);
     expect(snap.closeCalls).toBe(1);
   });
 });
 
 describe("fs-counter helper", () => {
-  it("counts async, sync, handle, and stream fs calls scoped to root and restores bindings", async () => {
+  it("counts async, sync, handle, encoding, symlink, and delayed-stream fs calls without double-counting", async () => {
     const trackedRoot = await mkdtemp(join(tmpdir(), "fs-counter-tracked-"));
     const outsideRoot = await mkdtemp(join(tmpdir(), "fs-counter-outside-"));
     tempDirs.push(trackedRoot, outsideRoot);
 
-    const trackedFile = join(trackedRoot, "sample.txt");
+    const trackedFile = join(trackedRoot, "sample.bin");
     const outsideFile = join(outsideRoot, "ignored.txt");
-    const payload = "0123456789abcdef"; // 16 bytes
-    await writeFile(trackedFile, payload, "utf8");
+    const symlinkAlias = join(outsideRoot, "link-to-tracked.bin");
+    const payload = Buffer.from([
+      0, 1, 2, 3, 4, 5, 6, 7, 255, 254, 253, 252, 10, 11, 12, 13,
+    ]); // 16 arbitrary binary bytes
+    await writeFile(trackedFile, payload);
     await writeFile(outsideFile, "outside-payload", "utf8");
+    await symlink(trackedFile, symlinkAlias);
 
+    let openedHandle: Awaited<ReturnType<typeof open>> | undefined;
     const { counts } = await withFsCounters({ root: trackedRoot }, async () => {
       // Outside root must be ignored completely.
       await stat(outsideFile);
@@ -158,55 +220,106 @@ describe("fs-counter helper", () => {
       await stat(trackedFile);
       await lstat(trackedFile);
       await readdir(trackedRoot);
-      const text = await readFile(trackedFile, "utf8");
-      expect(text).toBe(payload);
+      const hexText = await readFile(trackedFile, "hex");
+      expect(Buffer.from(hexText, "hex")).toEqual(payload);
 
-      // FileHandle open + read.
-      const handle = await open(trackedFile, "r");
-      try {
-        const buf = Buffer.alloc(6);
-        await handle.read(buf, 0, 6, 0);
-      } finally {
-        await handle.close();
-      }
+      // Binary readFileSync must NOT double-count via internal openSync/readSync.
+      const binBuf = readFileSync(trackedFile);
+      expect(binBuf).toEqual(payload);
 
-      // Stream read.
+      // Symlink alias from outsideRoot pointing into trackedRoot must be counted.
+      const viaLink = await readFile(symlinkAlias);
+      expect(viaLink).toEqual(payload);
+
+      // FileHandle open + read (also kept open to verify cleanup after scope exit).
+      openedHandle = await open(trackedFile, "r");
+      const buf = Buffer.alloc(6);
+      await openedHandle.read(buf, 0, 6, 0);
+
+      // Delayed ReadStream consumer: stream must stay paused until consumed.
       const stream = createReadStream(trackedFile);
-      let streamed = 0;
+      expect(stream.readableFlowing).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(stream.readableFlowing).toBeNull();
+      const chunks: Buffer[] = [];
       for await (const chunk of stream) {
-        streamed += Buffer.byteLength(chunk);
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
-      expect(streamed).toBe(16);
+      expect(Buffer.concat(chunks)).toEqual(payload);
 
-      // Sync calls.
+      // Explicit sync calls.
       statSync(trackedFile);
       lstatSync(trackedFile);
       readdirSync(trackedRoot);
       const fd = openSync(trackedFile, "r");
       try {
-        const buf = Buffer.alloc(4);
-        readSync(fd, buf, 0, 4, 0);
+        const syncBuf = Buffer.alloc(4);
+        readSync(fd, syncBuf, 0, 4, 0);
       } finally {
         closeSync(fd);
       }
     });
 
+    // Opened handle must stop recording and have its original methods restored.
+    try {
+      const afterBuf = Buffer.alloc(4);
+      await openedHandle!.read(afterBuf, 0, 4, 0);
+    } finally {
+      await openedHandle!.close();
+    }
+
     expect(counts.stat).toBe(2);
     expect(counts.lstat).toBe(2);
     expect(counts.readdir).toBe(2);
-    expect(counts.readFile).toBe(1);
-    expect(counts.open).toBe(3); // fsp.open + createReadStream + openSync
+    expect(counts.readFile).toBe(3); // fsp.readFile(hex) + readFileSync(bin) + fsp.readFile(symlink)
+    expect(counts.open).toBe(3); // fsp.open + createReadStream + openSync (not readFileSync!)
     expect(counts.read).toBeGreaterThanOrEqual(3); // handle.read + stream chunk + readSync
-    expect(counts.bytesRead).toBe(16 + 6 + 16 + 4);
+    expect(counts.bytesRead).toBe(16 + 16 + 16 + 6 + 16 + 4);
+  });
 
-    // Verify restoration: subsequent fs calls still work and do not throw.
-    const afterText = await readFile(trackedFile, "utf8");
-    expect(afterText).toBe(payload);
+  it("handles overlapping scopes and throws without clobbering or leaking hooks", async () => {
+    const rootA = await mkdtemp(join(tmpdir(), "fs-counter-overlap-a-"));
+    const rootB = await mkdtemp(join(tmpdir(), "fs-counter-overlap-b-"));
+    tempDirs.push(rootA, rootB);
+    const fileA = join(rootA, "a.txt");
+    const fileB = join(rootB, "b.txt");
+    await writeFile(fileA, "aaaa");
+    await writeFile(fileB, "bbbbbb");
+
+    let releaseA!: () => void;
+    let enteredB!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const waitB = new Promise<void>((resolve) => {
+      enteredB = resolve;
+    });
+
+    const scopeA = withFsCounters({ root: rootA }, async () => {
+      await readFile(fileA);
+      await gateA;
+      throw new Error("boom in A");
+    });
+
+    const scopeB = withFsCounters({ root: rootB }, async () => {
+      enteredB();
+      await readFile(fileB);
+      // Exit A while B is still active!
+      releaseA();
+      await expect(scopeA).rejects.toThrow("boom in A");
+      // B must STILL have active hooks and count this read!
+      await readFile(fileB);
+    });
+
+    await waitB;
+    const resultB = await scopeB;
+    expect(resultB.counts.readFile).toBe(2);
+    expect(resultB.counts.bytesRead).toBe(12);
   });
 });
 
 describe("query-plan helper", () => {
-  it("accepts indexed lookups and rejects full-table SCANs", () => {
+  it("accepts indexed SEARCH and covering-index SCAN while rejecting unindexed and aliased table SCANs", () => {
     const db = openMemoryDb();
     db.exec(`
       CREATE TABLE entries (
@@ -224,6 +337,15 @@ describe("query-plan helper", () => {
       { requireDetail: /SEARCH entries USING (?:COVERING )?INDEX/ },
     );
     expect(indexedPlan.length).toBeGreaterThan(0);
+
+    // Covering-index ORDER BY ... LIMIT 1 uses `SCAN entries USING COVERING INDEX` and must pass.
+    const coveringPlan = assertNoFullTableScan(
+      db,
+      "SELECT project_id FROM entries ORDER BY project_id LIMIT 1",
+      [],
+      { requireDetail: /USING COVERING INDEX idx_entries_project/ },
+    );
+    expect(coveringPlan.length).toBeGreaterThan(0);
 
     // Parameter-bound json_each virtual table scan + indexed lookup must pass.
     const jsonEachPlan = assertNoFullTableScan(
@@ -247,6 +369,25 @@ describe("query-plan helper", () => {
       assertNoFullTableScan(db, "SELECT id FROM entries WHERE title = ?", [
         "hello",
       ]),
+    ).toThrow(/full-table SCAN/i);
+
+    // Aliased table scans (`FROM entries AS a` / `FROM entries a`) must still
+    // be caught when `targetTables: ["entries"]` is specified.
+    expect(() =>
+      assertNoFullTableScan(
+        db,
+        "SELECT a.id FROM entries AS a WHERE a.title = ?",
+        ["hello"],
+        { targetTables: ["entries"] },
+      ),
+    ).toThrow(/full-table SCAN/i);
+    expect(() =>
+      assertNoFullTableScan(
+        db,
+        "SELECT a.id FROM entries a WHERE a.title = ?",
+        ["hello"],
+        { targetTables: ["entries"] },
+      ),
     ).toThrow(/full-table SCAN/i);
   });
 });

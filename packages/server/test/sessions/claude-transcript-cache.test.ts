@@ -364,6 +364,12 @@ describe("ClaudeTranscriptCache", () => {
       cache.load(filePath),
     ]);
     expect(a?.entries).toBe(b?.entries);
+    expect(cache.getStats()).toMatchObject({
+      hits: 0,
+      incremental: 0,
+      full: 1,
+      misses: 1,
+    });
   });
 
   it("returns null for a missing file and drops stale state", async () => {

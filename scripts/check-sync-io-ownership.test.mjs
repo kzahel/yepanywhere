@@ -11,14 +11,18 @@ const HOT_FILE = "packages/server/src/sessions/probe.ts";
 const AUX_FILE = "packages/server/src/services/other.ts";
 const WORKER_FILE = "packages/server/src/storage/provider-sqlite-worker.mjs";
 
-test("detects direct, aliased, namespace, bracket, require, and escaped sync fs/subprocess sites", () => {
+test("detects direct, aliased, namespace, bracket, inline require, namespace createRequire, re-export, and escaped sites", () => {
   const source = `
     import { readFileSync as readNow, statSync } from "node:fs";
     import * as nodeFs from "node:fs";
     import { execSync as runCmd } from "node:child_process";
     import cp from "node:child_process";
-    import { createRequire } from "node:module";
+    import * as nodeMod from "node:module";
     import type { Stats } from "node:fs";
+
+    export { writeFileSync } from "node:fs";
+    export { readNow };
+    export const exportedStat = nodeFs.lstatSync;
 
     function directAndAliased(p: string): Stats | null {
       const text = readNow(p, "utf8");
@@ -37,10 +41,12 @@ test("detects direct, aliased, namespace, bracket, require, and escaped sync fs/
       return holder;
     }
 
-    function viaRequire(p: string) {
-      const req = createRequire(import.meta.url);
+    function viaRequireAndNamespaceCreateRequire(p: string) {
+      require("node:fs").readFileSync(p, "utf8");
+      const req = nodeMod.createRequire(import.meta.url);
       const { spawnSync: sp } = req("node:child_process");
       sp("echo", ["hi"]);
+      nodeMod.createRequire(import.meta.url)("node:fs").statSync(p);
       runCmd("echo");
       cp.execFileSync("echo", ["ok"]);
     }
@@ -56,6 +62,9 @@ test("detects direct, aliased, namespace, bracket, require, and escaped sync fs/
     (s) => `${s.section}:${s.owner}:${s.api}:${s.mode}`,
   );
   assert.deepEqual(summary, [
+    "hotPathFs:<module>:writeFileSync:reexport",
+    "hotPathFs:<module>:readFileSync:reexport",
+    "hotPathFs:<module>:lstatSync:reexport",
     "hotPathFs:directAndAliased:readFileSync:call",
     "hotPathFs:directAndAliased:existsSync:call",
     "hotPathFs:directAndAliased:lstatSync:call",
@@ -63,14 +72,53 @@ test("detects direct, aliased, namespace, bracket, require, and escaped sync fs/
     "hotPathFs:directAndAliased:writeFileSync:call",
     "hotPathFs:escapedBindings:statSync:escape",
     "hotPathFs:escapedBindings:accessSync:escape",
-    "subprocess:viaRequire:spawnSync:call",
-    "subprocess:viaRequire:execSync:call",
-    "subprocess:viaRequire:execFileSync:call",
+    "hotPathFs:viaRequireAndNamespaceCreateRequire:readFileSync:call",
+    "subprocess:viaRequireAndNamespaceCreateRequire:spawnSync:call",
+    "hotPathFs:viaRequireAndNamespaceCreateRequire:statSync:call",
+    "subprocess:viaRequireAndNamespaceCreateRequire:execSync:call",
+    "subprocess:viaRequireAndNamespaceCreateRequire:execFileSync:call",
   ]);
 });
 
-test("classifies hot-path, startup/auxiliary, and excluded worker domains", () => {
+test("respects lexical scope shadowing and does not falsely flag shadowed locals", () => {
+  const source = `
+    import { statSync, readFileSync } from "node:fs";
+    import * as fs from "node:fs";
+
+    function shadowedParam(statSync: (p: string) => number) {
+      return statSync("safe");
+    }
+
+    function shadowedLocal() {
+      const readFileSync = () => "local";
+      const fs = { existsSync: () => true };
+      return [readFileSync(), fs.existsSync()];
+    }
+
+    function shadowedNestedFn() {
+      function statSync() { return 0; }
+      return statSync();
+    }
+
+    function realOuterCall(p: string) {
+      return statSync(p);
+    }
+  `;
+
+  const sites = findSyncIoSites(HOT_FILE, source);
+  assert.deepEqual(
+    sites.map((s) => `${s.owner}:${s.api}:${s.mode}`),
+    ["realOuterCall:statSync:call"],
+  );
+});
+
+test("classifies hot-path (including provider adapters), startup/auxiliary, and excluded worker domains", () => {
   assert.equal(classifyFileDomain(HOT_FILE).category, "hot-path");
+  assert.equal(
+    classifyFileDomain("packages/server/src/sdk/providers/antigravity.ts")
+      .category,
+    "hot-path",
+  );
   assert.equal(classifyFileDomain(AUX_FILE).category, "startup-or-auxiliary");
   assert.equal(classifyFileDomain(WORKER_FILE).category, "excluded");
   assert.equal(

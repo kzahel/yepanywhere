@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import {
+  listServerProductionSources,
+  scanScopedModuleUsages,
+} from "./lib/server-source-ast.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -12,11 +14,6 @@ const repoRoot = path.resolve(
 );
 const ledgerRelativePath = "scripts/provider-sqlite-boundary.json";
 const ledgerPath = path.join(repoRoot, ledgerRelativePath);
-
-const SOURCE_PATHSPEC = ":(glob)packages/server/src/**";
-const SOURCE_EXTENSION = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const EXCLUDED_SOURCE =
-  /(?:\/__tests__\/|\/test\/|\/tests\/|\/generated\/|\.test\.|\.spec\.|\.test-support\.|\.d\.ts$)/;
 const MIN_NOTE_LENGTH = 20;
 
 const BUILTIN_SQLITE_MODULES = new Set([
@@ -42,73 +39,11 @@ export function isProviderOwnedPath(file) {
   return PROVIDER_OWNED_PATTERNS.some((pattern) => pattern.test(file));
 }
 
-function unwrapExpression(node) {
-  let current = node;
-  while (
-    current &&
-    (ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isNonNullExpression(current) ||
-      ts.isSatisfiesExpression(current))
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
-
-function propertyNameText(node) {
-  if (!node) return undefined;
-  if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) return node.text;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-    return node.text;
-  }
-  return undefined;
-}
-
-function isInTypePosition(node) {
-  for (let current = node; current; current = current.parent) {
-    if (
-      ts.isTypeNode(current) ||
-      ts.isTypeQueryNode(current) ||
-      ts.isInterfaceDeclaration(current) ||
-      ts.isTypeAliasDeclaration(current)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isDeclarationName(node) {
-  const parent = node.parent;
-  if (!parent) return false;
-  if (
-    ts.isImportSpecifier(parent) ||
-    ts.isImportClause(parent) ||
-    ts.isNamespaceImport(parent) ||
-    ts.isVariableDeclaration(parent) ||
-    ts.isParameter(parent) ||
-    ts.isFunctionDeclaration(parent) ||
-    ts.isClassDeclaration(parent) ||
-    ts.isBindingElement(parent) ||
-    ts.isMethodDeclaration(parent) ||
-    ts.isPropertyDeclaration(parent) ||
-    ts.isPropertySignature(parent)
-  ) {
-    return parent.name === node;
-  }
-  if (ts.isPropertyAssignment(parent) && parent.name === node) return true;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-    return true;
-  }
-  return false;
-}
-
 /**
  * Find every builtin SQLite import/require (`node:sqlite`, `bun:sqlite`,
  * `better-sqlite3`) and `loadSqliteDriver` / `openSqliteOrThrow` usage in
- * `source` (resolving import aliases, namespaces, bracket accesses, and
- * escaped bindings).
+ * `source`, resolving lexical scopes, aliases, dynamic imports, namespace
+ * `createRequire`, and re-exports.
  */
 export function findProviderSqliteSites(file, source) {
   if (
@@ -119,243 +54,33 @@ export function findProviderSqliteSites(file, source) {
     return [];
   }
 
-  const sourceFile = ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-
   const sites = [];
-  const createRequireNames = new Set();
-  const requireAliases = new Set(["require"]);
-  const driverBindings = new Map(); // local identifier -> canonical API name
-  const sqliteNamespaces = new Set(); // namespace/default import of sqlite helper module
-  const aliasDefinitionNodes = new WeakSet();
-  const handledNodes = new WeakSet();
+  const providerOwned = isProviderOwnedPath(file);
 
-  const record = (node, kind, detail) => {
-    sites.push({
-      file,
-      line:
-        sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
-          .line + 1,
-      kind,
-      detail,
-      providerOwned: isProviderOwnedPath(file),
-    });
-  };
-
-  // Pass 1: inspect top-level imports & re-exports.
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier)
-    ) {
-      const mod = statement.moduleSpecifier.text;
-      const clause = statement.importClause;
-      if (!clause || clause.isTypeOnly) continue;
-
-      if (mod === "node:module" || mod === "module") {
-        if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-          for (const el of clause.namedBindings.elements) {
-            if (el.isTypeOnly) continue;
-            if ((el.propertyName ?? el.name).text === "createRequire") {
-              createRequireNames.add(el.name.text);
-            }
-          }
-        }
-        continue;
-      }
-
-      if (BUILTIN_SQLITE_MODULES.has(mod)) {
-        record(statement, "builtin-import", mod);
-        continue;
-      }
-
-      if (clause.namedBindings) {
-        if (ts.isNamedImports(clause.namedBindings)) {
-          for (const el of clause.namedBindings.elements) {
-            if (el.isTypeOnly) continue;
-            const imported = (el.propertyName ?? el.name).text;
-            if (DRIVER_APIS.has(imported)) {
-              driverBindings.set(el.name.text, imported);
-            }
-          }
-        } else if (
-          ts.isNamespaceImport(clause.namedBindings) &&
-          /(?:sqlite|@yep-anywhere\/shared)/.test(mod)
-        ) {
-          sqliteNamespaces.add(clause.namedBindings.name.text);
-        }
-      }
-    } else if (
-      ts.isExportDeclaration(statement) &&
-      statement.moduleSpecifier &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      !statement.isTypeOnly
-    ) {
-      const mod = statement.moduleSpecifier.text;
-      if (BUILTIN_SQLITE_MODULES.has(mod)) {
-        record(statement, "builtin-export", mod);
-      } else if (
-        statement.exportClause &&
-        ts.isNamedExports(statement.exportClause)
-      ) {
-        for (const el of statement.exportClause.elements) {
-          if (el.isTypeOnly) continue;
-          const exported = (el.propertyName ?? el.name).text;
-          if (DRIVER_APIS.has(exported)) {
-            record(el, "driver-reexport", exported);
-          }
-        }
-      }
-    }
-  }
-
-  const resolveMemberDriver = (expr) => {
-    const unwrapped = unwrapExpression(expr);
-    if (!unwrapped) return undefined;
-    if (ts.isPropertyAccessExpression(unwrapped)) {
-      const base = unwrapExpression(unwrapped.expression);
-      const prop = unwrapped.name.text;
-      if (
-        base &&
-        ts.isIdentifier(base) &&
-        sqliteNamespaces.has(base.text) &&
-        DRIVER_APIS.has(prop)
-      ) {
-        return prop;
-      }
-    } else if (ts.isElementAccessExpression(unwrapped)) {
-      const base = unwrapExpression(unwrapped.expression);
-      const key = propertyNameText(
-        unwrapExpression(unwrapped.argumentExpression),
-      );
-      if (
-        base &&
-        ts.isIdentifier(base) &&
-        sqliteNamespaces.has(base.text) &&
-        key &&
-        DRIVER_APIS.has(key)
-      ) {
-        return key;
-      }
-    }
-    return undefined;
-  };
-
-  // Pass 2: collect createRequire/require aliases and local driver aliases.
-  const collectAliases = (node) => {
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      const init = unwrapExpression(node.initializer);
-      if (init) {
-        if (
-          ts.isCallExpression(init) &&
-          ts.isIdentifier(init.expression) &&
-          createRequireNames.has(init.expression.text) &&
-          ts.isIdentifier(node.name)
-        ) {
-          requireAliases.add(node.name.text);
-        } else if (ts.isIdentifier(init) && driverBindings.has(init.text)) {
-          if (ts.isIdentifier(node.name)) {
-            driverBindings.set(node.name.text, driverBindings.get(init.text));
-            aliasDefinitionNodes.add(init);
-          }
-        } else {
-          const member = resolveMemberDriver(init);
-          if (member && ts.isIdentifier(node.name)) {
-            driverBindings.set(node.name.text, member);
-            aliasDefinitionNodes.add(init);
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, collectAliases);
-  };
-  collectAliases(sourceFile);
-
-  const isCalleeOfCall = (node) => {
-    let current = node;
-    while (
-      current.parent &&
-      (ts.isParenthesizedExpression(current.parent) ||
-        ts.isAsExpression(current.parent) ||
-        ts.isNonNullExpression(current.parent) ||
-        ts.isSatisfiesExpression(current.parent))
-    ) {
-      current = current.parent;
-    }
-    return (
-      ts.isCallExpression(current.parent) &&
-      current.parent.expression === current
-    );
-  };
-
-  // Pass 3: detect builtin require()/import() and driver calls/escapes.
-  const visit = (node) => {
-    if (isInTypePosition(node)) return;
-
-    if (ts.isCallExpression(node)) {
-      // Dynamic import("node:sqlite")
-      if (
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments.length >= 1 &&
-        ts.isStringLiteral(node.arguments[0]) &&
-        BUILTIN_SQLITE_MODULES.has(node.arguments[0].text)
-      ) {
-        record(node, "builtin-dynamic-import", node.arguments[0].text);
-      } else if (
-        ts.isIdentifier(node.expression) &&
-        requireAliases.has(node.expression.text) &&
-        node.arguments.length >= 1 &&
-        ts.isStringLiteral(node.arguments[0]) &&
-        BUILTIN_SQLITE_MODULES.has(node.arguments[0].text)
-      ) {
-        record(node, "builtin-require", node.arguments[0].text);
-      } else {
-        const callee = unwrapExpression(node.expression);
-        let api;
-        if (callee && ts.isIdentifier(callee)) {
-          api = driverBindings.get(callee.text);
-        } else if (callee) {
-          api = resolveMemberDriver(callee);
-        }
-        if (api) {
-          handledNodes.add(callee);
-          record(node, "driver-call", api);
-        }
-      }
-    } else if (
-      (ts.isPropertyAccessExpression(node) ||
-        ts.isElementAccessExpression(node)) &&
-      !handledNodes.has(node) &&
-      !aliasDefinitionNodes.has(node) &&
-      !isCalleeOfCall(node)
-    ) {
-      const api = resolveMemberDriver(node);
-      if (api) {
-        handledNodes.add(node);
-        record(node, "driver-escape", api);
-      }
-    } else if (
-      ts.isIdentifier(node) &&
-      !handledNodes.has(node) &&
-      !aliasDefinitionNodes.has(node) &&
-      !isDeclarationName(node) &&
-      !isCalleeOfCall(node)
-    ) {
-      const api = driverBindings.get(node.text);
-      if (api) {
-        handledNodes.add(node);
-        record(node, "driver-escape", api);
-      }
-    }
-
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  scanScopedModuleUsages(file, source, {
+    onModuleLoad({ line, module: mod, loadKind }) {
+      if (!BUILTIN_SQLITE_MODULES.has(mod)) return;
+      sites.push({
+        file,
+        line,
+        kind: `builtin-${loadKind}`,
+        detail: mod,
+        providerOwned,
+      });
+    },
+    resolveApi(_mod, propName) {
+      return DRIVER_APIS.has(propName) ? propName : undefined;
+    },
+    onApiUsage({ line, api, mode }) {
+      sites.push({
+        file,
+        line,
+        kind: `driver-${mode}`,
+        detail: api,
+        providerOwned,
+      });
+    },
+  });
 
   return sites;
 }
@@ -463,31 +188,11 @@ function parseArgs(argv) {
   return options;
 }
 
-function listServerSources() {
-  const output = execFileSync(
-    "git",
-    [
-      "ls-files",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "-z",
-      "--",
-      SOURCE_PATHSPEC,
-    ],
-    { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  return [...new Set(output.split("\0"))]
-    .filter((file) => SOURCE_EXTENSION.test(file))
-    .filter((file) => !EXCLUDED_SOURCE.test(`/${file}`))
-    .sort();
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const config = JSON.parse(await readFile(ledgerPath, "utf8"));
   const sites = [];
-  for (const file of listServerSources()) {
+  for (const file of listServerProductionSources(repoRoot)) {
     let source;
     try {
       source = await readFile(path.join(repoRoot, file), "utf8");

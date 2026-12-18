@@ -66,6 +66,46 @@
       "count": 1,
       "reason": "Cached once-per-process desktop build metadata read for /api/version."
     },
+    "packages/server/src/sdk/providers/antigravity-live-advance.ts::AntigravitySplitSampler.sample::statSync": {
+      "count": 1,
+      "reason": "Synchronous log stat during Antigravity live-turn split sampling before advancing the live window."
+    },
+    "packages/server/src/sdk/providers/antigravity.ts::AntigravityProvider.getModelCatalogCacheKey::statSync": {
+      "count": 1,
+      "reason": "Synchronous binary stat invoked by routes/providers.ts to invalidate cached Antigravity catalog entries after agy updates."
+    },
+    "packages/server/src/sdk/providers/claude.ts::ClaudeProvider.getAuthStatus::existsSync": {
+      "count": 1,
+      "reason": "Legacy synchronous existence check for Claude credentials file during provider auth status checks."
+    },
+    "packages/server/src/sdk/providers/claude.ts::ClaudeProvider.getAuthStatus::readFileSync": {
+      "count": 1,
+      "reason": "Legacy synchronous read of Claude credentials file during provider auth status checks."
+    },
+    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.constructor::existsSync": {
+      "count": 1,
+      "reason": "Default injected existsSync callback stored on GrokACPProvider for credential/binary checks."
+    },
+    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAuthStatus::existsSync": {
+      "count": 1,
+      "reason": "Legacy synchronous existence check for Grok auth configuration during provider status checks."
+    },
+    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAuthStatus::readFileSync": {
+      "count": 1,
+      "reason": "Legacy synchronous read of Grok auth configuration during provider status checks."
+    },
+    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAvailableModels::readFileSync": {
+      "count": 1,
+      "reason": "Legacy synchronous read of Grok model configuration file when resolving available models."
+    },
+    "packages/server/src/sdk/providers/opencode.ts::OpenCodeProvider.findOpenCodePath::existsSync": {
+      "count": 2,
+      "reason": "Legacy synchronous binary path probes when locating the OpenCode executable."
+    },
+    "packages/server/src/sdk/providers/opencode.ts::OpenCodeProvider.startSession::existsSync": {
+      "count": 2,
+      "reason": "Legacy synchronous binary existence checks when starting an OpenCode session."
+    },
     "packages/server/src/services/retained-session-query.ts::sameFile::realpathSync": {
       "count": 2,
       "reason": "Legacy synchronous canonical path comparison for retained session query file matching."

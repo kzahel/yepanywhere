@@ -98,13 +98,17 @@ export interface ClaudeTranscriptCacheStats {
   inFlightLoads: number;
   retainedFiles: number;
   retainedSourceBytes: number;
-  /** Unchanged snapshot served directly from cache (or durable index). */
+  /**
+   * Work-outcome counters counted once per coalesced refresh (concurrent
+   * callers joining an in-flight load do not double-count):
+   * - `hits`: unchanged snapshot served from cache or durable index.
+   * - `incremental`: append-only incremental parses over a warm entry.
+   * - `full`: full-file parse attempts (retained, uncached, or aborted mid-read).
+   * - `misses`: cache misses (cold peeks, missing files, and full-parse attempts).
+   */
   hits: number;
-  /** Append-only incremental parses over a warm entry. */
   incremental: number;
-  /** Full-file parses (retained or uncached). */
   full: number;
-  /** Cache misses (cold peeks, missing files, and full parses). */
   misses: number;
 }
 
@@ -714,6 +718,8 @@ export class ClaudeTranscriptCache {
     indexed = false,
   ): Promise<CacheEntry | null> {
     const startedAt = performance.now();
+    this.full += 1;
+    this.misses += 1;
     const sourceIndex = indexed ? new ClaudeSourceIndex() : undefined;
     const parsed = await readTranscriptFile(
       filePath,
@@ -735,11 +741,7 @@ export class ClaudeTranscriptCache {
         );
     const appendFence = parsed.appendFence;
     const after = await stat(filePath);
-    if (!sameFileIdentity(stats, after) || after.size < stats.size) {
-      this.full += 1;
-      this.misses += 1;
-      return null;
-    }
+    if (!sameFileIdentity(stats, after) || after.size < stats.size) return null;
     const entry: CacheEntry = {
       filePath,
       sourceIndex,
@@ -812,9 +814,6 @@ export class ClaudeTranscriptCache {
     }
     if (outcome === "incremental") {
       this.incremental += 1;
-    } else {
-      this.full += 1;
-      this.misses += 1;
     }
     getLogger().debug(
       {

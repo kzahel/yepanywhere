@@ -11,10 +11,10 @@ const ROUTE_FILE = "packages/server/src/routes/custom-route.ts";
 const WORKER_FILE = "packages/server/src/storage/provider-sqlite-worker.mjs";
 const YA_DB_FILE = "packages/server/src/storage/discovery-sqlite.ts";
 
-test("detects builtin SQLite imports, dynamic imports, require calls, and driver aliases/escapes", () => {
+test("detects builtin SQLite imports, namespace createRequire, destructured dynamic imports, and driver aliases/escapes", () => {
   const source = `
     import { DatabaseSync } from "node:sqlite";
-    import { createRequire } from "node:module";
+    import * as nodeMod from "node:module";
     import {
       loadSqliteDriver as loadDb,
       openSqliteOrThrow,
@@ -23,9 +23,11 @@ test("detects builtin SQLite imports, dynamic imports, require calls, and driver
     import type { SqliteDatabase } from "../storage/sqlite.js";
 
     export async function bad(path: string): Promise<SqliteDatabase | null> {
-      const req = createRequire(import.meta.url);
+      const req = nodeMod.createRequire(import.meta.url);
       req("bun:sqlite");
       await import("better-sqlite3");
+      const { loadSqliteDriver: dynLoad } = await import("../storage/sqlite.js");
+      dynLoad();
       const alias = loadDb;
       alias();
       sqliteMod.openSqliteOrThrow(path);
@@ -43,18 +45,27 @@ test("detects builtin SQLite imports, dynamic imports, require calls, and driver
       "builtin-require:bun:sqlite",
       "builtin-dynamic-import:better-sqlite3",
       "driver-call:loadSqliteDriver",
+      "driver-call:loadSqliteDriver",
       "driver-call:openSqliteOrThrow",
       "driver-escape:openSqliteOrThrow",
     ],
   );
 });
 
-test("ignores comments and type-only imports", () => {
+test("ignores comments, type-only imports, and lexically shadowed driver bindings", () => {
   const source = `
     // Mentions node:sqlite, bun:sqlite, better-sqlite3, and loadSqliteDriver in a comment.
     import type { SqliteDatabase } from "../storage/sqlite.js";
-    export function ok(db: SqliteDatabase) {
+    import { loadSqliteDriver } from "../storage/sqlite.js";
+
+    export function shadowedParam(loadSqliteDriver: () => void, db: SqliteDatabase) {
+      loadSqliteDriver();
       return db;
+    }
+
+    export function shadowedLocal() {
+      const loadSqliteDriver = () => undefined;
+      return loadSqliteDriver();
     }
   `;
   assert.deepEqual(findProviderSqliteSites(ROUTE_FILE, source), []);

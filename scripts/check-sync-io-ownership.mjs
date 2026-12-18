@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import {
+  listServerProductionSources,
+  scanScopedModuleUsages,
+} from "./lib/server-source-ast.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -12,11 +14,6 @@ const repoRoot = path.resolve(
 );
 const ledgerRelativePath = "scripts/sync-io-ownership.json";
 const ledgerPath = path.join(repoRoot, ledgerRelativePath);
-
-const SOURCE_PATHSPEC = ":(glob)packages/server/src/**";
-const SOURCE_EXTENSION = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const EXCLUDED_SOURCE =
-  /(?:\/__tests__\/|\/test\/|\/tests\/|\/generated\/|\.test\.|\.spec\.|\.test-support\.|\.d\.ts$)/;
 const MIN_NOTE_LENGTH = 20;
 
 const SYNC_SUBPROCESS_APIS = new Set(["execSync", "execFileSync", "spawnSync"]);
@@ -62,7 +59,7 @@ export const EXCLUDED_FILES = new Map([
 
 /**
  * Hot-path server domains where synchronous `node:fs` (`*Sync`) calls block the
- * event loop during ordinary list/detail/watch/render/log operations.
+ * event loop during ordinary list/detail/watch/render/provider-route work.
  * Startup/CLI init modules outside these domains remain unencumbered for fs,
  * while synchronous subprocess calls are enforced across all non-excluded files.
  */
@@ -80,6 +77,16 @@ const HOT_PATH_FS_PATTERNS = [
   /^packages\/server\/src\/services\/SessionCatalogService\.ts$/,
   /^packages\/server\/src\/services\/session-collection-sql\.ts$/,
   /^packages\/server\/src\/services\/session-query-checkpoint\.ts$/,
+  // Request- and turn-reachable provider adapters (e.g. routes/providers.ts -> getModelCatalogCacheKey).
+  /^packages\/server\/src\/sdk\/providers\/antigravity\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/antigravity-live-advance\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/claude\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/claude-gateway\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/codex\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/codex-oss\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/grok-acp\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/opencode\.ts$/,
+  /^packages\/server\/src\/sdk\/providers\/pi\.ts$/,
 ];
 
 export const ENFORCED_SECTIONS = {
@@ -120,140 +127,10 @@ function isChildProcessModule(specifier) {
   return specifier === "node:child_process" || specifier === "child_process";
 }
 
-function isSyncFsApi(name) {
-  return typeof name === "string" && name.endsWith("Sync");
-}
-
-function isSyncSubprocessApi(name) {
-  return typeof name === "string" && SYNC_SUBPROCESS_APIS.has(name);
-}
-
-function unwrapExpression(node) {
-  let current = node;
-  while (
-    current &&
-    (ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isNonNullExpression(current) ||
-      ts.isSatisfiesExpression(current))
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
-
-function propertyNameText(node) {
-  if (!node) return undefined;
-  if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) return node.text;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-    return node.text;
-  }
-  return undefined;
-}
-
-function enclosingClassName(node) {
-  for (let current = node.parent; current; current = current.parent) {
-    if (
-      (ts.isClassDeclaration(current) || ts.isClassExpression(current)) &&
-      current.name
-    ) {
-      return current.name.text;
-    }
-  }
-  return undefined;
-}
-
-function resolveOwnerName(node) {
-  for (let current = node.parent; current; current = current.parent) {
-    if (ts.isConstructorDeclaration(current)) {
-      const cls = enclosingClassName(current);
-      return cls ? `${cls}.constructor` : "constructor";
-    }
-    if (
-      ts.isMethodDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
-      const method = propertyNameText(current.name);
-      if (method) {
-        const cls = enclosingClassName(current);
-        return cls ? `${cls}.${method}` : method;
-      }
-    }
-    if (ts.isFunctionDeclaration(current) && current.name) {
-      return current.name.text;
-    }
-    if (ts.isArrowFunction(current) || ts.isFunctionExpression(current)) {
-      if (ts.isFunctionExpression(current) && current.name) {
-        return current.name.text;
-      }
-      const parent = current.parent;
-      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
-        return parent.name.text;
-      }
-      if (ts.isPropertyDeclaration(parent)) {
-        const prop = propertyNameText(parent.name);
-        if (prop) {
-          const cls = enclosingClassName(parent);
-          return cls ? `${cls}.${prop}` : prop;
-        }
-      }
-      if (ts.isPropertyAssignment(parent)) {
-        const prop = propertyNameText(parent.name);
-        if (prop) return prop;
-      }
-    }
-  }
-  return "<module>";
-}
-
-function isInTypePosition(node) {
-  for (let current = node; current; current = current.parent) {
-    if (
-      ts.isTypeNode(current) ||
-      ts.isTypeQueryNode(current) ||
-      ts.isInterfaceDeclaration(current) ||
-      ts.isTypeAliasDeclaration(current)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function moduleFromRequireCall(expr, requireAliases) {
-  const unwrapped = unwrapExpression(expr);
-  if (!unwrapped) return undefined;
-  if (ts.isAwaitExpression(unwrapped)) {
-    const inner = unwrapExpression(unwrapped.expression);
-    if (
-      inner &&
-      ts.isCallExpression(inner) &&
-      inner.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      inner.arguments.length >= 1 &&
-      ts.isStringLiteral(inner.arguments[0])
-    ) {
-      return inner.arguments[0].text;
-    }
-    return undefined;
-  }
-  if (
-    ts.isCallExpression(unwrapped) &&
-    ts.isIdentifier(unwrapped.expression) &&
-    requireAliases.has(unwrapped.expression.text) &&
-    unwrapped.arguments.length >= 1 &&
-    ts.isStringLiteral(unwrapped.arguments[0])
-  ) {
-    return unwrapped.arguments[0].text;
-  }
-  return undefined;
-}
-
 /**
  * Find every synchronous `node:fs` (`*Sync`) and `node:child_process`
- * (`execSync`, `execFileSync`, `spawnSync`) call or escaped binding in `source`.
- * Resolves import aliases, namespace/default imports, `require`/`createRequire`,
- * destructuring aliases, bracket property accesses, and escaped function refs.
+ * (`execSync`, `execFileSync`, `spawnSync`) call, re-export, or escaped binding
+ * in `source`, with lexical scope awareness.
  */
 export function findSyncIoSites(file, source) {
   if (
@@ -265,319 +142,42 @@ export function findSyncIoSites(file, source) {
   }
 
   const domain = classifyFileDomain(file);
-  const sourceFile = ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
+  const sites = [];
 
-  // Module namespace bindings: local identifier -> "fs" | "subprocess"
-  const namespaceBindings = new Map();
-  // Direct API bindings: local identifier -> { kind: "fs" | "subprocess", api: string }
-  const apiBindings = new Map();
-  // `createRequire` / `require` helpers for CJS-style builtin loads.
-  const createRequireNames = new Set();
-  const requireAliases = new Set(["require"]);
-  // Identifier / expression nodes that are consumed solely as alias definitions
-  // so they are not also flagged as escaped bindings.
-  const aliasDefinitionNodes = new WeakSet();
-
-  const registerModuleBinding = (mod, nameNode, kindOverride) => {
-    const modKind =
-      kindOverride ??
-      (isFsModule(mod)
-        ? "fs"
-        : isChildProcessModule(mod)
-          ? "subprocess"
-          : undefined);
-    if (!modKind) return;
-
-    if (ts.isIdentifier(nameNode)) {
-      namespaceBindings.set(nameNode.text, modKind);
-    } else if (ts.isObjectBindingPattern(nameNode)) {
-      for (const element of nameNode.elements) {
-        if (!ts.isIdentifier(element.name)) continue;
-        const imported =
-          propertyNameText(element.propertyName) ?? element.name.text;
-        if (modKind === "fs" && isSyncFsApi(imported)) {
-          apiBindings.set(element.name.text, { kind: "fs", api: imported });
-        } else if (modKind === "subprocess" && isSyncSubprocessApi(imported)) {
-          apiBindings.set(element.name.text, {
-            kind: "subprocess",
-            api: imported,
-          });
-        }
+  scanScopedModuleUsages(file, source, {
+    resolveApi(mod, propName) {
+      if (isFsModule(mod) && propName.endsWith("Sync")) {
+        return { kind: "fs", api: propName };
       }
-    }
-  };
-
-  // Pass 1: collect imports.
-  for (const statement of sourceFile.statements) {
-    if (
-      !ts.isImportDeclaration(statement) ||
-      !ts.isStringLiteral(statement.moduleSpecifier)
-    ) {
-      continue;
-    }
-    const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) continue;
-    const mod = statement.moduleSpecifier.text;
-
-    if (mod === "node:module" || mod === "module") {
-      if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-        for (const el of clause.namedBindings.elements) {
-          if (el.isTypeOnly) continue;
-          if ((el.propertyName ?? el.name).text === "createRequire") {
-            createRequireNames.add(el.name.text);
-          }
-        }
-      }
-      continue;
-    }
-
-    const modKind = isFsModule(mod)
-      ? "fs"
-      : isChildProcessModule(mod)
-        ? "subprocess"
-        : undefined;
-    if (!modKind) continue;
-
-    if (clause.name) {
-      namespaceBindings.set(clause.name.text, modKind);
-    }
-    if (clause.namedBindings) {
-      if (ts.isNamespaceImport(clause.namedBindings)) {
-        namespaceBindings.set(clause.namedBindings.name.text, modKind);
-      } else if (ts.isNamedImports(clause.namedBindings)) {
-        for (const el of clause.namedBindings.elements) {
-          if (el.isTypeOnly) continue;
-          const imported = (el.propertyName ?? el.name).text;
-          const local = el.name.text;
-          if (modKind === "fs" && isSyncFsApi(imported)) {
-            apiBindings.set(local, { kind: "fs", api: imported });
-          } else if (
-            modKind === "subprocess" &&
-            isSyncSubprocessApi(imported)
-          ) {
-            apiBindings.set(local, { kind: "subprocess", api: imported });
-          }
-        }
-      }
-    }
-  }
-
-  const resolveMemberApi = (expr) => {
-    const unwrapped = unwrapExpression(expr);
-    if (!unwrapped) return undefined;
-    if (ts.isPropertyAccessExpression(unwrapped)) {
-      const base = unwrapExpression(unwrapped.expression);
-      if (base && ts.isIdentifier(base)) {
-        const nsKind = namespaceBindings.get(base.text);
-        const prop = unwrapped.name.text;
-        if (nsKind === "fs" && isSyncFsApi(prop)) {
-          return { kind: "fs", api: prop };
-        }
-        if (nsKind === "subprocess" && isSyncSubprocessApi(prop)) {
-          return { kind: "subprocess", api: prop };
-        }
+      if (isChildProcessModule(mod) && SYNC_SUBPROCESS_APIS.has(propName)) {
+        return { kind: "subprocess", api: propName };
       }
       return undefined;
-    }
-    if (ts.isElementAccessExpression(unwrapped)) {
-      const base = unwrapExpression(unwrapped.expression);
-      const key = propertyNameText(
-        unwrapExpression(unwrapped.argumentExpression),
-      );
-      if (base && ts.isIdentifier(base) && key) {
-        const nsKind = namespaceBindings.get(base.text);
-        if (nsKind === "fs" && isSyncFsApi(key)) {
-          return { kind: "fs", api: key };
-        }
-        if (nsKind === "subprocess" && isSyncSubprocessApi(key)) {
-          return { kind: "subprocess", api: key };
-        }
-      }
-    }
-    return undefined;
-  };
-
-  // Pass 2: collect local alias/destructuring/require bindings so subsequent
-  // calls and escapes resolve back to the canonical imported API name.
-  const collectAliases = (node) => {
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      const init = unwrapExpression(node.initializer);
-      if (init) {
-        if (
-          ts.isCallExpression(init) &&
-          ts.isIdentifier(init.expression) &&
-          createRequireNames.has(init.expression.text) &&
-          ts.isIdentifier(node.name)
-        ) {
-          requireAliases.add(node.name.text);
-        } else {
-          const reqMod = moduleFromRequireCall(init, requireAliases);
-          if (reqMod) {
-            registerModuleBinding(reqMod, node.name);
-            aliasDefinitionNodes.add(init);
-          } else if (ts.isIdentifier(init)) {
-            if (namespaceBindings.has(init.text)) {
-              registerModuleBinding(
-                "",
-                node.name,
-                namespaceBindings.get(init.text),
-              );
-              aliasDefinitionNodes.add(init);
-            } else if (
-              apiBindings.has(init.text) &&
-              ts.isIdentifier(node.name)
-            ) {
-              apiBindings.set(node.name.text, apiBindings.get(init.text));
-              aliasDefinitionNodes.add(init);
-            }
-          } else {
-            const memberApi = resolveMemberApi(init);
-            if (memberApi && ts.isIdentifier(node.name)) {
-              apiBindings.set(node.name.text, memberApi);
-              aliasDefinitionNodes.add(init);
-            }
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, collectAliases);
-  };
-  collectAliases(sourceFile);
-
-  if (namespaceBindings.size === 0 && apiBindings.size === 0) return [];
-
-  const sites = [];
-  const handledNodes = new WeakSet();
-
-  const recordSite = (node, resolved, mode) => {
-    const section =
-      resolved.kind === "subprocess"
-        ? "subprocess"
-        : domain.enforceFs
-          ? "hotPathFs"
-          : "untrackedFs";
-    sites.push({
-      file,
-      line:
-        sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
-          .line + 1,
-      owner: resolveOwnerName(node),
-      kind: resolved.kind,
-      api: resolved.api,
-      mode,
-      section,
-      domain: domain.category,
-    });
-  };
-
-  const isCalleeOfCall = (node) => {
-    let current = node;
-    while (
-      current.parent &&
-      (ts.isParenthesizedExpression(current.parent) ||
-        ts.isAsExpression(current.parent) ||
-        ts.isNonNullExpression(current.parent) ||
-        ts.isSatisfiesExpression(current.parent))
-    ) {
-      current = current.parent;
-    }
-    return (
-      ts.isCallExpression(current.parent) &&
-      current.parent.expression === current
-    );
-  };
-
-  const isDeclarationName = (node) => {
-    const parent = node.parent;
-    if (!parent) return false;
-    if (
-      ts.isImportSpecifier(parent) ||
-      ts.isImportClause(parent) ||
-      ts.isNamespaceImport(parent) ||
-      ts.isVariableDeclaration(parent) ||
-      ts.isParameter(parent) ||
-      ts.isFunctionDeclaration(parent) ||
-      ts.isClassDeclaration(parent) ||
-      ts.isBindingElement(parent) ||
-      ts.isMethodDeclaration(parent) ||
-      ts.isPropertyDeclaration(parent) ||
-      ts.isPropertySignature(parent)
-    ) {
-      return parent.name === node;
-    }
-    if (ts.isPropertyAssignment(parent) && parent.name === node) return true;
-    if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-      return true;
-    }
-    return false;
-  };
-
-  const isSafeInspection = (node) => {
-    let current = node;
-    while (
-      current.parent &&
-      (ts.isParenthesizedExpression(current.parent) ||
-        ts.isAsExpression(current.parent) ||
-        ts.isNonNullExpression(current.parent) ||
-        ts.isSatisfiesExpression(current.parent))
-    ) {
-      current = current.parent;
-    }
-    return ts.isTypeOfExpression(current.parent);
-  };
-
-  const visit = (node) => {
-    if (isInTypePosition(node)) return;
-
-    if (ts.isCallExpression(node)) {
-      const callee = unwrapExpression(node.expression);
-      let resolved;
-      if (callee && ts.isIdentifier(callee)) {
-        resolved = apiBindings.get(callee.text);
-      } else if (callee) {
-        resolved = resolveMemberApi(callee);
-      }
-      if (resolved) {
-        handledNodes.add(callee);
-        recordSite(node, resolved, "call");
-      }
-    } else if (
-      (ts.isPropertyAccessExpression(node) ||
-        ts.isElementAccessExpression(node)) &&
-      !handledNodes.has(node) &&
-      !aliasDefinitionNodes.has(node) &&
-      !isCalleeOfCall(node) &&
-      !isSafeInspection(node)
-    ) {
-      const resolved = resolveMemberApi(node);
-      if (resolved) {
-        handledNodes.add(node);
-        recordSite(node, resolved, "escape");
-      }
-    } else if (
-      ts.isIdentifier(node) &&
-      !handledNodes.has(node) &&
-      !aliasDefinitionNodes.has(node) &&
-      !isDeclarationName(node) &&
-      !isCalleeOfCall(node) &&
-      !isSafeInspection(node)
-    ) {
-      const resolved = apiBindings.get(node.text);
-      if (resolved) {
-        handledNodes.add(node);
-        recordSite(node, resolved, "escape");
-      }
-    }
-
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+    },
+    resolveStarReexport(mod) {
+      if (isFsModule(mod)) return { kind: "fs", api: "*" };
+      if (isChildProcessModule(mod)) return { kind: "subprocess", api: "*" };
+      return undefined;
+    },
+    onApiUsage({ line, owner, api, mode }) {
+      const section =
+        api.kind === "subprocess"
+          ? "subprocess"
+          : domain.enforceFs
+            ? "hotPathFs"
+            : "untrackedFs";
+      sites.push({
+        file,
+        line,
+        owner,
+        kind: api.kind,
+        api: api.api,
+        mode,
+        section,
+        domain: domain.category,
+      });
+    },
+  });
 
   return sites;
 }
@@ -651,10 +251,8 @@ Options:
                     hotPathFs, subprocess, untrackedFs, or excluded.
   -h, --help        Show help.
 
-The check enforces a shrink-only ledger (${ledgerRelativePath}) over hot-path
-server synchronous fs (*Sync) calls and all server-reachable synchronous
-subprocess calls (execSync, execFileSync, spawnSync), keyed by
-file::owner::api.
+Enforces the shrink-only hot-path sync I/O ledger (${ledgerRelativePath}),
+keyed by file::owner::api.
 `);
 }
 
@@ -686,31 +284,11 @@ function parseArgs(argv) {
   return options;
 }
 
-function listServerSources() {
-  const output = execFileSync(
-    "git",
-    [
-      "ls-files",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "-z",
-      "--",
-      SOURCE_PATHSPEC,
-    ],
-    { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  return [...new Set(output.split("\0"))]
-    .filter((file) => SOURCE_EXTENSION.test(file))
-    .filter((file) => !EXCLUDED_SOURCE.test(`/${file}`))
-    .sort();
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
   const sites = [];
-  for (const file of listServerSources()) {
+  for (const file of listServerProductionSources(repoRoot)) {
     let source;
     try {
       source = await readFile(path.join(repoRoot, file), "utf8");
