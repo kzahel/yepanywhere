@@ -305,13 +305,30 @@ it("keeps adapter authentication, bounds, launch authority and revocation over f
     expect((await call("/v0/schema", options)).status).toBe(status);
   const malformed = await call("/v0/servers/A/%zz");
   expect(malformed.status).toBe(400);
-  const oversized = await call("/v0/servers/A/sessions/s/inputs", {
+  const oversizedDeclared = send("/v0/servers/A/sessions/s/inputs", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Length": String(300 * 1024),
+    },
+  });
+  oversizedDeclared.req.flushHeaders();
+  const oversized = await oversizedDeclared.response;
+  oversizedDeclared.req.destroy();
+  expect(oversized.status).toBe(400);
+  expect(oversized.headers.connection).toBe("close");
+  expect(oversized.json().error.message).toContain("256 KiB");
+  // An uploading client may see EPIPE/ECONNRESET when the server closes early,
+  // but must never leak an uncaught socket error when the runtime shuts down.
+  const oversizedUpload = await call("/v0/servers/A/sessions/s/inputs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: "x".repeat(300 * 1024) }),
-  });
-  expect(oversized.status).toBe(400);
-  expect(oversized.json().error.message).toContain("256 KiB");
+  }).then(
+    (reply) => reply.status,
+    (error: NodeJS.ErrnoException) => error.code,
+  );
+  expect([400, "EPIPE", "ECONNRESET"]).toContain(oversizedUpload);
   expect(restricted.seen).toEqual([]);
   // The server re-validates peer authority the worker stamped.
   expect((await call("/v0/servers/B/projects")).status).toBe(404);

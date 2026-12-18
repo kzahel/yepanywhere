@@ -18,12 +18,25 @@ import {
 import { type CoreApi, CoreApiError } from "../../core-api/service.js";
 
 export const V0_BODY_LIMIT = 256 * 1024;
-export const v0BodyTooLarge = () =>
-  new CoreApiError("invalid_request", "API request body exceeds 256 KiB", 400);
+const closeConnectionErrors = new WeakSet<CoreApiError>();
+export const v0BodyTooLarge = () => {
+  const error = new CoreApiError(
+    "invalid_request",
+    "API request body exceeds 256 KiB",
+    400,
+  );
+  // Early rejection leaves unread request bytes on the wire; close the socket
+  // so HTTP/1.1 keep-alive framing stays intact (RFC 9112 §9.6).
+  closeConnectionErrors.add(error);
+  return error;
+};
 
 export function v0ErrorResponse(error: unknown, c: Context) {
   if (error instanceof CoreApiError) {
-    if (error.code === "controller_unavailable")
+    if (
+      error.code === "controller_unavailable" ||
+      closeConnectionErrors.has(error)
+    )
       c.header("Connection", "close");
     return c.json(
       { error: { code: error.code, message: error.message } },

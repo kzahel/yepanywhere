@@ -3,7 +3,11 @@ import { Hono } from "hono";
 import type { ApiPrincipal } from "../core-api/peer-policy.js";
 import { type CoreApi, CoreApiError } from "../core-api/service.js";
 import { PRINCIPAL_VARIABLE } from "../auth/principal.js";
-import { createV0Routes } from "../routes/v0/index.js";
+import {
+  createV0Routes,
+  V0_BODY_LIMIT,
+  v0BodyTooLarge,
+} from "../routes/v0/index.js";
 import {
   peerAttestation,
   type PeerDirectory,
@@ -50,12 +54,7 @@ async function readPeerBody(request: Request, caller: ApiPrincipal) {
       const { value, done } = await Promise.race([reader.read(), interruption]);
       if (done) break;
       size += value.byteLength;
-      if (size > 256 * 1024)
-        throw new CoreApiError(
-          "invalid_request",
-          "API request body exceeds 256 KiB",
-          400,
-        );
+      if (size > V0_BODY_LIMIT) throw v0BodyTooLarge();
       chunks.push(value);
     }
     caller.assertActive();
