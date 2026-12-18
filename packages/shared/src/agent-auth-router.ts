@@ -294,8 +294,6 @@ export interface AgentAuthRouterOverview {
     renewalWarning?: AgentAuthRouterRenewalWarning | null;
     /** Codex accounts on `credits-v1` routers: whether the AAR owner lets sessions spend credits. */
     creditUse?: "on-request" | "blocked";
-    /** When the saved login needs an interactive sign-in, as last read by the router. */
-    loginExpiresAt?: string | null;
     /** `source` is absent from routers without quota-inference-headers-v1. */
     quota: {
       observedAt: string;
