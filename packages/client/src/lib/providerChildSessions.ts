@@ -61,7 +61,7 @@ const RECENT_BEHIND_LATEST_MS = 5 * 60 * 1000;
  * expanded outline on every tick for no added meaning.
  */
 export function providerChildActivityLevels(
-  children: readonly ProviderChildSessionSummary[],
+  children: readonly Pick<ProviderChildSessionSummary, "id" | "updatedAt">[],
 ): Map<string, ProviderChildActivityLevel> {
   const levels = new Map<string, ProviderChildActivityLevel>();
   let latestMs = Number.NEGATIVE_INFINITY;

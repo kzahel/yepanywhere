@@ -71,6 +71,13 @@ defaults to Off, so an agent or installed skill named `/done` continues to
 receive the user's text. Opting into Hidden enables YA's local command without
 adding chrome; visible narrowing tiers also show its toolbar button.
 
+Sidebar nesting for API-created sessions (**Nest created sessions under their
+creator** in Appearance, `UI_KEYS.sidebarNestCreatedSessionsEnabled`) also
+follows this rule: it ships default-off so first-time users see flat top-level
+sidebar sections unchanged, and opting in nests `created_session` children one
+level beneath their visible creator alongside native provider subagents
+([session-relationships](session-relationships.md#sidebar-nesting-for-created-sessions)).
+
 A configurable, visible resource-protection limit may default safer than the
 first-party harness only when invisible nested fan-out can cause unpredictable
 token or quota burn, the provider default remains an explicit choice, and the

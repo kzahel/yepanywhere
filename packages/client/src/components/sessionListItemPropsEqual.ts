@@ -6,6 +6,7 @@ const VALUE_PROPS = new Set([
   "status",
   "contextUsage",
   "providerChildren",
+  "createdChildren",
   "customBadge",
   "clearloop",
   "sidebarCategoryNames",

@@ -301,13 +301,27 @@ vi.mock("../SessionListItem", () => ({
     title,
     activity,
     hasProjectQueue,
+    createdChildren,
+    activeNestedSessionId,
+    activeProviderChildId,
   }: {
     sessionId: string;
     title: string;
     activity?: string;
     hasProjectQueue?: boolean;
+    createdChildren?: ReadonlyArray<{ id: string }>;
+    activeNestedSessionId?: string;
+    activeProviderChildId?: string;
   }) => (
-    <li data-testid={`session-${sessionId}`} data-activity={activity ?? ""}>
+    <li
+      data-testid={`session-${sessionId}`}
+      data-activity={activity ?? ""}
+      data-created-children={
+        createdChildren?.map((child) => child.id).join(",") ?? ""
+      }
+      data-active-nested-session-id={activeNestedSessionId ?? ""}
+      data-active-provider-child-id={activeProviderChildId ?? ""}
+    >
       {title}
       {activity === "in-turn" ? (
         <span data-testid={`thinking-${sessionId}`}>Thinking</span>
@@ -1841,5 +1855,131 @@ describe("Sidebar multi-host workspace", () => {
     expect(inboxLink().getAttribute("href")).toBe("/remote/test/inbox");
     expect(container.querySelector("[data-multi-host-recent]")).toBeNull();
     expect(last24HourIds(container)).toEqual(["current-host-only"]);
+  });
+});
+
+describe("Sidebar opt-in created-session nesting", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invalidateLocalStorageValues();
+    globalSessionsState.sessions = [];
+    starredSessionsState.sessions = [];
+    categoriesState.supported = true;
+    projectQueuesState.queuesByProject = {};
+    mockRemoteConnectionState.value = null;
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    invalidateLocalStorageValues();
+  });
+
+  it("keeps created sessions flat when the opt-in setting is off (default)", () => {
+    const now = new Date().toISOString();
+    globalSessionsState.sessions = [
+      makeSession("parent-1", now, { title: "Parent" }),
+      makeSession("child-1", now, {
+        title: "Worker",
+        createdBySessionId: "parent-1",
+      }),
+    ];
+
+    render(
+      <MemoryRouter initialEntries={["/projects/project-1/sessions/parent-1"]}>
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          currentSessionId="parent-1"
+          isDesktop={true}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("session-parent-1")).toBeTruthy();
+    expect(screen.getByTestId("session-child-1")).toBeTruthy();
+    expect(
+      screen
+        .getByTestId("session-parent-1")
+        .getAttribute("data-created-children"),
+    ).toBe("");
+  });
+
+  it("nests non-starred created sessions under their creator, keeps starred children visible, and passes auto-expand ids", () => {
+    localStorage.setItem(UI_KEYS.sidebarNestCreatedSessionsEnabled, "true");
+    invalidateLocalStorageValues();
+
+    const now = new Date().toISOString();
+    const older = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    globalSessionsState.sessions = [
+      makeSession("parent-1", now, { title: "Supervisor" }),
+      makeSession("child-recent", now, {
+        title: "Recent worker",
+        createdBySessionId: "parent-1",
+      }),
+      makeSession("child-api", now, {
+        title: "API worker",
+        apiClient: "v0-bot",
+        createdBySessionId: "parent-1",
+      }),
+      makeSession("child-older", older, {
+        title: "Older worker",
+        createdBySessionId: "parent-1",
+      }),
+      makeSession("child-starred", now, {
+        title: "Pinned worker",
+        isStarred: true,
+        createdBySessionId: "parent-1",
+      }),
+    ];
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/projects/project-1/sessions/child-api"]}>
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          currentSessionId="child-api"
+          isDesktop={true}
+        />
+      </MemoryRouter>,
+    );
+
+    const parentRow = screen.getByTestId("session-parent-1");
+    expect(parentRow.getAttribute("data-created-children")).toBe(
+      "child-api,child-recent,child-older",
+    );
+    expect(parentRow.getAttribute("data-active-nested-session-id")).toBe(
+      "child-api",
+    );
+    expect(screen.queryByTestId("session-child-recent")).toBeNull();
+    expect(screen.queryByTestId("session-child-api")).toBeNull();
+    expect(screen.queryByTestId("session-child-older")).toBeNull();
+    expect(screen.getByTestId("session-child-starred")).toBeTruthy();
+
+    // Native provider child route auto-expands its parent via activeProviderChildId.
+    unmount();
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/projects/project-1/sessions/parent-1/agents/native-agent-42",
+        ]}
+      >
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          currentSessionId="parent-1"
+          isDesktop={true}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen
+        .getByTestId("session-parent-1")
+        .getAttribute("data-active-provider-child-id"),
+    ).toBe("native-agent-42");
   });
 });

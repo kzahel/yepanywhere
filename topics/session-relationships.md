@@ -596,6 +596,35 @@ remaps like the parent and fork references do. API-created sessions nested by
 this field remain independent YA sessions. They do not become read-only
 provider children.
 
+### Sidebar nesting for created sessions
+
+Sidebar nesting for API-created (`created_session`) children is an opt-in
+browser-local Appearance setting (**Nest created sessions under their creator**,
+`UI_KEYS.sidebarNestCreatedSessionsEnabled`, default off; see
+[vanilla defaults](vanilla-defaults.md)). When off, sidebar sections behave
+unchanged.
+
+When enabled:
+
+- Each non-starred session whose `createdBySessionId` points to a visible
+  session in the sidebar nests one level beneath its nearest top-level ancestor
+  and is omitted from its top-level section (such as Last 24 Hours, `api:*`, or
+  Older).
+- Starred sessions remain visible in Starred and are never hidden, while still
+  accepting non-starred children created from them.
+- Reflexive edges (`id === createdBySessionId`), missing parents, and cycles
+  never hide sessions: every cycle participant stays top-level, and deeper
+  acyclic chains flatten to one level beneath their visible top-level ancestor.
+- Nested v0 children and native `providerChildren` share one disclosure chevron
+  (collapsed by default) and one unified outline beneath the parent row. While
+  collapsed, the parent row shows a compact trailing status pill when any child
+  is active or waiting for input, or a muted total count when all children are
+  idle. Opening a nested v0 child or native `/agents/:agentId` child route
+  auto-expands its parent row and highlights the active child row.
+- Nested v0 children sort active-first (approval/question, then in-turn or
+  waiting phase, then unread, then idle, newest `updatedAt` first within each
+  tier) and link directly to their independent YA session routes.
+
 ### Authorization
 
 Relationships describe causality, lineage and structure; they confer no grant,

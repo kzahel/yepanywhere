@@ -1,0 +1,185 @@
+/*
+ * Unified sidebar outline for v0 created sessions and native provider
+ * subagents nested beneath a compact parent row.
+ */
+
+.collapsedMutedCount {
+  flex-shrink: 0;
+  color: var(--text-dimmed);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.attentionDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--link-color);
+}
+
+.outline {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 100%;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 0.75ch 2px calc(0.5rem + 1ch);
+  list-style: none;
+}
+
+.outlineItem {
+  min-width: 0;
+}
+
+.outlineLink {
+  display: flex;
+  min-width: 0;
+  min-height: max(22px, calc(var(--sidebar-row-min-height, 34px) - 8px));
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) 0 2px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--sidebar-row-line-height, 1.2);
+  text-decoration: none;
+}
+
+.outlineLink:hover,
+.outlineLink:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.outlineLinkCurrent {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.outlineLinkCurrent:hover,
+.outlineLinkCurrent:focus-visible {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+/* Fixed 10px leading status slot keeps every child title aligned regardless
+   of whether the row shows a dot, ring, or activity rail. */
+.statusSlot {
+  display: inline-flex;
+  width: 10px;
+  flex: 0 0 10px;
+  align-items: center;
+  justify-content: center;
+}
+
+.activityRail {
+  width: 3px;
+  height: 0.85em;
+  flex: 0 0 3px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+
+.activityRailRecent {
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.activityRailLatest {
+  height: 1.15em;
+  background: var(--text-primary);
+}
+
+.activityRailUnread {
+  height: 1.15em;
+  background: var(--app-yep-green);
+}
+
+.outlineTitle {
+  font-family: var(--font-title);
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outlineTitleUnread {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.unreadLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.providerCue {
+  display: inline-flex;
+  max-width: 42%;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+}
+
+.providerCueLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.providerDot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+}
+
+.providerDotClaude {
+  background: var(--provider-claude);
+}
+
+.providerDotCodex {
+  background: var(--provider-codex);
+}
+
+.providerDotGemini {
+  background: var(--provider-gemini);
+}
+
+.providerDotGrok {
+  background: var(--provider-grok);
+}
+
+.providerDotOpencode {
+  background: var(--provider-opencode);
+}
+
+.providerDotPi {
+  background: var(--provider-pi);
+}
+
+.outlineTag {
+  overflow: hidden;
+  max-width: 42%;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  /* Child rows stay comfortably tappable on mobile/touch pointers. */
+  .outlineLink {
+    min-height: 38px;
+  }
+}

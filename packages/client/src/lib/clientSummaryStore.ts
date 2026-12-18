@@ -72,6 +72,7 @@ import type {
   ClientSummaryState,
   GlobalSessionsCollectionSnapshot,
   InboxCollectionSnapshot,
+  InboxRowDetails,
   InboxSnapshotView,
   InboxCounts,
   ProjectCollectionRecord,
@@ -866,6 +867,14 @@ export function useInboxCounts(): InboxCounts {
     () => ({ needsAttention, active, total }),
     [needsAttention, active, total],
   );
+}
+
+export function useInboxRowDetails():
+  | ReadonlyMap<string, InboxRowDetails>
+  | undefined {
+  useClientSummaryActivitySubscription();
+  const store = useCurrentClientSummaryStore();
+  return useStore(store, (state) => state.inbox.rowDetails);
 }
 
 export function useInboxCountsByProject(): ReadonlyMap<string, InboxCounts> {

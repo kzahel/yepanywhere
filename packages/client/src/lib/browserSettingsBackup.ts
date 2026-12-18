@@ -83,6 +83,7 @@ export const BROWSER_SETTINGS_BACKUP_KEYS = [
   UI_KEYS.sidebarMinimized,
   UI_KEYS.sidebarSectionExpansion,
   UI_KEYS.sidebarDuplicateHidingEnabled,
+  UI_KEYS.sidebarNestCreatedSessionsEnabled,
   UI_KEYS.routerDashboardSidebarEnabled,
   UI_KEYS.funPhrases,
   UI_KEYS.streamingEnabled,

@@ -9,7 +9,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useRef,
   useState,
 } from "react";
@@ -60,10 +59,19 @@ import { LegacySessionShareModal } from "./SessionShareModal";
 import { SessionStatusBadge } from "./StatusBadge";
 import { ClearloopRemainingBadge } from "./ClearloopRemainingBadge";
 import {
+  SessionCompactActivityIndicator,
+  SessionStarIcon,
+} from "./SessionListItemAccessories";
+import {
+  SessionChildrenCollapsedIndicator,
+  SessionChildrenOutline,
+  useSessionChildrenState,
+} from "./SessionChildrenOutline";
+import {
   SessionProviderChildrenCards,
   SessionProviderChildrenDisclosure,
-  SessionProviderChildrenOutline,
 } from "./SessionProviderChildrenList";
+import type { SidebarNestableSession } from "./sidebarCreatedSessionNesting";
 import {
   SessionProviderPhaseMark,
   SessionProviderPhasePill,
@@ -149,6 +157,12 @@ export interface SessionListItemProps {
   parentSessionKind?: "btw-aside";
   /** Provider-native child work attached to this canonical YA session. */
   providerChildren?: ProviderChildSessionSummary[];
+  /** Opt-in v0 created sessions nested one level beneath this creator. */
+  createdChildren?: readonly SidebarNestableSession[];
+  /** Currently open nested v0 child id (triggers auto-expand and highlight). */
+  activeNestedSessionId?: string;
+  /** Currently open native provider child id (triggers auto-expand and highlight). */
+  activeProviderChildId?: string;
 
   // Feature toggles
   mode: "card" | "compact";
@@ -283,6 +297,9 @@ function SessionListItemRow({
   parentSessionId,
   parentSessionKind,
   providerChildren = [],
+  createdChildren = [],
+  activeNestedSessionId,
+  activeProviderChildId,
   // Feature toggles
   mode,
   searchPreviews,
@@ -348,9 +365,6 @@ function SessionListItemRow({
   );
   const [isEditing, setIsEditing] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
-  const [providerChildrenExpanded, setProviderChildrenExpanded] =
-    useState(false);
-  const providerChildrenOutlineId = useId();
   const [renameValue, setRenameValue] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [localTitle, setLocalTitle] = useState<string | undefined>(undefined);
@@ -577,40 +591,43 @@ function SessionListItemRow({
     onSelect?.(sessionId, checked, shiftKey);
   };
 
-  // Activity indicator for compact mode
-  const getCompactActivityIndicator = () => {
-    // External sessions always show external badge
-    if (status?.owner === "external") {
-      return <Badge size="small">Ext</Badge>;
-    }
-
-    // Priority 1: Needs input
-    if (pendingInputType) {
-      const label = pendingInputType === "tool-approval" ? "Appr" : "Q";
-      return (
-        <Badge tone="info" size="small">
-          {label}
-        </Badge>
-      );
-    }
-
-    // Priority 2: In-turn (thinking)
-    if (activity === "in-turn") {
-      return <ThinkingIndicator />;
-    }
-
-    return null;
-  };
-
   // Project name and status letter close a compact row's title area. The
   // hover ... overlay pins to that area's right edge and covers them, so the
   // trigger sits at the same x on every row whatever the project name's width.
+  const childrenSummary = useSessionChildrenState({
+    visibleTitle,
+    parentActivity: activity,
+    providerChildren,
+    createdChildren,
+    activeNestedSessionId,
+    activeProviderChildId,
+  });
+  const showCollapsedChildrenIndicator =
+    mode === "compact" &&
+    childrenSummary.hasChildren &&
+    !childrenSummary.expanded;
   const compactActivityIndicator =
-    mode === "compact" ? getCompactActivityIndicator() : null;
+    mode === "compact" ? (
+      <SessionCompactActivityIndicator
+        status={status}
+        pendingInputType={pendingInputType}
+        activity={activity}
+      />
+    ) : null;
+  const hasCompactActivity =
+    mode === "compact" &&
+    (status?.owner === "external" ||
+      Boolean(pendingInputType) ||
+      activity === "in-turn");
   const compactTrailing =
     mode === "compact" &&
-    ((showProjectName && projectName) || compactActivityIndicator) ? (
+    (showCollapsedChildrenIndicator ||
+      (showProjectName && projectName) ||
+      hasCompactActivity) ? (
       <>
+        {showCollapsedChildrenIndicator && (
+          <SessionChildrenCollapsedIndicator summary={childrenSummary} />
+        )}
         {showProjectName && projectName && (
           <span
             className={styles.sessionListItemProjectCompact}
@@ -745,7 +762,7 @@ function SessionListItemRow({
     isBtwAside && btwStyles.btwAsideSession,
     mode === "compact" && styles.compactRow,
     mode === "compact" &&
-      providerChildren.length > 0 &&
+      childrenSummary.hasChildren &&
       styles.compactWithProviderChildren,
   ]
     .filter(Boolean)
@@ -773,24 +790,6 @@ function SessionListItemRow({
     parentSessionId && isBtwAside
       ? buildBtwAsideParentHref(basePath, projectId, parentSessionId, sessionId)
       : null;
-  const providerChildrenLabel = t(
-    providerChildren.length === 1
-      ? "providerChildrenCountOne"
-      : "providerChildrenCountMany",
-    { count: providerChildren.length },
-  );
-  const providerChildrenTooltip = [
-    providerChildrenLabel,
-    ...providerChildren.map(
-      (child) => child.title || child.agentType || t("providerChildFallback"),
-    ),
-  ].join("\n");
-  const providerChildrenDisclosureLabel = t(
-    providerChildrenExpanded
-      ? "providerChildrenCollapse"
-      : "providerChildrenExpand",
-    { title: visibleTitle },
-  );
 
   const handleBtwBadgeClick = useCallback(
     (e: React.MouseEvent<HTMLSpanElement>) => {
@@ -1043,29 +1042,6 @@ function SessionListItemRow({
     />
   ) : null;
 
-  // Star icon SVG
-  const StarIcon = ({
-    filled,
-    size = 10,
-  }: {
-    filled: boolean;
-    size?: number;
-  }) => (
-    <svg
-      className={styles.sessionStarIcon}
-      data-session-star-icon
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill={filled ? "currentColor" : "none"}
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden="true"
-    >
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-    </svg>
-  );
-
   return (
     <li
       {...rowAttributes}
@@ -1117,14 +1093,14 @@ function SessionListItemRow({
         />
       )}
 
-      {mode === "compact" && providerChildren.length > 0 && (
+      {mode === "compact" && childrenSummary.hasChildren && (
         <SessionProviderChildrenDisclosure
-          label={providerChildrenDisclosureLabel}
-          tooltip={providerChildrenTooltip}
-          expanded={providerChildrenExpanded}
-          controlsId={providerChildrenOutlineId}
+          label={childrenSummary.disclosureLabel}
+          tooltip={childrenSummary.tooltip}
+          expanded={childrenSummary.expanded}
+          controlsId={childrenSummary.outlineId}
           onClearPreview={clearPreview}
-          onToggle={() => setProviderChildrenExpanded((expanded) => !expanded)}
+          onToggle={childrenSummary.toggleExpanded}
         />
       )}
 
@@ -1164,7 +1140,7 @@ function SessionListItemRow({
                   data-session-list-item__title
                   {...titleTooltipAttributes}
                 >
-                  {isStarred && <StarIcon filled size={12} />}
+                  {isStarred && <SessionStarIcon filled size={12} />}
                   {showCardThinkingIndicator && (
                     <SessionProviderPhaseMark
                       phase={isNewSession ? undefined : providerPhase?.phase}
@@ -1289,7 +1265,7 @@ function SessionListItemRow({
                   projectId={projectId}
                   sessionId={sessionId}
                   providerChildren={providerChildren}
-                  label={providerChildrenLabel}
+                  label={childrenSummary.listLabel}
                   onSelectCard={
                     isSelectionMode && onSelect
                       ? (shiftKey) => onSelect(sessionId, !isSelected, shiftKey)
@@ -1303,7 +1279,7 @@ function SessionListItemRow({
                 className={styles.sessionListItemTitleRow}
                 data-session-list-item__title-row
               >
-                {isStarred && <StarIcon filled />}
+                {isStarred && <SessionStarIcon filled />}
                 <span
                   className={styles.sessionListItemTitleText}
                   data-session-list-item__title-text
@@ -1434,17 +1410,22 @@ function SessionListItemRow({
       </span>
 
       {mode === "compact" &&
-        providerChildren.length > 0 &&
-        providerChildrenExpanded && (
-          <SessionProviderChildrenOutline
-            id={providerChildrenOutlineId}
+        childrenSummary.hasChildren &&
+        childrenSummary.expanded && (
+          <SessionChildrenOutline
+            id={childrenSummary.outlineId}
             basePath={basePath}
             projectId={projectId}
             sessionId={sessionId}
             providerChildren={providerChildren}
-            label={providerChildrenLabel}
+            createdChildren={createdChildren}
+            activeNestedSessionId={activeNestedSessionId}
+            activeProviderChildId={activeProviderChildId}
+            label={childrenSummary.listLabel}
             onClearPreview={clearPreview}
             onNavigate={onNavigate}
+            onSessionNavigate={onSessionNavigate}
+            onOpenNewTab={openInNewTab}
           />
         )}
 

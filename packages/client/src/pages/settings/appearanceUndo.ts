@@ -1,4 +1,4 @@
-interface UndoEntry {
+export interface UndoEntry {
   value: unknown;
   restore: (value: unknown) => void;
 }

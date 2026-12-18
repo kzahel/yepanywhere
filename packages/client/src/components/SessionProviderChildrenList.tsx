@@ -1,12 +1,8 @@
-import { useMemo } from "react";
-import { Link } from "react-router-dom";
 import { useI18n } from "../i18n";
 import {
-  providerChildActivityLevels,
   providerChildSessionHref,
   providerChildTitle,
 } from "../lib/providerChildSessions";
-import { formatBriefAge } from "../lib/sessionAge";
 import type { ProviderChildSessionSummary } from "../types";
 import { ProviderChildNavTarget } from "./ProviderChildNavTarget";
 import styles from "./SessionListItem.module.css";
@@ -138,106 +134,5 @@ export function SessionProviderChildrenCards({
         </span>
       ))}
     </span>
-  );
-}
-
-interface ProviderChildrenOutlineProps {
-  id: string;
-  basePath: string;
-  projectId: string;
-  sessionId: string;
-  providerChildren: readonly ProviderChildSessionSummary[];
-  label: string;
-  onClearPreview: () => void;
-  onNavigate?: () => void;
-}
-
-export function SessionProviderChildrenOutline({
-  id,
-  basePath,
-  projectId,
-  sessionId,
-  providerChildren,
-  label,
-  onClearPreview,
-  onNavigate,
-}: ProviderChildrenOutlineProps) {
-  const { t } = useI18n();
-  const providerChildActivity = useMemo(
-    () => providerChildActivityLevels(providerChildren),
-    [providerChildren],
-  );
-
-  return (
-    <ul
-      id={id}
-      className={styles.providerChildrenOutline}
-      aria-label={label}
-      onPointerEnter={(event) => {
-        event.stopPropagation();
-        onClearPreview();
-      }}
-    >
-      {providerChildren.map((child) => {
-        const childTitle = providerChildTitle(
-          child,
-          t("providerChildFallback"),
-        );
-        const activityLevel = providerChildActivity.get(child.id) ?? "older";
-        const activityAge = formatBriefAge(child.updatedAt);
-        return (
-          <li key={child.id} className={styles.providerChildrenOutlineItem}>
-            <Link
-              to={providerChildSessionHref(
-                basePath,
-                projectId,
-                sessionId,
-                child.id,
-              )}
-              className={styles.providerChildrenOutlineLink}
-              title={
-                activityAge
-                  ? `${childTitle} — ${t("providerChildActivityAge", {
-                      age: activityAge,
-                    })}`
-                  : childTitle
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                if (
-                  !event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  onNavigate?.();
-                }
-              }}
-              onAuxClick={(event) => event.stopPropagation()}
-            >
-              <span
-                className={`${styles.providerChildrenActivity} ${
-                  activityLevel === "latest"
-                    ? styles.providerChildrenActivityLatest
-                    : activityLevel === "recent"
-                      ? styles.providerChildrenActivityRecent
-                      : ""
-                }`}
-                data-activity={activityLevel}
-                aria-hidden
-              />
-              <span className={styles.providerChildrenOutlineTitle}>
-                {childTitle}
-              </span>
-              {child.agentType && child.agentType !== childTitle && (
-                <span className={styles.providerChildrenOutlineType}>
-                  {child.agentType}
-                </span>
-              )}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

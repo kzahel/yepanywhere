@@ -15,6 +15,7 @@ describe("browser settings backup", () => {
     localStorage.setItem(UI_KEYS.theme, "verydark");
     localStorage.setItem(UI_KEYS.sidebarMinimized, "true");
     localStorage.setItem(UI_KEYS.sidebarSpacing, "compact");
+    localStorage.setItem(UI_KEYS.sidebarNestCreatedSessionsEnabled, "true");
     localStorage.setItem(UI_KEYS.userTurnFontSizeOffset, "2.5");
     localStorage.setItem(UI_KEYS.sourceControlCleanLanding, "latest-commit");
     localStorage.setItem(UI_KEYS.tooltipMode, "native");
@@ -39,6 +40,7 @@ describe("browser settings backup", () => {
       [UI_KEYS.theme]: "verydark",
       [UI_KEYS.sidebarMinimized]: "true",
       [UI_KEYS.sidebarSpacing]: "compact",
+      [UI_KEYS.sidebarNestCreatedSessionsEnabled]: "true",
       [UI_KEYS.userTurnFontSizeOffset]: "2.5",
       [UI_KEYS.sourceControlCleanLanding]: "latest-commit",
       [UI_KEYS.tooltipMode]: "native",

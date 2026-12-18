@@ -513,92 +513,6 @@
   transform: rotate(90deg);
 }
 
-/*
- * The outline is a dense sub-list, not a second session list: rows sit flush
- * against each other and the indent is only deep enough to read as nested.
- * The left padding is the gutter the per-row activity rail occupies.
- */
-.providerChildrenOutline {
-  display: flex;
-  min-width: 0;
-  flex: 0 0 100%;
-  flex-direction: column;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 0.75ch 2px calc(0.5rem + 1ch);
-  list-style: none;
-}
-
-.providerChildrenOutlineItem {
-  min-width: 0;
-}
-
-.providerChildrenOutlineLink {
-  display: flex;
-  min-width: 0;
-  min-height: max(20px, calc(var(--sidebar-row-min-height, 34px) - 10px));
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2) 0 0;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  line-height: var(--sidebar-row-line-height, 1.2);
-  text-decoration: none;
-}
-
-.providerChildrenOutlineLink:hover,
-.providerChildrenOutlineLink:focus-visible {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  outline: none;
-}
-
-/*
- * Activity rail. Sits at the indent boundary so the column of markers reads
- * as the nesting guide and the recency cue at once. Levels are relative to
- * the freshest sibling (see providerChildActivityLevels), so the rail is
- * stable between renders and needs no clock.
- *
- * The ramp is prominence, not hue: the sidebar's green already means unread,
- * and a second green here would read as a second unread signal.
- */
-.providerChildrenActivity {
-  width: 3px;
-  height: 0.85em;
-  flex: 0 0 3px;
-  margin-right: 1px;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
-}
-
-.providerChildrenActivityRecent {
-  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
-}
-
-.providerChildrenActivityLatest {
-  height: 1.15em;
-  background: var(--text-primary);
-}
-
-.providerChildrenOutlineTitle {
-  font-family: var(--font-title);
-  overflow: hidden;
-  min-width: 0;
-  flex: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.providerChildrenOutlineType {
-  overflow: hidden;
-  max-width: 42%;
-  flex-shrink: 0;
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 @media (pointer: coarse) {
   .compactWithProviderChildren .sessionListItemMenu {
     height: 40px;
@@ -609,11 +523,6 @@
 
   .providerChildrenDisclosure {
     min-height: 40px;
-  }
-
-  /* Child rows stay tappable even though the outline is otherwise dense. */
-  .providerChildrenOutlineLink {
-    min-height: 32px;
   }
 }
 

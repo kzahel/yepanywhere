@@ -54,7 +54,7 @@ function compareDuplicateRepresentative(
  * also visible in this section.
  */
 export function groupSidebarDuplicateSessions<T extends GlobalSessionItem>(
-  sessions: T[],
+  sessions: readonly T[],
   currentSessionId: string | undefined,
   projectQueuedSessionIds: ReadonlySet<string>,
 ): { visible: T[]; hidden: T[] } {

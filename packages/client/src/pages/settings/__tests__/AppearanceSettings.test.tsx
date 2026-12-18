@@ -396,4 +396,29 @@ describe("AppearanceSettings", () => {
       "true",
     );
   });
+
+  it("defaults sidebar created-session nesting off right beside duplicate hiding", () => {
+    renderAppearanceSettings();
+    const duplicateToggle = screen.getByRole<HTMLInputElement>("switch", {
+      name: "Hide Duplicate Sidebar Sessions",
+    });
+    const nestToggle = screen.getByRole<HTMLInputElement>("switch", {
+      name: "Nest created sessions under their creator",
+    });
+
+    expect(nestToggle.checked).toBe(false);
+    expect(
+      nestToggle.closest("[data-settings-item]")?.previousElementSibling,
+    ).toBe(duplicateToggle.closest("[data-settings-item]"));
+
+    fireEvent.click(nestToggle);
+    expect(
+      localStorage.getItem(UI_KEYS.sidebarNestCreatedSessionsEnabled),
+    ).toBe("true");
+
+    fireEvent.click(nestToggle);
+    expect(
+      localStorage.getItem(UI_KEYS.sidebarNestCreatedSessionsEnabled),
+    ).toBe("false");
+  });
 });

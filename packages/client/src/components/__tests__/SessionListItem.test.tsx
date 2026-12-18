@@ -1651,4 +1651,156 @@ describe("SessionListItem links", () => {
       observe.mockRestore();
     }
   });
+
+  it("renders unified v0 created children and native subagents with collapsed status pill, auto-expand, and navigation", () => {
+    const onNavigate = vi.fn();
+    const onSessionNavigate = vi.fn();
+
+    const makeCreatedChild = (
+      id: string,
+      title: string,
+      overrides: Record<string, unknown> = {},
+    ) => ({
+      id,
+      projectId: "project-1",
+      projectName: "Repo",
+      title,
+      updatedAt: "2026-12-18T12:00:00.000Z",
+      ownership: { owner: "none" as const },
+      provider: "codex" as const,
+      ...overrides,
+    });
+
+    const { rerender } = render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/"]}>
+          <LocationProbe />
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <ul>
+                  <SessionListItem
+                    sessionId="session-parent"
+                    projectId="project-1"
+                    projectName="Repo"
+                    showProjectName
+                    title="Supervisor"
+                    provider="claude"
+                    mode="compact"
+                    onNavigate={onNavigate}
+                    onSessionNavigate={onSessionNavigate}
+                    createdChildren={[
+                      makeCreatedChild("child-appr", "Approve migration", {
+                        pendingInputType: "tool-approval",
+                        provider: "claude",
+                      }),
+                      makeCreatedChild("child-wait", "Wait on tests", {
+                        activity: "in-turn",
+                        providerPhase: { phase: "waiting", workCount: 1 },
+                        provider: "codex",
+                      }),
+                      makeCreatedChild("child-run", "Generate patch", {
+                        activity: "in-turn",
+                        provider: "antigravity",
+                      }),
+                      makeCreatedChild("child-unread", "Completed audit", {
+                        hasUnread: true,
+                        provider: "codex",
+                      }),
+                    ]}
+                    providerChildren={[
+                      {
+                        id: "native-1",
+                        parentSessionId: "session-parent",
+                        title: "Inspect routes",
+                        updatedAt: "2026-12-18T11:50:00.000Z",
+                      },
+                    ]}
+                  />
+                </ul>
+              }
+            />
+            <Route
+              path="/projects/:projectId/sessions/:sessionId"
+              element={<div>opened v0 child</div>}
+            />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    // Collapsed by default: trailing pill reports attention/active children (3 alive of 5 total).
+    const collapsedIndicator = screen.getByRole("img", {
+      name: "1 subagent needs input (5 total)",
+    });
+    expect(collapsedIndicator.textContent).toBe("3");
+
+    // Expanding hides the collapsed indicator and reveals both v0 and native rows.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show subagents for Supervisor" }),
+    );
+    expect(
+      screen.queryByRole("img", { name: "1 subagent needs input (5 total)" }),
+    ).toBeNull();
+    expect(screen.getByRole("img", { name: "Needs approval" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Waiting on work" })).toBeTruthy();
+    expect(screen.getByText("Agy")).toBeTruthy();
+    expect(screen.getByText("Claude")).toBeTruthy();
+    expect(screen.getAllByText("Codex").length).toBe(2);
+    expect(screen.getByText("Subagent")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /Completed audit/ })
+        .querySelector('[data-activity="unread"]'),
+    ).toBeTruthy();
+
+    // Clicking a v0 created child navigates to its independent session URL.
+    fireEvent.click(screen.getByRole("link", { name: /Generate patch/ }));
+    expect(screen.getByText("opened v0 child")).toBeTruthy();
+    expect(screen.getByLabelText("location").textContent).toBe(
+      "/projects/project-1/sessions/child-run",
+    );
+    expect(onSessionNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "project-1",
+        sessionId: "child-run",
+      }),
+    );
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+
+    // Auto-expand & current highlight when activeNestedSessionId matches a child,
+    // plus muted count when collapsed with 0 alive children.
+    rerender(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={["/projects/project-1/sessions/child-idle"]}
+        >
+          <ul>
+            <SessionListItem
+              sessionId="session-idle-parent"
+              projectId="project-1"
+              title="Idle parent"
+              provider="claude"
+              mode="compact"
+              activeNestedSessionId="child-idle"
+              createdChildren={[makeCreatedChild("child-idle", "Idle child")]}
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const activeChildLink = screen.getByRole("link", { name: /Idle child/ });
+    expect(activeChildLink.getAttribute("aria-current")).toBe("page");
+
+    // Manual collapse still works while viewing an active child, revealing muted count.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide subagents for Idle parent" }),
+    );
+    expect(screen.queryByRole("link", { name: /Idle child/ })).toBeNull();
+    expect(screen.getByRole("img", { name: "1 subagent" }).textContent).toBe(
+      "1",
+    );
+  });
 });
