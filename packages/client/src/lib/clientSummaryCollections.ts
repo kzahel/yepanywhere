@@ -493,3 +493,70 @@ export function pickSessionCollectionContentFields(
     providerChildren: source.providerChildren,
   };
 }
+
+type SessionEntities = Map<string, SessionCollectionRecord>;
+type CreatorIndex = Map<string, Set<string>>;
+
+const sessionCreators = new WeakMap<
+  ReadonlyMap<string, SessionCollectionRecord>,
+  { index: CreatorIndex; edited?: Set<string> }
+>();
+
+function updateCreatorIndex(
+  entities: SessionEntities,
+  id: string,
+  before: string | undefined,
+  after?: string,
+) {
+  if (before === after) return;
+  const previous = sessionCreators.get(entities);
+  const index = previous?.edited ? previous.index : new Map(previous?.index);
+  const edited = previous?.edited ?? new Set<string>();
+  const update = (creator: string, add: boolean) => {
+    const current = index.get(creator);
+    const ids = edited.has(creator) && current ? current : new Set(current);
+    edited.add(creator);
+    if (add) ids.add(id);
+    else ids.delete(id);
+    if (ids.size) index.set(creator, ids);
+    else index.delete(creator);
+  };
+  if (before) update(before, false);
+  if (after) update(after, true);
+  sessionCreators.set(entities, { index, edited });
+}
+
+/**
+ * Session entity copies share the creator index until a relationship changes.
+ * Reducers only write to a fresh map; reads never scan the session catalog.
+ */
+export const sessionCollectionEntities = {
+  copy(
+    entities: ReadonlyMap<string, SessionCollectionRecord>,
+  ): SessionEntities {
+    const next = new Map(entities);
+    const previous = sessionCreators.get(entities);
+    if (previous?.index.size)
+      sessionCreators.set(next, { index: previous.index });
+    return next;
+  },
+  set(entities: SessionEntities, record: SessionCollectionRecord) {
+    updateCreatorIndex(
+      entities,
+      record.id,
+      entities.get(record.id)?.createdBySessionId,
+      record.createdBySessionId,
+    );
+    entities.set(record.id, record);
+  },
+  delete(entities: SessionEntities, id: string) {
+    updateCreatorIndex(entities, id, entities.get(id)?.createdBySessionId);
+    entities.delete(id);
+  },
+  createdBy(
+    entities: ReadonlyMap<string, SessionCollectionRecord>,
+    creatorId: string,
+  ): ReadonlySet<string> | undefined {
+    return sessionCreators.get(entities)?.index.get(creatorId);
+  },
+};

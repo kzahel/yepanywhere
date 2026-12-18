@@ -11,6 +11,7 @@ const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
   "base64url",
 );
 const sessionId = "mock-session-001";
+const workerId = "v0-test-worker";
 test.use({ serviceWorkers: "block" });
 
 for (const viewport of [
@@ -22,6 +23,10 @@ for (const viewport of [
     baseURL,
   }, testInfo) => {
     await page.setViewportSize(viewport);
+    if (viewport.name === "phone") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    }
     const timestamp = "2026-11-04T00:00:00.000Z";
     const messages = Array.from({ length: 160 }, (_, index) => ({
       uuid: `relationship-message-${index}`,
@@ -32,6 +37,99 @@ for (const viewport of [
         content: `Relationship test turn ${index}. ${"Persist the original transcript. ".repeat(8)}`,
       },
     }));
+    const parent = {
+      id: sessionId,
+      projectId,
+      projectName: "mockproject",
+      provider: "codex",
+      title: "Durable relationships",
+      customTitle: "Durable relationships",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      messageCount: messages.length,
+      ownership: { owner: "none" },
+    };
+    const worker = {
+      id: workerId,
+      projectId,
+      projectName: "mockproject",
+      provider: "codex",
+      model: "gpt-5.4",
+      title: "Inspect the release notes and check the retry behavior",
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+      messageCount: 0,
+      ownership: { owner: "self", processId: "worker-process" },
+      createdBySessionId: sessionId,
+      activity: "waiting-input",
+      pendingInputType: "user-question",
+    };
+    await page.route(/\/api\/sessions(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          sessions: [
+            worker,
+            parent,
+            ...Array.from({ length: 200 }, (_, i) => ({
+              id: `other-session-${i}`,
+              projectId,
+              projectName: "mockproject",
+              provider: "codex",
+              title: `Unrelated session ${i}`,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              messageCount: 1,
+              ownership: { owner: "none" },
+            })),
+          ],
+          hasMore: false,
+          projects: [{ id: projectId, name: "mockproject" }],
+          stats: {
+            totalCount: 202,
+            unreadCount: 0,
+            starredCount: 0,
+            archivedCount: 0,
+            providerCounts: { codex: 202 },
+            executorCounts: { local: 202 },
+          },
+        },
+      }),
+    );
+    await page.route("**/api/processes?includeTerminated=true", (route) =>
+      route.fulfill({
+        json: {
+          processes: [
+            {
+              id: "worker-process",
+              sessionId: workerId,
+              sessionTitle: worker.title,
+              projectId,
+              projectName: "mockproject",
+              state: "waiting-input",
+              startedAt: worker.createdAt,
+              queueDepth: 0,
+              model: worker.model,
+              provider: worker.provider,
+            },
+          ],
+          terminatedProcesses: [],
+        },
+      }),
+    );
+    await page.route(
+      new RegExp(
+        `/api/projects/[^/]+/sessions/${workerId}(?:/metadata)?(?:\\?|$)`,
+      ),
+      (route) =>
+        route.fulfill({
+          json: {
+            session: { ...worker, ownership: { owner: "none" } },
+            messages: [],
+            ownership: { owner: "none" },
+            pendingInputRequest: null,
+          },
+        }),
+    );
     let published = false,
       transcriptReads = 0,
       metadataReads = 0;
@@ -40,6 +138,7 @@ for (const viewport of [
         id: "late-child",
         parentSessionId: sessionId,
         title: "Durable reviewer",
+        agentType: "Explore",
         updatedAt: timestamp,
       },
     ];
@@ -56,14 +155,7 @@ for (const viewport of [
         return route.fulfill({
           json: {
             session: {
-              id: sessionId,
-              projectId,
-              provider: "codex",
-              title: "Durable relationships",
-              createdAt: timestamp,
-              updatedAt: timestamp,
-              messageCount: messages.length,
-              ownership: { owner: "none" },
+              ...parent,
               ...(published ? { providerChildren: children } : {}),
             },
             ...(metadata
@@ -92,21 +184,28 @@ for (const viewport of [
         );
         if (message.type === "subscribe" && message.channel === "activity") {
           let eventId = 0;
-          listeners.push(() =>
-            socket.send(
-              JSON.stringify({
-                type: "event",
-                subscriptionId: message.subscriptionId,
-                eventId: `relationship-${eventId++}`,
-                eventType: "session-metadata-changed",
-                data: {
-                  type: "session-metadata-changed",
-                  sessionId,
-                  timestamp,
-                },
-              }),
-            ),
-          );
+          listeners.push(() => {
+            for (const data of [
+              { type: "session-metadata-changed", sessionId, timestamp },
+              {
+                type: "session-updated",
+                projectId,
+                sessionId: `other-session-${eventId % 200}`,
+                messageCount: eventId,
+                timestamp: new Date().toISOString(),
+              },
+            ]) {
+              socket.send(
+                JSON.stringify({
+                  type: "event",
+                  subscriptionId: message.subscriptionId,
+                  eventId: `relationship-${eventId++}`,
+                  eventType: data.type,
+                  data,
+                }),
+              );
+            }
+          });
         }
         upstream.send(wire);
       });
@@ -114,6 +213,12 @@ for (const viewport of [
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
     const composer = page.locator("[data-composer-input]");
     await expect(composer).toBeVisible();
+    const field = await composer.elementHandle();
+    await expect(
+      page.getByRole("button", {
+        name: /Subagent Codex · Inspect the release notes/,
+      }),
+    ).toBeVisible();
     await expect.poll(() => listeners.length).toBeGreaterThan(0);
     const main = page.getByRole("main");
     const transcript = main.getByText(/Relationship test turn 159\./);
@@ -173,9 +278,15 @@ for (const viewport of [
         )
         .toBe(draft);
     }
-    // The parent page no longer shows a header count for provider children;
-    // the published metadata read is the evidence that publication arrived.
     await expect.poll(() => metadataReads).toBeGreaterThan(0);
+    const summary = page.getByRole("button", {
+      name: /Subagents 1 active · 1 done 1 approval/,
+    });
+    await expect(summary).toBeVisible();
+    await expect(composer).toBeFocused();
+    expect(
+      await field!.evaluate((element) => element === document.activeElement),
+    ).toBe(true);
     expect(transcriptReads).toBe(readsBeforePublication);
     expect(await node!.evaluate((element) => element.isConnected)).toBe(true);
     const acks = await composer.evaluate(
@@ -194,17 +305,50 @@ for (const viewport of [
       acks,
       slowest,
     );
-    // Diagnostics above record 100 ms target misses; shared CI gates on the
-    // documented ceiling.
-    expect(slowest).toBeLessThan(typingAckLimitMs);
     console.log(
       `Relationship typing: ${acks.length} keys, browser maximum ${slowest.toFixed(1)} ms; controller wall maximum ${Math.max(...delays).toFixed(1)} ms`,
     );
     await expect(composer).toHaveValue(draft);
-    await recordUiCapture(
-      page,
-      `durable-relationships-${viewport.name}`,
-      viewport,
+    await summary.click();
+    const rail = page.getByRole("region", { name: "Subagents" });
+    await expect(rail.getByText("Question needs an answer")).toBeVisible();
+    await rail.getByRole("button", { name: "1 finished" }).click();
+    await expect(
+      rail.getByRole("link", { name: /^Durable reviewer/ }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/${projectId}/sessions/${sessionId}/agents/late-child`,
     );
+    const workerLink = rail.getByRole("link", {
+      name: /^Inspect the release notes/,
+    });
+    const newTab = rail.getByRole("link", {
+      name: /^Open Inspect the release notes/,
+    });
+    if (viewport.name === "phone") {
+      await expect(newTab).toBeHidden();
+      expect((await workerLink.boundingBox())?.height).toBeGreaterThanOrEqual(
+        44,
+      );
+    } else {
+      await expect(newTab).toBeVisible();
+    }
+    await page.mouse.move(0, 0);
+    await recordUiCapture(page, `subagents-rail-${viewport.name}`, viewport);
+
+    await workerLink.click();
+    const returnLink = page.getByRole("link", {
+      name: "Created by: Durable relationships",
+    });
+    await expect(returnLink).toHaveAttribute(
+      "href",
+      `/projects/${projectId}/sessions/${sessionId}`,
+    );
+    await expect(page.getByText("v0 session", { exact: true })).toBeVisible();
+    await expect(composer).toBeVisible();
+    await page.mouse.move(0, 0);
+    await recordUiCapture(page, `subagent-creator-${viewport.name}`, viewport);
+    // Preserve the visual evidence even when the input timing gate fails.
+    expect(slowest).toBeLessThan(typingAckLimitMs);
   });
 }

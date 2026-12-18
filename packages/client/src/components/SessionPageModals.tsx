@@ -15,6 +15,7 @@ import { ProjectSessionDefaultsModal } from "./ProjectSessionDefaultsModal";
 import { RestartSessionModal } from "./RestartSessionModal";
 import { SessionRecapModal } from "./SessionRecapModal";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
+import { canReadSessionRelationships } from "../hooks/useSessionRelationships";
 import type { useActingPrincipal } from "../hooks/useActingPrincipal";
 import type { useLongContextEffortGuard } from "../hooks/useLongContextEffortGuard";
 import type { useProject, useProjects } from "../hooks/useProjects";
@@ -240,11 +241,10 @@ export function SessionPageModals({
               <ProcessInfoBody
                 onRelationshipNavigate={() => setShowModelSwitchModal(false)}
                 relationshipProjectId={
-                  creationPrincipalResolved &&
-                  creationPrincipal.superuser &&
-                  serverHasCapability(
+                  canReadSessionRelationships(
+                    creationPrincipalResolved,
+                    creationPrincipal,
                     versionInfo,
-                    SERVER_CAPABILITIES.sessionRelationships,
                   )
                     ? projectId
                     : undefined

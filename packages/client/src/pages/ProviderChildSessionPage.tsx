@@ -6,6 +6,7 @@ import styles from "./ProviderChildSessionPage.module.css";
 import { Link, useParams } from "react-router-dom";
 import { MessageList } from "../components/MessageList";
 import { ProviderBadge } from "../components/ProviderBadge";
+import { SessionParentBar } from "../components/SessionParentBar";
 import { SidebarToggleIcon } from "../components/SidebarLauncher";
 import { ThinkingIndicator } from "../components/ThinkingIndicator";
 import { Badge } from "../components/ui/Badge";
@@ -192,24 +193,19 @@ function ProviderChildSessionView({
           </div>
         </header>
 
-        <div className={styles.parentBar}>
-          <Link to={parentHref} className={styles.parentLink}>
-            <span aria-hidden="true">←</span>
-            <span className={styles.parentLabel}>
-              {t("providerChildSubagentOf")}
-            </span>
-            <span className={styles.parentTitle}>{parentTitle}</span>
-          </Link>
-          <div className={styles.parentBarStatus}>
-            {running && (
-              <ThinkingIndicator
-                variant="pill"
-                label={t("providerChildRunning")}
-              />
-            )}
-            <Badge size="small">{t("providerChildReadOnly")}</Badge>
-          </div>
-        </div>
+        <SessionParentBar
+          href={parentHref}
+          label={t("providerChildSubagentOf")}
+          title={parentTitle}
+        >
+          {running && (
+            <ThinkingIndicator
+              variant="pill"
+              label={t("providerChildRunning")}
+            />
+          )}
+          <Badge size="small">{t("providerChildReadOnly")}</Badge>
+        </SessionParentBar>
 
         <div className={styles.body}>
           <main

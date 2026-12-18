@@ -1,6 +1,15 @@
-import type { SessionRelationshipPage } from "@yep-anywhere/shared";
+import {
+  type ActingPrincipal,
+  SERVER_CAPABILITIES,
+  type SessionRelationshipPage,
+  serverHasCapability,
+} from "@yep-anywhere/shared";
+import type { VersionInfo } from "../api/client";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { createSessionRelationshipsApi } from "../api/sessionRelationshipsClient";
+import {
+  createSessionRelationshipsApi,
+  type SessionCreatorRelationshipDirection,
+} from "../api/sessionRelationshipsClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
@@ -9,7 +18,28 @@ import {
 } from "../lib/clientQueryController";
 import { isCatalogRefreshingEvent } from "../lib/clientQueryRevalidation";
 import { isRemoteClient } from "../lib/connection";
+import { useActingPrincipal } from "./useActingPrincipal";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
+import { useVersion } from "./useVersion";
+
+export function canReadSessionRelationships(
+  resolved: boolean,
+  principal: ActingPrincipal,
+  version: VersionInfo | null,
+): boolean {
+  return (
+    resolved &&
+    principal.superuser &&
+    principal.username === null &&
+    serverHasCapability(version, SERVER_CAPABILITIES.sessionRelationships)
+  );
+}
+
+export function useCanReadSessionRelationships(): boolean {
+  const { resolved, principal } = useActingPrincipal();
+  const { version } = useVersion();
+  return canReadSessionRelationships(resolved, principal, version);
+}
 
 interface Entry {
   page: SessionRelationshipPage | null;
@@ -33,6 +63,13 @@ export function useSessionRelationships(
   projectId: string,
   sessionId: string,
   cursor?: string,
+  {
+    enabled = true,
+    creatorDirection,
+  }: {
+    enabled?: boolean;
+    creatorDirection?: SessionCreatorRelationshipDirection;
+  } = {},
 ) {
   const runtime = useCurrentSourceRuntime();
   const { sourceKey } = runtime;
@@ -52,12 +89,14 @@ export function useSessionRelationships(
         projectId,
         sessionId,
         cursor: cursor ?? null,
+        creatorDirection: creatorDirection ?? null,
       }),
-    [projectId, sessionId, cursor],
+    [projectId, sessionId, cursor, creatorDirection],
   );
   const entryKey = JSON.stringify([sourceKey, key]);
   const subscribe = useCallback(
     (listener: () => void) => {
+      if (!enabled) return () => {};
       let entry = entries.get(entryKey);
       if (!entry) {
         entry = {
@@ -76,21 +115,22 @@ export function useSessionRelationships(
         entry.lifetime.abort();
       };
     },
-    [entryKey, key, sourceKey],
+    [enabled, entryKey, key, sourceKey],
   );
   const snapshot = useCallback(
-    () => entries.get(entryKey)?.page ?? null,
-    [entryKey],
+    () => (enabled ? (entries.get(entryKey)?.page ?? null) : null),
+    [enabled, entryKey],
   );
   const page = useSyncExternalStore(subscribe, snapshot, () => null);
   const query = useRetainedClientQuery({
     sourceKey,
     key,
+    enabled,
     ready,
     hasData: page !== null,
     // Page one follows accepted-fact notifications. Later pages deliberately
     // remain a keyset view until the user refreshes from the beginning.
-    revalidateOn: cursor ? NO_EVENTS : EVENTS,
+    revalidateOn: cursor || creatorDirection ? NO_EVENTS : EVENTS,
     shouldRevalidateEvent: (event) => !isCatalogRefreshingEvent(event),
     fetcher: async () => {
       const entry = entries.get(entryKey);
@@ -101,6 +141,7 @@ export function useSessionRelationships(
           sessionId,
           cursor,
           entry.lifetime.signal,
+          creatorDirection,
         ),
         entry,
       };

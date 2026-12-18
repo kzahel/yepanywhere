@@ -58,6 +58,7 @@ import {
   selectStarredSessionRecords,
   selectStarredSessionRecordsFromRecords,
 } from "../clientSummaryQueries";
+import { sessionCollectionEntities } from "../clientSummaryCollections";
 import { sessionCollectionRecordToGlobalSessionItem } from "../sessionCollectionRecords";
 
 const PROJECT_ID = "project-1" as UrlProjectId;
@@ -2931,6 +2932,7 @@ it("keeps a durable creator through omitting rows, remaps and list projection", 
     ],
     100,
   );
+  const beforeRemap = state.sessions.entities;
   // A fresher projection without the operator-only field is not a clear.
   state = snapshot(
     state,
@@ -2942,6 +2944,22 @@ it("keeps a durable creator through omitting rows, remaps and list projection", 
   state = remap(state, "temporary-parent", "canonical-parent");
   state = snapshot(state, [globalSession("canonical-child")], 300);
   state = remap(state, "temporary-child", "canonical-child");
+
+  expect(
+    sessionCollectionEntities.createdBy(beforeRemap, "temporary-parent"),
+  ).toEqual(new Set(["temporary-child"]));
+  expect(
+    sessionCollectionEntities.createdBy(
+      state.sessions.entities,
+      "temporary-parent",
+    ),
+  ).toBeUndefined();
+  expect(
+    sessionCollectionEntities.createdBy(
+      state.sessions.entities,
+      "canonical-parent",
+    ),
+  ).toEqual(new Set(["canonical-child"]));
 
   const record = selectSessionCollectionRecord(state, "canonical-child");
   expect(record?.createdBySessionId).toBe("canonical-parent");

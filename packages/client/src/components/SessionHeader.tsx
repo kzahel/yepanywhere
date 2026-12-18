@@ -20,6 +20,7 @@ import {
 import { SessionRenameEditor } from "./SessionRenameEditor";
 import { SessionRouterAccountChip } from "./SessionRouterAccountChip";
 import { SessionAppAction } from "./SessionRightPane";
+import { SessionCreatorBar } from "./SessionCreatorBar";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
 import { Menu, MenuGroup, MenuItem } from "./ui/Menu";
@@ -985,6 +986,14 @@ export function SessionHeader({
           )}
         </div>
       </div>
+      {session?.createdBySessionId && (
+        <SessionCreatorBar
+          basePath={basePath}
+          projectId={projectId}
+          sessionId={actualSessionId}
+          creatorId={session.createdBySessionId}
+        />
+      )}
     </header>
   );
 }

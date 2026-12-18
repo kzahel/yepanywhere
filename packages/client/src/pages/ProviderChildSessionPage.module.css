@@ -16,57 +16,6 @@
 /* Parent return bar: one compact row directly under the session header.
    It stacks above the header's transcript fade, which would otherwise wash
    out the bar it overlaps. */
-.parentBar {
-  position: relative;
-  z-index: 11;
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 32px;
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.parentLink {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--link-color);
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.parentLabel {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-  font-weight: 400;
-}
-
-.parentTitle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.parentLink:hover .parentTitle,
-.parentLink:focus-visible .parentTitle {
-  text-decoration: underline;
-}
-
-.parentBarStatus {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 /* Transcript above, read-only footer where the composer would sit. */
 .body {
   display: flex;
@@ -141,17 +90,12 @@
 }
 
 @media (pointer: coarse) {
-  .parentLink,
   .openParent {
     min-height: 44px;
   }
 }
 
 @media (width <= 600px) {
-  .parentBar {
-    padding-inline: var(--space-2);
-  }
-
   .footer {
     padding: 0 2px calc(0.5rem - 1px);
   }

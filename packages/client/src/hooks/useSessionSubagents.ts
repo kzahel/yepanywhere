@@ -1,0 +1,313 @@
+import type {
+  AgentActivity,
+  PendingInputType,
+  ProviderChildSessionSummary,
+  ProviderName,
+  SessionRelationshipPage,
+} from "@yep-anywhere/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
+import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
+import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
+import {
+  firstDefinedProviderChildren,
+  providerChildActivityDeadline,
+  providerChildSessionHref,
+} from "../lib/providerChildSessions";
+import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
+import {
+  useCanReadSessionRelationships,
+  useSessionRelationships,
+} from "./useSessionRelationships";
+
+export interface SessionSubagentsOptions {
+  projectId: string;
+  sessionId: string;
+  basePath: string;
+  providerChildrenFromSession?: ProviderChildSessionSummary[];
+  processState: AgentActivity | null | undefined;
+}
+
+type SubagentStatus =
+  | "generating"
+  | "waiting"
+  | "waiting-input"
+  | "background"
+  | "finished";
+
+interface SubagentDetails {
+  id: string;
+  href: string;
+  title?: string;
+  updatedAt?: string;
+  status: SubagentStatus;
+}
+
+export type SessionSubagent = SubagentDetails &
+  (
+    | {
+        kind: "created_session";
+        provider?: ProviderName;
+        model?: string;
+        pendingInputType?: PendingInputType;
+        unread: boolean;
+      }
+    | {
+        kind: "provider_child";
+        agentType?: string;
+        pendingInputType?: undefined;
+        unread?: undefined;
+      }
+  );
+
+function sessionHref(basePath: string, projectId: string, sessionId: string) {
+  return `${basePath.replace(/\/$/, "")}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;
+}
+
+interface CreatedSessionRelationship {
+  projectId: string;
+  provider: ProviderName;
+  title?: string;
+  updatedAt?: string;
+}
+
+function relationshipChildren(
+  page: SessionRelationshipPage | null,
+  sessionId: string,
+) {
+  const children = new Map<string, CreatedSessionRelationship>();
+  for (const { type, source, target, evidence } of page?.relationships ?? []) {
+    if (
+      type !== "created_session" ||
+      source.kind !== "session" ||
+      source.sessionId !== sessionId ||
+      target.kind !== "session" ||
+      target.sessionId === sessionId ||
+      target.serverId !== source.serverId
+    )
+      continue;
+
+    const proof = evidence.reduce<(typeof evidence)[number] | undefined>(
+      (latest, entry) =>
+        entry.trust === "local-authenticated" &&
+        (!latest || entry.observedAt > latest.observedAt)
+          ? entry
+          : latest,
+      undefined,
+    );
+    if (!proof) continue;
+    children.set(target.sessionId, {
+      projectId: target.projectId,
+      provider: target.provider,
+      title: proof.title,
+      updatedAt: proof.sourceTimestamp ?? proof.observedAt,
+    });
+  }
+  return children;
+}
+
+function timestamp(value: string | undefined): number {
+  return (value && Date.parse(value)) || 0;
+}
+
+function createdSubagent(
+  id: string,
+  record: SessionCollectionRecord | undefined,
+  process: ProcessInfo | undefined,
+  processObservedAt: number | undefined,
+  relationship: CreatedSessionRelationship | undefined,
+  basePath: string,
+): SessionSubagent | undefined {
+  const projectId =
+    record?.projectId ?? process?.projectId ?? relationship?.projectId;
+  if (!projectId) return undefined;
+
+  // The activity stream can report a transition before the process query settles.
+  const useRecordState =
+    (record?.lifecycleObservedAt ?? 0) > (processObservedAt ?? 0);
+  const owned =
+    useRecordState && record?.ownership
+      ? record.ownership.owner === "self"
+      : Boolean(process);
+  const activity = useRecordState
+    ? (record?.activity ?? process?.state)
+    : process?.state;
+  const pendingInputType = owned
+    ? activity === "waiting-input"
+      ? (record?.pendingInputType ?? "tool-approval")
+      : useRecordState
+        ? record?.pendingInputType
+        : undefined
+    : undefined;
+  const liveness = process?.liveness;
+  const retention = liveness?.providerRetention;
+  let status: SubagentStatus = "finished";
+  if (owned) {
+    if (pendingInputType) {
+      status = "waiting-input";
+    } else if (
+      liveness?.state === "idle" &&
+      retention?.retained &&
+      (!useRecordState || activity === "in-turn")
+    ) {
+      status = "background";
+    } else if (activity === "in-turn") {
+      status = retention?.foregroundWaits?.length ? "waiting" : "generating";
+    }
+  }
+
+  const updatedAt = [
+    record?.updatedAt,
+    liveness?.lastStateChangeAt ?? undefined,
+    liveness?.lastProviderMessageAt ?? undefined,
+    process?.startedAt,
+  ].reduce<string | undefined>(
+    (latest, candidate) =>
+      timestamp(candidate) > timestamp(latest) ? candidate : latest,
+    relationship?.updatedAt,
+  );
+  return {
+    kind: "created_session",
+    id,
+    href: sessionHref(basePath, projectId, id),
+    title:
+      record?.customTitle ||
+      record?.title ||
+      process?.sessionTitle ||
+      relationship?.title,
+    provider: process?.provider ?? record?.provider ?? relationship?.provider,
+    model: process?.model ?? record?.model,
+    updatedAt,
+    pendingInputType,
+    status,
+    unread: record?.hasUnread === true,
+  };
+}
+
+function useNativeSubagents(
+  children: readonly ProviderChildSessionSummary[],
+  { basePath, projectId, sessionId, processState }: SessionSubagentsOptions,
+): SessionSubagent[] {
+  const [lastExpiry, setLastExpiry] = useState(0);
+  const { rows, nextExpiry } = useMemo(() => {
+    const now = Math.max(lastExpiry, Date.now());
+    let nextExpiry = Infinity;
+    const rows: SessionSubagent[] = children.map((child) => {
+      const expiry = providerChildActivityDeadline(child);
+      const active = processState === "in-turn" && now < expiry;
+      if (active) nextExpiry = Math.min(nextExpiry, expiry);
+      return {
+        kind: "provider_child",
+        id: child.id,
+        href: providerChildSessionHref(
+          basePath,
+          projectId,
+          sessionId,
+          child.id,
+        ),
+        title: child.title || child.agentType,
+        agentType: child.agentType,
+        updatedAt: child.updatedAt,
+        status: active ? "generating" : "finished",
+      };
+    });
+    return { rows, nextExpiry };
+  }, [basePath, children, lastExpiry, processState, projectId, sessionId]);
+
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry) || nextExpiry <= lastExpiry) return;
+    const timer = setTimeout(
+      () => setLastExpiry(Date.now()),
+      Math.min(Math.max(1, nextExpiry - Date.now()), 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [nextExpiry, lastExpiry]);
+
+  return rows;
+}
+
+export function useSessionSubagents(options: SessionSubagentsOptions) {
+  const { projectId, sessionId, basePath, providerChildrenFromSession } =
+    options;
+  const canReadRelationships = useCanReadSessionRelationships();
+  const { page } = useSessionRelationships(projectId, sessionId, undefined, {
+    enabled: canReadRelationships,
+    creatorDirection: "outgoing",
+  });
+  const relationships = useMemo(
+    () => relationshipChildren(page, sessionId),
+    [page, sessionId],
+  );
+  const relationshipIds = useMemo(
+    () => new Set(relationships.keys()),
+    [relationships],
+  );
+  const records = useCreatedSessionRecords(sessionId, relationshipIds);
+  const children = useMemo(() => {
+    const recordsById = new Map(records.map((record) => [record.id, record]));
+    const ids = new Set([...recordsById.keys(), ...relationshipIds]);
+    return { recordsById, ids };
+  }, [records, relationshipIds]);
+  const select = useCallback(
+    (
+      processes: ReadonlyMap<string, ProcessInfo>,
+      observedAt: number | undefined,
+    ) => {
+      const created: SessionSubagent[] = [];
+      for (const id of children.ids) {
+        const row = createdSubagent(
+          id,
+          children.recordsById.get(id),
+          processes.get(id),
+          observedAt,
+          relationships.get(id),
+          basePath,
+        );
+        if (row) created.push(row);
+      }
+      return {
+        created,
+        native: firstDefinedProviderChildren(
+          processes.get(sessionId)?.providerChildren,
+          providerChildrenFromSession,
+        ),
+      };
+    },
+    [children, relationships, basePath, sessionId, providerChildrenFromSession],
+  );
+  const { created, native } = useSelectedProcesses(
+    select,
+    normalizedJsonEqual,
+    children.ids,
+  );
+  const nativeRows = useNativeSubagents(native, options);
+
+  return useMemo(() => {
+    const active: SessionSubagent[] = [];
+    const inactive: SessionSubagent[] = [];
+    let approvalCount = 0;
+    let unreadInactiveCount = 0;
+    for (const row of [...created, ...nativeRows]) {
+      if (row.pendingInputType || row.status !== "finished") {
+        active.push(row);
+        if (row.pendingInputType) approvalCount++;
+      } else {
+        inactive.push(row);
+        if (row.unread) unreadInactiveCount++;
+      }
+    }
+    const laterFirst = (a: SessionSubagent, b: SessionSubagent) =>
+      timestamp(b.updatedAt) - timestamp(a.updatedAt);
+    active.sort(
+      (a, b) =>
+        Number(Boolean(b.pendingInputType)) -
+          Number(Boolean(a.pendingInputType)) || laterFirst(a, b),
+    );
+    inactive.sort(
+      (a, b) =>
+        Number(Boolean(b.unread)) - Number(Boolean(a.unread)) ||
+        laterFirst(a, b),
+    );
+    return { active, inactive, approvalCount, unreadInactiveCount };
+  }, [created, nativeRows]);
+}

@@ -2,8 +2,6 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* Clears the composer's collapse handle above its edge. */
-  margin-bottom: var(--space-3);
 }
 
 /* One row: the times lead the pill, so its ellipsis drops the label first. */

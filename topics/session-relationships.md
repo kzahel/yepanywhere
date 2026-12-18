@@ -496,7 +496,9 @@ reverse navigation is immediately visible without scrolling past long titles or
 runtime metadata. It adds metadata inside that
 deliberately opened view, with no new default-visible header control or provider
 behavior. Opening the session, sidebar navigation, transcript rendering and
-the model tab issue no relationship request. Older servers and restricted
+the model tab do not acquire the Session Info page. The
+[composer rail and creator return link](provider-child-sessions.md#unified-composer-rail)
+can independently acquire a bounded page filtered to creator relationships. Older servers and restricted
 principals omit this section without an alternate loader or unsupported request;
 ordinary session viewing and independently existing child features continue.
 

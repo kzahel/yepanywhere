@@ -89,6 +89,8 @@ import type {
 import {
   ALL_PROJECTS_QUERY_KEY,
   isNamedSidebarRecord,
+  resolveSessionCollectionId,
+  sessionCollectionEntities,
 } from "./clientSummaryCollections";
 import {
   type DraftPresenceChange,
@@ -638,6 +640,42 @@ export function useSessionCollectionRecord(
   const store = useCurrentClientSummaryStore();
   return useStore(store, (state) =>
     selectSessionCollectionRecord(state, sessionId),
+  );
+}
+
+/**
+ * Read only the indexed creator's children and any canonical ids discovered
+ * through its authorized relationship page.
+ */
+export function useCreatedSessionRecords(
+  creatorId: string,
+  relationshipIds: ReadonlySet<string>,
+) {
+  useClientSummaryActivitySubscription();
+  const store = useCurrentClientSummaryStore();
+  return useStore(
+    store,
+    useShallow((state: ClientSummaryState) => {
+      const creator = resolveSessionCollectionId(state, creatorId);
+      const children = sessionCollectionEntities.createdBy(
+        state.sessions.entities,
+        creator,
+      );
+      const records: SessionCollectionRecord[] = [];
+      if (children) {
+        for (const id of children) {
+          const record = state.sessions.entities.get(id);
+          if (record) records.push(record);
+        }
+      }
+      for (const id of relationshipIds) {
+        const resolved = resolveSessionCollectionId(state, id);
+        if (children?.has(resolved)) continue;
+        const record = state.sessions.entities.get(resolved);
+        if (record) records.push(record);
+      }
+      return records;
+    }),
   );
 }
 

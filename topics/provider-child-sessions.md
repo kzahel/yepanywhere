@@ -187,8 +187,33 @@ then viewing the session settles it again without a separate child-count
 acknowledgement state.
 
 The parent session header has no provider-child control and the session has
-no managed child window; the sidebar outline, session-list cards, Agents and
-the transcript's Task / spawn-agent rows are the entry points.
+no managed child window. The composer rail, sidebar outline, session-list
+cards, Agents and the transcript's Task / spawn-agent rows provide navigation.
+
+### Unified composer rail
+
+The session composer shows a collapsed Subagents rail when the session has
+native provider children or [v0-created sessions](session-relationships.md#creator-ids-on-session-summaries).
+The rail is always on, uses no space for an empty inventory, and yields its
+space to a composer approval or question. It stacks with the provider phase
+bar above the same composer collapse handle.
+
+Active rows put approvals and questions first, then sort by newest activity.
+A v0 child counts as active while its server-owned process is generating,
+waiting for input or work, or retained for background work. Native children
+count as active within the shared three-minute activity window while the parent
+is in turn. Finished and idle rows sort unread first, then newest activity.
+They appear under an inline disclosure when work is active and directly in
+the expanded rail when all work is finished.
+
+Rows link to the child's own session. Native rows use the parent-scoped
+read-only page. A v0 child opens its ordinary session, whose header has a
+“Created by:” return link with a “v0 session” badge. The rail uses retained
+summary and live process updates. On supported servers, a resolved superuser
+can also see older local v0 children from one bounded outgoing relationship
+page. A creator outside the loaded summaries can use the matching incoming
+page to resolve its project. These lookups do not poll. Other principals and
+older servers use the child facts already present in their session views.
 
 Child links on Agents, session-list cards, the compact sidebar outline, and the
 Task / spawn-agent "Open" control navigate to the read-only nested page

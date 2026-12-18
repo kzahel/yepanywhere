@@ -54,6 +54,7 @@ import {
   isNamedSidebarRecord,
   remapInboxTiers,
   resolveSessionCollectionId,
+  sessionCollectionEntities,
 } from "./clientSummaryCollections";
 import {
   inboxTierIdsEqual,
@@ -146,8 +147,8 @@ function putRecord(
   record: SessionCollectionRecord,
 ): ClientSummaryState {
   const normalizedRecord = resolveRecordIds(state, record);
-  const entities = new Map(state.sessions.entities);
-  entities.set(normalizedRecord.id, normalizedRecord);
+  const entities = sessionCollectionEntities.copy(state.sessions.entities);
+  sessionCollectionEntities.set(entities, normalizedRecord);
   return {
     ...state,
     sessions: {
@@ -1405,11 +1406,11 @@ export function applyGlobalSessionsCollectionSnapshot(
   // One entity-map copy per snapshot: copying per row made a catalog-sized
   // snapshot quadratic, a main-thread stall that delayed typed input. Rows
   // still read the working map, so a repeated id merges as it did row by row.
-  const entities = new Map(state.sessions.entities);
+  const entities = sessionCollectionEntities.copy(state.sessions.entities);
   const next = { ...state, sessions: { ...state.sessions, entities } };
   for (const row of snapshot.sessions) {
     const record = snapshotRecord(next, row, observation);
-    entities.set(record.id, record);
+    sessionCollectionEntities.set(entities, record);
   }
   return upsertQuery(next, snapshot, requestStartedAt);
 }
@@ -1517,7 +1518,7 @@ export function applySessionCollectionIdRemapped(
     },
   };
 
-  const entities = new Map(next.sessions.entities);
+  const entities = sessionCollectionEntities.copy(next.sessions.entities);
   let provisionalRecord: SessionCollectionRecord | undefined;
   for (const [sessionId, record] of entities) {
     if (
@@ -1529,7 +1530,7 @@ export function applySessionCollectionIdRemapped(
         record,
         newSessionId,
       );
-      entities.delete(sessionId);
+      sessionCollectionEntities.delete(entities, sessionId);
     }
   }
   const mergedRecord = mergeRemappedSessionRecords(
@@ -1538,13 +1539,13 @@ export function applySessionCollectionIdRemapped(
     newSessionId,
   );
   if (mergedRecord) {
-    entities.set(newSessionId, mergedRecord);
+    sessionCollectionEntities.set(entities, mergedRecord);
   }
-  for (const [sessionId, record] of entities) {
+  for (const record of entities.values()) {
     const resolved = resolveSessionRecordReferences(record, (referenceId) =>
       resolveSessionCollectionId(next, referenceId),
     );
-    if (resolved !== record) entities.set(sessionId, resolved);
+    if (resolved !== record) sessionCollectionEntities.set(entities, resolved);
   }
 
   const queries = new Map(next.sessions.queries);

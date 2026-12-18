@@ -85,6 +85,15 @@ Maintainer has authorized the exact exception.
 
 ## Known Exceptions
 
+**The unified above-composer Subagents rail** is always on, authorized by the
+maintainer on 2026-12-18 after mockup approval. Sessions with native provider
+children or v0-created sessions show their active and finished work in one
+collapsed rail. Sessions without subagents have zero rail chrome. A pending
+composer approval or question takes precedence. The rail links to existing
+session views and sends no provider input. The
+[composer rail contract](provider-child-sessions.md#unified-composer-rail)
+covers visibility, ordering and return navigation.
+
 **Orderly reload queue continuity** is always on, authorized by the maintainer
 on 2026-11-14 after comparing restart behaviors. A successful user-requested
 reload/restart preserves previously running queue intent and manual pauses;
