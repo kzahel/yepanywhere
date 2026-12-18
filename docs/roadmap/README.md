@@ -1265,8 +1265,9 @@ varies by half with host load, so builds are compared interleaved or by
 counts. It removes seven of twelve write transactions per write from the
 list pipeline with no measured CPU change, and records four candidates that
 need a decision: statement reuse under the 64-statement ceiling, WAL for the
-discovery database (about 6% in an experiment), the
-[stall recorder's idle cost](../../gaps/stall-recorder-idle-cost-and-rotation-stall.md),
+discovery database (about 6% in an experiment), the stall recorder's idle cost
+(resolved by lazy
+[event-loop stall profiles](../../topics/server-performance-observability.md#event-loop-stall-profiles)),
 and a project refetch on every Codex write. The session viewer now uses its
 existing project collection. The [streaming comparison](../../gaps/active-session-tab-background-cost.md#codex-project-detail-during-streaming--2026-11-26)
 observed zero duplicate detail GETs. [Session-scoped issue reads](../../gaps/active-session-tab-background-cost.md#session-header-issue-reads-during-inbox-navigation--2026-11-26)

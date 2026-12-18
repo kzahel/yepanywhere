@@ -58,6 +58,8 @@ describe("registry", () => {
       "YA_BANG_ACLI_COMPLETERS",
       "YEP_CLAUDE_PARSE_CACHE_MB",
       "YEP_PROVIDER_HOST_ENABLED",
+      "YEP_RESOURCE_SAMPLE_SECONDS",
+      "YEP_STALL_PROFILE_MODE",
       "YEP_TURN_TIMESTAMPS",
     ]) {
       expect(() => entry({}, name)).not.toThrow();

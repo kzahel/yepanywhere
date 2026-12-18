@@ -191,7 +191,9 @@ answering, and nothing at all after it restarts. The first row above is
 therefore also written to the server log once a minute as
 `server_resource_sample`, from process start until shutdown, whatever the
 ordinary HTTP server is doing. `YEP_RESOURCE_SAMPLE_SECONDS` changes the
-period; `0` turns sampling off.
+period; `0` disables resource sampling (and omits default stall watching so
+quiet or Android host profiles keep zero diagnostic timers unless
+`YEP_STALL_PROFILE_MODE` explicitly opts into `lazy` or `always`).
 
 Each line carries uptime, CPU share of one core since the previous line,
 resident set size, V8 used/total heap against `heap_size_limit`, external and
@@ -203,6 +205,10 @@ it does not identify the blocker. A slow data-directory `stat` beside a
 healthy delay means filesystem or libuv threadpool saturation, which is the
 shape a network-mounted data directory produces.
 
+Healthy samples log at `info`. `server_resource_sample` escalates to `warn`
+whenever `loopDelayMaxMs >= 250`, V8 `heapUsed / heapLimit >= 0.85`, or
+`dataDirStatMs >= 250`.
+
 Resource sampling stays one process-wide interval that allocates nothing per session,
 project, or client, so it can be left on permanently. The reported memory
 figures are the ones *Address space is not heap* above distinguishes: resident
@@ -211,26 +217,68 @@ large stable reservation is not a pressure signal.
 
 ### Event-loop stall profiles
 
-On Node, enabled resource sampling also owns a rolling in-process V8 CPU
-profile sampled every 10 ms. A 100 ms timer checks for recovered stalls;
-healthy windows are discarded every 30 seconds. When maximum event-loop delay
-reaches one second it saves a profile, at most once per 30 seconds. The recorder
-measures its own timer lateness so the delay and stacks belong to the same
-window; a separate delay histogram can report a stall after profile rotation.
-This coarse delay can undercount the full block by up to one timer interval. Starting
-the profiler before the stall preserves stacks that a post-stall capture would
-miss. No inspector network listener is opened. Bun retains resource samples
-but does not start this Node-specific recorder.
+Stall watching and V8 CPU profiling are configured independently of
+`YEP_RESOURCE_SAMPLE_SECONDS` through `YEP_STALL_PROFILE_MODE` (`lazy`,
+`always`, or `off`; default `lazy`):
+
+- **`lazy` (default):** runs only the lightweight event-loop delay watcher on
+  a single unref'd 100 ms check interval (created outside request context).
+  While **unarmed** (the healthy steady state), V8 `Profiler` is never started
+  — eliminating idle profiler CPU and the ~100 ms synchronous 30 s
+  `Profiler.stop`/`start` rotation pause. On Node, detecting a `>= 1 s` stall
+  arms the in-process V8 CPU profiler (10 ms sampling, 30 s rolling window)
+  for a bounded 5-minute monotonic window or until a follow-up `>= 1 s` stall
+  before expiry captures a `.cpuprofile`; while armed, healthy 30 s windows
+  still rotate to keep retained profile buffers bounded until capture or
+  expiry disarms profiling back to zero-overhead watch mode. Expiry takes
+  precedence over capture once the monotonic deadline is reached.
+- **`always`:** keeps the rolling 30 s in-process V8 CPU profiler active from
+  startup on Node (sampled every 10 ms) for operators explicitly investigating
+  a first-occurrence stall, accepting the idle profiler CPU and periodic 30 s
+  rotation cost. If initial V8 profiler setup fails, lightweight stall
+  warnings remain active.
+- **`off`:** never starts V8 `Profiler`. Lightweight stall warnings
+  (`server_event_loop_stall`) still emit whenever resource sampling is enabled.
+
+Operational semantics:
+
+- **First-stall trade-off:** in default `lazy` mode, V8 profiling arms after
+  the first detected `>= 1 s` stall, so CPU stacks are captured starting from
+  a subsequent stall within the armed window unless `YEP_STALL_PROFILE_MODE=always`
+  is explicitly opted in.
+- **Node vs. Bun differences:** Node supports in-process V8 `inspector` CPU
+  profiles (with no inspector network listener opened) and uses an independent
+  10 ms `monitorEventLoopDelay()` histogram (created outside request context,
+  subtracting the 10 ms sampling interval, and reset only after consuming a
+  stall or completing V8 profiler IPC so timer phase does not undercount or
+  drop `>= 1 s` blocks). Bun does not implement Node's V8 CPU profiler contract
+  and returns a process-wide singleton from `monitorEventLoopDelay()`, so Bun
+  runs monotonic timer-lateness warnings without allocating a second histogram
+  or starting V8 `Profiler` (preserving `server_resource_sample`'s histogram;
+  this coarse check on Bun can undercount a stall by up to one 100 ms check
+  interval). All cooldown, rotation, and arm-expiry timers use monotonic clocks,
+  and delay incurred inside V8 `Profiler` IPC cannot rearm lazy profiling.
+- **Moderate stalls (`250–999 ms`):** emit rate-limited `warn`
+  `server_event_loop_stall` (`severity: "moderate"`) with stall duration and
+  loop metrics without arming V8 profiling.
+- **Stalls `>= 1 s`:** always emit a high-severity `warn`
+  `server_event_loop_stall` (`severity: "high"`) with stall duration and loop
+  metrics, and write a `.cpuprofile` whenever profiling is armed (`lazy`
+  follow-up) or explicitly enabled (`always`, at most once per 30 s window).
 
 Profiles occupy three rotating files under `{dataDir}/logs/stalls/`, each
-capped at 8 MiB. They contain sampled function names/source locations, timing,
-PID, Node version and CPU totals, not transcript bodies or request arguments.
-The `server_stall_profile` warning names the file and affected interval; the
-file opens as a standard `.cpuprofile` in developer tools. Healthy windows
-write nothing. Capture/storage failures disable recording with a warning;
-oversized profiles are skipped with a warning. Shutdown stops the profiler
-and timer. `YEP_RESOURCE_SAMPLE_SECONDS=0` disables both resource sampling
-and stall recording.
+capped at 8 MiB and written atomically via temp-file rename. They contain
+sampled function names/source locations, timing, PID, Node version and CPU
+totals, not transcript bodies or request arguments. The `server_stall_profile`
+warning logs the slot filename (`event-loop-stall-{0,1,2}.cpuprofile`) and
+affected interval without emitting raw filesystem paths; the file opens as a
+standard `.cpuprofile` in developer tools. Healthy windows write nothing.
+Capture/storage failures disable V8 profiling with a
+`server_stall_recording_failed` warning carrying only a bounded error code
+(never raw paths) while keeping lightweight stall warnings intact; oversized
+profiles are skipped with a `server_stall_profile_too_large` warning. Shutdown
+awaits profiler teardown, disables the resource-sample delay histogram, and
+clears the timers.
 
 This is diagnostic evidence, not a CPU-only diagnosis: synchronous I/O or
 descheduling can produce delay with little CPU use, and native waits may not

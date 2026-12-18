@@ -304,6 +304,8 @@ metered-vs-free and billing-isolation rules.
 | `LOG_DIR` / `LOG_FILE` | Log directory / filename overrides. |
 | `LOG_PRETTY` | `false` disables pretty console logs. |
 | `PROXY_DEBUG` | Enable proxy debug logging at startup. |
+| `YEP_RESOURCE_SAMPLE_SECONDS` | Periodic `server_resource_sample` log interval in seconds (default `60`). `0` disables resource sampling (and default stall watching unless `YEP_STALL_PROFILE_MODE` explicitly opts into `lazy` or `always`). |
+| `YEP_STALL_PROFILE_MODE` | Event-loop stall V8 CPU profiler mode (`lazy` \| `always` \| `off`, default `lazy`). `lazy` runs lightweight loop-delay warnings with zero V8 profiler overhead while unarmed and arms Node V8 profiling lazily after a `>= 1 s` stall; `always` keeps rolling 30 s V8 profiles active on Node; `off` never starts V8 profiling while keeping lightweight stall warnings when resource sampling is enabled. See [server performance observability](server-performance-observability.md#event-loop-stall-profiles). |
 
 ### Auth & serving
 | Var | Meaning |

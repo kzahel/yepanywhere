@@ -674,6 +674,18 @@ export const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
       "Memory budget in MB for the process-wide incremental Claude transcript parse cache. Invalid or unset values use the built-in budget; 0 disables retention.",
   },
   {
+    name: "YEP_RESOURCE_SAMPLE_SECONDS",
+    group: "Diagnostics & development",
+    description:
+      "Periodic server_resource_sample log interval in seconds. Default 60; 0 disables resource sampling (and default stall watching unless YEP_STALL_PROFILE_MODE explicitly selects lazy or always).",
+  },
+  {
+    name: "YEP_STALL_PROFILE_MODE",
+    group: "Diagnostics & development",
+    description:
+      "Event-loop stall V8 CPU profiler mode (lazy|always|off). Default lazy watches loop delay with zero V8 profiler overhead while unarmed and arms Node profiling after a >=1 s stall; always keeps rolling 30 s V8 profiles active; off never starts V8 profiling while keeping lightweight stall warnings when resource sampling is enabled.",
+  },
+  {
     name: "SESSION_FOCUSED_WATCH_LOG_EVENTS",
     group: "Diagnostics & development",
     description: "Log focused-session file-watch events.",

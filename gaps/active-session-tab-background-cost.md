@@ -135,9 +135,10 @@ removed work, not as a measured speedup.
   macOS, where `fsync` is cheap; a Linux host should gain more. The journal
   mode is a recorded decision in the same topic and durability of manual
   titles and issue decisions is the trade, so this is a proposal.
-- **The stall recorder** costs most of the idle CPU and stalls the loop
-  about 100 ms every 30 seconds:
-  [gap](stall-recorder-idle-cost-and-rotation-stall.md).
+- **Resolved 2026-12-18.** The stall recorder's idle CPU and 30 s rotation
+  stall are resolved by lazy
+  [event-loop stall profiles](../topics/server-performance-observability.md#event-loop-stall-profiles)
+  (`YEP_STALL_PROFILE_MODE=lazy`, closed `gaps/stall-recorder-idle-cost-and-rotation-stall.md`).
 - **Resolved 2026-11-26.** The open session uses the project row already
   supplied to its picker. The [cross-project streaming comparison](#codex-project-detail-during-streaming--2026-11-26)
   verifies activity, renames and zero duplicate detail GETs. The original

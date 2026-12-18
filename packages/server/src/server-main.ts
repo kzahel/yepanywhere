@@ -246,7 +246,7 @@ let providerSessionWatchersForShutdown: ProviderSessionWatcherRegistry | null =
   null;
 let attachmentStagingCleanupTimer: ReturnType<typeof setInterval> | null = null;
 let sourceWatcherForShutdown: SourceWatcher | undefined;
-let stopResourceSampling: (() => void) | null = null;
+let stopResourceSampling: (() => Promise<void>) | null = null;
 let isShuttingDown = false;
 let queueRestartForShutdown: QueueRestartHandoff | undefined;
 
@@ -303,7 +303,7 @@ async function gracefulShutdown(signal: string, source = signal) {
   }
 
   if (stopResourceSampling) {
-    stopResourceSampling();
+    await stopResourceSampling();
     stopResourceSampling = null;
   }
 

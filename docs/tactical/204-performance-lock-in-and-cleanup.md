@@ -190,7 +190,7 @@ privacy-safe live-host tripwires plus missing maintenance `/status` metrics.
 **Verification:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, plus unit tests
 verifying stall-recorder defaults/opt-in, zero raw paths in worker warning
 payloads, and maintenance `/status` output. Close
-[stall-recorder-idle-cost-and-rotation-stall.md](../../gaps/stall-recorder-idle-cost-and-rotation-stall.md)
+`gaps/stall-recorder-idle-cost-and-rotation-stall.md`
 in the commit that lands the fix and test.
 
 ### 4 — Close Tier-1 hot-path defects with paired Layer-1 work-budget tests
@@ -485,7 +485,7 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | [blocking-work-off-the-event-loop.md](../../gaps/sketches/blocking-work-off-the-event-loop.md) | 3 direct SQLite opens; Shapes 2–4 deferred | Stage 2: close all three remaining main-thread provider-SQLite opens (`antigravity-summaries.ts`, `antigravity-db-errors.ts`, `codex-thread-index.ts` / `codex-spawn-index.ts`); keep Shapes 2–4 and per-provider worker pools explicitly deferred. |
 | [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4, 5 & 6: fix `ProjectScanner` handover invalidation, unserialize `scheduleBackgroundValidation`, fix Tier-2 sequential rescans and Gemini per-project scans, add retained Inbox coalescing, and close once both nightly restart-herd gating and controlled-host restart verification pass. |
 | [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md) | Hot-path blocker (narrow after fix) | Stages 3 & 4: fix Claude augment cache misses on absolute/`~/` paths, emit unretained-miss diagnostics, and lock in `augment-cache-retention-budget.test.ts`; narrow to track slow **cache-hit** augment reads until verified clean. |
-| [stall-recorder-idle-cost-and-rotation-stall.md](../../gaps/stall-recorder-idle-cost-and-rotation-stall.md) | Hot-path blocker | Stage 3: decouple env switch, replace always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and close with test. |
+| `gaps/stall-recorder-idle-cost-and-rotation-stall.md` (closed) | Hot-path blocker (closed) | Stage 3: decoupled env switch (`YEP_STALL_PROFILE_MODE`), replaced always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and closed with deterministic + real-inspector tests. |
 | [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix | Stage 4: migrate repeat callers to `db.cached()`, preserve unique-live statement leak detection, add separate `db.cached()` retention tests, surface `RetainedSessionCollections` errors loudly, and narrow/close once verified. |
 | [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md) | Hot-path blocker | Stage 4: track durable unresolved forward parent UUIDs with progress-row parity, bound `session-claude-resume-guard.ts` safely with fallback, and close with tests. |
 | [btw-aside-poll-reads-full-history.md](../../gaps/btw-aside-poll-reads-full-history.md) | Hot-path blocker | Stage 4: switch `useBtwAsides.ts` to `tailTurns` / `afterMessageId` preserving earlier turns, and close with test. |
