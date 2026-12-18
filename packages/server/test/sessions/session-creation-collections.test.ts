@@ -97,7 +97,17 @@ it("projects retained global/inbox and project lists from creation state without
     const generation = metadata.creations.generation;
     const saved = admit("collection_saved_01", "desktop");
     expect(metadata.creations.generation).toBe(generation + 1);
+    const originalReadChanges =
+      RetainedSessionCollections.prototype.readChanges;
+    let appCollections: RetainedSessionCollections | undefined;
+    const captureCollections = vi
+      .spyOn(RetainedSessionCollections.prototype, "readChanges")
+      .mockImplementation(function (this: RetainedSessionCollections, ...args) {
+        appCollections = this;
+        return originalReadChanges.apply(this, args);
+      });
     const first = await read("/api/sessions?summaryMode=retained");
+    captureCollections.mockRestore();
     expect(first.sessions).toEqual([
       expect.objectContaining({
         id: saved.sessionId,
@@ -189,6 +199,11 @@ it("projects retained global/inbox and project lists from creation state without
     expect(
       (await read(`/api/projects/${projectId}`)).project.sessionCount,
     ).toBe(2);
+    // Drain the initial 300ms background discovery refresh so it cannot fire
+    // readRowsWithHashes() during the warm project-card assertions below.
+    expect(appCollections).toBeDefined();
+    await appCollections!.refresh();
+    await read(`/api/projects/${projectId}`);
     const fullRead = vi.spyOn(
       SessionCatalogSqliteStore.prototype,
       "readRowsWithHashes",
