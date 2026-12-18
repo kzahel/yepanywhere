@@ -8,11 +8,17 @@ import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PiProvider } from "../../src/sdk/providers/pi.js";
 import { augmentEditToolUses } from "../../src/sessions/persisted-augments.js";
+import { sliceAtCompactBoundaries } from "../../src/sessions/pagination.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import type { Message } from "../../src/supervisor/types.js";
 
 const projectId = "pi-project" as UrlProjectId;
 const sessionId = "019pi-render-fixture";
+const forkAnchors = [
+  ["a2", false],
+  ["ya-a2", false],
+  ["pi-tool-result-call_2", true],
+] as const;
 
 function jsonLine(value: unknown): string {
   return JSON.stringify(value);
@@ -712,7 +718,68 @@ describe("PiSessionReader", () => {
     );
   });
 
-  it("forks a pi session file at a retained message anchor", async () => {
+  it("renders and counts compactions on the active path only", async () => {
+    const timestamp = "2026-12-18T13:00:01.000Z";
+    const rows = [
+      {
+        type: "session",
+        id: sessionId,
+        cwd: projectPath,
+        timestamp,
+        version: 3,
+      },
+      {
+        type: "message",
+        id: "u1",
+        parentId: null,
+        message: { role: "user", content: "Before compaction" },
+      },
+      ...["abandoned", "kept"].map((id) => ({
+        type: "compaction",
+        id,
+        parentId: "u1",
+        timestamp,
+        summary: `Summary for ${id}`,
+        firstKeptEntryId: "u1",
+        tokensBefore: 12500,
+      })),
+      {
+        type: "message",
+        id: "a1",
+        parentId: "kept",
+        message: {
+          role: "assistant",
+          yaMessageId: "",
+          content: [{ type: "text", text: "After compaction" }],
+        },
+      },
+    ];
+    await writeFile(
+      join(sessionsDir, "--fixture--", `fixture_${sessionId}.jsonl`),
+      rows.map(jsonLine).join("\n") + "\n",
+    );
+    const reader = new PiSessionReader({ sessionsDir, projectPath });
+    const loaded = await reader.getSession(sessionId, projectId);
+    const messages = transcriptMessages(loaded, "pi");
+    expect(messages.map((message) => message.uuid)).toEqual([
+      "u1",
+      "kept",
+      "a1",
+    ]);
+    const tail = sliceAtCompactBoundaries(messages, 1);
+    expect(tail.pagination.totalCompactions).toBe(1);
+    expect(tail.messages[0]).toMatchObject({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "kept",
+      timestamp,
+      content: "Context compacted",
+      compactSummaryText: "Summary for kept",
+      compactMetadata: { preTokens: 12500 },
+    });
+  });
+
+  it.each(forkAnchors)("forks a pi session at %s", async (anchor, hasTool) => {
     const sourceSessionId = "019pi-source-session";
     const sourcePath = join(
       sessionsDir,
@@ -758,13 +825,34 @@ describe("PiSessionReader", () => {
         timestamp: "2026-06-22T00:00:04.000Z",
         message: {
           role: "assistant",
-          content: [{ type: "text", text: "two" }],
+          yaMessageId: "ya-a2",
+          content: [
+            {
+              type: "toolCall",
+              id: "call_2",
+              name: "bash",
+              arguments: { command: "pwd" },
+            },
+          ],
+        },
+      }),
+      jsonLine({
+        type: "message",
+        id: "r2",
+        parentId: "a2",
+        timestamp: "2026-06-22T00:00:04.500Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "call_2",
+          toolName: "bash",
+          content: textResult("/example"),
+          isError: false,
         },
       }),
       jsonLine({
         type: "message",
         id: "u3",
-        parentId: "a2",
+        parentId: "r2",
         timestamp: "2026-06-22T00:00:05.000Z",
         message: { role: "user", content: "third" },
       }),
@@ -785,7 +873,7 @@ describe("PiSessionReader", () => {
     const fork = await provider.forkSession({
       nativeSessionId: parseNativeSessionId(sourceSessionId),
       cwd: projectPath,
-      upToMessageId: "a2",
+      upToMessageId: anchor,
       title: "Forked pi session",
     });
 
@@ -822,6 +910,7 @@ describe("PiSessionReader", () => {
       { type: "message", id: "a1", parentId: "u1" },
       { type: "message", id: "u2", parentId: "a1" },
       { type: "message", id: "a2", parentId: "u2" },
+      ...(hasTool ? [{ type: "message", id: "r2", parentId: "a2" }] : []),
     ]);
 
     const reader = new PiSessionReader({ sessionsDir, projectPath });
@@ -829,8 +918,17 @@ describe("PiSessionReader", () => {
     expect(loaded?.summary).toMatchObject({
       id: fork.nativeSessionId,
       provider: "pi",
-      messageCount: 4,
+      messageCount: hasTool ? 5 : 4,
       title: "first",
     });
+    expect(
+      transcriptMessages(loaded, "pi").map((message) => message.uuid),
+    ).toEqual([
+      "u1",
+      "a1",
+      "u2",
+      "ya-a2",
+      ...(hasTool ? ["pi-tool-result-call_2"] : []),
+    ]);
   });
 });

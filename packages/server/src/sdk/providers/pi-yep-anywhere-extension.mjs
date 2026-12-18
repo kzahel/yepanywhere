@@ -1,7 +1,7 @@
 /**
  * Yep Anywhere's pi extension, loaded into every pi session YA launches
- * (`pi --extension <this file>`). It registers one command, which only YA
- * sends, and changes nothing else about the session.
+ * (`pi --extension <this file>`). It supplies live-to-saved transcript identity
+ * and registers a command used by YA's effort fallback.
  *
  * `/yep-anywhere-effort-retry <json>` sets aside a turn the model server
  * refused over its thinking level, so YA can send the prompt again without
@@ -20,6 +20,8 @@
  * command's response, which is how YA learns the prompt must not be resent.
  * The names below are repeated in pi-effort-retry.ts; a test pins them.
  */
+
+import { randomUUID } from "node:crypto";
 
 const EFFORT_RETRY_COMMAND = "yep-anywhere-effort-retry";
 const EFFORT_RETRY_ENTRY_TYPE = "yep-anywhere.effort-retry";
@@ -60,5 +62,33 @@ export default function yepAnywherePiExtension(pi) {
         error: String(record.error),
       });
     },
+  });
+
+  if (typeof pi.on !== "function") return;
+
+  // Pi emits a copy at start and the finalized object at end. It awaits both
+  // hooks before notifying RPC listeners or appending the finalized message.
+  let assistantId;
+  pi.on("message_start", (event) => {
+    if (event.message.role !== "assistant") return;
+    assistantId = randomUUID();
+    event.message.yaMessageId = assistantId;
+  });
+  pi.on("message_end", (event) => {
+    if (event.message.role !== "assistant") return;
+    const yaMessageId = assistantId ?? randomUUID();
+    assistantId = undefined;
+    return { message: { ...event.message, yaMessageId } };
+  });
+
+  pi.on("session_compact", (_event, ctx) => {
+    // The RPC result omits the saved node ID. Read the leaf because Pi's
+    // hook payload can point to an earlier compaction with the same summary.
+    const entry = ctx.sessionManager.getLeafEntry();
+    if (entry?.type !== "compaction") return;
+    pi.appendEntry("yep-anywhere.compaction", {
+      id: entry.id,
+      timestamp: entry.timestamp,
+    });
   });
 }

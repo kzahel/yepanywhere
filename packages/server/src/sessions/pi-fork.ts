@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { piToolResultUuid } from "../sdk/providers/pi-event-mapping.js";
 
 interface PiSessionHeader extends Record<string, unknown> {
   type?: string;
@@ -17,6 +18,7 @@ interface PiSessionEntry extends Record<string, unknown> {
   timestamp?: string;
   targetId?: string;
   label?: string;
+  message?: { role?: string; yaMessageId?: string; toolCallId?: string };
 }
 
 export interface ForkPiSessionOptions {
@@ -42,11 +44,22 @@ export async function forkPiSessionFile(
     }
   }
 
-  const targetId = options.upToMessageId ?? entries.at(-1)?.id;
-  if (options.upToMessageId && !byId.has(options.upToMessageId)) {
-    throw new Error(
-      `Pi fork anchor ${options.upToMessageId} was not found in source session`,
-    );
+  const anchor = options.upToMessageId;
+  let targetId = anchor ?? entries.at(-1)?.id;
+  if (anchor && !byId.has(anchor)) {
+    targetId = entries.find(
+      ({ type, message }) =>
+        type === "message" &&
+        (message?.yaMessageId === anchor ||
+          (message?.role === "toolResult" &&
+            message.toolCallId &&
+            piToolResultUuid(message.toolCallId) === anchor)),
+    )?.id;
+    if (!targetId) {
+      throw new Error(
+        `Pi fork anchor ${anchor} was not found in source session`,
+      );
+    }
   }
 
   const branch = targetId ? buildPiBranch(byId, targetId) : [];

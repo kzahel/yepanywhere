@@ -153,8 +153,8 @@ const turn2LiveStream: Message[] = [
   },
 ];
 
-// Durable rows PiSessionReader loads from Pi's JSONL (8-char Pi node IDs,
-// entry persistence timestamps at completion time).
+// The saved user has a native node ID. Assistant replies and tool results
+// share IDs with live rows even when timestamps differ.
 const turn2Persisted: Message[] = [
   {
     type: "user",
@@ -165,8 +165,8 @@ const turn2Persisted: Message[] = [
   },
   {
     type: "assistant",
-    uuid: "a1000002",
-    timestamp: "2026-12-18T21:30:18.000Z",
+    uuid: "pi-step-1",
+    timestamp: "2026-12-18T21:30:12.000Z",
     role: "assistant",
     toolUse: {
       id: "call_bash_1",
@@ -188,8 +188,8 @@ const turn2Persisted: Message[] = [
   },
   {
     type: "user",
-    uuid: "a1000003",
-    timestamp: "2026-12-18T21:30:20.000Z",
+    uuid: "pi-tool-result-call_bash_1",
+    timestamp: "2026-12-18T21:30:14.000Z",
     role: "user",
     toolUseResult: { stdout: "27 passed", stderr: "", interrupted: false },
     message: {
@@ -206,8 +206,8 @@ const turn2Persisted: Message[] = [
   },
   {
     type: "assistant",
-    uuid: "a1000004",
-    timestamp: "2026-12-18T21:30:35.000Z",
+    uuid: "pi-step-2",
+    timestamp: "2026-12-18T21:30:30.000Z",
     role: "assistant",
     message: {
       role: "assistant",
@@ -301,6 +301,33 @@ describe("Pi resume, streaming-off, and Conversation view convergence", () => {
     expect(summarizeConversation(afterCatchup.messages)).toEqual(
       summarizeConversation(coldReload.messages),
     );
+  });
+
+  it("drops replay of saved Pi IDs and keeps distinct replies with identical content", () => {
+    const persisted = reduceSessionDetailState(
+      createInitialSessionDetailState(),
+      {
+        type: "loadPersistedTranscript",
+        session: piSession,
+        messages: [...turn1Persisted, ...turn2Persisted],
+      },
+    );
+    const live = turn2LiveStream.at(-1)!;
+    const replay = reduceSessionDetailState(persisted, {
+      type: "applyStreamMessage",
+      message: { ...live, isReplay: true },
+    });
+    expect(replay).toBe(persisted);
+
+    const saved = turn2Persisted.at(-1)!;
+    const distinct = reduceSessionDetailState(replay, {
+      type: "applyStreamMessage",
+      message: { ...saved, uuid: "different-assistant-id", isReplay: true },
+    });
+    expect(distinct.messages.slice(-2).map((message) => message.uuid)).toEqual([
+      "pi-step-2",
+      "different-assistant-id",
+    ]);
   });
 
   it("shows streaming thinking alongside the previous completed thought in Conversation view when streamingEnabled=true", () => {

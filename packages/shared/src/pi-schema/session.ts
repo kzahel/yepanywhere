@@ -24,7 +24,7 @@ const PiThinkingBlockSchema = z.looseObject({
   redacted: z.boolean().optional(),
 });
 
-const PiToolCallBlockSchema = z.looseObject({
+export const PiToolCallBlockSchema = z.looseObject({
   type: z.literal("toolCall"),
   id: z.string(),
   name: z.string(),
@@ -63,7 +63,7 @@ const PiUsageComponents = {
   cacheWrite: z.number(),
 };
 
-const PiUsageSchema = z.looseObject({
+export const PiUsageSchema = z.looseObject({
   ...PiUsageComponents,
   cacheWrite1h: z.number().optional(),
   reasoning: z.number().optional(),
@@ -72,6 +72,7 @@ const PiUsageSchema = z.looseObject({
 });
 
 const PiMessageBaseSchema = z.looseObject({
+  yaMessageId: z.string().optional(),
   timestamp: z.union([z.number(), z.string()]).optional(),
 });
 
@@ -92,22 +93,24 @@ const PiCustomMessageFields = {
   details: z.unknown().optional(),
 };
 
+export const PiAssistantMessageSchema = PiMessageBaseSchema.extend({
+  role: z.literal("assistant"),
+  content: z.array(PiAssistantBlockSchema),
+  stopReason: z.string().optional(),
+  errorMessage: z.string().optional(),
+  usage: PiUsageSchema.optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  api: z.string().optional(),
+  thinkingLevel: z.string().optional(),
+});
+
 export const PiMessageSchema = z.discriminatedUnion("role", [
   PiMessageBaseSchema.extend({
     role: z.literal("user"),
     content: PiUserContentSchema,
   }),
-  PiMessageBaseSchema.extend({
-    role: z.literal("assistant"),
-    content: z.array(PiAssistantBlockSchema),
-    stopReason: z.string().optional(),
-    errorMessage: z.string().optional(),
-    usage: PiUsageSchema.optional(),
-    provider: z.string().optional(),
-    model: z.string().optional(),
-    api: z.string().optional(),
-    thinkingLevel: z.string().optional(),
-  }),
+  PiAssistantMessageSchema,
   PiMessageBaseSchema.extend({
     role: z.literal("toolResult"),
     toolCallId: z.string(),

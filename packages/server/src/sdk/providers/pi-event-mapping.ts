@@ -19,6 +19,10 @@
  *   replaces in place under the same deterministic uuid.
  */
 
+import {
+  PiCompactionResultSchema,
+  normalizePiTimestamp,
+} from "@yep-anywhere/shared/pi-schema";
 import type { ContentBlock, SDKMessage } from "../types.js";
 import {
   attachPiResultDetailToToolInput,
@@ -53,6 +57,8 @@ interface PiAssistantCommit {
 export interface PiStreamState {
   /** Stable uuid shared by the streaming snapshots and the commit. */
   currentAssistantId: string | null;
+  /** Saved identity announced by YA's extension before compaction_end. */
+  compactionEntry: { id: string; timestamp: string } | undefined;
   /**
    * Streamed thinking/text blocks of the in-flight message, by pi
    * `contentIndex`. Tool-call indexes stay empty: the commit supplies those.
@@ -87,6 +93,7 @@ export function createPiStreamState(
 ): PiStreamState {
   return {
     currentAssistantId: null,
+    compactionEntry: undefined,
     blocks: [],
     runUsage: null,
     runCostUsd: null,
@@ -157,11 +164,16 @@ interface PiAssistantMessageEvent {
 
 interface PiAgentMessage {
   role?: unknown;
+  yaMessageId?: unknown;
   content?: unknown;
   stopReason?: unknown;
   errorMessage?: unknown;
-  timestamp?: unknown;
   usage?: unknown;
+}
+
+function assistantId(message: PiAgentMessage | undefined): string | undefined {
+  const id = message?.yaMessageId;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
 }
 
 function streamEventKind(type: string | undefined): {
@@ -395,7 +407,8 @@ function mapMessageEnd(
         ? message.errorMessage
         : "pi reported a failed turn";
   }
-  const uuid = stream.currentAssistantId ?? mintAssistantId();
+  const uuid =
+    assistantId(message) ?? stream.currentAssistantId ?? mintAssistantId();
   const content =
     committedContentBlocks(message?.content, stream) ??
     streamContentBlocks(stream);
@@ -532,6 +545,89 @@ function mapToolExecutionEnd(
   return messages;
 }
 
+export function piCompactionBoundary(
+  uuid: string,
+  timestamp: string | undefined,
+  summary: string,
+  tokensBefore: number,
+  trigger = "unknown",
+) {
+  return {
+    type: "system",
+    subtype: "compact_boundary",
+    uuid,
+    timestamp,
+    content: "Context compacted",
+    compactSummaryText: summary,
+    compactMetadata: { trigger, preTokens: tokensBefore },
+  };
+}
+
+function compactionStatus(
+  sessionId: string,
+  status: "compacting" | null,
+): SDKMessage {
+  return {
+    type: "system",
+    subtype: "status",
+    uuid: "pi-compaction-status",
+    session_id: sessionId,
+    status,
+    _passiveProviderUpdate: true,
+  };
+}
+
+function readCompactionEntry(event: PiEvent): PiStreamState["compactionEntry"] {
+  const entry = event.entry as
+    | {
+        type?: unknown;
+        customType?: unknown;
+        data?: { id?: unknown; timestamp?: unknown };
+      }
+    | undefined;
+  if (
+    entry?.type !== "custom" ||
+    entry.customType !== "yep-anywhere.compaction"
+  ) {
+    return undefined;
+  }
+  const id = entry.data?.id;
+  const rawTimestamp = entry.data?.timestamp;
+  const timestamp =
+    typeof rawTimestamp === "string"
+      ? normalizePiTimestamp(rawTimestamp)
+      : undefined;
+  return typeof id === "string" && id && timestamp
+    ? { id, timestamp }
+    : undefined;
+}
+
+function mapCompactionEnd(
+  event: PiEvent,
+  sessionId: string,
+  stream: PiStreamState,
+): SDKMessage[] {
+  const entry = stream.compactionEntry;
+  stream.compactionEntry = undefined;
+  const status = compactionStatus(sessionId, null);
+  if (!entry || event.aborted === true) return [status];
+  const result = PiCompactionResultSchema.safeParse(event.result);
+  if (!result.success) return [status];
+  return [
+    status,
+    {
+      ...piCompactionBoundary(
+        entry.id,
+        entry.timestamp,
+        result.data.summary,
+        result.data.tokensBefore,
+        event.reason === "manual" ? "manual" : "auto",
+      ),
+      session_id: sessionId,
+    },
+  ];
+}
+
 function mapTerminalEvent(
   event: PiEvent,
   sessionId: string,
@@ -574,7 +670,7 @@ export function mapPiEvent(
       const message = event.message as PiAgentMessage | undefined;
       if (message?.role === "assistant") {
         resetPiAssistantStream(stream);
-        stream.currentAssistantId = mintAssistantId();
+        stream.currentAssistantId = assistantId(message) ?? mintAssistantId();
       }
       return [];
     }
@@ -590,6 +686,15 @@ export function mapPiEvent(
       return mapToolExecutionUpdate(event, sessionId, stream);
     case "tool_execution_end":
       return mapToolExecutionEnd(event, sessionId, stream);
+    case "entry_appended":
+      stream.compactionEntry =
+        readCompactionEntry(event) ?? stream.compactionEntry;
+      return [];
+    case "compaction_start":
+      stream.compactionEntry = undefined;
+      return [compactionStatus(sessionId, "compacting")];
+    case "compaction_end":
+      return mapCompactionEnd(event, sessionId, stream);
     case "agent_end":
     case "agent_settled":
       return mapTerminalEvent(event, sessionId, stream);

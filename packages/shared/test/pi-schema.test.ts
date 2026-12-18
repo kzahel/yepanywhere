@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  PiAgentEventSchema,
+  PiExtensionUiRequestSchema,
+  PiRpcResponseSchema,
   PiSessionEntrySchema,
   normalizePiTimestamp,
 } from "../src/pi-schema/index.js";
@@ -24,6 +27,7 @@ describe("PiSessionEntrySchema", () => {
       futureEntryField: true,
       message: {
         role: "assistant",
+        yaMessageId: "ya-response-id",
         timestamp: startedAt,
         api: "openai-responses",
         provider: "example",
@@ -166,4 +170,88 @@ describe("normalizePiTimestamp", () => {
       expect(normalizePiTimestamp("invalid", timestamp)).toBeUndefined();
     },
   );
+});
+
+describe("Pi RPC output schemas", () => {
+  const assistant = {
+    role: "assistant",
+    yaMessageId: "ya-response-id",
+    content: [{ type: "text", text: "Reply" }],
+  };
+  const toolCall = {
+    type: "toolCall",
+    id: "call_1",
+    name: "read",
+    arguments: {},
+  };
+
+  it.each([
+    { type: "start" },
+    { type: "text_start", contentIndex: 0 },
+    { type: "text_delta", contentIndex: 0, delta: "Reply" },
+    { type: "text_end", contentIndex: 0, content: "Reply" },
+    { type: "thinking_start", contentIndex: 1 },
+    { type: "thinking_delta", contentIndex: 1, delta: "Think" },
+    { type: "thinking_end", contentIndex: 1, content: "Think" },
+    { type: "toolcall_start", contentIndex: 2, id: "call_1", toolName: "read" },
+    { type: "toolcall_delta", contentIndex: 2, delta: "{}" },
+    { type: "toolcall_end", contentIndex: 2, toolCall },
+    { type: "done", reason: "stop", message: assistant },
+    { type: "error", reason: "error", error: { ...assistant, content: [] } },
+  ])("validates delta-only $type updates", (assistantMessageEvent) => {
+    const event = { type: "message_update", usage, assistantMessageEvent };
+    expect(PiAgentEventSchema.parse(event)).toEqual(event);
+  });
+
+  it("checks required event payloads and preserves native IDs", () => {
+    const messageEnd = { type: "message_end", message: assistant, extra: true };
+    expect(PiAgentEventSchema.parse(messageEnd)).toEqual(messageEnd);
+    expect(
+      PiAgentEventSchema.safeParse({
+        ...messageEnd,
+        message: { ...assistant, yaMessageId: 123 },
+      }).success,
+    ).toBe(false);
+    expect(
+      PiAgentEventSchema.safeParse({
+        type: "message_update",
+        usage,
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0 },
+      }).success,
+    ).toBe(false);
+    expect(
+      PiAgentEventSchema.safeParse({
+        type: "compaction_end",
+        reason: "overflow",
+        aborted: true,
+        willRetry: false,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("validates RPC response and extension UI method-specific fields", () => {
+    const response = {
+      type: "response",
+      id: "req-1",
+      command: "prompt",
+      success: true,
+      data: { disposition: "started" },
+    };
+    expect(PiRpcResponseSchema.parse(response)).toEqual(response);
+    expect(
+      PiRpcResponseSchema.safeParse({ ...response, success: false }).success,
+    ).toBe(false);
+    const request = {
+      type: "extension_ui_request",
+      id: "req-2",
+      method: "select",
+      title: "Choose",
+      options: ["First", "Second"],
+    };
+    expect(PiExtensionUiRequestSchema.parse(request)).toEqual(request);
+    expect(
+      PiExtensionUiRequestSchema.safeParse({ ...request, method: "confirm" })
+        .success,
+    ).toBe(false);
+  });
 });

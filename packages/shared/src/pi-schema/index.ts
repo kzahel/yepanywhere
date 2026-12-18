@@ -11,3 +11,16 @@ export type {
   PiSessionEntry,
   PiSessionHeader,
 } from "./session.js";
+export {
+  PiAgentEventSchema,
+  PiAssistantMessageEventSchema,
+  PiCompactionResultSchema,
+  PiExtensionUiRequestSchema,
+  PiRpcResponseSchema,
+} from "./events.js";
+export type {
+  PiAgentEvent,
+  PiAssistantMessageEvent,
+  PiExtensionUiRequest,
+  PiRpcResponse,
+} from "./events.js";
