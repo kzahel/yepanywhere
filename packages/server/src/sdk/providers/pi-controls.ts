@@ -1,0 +1,359 @@
+/**
+ * Live controls and catalog metadata for the pi RPC provider: launch-time
+ * instruction delivery, thinking level changes, command inventory, context
+ * usage, and model metadata. pi.ts owns the process and turn loop and wires
+ * these in; see topics/pi-provider.md.
+ */
+import { randomUUID } from "node:crypto";
+import { access } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  type ContextBreakdown,
+  EFFORT_LEVEL_ORDER,
+  type EffortLevel,
+  type ModelInfo,
+  type SlashCommand,
+} from "@yep-anywhere/shared";
+import type { SDKMessage } from "../types.js";
+import type { PiRpcClient } from "./pi-rpc-client.js";
+import type { StartSessionOptions } from "./types.js";
+
+/** Subset of pi's `Model` read from get_available_models / get_state. */
+export interface PiModel {
+  provider: string;
+  id: string;
+  name?: string;
+  /** Absent or `chat` for a chat model; image and classifier models differ. */
+  type?: string;
+  reasoning?: boolean;
+  /** pi level → provider value; `null` marks a level unsupported. */
+  thinkingLevelMap?: Record<string, unknown>;
+  input?: unknown[];
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+function isPositiveCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * The YA effort levels a reasoning pi model accepts, by pi's own rule
+ * (`getSupportedThinkingLevels` in pi-ai): a level mapped to `null` is
+ * unsupported, and `xhigh`/`max` exist only when the model maps them.
+ */
+function piModelEffortLevels(model: PiModel): EffortLevel[] {
+  return EFFORT_LEVEL_ORDER.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    if (mapped === null) return false;
+    return level === "xhigh" || level === "max" ? mapped !== undefined : true;
+  });
+}
+
+/** pi chat models as YA's picker reads them; non-chat models cannot run turns. */
+export function mapPiModels(models: PiModel[]): ModelInfo[] {
+  return models
+    .filter((model) => model.type === undefined || model.type === "chat")
+    .map((model) => {
+      const id = `${model.provider}/${model.id}`;
+      const input = Array.isArray(model.input)
+        ? model.input.filter((item): item is string => typeof item === "string")
+        : undefined;
+      const levels =
+        model.reasoning === true ? piModelEffortLevels(model) : undefined;
+      return {
+        id,
+        name: model.name ?? id,
+        ...(isPositiveCount(model.contextWindow)
+          ? { contextWindow: model.contextWindow }
+          : {}),
+        ...(input?.length ? { inputModalities: input } : {}),
+        ...(model.reasoning === false
+          ? { supportsEffort: false, supportedEffortLevels: [] }
+          : levels
+            ? {
+                supportsEffort: levels.length > 0,
+                supportedEffortLevels: levels,
+              }
+            : {}),
+      };
+    });
+}
+
+/**
+ * `--append-system-prompt` arguments carrying YA's launch instructions.
+ *
+ * The system prompt is where operator, v0 API, and Machine Control context
+ * belong: the first user message would put it in the transcript and the
+ * session title. Each launch passes the current fragments, so a cold resume
+ * replaces rather than accumulates them. Passing the flag stops pi from
+ * discovering `APPEND_SYSTEM.md` itself, so the agent-dir file is passed
+ * first to keep it. A project `.pi/APPEND_SYSTEM.md` is not: pi reads it only
+ * for a project it trusts, and that decision is pi's own.
+ */
+export async function piLaunchInstructionArgs(
+  options: Pick<
+    StartSessionOptions,
+    | "cwd"
+    | "globalInstructions"
+    | "agentApiInstructions"
+    | "machineControlInstructions"
+  >,
+  env: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const fragments = [
+    options.globalInstructions,
+    options.agentApiInstructions,
+    options.machineControlInstructions,
+  ].filter((fragment): fragment is string => Boolean(fragment?.trim()));
+  if (fragments.length === 0) return [];
+  const agentDir = resolve(
+    options.cwd,
+    (env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")).replace(
+      /^~(?=$|[/\\])/,
+      homedir(),
+    ),
+  );
+  const discovered = join(agentDir, "APPEND_SYSTEM.md");
+  const sources = (await access(discovered).then(
+    () => true,
+    () => false,
+  ))
+    ? [discovered, ...fragments]
+    : fragments;
+  return sources.flatMap((source) => ["--append-system-prompt", source]);
+}
+
+/**
+ * The thinking level a live pi session asks for, shared by the turn loop and
+ * the live controls.
+ */
+export interface PiThinkingState {
+  /**
+   * YA's chosen effort; undefined while YA defers to pi's level or thinking
+   * is off. A refused turn lowers it, so later turns start from what worked.
+   */
+  effort: EffortLevel | undefined;
+  /** pi's active level, as last set or reported by `thinking_level_changed`. */
+  level: string | undefined;
+  /** pi's own level before YA changed it: what clearing YA's effort restores. */
+  defaultLevel: string | undefined;
+  /** Present while YA holds thinking off: the effort turning it on restores. */
+  off?: { effort: EffortLevel | undefined };
+  /** The current model as YA names it (`provider/id`), when known. */
+  model?: string;
+}
+
+export function createPiThinkingState(
+  options: Pick<StartSessionOptions, "effort" | "thinking">,
+  piLevel: string | undefined,
+  startupLevel?: string,
+): PiThinkingState {
+  const off = options.thinking?.type === "disabled";
+  return {
+    effort: off ? undefined : options.effort,
+    level: startupLevel ?? piLevel,
+    defaultLevel: piLevel,
+    ...(off ? { off: { effort: options.effort } } : {}),
+  };
+}
+
+async function setPiThinkingLevel(
+  client: PiRpcClient,
+  level: string,
+): Promise<void> {
+  const response = await client.request({ type: "set_thinking_level", level });
+  if (!response.success)
+    throw new Error(response.error ?? `Pi rejected thinking level ${level}`);
+}
+
+/** pi's default when YA has no effort of its own to ask for. */
+function piDefaultOnLevel(state: PiThinkingState): string {
+  return state.defaultLevel && state.defaultLevel !== "off"
+    ? state.defaultLevel
+    : "medium";
+}
+
+/**
+ * Live effort change. Undefined clears YA's choice, returning pi to the level
+ * it chose itself, or `medium` when that was off. While YA holds thinking off
+ * the effort is kept for when thinking returns rather than turning it on.
+ */
+export async function setPiEffort(
+  client: PiRpcClient,
+  state: PiThinkingState,
+  effort: EffortLevel | undefined,
+): Promise<void> {
+  if (state.off) {
+    state.off = { effort };
+    return;
+  }
+  const level = effort ?? piDefaultOnLevel(state);
+  await setPiThinkingLevel(client, level);
+  state.effort = effort;
+  state.level = level;
+}
+
+/**
+ * Live thinking toggle. Null or a non-positive budget turns thinking off; a
+ * positive one turns it back on at the effort it had, else pi's default.
+ */
+export async function setPiMaxThinkingTokens(
+  client: PiRpcClient,
+  state: PiThinkingState,
+  tokens: number | null,
+): Promise<void> {
+  if (tokens === null || tokens <= 0) {
+    if (!state.off) state.off = { effort: state.effort };
+    await setPiThinkingLevel(client, "off");
+    state.effort = undefined;
+    state.level = "off";
+    return;
+  }
+  if (!state.off) return;
+  const effort = state.off.effort;
+  const level = effort ?? piDefaultOnLevel(state);
+  await setPiThinkingLevel(client, level);
+  state.off = undefined;
+  state.effort = effort;
+  state.level = level;
+}
+
+/** Commands YA's own extension registers for itself, never the user. */
+const YA_EXTENSION_COMMAND_PREFIX = "yep-anywhere-";
+
+interface PiCommandInfo {
+  name?: unknown;
+  description?: unknown;
+  source?: unknown;
+}
+
+/**
+ * pi's command inventory as YA slash commands: extension commands, prompt
+ * templates and skills (`skill:<name>`), all sent as `/name` prompts, plus
+ * `/compact`, which YA runs through pi's RPC.
+ */
+export async function piSlashCommands(
+  client: PiRpcClient,
+): Promise<SlashCommand[]> {
+  const response = await client.request({ type: "get_commands" }, 10_000);
+  if (!response.success)
+    throw new Error(response.error ?? "Pi did not list its commands");
+  const listed =
+    (response.data as { commands?: PiCommandInfo[] } | undefined)?.commands ??
+    [];
+  const commands: SlashCommand[] = [
+    {
+      name: "compact",
+      description: "Summarize the conversation to free context",
+      argumentHint: "[instructions]",
+      invocation: { kind: "native", prefix: "/" },
+    },
+  ];
+  const seen = new Set(commands.map((command) => command.name));
+  for (const command of listed) {
+    if (typeof command.name !== "string") continue;
+    const name = command.name.replace(/^\//, "").trim();
+    if (!name || seen.has(name) || name.startsWith(YA_EXTENSION_COMMAND_PREFIX))
+      continue;
+    seen.add(name);
+    const source =
+      typeof command.source === "string" ? command.source : undefined;
+    commands.push({
+      name,
+      description:
+        typeof command.description === "string" ? command.description : "",
+      invocation: {
+        kind: source === "skill" ? "skill" : "native",
+        prefix: "/",
+      },
+      ...(source ? { providerDetails: { pi: { source } } } : {}),
+    });
+  }
+  return commands;
+}
+
+/** pi's current context-window reading (`get_session_stats.contextUsage`). */
+export interface PiContextUsage {
+  /** Null when pi cannot estimate yet, e.g. right after compaction. */
+  tokens: number | null;
+  contextWindow: number;
+}
+
+export async function readPiContextUsage(
+  client: PiRpcClient,
+  timeoutMs = 5_000,
+): Promise<PiContextUsage | undefined> {
+  const response = await client.request(
+    { type: "get_session_stats" },
+    timeoutMs,
+  );
+  if (!response.success) return undefined;
+  const usage = (
+    response.data as
+      | { contextUsage?: { tokens?: unknown; contextWindow?: unknown } }
+      | undefined
+  )?.contextUsage;
+  if (!usage || !isPositiveCount(usage.contextWindow)) return undefined;
+  const tokens =
+    typeof usage.tokens === "number" &&
+    Number.isFinite(usage.tokens) &&
+    usage.tokens >= 0
+      ? usage.tokens
+      : null;
+  return { tokens, contextWindow: usage.contextWindow };
+}
+
+/**
+ * The context meter frame for a settled pi turn. A turn's `result` usage sums
+ * every model request of the run, so it overstates what the window holds;
+ * pi's own estimate is what it compacts by.
+ */
+export function piContextUsageFrame(
+  sessionId: string,
+  usage: PiContextUsage,
+): SDKMessage | undefined {
+  if (usage.tokens === null) return undefined;
+  return {
+    type: "system",
+    subtype: "token_usage",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    isSynthetic: true,
+    usage: { input_tokens: usage.tokens },
+    model_context_window: usage.contextWindow,
+  } as SDKMessage;
+}
+
+/** pi reports one total, so the breakdown is used versus free. */
+export async function piContextBreakdown(
+  client: PiRpcClient,
+  model: string | undefined,
+): Promise<ContextBreakdown> {
+  const usage = await readPiContextUsage(client);
+  if (!usage) throw new Error("Pi did not report context usage");
+  const used = usage.tokens ?? 0;
+  return {
+    model: model ?? "",
+    totalTokens: used,
+    maxTokens: usage.contextWindow,
+    categories: [
+      { key: "other", name: "Context", tokens: used, kind: "used" },
+      {
+        key: "free",
+        name: "Free space",
+        tokens: Math.max(0, usage.contextWindow - used),
+        kind: "free",
+      },
+    ],
+  };
+}
+
+/** `provider/id` for a pi model object, as YA's catalog names it. */
+export function piModelId(model: unknown): string | undefined {
+  const m = model as { provider?: unknown; id?: unknown } | null | undefined;
+  return typeof m?.provider === "string" && typeof m.id === "string"
+    ? `${m.provider}/${m.id}`
+    : undefined;
+}

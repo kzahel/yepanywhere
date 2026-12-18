@@ -37,6 +37,7 @@ import {
   type ModelCatalogStatus,
   type ModelInfo,
 } from "@yep-anywhere/shared";
+import { startAgentSelfSession } from "./agent-self.js";
 import { getLogger } from "../../logging/logger.js";
 import {
   fallbackModelCatalog,
@@ -59,6 +60,20 @@ import {
   yepAnywherePiExtensionPath,
 } from "./pi-effort-retry.js";
 import { PiRpcClient } from "./pi-rpc-client.js";
+import {
+  createPiThinkingState,
+  mapPiModels,
+  piContextBreakdown,
+  piContextUsageFrame,
+  piLaunchInstructionArgs,
+  type PiModel,
+  piModelId,
+  type PiThinkingState,
+  piSlashCommands,
+  readPiContextUsage,
+  setPiEffort,
+  setPiMaxThinkingTokens,
+} from "./pi-controls.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   buildPiLaunchArgs,
@@ -73,13 +88,15 @@ import {
   resetPiAssistantStream,
   resetPiTurnStream,
 } from "./pi-event-mapping.js";
-import type {
-  AgentProvider,
-  AgentSession,
-  AuthStatus,
-  ProviderForkOptions,
-  ProviderForkResult,
-  StartSessionOptions,
+import {
+  type AgentProvider,
+  type AgentSession,
+  agentApiEnvironmentFor,
+  agentServerEnvironmentFor,
+  type AuthStatus,
+  type ProviderForkOptions,
+  type ProviderForkResult,
+  type StartSessionOptions,
 } from "./types.js";
 
 const execAsync = promisify(exec);
@@ -97,13 +114,6 @@ interface PiImageContent {
   type: "image";
   data: string;
   mimeType: string;
-}
-
-/** Subset of pi's `Model` we read from get_available_models / get_state. */
-interface PiModel {
-  provider: string;
-  id: string;
-  name?: string;
 }
 
 /** Subset of pi's `RpcSessionState` we read from get_state. */
@@ -242,8 +252,8 @@ export class PiProvider implements AgentProvider {
   // YA permission modes do not yet gate pi tools.
   readonly supportsPermissionMode = false;
   readonly supportsThinkingToggle = true;
-  // Native /compact etc. exist, but the command inventory isn't surfaced yet.
-  readonly supportsSlashCommands = false;
+  // pi's extension commands, prompt templates and skills, plus /compact.
+  readonly supportsSlashCommands = true;
   // True steering exists in pi (steer lands before the next LLM call); wiring
   // it to YA's steer dispatch is a follow-up, so start conservative (queue).
   readonly supportsSteering = false;
@@ -334,9 +344,7 @@ export class PiProvider implements AgentProvider {
       );
       const models =
         response.success && response.data
-          ? this.mapModels(
-              (response.data as { models?: PiModel[] }).models ?? [],
-            )
+          ? mapPiModels((response.data as { models?: PiModel[] }).models ?? [])
           : [];
       const result = models.length > 0 ? [defaultModel, ...models] : fallback;
       this.cachedModels = { at: Date.now(), models: result };
@@ -352,13 +360,6 @@ export class PiProvider implements AgentProvider {
     } finally {
       proc?.kill("SIGTERM");
     }
-  }
-
-  private mapModels(models: PiModel[]): ModelInfo[] {
-    return models.map((m) => ({
-      id: `${m.provider}/${m.id}`,
-      name: m.name ?? `${m.provider}/${m.id}`,
-    }));
   }
 
   private async nativeResumeFile(
@@ -470,12 +471,31 @@ export class PiProvider implements AgentProvider {
     return { family: "pi" as const, storageScope };
   }
 
+  /**
+   * Start a pi session. Local pi runs its tools unsandboxed in this host's
+   * user namespace, so the v0 API and Machine Control reach it the way they
+   * reach Claude: through its environment and system prompt.
+   */
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
+    return startAgentSelfSession(this.name, options, (resolved) =>
+      this.startSessionInternal(resolved),
+    );
+  }
+
+  private async startSessionInternal(
+    options: StartSessionOptions,
+  ): Promise<AgentSession> {
     const log = getLogger();
-    const env = stripYaControlPlaneCredentials({
-      ...process.env,
-      ...options.remoteEnv,
-    });
+    const env = {
+      // Ambient YA credentials never reach pi; this launch's own grants do.
+      ...stripYaControlPlaneCredentials({
+        ...process.env,
+        ...options.remoteEnv,
+      }),
+      ...options.agentEnvironment,
+      ...agentServerEnvironmentFor(options),
+      ...agentApiEnvironmentFor(options),
+    };
     if (options.publicSessionId && !options.resumeSessionId) {
       if (
         env.PI_CODING_AGENT_DIR !== process.env.PI_CODING_AGENT_DIR ||
@@ -508,6 +528,7 @@ export class PiProvider implements AgentProvider {
     if (options.resumeSessionId) {
       args.push("--session", resumeFile ?? options.resumeSessionId);
     }
+    args.push(...(await piLaunchInstructionArgs(options, env)));
 
     let proc: ChildProcess;
     try {
@@ -532,6 +553,7 @@ export class PiProvider implements AgentProvider {
     // so the first init yield carries the native binding.
     let sessionId: string;
     let piThinkingLevel: string | undefined;
+    let piModel: string | undefined;
     try {
       const state = await client.request({ type: "get_state" }, 10000);
       if (!state.success) {
@@ -541,6 +563,7 @@ export class PiProvider implements AgentProvider {
         (state.data as PiSessionState).sessionId,
       );
       piThinkingLevel = (state.data as PiSessionState).thinkingLevel;
+      piModel = piModelId((state.data as PiSessionState).model);
       if (options.publicSessionId && !options.resumeSessionId) {
         const namespace = await this.getNewSessionNamespace(options.cwd);
         const file = (state.data as PiSessionState).sessionFile;
@@ -584,11 +607,16 @@ export class PiProvider implements AgentProvider {
     // requested effort, else pi's own default for the model.
     const startupLevel = piStartupThinkingLevel(options);
     if (startupLevel) {
-      piThinkingLevel = startupLevel;
       void client
         .request({ type: "set_thinking_level", level: startupLevel })
         .catch(() => {});
     }
+    const thinking = createPiThinkingState(
+      options,
+      piThinkingLevel,
+      startupLevel,
+    );
+    thinking.model = piModel;
 
     const queue = new MessageQueue();
     const abortController = new AbortController();
@@ -609,7 +637,7 @@ export class PiProvider implements AgentProvider {
       options,
       runtime,
       terminalEvent,
-      piThinkingLevel,
+      thinking,
     );
 
     return {
@@ -646,7 +674,14 @@ export class PiProvider implements AgentProvider {
         });
         if (!response.success)
           throw new Error(response.error ?? "Pi rejected the model selection");
+        thinking.model = `${sel.provider}/${sel.modelId}`;
       },
+      setEffort: (effort?: EffortLevel) =>
+        setPiEffort(client, thinking, effort),
+      setMaxThinkingTokens: (tokens: number | null) =>
+        setPiMaxThinkingTokens(client, thinking, tokens),
+      supportedCommands: () => piSlashCommands(client),
+      getContextBreakdown: () => piContextBreakdown(client, thinking.model),
       runProviderCommand: (command, argument) =>
         this.runProviderCommand(client, command, argument),
       sessionId,
@@ -813,7 +848,7 @@ export class PiProvider implements AgentProvider {
     options: StartSessionOptions,
     runtime: PiRuntimeState,
     terminalEvent: PiStreamState["terminalEvent"],
-    initialThinkingLevel?: string,
+    thinking: PiThinkingState = createPiThinkingState(options, undefined),
   ): AsyncIterableIterator<SDKMessage> {
     const log = getLogger();
 
@@ -828,21 +863,10 @@ export class PiProvider implements AgentProvider {
 
     const stream = createPiStreamState(terminalEvent);
 
-    /**
-     * The thinking level this session is currently asking for.
-     *
-     * Kept here rather than read from `options` because a turn rejected for an
-     * unusable effort lowers it, and the next turn must start from the level
-     * that worked instead of walking back up into the same rejection.
-     */
-    let effort =
-      options.thinking?.type === "disabled" ? undefined : options.effort;
-    /**
-     * pi's own active level, which is what a turn asks for while YA has not
-     * chosen one: a fresh session runs at pi's default (`medium`), and a model
-     * server refusing that is as retryable as refusing a picked level.
-     */
-    let piThinkingLevel = initialThinkingLevel;
+    // `thinking` is what this session asks for now. A refused turn lowers it
+    // so the next turn starts from the level that worked; while YA has not
+    // chosen one, pi's own active level (a fresh session's `medium`) is as
+    // retryable as a picked one. Live controls change it between turns.
 
     /** Whether this pi loaded YA's extension command; asked on first need. */
     let effortRetryCommandLoaded: Promise<boolean> | undefined;
@@ -855,7 +879,7 @@ export class PiProvider implements AgentProvider {
         event.type === "thinking_level_changed" &&
         typeof event.level === "string"
       )
-        piThinkingLevel = event.level;
+        thinking.level = event.level;
       for (const sdk of mapPiEvent(event, sessionId, stream)) {
         events.push(sdk);
       }
@@ -887,16 +911,12 @@ export class PiProvider implements AgentProvider {
         cwd: options.cwd,
       } as SDKMessage;
 
-      let isFirst = true;
       for await (const message of input) {
         if (signal.aborted || processExited) break;
 
-        let text = this.extractText(message);
+        // Launch instructions travel in pi's system prompt, never this text.
+        const text = this.extractText(message);
         const images = this.extractImages(message);
-        if (isFirst && options.globalInstructions) {
-          text = `[Global context]\n${options.globalInstructions}\n\n---\n\n${text}`;
-        }
-        isFirst = false;
 
         yield {
           type: "user",
@@ -984,7 +1004,7 @@ export class PiProvider implements AgentProvider {
               // is retried lower rather than handed back as a failure: the
               // level came from a picker that offered it, so the user has no
               // way to know which of the offered levels this model takes.
-              const current = effort ?? asEffortLevel(piThinkingLevel);
+              const current = thinking.effort ?? asEffortLevel(thinking.level);
               const lowered =
                 sdk.error && effortRetries < MAX_EFFORT_RETRIES_PER_TURN
                   ? loweredEffortForRejection(String(sdk.error), current)
@@ -1002,8 +1022,8 @@ export class PiProvider implements AgentProvider {
                 const setAside =
                   (await effortRetryCommandLoaded) &&
                   (await this.setAsideRefusedTurn(client, record, sessionId));
-                effort = lowered;
-                piThinkingLevel = lowered;
+                thinking.effort = lowered;
+                thinking.level = lowered;
                 await client
                   .request({ type: "set_thinking_level", level: lowered })
                   .catch(() => {});
@@ -1015,6 +1035,8 @@ export class PiProvider implements AgentProvider {
                 }
               }
               turnComplete = true;
+              yield* this.withContextUsage(client, sessionId, thinking, sdk);
+              continue;
             }
             yield sdk;
           }
@@ -1043,6 +1065,35 @@ export class PiProvider implements AgentProvider {
         proc.kill("SIGTERM");
       }
     }
+  }
+
+  /**
+   * A settled turn's result with pi's context reading: a meter frame, and the
+   * model's window on the result, where Process records observed windows.
+   */
+  private async *withContextUsage(
+    client: PiRpcClient,
+    sessionId: string,
+    thinking: PiThinkingState,
+    result: SDKMessage,
+  ): AsyncGenerator<SDKMessage> {
+    const usage = await readPiContextUsage(client, 2_000).catch(
+      () => undefined,
+    );
+    if (!usage) {
+      yield result;
+      return;
+    }
+    const frame = piContextUsageFrame(sessionId, usage);
+    if (frame) yield frame;
+    yield thinking.model
+      ? ({
+          ...result,
+          modelUsage: {
+            [thinking.model]: { contextWindow: usage.contextWindow },
+          },
+        } as SDKMessage)
+      : result;
   }
 
   /** Whether pi loaded YA's extension, so its command will not reach the model. */

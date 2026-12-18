@@ -230,8 +230,12 @@ export async function startAgentSelfSession(
       agentApiInstructions: apiLease
         ? agentApiBootstrapInstructions(process.platform === "win32")
         : undefined,
+      // These carry agentApiInstructions in their own instruction channel.
       globalInstructions:
-        apiLease && provider !== "codex" && provider !== "antigravity"
+        apiLease &&
+        provider !== "codex" &&
+        provider !== "antigravity" &&
+        provider !== "pi"
           ? [
               options.globalInstructions,
               agentApiBootstrapInstructions(process.platform === "win32"),
