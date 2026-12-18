@@ -5027,7 +5027,7 @@
   "routerHostedPreparing": "Requesting a pairing code…",
   "routerHostedCancelPending": "Waiting for the router to confirm disconnection.",
   "routerTitle": "Agent Auth Router",
-  "routerOpenDashboard": "Open Router Dashboard",
+  "routerOpenDashboard": "View router dashboard",
   "routerDashPageTitle": "Router",
   "routerDashLoading": "Loading router dashboard…",
   "routerDashOwnerOnly": "The router dashboard is only available to the host owner.",

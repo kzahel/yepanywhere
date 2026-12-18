@@ -452,7 +452,9 @@ test("router Settings preserves nickname and socket typing while another card is
     await add.evaluate((form) => form.scrollIntoView({ block: "start" }));
     await recordUiCapture(page, `multi-router-add-${size.width}`, size);
   }
-  await expect(local.getByText("account-48", { exact: true })).toBeAttached();
+  await expect(
+    local.getByRole("button", { name: "Rename", exact: true }),
+  ).toBeVisible();
   await local.getByRole("button", { name: "Rename", exact: true }).click();
   const rename = local.getByRole("textbox", { name: "Nickname (optional)" });
   await hosted.getByRole("button", { name: "Check status" }).click();

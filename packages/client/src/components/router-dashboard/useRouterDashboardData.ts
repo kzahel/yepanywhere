@@ -146,6 +146,8 @@ export function useRouterDashboardData(): RouterDashboardState {
   >(() => new Set());
 
   const unsupportedRoutersRef = useRef<Set<string>>(new Set());
+  const overviewRef = useRef(overview);
+  overviewRef.current = overview;
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -399,7 +401,7 @@ export function useRouterDashboardData(): RouterDashboardState {
 
     const connectStream = async () => {
       if (!active || signal.aborted) return;
-      setDataLoading((prev) => prev || overview === null);
+      setDataLoading((prev) => prev || overviewRef.current === null);
       try {
         const exit = await streamRouterDashboard(
           activeConnectionId,

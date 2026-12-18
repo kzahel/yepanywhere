@@ -88,9 +88,26 @@ export async function streamRouterDashboard(
     headers: { Accept: "text/event-stream" },
     signal,
   };
-  const response = await (transport.fetchStream
-    ? transport.fetchStream(path, init)
-    : transport.fetchResponse(path, init));
+  let response: Response;
+  try {
+    response = await (transport.fetchStream
+      ? transport.fetchStream(path, init)
+      : transport.fetchResponse(path, init));
+  } catch (error) {
+    if (signal.aborted) return { kind: "aborted" };
+    if (
+      error &&
+      typeof error === "object" &&
+      (error as { status?: unknown }).status === 404
+    ) {
+      return { kind: "unsupported" };
+    }
+    if (isRevokedRouterError(error)) {
+      handlers.onRevoked();
+      return { kind: "revoked" };
+    }
+    throw error;
+  }
   if (signal.aborted) {
     await response.body?.cancel().catch(() => {});
     return { kind: "aborted" };
