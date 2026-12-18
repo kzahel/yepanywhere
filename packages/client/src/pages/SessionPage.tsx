@@ -2985,7 +2985,6 @@ function SessionPageContent({
           openSessionInfo={openSessionInfo}
           openSidebar={openSidebar}
           pendingElsewhereDismissed={pendingElsewhereDismissed}
-          processState={processState}
           project={project}
           projectAppEnabled={projectAppEnabled}
           projectAppOpen={projectAppOpen}

@@ -1,30 +1,162 @@
-.page {
+/* The child title row holds only the title and its type badge; the badge
+   stays visible while the title ellipsizes. */
+.titleRow {
+  gap: var(--space-2);
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+}
+
+.typeBadge {
+  flex-shrink: 0;
+}
+
+/* Parent return bar: one compact row directly under the session header.
+   It stacks above the header's transcript fade, which would otherwise wash
+   out the bar it overlaps. */
+.parentBar {
+  position: relative;
+  z-index: 11;
   display: flex;
-  min-height: 100%;
-  flex-direction: column;
-  background: var(--bg-surface);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 .parentLink {
   display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--link-color);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.parentLabel {
+  flex-shrink: 0;
   color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.parentTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parentLink:hover .parentTitle,
+.parentLink:focus-visible .parentTitle {
+  text-decoration: underline;
+}
+
+.parentBarStatus {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Transcript above, read-only footer where the composer would sit. */
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.state {
+  margin: var(--space-4);
+}
+
+.empty {
+  margin: var(--space-4);
+  color: var(--text-muted);
   font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.footer {
+  flex-shrink: 0;
+  padding: 0 var(--composer-window-padding-inline) calc(0.75rem - 1px);
+  background: var(--bg-surface);
+}
+
+.connectionBar {
+  height: 1px;
+  margin: 0 calc(-1 * var(--composer-window-padding-inline)) calc(0.75rem - 3px);
+  background-color: var(--border-subtle);
+  pointer-events: none;
+}
+
+.readOnlyNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.readOnlyText {
+  min-width: 0;
+  margin: 0;
+}
+
+.readOnlyTitle {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.openParent {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: 24px;
+  color: var(--link-color);
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.parentLink:hover,
-.parentLink:focus-visible {
-  color: var(--text-primary);
+.openParent:hover,
+.openParent:focus-visible {
+  text-decoration: underline;
 }
 
-.main {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow: auto;
+@media (pointer: coarse) {
+  .parentLink,
+  .openParent {
+    min-height: 44px;
+  }
 }
 
-.status {
-  margin: var(--space-4);
-  color: var(--text-muted);
+@media (width <= 600px) {
+  .parentBar {
+    padding-inline: var(--space-2);
+  }
+
+  .footer {
+    padding: 0 2px calc(0.5rem - 1px);
+  }
+
+  .connectionBar {
+    margin: 0 -2px 0.5rem;
+  }
 }

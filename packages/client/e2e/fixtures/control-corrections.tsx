@@ -2,8 +2,6 @@ import codeStyles from "../../src/components/renderers/CodeOutput.module.css";
 import rowsStyles from "../../src/components/blocks/ToolCallRow.module.css";
 import { AssistantTurnImageGallery } from "../../src/components/TurnImageGallery";
 import { TextBlock } from "../../src/components/blocks/TextBlock";
-import { ProviderChildSessionControl } from "../../src/components/ProviderChildSessionControl";
-import { SessionViewerProvider } from "../../src/components/SessionManagedViewer";
 import { useState } from "react";
 import { ToolApprovalPanel } from "../../src/components/ToolApprovalPanel";
 import { QuestionAnswerPanel } from "../../src/components/QuestionAnswerPanel";
@@ -21,7 +19,6 @@ import { useI18n } from "../../src/i18n";
 import { SettingsCategoryItem } from "../../src/pages/settings/SettingsCategoryItem";
 import queueStyles from "../../src/components/NewSessionProjectQueue.module.css";
 import sideStyles from "../../src/extension/sidepanel/SidePanel.module.css";
-import childStyles from "../../src/components/ProviderChildSessionControl.module.css";
 import previewStyles from "../../src/pages/ConversationPreviewPage.module.css";
 import submissionStyles from "../../src/pages/ReviewSubmissionsPanel.module.css";
 
@@ -203,29 +200,6 @@ export function Corrections() {
       <div data-case="help" style={{ position: "relative", height: 40 }}>
         <SourceShortcutHelp t={t} />
       </div>
-      <div data-case="provider-trigger">
-        <SessionViewerProvider sessionId="controls">
-          <ProviderChildSessionControl
-            projectId="p"
-            sessionId="controls"
-            basePath=""
-            childrenFromSession={[
-              {
-                id: "child-1",
-                parentSessionId: "controls",
-                title: "Inspect tree",
-                updatedAt: "2026-11-10T00:00:00Z",
-              },
-              {
-                id: "child-2",
-                parentSessionId: "controls",
-                title: "Review changes",
-                updatedAt: "2026-11-10T00:00:00Z",
-              },
-            ]}
-          />
-        </SessionViewerProvider>
-      </div>
       <div data-case="touch-targets">
         <AsyncQuestionsButton
           inventory={{
@@ -268,21 +242,19 @@ export function Corrections() {
       </div>
       <h2>Card navigation, density and connecting state</h2>
       <div data-case="current-rows">
-        {[
-          childStyles.selectorItem,
-          previewStyles.session,
-          submissionStyles.submissionButton,
-        ].map((cls, index) => (
-          <SelectableCard
-            key={cls}
-            size="compact"
-            className={cls}
-            aria-current={current === index ? "true" : undefined}
-            onClick={() => setCurrent(index)}
-          >
-            Navigation row {index + 1}
-          </SelectableCard>
-        ))}
+        {[previewStyles.session, submissionStyles.submissionButton].map(
+          (cls, index) => (
+            <SelectableCard
+              key={cls}
+              size="compact"
+              className={cls}
+              aria-current={current === index ? "true" : undefined}
+              onClick={() => setCurrent(index)}
+            >
+              Navigation row {index + 1}
+            </SelectableCard>
+          ),
+        )}
         <SettingsCategoryItem
           category={{
             id: "about",

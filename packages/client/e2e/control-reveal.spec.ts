@@ -432,22 +432,6 @@ for (const theme of ["dark", "light"]) {
           );
           await page.keyboard.press("Escape");
         }
-        const provider = root.locator("[data-case=provider-trigger] > button");
-        await provider.click();
-        await expect(provider).toHaveAttribute("data-selected", "true");
-        const viewer = page.getByRole("dialog");
-        await expect(viewer).toBeVisible();
-        const navigation = viewer.locator("nav button");
-        await expect(navigation).toHaveCount(2);
-        await navigation.nth(1).click();
-        await expect(navigation.nth(1)).toHaveAttribute("aria-current", "true");
-        await recordUiCapture(
-          page,
-          `review-provider-${theme}-${touch ? "phone" : "desktop"}`,
-        );
-        await viewer
-          .getByRole("button", { name: "Close", exact: true })
-          .click();
         const touchTargets = root.locator("[data-case=touch-targets]");
         const unknown = touchTargets.getByRole("button", {
           name: /unknownword/,

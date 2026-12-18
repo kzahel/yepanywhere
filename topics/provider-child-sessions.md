@@ -186,36 +186,43 @@ grey pill; the existing session unread state strengthens its fill and weight,
 then viewing the session settles it again without a separate child-count
 acknowledgement state.
 
-The parent session header shows one compact control when children exist. It
-shows the total alone when none are recently active, or `active/total` when at
-least one is. Recently active means the parent process is `in-turn` and that
-child's transcript mtime is within the last three minutes. Existing process and
-session events refresh the summaries; a bounded client clock recalculates the
-age once per minute without polling provider transcripts or adding a server
-contract.
-
-Activating the header control opens the session's shared managed-detail window.
-A menu selects the child whose read-only transcript is shown, and an action
-opens that selected child in a new tab. The same session-level host, modal,
-composer controller, and open / parked / closed lifecycle used by file and tool
-activity viewers own the window. Parking preserves the mounted selector,
-loaded transcript, scroll position, and other local state; the header control or
-composer controller restores it, while close destroys it. The prior full-width
-strip between the session header and transcript is absent, so it cannot obscure
-older-message pagination.
+The parent session header has no provider-child control and the session has
+no managed child window; the sidebar outline, session-list cards, Agents and
+the transcript's Task / spawn-agent rows are the entry points.
 
 Child links on Agents, session-list cards, the compact sidebar outline, and the
 Task / spawn-agent "Open" control navigate to the read-only nested page
-`/projects/:projectId/sessions/:sessionId/agents/:agentId`. That page and the
-managed window share the existing `GET .../agents/:agentId` loader and transcript
-renderer. Neither has a composer: provider children have no YA input channel.
-The parent YA session ID stays in the URL; the sidebar highlights that parent
-while the child page is open. The nested page composes its parent-session link
-into the shared child title area rather than reserving a page-only header. That
-title area stacks identity, read-only context, and actions when its own container
-is narrow, then uses columns when the detail itself is wide; the full-page and
-managed-window presentations therefore preserve the same information without
-paying for the same vertical prelude at every width.
+`/projects/:projectId/sessions/:sessionId/agents/:agentId`. It uses the
+existing `GET .../agents/:agentId` loader and adds no capability. The parent YA
+session ID stays in the URL; the sidebar highlights that parent while the child
+page is open.
+
+The nested page is the regular session shell rather than a page-only layout:
+
+- The 44 px session header carries the overlay-sidebar opener on narrow
+  layouts (the desktop sidebar keeps its own toggle), the project breadcrumb,
+  the child title (description, else agent type, else the parent's summary
+  title for it), an agent-type badge when it differs from the title, and the
+  parent's provider badge when the parent summary is known.
+- A compact bar under the header links back to the parent ("Subagent of:" and
+  the parent's title, or a generic label before its summary loads), with a
+  Read-only badge and a Running indicator while the child reports running.
+- The transcript renders through the session `MessageList`, with the parent's
+  project path for file links. Loading, failure and empty transcripts are
+  stated in place; the return links stay available in every state.
+- A read-only notice with an "Open parent" link takes the composer's place
+  below the same hairline that separates the transcript from the composer.
+  Provider children have no YA input channel, so there is no composer.
+
+While the loaded child reports running or pending, the page reloads it when the
+global activity stream reports a change to a file naming that child, a process
+or session update of the parent, a reconnect or refresh, or a newer summary
+timestamp for that child. Reloads coalesce to one in-flight read and one
+follow-up, wait while the tab is hidden, keep the shown transcript on a failed
+refresh, and stop once the child settles. The page owns no timer or new stream;
+a child the activity stream cannot observe (for example, for a limited
+principal that does not receive file events) refreshes only through parent
+events or a reload.
 
 This is not optional YA-novel behavior under
 [vanilla-defaults](vanilla-defaults.md): it restores visibility for work the
@@ -440,16 +447,15 @@ per-parent readdir, but list reads must not parse child or parent JSONL.
 
 ## Other providers
 
-Claude is the first provider with header control + managed detail + nested
-page + idle-list summaries. Codex child rollouts already feed those surfaces:
-list attach and session metadata use durable SQL facts, child content uses
-`getAgentSession(childThreadId)`, and an unpublished cold
-miss stays distinct from a published empty projection. Optionally overlaying
-live `subagent_activity` text onto child detail while the parent is in-turn
-remains open. Grok nested child discovery is landed: parent
-`subagents/*/meta.json` feeds the existing header / detail / page / idle-list
-surfaces, and child session dirs stay out of the top-level Grok list. TUI
-tasks-pane kill remains out of scope.
+Claude is the first provider with the nested page and idle-list summaries.
+Codex child rollouts already feed those surfaces: list attach and session
+metadata use durable SQL facts, child content uses
+`getAgentSession(childThreadId)`, and an unpublished cold miss stays distinct
+from a published empty projection. Optionally overlaying live
+`subagent_activity` text onto child detail while the parent is in-turn remains
+open. Grok nested child discovery is landed: parent `subagents/*/meta.json`
+feeds the existing page / idle-list surfaces, and child session dirs stay out
+of the top-level Grok list. TUI tasks-pane kill remains out of scope.
 
 OpenCode (including Copilot-via-OpenCode) stores task/subagent work as
 sibling `ses_*` rows with `session.parent_id` (and legacy file-tree

@@ -523,3 +523,4 @@
 - aar-binding-transport - AAR describes each binding's inference transport; YA launches from it (plan 198).
 - relay-fleet - Regional relay nodes, username ownership, and compatibility.
 - marketing-onboarding-demo-refresh - Plan 202: PR policy opening, public site accuracy, feature guides, onboarding polish, comparison/news, screenshot capture, static /demo and website deployment.
+- unified-subagent-ui - Issue #17: one session shell and above-composer rail for native provider subagents and v0 child sessions.

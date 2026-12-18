@@ -445,10 +445,6 @@
       "count": 7,
       "reason": "New-session inputs and project picker retain their current field geometry until plan 182's composer control swaps adopt shared Field variants."
     },
-    "components/ProviderChildSessionControl.module.css": {
-      "count": 1,
-      "reason": "Provider child session viewer (a Modal viewer) fills the content area without padding. Viewers stay on Modal."
-    },
     "components/session-search/SearchDetail.module.css": {
       "count": 2,
       "reason": "Search detail docked in the right pane through ModalChrome: header and content spacing of the docked panel. Viewers stay on Modal."

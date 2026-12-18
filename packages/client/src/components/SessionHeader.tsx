@@ -9,7 +9,6 @@ import { HostIdentityMarker } from "./HostIdentityMarker";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
 import { ProjectAppIcon } from "./ProjectAppIcon";
 import { ProviderBadge } from "./ProviderBadge";
-import { ProviderChildSessionControl } from "./ProviderChildSessionControl";
 import { RecentSessionsDropdown } from "./RecentSessionsDropdown";
 import sessionHeaderStyles from "./SessionHeader.module.css";
 import { SessionIssuesLink } from "./SessionIssuesLink";
@@ -164,7 +163,6 @@ export interface SessionHeaderProps {
   openSessionInfo: () => void;
   openSidebar: ReturnType<typeof useNavigationLayout>["openSidebar"];
   pendingElsewhereDismissed: boolean;
-  processState: ReturnType<typeof useSession>["processState"];
   project: ReturnType<typeof useProject>["project"];
   projectAppEnabled: boolean;
   projectAppOpen: boolean;
@@ -303,7 +301,6 @@ export function SessionHeader({
   openSessionInfo,
   openSidebar,
   pendingElsewhereDismissed,
-  processState,
   project,
   projectAppEnabled,
   projectAppOpen,
@@ -818,13 +815,6 @@ export function SessionHeader({
           className={`${sessionHeaderStyles["session-header-right"]} ${sessionHeaderStyles.actions}`}
           data-session-header-right
         >
-          <ProviderChildSessionControl
-            projectId={projectId}
-            sessionId={actualSessionId}
-            basePath={basePath}
-            childrenFromSession={session?.providerChildren}
-            processState={processState}
-          />
           <ClientLogRecordingBadge inline />
           <SessionPublicShareControls
             indicatorVisible={!hideHeaderSecondary}

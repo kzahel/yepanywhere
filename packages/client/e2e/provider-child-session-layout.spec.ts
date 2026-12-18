@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
@@ -25,17 +25,8 @@ async function capture(page: Page, name: string) {
   });
 }
 
-async function layoutColumns(header: Locator) {
-  return header.evaluate((element) =>
-    getComputedStyle(element)
-      .gridTemplateColumns.trim()
-      .split(/\s+/)
-      .filter(Boolean),
-  );
-}
-
 for (const viewport of viewports) {
-  test(`keeps provider child context compact on ${viewport.name}`, async ({
+  test(`shows a provider child in the read-only session shell on ${viewport.name}`, async ({
     page,
     baseURL,
   }) => {
@@ -49,41 +40,46 @@ for (const viewport of viewports) {
       name: "Inspect the provider child layout",
     });
     const header = heading.locator("xpath=ancestor::header");
-    const readOnly = header.getByText(
-      "Read-only. This subagent has no input channel.",
-    );
-    const parentLink = header.getByRole("link", {
-      name: "Back to parent session",
-    });
-
     await expect(heading).toBeVisible({ timeout: 10_000 });
-    await expect(readOnly).toBeVisible();
+    await expect(header.getByText("Explore", { exact: true })).toBeVisible();
+
+    const parentLink = page.getByRole("link", { name: /Subagent of:/ });
     await expect(parentLink).toBeVisible();
-    await expect(
-      page.getByText("The compact title layout keeps the transcript visible."),
-    ).toBeVisible();
+    await expect(parentLink).toHaveAttribute(
+      "href",
+      new RegExp(`/projects/${projectId}/sessions/${sessionId}$`),
+    );
+    await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
 
-    const columns = await layoutColumns(header);
-    const headingBox = await heading.boundingBox();
-    const readOnlyBox = await readOnly.boundingBox();
-    const parentLinkBox = await parentLink.boundingBox();
-    if (!headingBox || !readOnlyBox || !parentLinkBox) {
-      throw new Error("Provider child title context has no layout box");
-    }
+    const transcript = page
+      .locator("[data-session-messages]")
+      .getByText("The compact title layout keeps the transcript visible.");
+    await expect(transcript).toBeVisible();
 
-    if (viewport.name === "desktop") {
-      expect(columns).toHaveLength(3);
-      expect(readOnlyBox.x).toBeGreaterThan(headingBox.x + headingBox.width);
-      expect(parentLinkBox.x).toBeGreaterThan(
-        readOnlyBox.x + readOnlyBox.width,
-      );
-    } else {
-      expect(columns).toHaveLength(1);
-      expect(readOnlyBox.y).toBeGreaterThan(headingBox.y + headingBox.height);
-      expect(parentLinkBox.y).toBeGreaterThan(
-        readOnlyBox.y + readOnlyBox.height,
-      );
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.getByText("Read-only native subagent")).toBeVisible();
+    const openParent = footer.getByRole("link", { name: "Open parent →" });
+    await expect(openParent).toBeVisible();
+    await expect(page.locator("[data-composer-input]")).toHaveCount(0);
+
+    const headerBox = await header.boundingBox();
+    const parentBox = await parentLink.boundingBox();
+    const transcriptBox = await transcript.boundingBox();
+    const footerBox = await footer.boundingBox();
+    if (!headerBox || !parentBox || !transcriptBox || !footerBox) {
+      throw new Error("Provider child shell has no layout box");
     }
+    // The shell keeps the regular session header row height.
+    expect(headerBox.height).toBeGreaterThanOrEqual(44);
+    expect(headerBox.height).toBeLessThan(52);
+    expect(parentBox.y).toBeGreaterThanOrEqual(
+      headerBox.y + headerBox.height - 1,
+    );
+    expect(transcriptBox.y).toBeGreaterThan(parentBox.y + parentBox.height);
+    expect(footerBox.y).toBeGreaterThan(transcriptBox.y);
+    expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(
+      viewport.height + 1,
+    );
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
@@ -94,5 +90,14 @@ for (const viewport of viewports) {
       page,
       `provider-child-session-${viewport.name}-${viewport.width}x${viewport.height}.png`,
     );
+
+    if (viewport.name === "mobile") {
+      await header
+        .getByRole("button", { name: "Open sidebar", exact: true })
+        .click();
+      await expect(
+        page.locator("[data-sidebar]:visible").first(),
+      ).toBeVisible();
+    }
   });
 }

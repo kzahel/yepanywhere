@@ -173,12 +173,9 @@ for (const viewport of [
         )
         .toBe(draft);
     }
-    await expect(
-      page
-        .getByRole("banner")
-        .getByRole("button", { name: "1 provider subagent", exact: true }),
-    ).toBeVisible();
-    expect(metadataReads).toBeGreaterThan(0);
+    // The parent page no longer shows a header count for provider children;
+    // the published metadata read is the evidence that publication arrived.
+    await expect.poll(() => metadataReads).toBeGreaterThan(0);
     expect(transcriptReads).toBe(readsBeforePublication);
     expect(await node!.evaluate((element) => element.isConnected)).toBe(true);
     const acks = await composer.evaluate(

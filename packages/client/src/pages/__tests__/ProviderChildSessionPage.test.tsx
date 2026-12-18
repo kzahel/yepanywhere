@@ -1,83 +1,332 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getAgentSession } = vi.hoisted(() => ({
+const { getAgentSession, parentRecord } = vi.hoisted(() => ({
   getAgentSession: vi.fn(),
+  parentRecord: {
+    current: undefined as Record<string, unknown> | undefined,
+  },
 }));
 
-vi.mock("../../api/client", () => ({
-  api: { getAgentSession },
-}));
-
-vi.mock("../../components/renderers/tools/TaskNestedContent", () => ({
-  TaskNestedContent: ({ messages }: { messages: Array<{ id?: string }> }) => (
-    <div>child messages {messages.length}</div>
-  ),
-}));
+vi.mock("../../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/client")>();
+  return { ...actual, api: { ...actual.api, getAgentSession } };
+});
 
 vi.mock("../../hooks/useRemoteBasePath", () => ({
   useRemoteBasePath: () => "",
 }));
 
+vi.mock("../../hooks/useDocumentTitle", () => ({
+  useDocumentTitle: () => {},
+}));
+
+vi.mock("../../hooks/useProjects", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useProjects")>()),
+  useProject: () => ({
+    project: { id: "proj-1", name: "yepanywhere", path: "/work/ya" },
+    loading: false,
+    error: null,
+  }),
+}));
+
+vi.mock("../../lib/clientSummaryStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/clientSummaryStore")>()),
+  useSessionCollectionRecord: () => parentRecord.current,
+}));
+
+import { SchemaValidationProvider } from "../../contexts/SchemaValidationContext";
+import { ToastProvider } from "../../contexts/ToastContext";
 import { I18nProvider } from "../../i18n";
+import type { NavigationLayoutContext } from "../../layouts";
+import { activityBus } from "../../lib/activityBus";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import { UI_KEYS } from "../../lib/storageKeys";
+import type { AgentSession, Message } from "../../types";
 import { ProviderChildSessionPage } from "../ProviderChildSessionPage";
+
+function userMessage(uuid: string, content: string): Message {
+  return { type: "user", uuid, message: { role: "user", content } };
+}
+
+function assistantMessage(uuid: string, content: string): Message {
+  return { type: "assistant", uuid, message: { role: "assistant", content } };
+}
+
+const CHILD_URL = "/projects/proj-1/sessions/sess-1/agents/child-1";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function childSession(overrides: Partial<AgentSession> = {}): AgentSession {
+  return {
+    messages: [
+      userMessage("child-user", "Find every caller of the header control"),
+      assistantMessage("child-assistant", "Found three callers in the client"),
+    ],
+    status: "completed",
+    agentType: "Explore",
+    description: "Search the repo",
+    ...overrides,
+  };
+}
+
+function renderPage({
+  url = CHILD_URL,
+  isWideScreen = false,
+}: {
+  url?: string;
+  isWideScreen?: boolean;
+} = {}) {
+  const navigation: NavigationLayoutContext = {
+    openSidebar: vi.fn(),
+    isWideScreen,
+    isSidebarCollapsed: false,
+    toggleSidebar: vi.fn(),
+  };
+  const Providers = ({ children }: { children: ReactNode }) => (
+    <I18nProvider>
+      <ToastProvider>
+        <SchemaValidationProvider>{children}</SchemaValidationProvider>
+      </ToastProvider>
+    </I18nProvider>
+  );
+  render(
+    <Providers>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route element={<Outlet context={navigation} />}>
+            <Route
+              path="/projects/:projectId/sessions/:sessionId/agents/:agentId"
+              element={<ProviderChildSessionPage />}
+            />
+            <Route
+              path="/projects/:projectId/sessions/:sessionId/agents/"
+              element={<ProviderChildSessionPage />}
+            />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </Providers>,
+  );
+  return navigation;
+}
+
+function emitChildFileChange(path = "/native/sess-1/subagents/child-1.jsonl") {
+  act(() => {
+    activityBus.emitLocal("file-change", {
+      type: "file-change",
+      provider: "claude",
+      path,
+      relativePath: path,
+      changeType: "modify",
+      timestamp: new Date().toISOString(),
+      fileType: "agent-session",
+    });
+  });
+}
 
 describe("ProviderChildSessionPage", () => {
   beforeEach(() => {
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: class {
+        observe() {}
+        disconnect() {}
+      },
+    });
+    window.localStorage.clear();
+    window.localStorage.setItem(UI_KEYS.conversationView, "false");
+    invalidateLocalStorageValues();
     getAgentSession.mockReset();
+    parentRecord.current = {
+      id: "sess-1",
+      title: "Ship issue 17",
+      provider: "claude",
+      providerChildren: [
+        {
+          id: "child-1",
+          parentSessionId: "sess-1",
+          title: "Search the repo",
+          agentType: "Explore",
+          updatedAt: "2026-12-18T10:00:00Z",
+        },
+      ],
+      observedAt: 1,
+    };
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("loads the existing agent transcript as a read-only page", async () => {
-    getAgentSession.mockResolvedValue({
-      messages: [{ id: "m1", type: "assistant", content: "done" }],
-      status: "completed",
-      agentType: "Explore",
-      description: "Search the repo",
-    });
+  it("renders the child transcript in the read-only session shell", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    const navigation = renderPage();
 
-    render(
-      <I18nProvider>
-        <MemoryRouter
-          initialEntries={["/projects/proj-1/sessions/sess-1/agents/child-1"]}
-        >
-          <Routes>
-            <Route
-              path="/projects/:projectId/sessions/:sessionId/agents/:agentId"
-              element={<ProviderChildSessionPage />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("Search the repo")).toBeTruthy();
-    });
-    expect(getAgentSession).toHaveBeenCalledWith("proj-1", "sess-1", "child-1");
-    expect(screen.getByText("child messages 1")).toBeTruthy();
     expect(
-      screen.getByText("Read-only. This subagent has no input channel."),
+      await screen.findByText("Found three callers in the client"),
     ).toBeTruthy();
+    expect(getAgentSession).toHaveBeenCalledWith("proj-1", "sess-1", "child-1");
+    expect(
+      screen.getByText("Find every caller of the header control"),
+    ).toBeTruthy();
+
     const heading = screen.getByRole("heading", {
       level: 1,
       name: "Search the repo",
     });
-    const parentLink = screen.getByRole("link", {
-      name: "Back to parent session",
-    });
-    expect(parentLink).toHaveProperty(
+    const header = heading.closest("header");
+    expect(header).not.toBeNull();
+    expect(within(header!).getByText("Explore")).toBeTruthy();
+    expect(within(header!).getByText("Claude")).toBeTruthy();
+    expect(
+      within(header!).getByRole("link", { name: "yepanywhere" }),
+    ).toHaveProperty(
       "href",
-      expect.stringContaining("/projects/proj-1/sessions/sess-1"),
+      expect.stringContaining("/sessions?project=proj-1"),
     );
-    expect(heading.closest("header")).not.toBeNull();
-    expect(parentLink.closest("header")).toBe(heading.closest("header"));
+
+    fireEvent.click(
+      within(header!).getByRole("button", { name: "Open sidebar" }),
+    );
+    expect(navigation.openSidebar).toHaveBeenCalledTimes(1);
+
+    const parentLink = screen.getByRole("link", {
+      name: /Subagent of:\s*Ship issue 17/,
+    });
+    expect(parentLink.getAttribute("href")).toBe(
+      "/projects/proj-1/sessions/sess-1",
+    );
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.queryByText("Running")).toBeNull();
+
+    const footer = screen.getByRole("contentinfo");
+    expect(within(footer).getByText("Read-only native subagent")).toBeTruthy();
+    expect(
+      within(footer).getByText(/Continue the conversation in the parent/),
+    ).toBeTruthy();
+    expect(
+      within(footer)
+        .getByRole("link", { name: "Open parent →" })
+        .getAttribute("href"),
+    ).toBe("/projects/proj-1/sessions/sess-1");
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("leaves the sidebar toggle to the desktop sidebar on wide screens", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    renderPage({ isWideScreen: true });
+
+    await screen.findByText("Found three callers in the client");
+    expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull();
+  });
+
+  it("shows loading, then the empty state, from summary facts alone", async () => {
+    const load = deferred<AgentSession>();
+    getAgentSession.mockReturnValue(load.promise);
+    parentRecord.current = undefined;
+    renderPage();
+
+    expect(screen.getByText("Loading provider subagent…")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Subagent of:\s*parent session/ }),
+    ).toBeTruthy();
+    expect(screen.getByText("Read-only native subagent")).toBeTruthy();
+
+    await act(async () => {
+      load.resolve(childSession({ messages: [] }));
+    });
+    expect(
+      screen.getByText("This provider subagent has no messages yet."),
+    ).toBeTruthy();
+  });
+
+  it("reports a load failure without dropping the way back", async () => {
+    getAgentSession.mockRejectedValue(new Error("Agent session not found"));
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("Agent session not found"),
+    );
+    expect(screen.getByRole("link", { name: "Open parent →" })).toBeTruthy();
+  });
+
+  it("reports an incomplete URL", () => {
+    renderPage({ url: "/projects/proj-1/sessions/sess-1/agents/" });
+
+    expect(
+      screen.getByText("This provider subagent URL is incomplete."),
+    ).toBeTruthy();
+    expect(getAgentSession).not.toHaveBeenCalled();
+  });
+
+  it("reloads a running child on its own file changes and coalesces bursts", async () => {
+    getAgentSession.mockResolvedValueOnce(
+      childSession({ status: "running", messages: [] }),
+    );
+    renderPage();
+    expect(await screen.findByText("Running")).toBeTruthy();
+    expect(getAgentSession).toHaveBeenCalledTimes(1);
+
+    // Another child's file does not concern this page.
+    emitChildFileChange("/native/sess-1/subagents/child-2.jsonl");
+    expect(getAgentSession).toHaveBeenCalledTimes(1);
+
+    const second = deferred<AgentSession>();
+    getAgentSession.mockReturnValueOnce(second.promise);
+    emitChildFileChange();
+    await waitFor(() => expect(getAgentSession).toHaveBeenCalledTimes(2));
+
+    // A burst while that read is in flight becomes exactly one follow-up.
+    emitChildFileChange();
+    emitChildFileChange();
+    act(() => {
+      activityBus.emitLocal("process-state-changed", {
+        type: "process-state-changed",
+        sessionId: "sess-1",
+        projectId: "proj-1",
+        activity: "idle",
+        timestamp: new Date().toISOString(),
+      } as never);
+    });
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+
+    getAgentSession.mockResolvedValueOnce(childSession());
+    await act(async () => {
+      second.resolve(
+        childSession({
+          status: "running",
+          messages: [assistantMessage("live", "Still searching")],
+        }),
+      );
+    });
+    expect(
+      await screen.findByText("Found three callers in the client"),
+    ).toBeTruthy();
+    expect(getAgentSession).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("Running")).toBeNull();
+
+    // Settled children stop listening.
+    emitChildFileChange();
+    expect(getAgentSession).toHaveBeenCalledTimes(3);
   });
 });

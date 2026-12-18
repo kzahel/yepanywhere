@@ -818,7 +818,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/client/src/components/__tests__/ProjectCard.test.tsx](../../../packages/client/src/components/__tests__/ProjectCard.test.tsx)
 - [ ] [packages/client/src/components/__tests__/ProjectQueueAttachmentEditor.test.tsx](../../../packages/client/src/components/__tests__/ProjectQueueAttachmentEditor.test.tsx)
 - [ ] [packages/client/src/components/__tests__/ProjectQueueSection.test.tsx](../../../packages/client/src/components/__tests__/ProjectQueueSection.test.tsx)
-- [ ] [packages/client/src/components/__tests__/ProviderChildSessionControl.test.tsx](../../../packages/client/src/components/__tests__/ProviderChildSessionControl.test.tsx)
 - [ ] [packages/client/src/components/__tests__/PublicFileShareModal.test.tsx](../../../packages/client/src/components/__tests__/PublicFileShareModal.test.tsx)
 - [ ] [packages/client/src/components/__tests__/QuestionAnswerPanel.test.tsx](../../../packages/client/src/components/__tests__/QuestionAnswerPanel.test.tsx)
 - [ ] [packages/client/src/components/__tests__/RecapAfterSecondsControl.test.tsx](../../../packages/client/src/components/__tests__/RecapAfterSecondsControl.test.tsx)
