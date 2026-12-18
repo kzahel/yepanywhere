@@ -16,9 +16,11 @@ export function agentApiEligible(
     return false;
   if (provider === "codex" || provider === "antigravity")
     return options.permissionMode === "bypassPermissions";
+  // Local pi, like Claude, runs Bash unsandboxed and reaches the socket.
   return (
     provider === "claude" ||
     provider === "claude-gateway" ||
-    provider === "claude-ollama"
+    provider === "claude-ollama" ||
+    provider === "pi"
   );
 }

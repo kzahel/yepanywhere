@@ -27,6 +27,14 @@ import {
   createPiStreamState,
   mapPiEvent,
 } from "../../../src/sdk/providers/pi-event-mapping.js";
+import {
+  createPiThinkingState,
+  type PiThinkingState,
+  mapPiModels,
+  piSlashCommands,
+  setPiEffort,
+  setPiMaxThinkingTokens,
+} from "../../../src/sdk/providers/pi-controls.js";
 import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 
@@ -209,6 +217,14 @@ function refusingPiProcess(options: {
   extensionLoaded: boolean;
   commandFails?: boolean;
   refusal?: string;
+  /** `get_session_stats` contextUsage; absent answers without data. */
+  contextUsage?: object;
+  /** Answer `set_thinking_level` with this failure. */
+  levelError?: string;
+  /** Extra `get_commands` entries. */
+  commands?: object[];
+  /** Answer every prompt instead of refusing the first. */
+  accept?: boolean;
 }) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -260,7 +276,7 @@ function refusingPiProcess(options: {
     if (command.type === "prompt") {
       commands.push(`prompt ${command.message}`);
       prompts += 1;
-      if (prompts === 1) {
+      if (prompts === 1 && !options.accept) {
         send({
           type: "message_end",
           message: {
@@ -285,10 +301,27 @@ function refusingPiProcess(options: {
     );
     if (command.type === "get_commands") {
       reply({
-        commands: options.extensionLoaded
-          ? [{ name: PI_EFFORT_RETRY_COMMAND, source: "extension" }]
-          : [],
+        commands: [
+          ...(options.extensionLoaded
+            ? [{ name: PI_EFFORT_RETRY_COMMAND, source: "extension" }]
+            : []),
+          ...(options.commands ?? []),
+        ],
       });
+      return;
+    }
+    if (command.type === "set_thinking_level" && options.levelError) {
+      send({
+        type: "response",
+        id: command.id,
+        command: command.type,
+        success: false,
+        error: options.levelError,
+      });
+      return;
+    }
+    if (command.type === "get_session_stats" && options.contextUsage) {
+      reply({ contextUsage: options.contextUsage });
       return;
     }
     reply();
@@ -299,7 +332,8 @@ function refusingPiProcess(options: {
 async function runRefusedTurn(
   pi: ReturnType<typeof refusingPiProcess>,
   options: Partial<StartSessionOptions> = { effort: "high" },
-  piThinkingLevel?: string,
+  thinking?: string | PiThinkingState,
+  client = new PiRpcClient(pi.proc as unknown as ChildProcess),
 ): Promise<SDKMessage[]> {
   const provider = new PiProvider();
   const queue = new MessageQueue();
@@ -310,7 +344,7 @@ async function runRefusedTurn(
       runSession(...args: unknown[]): AsyncIterableIterator<SDKMessage>;
     }
   ).runSession(
-    new PiRpcClient(pi.proc as unknown as ChildProcess),
+    client,
     pi.proc,
     "pi-session",
     queue,
@@ -318,7 +352,9 @@ async function runRefusedTurn(
     { cwd: "/tmp", ...options },
     { lastRawProviderEventAt: null, lastRawProviderEventSource: null },
     "agent_settled",
-    piThinkingLevel,
+    typeof thinking === "object"
+      ? thinking
+      : createPiThinkingState(options, thinking),
   );
   const yielded: SDKMessage[] = [];
   for await (const message of run) {
@@ -350,6 +386,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
       "prompt ping",
+      "get_session_stats",
     ]);
     const shown = committed(yielded);
     expect(shown.map((message) => message.type)).toEqual([
@@ -372,6 +409,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "prompt ping",
       "get_commands",
       "set_thinking_level medium",
+      "get_session_stats",
     ]);
     expect(textOf(yielded.at(-2))).toContain("Later turns ask for **medium**");
     expect(yielded.at(-1)).toMatchObject({
@@ -388,6 +426,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "get_commands",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
+      "get_session_stats",
     ]);
     expect(yielded.at(-1)).toMatchObject({
       type: "result",
@@ -433,7 +472,7 @@ function handlingPiProcess(options: { startsRun: boolean }) {
     }
     if (command.type === "get_state") {
       reply({ sessionId: "pi-session", isStreaming: false });
-    }
+    } else reply({});
   });
   return { proc: Object.assign(pi.proc, { stdin }), commands };
 }
@@ -458,7 +497,7 @@ describe("PiProvider prompt consumed by an extension command", () => {
 
   it("waits for the run a handled command starts", async () => {
     const { pi, yielded } = await runHandledTurn(true);
-    expect(pi.commands).toEqual(["prompt"]);
+    expect(pi.commands).toEqual(["prompt", "get_session_stats"]);
     expect(yielded.map((message) => message.type)).toEqual([
       "system",
       "user",
@@ -964,6 +1003,7 @@ describe("pi thinking level YA did not choose", () => {
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level low",
       "prompt ping",
+      "get_session_stats",
     ]);
     expect(textOf(committed(yielded)[2])).toContain("retried at **low**");
     expect(yielded.at(-1)).not.toHaveProperty("error");
@@ -979,7 +1019,7 @@ describe("pi thinking level YA did not choose", () => {
       { thinking: { type: "disabled" }, effort: "high" },
       "off",
     );
-    expect(pi.commands).toEqual(["prompt ping"]);
+    expect(pi.commands).toEqual(["prompt ping", "get_session_stats"]);
     expect(yielded.at(-1)).toMatchObject({ error: QWEN4_REFUSAL });
   });
 
@@ -1035,4 +1075,259 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
     },
   );
+});
+
+describe("pi model catalog metadata", () => {
+  it("keeps window, input and the thinking levels each model accepts", () => {
+    const models = mapPiModels([
+      {
+        provider: "openai",
+        id: "gpt",
+        name: "GPT",
+        reasoning: true,
+        thinkingLevelMap: { minimal: null, xhigh: "xhigh" },
+        input: ["text", "image"],
+        contextWindow: 272_000,
+        maxTokens: 128_000,
+      },
+      {
+        provider: "vllm",
+        id: "qwen",
+        reasoning: true,
+        thinkingLevelMap: { medium: null, max: null },
+        contextWindow: Number.POSITIVE_INFINITY,
+      },
+      { provider: "local", id: "plain", reasoning: false, input: ["text"] },
+      { provider: "img", id: "draw", type: "image", reasoning: false },
+    ]);
+    expect(models).toEqual([
+      {
+        id: "openai/gpt",
+        name: "GPT",
+        contextWindow: 272_000,
+        inputModalities: ["text", "image"],
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        id: "vllm/qwen",
+        name: "vllm/qwen",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "high"],
+      },
+      {
+        id: "local/plain",
+        name: "local/plain",
+        inputModalities: ["text"],
+        supportsEffort: false,
+        supportedEffortLevels: [],
+      },
+    ]);
+  });
+});
+
+describe("pi live session controls", () => {
+  function live(options: Parameters<typeof refusingPiProcess>[0]) {
+    const pi = refusingPiProcess(options);
+    return {
+      pi,
+      client: new PiRpcClient(pi.proc as unknown as ChildProcess),
+      thinking: createPiThinkingState({}, "medium"),
+    };
+  }
+
+  it("retries a refused turn from the effort set live, not the launch one", async () => {
+    const { pi, client, thinking } = live({ extensionLoaded: false });
+    await setPiEffort(client, thinking, "max");
+    const yielded = await runRefusedTurn(pi, {}, thinking, client);
+    // At launch's medium vLLM would accept the turn; the live max it refuses.
+    expect(pi.commands).toEqual([
+      "set_thinking_level max",
+      "prompt ping",
+      "get_commands",
+      "set_thinking_level xhigh",
+      "get_session_stats",
+    ]);
+    expect(yielded.at(-1)).toMatchObject({ error: VLLM_REFUSAL });
+    expect(thinking).toMatchObject({ effort: "xhigh", level: "xhigh" });
+  });
+
+  it("returns to pi's own level when YA clears its effort", async () => {
+    const { pi, client, thinking } = live({ extensionLoaded: false });
+    await setPiEffort(client, thinking, "high");
+    await setPiEffort(client, thinking, undefined);
+    expect(pi.commands).toEqual([
+      "set_thinking_level high",
+      "set_thinking_level medium",
+    ]);
+    expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
+  });
+
+  it("propagates a rejected level and keeps the level that was in force", async () => {
+    const { client, thinking } = live({
+      extensionLoaded: false,
+      levelError: "Model does not support max",
+    });
+    await expect(setPiEffort(client, thinking, "max")).rejects.toThrow(
+      "Model does not support max",
+    );
+    expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
+  });
+
+  it("turns thinking off and back on at the effort chosen meanwhile", async () => {
+    const { pi, client, thinking } = live({ extensionLoaded: false });
+    await setPiEffort(client, thinking, "high");
+    await setPiMaxThinkingTokens(client, thinking, null);
+    expect(thinking).toMatchObject({ effort: undefined, level: "off" });
+    // An effort picked while thinking is off waits for thinking to return.
+    await setPiEffort(client, thinking, "low");
+    await setPiMaxThinkingTokens(client, thinking, 1);
+    expect(pi.commands).toEqual([
+      "set_thinking_level high",
+      "set_thinking_level off",
+      "set_thinking_level low",
+    ]);
+    expect(thinking).toMatchObject({ effort: "low", level: "low" });
+  });
+
+  it("lists pi's commands without YA's own extension command", async () => {
+    const { client } = live({
+      extensionLoaded: true,
+      commands: [
+        {
+          name: "fix-tests",
+          description: "Fix failing tests",
+          source: "prompt",
+        },
+        { name: "skill:review", source: "skill" },
+        { name: "yep-anywhere-internal", source: "extension" },
+      ],
+    });
+    expect(await piSlashCommands(client)).toEqual([
+      expect.objectContaining({ name: "compact" }),
+      {
+        name: "fix-tests",
+        description: "Fix failing tests",
+        invocation: { kind: "native", prefix: "/" },
+        providerDetails: { pi: { source: "prompt" } },
+      },
+      {
+        name: "skill:review",
+        description: "",
+        invocation: { kind: "skill", prefix: "/" },
+        providerDetails: { pi: { source: "skill" } },
+      },
+    ]);
+  });
+
+  it("reports pi's context reading and window when a turn settles", async () => {
+    const { pi, client, thinking } = live({
+      extensionLoaded: false,
+      accept: true,
+      contextUsage: { tokens: 12_345, contextWindow: 100_000, percent: 12 },
+    });
+    thinking.model = "owned/m1";
+    const yielded = await runRefusedTurn(pi, {}, thinking, client);
+    expect(yielded.slice(-2)).toEqual([
+      expect.objectContaining({
+        type: "system",
+        subtype: "token_usage",
+        usage: { input_tokens: 12_345 },
+        model_context_window: 100_000,
+      }),
+      expect.objectContaining({
+        type: "result",
+        modelUsage: { "owned/m1": { contextWindow: 100_000 } },
+      }),
+    ]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("pi launch context", () => {
+  it("puts launch instructions in pi's system prompt and grants in its env", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ya-pi-launch-context-"));
+    const log = join(root, "launch.jsonl");
+    const cli = join(root, "pi");
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir);
+    await writeFile(join(agentDir, "APPEND_SYSTEM.md"), "OPERATOR_APPEND\n");
+    await writeFile(
+      cli,
+      `#!${process.execPath}
+const { appendFileSync } = require("node:fs");
+const readline = require("node:readline");
+if (process.argv.includes("--version")) { console.log("1.10.0"); process.exit(0); }
+const record = (x) => appendFileSync(${JSON.stringify(log)}, JSON.stringify(x) + "\\n");
+const env = {};
+for (const name of ["AGENT_YA_V0_AUTHORIZATION", "AGENT_YA_V0_URL", "AGENT_LAUNCHER", "AGENT_SERVER_TOKEN", "PATH"])
+  env[name] = process.env[name];
+record({ argv: process.argv.slice(2), env });
+const send = (x) => console.log(JSON.stringify(x));
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const q = JSON.parse(line);
+  if (q.type === "prompt") record({ prompt: q.message });
+  const data = q.type === "get_state" ? { sessionId: "pi-launch", isStreaming: false } : undefined;
+  send({ type: "response", id: q.id, command: q.type, success: true, data });
+  if (q.type === "prompt") send({ type: "agent_settled" });
+});
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("AGENT_YA_V0_AUTHORIZATION", "AMBIENT_PARENT_GRANT");
+    vi.stubEnv("AGENT_YA_V0_URL", "http://ambient-parent");
+    vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+    delete process.env.PI_EXECUTABLE;
+    delete process.env.PI_PATH;
+    const provider = new PiProvider({ piPath: cli });
+    const session = await (
+      provider as unknown as {
+        startSessionInternal(
+          o: StartSessionOptions,
+        ): ReturnType<PiProvider["startSession"]>;
+      }
+    ).startSessionInternal({
+      cwd: root,
+      globalInstructions: "OPERATOR_GLOBAL",
+      agentApiInstructions: "API_BOOTSTRAP",
+      machineControlInstructions: "MC_ADVERTISEMENT",
+      agentEnvironment: { AGENT_LAUNCHER: "yepanywhere", PATH: "/mc/bin" },
+      agentApiEnvironment: { AGENT_YA_V0_AUTHORIZATION: "LAUNCH_GRANT" },
+      initialMessage: { text: "CLEAN_USER_TEXT" },
+    } as StartSessionOptions);
+    try {
+      const yielded: SDKMessage[] = [];
+      for await (const message of session.iterator) {
+        yielded.push(message);
+        if (message.type === "result") break;
+      }
+      const records = (await readFile(log, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const argv = records[0].argv as string[];
+      expect(
+        argv.flatMap((arg, i) =>
+          argv[i - 1] === "--append-system-prompt" ? [arg] : [],
+        ),
+      ).toEqual([
+        join(agentDir, "APPEND_SYSTEM.md"),
+        "OPERATOR_GLOBAL",
+        "API_BOOTSTRAP",
+        "MC_ADVERTISEMENT",
+      ]);
+      expect(records[0].env).toEqual({
+        AGENT_YA_V0_AUTHORIZATION: "LAUNCH_GRANT",
+        AGENT_LAUNCHER: "yepanywhere",
+        PATH: "/mc/bin",
+      });
+      expect(records[1]).toEqual({ prompt: "CLEAN_USER_TEXT" });
+      expect(yielded.find((m) => m.type === "user")?.message?.content).toBe(
+        "CLEAN_USER_TEXT",
+      );
+    } finally {
+      session.abort();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -55,7 +55,7 @@ export async function startMachineControlSession(
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write" ||
     options.permissionMode === "plan" ||
-    !["codex", "claude", "claude-gateway", "claude-ollama"].includes(
+    !["codex", "claude", "claude-gateway", "claude-ollama", "pi"].includes(
       provider,
     ) ||
     (provider === "codex" && options.permissionMode !== "bypassPermissions")
@@ -84,7 +84,8 @@ export async function startMachineControlSession(
   const fragment = machineControlInstructions(installation.version, quoted);
   return start({
     ...options,
-    ...(provider === "codex"
+    // Codex and pi carry the fragment in their own system instructions.
+    ...(provider === "codex" || provider === "pi"
       ? { machineControlInstructions: fragment }
       : {
           globalInstructions: [options.globalInstructions, fragment]
