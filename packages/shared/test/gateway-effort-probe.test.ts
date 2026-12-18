@@ -146,6 +146,24 @@ describe("parseGatewayTemplateEffortRejection", () => {
     });
   });
 
+  it("reads Qwen4's expected-one-of tuple, with off as thinking-off", () => {
+    // Captured verbatim from vLLM serving RadixArk/Qwen4-35B-A3B-NVFP4.
+    const qwen4 = JSON.stringify({
+      error: {
+        message:
+          "unsupported reasoning_effort value: 'max', expected one of " +
+          "('xhigh', 'high', 'low', 'off')",
+        type: "BadRequestError",
+        param: null,
+        code: 400,
+      },
+    });
+    expect(parseGatewayTemplateEffortRejection(qwen4)).toEqual({
+      levels: ["low", "high", "xhigh"],
+      noThinking: true,
+    });
+  });
+
   it("says nothing for a rejection that is not about the accepted set", () => {
     // The schema stage's own rejection reaches this parser too, and listing
     // the literals it validates against is not the template speaking.

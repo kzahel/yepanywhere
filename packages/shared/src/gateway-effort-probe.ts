@@ -104,16 +104,23 @@ export function parseGatewayEffortProbe(
  *
  * The rejection states the set the model actually distinguishes and marks the
  * one applied to a request naming none, so it answers both questions the
- * schema stage leaves open. Returns undefined for a body that is not such a
- * rejection — including a rejection for some unrelated reason, which says
- * nothing about the accepted set and must not be read as listing none.
+ * schema stage leaves open. Qwen4's template on vLLM words the same answer as a
+ * Python tuple, naming no default and spelling no-thinking `off`:
+ *
+ *     400  {"error":{"message":"unsupported reasoning_effort value: 'max',
+ *          expected one of ('xhigh', 'high', 'low', 'off')", …}}
+ *
+ * Returns undefined for a body that is not such a rejection — including a
+ * rejection for some unrelated reason, which says nothing about the accepted
+ * set and must not be read as listing none.
  */
 export function parseGatewayTemplateEffortRejection(
   body: string,
 ): GatewayEndpointEffortProbe | undefined {
-  const supported = /supported\s+(?:types|values|efforts)\s+are\s+([^.]*)/iu
-    .exec(body)
-    ?.at(1);
+  const supported =
+    /supported\s+(?:types|values|efforts)\s+are\s+([^.]*)/iu
+      .exec(body)
+      ?.at(1) ?? /expected\s+one\s+of\s*\(([^)]*)\)/iu.exec(body)?.at(1);
   if (!supported || !/effort/iu.test(body)) return undefined;
   const named = new Set<string>();
   let defaultLevel: EffortLevel | undefined;
@@ -125,7 +132,7 @@ export function parseGatewayTemplateEffortRejection(
   )) {
     const word = match[1]!.toLowerCase();
     if (word === "and" || word === "or") continue;
-    if (word === "none") {
+    if (word === "none" || word === "off") {
       sawNone = true;
       continue;
     }

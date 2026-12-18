@@ -6,7 +6,7 @@
       "maxLines": 1780
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1651
+      "maxLines": 1645
     },
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2461
@@ -34,13 +34,13 @@
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2803
+      "maxLines": 2783
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
       "maxLines": 1769
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 1895
+      "maxLines": 1892
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620
@@ -58,7 +58,7 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3549
+      "maxLines": 3544
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1730
@@ -67,7 +67,7 @@
       "maxLines": 4339
     },
     "packages/server/src/augments/safe-markdown.ts": {
-      "maxLines": 1887
+      "maxLines": 1878
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
       "maxLines": 2396
@@ -91,7 +91,7 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2431
+      "maxLines": 2428
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
       "maxLines": 1553
@@ -101,9 +101,6 @@
     },
     "packages/server/src/sdk/providers/opencode.ts": {
       "maxLines": 1933
-    },
-    "packages/server/src/sdk/providers/pi.ts": {
-      "maxLines": 1518
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
       "maxLines": 1868
@@ -121,7 +118,7 @@
       "maxLines": 1588
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3720
+      "maxLines": 3714
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2287
@@ -130,7 +127,7 @@
       "maxLines": 1877
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6192
+      "maxLines": 6184
     },
     "packages/server/src/supervisor/Supervisor.ts": {
       "maxLines": 6698

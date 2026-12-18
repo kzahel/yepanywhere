@@ -48,7 +48,6 @@ import { MessageQueue } from "../messageQueue.js";
 import { forkPiSessionFile } from "../../sessions/pi-fork.js";
 import { PiSessionReader } from "../../sessions/pi-reader.js";
 import type {
-  ContentBlock,
   ProviderCommandResult,
   ProviderLivenessProbeResult,
   SDKMessage,
@@ -68,12 +67,12 @@ import {
   selectPiLaunchTarget,
 } from "./pi-launch-target.js";
 import {
-  attachPiResultDetailToToolInput,
-  normalizePiTool,
-  normalizePiToolResult,
-  stringifyPiToolResult,
-  type PiToolState,
-} from "./pi-tools.js";
+  createPiStreamState,
+  mapPiEvent,
+  type PiStreamState,
+  resetPiAssistantStream,
+  resetPiTurnStream,
+} from "./pi-event-mapping.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -113,6 +112,8 @@ interface PiSessionState {
   sessionFile?: string;
   isStreaming?: boolean;
   model?: PiModel | null;
+  /** pi's active thinking level (`off`, `minimal`, … `max`). */
+  thinkingLevel?: string;
 }
 
 interface PiModelSelection {
@@ -123,48 +124,6 @@ interface PiModelSelection {
 interface PiRuntimeState {
   lastRawProviderEventAt: Date | null;
   lastRawProviderEventSource: string | null;
-}
-
-/** Per-turn streaming state for the in-flight assistant message. */
-interface PiStreamState {
-  /** Stable base id; text uses it, thinking uses `${id}-thinking`. */
-  currentAssistantId: string | null;
-  /** Cumulative assistant text so far (emitted whole each update). */
-  text: string;
-  /** Cumulative assistant thinking so far (emitted whole each update). */
-  thinking: string;
-  /**
-   * Every model request of this YA turn, summed. One pi run makes a request per
-   * tool round, plus any retry, and each is charged; the `result` reports the
-   * total, as Claude's and OpenCode's do.
-   */
-  runUsage: SdkUsage | null;
-  runCostUsd: number | null;
-  /** Version-selected event that ends one YA provider turn. */
-  terminalEvent: "agent_end" | "agent_settled";
-  /**
-   * What the model server said when this turn failed.
-   *
-   * pi reports a failed turn as an ordinary assistant `message_end` carrying
-   * `stopReason: "error"` and an `errorMessage`, not as an event of its own.
-   * Reading only the terminal event therefore ended the turn silently, which is
-   * how an unusable thinking level looked like nothing happening at all.
-   */
-  turnError: string | null;
-  /** Canonical tool inputs by pi toolCallId, updated by live partial/final events. */
-  toolStates: Map<string, PiToolState>;
-}
-
-/** Stable per-message id for streamed assistant content. */
-function mintAssistantId(): string {
-  return `pi-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-interface SdkUsage {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
 }
 
 export interface PiProviderConfig {
@@ -196,6 +155,19 @@ export function piVersionUsesAgentSettled(rawVersion: string): boolean | null {
  */
 function effortToThinkingLevel(effort: EffortLevel): string {
   return effort;
+}
+
+/** The pi thinking level a new session is set to, or undefined to keep pi's. */
+function piStartupThinkingLevel(
+  options: Pick<StartSessionOptions, "effort" | "thinking">,
+): string | undefined {
+  if (options.thinking?.type === "disabled") return "off";
+  return options.effort ? effortToThinkingLevel(options.effort) : undefined;
+}
+
+/** A pi thinking level YA can lower from; `off` and `minimal` are not. */
+function asEffortLevel(level: string | undefined): EffortLevel | undefined {
+  return EFFORT_LEVEL_ORDER.find((candidate) => candidate === level);
 }
 
 /**
@@ -255,29 +227,6 @@ function isProcessStillAlive(proc: ChildProcess): boolean {
     proc.exitCode === null &&
     proc.signalCode === null
   );
-}
-
-function mapPiUsage(usage: unknown): {
-  usage: SdkUsage;
-  costUsd: number | null;
-} | null {
-  if (!usage || typeof usage !== "object") return null;
-  const u = usage as {
-    input?: number;
-    output?: number;
-    cacheRead?: number;
-    cacheWrite?: number;
-    cost?: { total?: number };
-  };
-  return {
-    usage: {
-      input_tokens: u.input ?? 0,
-      output_tokens: u.output ?? 0,
-      cache_read_input_tokens: u.cacheRead ?? 0,
-      cache_creation_input_tokens: u.cacheWrite ?? 0,
-    },
-    costUsd: typeof u.cost?.total === "number" ? u.cost.total : null,
-  };
 }
 
 /**
@@ -582,6 +531,7 @@ export class PiProvider implements AgentProvider {
     // Resolve the pi session id synchronously (relative to Supervisor startup)
     // so the first init yield carries the native binding.
     let sessionId: string;
+    let piThinkingLevel: string | undefined;
     try {
       const state = await client.request({ type: "get_state" }, 10000);
       if (!state.success) {
@@ -590,6 +540,7 @@ export class PiProvider implements AgentProvider {
       sessionId = parseNativeSessionId(
         (state.data as PiSessionState).sessionId,
       );
+      piThinkingLevel = (state.data as PiSessionState).thinkingLevel;
       if (options.publicSessionId && !options.resumeSessionId) {
         const namespace = await this.getNewSessionNamespace(options.cwd);
         const file = (state.data as PiSessionState).sessionFile;
@@ -629,13 +580,13 @@ export class PiProvider implements AgentProvider {
     }
     log.info({ sessionId, cwd: options.cwd }, "pi RPC session ready");
 
-    // Best-effort thinking level (effort wins; else leave pi's model default).
-    if (options.effort) {
+    // Best-effort thinking level: off when thinking is disabled, else the
+    // requested effort, else pi's own default for the model.
+    const startupLevel = piStartupThinkingLevel(options);
+    if (startupLevel) {
+      piThinkingLevel = startupLevel;
       void client
-        .request({
-          type: "set_thinking_level",
-          level: effortToThinkingLevel(options.effort),
-        })
+        .request({ type: "set_thinking_level", level: startupLevel })
         .catch(() => {});
     }
 
@@ -658,6 +609,7 @@ export class PiProvider implements AgentProvider {
       options,
       runtime,
       terminalEvent,
+      piThinkingLevel,
     );
 
     return {
@@ -861,6 +813,7 @@ export class PiProvider implements AgentProvider {
     options: StartSessionOptions,
     runtime: PiRuntimeState,
     terminalEvent: PiStreamState["terminalEvent"],
+    initialThinkingLevel?: string,
   ): AsyncIterableIterator<SDKMessage> {
     const log = getLogger();
 
@@ -873,16 +826,7 @@ export class PiProvider implements AgentProvider {
     /** Whether a run started since the current turn's latest prompt send. */
     let runStartedSinceSend = false;
 
-    const stream: PiStreamState = {
-      currentAssistantId: null,
-      text: "",
-      thinking: "",
-      runUsage: null,
-      runCostUsd: null,
-      terminalEvent,
-      turnError: null,
-      toolStates: new Map(),
-    };
+    const stream = createPiStreamState(terminalEvent);
 
     /**
      * The thinking level this session is currently asking for.
@@ -891,7 +835,14 @@ export class PiProvider implements AgentProvider {
      * unusable effort lowers it, and the next turn must start from the level
      * that worked instead of walking back up into the same rejection.
      */
-    let effort = options.effort;
+    let effort =
+      options.thinking?.type === "disabled" ? undefined : options.effort;
+    /**
+     * pi's own active level, which is what a turn asks for while YA has not
+     * chosen one: a fresh session runs at pi's default (`medium`), and a model
+     * server refusing that is as retryable as refusing a picked level.
+     */
+    let piThinkingLevel = initialThinkingLevel;
 
     /** Whether this pi loaded YA's extension command; asked on first need. */
     let effortRetryCommandLoaded: Promise<boolean> | undefined;
@@ -900,7 +851,12 @@ export class PiProvider implements AgentProvider {
       runtime.lastRawProviderEventAt = new Date();
       runtime.lastRawProviderEventSource = `pi:event:${event.type}`;
       if (event.type === "agent_start") runStartedSinceSend = true;
-      for (const sdk of this.mapEvent(event, sessionId, stream)) {
+      if (
+        event.type === "thinking_level_changed" &&
+        typeof event.level === "string"
+      )
+        piThinkingLevel = event.level;
+      for (const sdk of mapPiEvent(event, sessionId, stream)) {
         events.push(sdk);
       }
       wake?.();
@@ -953,10 +909,7 @@ export class PiProvider implements AgentProvider {
         // continuations finish; the drain loop stops only at that boundary.
         let turnComplete = false;
         let effortRetries = 0;
-        stream.currentAssistantId = null;
-        stream.text = "";
-        stream.thinking = "";
-        stream.toolStates.clear();
+        resetPiTurnStream(stream);
         // A prompt that starts no run never reaches `agent_settled`: an
         // extension command or input handler consumed it (Pi 0.99+ reports
         // `disposition: "handled"`), or Pi rejected it before acceptance. Its
@@ -1031,14 +984,15 @@ export class PiProvider implements AgentProvider {
               // is retried lower rather than handed back as a failure: the
               // level came from a picker that offered it, so the user has no
               // way to know which of the offered levels this model takes.
+              const current = effort ?? asEffortLevel(piThinkingLevel);
               const lowered =
                 sdk.error && effortRetries < MAX_EFFORT_RETRIES_PER_TURN
-                  ? loweredEffortForRejection(String(sdk.error), effort)
+                  ? loweredEffortForRejection(String(sdk.error), current)
                   : undefined;
-              if (effort && lowered) {
+              if (current && lowered) {
                 effortRetries += 1;
                 const record: PiEffortRetryRecord = {
-                  refusedLevel: effort,
+                  refusedLevel: current,
                   retryLevel: lowered,
                   error: String(sdk.error),
                 };
@@ -1049,14 +1003,13 @@ export class PiProvider implements AgentProvider {
                   (await effortRetryCommandLoaded) &&
                   (await this.setAsideRefusedTurn(client, record, sessionId));
                 effort = lowered;
+                piThinkingLevel = lowered;
                 await client
                   .request({ type: "set_thinking_level", level: lowered })
                   .catch(() => {});
                 yield this.effortRetryNotice(sessionId, record, setAside);
                 if (setAside) {
-                  stream.currentAssistantId = null;
-                  stream.text = "";
-                  stream.thinking = "";
+                  resetPiAssistantStream(stream);
                   sendPrompt();
                   continue;
                 }
@@ -1089,213 +1042,6 @@ export class PiProvider implements AgentProvider {
       if (proc.exitCode === null && proc.signalCode === null) {
         proc.kill("SIGTERM");
       }
-    }
-  }
-
-  /**
-   * Map one pi AgentSessionEvent to zero or more YA SDKMessages.
-   *
-   * Streaming text/thinking are emitted as delta slices under a stable per-
-   * message uuid (YA appends same-uuid assistant content). `agent_settled`
-   * becomes a `result` carrying the run's summed usage — the drain loop's turn
-   * boundary. `agent_end` only ends one low-level run and may precede automatic
-   * retry, compaction, or queued continuation.
-   */
-  private mapEvent(
-    event: { type: string; [key: string]: unknown },
-    sessionId: string,
-    stream: PiStreamState,
-  ): SDKMessage[] {
-    switch (event.type) {
-      case "message_start": {
-        // A fresh assistant message: mint a stable id and reset accumulators.
-        const message = event.message as { role?: string } | undefined;
-        if (message?.role === "assistant") {
-          stream.currentAssistantId = mintAssistantId();
-          stream.text = "";
-          stream.thinking = "";
-        }
-        return [];
-      }
-
-      case "message_update": {
-        const ame = event.assistantMessageEvent as
-          | { type?: string; delta?: string }
-          | undefined;
-        if (!ame?.delta) return [];
-        // YA merges same-uuid assistant messages by replacement (mergeMessage:
-        // both-SDK -> keep newer), not by appending — so each emission must carry
-        // the *cumulative* content, like codex-oss/gemini/grok. Emitting bare
-        // deltas drops all but the final chunk (text appears truncated at the
-        // start). Text and thinking get distinct stable uuids so their string vs
-        // block-array content shapes don't clobber one another.
-        if (!stream.currentAssistantId) {
-          stream.currentAssistantId = mintAssistantId();
-        }
-        const baseId = stream.currentAssistantId;
-        if (ame.type === "text_delta") {
-          stream.text += ame.delta;
-          return [
-            {
-              type: "assistant",
-              session_id: sessionId,
-              uuid: baseId,
-              message: { role: "assistant", content: stream.text },
-            } as SDKMessage,
-          ];
-        }
-        if (ame.type === "thinking_delta") {
-          stream.thinking += ame.delta;
-          return [
-            {
-              type: "assistant",
-              session_id: sessionId,
-              uuid: `${baseId}-thinking`,
-              message: {
-                role: "assistant",
-                content: [
-                  { type: "thinking", thinking: stream.thinking },
-                ] satisfies ContentBlock[],
-              },
-            } as SDKMessage,
-          ];
-        }
-        return [];
-      }
-
-      case "message_end": {
-        const message = event.message as
-          | { stopReason?: unknown; errorMessage?: unknown }
-          | undefined;
-        if (message?.stopReason === "error") {
-          stream.turnError =
-            typeof message.errorMessage === "string" && message.errorMessage
-              ? message.errorMessage
-              : "pi reported a failed turn";
-        }
-        stream.currentAssistantId = null;
-        stream.text = "";
-        stream.thinking = "";
-        return [];
-      }
-
-      case "turn_end": {
-        const message = event.message as { usage?: unknown } | undefined;
-        const mapped = mapPiUsage(message?.usage);
-        if (mapped) {
-          const run = stream.runUsage;
-          stream.runUsage = run
-            ? {
-                input_tokens: run.input_tokens + mapped.usage.input_tokens,
-                output_tokens: run.output_tokens + mapped.usage.output_tokens,
-                cache_read_input_tokens:
-                  run.cache_read_input_tokens +
-                  mapped.usage.cache_read_input_tokens,
-                cache_creation_input_tokens:
-                  run.cache_creation_input_tokens +
-                  mapped.usage.cache_creation_input_tokens,
-              }
-            : mapped.usage;
-          if (mapped.costUsd !== null) {
-            stream.runCostUsd = (stream.runCostUsd ?? 0) + mapped.costUsd;
-          }
-        }
-        return [];
-      }
-
-      case "tool_execution_start": {
-        const toolName = String(event.toolName ?? "tool");
-        const id = String(event.toolCallId ?? "");
-        const { name, input } = normalizePiTool(toolName, event.args ?? {});
-        stream.toolStates.set(id, { name, input });
-        return [this.makeToolUseMessage(sessionId, id, name, input)];
-      }
-
-      case "tool_execution_update": {
-        const id = String(event.toolCallId ?? "");
-        const state = stream.toolStates.get(id);
-        if (state?.name !== "Bash") return [];
-        const preview = normalizePiToolResult(
-          state.name,
-          event.partialResult,
-          state.input,
-          false,
-        );
-        if (preview === undefined) return [];
-        state.input = { ...state.input, _previewResult: preview };
-        stream.toolStates.set(id, state);
-        return [
-          this.makeToolUseMessage(sessionId, id, state.name, state.input),
-        ];
-      }
-
-      case "tool_execution_end": {
-        const id = String(event.toolCallId ?? "");
-        const state =
-          stream.toolStates.get(id) ??
-          (() => {
-            const normalized = normalizePiTool(
-              String(event.toolName ?? "tool"),
-              event.args ?? {},
-            );
-            return { name: normalized.name, input: normalized.input };
-          })();
-        const isError = event.isError === true;
-        attachPiResultDetailToToolInput(state.name, state.input, event.result);
-        const structured = normalizePiToolResult(
-          state.name,
-          event.result,
-          state.input,
-          isError,
-        );
-        const resultMessage: SDKMessage = {
-          type: "user",
-          session_id: sessionId,
-          ...(structured !== undefined ? { toolUseResult: structured } : {}),
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: id,
-                content: stringifyPiToolResult(event.result),
-                is_error: isError,
-              },
-            ],
-          },
-        } as SDKMessage;
-        const messages: SDKMessage[] = [resultMessage];
-        if (state.input._rawPatch || state.input._previewResult) {
-          messages.unshift(
-            this.makeToolUseMessage(sessionId, id, state.name, state.input),
-          );
-        }
-        stream.toolStates.delete(id);
-        return messages;
-      }
-
-      case "agent_end":
-      case "agent_settled": {
-        if (event.type !== stream.terminalEvent) return [];
-        const result: SDKMessage = {
-          type: "result",
-          session_id: sessionId,
-          ...(stream.turnError ? { error: stream.turnError } : {}),
-        } as SDKMessage;
-        stream.turnError = null;
-        if (stream.runUsage) {
-          result.usage = stream.runUsage;
-        }
-        if (stream.runCostUsd !== null) {
-          result.total_cost_usd = stream.runCostUsd;
-        }
-        stream.runUsage = null;
-        stream.runCostUsd = null;
-        return [result];
-      }
-
-      default:
-        return [];
     }
   }
 
@@ -1381,29 +1127,6 @@ export class PiProvider implements AgentProvider {
       message: {
         role: "assistant",
         content: piEffortRetryNoticeText(record, resent),
-      },
-    } as SDKMessage;
-  }
-
-  private makeToolUseMessage(
-    sessionId: string,
-    id: string,
-    name: string,
-    input: Record<string, unknown>,
-  ): SDKMessage {
-    return {
-      type: "assistant",
-      session_id: sessionId,
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id,
-            name,
-            input,
-          },
-        ],
       },
     } as SDKMessage;
   }

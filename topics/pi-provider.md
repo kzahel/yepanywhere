@@ -305,6 +305,33 @@ The `assistantMessageEvent.text_delta` stream is the high-rate path — apply th
 same coalescing discipline YA already requires (see CLAUDE.local.md *Client
 Performance Path Coverage*).
 
+### Live message contract
+
+`pi-event-mapping.ts` is the pure, IO-free live mapper; `pi.ts` owns the process
+and turn loop. Its live shapes match what `PiSessionReader` reads back:
+
+- **Deltas are streaming snapshots.** `thinking_*` / `text_*` events (placed by
+  `contentIndex`, appended in order when absent) publish one combined
+  assistant message, `[thinking, text…]`, under the step's uuid with
+  `_isStreaming: true`. Streaming off (`wantsLiveDeltas: false`, client
+  `streamingEnabled: false`) withholds them, and `StreamingSnapshotCoalescer`
+  rate-limits them.
+- **`message_end` commits.** The same uuid is re-sent without `_isStreaming`,
+  built from pi's authoritative `message.content` (thinking, text, and
+  `toolCall` → canonical `tool_use`, with `role` and `toolUse` as the reader
+  sets them), else from the streamed blocks. An empty reply (an error with
+  `content: []`) commits nothing.
+- **Tool messages always carry a uuid.** `tool_execution_start` repeats nothing
+  a commit already showed; a call no commit carried is sent as
+  `pi-tool-<toolCallId>`. Results are `pi-tool-result-<toolCallId>`. When a
+  result's `details.patch` gives an Edit its `_rawPatch`, the owning commit is
+  re-sent under its uuid and timestamp so the diff renders live.
+- **Bash output streams as a result.** `tool_execution_update` sends a
+  streaming `tool_result` under the result's uuid (`toolUseResult` preview,
+  `_isStreaming: true`), which the final result replaces in place. It is live
+  tool output, so `wantsLiveToolOutput: false` and streaming-off viewers do not
+  receive it, and the call's input stays as pi wrote it.
+
 **Framing caveat (real bug source):** RPC is strict LF-only JSONL. Node
 `readline` is **not** protocol-compliant (it also splits on U+2028/U+2029, valid
 inside JSON strings) — the YA-side reader must split on `\n` only and strip a
@@ -574,9 +601,9 @@ these pieces:
    raw pi transcript contains.
 3. **Consumed live `tool_execution_update` deliberately.** The live mapper keeps
    a per-tool state map keyed by `toolCallId`; pi Bash partial results update
-   the same pending row via a duplicate same-id `tool_use` snapshot carrying
-   `_previewResult`, while the terminal result still arrives only on
-   `tool_execution_end`. Acceptance check: a long-running pi `bash` command
+   the same pending row (since superseded by a streaming `tool_result`; see
+   [Live message contract](#live-message-contract)), while the terminal result
+   still arrives only on `tool_execution_end`. Acceptance check: a long-running pi `bash` command
    shows progressive output, final output is not only the last update, and
    truncated output exposes pi's `fullOutputPath` when available.
 4. **Fixed stale advisories and docs in the same pass.** The client Pi provider
@@ -638,7 +665,13 @@ those at or below the level asked for; when the server says only that the level
 is wrong, it steps down one level. At most three retries per turn. Observed
 refusal, pi 0.85.1 over vLLM 0.29 serving Qwen3.8-Flash-Next:
 `400: {"message":"Unexpected reasoning effort high. Supported types are xhigh
-(default), medium, and low."…}`.
+(default), medium, and low."…}`. Qwen4 on vLLM words the set as a tuple,
+`expected one of ('xhigh', 'high', 'low', 'off')`, where `off` is no thinking.
+
+The level retried from is YA's chosen effort, else pi's own active level (from
+`get_state` `thinkingLevel` and `thinking_level_changed`), so a fresh session
+refused at pi's default `medium` also retries lower. YA thinking off sends
+`set_thinking_level` `off` at launch, and nothing is retried below it.
 
 The retry holds the prompt once, in the model context and in pi's session file:
 
