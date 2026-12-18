@@ -143,14 +143,62 @@ describe("ClaudeTranscriptCache", () => {
       inFlightLoads: 0,
       retainedFiles: 0,
       retainedSourceBytes: 0,
+      hits: 0,
+      incremental: 0,
+      full: 0,
+      misses: 0,
     });
     expect(cache.getStats().budgetBytes).toBeGreaterThan(0);
 
+    // Cold peek counts as a miss without parsing.
+    expect(await cache.peek(filePath)).toBeNull();
+    expect(cache.getStats()).toMatchObject({
+      hits: 0,
+      incremental: 0,
+      full: 0,
+      misses: 1,
+    });
+
+    // Cold load performs a full parse (and counts as a miss).
     await cache.load(filePath);
-    const stats = cache.getStats();
-    expect(stats.inFlightLoads).toBe(0);
-    expect(stats.retainedFiles).toBe(1);
-    expect(stats.retainedSourceBytes).toBeGreaterThan(0);
+    const afterFull = cache.getStats();
+    expect(afterFull.inFlightLoads).toBe(0);
+    expect(afterFull.retainedFiles).toBe(1);
+    expect(afterFull.retainedSourceBytes).toBeGreaterThan(0);
+    expect(afterFull).toMatchObject({
+      hits: 0,
+      incremental: 0,
+      full: 1,
+      misses: 2,
+    });
+
+    // Unchanged reload is a hit.
+    await cache.load(filePath);
+    expect(cache.getStats()).toMatchObject({
+      hits: 1,
+      incremental: 0,
+      full: 1,
+      misses: 2,
+    });
+
+    // Appended reload is incremental.
+    await appendFile(filePath, `${assistantLine("a1", "u1", "hi")}\n`);
+    await cache.load(filePath);
+    expect(cache.getStats()).toMatchObject({
+      hits: 1,
+      incremental: 1,
+      full: 1,
+      misses: 2,
+    });
+
+    // Missing file counts as a miss without a full parse.
+    expect(await cache.load(join(testDir, "missing.jsonl"))).toBeNull();
+    expect(cache.getStats()).toMatchObject({
+      hits: 1,
+      incremental: 1,
+      full: 1,
+      misses: 3,
+    });
   });
 
   it("extends the same array in place when the file grows", async () => {

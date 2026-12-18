@@ -98,6 +98,14 @@ export interface ClaudeTranscriptCacheStats {
   inFlightLoads: number;
   retainedFiles: number;
   retainedSourceBytes: number;
+  /** Unchanged snapshot served directly from cache (or durable index). */
+  hits: number;
+  /** Append-only incremental parses over a warm entry. */
+  incremental: number;
+  /** Full-file parses (retained or uncached). */
+  full: number;
+  /** Cache misses (cold peeks, missing files, and full parses). */
+  misses: number;
 }
 
 function sameFileIdentity(left: Stats, right: Stats): boolean {
@@ -125,6 +133,10 @@ export class ClaudeTranscriptCache {
   >();
   private readonly maxSourceBytes: number;
   private retainedSourceBytes = 0;
+  private hits = 0;
+  private incremental = 0;
+  private full = 0;
+  private misses = 0;
   private readonly durableStore?: ClaudeDurableIndexStore;
   private closed = false;
 
@@ -151,6 +163,7 @@ export class ClaudeTranscriptCache {
    */
   async peek(filePath: string): Promise<ClaudeTranscriptSnapshot | null> {
     if (!this.entriesByPath.has(filePath) && !this.inFlight.has(filePath)) {
+      this.misses += 1;
       return null;
     }
     return this.loadInternal(filePath, {
@@ -166,7 +179,10 @@ export class ClaudeTranscriptCache {
     filePath: string,
     rewindRecords: readonly SessionRewindRecord[] = [],
   ): Promise<ClaudeTranscriptSnapshot | null> {
-    if (this.maxSourceBytes <= 0) return null;
+    if (this.maxSourceBytes <= 0) {
+      this.misses += 1;
+      return null;
+    }
     return this.loadInternal(filePath, {
       populate: true,
       indexed: true,
@@ -208,6 +224,10 @@ export class ClaudeTranscriptCache {
       inFlightLoads: this.inFlight.size,
       retainedFiles: this.entriesByPath.size,
       retainedSourceBytes: this.retainedSourceBytes,
+      hits: this.hits,
+      incremental: this.incremental,
+      full: this.full,
+      misses: this.misses,
     };
   }
 
@@ -352,10 +372,12 @@ export class ClaudeTranscriptCache {
       stats = await stat(filePath);
     } catch {
       this.forget(filePath);
+      this.misses += 1;
       return null;
     }
     if (!stats.isFile()) {
       this.forget(filePath);
+      this.misses += 1;
       return null;
     }
 
@@ -623,6 +645,12 @@ export class ClaudeTranscriptCache {
         cached.appendFence = fence;
         this.touch(cached);
         this.enforceBudget(cached.filePath);
+        this.logOutcome(
+          "incremental",
+          cached.filePath,
+          stats,
+          performance.now() - startedAt,
+        );
         return cached;
       }
     }
@@ -707,7 +735,11 @@ export class ClaudeTranscriptCache {
         );
     const appendFence = parsed.appendFence;
     const after = await stat(filePath);
-    if (!sameFileIdentity(stats, after) || after.size < stats.size) return null;
+    if (!sameFileIdentity(stats, after) || after.size < stats.size) {
+      this.full += 1;
+      this.misses += 1;
+      return null;
+    }
     const entry: CacheEntry = {
       filePath,
       sourceIndex,
@@ -774,7 +806,16 @@ export class ClaudeTranscriptCache {
     stats: Stats,
     durationMs: number,
   ): void {
-    if (outcome === "hit") return;
+    if (outcome === "hit") {
+      this.hits += 1;
+      return;
+    }
+    if (outcome === "incremental") {
+      this.incremental += 1;
+    } else {
+      this.full += 1;
+      this.misses += 1;
+    }
     getLogger().debug(
       {
         event: `claude_transcript_cache_${outcome}`,

@@ -15,6 +15,7 @@ import {
 } from "../../src/routes/global-sessions.js";
 import type { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
+import { createSqliteCounter } from "../perf-budgets/helpers/sqlite-counter.js";
 import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
@@ -36,23 +37,8 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
   const allowed = toUrlProjectId("/allowed");
   const denied = toUrlProjectId("/denied");
   const database = openTestDiscoveryDatabase(dataDir);
-  let reads = 0;
-  let tracking = false;
-  const track = (database: ReturnType<typeof openTestDiscoveryDatabase>) => {
-    const prepare = database.prepare.bind(database);
-    vi.spyOn(database, "prepare").mockImplementation((sql) => {
-      const statement = prepare(sql);
-      for (const method of ["get", "all"] as const) {
-        const original = statement[method].bind(statement);
-        vi.spyOn(statement, method).mockImplementation((...values) => {
-          if (tracking) reads++;
-          return original(...values);
-        });
-      }
-      return statement;
-    });
-  };
-  track(database);
+  const sqlCounter = createSqliteCounter({ enabled: false });
+  sqlCounter.attach(database);
   const metadata = new SessionMetadataService({ dataDir, database });
   await metadata.initialize();
   for (let i = 100; i < 180; i++) {
@@ -81,7 +67,7 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
     })),
   );
   await collections.refresh();
-  track(collections.queryDatabase);
+  sqlCounter.attach(collections.queryDatabase);
   scanner = new ProjectScanner({
     projectsDir: join(dataDir, "empty"),
     enableCodex: false,
@@ -152,10 +138,15 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
   );
   expect(initial).not.toHaveProperty("filterOptions");
   expect(initial).not.toHaveProperty("stats");
-  tracking = true;
+  sqlCounter.reset();
+  sqlCounter.setEnabled(true);
   await snapshot(50);
-  tracking = false;
-  expect(reads).toBeLessThan(32);
+  sqlCounter.setEnabled(false);
+  const snapshotSql = sqlCounter.snapshot();
+  sqlCounter.restoreAll();
+  expect(snapshotSql.cachedCalls).toBeGreaterThan(0);
+  expect(snapshotSql.readCalls).toBeGreaterThan(0);
+  expect(snapshotSql.readCalls).toBeLessThan(32);
   // Identity-bearing cursors neither skip timestamp ties nor repeat the anchor.
   const ids: string[] = [];
   let after: string | undefined;

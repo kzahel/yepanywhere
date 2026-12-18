@@ -1,0 +1,156 @@
+{
+  "$comment": "Shrink-only ledger of hot-path synchronous node:fs (*Sync) calls and server-reachable synchronous subprocess calls (execSync/execFileSync/spawnSync), keyed by file::owner::api. Checked by scripts/check-sync-io-ownership.mjs. Lower with `pnpm sync-io:check --record`; new hot-path entries are banned without maintainer approval.",
+  "updated": "2026-12-18",
+  "hotPathFs": {
+    "packages/server/src/augments/safe-markdown.ts::defaultProjectFileExists::statSync": {
+      "count": 1,
+      "reason": "Synchronous fallback file-existence probe used when no prebuilt project path index is supplied."
+    },
+    "packages/server/src/augments/safe-markdown.ts::unicodeMathParamsOnce::readFileSync": {
+      "count": 1,
+      "reason": "One-time lazy load of the bundled unicode-math parameter JSON cached for process lifetime."
+    },
+    "packages/server/src/logging/logger.ts::initLogger::mkdirSync": {
+      "count": 1,
+      "reason": "Startup log directory creation during logger initialization before request traffic."
+    },
+    "packages/server/src/logging/rotating-file-stream.ts::currentSize::statSync": {
+      "count": 1,
+      "reason": "Synchronous size check on the local log file when opening or rotating the file stream."
+    },
+    "packages/server/src/logging/rotating-file-stream.ts::renameIfPresent::renameSync": {
+      "count": 1,
+      "reason": "Synchronous atomic rename of the active log file during bounded size-based rotation."
+    },
+    "packages/server/src/logging/rotating-file-stream.ts::shiftArchives::renameSync": {
+      "count": 2,
+      "reason": "Synchronous shift of rotated log archive generations during infrequent log rotation."
+    },
+    "packages/server/src/logging/rotating-file-stream.ts::shiftArchives::rmSync": {
+      "count": 2,
+      "reason": "Synchronous removal of the oldest rotated log archive during infrequent log rotation."
+    },
+    "packages/server/src/projects/paths.ts::realTmpdir::realpathSync": {
+      "count": 1,
+      "reason": "Process-cached canonicalization of os.tmpdir() for macOS /var -> /private/var matching."
+    },
+    "packages/server/src/projects/projectPathTrieModel.ts::readDirectoryIdentitySync::statSync": {
+      "count": 1,
+      "reason": "Synchronous directory dev/ino lookup used to avoid symlink cycles while traversing project paths."
+    },
+    "packages/server/src/routes/onboarding.ts::loadOnboardingState::existsSync": {
+      "count": 1,
+      "reason": "Legacy synchronous existence check for the small onboarding state file in dataDir."
+    },
+    "packages/server/src/routes/onboarding.ts::loadOnboardingState::readFileSync": {
+      "count": 1,
+      "reason": "Legacy synchronous read of the small onboarding state file in dataDir."
+    },
+    "packages/server/src/routes/onboarding.ts::saveOnboardingState::writeFileSync": {
+      "count": 1,
+      "reason": "Legacy synchronous write of the small onboarding state file during one-time onboarding."
+    },
+    "packages/server/src/routes/session-path-scope.ts::createSessionPathScopeResolver::existsSync": {
+      "count": 1,
+      "reason": "Synchronous existence probe when resolving a session's accessible filesystem scope."
+    },
+    "packages/server/src/routes/sessionApps.ts::sessionAppBrokerSocket::existsSync": {
+      "count": 1,
+      "reason": "Synchronous check for the local sandbox port-broker socket path when routing session apps."
+    },
+    "packages/server/src/routes/version.ts::computeCurrentVersionInfo::readFileSync": {
+      "count": 1,
+      "reason": "Cached once-per-process package.json version read for /api/version."
+    },
+    "packages/server/src/routes/version.ts::readDesktopBuildVersion::readFileSync": {
+      "count": 1,
+      "reason": "Cached once-per-process desktop build metadata read for /api/version."
+    },
+    "packages/server/src/services/retained-session-query.ts::sameFile::realpathSync": {
+      "count": 2,
+      "reason": "Legacy synchronous canonical path comparison for retained session query file matching."
+    },
+    "packages/server/src/sessions/antigravity-db-errors.ts::assertConversationFileInStoreSync::realpathSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity DB path verification; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/antigravity-db-errors.ts::assertConversationFileInStoreSync::statSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity DB file stat; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/antigravity-db-errors.ts::openAntigravityConversationDbReadOnly::realpathSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity DB store-dir resolution; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/antigravity-metadata.ts::isAntigravityModelProbeCwd::realpathSync": {
+      "count": 2,
+      "reason": "Legacy synchronous realpath check filtering Antigravity model-probe working directories."
+    },
+    "packages/server/src/sessions/antigravity-subagent-links.ts::readAntigravityTranscriptPositionSync::realpathSync": {
+      "count": 4,
+      "reason": "Legacy synchronous realpath confinement checks while reading Antigravity subagent transcript position."
+    },
+    "packages/server/src/sessions/antigravity-subagent-links.ts::readAntigravityTranscriptPositionSync::statSync": {
+      "count": 1,
+      "reason": "Legacy synchronous stat check for Antigravity subagent transcript position."
+    },
+    "packages/server/src/sessions/antigravity-summaries.ts::AntigravitySummariesReader.ensureDb::realpathSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity summaries DB path resolution; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/antigravity-summaries.ts::antigravityWatchOptions::realpathSync": {
+      "count": 1,
+      "reason": "One-time Antigravity store root realpath resolution when constructing watch options."
+    },
+    "packages/server/src/sessions/antigravity-summaries.ts::assertInStoreSync::realpathSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity summaries file containment check; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/antigravity-summaries.ts::assertInStoreSync::statSync": {
+      "count": 1,
+      "reason": "Legacy main-thread Antigravity summaries file stat check; scheduled for worker migration in Plan 204 Stage 2."
+    },
+    "packages/server/src/sessions/catalog-adapters/antigravity-catalog-adapter.ts::AntigravitySessionCatalogAdapter.ownsPath::realpathSync": {
+      "count": 2,
+      "reason": "Legacy synchronous realpath comparison in Antigravity catalog path-ownership check."
+    },
+    "packages/server/src/watcher/FileWatcher.ts::FileWatcher.emitEvent::existsSync": {
+      "count": 1,
+      "reason": "Legacy synchronous existence check inside FileWatcher event emission callback."
+    },
+    "packages/server/src/watcher/FileWatcher.ts::FileWatcher.emitEvent::statSync": {
+      "count": 1,
+      "reason": "Legacy synchronous stat check inside FileWatcher event emission callback."
+    },
+    "packages/server/src/watcher/FileWatcher.ts::FileWatcher.refreshFileWatches::lstatSync": {
+      "count": 1,
+      "reason": "Legacy synchronous lstat check when refreshing individual file watches."
+    },
+    "packages/server/src/watcher/ProviderSessionWatcherRegistry.ts::ProviderSessionWatcherRegistry.constructor::existsSync": {
+      "count": 1,
+      "reason": "Default injected directoryExists callback passed into ProviderSessionWatcherRegistry."
+    },
+    "packages/server/src/watcher/SharedDirectoryWatcher.ts::SharedDirectoryWatcher.watch::realpathSync": {
+      "count": 1,
+      "reason": "Synchronous directory canonicalization when acquiring a shared directory watch lease."
+    },
+    "packages/server/src/watcher/SharedDirectoryWatcher.ts::SharedDirectoryWatcher.watch::statSync": {
+      "count": 1,
+      "reason": "Synchronous directory stat check when acquiring a shared directory watch lease."
+    }
+  },
+  "subprocess": {
+    "packages/server/src/device/DeviceBridgeService.ts::DeviceBridgeService.killStaleProcesses::execSync": {
+      "count": 1,
+      "reason": "Legacy synchronous pgrep check when cleaning up stale device-bridge binaries on Linux/macOS."
+    },
+    "packages/server/src/https/self-signed.ts::ensureOpenSslAvailable::spawnSync": {
+      "count": 1,
+      "reason": "One-time server startup check for openssl availability when generating self-signed HTTPS certificates."
+    },
+    "packages/server/src/https/self-signed.ts::ensureSelfSignedCertificate::spawnSync": {
+      "count": 1,
+      "reason": "One-time server startup self-signed HTTPS certificate generation via openssl."
+    }
+  }
+}
