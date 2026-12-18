@@ -18,6 +18,7 @@ import english from "../../i18n/en.json";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { AgentAuthRouterSettings } from "../AgentAuthRouterControls";
+import { AgentAuthRouterPools } from "../AgentAuthRouterPools";
 
 function renderSettings() {
   const view = render(
@@ -673,7 +674,6 @@ it("cancels an optional socket edit and trims the submitted path", async () => {
 });
 
 it("shows renewal and imminent login-expiry warnings on unblocked pool account cards only", async () => {
-  fixture.capabilities.push("agent-auth-router-pools");
   const soon = new Date(Date.now() + 36 * 3_600_000).toISOString();
   const later = new Date(Date.now() + 20 * 86_400_000).toISOString();
   fixture.api.routerOverview.mockResolvedValue({
@@ -738,7 +738,7 @@ it("shows renewal and imminent login-expiry warnings on unblocked pool account c
       },
     ],
   });
-  render(<AgentAuthRouterSettings />);
+  render(<AgentAuthRouterPools />);
   await screen.findByText("renew-warn");
 
   const card = (id: string) => {
