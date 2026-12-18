@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import type { Message } from "../../types";
 import {
   hasEquivalentJsonlMessage,
@@ -9,6 +10,7 @@ import {
   reconcileSelfSendUserEchoes,
 } from "../linearMessageDedup";
 import { mergeStreamMessage } from "../mergeMessages";
+import { reduceSessionDetailActions } from "../sessionDetail/transcriptReducer";
 
 describe("hasEquivalentJsonlMessage", () => {
   it("requires matching content and close timestamps", () => {
@@ -178,6 +180,52 @@ describe("reconcileLinearMessages", () => {
     expect(result[0]?._source).toBe("jsonl");
     expect(result[0]?.uuid).toBe("jsonl-1");
     expect(result[0]?.timestamp).toBe("2026-03-09T10:00:00.800Z");
+  });
+
+  it("keeps cached numeric Pi rows ahead of resumed live messages and deduplicates replay", () => {
+    const historical = {
+      uuid: "pi-prompt",
+      type: "user",
+      timestamp: Date.parse("2026-12-18T13:00:00.000Z"),
+      _source: "jsonl",
+      message: { role: "user", content: "Check this" },
+    } as unknown as Message;
+    const durableReply = {
+      uuid: "pi-answer",
+      type: "assistant",
+      timestamp: Date.parse("2026-12-18T13:00:10.000Z"),
+      _source: "jsonl",
+      message: { role: "assistant", content: "Done." },
+    } as unknown as Message;
+    const liveReply: Message = {
+      ...durableReply,
+      uuid: "live-replay",
+      timestamp: "2026-12-18T13:00:10.400Z",
+      _source: "sdk",
+    };
+    const resumedPrompt: Message = {
+      uuid: "resumed-prompt",
+      type: "user",
+      timestamp: "2026-12-18T13:01:00.000Z",
+      _source: "sdk",
+      message: { role: "user", content: "Check another example" },
+    };
+
+    expect(
+      hasEquivalentJsonlMessage([historical, durableReply], liveReply),
+    ).toBe(true);
+    const result = reconcileLinearMessages([
+      historical,
+      durableReply,
+      liveReply,
+      resumedPrompt,
+    ]);
+    expect(result.map((message) => message.uuid)).toEqual([
+      "pi-prompt",
+      "pi-answer",
+      "resumed-prompt",
+    ]);
+    expect(result[1]?._source).toBe("jsonl");
   });
 
   it("merges a first user turn across new-session startup delay", () => {
@@ -992,6 +1040,48 @@ describe("reconcileSelfSendUserEchoes", () => {
     const row = durableRow({ timestamp: "2026-09-08T21:12:31.000Z" });
 
     expect(reconcileSelfSendUserEchoes([sent, row])).toHaveLength(1);
+  });
+
+  it("confirms Pi's self-send when the durable prompt follows a long turn", () => {
+    const sentAt = "2026-12-18T13:05:00.000Z";
+    const previous = durableRow({
+      uuid: "pi-earlier-prompt",
+      timestamp: "2026-12-18T13:00:00.000Z",
+      message: { role: "user", content: "Run the first check" },
+    });
+    const row = durableRow({
+      uuid: "pi-native-prompt",
+      timestamp: "2026-12-18T13:08:00.000Z",
+    });
+
+    const state = reduceSessionDetailActions([
+      {
+        type: "loadPersistedTranscript",
+        session: {
+          id: "pi-session",
+          projectId: toUrlProjectId("/project"),
+          provider: "pi",
+          title: "Pi catch-up",
+          fullTitle: "Pi catch-up",
+          ownership: { owner: "none" },
+          createdAt: previous.timestamp ?? sentAt,
+          updatedAt: sentAt,
+          messageCount: 1,
+        },
+        messages: [previous],
+      },
+      { type: "applyStreamMessage", message: echo({ timestamp: sentAt }) },
+      { type: "applyCatchupMessages", messages: [row] },
+    ]);
+
+    expect(state.messages.map((message) => message.uuid)).toEqual([
+      "pi-earlier-prompt",
+      "pi-native-prompt",
+    ]);
+    expect(state.messages[1]).toMatchObject({
+      tempId: "temp-send",
+      _source: "jsonl",
+    });
   });
 
   it("still confirms after a same-uuid provider re-echo keeps the self-send marker", () => {

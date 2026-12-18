@@ -85,6 +85,11 @@
       "import": "./dist/provider-cli-installations.js",
       "types": "./dist/provider-cli-installations.d.ts"
     },
+    "./pi-schema": {
+      "source": "./src/pi-schema/index.ts",
+      "import": "./dist/pi-schema/index.js",
+      "types": "./dist/pi-schema/index.d.ts"
+    },
     "./project-service": {
       "source": "./src/project-service.ts",
       "import": "./dist/project-service.js",

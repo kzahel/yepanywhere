@@ -17,6 +17,7 @@ export class PiProvider implements Provider {
     // shape as OpenCode's user echo; rely on the content+timestamp backstop
     // until deterministic id alignment lands. See topics/stream-durable-id-dedup.md.
     needsApproxMessageDedup: true,
+    dedupSelfSendUserEchoes: true,
   };
 
   readonly metadata: ProviderMetadata = {

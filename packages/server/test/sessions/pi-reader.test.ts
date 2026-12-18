@@ -481,6 +481,89 @@ describe("PiSessionReader", () => {
     ]);
   });
 
+  it("uses Pi's persistence timestamps and shows an active assistant failure", async () => {
+    const id = "pi-timestamps";
+    const promptTime = "2026-12-18T00:00:01.000Z";
+    const failureTime = "2026-12-18T00:00:09.000Z";
+    const fallbackTime = "2026-12-18T00:00:12.000Z";
+
+    await writeFile(
+      join(sessionsDir, "--fixture--", `2026-12-18T00-00-00-000Z_${id}.jsonl`),
+      [
+        {
+          type: "session",
+          version: 3,
+          id,
+          cwd: projectPath,
+          timestamp: "2026-12-18T00:00:00.000Z",
+        },
+        {
+          type: "message",
+          id: "prompt",
+          parentId: null,
+          timestamp: promptTime,
+          message: {
+            role: "user",
+            content: textResult("Check this"),
+            timestamp: Date.parse(promptTime) - 100,
+          },
+        },
+        {
+          type: "message",
+          id: "failed",
+          parentId: "prompt",
+          timestamp: failureTime,
+          message: {
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "Checking..." }],
+            stopReason: "error",
+            errorMessage: "Service unavailable",
+            timestamp: Date.parse(promptTime) + 100,
+          },
+        },
+        {
+          type: "future_entry",
+          id: "future",
+          parentId: "failed",
+          timestamp: failureTime,
+        },
+        {
+          type: "message",
+          id: "partial",
+          parentId: "future",
+          timestamp: "invalid",
+          message: {
+            role: "assistant",
+            content: textResult("Partial answer"),
+            stopReason: "error",
+            errorMessage: "Connection lost",
+            timestamp: Date.parse(fallbackTime),
+          },
+        },
+      ]
+        .map(jsonLine)
+        .join("\n"),
+    );
+
+    const reader = new PiSessionReader({ sessionsDir, projectPath });
+    const loaded = await reader.getSession(id, projectId);
+    const messages =
+      loaded?.data.provider === "pi" ? loaded.data.session.messages : [];
+    expect(messages.map((message) => message.timestamp)).toEqual([
+      promptTime,
+      failureTime,
+      fallbackTime,
+    ]);
+    expect(messages.map((message) => message.message?.content)).toEqual([
+      "Check this",
+      [
+        { type: "thinking", thinking: "Checking..." },
+        { type: "text", text: "Service unavailable" },
+      ],
+      textResult("Partial answer"),
+    ]);
+  });
+
   it("shows a turn refused over its thinking level once, with its refusal after the prompt", async () => {
     const retrySessionId = "019pi-effort-retry";
     const refusal =

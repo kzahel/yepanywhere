@@ -2,6 +2,7 @@ import { getMessageIds } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../types";
 import { isUnconfirmedSelfSend } from "./deliveryState";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
+import { parseTimestampMs } from "./messageAge";
 
 // A human does not send two semantically identical turns within this window,
 // so it is safe to treat same-fingerprint messages this close in time as the
@@ -342,11 +343,10 @@ function getVisibleUserTurnFingerprint(message: Message): string | null {
 }
 
 export function getMessageTimestampMs(message: Message): number | null {
-  if (typeof message.timestamp !== "string") {
-    return null;
-  }
-  const ms = Date.parse(message.timestamp);
-  return Number.isFinite(ms) ? ms : null;
+  const { timestamp } = message;
+  return typeof timestamp === "string" || typeof timestamp === "number"
+    ? parseTimestampMs(timestamp)
+    : null;
 }
 
 // --- Claude queue-operation echo pairing -----------------------------------

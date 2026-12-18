@@ -7,6 +7,7 @@
  *   npx tsx scripts/validate-jsonl.ts           # Validate both Claude and Codex
  *   npx tsx scripts/validate-jsonl.ts --claude  # Validate only Claude sessions
  *   npx tsx scripts/validate-jsonl.ts --codex   # Validate only Codex sessions
+ *   npx tsx scripts/validate-jsonl.ts --pi      # Validate Pi sessions in ~/.pi/agent/sessions
  *   npx tsx scripts/validate-jsonl.ts [path]    # Validate specific path (auto-detects type)
  */
 
@@ -15,8 +16,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { SessionEntrySchema } from "../packages/shared/src/claude-sdk-schema/index.js";
 import { CodexSessionEntrySchema } from "../packages/shared/src/codex-schema/session.js";
+import { PiSessionEntrySchema } from "../packages/shared/src/pi-schema/index.js";
 
-type SchemaType = "claude" | "codex";
+const schemas = {
+  claude: SessionEntrySchema,
+  codex: CodexSessionEntrySchema,
+  pi: PiSessionEntrySchema,
+};
+
+type SchemaType = keyof typeof schemas;
 
 interface ValidationError {
   file: string;
@@ -34,7 +42,7 @@ interface ValidationResult {
 
 interface ValidationTarget {
   path: string;
-  schemaType: SchemaType;
+  schemaType?: SchemaType;
   label: string;
 }
 
@@ -61,9 +69,27 @@ function findJsonlFiles(dir: string): string[] {
   return files;
 }
 
+function detectSchemaType(targetPath: string): SchemaType | undefined {
+  if (path.resolve(targetPath).split(path.sep).includes(".pi")) return "pi";
+  if (targetPath.includes(".codex")) return "codex";
+  return undefined;
+}
+
+function detectSchemaFromHeader(firstLine: string | undefined): SchemaType {
+  if (firstLine) {
+    try {
+      const header = JSON.parse(firstLine);
+      if (header?.type === "session") return "pi";
+    } catch {
+      // The validator reports malformed JSON with its line number below.
+    }
+  }
+  return "claude";
+}
+
 function validateFile(
   filePath: string,
-  schemaType: SchemaType,
+  schemaType?: SchemaType,
 ): ValidationResult {
   const content = fs.readFileSync(filePath, "utf-8");
   const lines = content
@@ -79,7 +105,11 @@ function validateFile(
   };
 
   const schema =
-    schemaType === "codex" ? CodexSessionEntrySchema : SessionEntrySchema;
+    schemas[
+      schemaType ??
+        detectSchemaType(filePath) ??
+        detectSchemaFromHeader(lines[0])
+    ];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -172,7 +202,10 @@ function main() {
   // Parse flags
   const claudeOnly = args.includes("--claude");
   const codexOnly = args.includes("--codex");
-  const filteredArgs = args.filter((a) => a !== "--claude" && a !== "--codex");
+  const piOnly = args.includes("--pi");
+  const filteredArgs = args.filter(
+    (a) => a !== "--claude" && a !== "--codex" && a !== "--pi",
+  );
 
   // Build targets
   const targets: ValidationTarget[] = [];
@@ -180,26 +213,33 @@ function main() {
   if (filteredArgs.length > 0) {
     // Specific path provided - auto-detect type based on path
     const targetPath = filteredArgs[0];
-    const isCodexPath = targetPath.includes(".codex");
+    const schemaType = piOnly ? "pi" : detectSchemaType(targetPath);
     targets.push({
       path: targetPath,
-      schemaType: isCodexPath ? "codex" : "claude",
-      label: isCodexPath ? "CODEX" : "CLAUDE",
+      schemaType,
+      label: schemaType?.toUpperCase() ?? "AUTO",
     });
   } else {
     // No path - use defaults based on flags
-    if (!codexOnly) {
+    if (!codexOnly && !piOnly) {
       targets.push({
         path: path.join(os.homedir(), ".claude", "projects"),
         schemaType: "claude",
         label: "CLAUDE",
       });
     }
-    if (!claudeOnly) {
+    if (!claudeOnly && !piOnly) {
       targets.push({
         path: path.join(os.homedir(), ".codex", "sessions"),
         schemaType: "codex",
         label: "CODEX",
+      });
+    }
+    if (piOnly) {
+      targets.push({
+        path: path.join(os.homedir(), ".pi", "agent", "sessions"),
+        schemaType: "pi",
+        label: "PI",
       });
     }
   }
