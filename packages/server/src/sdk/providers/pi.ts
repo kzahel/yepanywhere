@@ -12,7 +12,7 @@ import { assertProviderForkSource } from "./types.js";
  * a headless JSON-RPC front-door that is a peer of its TUI on one shared
  * AgentSessionRuntime — so this is "pi as shipped, headless", not TUI driving.
  * See topics/pi-provider.md for the full plan (Plan A here; Plan B = in-process
- * SDK; PiSessionReader / steering / permission-bridge are documented follow-ups).
+ * SDK).
  *
  * One `pi --mode rpc` child runs per YA session. Commands go to stdin as
  * LF-JSONL; stdout interleaves command responses, agent events, and extension
@@ -60,6 +60,11 @@ import {
   yepAnywherePiExtensionPath,
 } from "./pi-effort-retry.js";
 import { PiRpcClient } from "./pi-rpc-client.js";
+import {
+  createPiSteering,
+  type PiImageContent,
+  piSteeringCapabilities,
+} from "./pi-steering.js";
 import {
   createPiThinkingState,
   mapPiModels,
@@ -109,13 +114,6 @@ const PI_AGENT_SETTLED_MIN_VERSION = [0, 80, 4] as const;
  */
 const PI_PROMPT_RESPONSE_TIMEOUT_MS = 120_000;
 
-/** pi image content block, as accepted by the RPC `prompt`/`steer` commands. */
-interface PiImageContent {
-  type: "image";
-  data: string;
-  mimeType: string;
-}
-
 /** Subset of pi's `RpcSessionState` we read from get_state. */
 interface PiSessionState {
   sessionId: string;
@@ -132,6 +130,7 @@ interface PiModelSelection {
 }
 
 interface PiRuntimeState {
+  turnActive: boolean;
   lastRawProviderEventAt: Date | null;
   lastRawProviderEventSource: string | null;
 }
@@ -254,9 +253,9 @@ export class PiProvider implements AgentProvider {
   readonly supportsThinkingToggle = true;
   // pi's extension commands, prompt templates and skills, plus /compact.
   readonly supportsSlashCommands = true;
-  // True steering exists in pi (steer lands before the next LLM call); wiring
-  // it to YA's steer dispatch is a follow-up, so start conservative (queue).
-  readonly supportsSteering = false;
+  readonly supportsSteering = true;
+  readonly supportsSteerNow = false;
+  readonly steering = piSteeringCapabilities;
 
   private readonly configuredPath?: string;
   private readonly sessionsDir?: string;
@@ -621,9 +620,22 @@ export class PiProvider implements AgentProvider {
     const queue = new MessageQueue();
     const abortController = new AbortController();
     const runtime: PiRuntimeState = {
+      turnActive: false,
       lastRawProviderEventAt: null,
       lastRawProviderEventSource: null,
     };
+    const steering = createPiSteering(
+      client,
+      () =>
+        runtime.turnActive &&
+        !abortController.signal.aborted &&
+        isProcessStillAlive(proc),
+      (message) => {
+        queue.acknowledgeNativeSteer(message);
+        if (message.uuid)
+          options.onNativeInputConsumed?.(sessionId, message.uuid);
+      },
+    );
     if (options.initialMessage) {
       queue.push(options.initialMessage);
     }
@@ -643,19 +655,11 @@ export class PiProvider implements AgentProvider {
     return {
       iterator,
       queue,
+      ...steering,
       abort: () => {
         // The consumer may abort before its first iterator pull installs hooks.
         proc.kill("SIGTERM");
         abortController.abort();
-      },
-      // Graceful turn interrupt: stop the in-flight turn but keep the process.
-      interrupt: async () => {
-        try {
-          const r = await client.request({ type: "abort" }, 5000);
-          return r.success;
-        } catch {
-          return false;
-        }
       },
       isProcessAlive: () => isProcessStillAlive(proc),
       probeLiveness: () => this.probeLiveness(client, proc),
@@ -874,7 +878,12 @@ export class PiProvider implements AgentProvider {
     const unsubscribe = client.subscribe((event) => {
       runtime.lastRawProviderEventAt = new Date();
       runtime.lastRawProviderEventSource = `pi:event:${event.type}`;
-      if (event.type === "agent_start") runStartedSinceSend = true;
+      if (event.type === "agent_start") {
+        runStartedSinceSend = true;
+        runtime.turnActive = true;
+      } else if (event.type === terminalEvent) {
+        runtime.turnActive = false;
+      }
       if (
         event.type === "thinking_level_changed" &&
         typeof event.level === "string"
@@ -887,6 +896,7 @@ export class PiProvider implements AgentProvider {
     });
     const onExit = () => {
       processExited = true;
+      runtime.turnActive = false;
       void input.return();
       wake?.();
     };
@@ -894,6 +904,7 @@ export class PiProvider implements AgentProvider {
     if (proc.exitCode != null || proc.signalCode != null) onExit();
 
     const abortHandler = () => {
+      runtime.turnActive = false;
       log.info({ sessionId }, "Aborting pi process");
       proc.kill("SIGTERM");
       void input.return();
@@ -944,6 +955,7 @@ export class PiProvider implements AgentProvider {
           runStartedSinceSend = false;
           const endTurn = (error?: string) => {
             if (send !== promptSends) return;
+            runtime.turnActive = false;
             promptEnd = {
               type: "result",
               session_id: sessionId,
@@ -1057,6 +1069,7 @@ export class PiProvider implements AgentProvider {
         }
       }
     } finally {
+      runtime.turnActive = false;
       unsubscribe();
       await input.return();
       proc.off("exit", onExit);
