@@ -839,4 +839,49 @@ describe("Pi deterministic-ID convergence: parallel tools, compaction, replay", 
       { type: "text", text: "Port is 4000; 12 tests pass." },
     ]);
   });
+
+  it("converges effort-retry notices without duplication across catch-up and cold reload", () => {
+    const retryText =
+      "Model rejected thinking level `high`; retrying at `medium`.";
+    const retryNotice = (ts: string): Message => ({
+      type: "assistant",
+      uuid: "pi-custom-effort-retry-1",
+      timestamp: ts,
+      role: "assistant",
+      message: { role: "assistant", content: retryText },
+    });
+    const liveStream: Message[] = [
+      {
+        ...piUser("ya-retry-u1", "2026-12-18T10:20:00.000Z", "Try high effort"),
+        tempId: "temp-retry-1",
+      },
+      retryNotice("2026-12-18T10:20:01.000Z"),
+      piAssistant("ya-retry-a1", "2026-12-18T10:20:03.000Z", [
+        { type: "text", text: "Succeeded at medium." },
+      ]),
+    ];
+    const persisted: Message[] = [
+      piUser("pi-node-retry-u1", "2026-12-18T10:20:00.100Z", "Try high effort"),
+      retryNotice("2026-12-18T10:20:01.050Z"),
+      piAssistant("ya-retry-a1", "2026-12-18T10:20:03.050Z", [
+        { type: "text", text: "Succeeded at medium." },
+      ]),
+    ];
+
+    const live = feed(coldLoad(turn1Persisted), liveStream);
+    const caughtUp = reduceSessionDetailState(live, {
+      type: "applyCatchupMessages",
+      messages: [...turn1Persisted, ...persisted],
+    });
+    const cold = coldLoad([...turn1Persisted, ...persisted]);
+    expect(
+      caughtUp.messages.filter((m) => m.uuid === "pi-custom-effort-retry-1"),
+    ).toHaveLength(1);
+    expect(
+      cold.messages.filter((m) => m.uuid === "pi-custom-effort-retry-1"),
+    ).toHaveLength(1);
+    expect(summarizeConversation(caughtUp.messages)).toEqual(
+      summarizeConversation(cold.messages),
+    );
+  });
 });

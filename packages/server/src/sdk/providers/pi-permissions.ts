@@ -108,6 +108,7 @@ export function attachPiPermissionBridge(
 ): () => void {
   const log = getLogger();
   let detached = false;
+  const cancelPending = new Set<() => void>();
 
   const answer = (id: string, fields: Record<string, unknown>) => {
     try {
@@ -125,9 +126,15 @@ export function attachPiPermissionBridge(
     answer(id, { value: JSON.stringify(decision) });
 
   const approve = async (request: PiExtensionUiRequest) => {
+    let settled = false;
+    const settleOnce = (decision: PiToolApprovalDecision) => {
+      if (settled) return;
+      settled = true;
+      decide(request.id, decision);
+    };
     const call = parseApprovalRequest(request.placeholder);
     if (!call) {
-      decide(request.id, {
+      settleOnce({
         allow: false,
         reason: "Yep Anywhere could not read the tool approval request",
       });
@@ -135,13 +142,18 @@ export function attachPiPermissionBridge(
     }
     const { onToolApproval, signal } = options;
     if (!onToolApproval || detached || signal.aborted) {
-      decide(request.id, {
+      settleOnce({
         allow: false,
         reason: "Yep Anywhere is not accepting tool approvals for this session",
       });
       return;
     }
     const tool = piToolForApproval(call.toolName, call.input);
+    const onCancel = () => {
+      settleOnce({ allow: false, reason: "Yep Anywhere session ended" });
+    };
+    cancelPending.add(onCancel);
+    signal.addEventListener("abort", onCancel, { once: true });
     let decision: PiToolApprovalDecision;
     try {
       decision = piDecisionFor(
@@ -156,12 +168,15 @@ export function attachPiPermissionBridge(
         allow: false,
         reason: "Yep Anywhere could not decide on this tool call",
       };
+    } finally {
+      cancelPending.delete(onCancel);
+      signal.removeEventListener("abort", onCancel);
     }
-    // An abort while the decision was pending wins over an allow.
-    if (signal.aborted && decision.allow) {
+    // An abort or detach while the decision was pending wins over an allow.
+    if ((detached || signal.aborted) && decision.allow) {
       decision = { allow: false, reason: "Yep Anywhere session ended" };
     }
-    decide(request.id, decision);
+    settleOnce(decision);
   };
 
   client.onExtensionRequest((request) => {
@@ -172,6 +187,11 @@ export function attachPiPermissionBridge(
   });
 
   return () => {
+    if (detached) return;
     detached = true;
+    for (const cancel of Array.from(cancelPending)) {
+      cancel();
+    }
+    cancelPending.clear();
   };
 }

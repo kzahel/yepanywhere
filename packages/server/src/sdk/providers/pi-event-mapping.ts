@@ -337,7 +337,7 @@ function toolResultMessage(
   return {
     type: "user",
     session_id: sessionId,
-    uuid: piToolResultUuid(id),
+    uuid: id ? piToolResultUuid(id) : `pi-tool-result-${mintAssistantId()}`,
     ...(streaming ? { _isStreaming: true } : {}),
     ...(structured !== undefined ? { toolUseResult: structured } : {}),
     message: {

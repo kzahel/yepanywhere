@@ -62,6 +62,9 @@ const YA_CONTROL_PLANE_CREDENTIALS = new Set([
   "AUTH_COOKIE_SECRET",
   "DESKTOP_AUTH_TOKEN",
   "YEP_PROVIDER_RUNTIME_TOKEN",
+  "AGENT_YA_API_URL",
+  "AGENT_YA_API_TOKEN",
+  "AGENT_SERVER_TOKEN",
 ]);
 
 /** Remove credentials that authorize YA itself rather than a provider. */
@@ -69,11 +72,13 @@ export function stripYaControlPlaneCredentials(
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(env).filter(
-      ([name]) =>
-        !YA_CONTROL_PLANE_CREDENTIALS.has(name) &&
-        !name.toUpperCase().startsWith("AGENT_YA_V0_"),
-    ),
+    Object.entries(env).filter(([name]) => {
+      const upper = name.toUpperCase();
+      return (
+        !YA_CONTROL_PLANE_CREDENTIALS.has(upper) &&
+        !upper.startsWith("AGENT_YA_V0_")
+      );
+    }),
   );
 }
 

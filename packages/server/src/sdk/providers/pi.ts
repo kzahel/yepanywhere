@@ -55,6 +55,7 @@ import type {
 } from "../types.js";
 import {
   PI_EFFORT_RETRY_COMMAND,
+  PI_EFFORT_RETRY_ENTRY_TYPE,
   type PiEffortRetryRecord,
   piEffortRetryNoticeText,
   yepAnywherePiExtensionPath,
@@ -67,14 +68,16 @@ import {
 import {
   createPiSteering,
   type PiImageContent,
+  type PreservedPiSteer,
   piSteeringCapabilities,
 } from "./pi-steering.js";
 import {
   createPiThinkingState,
   mapPiModels,
+  PI_LAUNCH_INSTRUCTIONS_ENV,
   piContextBreakdown,
   piContextUsageFrame,
-  piLaunchInstructionArgs,
+  piLaunchInstructionsText,
   type PiModel,
   piModelId,
   type PiThinkingState,
@@ -82,6 +85,7 @@ import {
   readPiContextUsage,
   setPiEffort,
   setPiMaxThinkingTokens,
+  setPiThinkingLevel,
 } from "./pi-controls.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
@@ -135,6 +139,7 @@ interface PiModelSelection {
 
 interface PiRuntimeState {
   turnActive: boolean;
+  effortRetryActive: boolean;
   lastRawProviderEventAt: Date | null;
   lastRawProviderEventSource: string | null;
 }
@@ -487,6 +492,7 @@ export class PiProvider implements AgentProvider {
     options: StartSessionOptions,
   ): Promise<AgentSession> {
     const log = getLogger();
+    const launchInstructions = piLaunchInstructionsText(options);
     const env: NodeJS.ProcessEnv = {
       // Ambient YA credentials never reach pi; this launch's own grants do.
       ...stripYaControlPlaneCredentials({
@@ -498,6 +504,8 @@ export class PiProvider implements AgentProvider {
       ...agentApiEnvironmentFor(options),
       // Gate tools only when YA can answer; spawn drops undefined values.
       [PI_PERMISSION_GATE_ENV]: options.onToolApproval ? "1" : undefined,
+      // Read and removed immediately on extension load so children never see it.
+      [PI_LAUNCH_INSTRUCTIONS_ENV]: launchInstructions,
     };
     if (options.publicSessionId && !options.resumeSessionId) {
       if (
@@ -531,7 +539,6 @@ export class PiProvider implements AgentProvider {
     if (options.resumeSessionId) {
       args.push("--session", resumeFile ?? options.resumeSessionId);
     }
-    args.push(...(await piLaunchInstructionArgs(options, env)));
 
     let proc: ChildProcess;
     try {
@@ -552,7 +559,7 @@ export class PiProvider implements AgentProvider {
 
     const client = new PiRpcClient(proc);
     const abortController = new AbortController();
-    attachPiPermissionBridge(client, {
+    const detachPermissionBridge = attachPiPermissionBridge(client, {
       onToolApproval: options.onToolApproval,
       signal: abortController.signal,
     });
@@ -562,6 +569,7 @@ export class PiProvider implements AgentProvider {
     let sessionId: string;
     let piThinkingLevel: string | undefined;
     let piModel: string | undefined;
+    let extensionLoaded: boolean | undefined;
     try {
       const state = await client.request({ type: "get_state" }, 10000);
       if (!state.success) {
@@ -572,6 +580,12 @@ export class PiProvider implements AgentProvider {
       );
       piThinkingLevel = (state.data as PiSessionState).thinkingLevel;
       piModel = piModelId((state.data as PiSessionState).model);
+      if (options.onToolApproval) {
+        extensionLoaded = await this.hasEffortRetryCommand(client);
+        if (!extensionLoaded) {
+          throw new Error("pi permission gate extension did not load");
+        }
+      }
       if (options.publicSessionId && !options.resumeSessionId) {
         const namespace = await this.getNewSessionNamespace(options.cwd);
         const file = (state.data as PiSessionState).sessionFile;
@@ -603,6 +617,7 @@ export class PiProvider implements AgentProvider {
           throw new Error("Pi opened a different native session file or id");
       }
     } catch (error) {
+      detachPermissionBridge();
       proc.kill("SIGTERM");
       return this.errorSession(
         `pi session did not start: ${error instanceof Error ? error.message : String(error)}`,
@@ -612,23 +627,27 @@ export class PiProvider implements AgentProvider {
     log.info({ sessionId, cwd: options.cwd }, "pi RPC session ready");
 
     // Best-effort thinking level: off when thinking is disabled, else the
-    // requested effort, else pi's own default for the model.
+    // requested effort, else pi's own default for the model. Confirm effective
+    // level in case pi clamped the requested value.
     const startupLevel = piStartupThinkingLevel(options);
+    let effectiveStartupLevel = startupLevel;
     if (startupLevel) {
-      void client
-        .request({ type: "set_thinking_level", level: startupLevel })
-        .catch(() => {});
+      effectiveStartupLevel = await setPiThinkingLevel(
+        client,
+        startupLevel,
+      ).catch(() => startupLevel);
     }
     const thinking = createPiThinkingState(
       options,
       piThinkingLevel,
-      startupLevel,
+      effectiveStartupLevel,
     );
     thinking.model = piModel;
 
     const queue = new MessageQueue();
     const runtime: PiRuntimeState = {
       turnActive: false,
+      effortRetryActive: false,
       lastRawProviderEventAt: null,
       lastRawProviderEventSource: null,
     };
@@ -636,6 +655,7 @@ export class PiProvider implements AgentProvider {
       client,
       () =>
         runtime.turnActive &&
+        !runtime.effortRetryActive &&
         !abortController.signal.aborted &&
         isProcessStillAlive(proc),
       (message) => {
@@ -658,14 +678,23 @@ export class PiProvider implements AgentProvider {
       runtime,
       terminalEvent,
       thinking,
+      {
+        detachPermissionBridge,
+        extensionLoaded,
+        markSteersDelivered: steering.markDelivered,
+        takePreservedSteers: steering.takePreserved,
+      },
     );
 
     return {
       iterator,
       queue,
-      ...steering,
+      steerConsumptionReported: steering.steerConsumptionReported,
+      steer: steering.steer,
+      interrupt: steering.interrupt,
       abort: () => {
         // The consumer may abort before its first iterator pull installs hooks.
+        detachPermissionBridge();
         proc.kill("SIGTERM");
         abortController.abort();
       },
@@ -861,11 +890,17 @@ export class PiProvider implements AgentProvider {
     runtime: PiRuntimeState,
     terminalEvent: PiStreamState["terminalEvent"],
     thinking: PiThinkingState = createPiThinkingState(options, undefined),
+    hooks: {
+      detachPermissionBridge?: () => void;
+      extensionLoaded?: boolean;
+      markSteersDelivered?: (source?: "user_message" | "turn_complete") => void;
+      takePreservedSteers?: () => PreservedPiSteer[];
+    } = {},
   ): AsyncIterableIterator<SDKMessage> {
     const log = getLogger();
 
-    // Shared event buffer fed by the single stdout subscription, drained per
-    // turn. `wake` lets the per-turn drain block until the next event/exit.
+    // Shared event buffer fed by the single stdout subscription, drained both
+    // during active turns and while idle (e.g. manual /compact boundaries).
     const events: SDKMessage[] = [];
     let wake: (() => void) | null = null;
     let processExited = false;
@@ -881,7 +916,10 @@ export class PiProvider implements AgentProvider {
     // retryable as a picked one. Live controls change it between turns.
 
     /** Whether this pi loaded YA's extension command; asked on first need. */
-    let effortRetryCommandLoaded: Promise<boolean> | undefined;
+    let effortRetryCommandLoaded: Promise<boolean> | undefined =
+      hooks.extensionLoaded !== undefined
+        ? Promise.resolve(hooks.extensionLoaded)
+        : undefined;
 
     const unsubscribe = client.subscribe((event) => {
       runtime.lastRawProviderEventAt = new Date();
@@ -891,6 +929,11 @@ export class PiProvider implements AgentProvider {
         runtime.turnActive = true;
       } else if (event.type === terminalEvent) {
         runtime.turnActive = false;
+      } else if (
+        event.type === "message_start" &&
+        (event.message as { role?: unknown } | undefined)?.role === "user"
+      ) {
+        hooks.markSteersDelivered?.();
       }
       if (
         event.type === "thinking_level_changed" &&
@@ -930,18 +973,49 @@ export class PiProvider implements AgentProvider {
         cwd: options.cwd,
       } as SDKMessage;
 
-      for await (const message of input) {
+      let nextInput: Promise<IteratorResult<SDKUserMessage>> | null = null;
+      while (!signal.aborted && !processExited) {
+        while (events.length > 0) {
+          const passive = events.shift();
+          if (passive) yield passive;
+        }
+        nextInput ??= input.next();
+        const raced = await Promise.race([
+          nextInput.then((result) => ({ kind: "input" as const, result })),
+          new Promise<{ kind: "wake" }>((resolve) => {
+            wake = () => resolve({ kind: "wake" });
+          }),
+        ]);
+        wake = null;
+        if (raced.kind === "wake") continue;
+        nextInput = null;
+        if (raced.result.done) break;
+        const message = raced.result.value;
         if (signal.aborted || processExited) break;
 
         // Launch instructions travel in pi's system prompt, never this text.
-        const text = this.extractText(message);
-        const images = this.extractImages(message);
+        const rawText = this.extractText(message);
+        const rawImages = this.extractImages(message);
+        const preservedSteers = hooks.takePreservedSteers?.() ?? [];
+        const text =
+          preservedSteers.length > 0
+            ? [...preservedSteers.map((steer) => steer.text), rawText]
+                .filter(Boolean)
+                .join("\n\n")
+            : rawText;
+        const images =
+          preservedSteers.length > 0
+            ? [
+                ...preservedSteers.flatMap((steer) => steer.images),
+                ...rawImages,
+              ]
+            : rawImages;
 
         yield {
           type: "user",
           uuid: message.uuid,
           session_id: sessionId,
-          message: { role: "user", content: text },
+          message: { role: "user", content: rawText },
         } as SDKMessage;
 
         // `agent_settled` flips this true after retries, compaction, and queued
@@ -1031,30 +1105,42 @@ export class PiProvider implements AgentProvider {
                   : undefined;
               if (current && lowered) {
                 effortRetries += 1;
+                runtime.effortRetryActive = true;
                 const record: PiEffortRetryRecord = {
                   refusedLevel: current,
                   retryLevel: lowered,
                   error: String(sdk.error),
                 };
-                effortRetryCommandLoaded ??= this.hasEffortRetryCommand(client);
-                // Set aside before changing the level: pi records the level
-                // change on its active branch, which the set-aside moves.
-                const setAside =
-                  (await effortRetryCommandLoaded) &&
-                  (await this.setAsideRefusedTurn(client, record, sessionId));
-                thinking.effort = lowered;
-                thinking.level = lowered;
-                await client
-                  .request({ type: "set_thinking_level", level: lowered })
-                  .catch(() => {});
-                yield this.effortRetryNotice(sessionId, record, setAside);
-                if (setAside) {
-                  resetPiAssistantStream(stream);
-                  sendPrompt();
-                  continue;
+                try {
+                  effortRetryCommandLoaded ??=
+                    this.hasEffortRetryCommand(client);
+                  // Set aside before changing the level: pi records the level
+                  // change on its active branch, which the set-aside moves.
+                  const setAside = (await effortRetryCommandLoaded)
+                    ? await this.setAsideRefusedTurn(client, record, sessionId)
+                    : { ok: false };
+                  thinking.effort = lowered;
+                  thinking.level = await setPiThinkingLevel(
+                    client,
+                    lowered,
+                  ).catch(() => lowered);
+                  yield this.effortRetryNotice(
+                    sessionId,
+                    record,
+                    setAside.ok,
+                    setAside.entryId,
+                  );
+                  if (setAside.ok) {
+                    resetPiAssistantStream(stream);
+                    sendPrompt();
+                    continue;
+                  }
+                } finally {
+                  runtime.effortRetryActive = false;
                 }
               }
               turnComplete = true;
+              hooks.markSteersDelivered?.("turn_complete");
               yield* this.withContextUsage(client, sessionId, thinking, sdk);
               continue;
             }
@@ -1078,6 +1164,8 @@ export class PiProvider implements AgentProvider {
       }
     } finally {
       runtime.turnActive = false;
+      runtime.effortRetryActive = false;
+      hooks.detachPermissionBridge?.();
       unsubscribe();
       await input.return();
       proc.off("exit", onExit);
@@ -1149,11 +1237,26 @@ export class PiProvider implements AgentProvider {
     client: PiRpcClient,
     record: PiEffortRetryRecord,
     sessionId: string,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; entryId?: string }> {
     const failures: string[] = [];
+    let entryId: string | undefined;
     const stopObserving = client.onExtensionError((event) => {
       if (event.extensionPath === `command:${PI_EFFORT_RETRY_COMMAND}`) {
         failures.push(event.error ?? "unknown error");
+      }
+    });
+    const unsubscribe = client.subscribe((event) => {
+      if (event.type !== "entry_appended") return;
+      const entry = event.entry as
+        | { type?: unknown; customType?: unknown; id?: unknown }
+        | undefined;
+      if (
+        entry?.type === "custom" &&
+        entry.customType === PI_EFFORT_RETRY_ENTRY_TYPE &&
+        typeof entry.id === "string" &&
+        entry.id
+      ) {
+        entryId = entry.id;
       }
     });
     try {
@@ -1161,19 +1264,21 @@ export class PiProvider implements AgentProvider {
         type: "prompt",
         message: `/${PI_EFFORT_RETRY_COMMAND} ${JSON.stringify(record)}`,
       });
-      if (response.success && failures.length === 0) return true;
+      if (response.success && failures.length === 0)
+        return { ok: true, entryId };
       getLogger().warn(
         { sessionId, failures, error: response.error },
         "pi: refused turn could not be set aside; not resending it",
       );
-      return false;
+      return { ok: false };
     } catch (error) {
       getLogger().warn(
         { sessionId, error },
         "pi: refused turn could not be set aside; not resending it",
       );
-      return false;
+      return { ok: false };
     } finally {
+      unsubscribe();
       stopObserving();
     }
   }
@@ -1185,17 +1290,18 @@ export class PiProvider implements AgentProvider {
    * the picker offered, and the record of the model refusing it belongs in the
    * transcript beside the answer that level did not produce. When the turn was
    * set aside, pi's session also holds the record, and the reader shows the
-   * same text from it.
+   * same text from it under the same custom-entry id.
    */
   private effortRetryNotice(
     sessionId: string,
     record: PiEffortRetryRecord,
     resent: boolean,
+    entryId?: string,
   ): SDKMessage {
     return {
       type: "assistant",
       session_id: sessionId,
-      uuid: `pi-effort-retry-${Date.now()}`,
+      uuid: entryId ?? `pi-effort-retry-${Date.now()}`,
       message: {
         role: "assistant",
         content: piEffortRetryNoticeText(record, resent),
@@ -1292,7 +1398,10 @@ export class PiProvider implements AgentProvider {
       const { stdout } = await execFileAsync(
         piTarget.command,
         buildPiLaunchArgs(piTarget, ["--version"]),
-        { encoding: "utf-8" },
+        {
+          encoding: "utf-8",
+          env: stripYaControlPlaneCredentials(process.env),
+        },
       );
       const usesAgentSettled = piVersionUsesAgentSettled(stdout);
       if (usesAgentSettled === null) return null;

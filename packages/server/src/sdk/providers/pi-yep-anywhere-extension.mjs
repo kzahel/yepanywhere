@@ -27,8 +27,15 @@ import { randomUUID } from "node:crypto";
 const EFFORT_RETRY_COMMAND = "yep-anywhere-effort-retry";
 const EFFORT_RETRY_ENTRY_TYPE = "yep-anywhere.effort-retry";
 const TOOL_APPROVAL_TITLE = "yep-anywhere:tool-approval";
+const LAUNCH_INSTRUCTIONS_ENV = "YEP_PI_LAUNCH_INSTRUCTIONS";
 
 export default function yepAnywherePiExtension(pi) {
+  // Read and immediately remove launch instructions from process.env so child
+  // tools/MCP servers never inherit them and Pi's native APPEND_SYSTEM.md
+  // discovery (including trusted project overrides) stays intact.
+  const launchInstructions = process.env[LAUNCH_INSTRUCTIONS_ENV]?.trim();
+  delete process.env[LAUNCH_INSTRUCTIONS_ENV];
+
   pi.registerCommand(EFFORT_RETRY_COMMAND, {
     description:
       "Yep Anywhere: set aside a turn refused over its thinking level",
@@ -68,6 +75,24 @@ export default function yepAnywherePiExtension(pi) {
 
   if (typeof pi.on !== "function") return;
 
+  if (launchInstructions) {
+    pi.on("before_agent_start", (event) => {
+      if (
+        event.systemPromptOptions &&
+        typeof event.systemPromptOptions.sections === "object" &&
+        event.systemPromptOptions.sections !== null
+      ) {
+        event.systemPromptOptions.sections["yep-anywhere"] = launchInstructions;
+        return undefined;
+      }
+      return {
+        systemPrompt: event.systemPrompt
+          ? `${event.systemPrompt}\n\n${launchInstructions}`
+          : launchInstructions,
+      };
+    });
+  }
+
   // Pi emits a copy at start and the finalized object at end. It awaits both
   // hooks before notifying RPC listeners or appending the finalized message.
   let assistantId;
@@ -85,10 +110,15 @@ export default function yepAnywherePiExtension(pi) {
 
   // YA's permission-mode bridge (pi-permissions.ts). YA sets the marker only
   // when it can answer, so pi run any other way keeps running tools freely.
-  // A dialog that ends unanswered or unreadable denies the tool.
+  // A dialog that ends unanswered, unavailable, or unreadable denies the tool.
   if (process.env.YEP_PI_PERMISSION_GATE === "1") {
     pi.on("tool_call", async (event, ctx) => {
-      if (!ctx.hasUI) return undefined;
+      if (!ctx.hasUI) {
+        return {
+          block: true,
+          reason: "Yep Anywhere permission approval channel is unavailable",
+        };
+      }
       const raw = await ctx.ui.input(
         TOOL_APPROVAL_TITLE,
         JSON.stringify({
@@ -105,6 +135,10 @@ export default function yepAnywherePiExtension(pi) {
         decision = undefined;
       }
       if (decision?.allow === true) return undefined;
+      if (decision?.terminate === true) {
+        // Also cancel the active turn so sibling calls in a mixed batch stop.
+        ctx.abort?.();
+      }
       return {
         block: true,
         reason:

@@ -530,6 +530,16 @@ describe.skipIf(!providers.includes("pi"))("native Pi 1.10.0 torture", () => {
       handled: true,
       completion: "completed",
     });
+    // Passive compaction boundaries must drain live while idle, before any
+    // subsequent user message is queued.
+    await vi.waitFor(() => {
+      expect(
+        f.events.some(
+          (event) =>
+            event.type === "system" && event.subtype === "compact_boundary",
+        ),
+      ).toBe(true);
+    });
     await stopAndCheckPid(f);
 
     const compacted = await validatedEntries(source.filePath);
@@ -537,6 +547,18 @@ describe.skipIf(!providers.includes("pi"))("native Pi 1.10.0 torture", () => {
     assert(entry);
     expect(entry.summary).toContain("PI_TORTURE_COMPACT_SUMMARY");
     expect(entry.summary).toContain("PI_TORTURE_TURN_SUMMARY");
+    const liveBoundaries = f.events.filter(
+      (event) =>
+        event.type === "system" && event.subtype === "compact_boundary",
+    );
+    expect(liveBoundaries).toEqual([
+      expect.objectContaining({
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: entry.id,
+        timestamp: entry.timestamp,
+      }),
+    ]);
     const reloaded = transcriptMessages(await f.history(), "pi");
     expect(reloaded.filter((m) => m.subtype === "compact_boundary")).toEqual([
       expect.objectContaining({

@@ -45,16 +45,18 @@ export async function forkPiSessionFile(
   }
 
   const anchor = options.upToMessageId;
-  let targetId = anchor ?? entries.at(-1)?.id;
+  const leafId = entries.at(-1)?.id;
+  let targetId = anchor ?? leafId;
   if (anchor && !byId.has(anchor)) {
-    targetId = entries.find(
-      ({ type, message }) =>
-        type === "message" &&
-        (message?.yaMessageId === anchor ||
-          (message?.role === "toolResult" &&
-            message.toolCallId &&
-            piToolResultUuid(message.toolCallId) === anchor)),
-    )?.id;
+    const matchesAnchor = ({ type, message }: PiSessionEntry) =>
+      type === "message" &&
+      (message?.yaMessageId === anchor ||
+        (message?.role === "toolResult" &&
+          Boolean(message.toolCallId) &&
+          piToolResultUuid(message.toolCallId!) === anchor));
+    const activeBranch = leafId ? buildPiBranch(byId, leafId) : [];
+    targetId =
+      activeBranch.find(matchesAnchor)?.id ?? entries.find(matchesAnchor)?.id;
     if (!targetId) {
       throw new Error(
         `Pi fork anchor ${anchor} was not found in source session`,

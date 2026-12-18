@@ -108,6 +108,9 @@ it.skipIf(!providers.includes("pi"))(
     const body = JSON.stringify(resumed.body);
     expect(body).toContain("PI_CONTINUE_AFTER_ABORT");
     expect(body.match(/PI_STEER_BEFORE_ABORT/g)).toHaveLength(1);
+    expect(body.indexOf("PI_STEER_BEFORE_ABORT")).toBeLessThan(
+      body.indexOf("PI_CONTINUE_AFTER_ABORT"),
+    );
     resumed.finish("PI_INTERRUPT_DONE");
     await f.output("PI_INTERRUPT_DONE");
     await f.idle();

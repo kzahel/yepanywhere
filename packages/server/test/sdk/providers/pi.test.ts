@@ -385,6 +385,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "get_commands",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
+      "get_state",
       "prompt ping",
       "get_session_stats",
     ]);
@@ -409,6 +410,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "prompt ping",
       "get_commands",
       "set_thinking_level medium",
+      "get_state",
       "get_session_stats",
     ]);
     expect(textOf(yielded.at(-2))).toContain("Later turns ask for **medium**");
@@ -426,6 +428,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "get_commands",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
+      "get_state",
       "get_session_stats",
     ]);
     expect(yielded.at(-1)).toMatchObject({
@@ -1002,6 +1005,7 @@ describe("pi thinking level YA did not choose", () => {
       "get_commands",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level low",
+      "get_state",
       "prompt ping",
       "get_session_stats",
     ]);
@@ -1143,9 +1147,11 @@ describe("pi live session controls", () => {
     // At launch's medium vLLM would accept the turn; the live max it refuses.
     expect(pi.commands).toEqual([
       "set_thinking_level max",
+      "get_state",
       "prompt ping",
       "get_commands",
       "set_thinking_level xhigh",
+      "get_state",
       "get_session_stats",
     ]);
     expect(yielded.at(-1)).toMatchObject({ error: VLLM_REFUSAL });
@@ -1158,7 +1164,9 @@ describe("pi live session controls", () => {
     await setPiEffort(client, thinking, undefined);
     expect(pi.commands).toEqual([
       "set_thinking_level high",
+      "get_state",
       "set_thinking_level medium",
+      "get_state",
     ]);
     expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
   });
@@ -1184,13 +1192,24 @@ describe("pi live session controls", () => {
     await setPiMaxThinkingTokens(client, thinking, 1);
     expect(pi.commands).toEqual([
       "set_thinking_level high",
+      "get_state",
       "set_thinking_level off",
+      "get_state",
       "set_thinking_level low",
+      "get_state",
     ]);
     expect(thinking).toMatchObject({ effort: "low", level: "low" });
   });
 
-  it("lists pi's commands without YA's own extension command", async () => {
+  it("enables thinking when pi started at native off", async () => {
+    const { pi, client } = live({ extensionLoaded: false });
+    const thinking = createPiThinkingState({}, "off");
+    await setPiMaxThinkingTokens(client, thinking, 1);
+    expect(pi.commands).toEqual(["set_thinking_level medium", "get_state"]);
+    expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
+  });
+
+  it("lists pi's commands without YA's own extension command while preserving user templates", async () => {
     const { client } = live({
       extensionLoaded: true,
       commands: [
@@ -1200,7 +1219,7 @@ describe("pi live session controls", () => {
           source: "prompt",
         },
         { name: "skill:review", source: "skill" },
-        { name: "yep-anywhere-internal", source: "extension" },
+        { name: "yep-anywhere-notes", source: "prompt" },
       ],
     });
     expect(await piSlashCommands(client)).toEqual([
@@ -1216,6 +1235,12 @@ describe("pi live session controls", () => {
         description: "",
         invocation: { kind: "skill", prefix: "/" },
         providerDetails: { pi: { source: "skill" } },
+      },
+      {
+        name: "yep-anywhere-notes",
+        description: "",
+        invocation: { kind: "native", prefix: "/" },
+        providerDetails: { pi: { source: "prompt" } },
       },
     ]);
   });
@@ -1244,7 +1269,7 @@ describe("pi live session controls", () => {
 });
 
 describe.skipIf(process.platform === "win32")("pi launch context", () => {
-  it("puts launch instructions in pi's system prompt and grants in its env", async () => {
+  it("passes literal launch instructions to the extension without clobbering APPEND_SYSTEM.md and strips ambient credentials", async () => {
     const root = await mkdtemp(join(tmpdir(), "ya-pi-launch-context-"));
     const log = join(root, "launch.jsonl");
     const cli = join(root, "pi");
@@ -1256,10 +1281,14 @@ describe.skipIf(process.platform === "win32")("pi launch context", () => {
       `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
 const readline = require("node:readline");
-if (process.argv.includes("--version")) { console.log("1.10.0"); process.exit(0); }
+if (process.argv.includes("--version")) {
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ versionProbeEnv: { AGENT_YA_V0_AUTHORIZATION: process.env.AGENT_YA_V0_AUTHORIZATION, AGENT_YA_API_TOKEN: process.env.AGENT_YA_API_TOKEN, AGENT_SERVER_TOKEN: process.env.AGENT_SERVER_TOKEN } }) + "\\n");
+  console.log("1.10.0");
+  process.exit(0);
+}
 const record = (x) => appendFileSync(${JSON.stringify(log)}, JSON.stringify(x) + "\\n");
 const env = {};
-for (const name of ["AGENT_YA_V0_AUTHORIZATION", "AGENT_YA_V0_URL", "AGENT_LAUNCHER", "AGENT_SERVER_TOKEN", "PATH"])
+for (const name of ["AGENT_YA_V0_AUTHORIZATION", "AGENT_YA_V0_URL", "AGENT_YA_API_TOKEN", "AGENT_LAUNCHER", "AGENT_SERVER_TOKEN", "YEP_PI_LAUNCH_INSTRUCTIONS", "PATH"])
   env[name] = process.env[name];
 record({ argv: process.argv.slice(2), env });
 const send = (x) => console.log(JSON.stringify(x));
@@ -1275,6 +1304,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     );
     vi.stubEnv("AGENT_YA_V0_AUTHORIZATION", "AMBIENT_PARENT_GRANT");
     vi.stubEnv("AGENT_YA_V0_URL", "http://ambient-parent");
+    vi.stubEnv("AGENT_YA_API_TOKEN", "AMBIENT_LEGACY_TOKEN");
+    vi.stubEnv("AGENT_SERVER_TOKEN", "AMBIENT_OPERATOR_TOKEN");
     vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
     delete process.env.PI_EXECUTABLE;
     delete process.env.PI_PATH;
@@ -1304,23 +1335,17 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line));
-      const argv = records[0].argv as string[];
-      expect(
-        argv.flatMap((arg, i) =>
-          argv[i - 1] === "--append-system-prompt" ? [arg] : [],
-        ),
-      ).toEqual([
-        join(agentDir, "APPEND_SYSTEM.md"),
-        "OPERATOR_GLOBAL",
-        "API_BOOTSTRAP",
-        "MC_ADVERTISEMENT",
-      ]);
-      expect(records[0].env).toEqual({
+      expect(records[0]).toEqual({ versionProbeEnv: {} });
+      const argv = records[1].argv as string[];
+      expect(argv).not.toContain("--append-system-prompt");
+      expect(records[1].env).toEqual({
         AGENT_YA_V0_AUTHORIZATION: "LAUNCH_GRANT",
         AGENT_LAUNCHER: "yepanywhere",
+        YEP_PI_LAUNCH_INSTRUCTIONS:
+          "OPERATOR_GLOBAL\n\nAPI_BOOTSTRAP\n\nMC_ADVERTISEMENT",
         PATH: "/mc/bin",
       });
-      expect(records[1]).toEqual({ prompt: "CLEAN_USER_TEXT" });
+      expect(records[2]).toEqual({ prompt: "CLEAN_USER_TEXT" });
       expect(yielded.find((m) => m.type === "user")?.message?.content).toBe(
         "CLEAN_USER_TEXT",
       );

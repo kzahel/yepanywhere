@@ -5,9 +5,6 @@
  * these in; see topics/pi-provider.md.
  */
 import { randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import {
   type ContextBreakdown,
   EFFORT_LEVEL_ORDER,
@@ -16,6 +13,7 @@ import {
   type SlashCommand,
 } from "@yep-anywhere/shared";
 import type { SDKMessage } from "../types.js";
+import { PI_EFFORT_RETRY_COMMAND } from "./pi-effort-retry.js";
 import type { PiRpcClient } from "./pi-rpc-client.js";
 import type { StartSessionOptions } from "./types.js";
 
@@ -81,48 +79,31 @@ export function mapPiModels(models: PiModel[]): ModelInfo[] {
     });
 }
 
+/** Env var carrying YA's literal launch instructions to the pi extension. */
+export const PI_LAUNCH_INSTRUCTIONS_ENV = "YEP_PI_LAUNCH_INSTRUCTIONS";
+
 /**
- * `--append-system-prompt` arguments carrying YA's launch instructions.
+ * Combined launch instructions for pi's `before_agent_start` extension hook.
  *
- * The system prompt is where operator, v0 API, and Machine Control context
- * belong: the first user message would put it in the transcript and the
- * session title. Each launch passes the current fragments, so a cold resume
- * replaces rather than accumulates them. Passing the flag stops pi from
- * discovering `APPEND_SYSTEM.md` itself, so the agent-dir file is passed
- * first to keep it. A project `.pi/APPEND_SYSTEM.md` is not: pi reads it only
- * for a project it trusts, and that decision is pi's own.
+ * Passing instructions through YA's extension (instead of `--append-system-prompt`)
+ * keeps pi's native global and trusted project `APPEND_SYSTEM.md` discovery
+ * intact and prevents literal operator text from being treated as a file path.
+ * The extension deletes this variable on load before any tool runs.
  */
-export async function piLaunchInstructionArgs(
+export function piLaunchInstructionsText(
   options: Pick<
     StartSessionOptions,
-    | "cwd"
-    | "globalInstructions"
-    | "agentApiInstructions"
-    | "machineControlInstructions"
+    "globalInstructions" | "agentApiInstructions" | "machineControlInstructions"
   >,
-  env: NodeJS.ProcessEnv,
-): Promise<string[]> {
+): string | undefined {
   const fragments = [
     options.globalInstructions,
     options.agentApiInstructions,
     options.machineControlInstructions,
-  ].filter((fragment): fragment is string => Boolean(fragment?.trim()));
-  if (fragments.length === 0) return [];
-  const agentDir = resolve(
-    options.cwd,
-    (env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")).replace(
-      /^~(?=$|[/\\])/,
-      homedir(),
-    ),
-  );
-  const discovered = join(agentDir, "APPEND_SYSTEM.md");
-  const sources = (await access(discovered).then(
-    () => true,
-    () => false,
-  ))
-    ? [discovered, ...fragments]
-    : fragments;
-  return sources.flatMap((source) => ["--append-system-prompt", source]);
+  ]
+    .map((fragment) => fragment?.trim())
+    .filter((fragment): fragment is string => Boolean(fragment));
+  return fragments.length > 0 ? fragments.join("\n\n") : undefined;
 }
 
 /**
@@ -159,13 +140,21 @@ export function createPiThinkingState(
   };
 }
 
-async function setPiThinkingLevel(
+export async function setPiThinkingLevel(
   client: PiRpcClient,
   level: string,
-): Promise<void> {
+): Promise<string> {
   const response = await client.request({ type: "set_thinking_level", level });
   if (!response.success)
     throw new Error(response.error ?? `Pi rejected thinking level ${level}`);
+  // Pi may clamp the requested level for the active model; confirm effective state.
+  const state = await client
+    .request({ type: "get_state" }, 5_000)
+    .catch(() => undefined);
+  const effective = state?.success
+    ? (state.data as { thinkingLevel?: unknown } | undefined)?.thinkingLevel
+    : undefined;
+  return typeof effective === "string" && effective ? effective : level;
 }
 
 /** pi's default when YA has no effort of its own to ask for. */
@@ -190,9 +179,9 @@ export async function setPiEffort(
     return;
   }
   const level = effort ?? piDefaultOnLevel(state);
-  await setPiThinkingLevel(client, level);
+  const effective = await setPiThinkingLevel(client, level);
   state.effort = effort;
-  state.level = level;
+  state.level = effective;
 }
 
 /**
@@ -206,22 +195,19 @@ export async function setPiMaxThinkingTokens(
 ): Promise<void> {
   if (tokens === null || tokens <= 0) {
     if (!state.off) state.off = { effort: state.effort };
-    await setPiThinkingLevel(client, "off");
+    const effective = await setPiThinkingLevel(client, "off");
     state.effort = undefined;
-    state.level = "off";
+    state.level = effective;
     return;
   }
-  if (!state.off) return;
-  const effort = state.off.effort;
+  if (!state.off && state.level !== "off") return;
+  const effort = state.off ? state.off.effort : state.effort;
   const level = effort ?? piDefaultOnLevel(state);
-  await setPiThinkingLevel(client, level);
+  const effective = await setPiThinkingLevel(client, level);
   state.off = undefined;
   state.effort = effort;
-  state.level = level;
+  state.level = effective;
 }
-
-/** Commands YA's own extension registers for itself, never the user. */
-const YA_EXTENSION_COMMAND_PREFIX = "yep-anywhere-";
 
 interface PiCommandInfo {
   name?: unknown;
@@ -255,11 +241,15 @@ export async function piSlashCommands(
   for (const command of listed) {
     if (typeof command.name !== "string") continue;
     const name = command.name.replace(/^\//, "").trim();
-    if (!name || seen.has(name) || name.startsWith(YA_EXTENSION_COMMAND_PREFIX))
-      continue;
-    seen.add(name);
     const source =
       typeof command.source === "string" ? command.source : undefined;
+    if (
+      !name ||
+      seen.has(name) ||
+      (name === PI_EFFORT_RETRY_COMMAND && source === "extension")
+    )
+      continue;
+    seen.add(name);
     commands.push({
       name,
       description:
@@ -332,8 +322,9 @@ export async function piContextBreakdown(
   model: string | undefined,
 ): Promise<ContextBreakdown> {
   const usage = await readPiContextUsage(client);
-  if (!usage) throw new Error("Pi did not report context usage");
-  const used = usage.tokens ?? 0;
+  if (!usage || usage.tokens === null)
+    throw new Error("Pi context usage is not currently available");
+  const used = usage.tokens;
   return {
     model: model ?? "",
     totalTokens: used,

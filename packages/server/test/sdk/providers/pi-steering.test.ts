@@ -82,7 +82,60 @@ describe("Pi native steering", () => {
     expect(f.acknowledge).not.toHaveBeenCalled();
   });
 
-  it("preserves Pi's queue and declines new steers during interrupt", async () => {
+  it("clears Pi's queue and declines steering if the turn settles while the steer RPC is in flight", async () => {
+    const f = fixture();
+    const steerDeferred =
+      Promise.withResolvers<Awaited<ReturnType<PiRpcClient["request"]>>>();
+    f.request.mockReturnValueOnce(steerDeferred.promise).mockResolvedValueOnce({
+      type: "response",
+      command: "clear_queue",
+      success: true,
+    });
+    const pending = f.steer({ text: "late steer", uuid: "late-id" });
+    // Pi emits agent_settled while the steer RPC is still in flight.
+    f.isTurnActive.mockReturnValue(false);
+    steerDeferred.resolve({
+      type: "response",
+      command: "steer",
+      success: true,
+      data: { disposition: "queued" },
+    });
+    await expect(pending).resolves.toBe(false);
+    expect(f.request).toHaveBeenNthCalledWith(2, { type: "clear_queue" }, 5000);
+    expect(f.acknowledge).not.toHaveBeenCalled();
+  });
+
+  it("clears Pi's queue on interrupt and preserves undelivered steers in order", async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce({
+        type: "response",
+        command: "steer",
+        success: true,
+        data: { disposition: "queued" },
+      })
+      .mockResolvedValueOnce({
+        type: "response",
+        command: "abort",
+        success: true,
+      })
+      .mockResolvedValueOnce({
+        type: "response",
+        command: "clear_queue",
+        success: true,
+      });
+    await expect(
+      f.steer({ text: "first steer", uuid: "steer-1" }),
+    ).resolves.toBe(true);
+    expect(f.acknowledge).toHaveBeenCalledTimes(1);
+    await expect(f.interrupt()).resolves.toBe(true);
+    expect(f.request).toHaveBeenNthCalledWith(2, { type: "abort" }, 5000);
+    expect(f.request).toHaveBeenNthCalledWith(3, { type: "clear_queue" }, 5000);
+    expect(f.takePreserved()).toEqual([{ text: "first steer", images: [] }]);
+    expect(f.takePreserved()).toEqual([]);
+  });
+
+  it("declines new steers during an in-flight interrupt", async () => {
     const f = fixture();
     const abort =
       Promise.withResolvers<Awaited<ReturnType<PiRpcClient["request"]>>>();

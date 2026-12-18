@@ -131,7 +131,8 @@ describe("attachPiPermissionBridge", () => {
         .decision.allow,
     ).toBe(false);
 
-    // An allow that arrives after the session ended is still a denial.
+    // Aborting settles a pending approval immediately without waiting for
+    // onToolApproval, and a subsequent allow never produces a second answer.
     const session = new AbortController();
     let release!: () => void;
     const late = piPeer(
@@ -144,12 +145,37 @@ describe("attachPiPermissionBridge", () => {
     const pending = late.askTool("write", { path: "/p/x", content: "" });
     await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     session.abort();
-    release();
     expect((await late.answerTo(pending)).decision.allow).toBe(false);
+    release();
+    await Promise.resolve();
+    expect(late.answers.filter((a) => a.id === pending)).toHaveLength(1);
     expect(
       (await late.answerTo(late.askTool("read", { path: "/p/x" }))).decision
         .allow,
     ).toBe(false);
+
+    // Detaching also immediately denies an in-flight approval once.
+    let releaseDetached!: () => void;
+    const inflightDetach = piPeer(
+      () =>
+        new Promise((resolve) => {
+          releaseDetached = () => resolve({ behavior: "allow" });
+        }),
+    );
+    const pendingDetach = inflightDetach.askTool("write", {
+      path: "/p/y",
+      content: "",
+    });
+    await vi.waitFor(() => expect(releaseDetached).toBeTypeOf("function"));
+    inflightDetach.detach();
+    expect((await inflightDetach.answerTo(pendingDetach)).decision.allow).toBe(
+      false,
+    );
+    releaseDetached();
+    await Promise.resolve();
+    expect(
+      inflightDetach.answers.filter((a) => a.id === pendingDetach),
+    ).toHaveLength(1);
 
     const allow = vi.fn(async () => ({ behavior: "allow" as const }));
     const detached = piPeer(allow);
@@ -213,7 +239,12 @@ describe("YA pi extension tool gate", () => {
   };
   const ctxAnswering = (value: string | undefined, hasUI = true) => {
     const input = vi.fn(async () => value);
-    return { input, ctx: { hasUI, signal: undefined, ui: { input } } };
+    const abort = vi.fn();
+    return {
+      input,
+      abort,
+      ctx: { hasUI, signal: undefined, abort, ui: { input } },
+    };
   };
 
   it("is absent unless YA launched pi with the gate marker", () => {
@@ -221,12 +252,13 @@ describe("YA pi extension tool gate", () => {
     expect(load()).toBeUndefined();
   });
 
-  it("asks YA, allows on allow, and blocks otherwise with YA's reason", async () => {
+  it("asks YA, allows on allow, aborts on terminate, and fails closed without UI", async () => {
     vi.stubEnv("YEP_PI_PERMISSION_GATE", "1");
     const gate = load()!;
 
     const allowed = ctxAnswering(JSON.stringify({ allow: true }));
     expect(await gate(event, allowed.ctx)).toBeUndefined();
+    expect(allowed.abort).not.toHaveBeenCalled();
     expect(allowed.input).toHaveBeenCalledWith(
       PI_TOOL_APPROVAL_TITLE,
       JSON.stringify(event),
@@ -241,6 +273,7 @@ describe("YA pi extension tool gate", () => {
       reason: "No writes",
       terminate: true,
     });
+    expect(denied.abort).toHaveBeenCalledTimes(1);
 
     for (const value of [undefined, "not json", JSON.stringify({})]) {
       expect(await gate(event, ctxAnswering(value).ctx)).toEqual({
@@ -250,7 +283,10 @@ describe("YA pi extension tool gate", () => {
     }
 
     const headless = ctxAnswering(undefined, false);
-    expect(await gate(event, headless.ctx)).toBeUndefined();
+    expect(await gate(event, headless.ctx)).toEqual({
+      block: true,
+      reason: "Yep Anywhere permission approval channel is unavailable",
+    });
     expect(headless.input).not.toHaveBeenCalled();
   });
 });

@@ -89,12 +89,25 @@ describe("installed Machine Control launch", () => {
       });
       expect(launchProvider).toHaveBeenCalledWith(launch);
     }
-    await startMachineControlSession("pi", options, start(), {
+    await startMachineControlSession("opencode", options, start(), {
       environment,
       platform: "darwin",
       verify,
     });
     expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("advertises verified Machine Control for local Pi sessions", async () => {
+    const launchProvider = start();
+    const verify = vi.fn(async () => installed);
+    await startMachineControlSession("pi", options, launchProvider, {
+      environment,
+      platform: "darwin",
+      verify,
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
+    const launch = launchProvider.mock.calls[0]?.[0];
+    expect(launch?.machineControlInstructions).toContain("agent instructions");
   });
 
   it("adds only verified command discovery while preserving existing context", async () => {

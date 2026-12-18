@@ -39,20 +39,39 @@ function inlineImage(image: string): PiImageContent {
   };
 }
 
+export interface PreservedPiSteer {
+  text: string;
+  images: PiImageContent[];
+}
+
 export function createPiSteering(
   client: Pick<PiRpcClient, "request">,
   isTurnActive: () => boolean,
   acknowledge: (message: UserMessage) => void,
 ) {
   let interrupting: Promise<boolean> | undefined;
+  const undelivered: PreservedPiSteer[] = [];
+  const preserved: PreservedPiSteer[] = [];
+
   return {
     steerConsumptionReported: true,
+    markDelivered(
+      source: "user_message" | "turn_complete" = "user_message",
+    ): void {
+      // During an interrupt, agent_settled arrives before abort's response;
+      // keep undelivered steers until interrupt() clears Pi's queue.
+      if (source === "turn_complete" && interrupting) return;
+      undelivered.length = 0;
+    },
+    takePreserved(): PreservedPiSteer[] {
+      return preserved.splice(0, preserved.length);
+    },
     async steer(message: UserMessage): Promise<boolean> {
       // Process expands attachment references before it calls steer.
       if (!isTurnActive() || interrupting || message.attachments?.length) {
         return false;
       }
-      const images = message.images?.filter(Boolean).map(inlineImage);
+      const images = message.images?.filter(Boolean).map(inlineImage) ?? [];
       const text = message.documents?.length
         ? `${message.text}\n\nAttached documents: ${message.documents.join(", ")}`
         : message.text;
@@ -60,13 +79,21 @@ export function createPiSteering(
         const response = await client.request({
           type: "steer",
           message: text,
-          ...(images?.length ? { images } : {}),
+          ...(images.length > 0 ? { images } : {}),
         });
         if (response.success !== true) return false;
       } catch {
         return false;
       }
 
+      // If Pi settled while the RPC was in flight, clear Pi's idle steering
+      // queue and reject so Process queues the message as a normal turn.
+      if (!isTurnActive()) {
+        await client.request({ type: "clear_queue" }, 5000).catch(() => {});
+        return false;
+      }
+
+      undelivered.push({ text, images });
       // Both "queued" and "handled" transfer ownership to Pi. Older Pi
       // versions acknowledge with success alone.
       try {
@@ -77,12 +104,22 @@ export function createPiSteering(
       return true;
     },
     interrupt(): Promise<boolean> {
-      // Pi keeps accepted inputs on abort. clear_queue would drop them outside
-      // the YA queue, which Process drains separately after interruption.
+      // After abort, Pi retains queued steers and would deliver them AFTER the
+      // next user prompt, inverting chronology. Clear Pi's queue and preserve
+      // undelivered steers to prepend to the next turn in chronological order.
       interrupting ??= client
         .request({ type: "abort" }, 5000)
         .then(
-          (response) => response.success,
+          async (response) => {
+            if (!response.success) return false;
+            if (undelivered.length > 0) {
+              await client
+                .request({ type: "clear_queue" }, 5000)
+                .catch(() => {});
+              preserved.push(...undelivered.splice(0, undelivered.length));
+            }
+            return true;
+          },
           () => false,
         )
         .finally(() => {

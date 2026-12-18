@@ -5,12 +5,15 @@ import {
 } from "../../../src/sdk/providers/env-filter.js";
 
 it.each([filterEnvForChildProcess, stripYaControlPlaneCredentials])(
-  "strips a caller's v0 grant at either provider environment boundary",
+  "strips a caller's v0, legacy API, and operator grants at either provider environment boundary",
   (filter) => {
     const result = filter({
       AGENT_YA_V0_URL: "http://127.0.0.1:1234",
       AGENT_YA_V0_AUTHORIZATION: "Bearer outer",
       agent_ya_v0_socket: "/outer/socket",
+      AGENT_YA_API_URL: "http://127.0.0.1:1234",
+      AGENT_YA_API_TOKEN: "outer-legacy-grant",
+      AGENT_SERVER_TOKEN: "outer-operator-token",
       KEEP: "yes",
     });
     expect(result).toMatchObject({ KEEP: "yes" });
@@ -19,6 +22,9 @@ it.each([filterEnvForChildProcess, stripYaControlPlaneCredentials])(
         key.toUpperCase().startsWith("AGENT_YA_V0_"),
       ),
     ).toBe(false);
+    expect(result.AGENT_YA_API_URL).toBeUndefined();
+    expect(result.AGENT_YA_API_TOKEN).toBeUndefined();
+    expect(result.AGENT_SERVER_TOKEN).toBeUndefined();
   },
 );
 

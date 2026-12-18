@@ -23,33 +23,51 @@ named module and summarized here:
   (`pi-yep-anywhere-extension.mjs`) stamps a `yaMessageId` on every assistant
   `message_start`/`message_end`, and pi saves it with the entry. Live
   snapshots, the commit, any Edit patch re-commit and the reader's row all use
-  that uuid; tool results are `pi-tool-result-<toolCallId>` on both paths. The
-  client therefore sets `usesDurableOrderAnchors`, `usesDurableReplayIdentity`
-  and `needsApproxMessageDedup: false`; only the user prompt differs (YA queue
-  uuid live, pi node id saved), which `dedupSelfSendUserEchoes: true` folds.
+  that uuid; tool results are `pi-tool-result-<toolCallId>` on both paths, and
+  effort-retry notices use the saved `yep-anywhere.effort-retry` custom entry
+  id on both paths. The client therefore sets `usesDurableOrderAnchors`,
+  `usesDurableReplayIdentity` and `needsApproxMessageDedup: false`; only the
+  user prompt differs (YA queue uuid live, pi node id saved), which
+  `dedupSelfSendUserEchoes: true` folds.
   See [stream durable-id dedup](stream-durable-id-dedup.md#pi-deterministic-ids).
 - **v0 API, `agent-self` and Machine Control.** `startSession` goes through
-  `startAgentSelfSession`; the launch's own grants arrive by environment
-  (`agentApiEnvironmentFor`, ambient YA credentials stripped), and operator,
-  v0 API and Machine Control instructions by `--append-system-prompt`
-  (`piLaunchInstructionArgs`), never by the first user message. Remote SSH
-  executors and session sandboxes are refused; pi needs its local session store.
-- **Live controls.** `setEffort`, `setMaxThinkingTokens`, `supportedCommands`
-  (extension commands, prompt templates, skills, `/compact`) and
-  `getContextBreakdown` act on the running RPC session. `mapPiModels` publishes
-  context window, input modalities and per-model effort levels to the picker.
+  `startAgentSelfSession`; ambient YA credentials (`AGENT_YA_V0_*`,
+  `AGENT_YA_API_*`, `AGENT_SERVER_TOKEN`) are stripped from every pi subprocess
+  (including `--version` and model-catalog probes) before adding the launch's
+  own grants (`agentApiEnvironmentFor`, `agentServerEnvironmentFor`). Operator,
+  v0 API and Machine Control instructions are passed to YA's extension via
+  `YEP_PI_LAUNCH_INSTRUCTIONS` (removed from `process.env` on extension load
+  and attached in `before_agent_start`), preserving pi's native global and
+  trusted project `APPEND_SYSTEM.md` discovery and never treating literal text
+  as a file path. Like Claude, local pi runs unsandboxed in the user namespace
+  (so configured stdio MCP children inherit pi's launch environment). Remote
+  SSH executors and session sandboxes are refused; pi needs its local session
+  store.
+- **Live controls.** `setEffort` and `setMaxThinkingTokens` confirm effective
+  levels from `get_state` (handling model clamping and native `off`),
+  `supportedCommands` surfaces extension commands, prompt templates, skills and
+  `/compact` (hiding only YA's internal `yep-anywhere-effort-retry` extension
+  command), and `getContextBreakdown` reports known context usage. `mapPiModels`
+  publishes context window, input modalities and per-model effort levels to the
+  picker.
 - **Native gentle steering** (`supportsSteering: true`, `supportsSteerNow:
   false`): mid-turn input is sent as RPC `steer` and lands at the next tool
-  boundary (`pi-steering.ts`).
+  boundary (`pi-steering.ts`). Settled-turn races clear pi's queue and fall
+  back to normal queuing; graceful interrupts clear and preserve undelivered
+  steers in chronological order ahead of the next turn.
 - **Permission-mode bridge** (`supportsPermissionMode: true`): with
-  `YEP_PI_PERMISSION_GATE=1` the extension's `pi.on("tool_call")` opens an
-  `extension_ui_request` input dialog titled `yep-anywhere:tool-approval`;
-  `pi-permissions.ts` answers it from `onToolApproval`, and every dialog is
-  answered (deny on malformed/aborted).
+  `YEP_PI_PERMISSION_GATE=1` startup verifies that YA's extension loaded
+  before accepting prompts (fail-closed). The extension's `pi.on("tool_call")`
+  blocks if UI is unavailable, opens an `extension_ui_request` input dialog
+  titled `yep-anywhere:tool-approval`, and calls `ctx.abort()` on a plain
+  interrupting denial so mixed tool batches stop immediately. `pi-permissions.ts`
+  answers every dialog from `onToolApproval` and cancels pending approvals on
+  abort or teardown.
 - **Compaction and schemas.** `PiSessionReader` renders saved `compaction`
   nodes as `compact_boundary` rows under the extension-announced entry id, the
-  same id the live `compaction_end` boundary uses. Pi 1.10.0 session entries
-  and RPC events are typed in `@yep-anywhere/shared/pi-schema`;
+  same id the live `compaction_end` boundary uses; idle manual `/compact`
+  events drain live without waiting for the next user prompt. Pi 1.10.0 session
+  entries and RPC events are typed in `@yep-anywhere/shared/pi-schema`;
   `npx tsx scripts/validate-jsonl.ts --pi` validates local session files.
 - **Captured baseline.** `packages/server/test/fixtures/captured/pi-basic-2026-12-18`
   is the real Pi 1.10.0 CLI with YA's extension against a scripted local model
@@ -313,10 +331,12 @@ Registered in `providers/index.ts`; `pi` added to `ProviderName` /
 `ALL_PROVIDERS` (additive). Verified by the `pi-rpc-client` framing/correlation
 test and a transport smoke against the real binary (39 `provider/id` models).
 Durable `PiSessionReader` **LANDED 2026-06-22** (see § "Durable transcripts" —
-pi sessions now survive a YA server restart). Remaining deferred follow-ups:
-true steering wiring (`supportsSteering=false` for now), and the
-`tool_execution_start` permission bridge (tools run autonomously). Tool name **and argument-field** normalization
-is **done** (`pi-tools.ts` `normalizePiTool`; see
+pi sessions now survive a YA server restart). Both deferred follow-ups from
+that initial landing — gentle steering (`supportsSteering=true`, `pi-steering.ts`)
+and the permission-mode bridge (`supportsPermissionMode=true`,
+`pi-permissions.ts` + `pi.on("tool_call")`) — **LANDED 2026-12-18**; see
+[current contracts](#current-first-class-contracts-2026-12-18). Tool name **and
+argument-field** normalization is **done** (`pi-tools.ts` `normalizePiTool`; see
 [`provider-read-edit-disciplines.md`](provider-read-edit-disciplines.md)).
 
 The original implementation used `agent_end` as the boundary. The 0.81.1
@@ -457,28 +477,18 @@ constraint that pushed the OpenCode DB reader to `node:sqlite` over
 latency/memory/failure behavior before defaulting to it (the research doc's
 Phase 2).
 
-## Permissions (shared by A and B) — the one real integration cost
+## Permissions (shared by A and B) — historical design vs. landed bridge
 
-pi has **no OpenCode-style standalone permission endpoint**; by default it runs
-tools autonomously. Confirmed mechanism for a YA approval UX: the extension hook
-`tool_execution_start` is documented as *"Fired before a tool executes. Can
-block."* So YA bundles a small **permission-bridge extension** in the fork that,
-per `tool_execution_start`, asks YA for a decision and blocks the tool until it
-returns:
+**LANDED without forking pi (2026-12-18).** Upstream pi's `tool_call` extension
+event can block, so no fork was needed: YA's shipped extension
+(`pi-yep-anywhere-extension.mjs`) gates `pi.on("tool_call")` and round-trips an
+`input` dialog (`yep-anywhere:tool-approval`) through `pi-permissions.ts`, as
+summarized in [current contracts](#current-first-class-contracts-2026-12-18).
 
-- **Under Plan A (RPC):** the extension round-trips through RPC's
-  `extension_ui_request {method:"confirm"}` → `extension_ui_response {confirmed}`.
-- **Under Plan B (SDK):** the extension calls YA's `onToolApproval`/`canUseTool`
-  in-process directly.
-
-This is the "thin permission-policy layer" the research doc predicted, and the
-clearest single justification for pinning the fork (ship the extension with pi
-rather than depend on upstream adding a permission protocol).
-
-**LANDED differently.** Upstream pi's `tool_call` extension event can block,
-so no fork was needed: YA's shipped extension gates `pi.on("tool_call")` and
-round-trips an `input` dialog (not `confirm`), as summarized in
-[current contracts](#current-first-class-contracts-2026-12-18).
+*Historical initial design notes (superseded):* before `tool_call` + `input`
+dialog bridging landed, the early plan considered forking pi to gate
+`tool_execution_start` via `confirm` under Plan A or calling `onToolApproval`
+in-process under Plan B.
 
 ## Durable transcripts — `PiSessionReader` (opencode-DB-reader analogue)
 
