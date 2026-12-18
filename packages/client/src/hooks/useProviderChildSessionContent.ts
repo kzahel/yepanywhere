@@ -109,10 +109,14 @@ export function useProviderChildSessionContent({
     if (visible) flush();
   }, [flush, visible]);
 
-  const live = isLiveStatus(state.content?.status);
+  // Watch while live OR while recovering from an initial load error (e.g. a
+  // Codex rollout not yet flushed when the user opened the child route).
+  const watchForUpdates =
+    isLiveStatus(state.content?.status) ||
+    (state.content === null && state.error !== null);
 
   useEffect(() => {
-    if (!live) return;
+    if (!watchForUpdates) return;
     const forParent = (event: { sessionId: string }) => {
       if (event.sessionId === sessionId) requestRefresh();
     };
@@ -134,14 +138,14 @@ export function useProviderChildSessionContent({
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe();
     };
-  }, [agentId, live, requestRefresh, sessionId]);
+  }, [agentId, requestRefresh, sessionId, watchForUpdates]);
 
   const seenChildUpdatedAtRef = useRef(childUpdatedAt);
   useEffect(() => {
     if (seenChildUpdatedAtRef.current === childUpdatedAt) return;
     seenChildUpdatedAtRef.current = childUpdatedAt;
-    if (live) requestRefresh();
-  }, [childUpdatedAt, live, requestRefresh]);
+    if (watchForUpdates) requestRefresh();
+  }, [childUpdatedAt, requestRefresh, watchForUpdates]);
 
   return state;
 }

@@ -29,7 +29,11 @@ export function mergeSessionMetadataRefresh(
   incoming: Partial<SessionMetadata>,
 ): SessionMetadata | null {
   if (!prev) return prev;
-  const { creation, providerChildren, routerBinding } = incoming;
+  const { createdBySessionId, creation, providerChildren, routerBinding } =
+    incoming;
+  const creatorChanged =
+    createdBySessionId !== undefined &&
+    createdBySessionId !== prev.createdBySessionId;
   const creationChanged =
     creation !== undefined &&
     JSON.stringify(creation) !== JSON.stringify(prev.creation);
@@ -39,9 +43,10 @@ export function mergeSessionMetadataRefresh(
   const bindingChanged =
     routerBinding !== undefined &&
     JSON.stringify(routerBinding) !== JSON.stringify(prev.routerBinding);
-  return creationChanged || childrenChanged || bindingChanged
+  return creatorChanged || creationChanged || childrenChanged || bindingChanged
     ? {
         ...prev,
+        ...(creatorChanged ? { createdBySessionId } : {}),
         ...(creationChanged ? { creation } : {}),
         ...(childrenChanged ? { providerChildren } : {}),
         ...(bindingChanged ? { routerBinding } : {}),

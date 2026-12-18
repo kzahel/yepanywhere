@@ -7,7 +7,6 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   activityBus,
   type SessionMetadataChangedEvent,
-  type SessionProviderPhaseEvent,
 } from "../lib/activityBus";
 import { createClientQueryKey } from "../lib/clientQueryController";
 import type { ClientSummarySourceKey } from "../lib/clientSummaryStore";
@@ -92,11 +91,6 @@ const PROCESS_LIST_REVALIDATE_EVENTS = [
   "session-created",
   "session-metadata-changed",
   "provider-runtime-status-changed",
-] as const;
-
-const SELECTED_PROCESS_LIST_REVALIDATE_EVENTS = [
-  ...PROCESS_LIST_REVALIDATE_EVENTS,
-  "session-provider-phase-changed",
 ] as const;
 
 function indexLiveProcesses(processes: readonly ProcessInfo[]) {
@@ -208,7 +202,6 @@ export function resetProcessesForTests(): void {
 function useProcessListQuery(
   runtime: ReturnType<typeof useCurrentSourceRuntime>,
   hasData: boolean,
-  phaseSessionIds?: ReadonlySet<string>,
 ) {
   const sourceKey = runtime.sourceKey;
   const sourceSummary = runtime.summary;
@@ -254,13 +247,7 @@ function useProcessListQuery(
       bootstrapTier: "supplementary",
       ready,
       hasData,
-      revalidateOn: phaseSessionIds
-        ? SELECTED_PROCESS_LIST_REVALIDATE_EVENTS
-        : PROCESS_LIST_REVALIDATE_EVENTS,
-      shouldRevalidateEvent: ({ eventType, data }) =>
-        eventType !== "session-provider-phase-changed" ||
-        phaseSessionIds?.has((data as SessionProviderPhaseEvent).sessionId) ===
-          true,
+      revalidateOn: PROCESS_LIST_REVALIDATE_EVENTS,
       fetcher: () =>
         fetchJSON<ProcessesResponse>("/processes?includeTerminated=true"),
       applySnapshot,
@@ -299,14 +286,12 @@ export function useSelectedProcesses<T>(
     requestStartedAt: number | undefined,
   ) => T,
   isEqual: (a: T, b: T) => boolean,
-  phaseSessionIds: ReadonlySet<string>,
 ): T {
   const runtime = useCurrentSourceRuntime();
   const { sourceKey } = runtime;
   useProcessListQuery(
     runtime,
     getProcessSnapshot(sourceKey).requestStartedAt !== undefined,
-    phaseSessionIds,
   );
 
   const read = useMemo(() => {

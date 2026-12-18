@@ -690,14 +690,40 @@ export function Sidebar({
     (currentSessionId
       ? nestedSections.parentIdByChildId.get(currentSessionId)
       : undefined) ?? currentSessionId;
+  const parentsWithProtectedChildren = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [
+      parentId,
+      children,
+    ] of nestedSections.createdChildrenByParentId) {
+      if (
+        children.some(
+          (child) =>
+            Boolean(child.pendingInputType) ||
+            child.activity === "in-turn" ||
+            child.activity === "waiting-input" ||
+            child.ownership?.owner === "self" ||
+            projectQueuedSessionIds.has(child.id),
+        )
+      ) {
+        ids.add(parentId);
+      }
+    }
+    return ids;
+  }, [nestedSections.createdChildrenByParentId, projectQueuedSessionIds]);
   const groupDuplicateSessions = useCallback(
     (sessions: readonly SidebarNestableSession[]) =>
       groupSidebarDuplicateSessions(
         sessions,
         effectiveCurrentSessionId,
         projectQueuedSessionIds,
+        parentsWithProtectedChildren,
       ),
-    [effectiveCurrentSessionId, projectQueuedSessionIds],
+    [
+      effectiveCurrentSessionId,
+      parentsWithProtectedChildren,
+      projectQueuedSessionIds,
+    ],
   );
 
   const { visibleRecent, hiddenRecent } = useMemo(() => {

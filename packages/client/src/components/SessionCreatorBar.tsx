@@ -1,3 +1,4 @@
+import { useActingPrincipal } from "../hooks/useActingPrincipal";
 import {
   useCanReadSessionRelationships,
   useSessionRelationships,
@@ -19,12 +20,15 @@ export function SessionCreatorBar({
   creatorId: string;
 }) {
   const { t } = useI18n();
-  const parent = useSessionCollectionRecord(creatorId);
+  const { principal } = useActingPrincipal();
+  const isLimited = principal.username !== null;
+  const parent = useSessionCollectionRecord(isLimited ? null : creatorId);
   const canReadRelationships = useCanReadSessionRelationships();
   const { page } = useSessionRelationships(projectId, sessionId, undefined, {
-    enabled: canReadRelationships && !parent?.projectId,
+    enabled: !isLimited && canReadRelationships && !parent?.projectId,
     creatorDirection: "incoming",
   });
+  if (isLimited) return null;
   const creator = page?.relationships.find(
     ({ type, source, target }) =>
       type === "created_session" &&

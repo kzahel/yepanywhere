@@ -17,7 +17,16 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import {
+  ACTING_PRINCIPAL_QUERY_KEY,
+  clearActingPrincipalSnapshot,
+} from "../lib/actingPrincipalQuery";
 import { authEvents } from "../lib/authEvents";
+import { invalidateClientQuery } from "../lib/clientQueryController";
+import {
+  clearClientSummarySource,
+  LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+} from "../lib/clientSummaryStore";
 
 interface AuthContextValue {
   /** Whether user is authenticated */
@@ -138,19 +147,36 @@ export function AuthProvider({ children }: AuthProviderProps) {
     navigate,
   ]);
 
-  const login = useCallback(async (password: string, username?: string) => {
-    await api.login(password, username);
-    setIsAuthenticated(true);
-    setIsSetupMode(false);
-    // Clear the global login required flag so connections can resume
-    authEvents.clearLoginRequired();
+  const resetLocalPrincipalCaches = useCallback(() => {
+    // Same-tab switches between superuser and limited logins must drop cached
+    // acting-principal identity and operator-only summary fields (such as
+    // createdBySessionId) before the next authenticated route renders.
+    clearActingPrincipalSnapshot(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
+    invalidateClientQuery(
+      LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+      ACTING_PRINCIPAL_QUERY_KEY,
+    );
+    clearClientSummarySource(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
   }, []);
+
+  const login = useCallback(
+    async (password: string, username?: string) => {
+      await api.login(password, username);
+      resetLocalPrincipalCaches();
+      setIsAuthenticated(true);
+      setIsSetupMode(false);
+      // Clear the global login required flag so connections can resume
+      authEvents.clearLoginRequired();
+    },
+    [resetLocalPrincipalCaches],
+  );
 
   const logout = useCallback(async () => {
     await api.logout();
+    resetLocalPrincipalCaches();
     setIsAuthenticated(false);
     navigate("/login");
-  }, [navigate]);
+  }, [navigate, resetLocalPrincipalCaches]);
 
   const enableAuth = useCallback(async (password: string) => {
     await api.enableAuth(password);

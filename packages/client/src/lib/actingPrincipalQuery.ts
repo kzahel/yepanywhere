@@ -153,6 +153,13 @@ export async function ensureActingPrincipal(
   return resolved;
 }
 
+export function clearActingPrincipalSnapshot(
+  sourceKey: ClientSummarySourceKey,
+): void {
+  actingPrincipalSnapshotsBySource.delete(sourceKey);
+  emitActingPrincipalSnapshotChange();
+}
+
 export function resetActingPrincipalQueryForTests(): void {
   actingPrincipalSnapshotsBySource.clear();
   actingPrincipalSnapshotListeners.clear();

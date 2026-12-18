@@ -420,5 +420,32 @@ describe("useSessionSubagents", () => {
     rerender();
     await settle();
     expect(mocks.relationships).toHaveBeenCalledTimes(1);
+    expect(result.current.inactive).toEqual([]);
+  });
+
+  it("updates a child phase from session-provider-phase-changed without refetching processes", async () => {
+    publish(row("worker"));
+    provideProcesses(proc("worker"));
+    const { result } = renderHook(() => useSessionSubagents(props));
+    await settle();
+    expect(result.current.active.map(({ id, status }) => [id, status])).toEqual(
+      [["worker", "generating"]],
+    );
+    const processCallsBefore = mocks.processes.mock.calls.length;
+
+    act(() =>
+      activityBus.emitLocal("session-provider-phase-changed", {
+        type: "session-provider-phase-changed",
+        sessionId: "worker",
+        projectId: PROJECT,
+        providerPhase: { phase: "waiting", workCount: 1 },
+        timestamp: at(1_000),
+      }),
+    );
+    await settle(500);
+    expect(result.current.active.map(({ id, status }) => [id, status])).toEqual(
+      [["worker", "waiting"]],
+    );
+    expect(mocks.processes).toHaveBeenCalledTimes(processCallsBefore);
   });
 });

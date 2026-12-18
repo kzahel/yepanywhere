@@ -273,6 +273,28 @@ describe("nestCreatedSidebarSessions", () => {
     });
     expect(compareNestedCreatedSessions(unread, inferred)).toBeLessThan(0);
   });
+
+  it("keeps every cycle member top-level even when one cycle member is starred", () => {
+    const starredA = makeSession("a", {
+      isStarred: true,
+      createdBySessionId: "b",
+    });
+    const recentB = makeSession("b", {
+      createdBySessionId: "a",
+    });
+    const result = nestCreatedSidebarSessions(
+      {
+        starred: [starredA],
+        recent: [recentB],
+        older: [],
+        groupSessionLists: {},
+      },
+      true,
+    );
+    expect(result.starred.map((s) => s.id)).toEqual(["a"]);
+    expect(result.recent.map((s) => s.id)).toEqual(["b"]);
+    expect(result.createdChildrenByParentId.size).toBe(0);
+  });
 });
 
 describe("readProviderChildRouteFromPathname", () => {

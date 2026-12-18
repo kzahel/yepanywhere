@@ -284,6 +284,36 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
   // `null` = confirmed top-level; `string` = top-level ancestor id to nest under.
   const resolvedParent = new Map<string, string | null>();
 
+  // Detect raw creator cycles first (ignoring starred stops) so a starred node
+  // in a cycle never lets another member of that cycle nest beneath it.
+  const cycleVisitState = new Map<string, "visiting" | "done">();
+  for (const startId of sessionsById.keys()) {
+    if (cycleVisitState.has(startId)) continue;
+    const rawPath: string[] = [];
+    const rawIndex = new Map<string, number>();
+    let node: string | undefined = startId;
+    while (node !== undefined) {
+      if (cycleVisitState.get(node) === "done") break;
+      const hit = rawIndex.get(node);
+      if (hit !== undefined) {
+        for (let i = hit; i < rawPath.length; i += 1) {
+          const cycleNode = rawPath[i];
+          if (cycleNode !== undefined) resolvedParent.set(cycleNode, null);
+        }
+        break;
+      }
+      rawIndex.set(node, rawPath.length);
+      rawPath.push(node);
+      cycleVisitState.set(node, "visiting");
+      const next: string | undefined =
+        sessionsById.get(node)?.createdBySessionId;
+      node = next && next !== node && sessionsById.has(next) ? next : undefined;
+    }
+    for (const visited of rawPath) {
+      cycleVisitState.set(visited, "done");
+    }
+  }
+
   for (const sessionId of sessionsById.keys()) {
     if (resolvedParent.has(sessionId)) continue;
 

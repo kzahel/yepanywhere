@@ -56,6 +56,12 @@ const EVENTS = [
   "session-metadata-changed",
   "session-catalog-updated",
 ] as const;
+const CREATOR_EVENTS = [
+  "refresh",
+  "reconnect",
+  "session-created",
+  "session-metadata-changed",
+] as const;
 const NO_EVENTS = [] as const;
 
 /** One bounded page, acquired only while its relationship viewer is mounted. */
@@ -128,10 +134,27 @@ export function useSessionRelationships(
     enabled,
     ready,
     hasData: page !== null,
-    // Page one follows accepted-fact notifications. Later pages deliberately
-    // remain a keyset view until the user refreshes from the beginning.
-    revalidateOn: cursor || creatorDirection ? NO_EVENTS : EVENTS,
-    shouldRevalidateEvent: (event) => !isCatalogRefreshingEvent(event),
+    // Page one follows accepted-fact notifications. Filtered creator queries
+    // revalidate on reconnect, session-created, matching metadata changes, or
+    // (when recovering from an error/missing page) refresh; later cursors stay
+    // a stable keyset view until refreshed.
+    revalidateOn: cursor
+      ? NO_EVENTS
+      : creatorDirection
+        ? CREATOR_EVENTS
+        : EVENTS,
+    shouldRevalidateEvent: (event) => {
+      if (isCatalogRefreshingEvent(event)) return false;
+      if (!creatorDirection) return true;
+      if (event.eventType === "refresh") {
+        return entries.get(entryKey)?.page === null;
+      }
+      if (event.eventType === "session-metadata-changed") {
+        const data = event.data as { sessionId?: string } | undefined;
+        return !data?.sessionId || data.sessionId === sessionId;
+      }
+      return true;
+    },
     fetcher: async () => {
       const entry = entries.get(entryKey);
       if (!entry) throw new Error("Relationship viewer was released");

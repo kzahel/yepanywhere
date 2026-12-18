@@ -3,9 +3,14 @@ import type {
   PendingInputType,
   ProviderChildSessionSummary,
   ProviderName,
+  SessionProviderPhase,
   SessionRelationshipPage,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  activityBus,
+  type SessionProviderPhaseEvent,
+} from "../lib/activityBus";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
@@ -14,6 +19,7 @@ import {
   providerChildActivityDeadline,
   providerChildSessionHref,
 } from "../lib/providerChildSessions";
+import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
 import {
   useCanReadSessionRelationships,
@@ -110,11 +116,19 @@ function timestamp(value: string | undefined): number {
   return (value && Date.parse(value)) || 0;
 }
 
+interface LivePhaseEntry {
+  phase: SessionProviderPhase | null;
+  observedAt: number;
+}
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+
 function createdSubagent(
   id: string,
   record: SessionCollectionRecord | undefined,
   process: ProcessInfo | undefined,
   processObservedAt: number | undefined,
+  livePhase: LivePhaseEntry | undefined,
   relationship: CreatedSessionRelationship | undefined,
   basePath: string,
 ): SessionSubagent | undefined {
@@ -141,10 +155,19 @@ function createdSubagent(
     : undefined;
   const liveness = process?.liveness;
   const retention = liveness?.providerRetention;
+  const useLivePhase =
+    livePhase !== undefined && livePhase.observedAt >= (processObservedAt ?? 0);
   let status: SubagentStatus = "finished";
   if (owned) {
     if (pendingInputType) {
       status = "waiting-input";
+    } else if (useLivePhase && livePhase.phase) {
+      status =
+        livePhase.phase.phase === "waiting"
+          ? "waiting"
+          : livePhase.phase.phase === "background"
+            ? "background"
+            : "generating";
     } else if (
       liveness?.state === "idle" &&
       retention?.retained &&
@@ -229,25 +252,68 @@ function useNativeSubagents(
 export function useSessionSubagents(options: SessionSubagentsOptions) {
   const { projectId, sessionId, basePath, providerChildrenFromSession } =
     options;
+  const { principal } = useActingPrincipal();
+  const isLimited = principal.username !== null;
   const canReadRelationships = useCanReadSessionRelationships();
   const { page } = useSessionRelationships(projectId, sessionId, undefined, {
     enabled: canReadRelationships,
     creatorDirection: "outgoing",
   });
   const relationships = useMemo(
-    () => relationshipChildren(page, sessionId),
-    [page, sessionId],
+    () => (isLimited ? new Map() : relationshipChildren(page, sessionId)),
+    [isLimited, page, sessionId],
   );
   const relationshipIds = useMemo(
-    () => new Set(relationships.keys()),
+    () => new Set<string>(relationships.keys()),
     [relationships],
   );
-  const records = useCreatedSessionRecords(sessionId, relationshipIds);
+  const records = useCreatedSessionRecords(
+    isLimited ? "" : sessionId,
+    isLimited ? EMPTY_IDS : relationshipIds,
+  );
   const children = useMemo(() => {
+    if (isLimited) {
+      return {
+        recordsById: new Map<string, SessionCollectionRecord>(),
+        ids: EMPTY_IDS,
+      };
+    }
     const recordsById = new Map(records.map((record) => [record.id, record]));
     const ids = new Set([...recordsById.keys(), ...relationshipIds]);
     return { recordsById, ids };
-  }, [records, relationshipIds]);
+  }, [isLimited, records, relationshipIds]);
+
+  // Follow provider-phase transitions only for this session's created children,
+  // avoiding a full /processes refetch and sidebar snapshot churn.
+  const [livePhaseById, setLivePhaseById] = useState<
+    ReadonlyMap<string, LivePhaseEntry>
+  >(() => new Map());
+  useEffect(() => {
+    if (children.ids.size === 0) return;
+    return activityBus.on(
+      "session-provider-phase-changed",
+      (event: SessionProviderPhaseEvent) => {
+        if (!children.ids.has(event.sessionId)) return;
+        const observedAt = Date.parse(event.timestamp) || Date.now();
+        setLivePhaseById((previous) => {
+          const existing = previous.get(event.sessionId);
+          if (
+            existing &&
+            existing.phase?.phase === event.providerPhase?.phase
+          ) {
+            return previous;
+          }
+          const next = new Map(previous);
+          next.set(event.sessionId, {
+            phase: event.providerPhase,
+            observedAt,
+          });
+          return next;
+        });
+      },
+    );
+  }, [children.ids]);
+
   const select = useCallback(
     (
       processes: ReadonlyMap<string, ProcessInfo>,
@@ -260,6 +326,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
           children.recordsById.get(id),
           processes.get(id),
           observedAt,
+          livePhaseById.get(id),
           relationships.get(id),
           basePath,
         );
@@ -273,13 +340,16 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
         ),
       };
     },
-    [children, relationships, basePath, sessionId, providerChildrenFromSession],
+    [
+      children,
+      livePhaseById,
+      relationships,
+      basePath,
+      sessionId,
+      providerChildrenFromSession,
+    ],
   );
-  const { created, native } = useSelectedProcesses(
-    select,
-    normalizedJsonEqual,
-    children.ids,
-  );
+  const { created, native } = useSelectedProcesses(select, normalizedJsonEqual);
   const nativeRows = useNativeSubagents(native, options);
 
   return useMemo(() => {
