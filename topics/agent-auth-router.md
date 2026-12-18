@@ -1127,3 +1127,51 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   while replaying Account A's `thoughtSignature` values and tool call/response
   history. Account B recalled facts from Turn 1 and completed Turns 2 and 3
   with zero upstream errors.
+
+## Standalone router dashboard (2026-12-18)
+
+Owners can open the standalone, quota-first router dashboard at `/routers`
+(both direct and relay-prefixed routes) to inspect accounts, quota usage with
+elapsed-window pace lines, unused limit resets, and live router telemetry.
+
+- **Sidebar default-off and Providers cleanup.** In accordance with vanilla
+  defaults, the **Router** sidebar entry defaults to off (`false` in browser
+  local storage). Owners on servers advertising `agent-auth-router` can pin it
+  via **Show Router in sidebar** in **Settings → Appearance** or the shortcut
+  bar in **Settings → Providers → Agent Auth Router**. Visiting `/routers`
+  temporarily shows the **Router** sidebar item while on that route.
+  **Settings → Providers** keeps connection setup, status, recovery and
+  disconnect controls compact and links to `/routers` via **Open Router
+  Dashboard** instead of rendering the inline pool/usage card grid.
+- **Capability gate and proxy routes.** Permanent optional capability 169
+  (`agent-auth-router-dashboard`, introduced in 0.15.2) advertises the
+  owner-only proxy routes:
+  - `POST /api/agent-auth-router/connections/:id/dashboard` proxies AAR's
+    `POST /v1/dashboard` (or `/control/v1/dashboard` on hosted HTTPS) with a
+    validated `range` (`2m | 10m | 1h | 24h | 30d`). When the connected AAR
+    does not advertise `dashboard-telemetry-v1` or returns 404, the server
+    falls back to `/v1/overview` and returns
+    `{ telemetrySupported: false, range, overview }`.
+  - `GET /api/agent-auth-router/connections/:id/dashboard/stream?range=...`
+    proxies AAR's SSE stream (`/v1/dashboard/stream` or
+    `/control/v1/dashboard/stream`) with `Content-Type: text/event-stream`,
+    `Cache-Control: no-store`, and `X-Accel-Buffering: no`, and works over both
+    direct HTTP and encrypted relay streaming. When AAR lacks telemetry support
+    (or returns 404), the route responds with 404 so the client falls back
+    without retrying in a loop.
+  - Both routes deny limited users under default-deny, strip AAR filesystem
+    paths (`home`, `credentialStore`) from overview accounts, never expose
+    `aar_ctl_` tokens or socket paths, and pass through `loginExpiresAt` and
+    `quota.limitResets` safely.
+- **Resource quiescence.** The client opens `/dashboard/stream` only while
+  `/routers` is mounted and `document.visibilityState === "visible"`, and
+  immediately aborts the stream on unmount, router tab switch, range change, or
+  tab hide. On client abort or disconnect, the server immediately destroys its
+  upstream AAR request and response so AAR stops its stream and 1-second timer.
+- **Compatibility (approved 2026-12-18).** Checked corpus: `v0.14.1`
+  (2026-11-27) and `v0.15.1` (2026-12-04). Neither release advertises
+  `agent-auth-router-dashboard`. Without `agent-auth-router`, `/routers` shows
+  an unavailable notice and sends zero router API requests. Without
+  `agent-auth-router-dashboard`, the client sends zero `/dashboard` or
+  `/dashboard/stream` requests and renders the Accounts & Quotas, pace lines,
+  and Limit Resets sections from existing overview endpoints.

@@ -2,7 +2,7 @@ import { hostedRouterApi } from "../api/hostedRouter";
 import { MultiRouterSettings } from "./MultiRouterSettings";
 import { HostedRouterControls } from "./HostedRouterControls";
 import { SegmentedControl } from "./ui/SegmentedControl";
-import { AgentAuthRouterPools } from "./AgentAuthRouterPools";
+import { RouterDashboardShortcut } from "./RouterDashboardShortcut";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SERVER_CAPABILITIES,
@@ -73,8 +73,6 @@ function SingleRouterSettings({
   );
   const [path, setPath] = useState("");
   const [editingSocket, setEditingSocket] = useState(false);
-  // Bumped by each completed status read so the pool overview rereads too.
-  const [checks, setChecks] = useState(0);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -106,7 +104,6 @@ function SingleRouterSettings({
         }
       }
       setLoaded(true);
-      setChecks((n) => n + 1);
     },
     [supportsRecovery],
   );
@@ -225,6 +222,7 @@ function SingleRouterSettings({
       ]}
       busy={busy}
     >
+      <RouterDashboardShortcut />
       <div className={styles.status} role="status">
         <strong>
           {!loaded
@@ -397,9 +395,6 @@ function SingleRouterSettings({
       )}
       {canReadAccounts && accounts.length === 0 && loaded && (
         <p>{t("routerNoAccounts")}</p>
-      )}
-      {supportsPools && canReadAccounts && (
-        <AgentAuthRouterPools reloadToken={checks} />
       )}
       {!supportsPools &&
         accounts.map((account) => (

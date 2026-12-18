@@ -136,6 +136,7 @@ import { useWiderConversationActivityPreviews } from "../../hooks/useWiderConver
 import { useWorkflowTags } from "../../hooks/useWorkflowTags";
 import { TypographySettingsHeading } from "./TypographySettingsHeading";
 import { FilePreviewSettings } from "./FilePreviewSettings";
+import { RouterSidebarSetting } from "./RouterSidebarSetting";
 import { duckDbPreview, useDuckDbPreview } from "../../lib/duckDbPreview";
 import { useUnicodeProseMathSetting } from "../../hooks/useUnicodeProseMathSetting";
 import { useTranscriptMarginNavigation } from "../../hooks/useTranscriptMarginNavigation";
@@ -152,9 +153,7 @@ import {
 } from "../../lib/projectPathLinkPreferences";
 import { useVersion } from "../../hooks/useVersion";
 
-function formatNumberSetting(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(value);
-}
+const formatNumberSetting = (value: number): string => String(value);
 
 export function AppearanceSettings() {
   const { locale, setLocale, t } = useI18n();
@@ -1238,6 +1237,7 @@ export function AppearanceSettings() {
             onCheckedChange={setSidebarDuplicateHidingEnabled}
           />
         </SettingsItem>
+        <RouterSidebarSetting />
         <SettingsItem
           label={t("appearanceProjectCodeNamesTitle")}
           description={t("appearanceProjectCodeNamesDescription")}

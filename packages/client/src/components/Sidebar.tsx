@@ -4,6 +4,7 @@ import {
   projectDisplayName,
   DEVICE_BRIDGE_CAPABILITY,
   DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
+  SERVER_CAPABILITIES,
   type ProjectQueueItemSummary,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -22,6 +23,7 @@ import {
 } from "../hooks/useRecentProject";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import { useRouterDashboardSidebar } from "../hooks/useRouterDashboardSidebar";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { useSidebarDuplicateHiding } from "../hooks/useSidebarDuplicateHiding";
 import { useSidebarSessionRecords } from "../hooks/useSidebarSessionRecords";
@@ -254,6 +256,19 @@ export function Sidebar({
   );
 
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
+
+  const { routerDashboardSidebarEnabled } = useRouterDashboardSidebar();
+  const supportsRouterNav = serverHasCapability(
+    versionInfo,
+    SERVER_CAPABILITIES.agentAuthRouter.name,
+  );
+  const isOnRoutersRoute =
+    location.pathname === "/routers" ||
+    location.pathname === `${basePath}/routers`;
+  const showRouterNav =
+    !isLimitedUser &&
+    supportsRouterNav &&
+    (routerDashboardSidebarEnabled || isOnRoutersRoute);
 
   const supportsDeviceBridgeNav =
     serverHasCapability(versionInfo, DEVICE_BRIDGE_CAPABILITY) ||
@@ -1078,6 +1093,15 @@ export function Sidebar({
             )}
             {!isLimitedUser && (
               <AgentsNavItem onClick={onNavigate} basePath={basePath} />
+            )}
+            {showRouterNav && (
+              <SidebarNavItem
+                to="/routers"
+                icon={SidebarIcons.router}
+                label={t("sidebarRouter")}
+                onClick={onNavigate}
+                basePath={basePath}
+              />
             )}
             <SidebarNavItem
               to="/settings"

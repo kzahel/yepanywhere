@@ -94,4 +94,49 @@ export const HOSTED_ROUTER_SERVER_CAPABILITIES = {
       reason: "Optional support for more than one router connection.",
     },
   },
+  agentAuthRouterDashboard: {
+    id: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterDashboard.id,
+    name: "agent-auth-router-dashboard",
+    kind: "permanent",
+    area: "sessions",
+    introducedIn: "0.15.2",
+    advertisement: {
+      kind: "optional-bit",
+      index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterDashboard.id,
+    },
+    description:
+      "Owner-only router dashboard telemetry proxy and SSE stream for connected AAR routers.",
+    clientFallback:
+      "Send no /dashboard or /dashboard/stream requests; render Accounts & Quotas from existing overview endpoints.",
+    serverContract: {
+      routes: [
+        "POST /api/agent-auth-router/connections/:id/dashboard",
+        "GET /api/agent-auth-router/connections/:id/dashboard/stream",
+      ],
+      routeModules: [
+        "packages/server/src/routes/agent-auth-router-dashboard.ts",
+      ],
+      requestFields: ["range"],
+      responseFields: [
+        "telemetrySupported",
+        "integrationId",
+        "integrationName",
+        "grantAll",
+        "showFableQuota",
+        "limitResetsEnabled",
+        "range",
+        "overview",
+        "live",
+        "requests",
+        "sessions",
+        "activity",
+        "cost",
+      ],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Optional live telemetry proxy for the standalone router dashboard.",
+    },
+  },
 } as const satisfies Record<string, ServerCapabilityDefinition>;

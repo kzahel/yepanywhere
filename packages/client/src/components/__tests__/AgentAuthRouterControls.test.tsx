@@ -13,8 +13,28 @@ import type {
   AgentAuthRouterStatus,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import english from "../../i18n/en.json";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import { UI_KEYS } from "../../lib/storageKeys";
 import { AgentAuthRouterSettings } from "../AgentAuthRouterControls";
+
+function renderSettings() {
+  const view = render(
+    <MemoryRouter>
+      <AgentAuthRouterSettings />
+    </MemoryRouter>,
+  );
+  return {
+    ...view,
+    rerender: () =>
+      view.rerender(
+        <MemoryRouter>
+          <AgentAuthRouterSettings />
+        </MemoryRouter>,
+      ),
+  };
+}
 
 const fixture = vi.hoisted(() => ({
   source: "host:first",
@@ -57,10 +77,15 @@ vi.mock("../../hooks/useVersion", () => ({
 vi.mock("../../lib/clientSummaryStore", () => ({
   useClientSummarySourceKey: () => fixture.source,
 }));
+vi.mock("../../hooks/useRemoteBasePath", () => ({
+  useRemoteBasePath: () => "",
+}));
 vi.mock("../../i18n", () => ({ useI18n: () => ({ t: translate }) }));
 let recovery: AgentAuthRouterRecovery;
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
+  invalidateLocalStorageValues();
   fixture.source = "host:first";
   fixture.capabilities = ["agent-auth-router", "agent-auth-router-recovery"];
   recovery = {
@@ -94,7 +119,7 @@ it("distinguishes saved pairing from reachability and refreshes disabled account
     code: "unavailable",
     message: "Start AAR on the YA server, then retry.",
   };
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   await screen.findByText("Start AAR on the YA server, then retry.");
   expect(screen.getByText("Paired with local router")).toBeTruthy();
   expect(screen.queryByText(/Router reachable/)).toBeNull();
@@ -115,15 +140,10 @@ it("distinguishes saved pairing from reachability and refreshes disabled account
   expect(fixture.api.routerRecovery).toHaveBeenCalledTimes(2);
 });
 
-it("keeps a healthy pairing compact and rereads pools on Check status", async () => {
+it("keeps a healthy pairing compact without inline pools and offers Router Dashboard shortcut", async () => {
   fixture.capabilities.push("agent-auth-router-pools");
   recovery.customSocket = false;
-  fixture.api.routerOverview.mockResolvedValue({
-    pools: [],
-    accounts: [],
-    canManagePools: false,
-  });
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   const checked = new Date(recovery.checkedAt).toLocaleTimeString();
   await screen.findByText(
     `Router reachable. Granted accounts checked at ${checked}.`,
@@ -131,21 +151,28 @@ it("keeps a healthy pairing compact and rereads pools on Check status", async ()
   expect(screen.getByText("~/.agent-auth-router/control.sock")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
-  await screen.findByText(english.routerPoolEmptyGranted);
-  const overviews = fixture.api.routerOverview.mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: "Check status" }));
-  await waitFor(() =>
-    expect(fixture.api.routerOverview.mock.calls.length).toBeGreaterThan(
-      overviews,
-    ),
+  expect(screen.queryByText("Pools and usage")).toBeNull();
+  expect(fixture.api.routerOverview).not.toHaveBeenCalled();
+
+  const link = screen.getByRole("link", { name: english.routerOpenDashboard });
+  expect(link.getAttribute("href")).toBe("/routers");
+  const sidebarSwitch = screen.getByRole("switch", {
+    name: english.appearanceRouterSidebarTitle,
+  }) as HTMLInputElement;
+  expect(sidebarSwitch.checked).toBe(false);
+  fireEvent.click(sidebarSwitch);
+  expect(sidebarSwitch.checked).toBe(true);
+  expect(localStorage.getItem(UI_KEYS.routerDashboardSidebarEnabled)).toBe(
+    "true",
   );
+
   fireEvent.click(screen.getByRole("button", { name: "Change socket" }));
   expect(screen.getByRole("textbox")).toBeTruthy();
 });
 
 it("retries only requested failed-launch cleanup, retaining a failed retry until acknowledgement", async () => {
   recovery.pendingCancellations = 2;
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   const retry = await screen.findByRole("button", {
     name: "Retry failed-launch cleanup",
   });
@@ -173,7 +200,7 @@ it("retries only requested failed-launch cleanup, retaining a failed retry until
 });
 
 it("shows durable pending revocation after a disconnect fails, and offers only finishing it", async () => {
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   const disconnect = await screen.findByRole("button", {
     name: "Disconnect router",
   });
@@ -203,7 +230,7 @@ it("shows durable pending revocation after a disconnect fails, and offers only f
 
 it("makes no recovery request on an older capable server", async () => {
   fixture.capabilities = ["agent-auth-router"];
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   await screen.findByText("codex · work");
   expect(screen.getByText(english.routerLegacyStatus)).toBeTruthy();
   expect(fixture.api.routerRecovery).not.toHaveBeenCalled();
@@ -223,14 +250,14 @@ it("discards old-source mutation results without starting follow-up requests on 
         finish = resolve;
       }),
   );
-  const view = render(<AgentAuthRouterSettings />);
+  const view = renderSettings();
   await screen.findByText("codex · work");
   fireEvent.click(screen.getByRole("button", { name: "Change socket" }));
   fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
   fixture.source = "host:second";
   recovery.accounts = [];
   recovery.state = "disconnected";
-  view.rerender(<AgentAuthRouterSettings />);
+  view.rerender();
   await screen.findByRole("button", { name: "Connect local router" });
   const reads = fixture.api.routerRecovery.mock.calls.length;
   await act(async () => {
@@ -240,110 +267,13 @@ it("discards old-source mutation results without starting follow-up requests on 
   expect(screen.queryByText("codex · work")).toBeNull();
 });
 
-it("does not request pool APIs from a server without the exact pool capability", async () => {
-  render(<AgentAuthRouterSettings />);
+it("does not request pool APIs from Settings -> Providers even when pool capability is present", async () => {
+  fixture.capabilities.push("agent-auth-router-pools");
+  renderSettings();
   await screen.findByText("Paired with local router");
   expect(fixture.api.routerOverview).not.toHaveBeenCalled();
   expect(fixture.api.routerConnectionsRecovery).not.toHaveBeenCalled();
   expect(screen.queryByText("Pools and usage")).toBeNull();
-});
-
-it("reads cached pool usage and refreshes only after an explicit action", async () => {
-  fixture.capabilities.push("agent-auth-router-pools");
-  fixture.api.routerOverview.mockResolvedValue({
-    pools: [],
-    accounts: [
-      {
-        ...recovery.accounts[0],
-        freshness: "stale",
-        models: [],
-        catalogAt: null,
-        quota: { observedAt: recovery.checkedAt },
-        windows: [
-          {
-            bucket: "codex:primary",
-            remainingPercent: 75,
-            usedPercent: 25,
-            resetsAt: null,
-            scope: "all",
-          },
-        ],
-        attemptedAt: null,
-        error:
-          "Quota refresh unavailable: app-server quota process failed (exit 3)",
-      },
-    ],
-  });
-  render(<AgentAuthRouterSettings />);
-  await screen.findByText("75% remaining");
-  expect(
-    screen.getByText(/app-server quota process failed \(exit 3\)/),
-  ).toBeTruthy();
-  expect(fixture.api.routerRefreshOverview).not.toHaveBeenCalled();
-  expect(screen.getByText(/Stale observation/)).toBeTruthy();
-  let finish!: () => void;
-  fixture.api.routerRefreshOverview.mockImplementationOnce(
-    () => new Promise<void>((done) => (finish = done)),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-  await waitFor(() =>
-    expect(fixture.api.routerRefreshOverview).toHaveBeenCalledWith({
-      accountId: "work",
-    }),
-  );
-  // A slow account refresh locks only its own button.
-  expect(
-    (
-      screen.getByRole("button", {
-        name: "Refreshing usage…",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
-    (
-      screen.getByRole("button", {
-        name: "Reload overview",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
-  await act(async () => finish());
-  await screen.findByRole("button", { name: "Refresh usage" });
-});
-
-it("does not follow an old source's pool refresh with a request to the new source", async () => {
-  fixture.capabilities.push("agent-auth-router-pools");
-  fixture.api.routerOverview.mockResolvedValue({
-    pools: [],
-    accounts: [
-      {
-        ...recovery.accounts[0],
-        freshness: "unknown",
-        models: [],
-        catalogAt: null,
-        quota: null,
-        windows: [],
-        attemptedAt: null,
-        error: null,
-      },
-    ],
-  });
-  let resolve!: () => void;
-  fixture.api.routerRefreshOverview.mockImplementation(
-    () =>
-      new Promise<void>((done) => {
-        resolve = done;
-      }),
-  );
-  const view = render(<AgentAuthRouterSettings />);
-  await screen.findByText("Pools and usage");
-  fireEvent.click(await screen.findByRole("button", { name: "Refresh usage" }));
-  fixture.source = "host:second";
-  view.rerender(<AgentAuthRouterSettings />);
-  await waitFor(() =>
-    expect(fixture.api.routerOverview).toHaveBeenCalledTimes(2),
-  );
-  await act(async () => resolve());
-  expect(fixture.api.routerOverview).toHaveBeenCalledTimes(2);
 });
 
 it("restores a pending hosted code and re-pairs only after revocation is acknowledged", async () => {
@@ -362,7 +292,7 @@ it("restores a pending hosted code and re-pairs only after revocation is acknowl
     },
     accounts: [],
   });
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   await screen.findByText("ABCD-EFGH");
   expect(screen.queryByRole("textbox")).toBeNull();
   recovery.state = "connected";
@@ -444,18 +374,19 @@ it("keeps independent router cards usable through partial failure, renaming and 
   const changed = vi.fn();
   window.addEventListener("router-connection-changed", changed);
   try {
-    render(<AgentAuthRouterSettings />);
+    renderSettings();
     const laptop = within(
       await screen.findByRole("region", { name: "Laptop" }),
     );
     const work = within(screen.getByRole("region", { name: "Work" }));
     expect(work.getByText("Work is offline.")).toBeTruthy();
     expect(laptop.getByText("Default")).toBeTruthy();
-    await laptop.findByText(english.routerPoolEmptyGranted);
-    expect(fixture.api.routerConnectionOverview).toHaveBeenCalledWith(
-      "local-connection",
-      {},
-    );
+    expect(
+      screen
+        .getByRole("link", { name: english.routerOpenDashboard })
+        .getAttribute("href"),
+    ).toBe("/routers");
+    expect(fixture.api.routerConnectionOverview).not.toHaveBeenCalled();
     expect(fixture.api.routerOverview).not.toHaveBeenCalled();
 
     fireEvent.click(work.getByRole("button", { name: "Rename" }));
@@ -523,7 +454,7 @@ it("adds a local router on an empty installation, then pairs and cancels a secon
     hosted.state = "disconnected";
     return hosted;
   });
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   fireEvent.click(
     await screen.findByRole("button", { name: "Connect local router" }),
   );
@@ -613,7 +544,7 @@ it("polls only active hosted pairings and tears down polling at expiry or unmoun
         : {}),
       id,
     }));
-    const view = render(<AgentAuthRouterSettings />);
+    const view = renderSettings();
     await act(async () => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
@@ -666,7 +597,7 @@ it("checks at the hosted deadline, keeps Cancel available, and reports a dropped
       settlePairing = resolve;
     });
     fixture.api.routerConnectionPairing.mockReturnValue(result);
-    render(<AgentAuthRouterSettings />);
+    renderSettings();
     await act(async () => {});
     const card = within(screen.getByRole("region", { name: "Work" }));
     expect(card.getByText("ABCD-EFGH")).toBeTruthy();
@@ -706,7 +637,7 @@ it("offers retry on a failed initial multi-router load and shows Add router afte
   fixture.api.routerConnectionsRecovery.mockRejectedValueOnce(
     new Error("Load failed"),
   );
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Load failed",
   );
@@ -717,7 +648,7 @@ it("offers retry on a failed initial multi-router load and shows Add router afte
 
 it("cancels an optional socket edit and trims the submitted path", async () => {
   setMultiRecovery({ ...recovery, id: "local-connection", label: "Laptop" });
-  render(<AgentAuthRouterSettings />);
+  renderSettings();
   const card = within(await screen.findByRole("region", { name: "Laptop" }));
   const change = () =>
     fireEvent.click(card.getByRole("button", { name: "Change socket" }));

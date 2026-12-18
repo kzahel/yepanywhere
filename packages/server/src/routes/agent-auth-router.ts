@@ -1,3 +1,4 @@
+import { registerAgentAuthRouterDashboardRoutes } from "./agent-auth-router-dashboard.js";
 import { registerAgentAuthRouterMultiRoutes } from "./agent-auth-router-multi.js";
 import { registerHostedRouterRoutes } from "./agent-auth-router-hosted.js";
 import { registerAgentAuthRouterPoolRoutes } from "./agent-auth-router-pools.js";
@@ -31,6 +32,7 @@ export function createAgentAuthRouterRoutes(
     c.json(await router.selection((await c.req.json()).provider)),
   );
   registerAgentAuthRouterMultiRoutes(routes, router);
+  registerAgentAuthRouterDashboardRoutes(routes, router);
   registerHostedRouterRoutes(routes, router);
   registerAgentAuthRouterRecoveryRoutes(routes, router);
   registerAgentAuthRouterPoolRoutes(routes, router);

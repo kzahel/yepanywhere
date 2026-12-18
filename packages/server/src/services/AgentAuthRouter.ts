@@ -10,7 +10,13 @@ import {
   routerLoginRequired,
   routerOffline,
   routerRequest,
+  sanitizeRouterOverview,
 } from "./agent-auth-router-control.js";
+import {
+  fetchRouterDashboard,
+  openRouterDashboardStream,
+  type DashboardStreamResult,
+} from "./agent-auth-router-dashboard.js";
 import {
   type RouterTransport,
   routerTransport,
@@ -32,6 +38,8 @@ import {
 import {
   resolveRouterSessionModel,
   routerThinkingOption,
+  type AgentAuthRouterDashboardRange,
+  type AgentAuthRouterDashboardResponse,
 } from "@yep-anywhere/shared/agent-auth-router";
 import type {
   ModelInfo,
@@ -151,11 +159,12 @@ const token = (prefix: string) =>
  * advertises them, and are bounded before mapping.
  */
 function withCliModels<T>(overview: T, info: Info): T {
-  const accounts = (overview as { accounts?: unknown } | null)?.accounts;
-  if (!Array.isArray(accounts)) return overview;
+  const sanitized = sanitizeRouterOverview(overview);
+  const accounts = (sanitized as { accounts?: unknown } | null)?.accounts;
+  if (!Array.isArray(accounts)) return sanitized;
   const supported = info.capabilities.includes("catalog-cli-models-v1");
   return {
-    ...overview,
+    ...sanitized,
     serviceTierSelection: info.capabilities.includes("service-tiers-v1"),
     creditsSelection: info.capabilities.includes(CREDITS),
     sessionSizeSelection: info.capabilities.includes(SESSION_SIZE),
@@ -494,6 +503,42 @@ export class AgentAuthRouter {
     target?: string,
   ): Promise<AgentAuthRouterOverview> {
     return this.poolOperation("/v1/overview", body, target);
+  }
+  private normalizeDashboardOverview(
+    overview: AgentAuthRouterOverview,
+    info: Info,
+  ): AgentAuthRouterOverview {
+    return {
+      ...withCliModels(overview, info),
+      canManagePools: !info.capabilities.includes("router-owned-pools-v1"),
+      admissionRefresh: info.capabilities.includes("admission-refresh-v1"),
+    };
+  }
+  async dashboard(
+    range: AgentAuthRouterDashboardRange,
+    target?: string,
+  ): Promise<AgentAuthRouterDashboardResponse> {
+    const c = this.connections.connected(target);
+    const info = await this.connections.info(c);
+    return fetchRouterDashboard(
+      c,
+      info,
+      range,
+      (overview, routerInfo) =>
+        this.normalizeDashboardOverview(overview, routerInfo),
+      () => this.overview({}, c.id),
+    );
+  }
+  async openDashboardStream(
+    range: AgentAuthRouterDashboardRange,
+    target: string | undefined,
+    signal: AbortSignal,
+  ): Promise<DashboardStreamResult> {
+    const c = this.connections.connected(target);
+    const info = await this.connections.info(c);
+    return openRouterDashboardStream(c, info, range, signal, (overview, i) =>
+      this.normalizeDashboardOverview(overview, i),
+    );
   }
   refreshOverview(
     body: {

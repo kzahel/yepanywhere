@@ -787,6 +787,7 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterRecovery.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterHosted.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterMulti.name);
+    capabilities.push(SERVER_CAPABILITIES.agentAuthRouterDashboard.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterAntigravity.name);
     capabilities.push(
       SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch.name,

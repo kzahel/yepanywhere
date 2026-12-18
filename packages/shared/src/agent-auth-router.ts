@@ -125,6 +125,131 @@ export interface AgentAuthRouterPool {
   revision: number;
   bindings: { accountId: string; count: number }[];
 }
+export interface AgentAuthRouterLimitReset {
+  label: string | null;
+  available: number;
+  total: number | null;
+  expiresAt: string | null;
+  usableNow: boolean | null;
+}
+
+export interface AgentAuthRouterLimitResets {
+  observedAt: string;
+  available: number | null;
+  resets: AgentAuthRouterLimitReset[];
+  error?: string;
+}
+
+export type AgentAuthRouterDashboardRange = "2m" | "10m" | "1h" | "24h" | "30d";
+
+export interface AgentAuthRouterDashboardUsage {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export interface AgentAuthRouterDashboardScopeRates {
+  active: number;
+  sessions?: number;
+  rate: Record<string, number>;
+  minute: Record<string, number>;
+}
+
+export interface AgentAuthRouterDashboardQuotaWindow {
+  bucket: string;
+  windowMinutes: number | null;
+  usedPercent: number | null;
+  remainingPercent: number | null;
+  resetsAt: string | null;
+  scope?: string;
+}
+
+export interface AgentAuthRouterDashboardLive {
+  at: number;
+  epoch?: string;
+  scopes: Record<string, AgentAuthRouterDashboardScopeRates>;
+  quota: Record<string, AgentAuthRouterDashboardQuotaWindow[]>;
+  quotaAt: Record<string, number>;
+  quotaChecking: string[];
+}
+
+export interface AgentAuthRouterDashboardRequest {
+  id: number;
+  startedAt: number;
+  endedAt: number | null;
+  client: string;
+  accountId: string;
+  poolId: string | null;
+  sessionId: string | null;
+  route: string;
+  model: string | null;
+  status: number | null;
+  outcome: "active" | "ok" | "error" | "client_closed";
+  usage: AgentAuthRouterDashboardUsage;
+  estimated: boolean;
+  cost: number | null;
+  costFlags: number;
+  isSelf: boolean;
+}
+
+export interface AgentAuthRouterDashboardSessionCost {
+  cost: number;
+  low: number;
+  requests: number;
+  unpriced: number;
+  estimated: number;
+}
+
+export interface AgentAuthRouterDashboardSession {
+  sessionId: string;
+  client: string;
+  accountIds: string[];
+  model: string | null;
+  firstAt: number;
+  lastAt: number;
+  requests: number;
+  errors: number;
+  usage: AgentAuthRouterDashboardUsage;
+  estimated: boolean;
+  cost: AgentAuthRouterDashboardSessionCost;
+  isSelf: boolean;
+}
+
+export interface AgentAuthRouterDashboardActivity {
+  bucketMs: number;
+  accounts: Record<string, (number | null)[]>;
+}
+
+export interface AgentAuthRouterDashboardCost {
+  total: number;
+  estimated: boolean;
+  unpriced: number;
+}
+
+export interface AgentAuthRouterDashboardSnapshot {
+  integrationId: string;
+  integrationName: string;
+  grantAll: boolean;
+  showFableQuota: boolean;
+  limitResetsEnabled: boolean;
+  range: AgentAuthRouterDashboardRange | string;
+  overview: AgentAuthRouterOverview;
+  live: AgentAuthRouterDashboardLive;
+  requests: AgentAuthRouterDashboardRequest[];
+  sessions: AgentAuthRouterDashboardSession[];
+  activity: AgentAuthRouterDashboardActivity | null;
+  cost: AgentAuthRouterDashboardCost | null;
+}
+
+export type AgentAuthRouterDashboardResponse =
+  | ({ telemetrySupported: true } & AgentAuthRouterDashboardSnapshot)
+  | {
+      telemetrySupported: false;
+      range: AgentAuthRouterDashboardRange;
+      overview: AgentAuthRouterOverview;
+    };
+
 export type AgentAuthRouterPoolInput = Omit<AgentAuthRouterPool, "bindings">;
 export interface AgentAuthRouterOverview {
   /** False for router-owned pools. Absent on legacy servers/routers. */
@@ -169,6 +294,8 @@ export interface AgentAuthRouterOverview {
     renewalWarning?: AgentAuthRouterRenewalWarning | null;
     /** Codex accounts on `credits-v1` routers: whether the AAR owner lets sessions spend credits. */
     creditUse?: "on-request" | "blocked";
+    /** When the saved login needs an interactive sign-in, as last read by the router. */
+    loginExpiresAt?: string | null;
     /** `source` is absent from routers without quota-inference-headers-v1. */
     quota: {
       observedAt: string;
@@ -178,6 +305,8 @@ export interface AgentAuthRouterOverview {
       ordinaryUsageObservedAt?: string;
       planType?: string;
       planCapacityUnits?: number;
+      /** Granted usage-limit resets, read only while the router setting is enabled. */
+      limitResets?: AgentAuthRouterLimitResets;
       /**
        * Paid Codex credits read with the usage (AAR `credits-v1`). Codex spends
        * them once included usage runs out; `balance` is in the provider's own

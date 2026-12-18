@@ -28,6 +28,13 @@ function collectionPath(path: string): boolean {
   );
 }
 
+function routerDashboardStreamPath(path: string): boolean {
+  const pathname = getPath(new Request(new URL(path, "http://relay.invalid")));
+  return /^\/api\/agent-auth-router\/connections\/[^/]+\/dashboard\/stream$/.test(
+    pathname,
+  );
+}
+
 /** Never start an endless producer on a tunnel that would buffer it to EOF. */
 export async function dispatchRelay(
   request: RelayRequest,
@@ -45,7 +52,8 @@ export async function dispatchRelay(
   canStream: boolean,
 ): Promise<Response> {
   const env = internalWsRequestEnv(connection, srpTransport);
-  if (!collectionPath(request.path)) return app.fetch(fetchRequest, env);
+  if (!collectionPath(request.path) && !routerDashboardStreamPath(request.path))
+    return app.fetch(fetchRequest, env);
   const refused = () =>
     Response.json(
       { error: "Collection response streaming unavailable" },
@@ -106,5 +114,10 @@ export function relayStreamBody(
   const collection =
     collectionPath(request.path) &&
     contentType.startsWith("application/x-ndjson");
-  return binaryResponse || bootstrap || collection ? response.body : null;
+  const routerDashboard =
+    routerDashboardStreamPath(request.path) &&
+    contentType.startsWith("text/event-stream");
+  return binaryResponse || bootstrap || collection || routerDashboard
+    ? response.body
+    : null;
 }

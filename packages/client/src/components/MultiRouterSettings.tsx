@@ -7,8 +7,8 @@ import type {
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import { SettingsPanel } from "../pages/settings/SettingsPanel";
-import { AgentAuthRouterPools } from "./AgentAuthRouterPools";
 import { HostedRouterControls } from "./HostedRouterControls";
+import { RouterDashboardShortcut } from "./RouterDashboardShortcut";
 import styles from "./AgentAuthRouterControls.module.css";
 import { Badge } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
@@ -114,6 +114,7 @@ export function MultiRouterSettings() {
       ]}
       busy={loading}
     >
+      <RouterDashboardShortcut />
       {loading && <p role="status">{t("routerChecking")}</p>}
       {error && (
         <Banner
@@ -311,7 +312,6 @@ function RouterConnectionCard({
 }) {
   const { t } = useI18n();
   const { busy, error, run } = useRouterAction(reload);
-  const [checks, setChecks] = useState(0);
   const [nickname, setNickname] = useState<string | null>(null);
   const [socketPath, setSocketPath] = useState<string | null>(null);
   const label = recovery.label || recovery.host || t("routerLocalLabel");
@@ -431,7 +431,6 @@ function RouterConnectionCard({
                 socketPath: socketPath?.trim() || undefined,
               });
               setSocketPath(null);
-              setChecks((count) => count + 1);
             });
           }}
         >
@@ -475,10 +474,7 @@ function RouterConnectionCard({
             {t("routerSetDefault")}
           </Button>
         )}
-        <Button
-          disabled={busy}
-          onClick={() => void run().then(() => setChecks((count) => count + 1))}
-        >
+        <Button disabled={busy} onClick={() => void run()}>
           {t("routerCheckStatus")}
         </Button>
         {connected && !hosted && !showSocket && (
@@ -522,9 +518,6 @@ function RouterConnectionCard({
             </div>
           )}
         </div>
-      )}
-      {healthy && (
-        <AgentAuthRouterPools connectionId={id} reloadToken={checks} />
       )}
     </section>
   );

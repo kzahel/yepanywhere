@@ -188,6 +188,27 @@ export const SidebarIcons = {
       <line x1="12" y1="18" x2="12" y2="18" />
     </svg>
   ),
+  router: (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="14" width="20" height="6" rx="2" />
+      <path d="M6 17h.01" />
+      <path d="M10 17h.01" />
+      <path d="M15 17h3" />
+      <path d="M12 14V8" />
+      <path d="M8.5 7.5a5 5 0 0 1 7 0" />
+      <path d="M5.5 4.5a9.2 9.2 0 0 1 13 0" />
+    </svg>
+  ),
 };
 
 export interface SidebarNavItemProps {

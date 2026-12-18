@@ -4,7 +4,11 @@ import https from "node:https";
 import type { RouterEndpoint } from "./agent-auth-router-connection.js";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AgentAuthRouterIssueCode } from "@yep-anywhere/shared";
+import type {
+  AgentAuthRouterIssueCode,
+  AgentAuthRouterLimitReset,
+  AgentAuthRouterLimitResets,
+} from "@yep-anywhere/shared/agent-auth-router";
 
 export class RouterUnavailable extends Error {
   constructor(
@@ -210,7 +214,7 @@ export function hostedRouterOrigin(value: string): string {
     );
   return url.origin;
 }
-function transportFailure(
+export function routerTransportFailure(
   endpoint: RouterEndpoint,
   error?: Error & { code?: string },
 ) {
@@ -239,7 +243,10 @@ export async function routerRequest<T>(
   path: string,
   credential?: string,
   body?: object,
-  { timeoutMs = 20_000 }: { timeoutMs?: number } = {},
+  {
+    timeoutMs = 20_000,
+    maxBytes = 1024 * 1024,
+  }: { timeoutMs?: number; maxBytes?: number } = {},
 ): Promise<T> {
   if (typeof endpoint === "string") validateRouterSocket(endpoint);
   else hostedRouterOrigin(endpoint.origin);
@@ -269,11 +276,11 @@ export async function routerRequest<T>(
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 1024 * 1024)
+          if (size > maxBytes)
             response.destroy(new Error("oversized response"));
           else chunks.push(chunk);
         });
-        response.on("error", () => reject(transportFailure(endpoint)));
+        response.on("error", () => reject(routerTransportFailure(endpoint)));
         response.on("end", () => {
           if (response.statusCode !== 200) {
             if (rejectedForLogin(response.statusCode, Buffer.concat(chunks)))
@@ -326,9 +333,104 @@ export async function routerRequest<T>(
       timeoutMs,
     );
     request.on("close", () => clearTimeout(timer));
-    request.on("error", (error) => reject(transportFailure(endpoint, error)));
+    request.on("error", (error) =>
+      reject(routerTransportFailure(endpoint, error)),
+    );
     request.end(body ? JSON.stringify(body) : undefined);
   });
+}
+
+function sanitizeLimitResets(
+  value: unknown,
+): AgentAuthRouterLimitResets | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.observedAt !== "string") return undefined;
+  const resets: AgentAuthRouterLimitReset[] = [];
+  if (Array.isArray(raw.resets)) {
+    for (const item of raw.resets.slice(0, 64)) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.available !== "number" || !Number.isFinite(row.available))
+        continue;
+      resets.push({
+        label:
+          typeof row.label === "string"
+            ? row.label.slice(0, 120)
+            : row.label === null
+              ? null
+              : null,
+        available: row.available,
+        total:
+          typeof row.total === "number" && Number.isFinite(row.total)
+            ? row.total
+            : null,
+        expiresAt:
+          typeof row.expiresAt === "string" ? row.expiresAt.slice(0, 64) : null,
+        usableNow: typeof row.usableNow === "boolean" ? row.usableNow : null,
+      });
+    }
+  }
+  return {
+    observedAt: raw.observedAt.slice(0, 64),
+    available:
+      typeof raw.available === "number" && Number.isFinite(raw.available)
+        ? raw.available
+        : null,
+    resets,
+    ...(typeof raw.error === "string" && raw.error.length > 0
+      ? { error: raw.error.slice(0, 200) }
+      : {}),
+  };
+}
+
+/**
+ * Normalize AAR `/v1/overview` account entries: strip filesystem path fields
+ * (`home`, `credentialStore`) while safely passing through `loginExpiresAt`
+ * and `quota.limitResets`.
+ */
+export function sanitizeRouterOverview<T>(overview: T): T {
+  if (!overview || typeof overview !== "object" || Array.isArray(overview))
+    return overview;
+  const record = overview as Record<string, unknown>;
+  if (!Array.isArray(record.accounts)) return overview;
+  return {
+    ...record,
+    accounts: record.accounts.map((entry: unknown) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        return entry;
+      const {
+        home: _home,
+        credentialStore: _credentialStore,
+        loginExpiresAt,
+        quota,
+        ...rest
+      } = entry as Record<string, unknown>;
+      const normalizedLoginExpiresAt =
+        loginExpiresAt === null
+          ? null
+          : typeof loginExpiresAt === "string" && loginExpiresAt.length > 0
+            ? loginExpiresAt.slice(0, 64)
+            : undefined;
+      let normalizedQuota = quota;
+      if (quota && typeof quota === "object" && !Array.isArray(quota)) {
+        const { limitResets, ...quotaRest } = quota as Record<string, unknown>;
+        const sanitizedResets = sanitizeLimitResets(limitResets);
+        normalizedQuota = {
+          ...quotaRest,
+          ...(sanitizedResets ? { limitResets: sanitizedResets } : {}),
+        };
+      }
+      return {
+        ...rest,
+        ...(normalizedLoginExpiresAt !== undefined
+          ? { loginExpiresAt: normalizedLoginExpiresAt }
+          : {}),
+        ...(quota !== undefined ? { quota: normalizedQuota } : {}),
+      };
+    }),
+  } as T;
 }
 
 function pendingPairing(body: Buffer): boolean {

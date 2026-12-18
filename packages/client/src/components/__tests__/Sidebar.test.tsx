@@ -3,6 +3,7 @@
 import {
   GIT_STATUS_ENHANCED_CAPABILITY,
   PROJECT_QUEUE_CAPABILITY,
+  SERVER_CAPABILITIES,
   type ProjectQueueItemSummary,
   type ProjectQueueProjectStatus,
 } from "@yep-anywhere/shared";
@@ -24,6 +25,7 @@ import {
   makeSnapshot,
   reportInbox,
 } from "../../lib/__tests__/multiHostWorkspaceFixtures";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import { setMultiHostWorkspaceEnabled } from "../../lib/multiHostWorkspacePreference";
 import {
   readActiveHostsDialogOpen,
@@ -258,6 +260,7 @@ vi.mock("../../i18n", () => ({
         sidebarSourceControl: "Source Control",
         projectCardQueueCount: "Project Queue items: {count}",
         sidebarSectionPendingSessions: "Pending Sessions",
+        sidebarRouter: "Router",
         sidebarSettings: "Settings",
         sidebarSwitchHost: "Switch Host",
         sidebarSectionStarred: "Starred",
@@ -807,6 +810,61 @@ describe("Sidebar collapsed toggle", () => {
         .getByRole("link", { name: "Source Control" })
         .hasAttribute("data-sidebar-active"),
     ).toBe(true);
+  });
+
+  it("hides Router in sidebar by default, shows it while on /routers, and shows it when enabled", () => {
+    versionState.capabilities = [SERVER_CAPABILITIES.agentAuthRouter.name];
+    localStorage.removeItem(UI_KEYS.routerDashboardSidebarEnabled);
+    invalidateLocalStorageValues(UI_KEYS.routerDashboardSidebarEnabled);
+
+    const view = render(
+      <MemoryRouter initialEntries={["/remote/test/projects"]}>
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          isDesktop={true}
+          isCollapsed={false}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Router" })).toBeNull();
+    view.unmount();
+
+    const onRouters = render(
+      <MemoryRouter initialEntries={["/remote/test/routers"]}>
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          isDesktop={true}
+          isCollapsed={false}
+        />
+      </MemoryRouter>,
+    );
+    const activeLink = screen.getByRole("link", { name: "Router" });
+    expect(activeLink.getAttribute("href")).toBe("/remote/test/routers");
+    expect(activeLink.hasAttribute("data-sidebar-active")).toBe(true);
+    onRouters.unmount();
+
+    localStorage.setItem(UI_KEYS.routerDashboardSidebarEnabled, "true");
+    invalidateLocalStorageValues(UI_KEYS.routerDashboardSidebarEnabled);
+    const pinned = render(
+      <MemoryRouter initialEntries={["/remote/test/projects"]}>
+        <Sidebar
+          isOpen={true}
+          onClose={() => {}}
+          onNavigate={() => {}}
+          isDesktop={true}
+          isCollapsed={false}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Router" })).toBeTruthy();
+    pinned.unmount();
+
+    localStorage.removeItem(UI_KEYS.routerDashboardSidebarEnabled);
+    invalidateLocalStorageValues(UI_KEYS.routerDashboardSidebarEnabled);
   });
 
   it("links pending new-session Project Queue items to the Projects page", () => {

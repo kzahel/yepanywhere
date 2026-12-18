@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  agentAuthRouterDashboard: {
+    id: 169,
+    direction: "server",
+    name: "agent-auth-router-dashboard",
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterMulti: {
     id: 168,
     direction: "server",

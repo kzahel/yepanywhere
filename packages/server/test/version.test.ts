@@ -56,6 +56,11 @@ describe("GET /version", () => {
       expect(
         capabilities.includes(SERVER_CAPABILITIES.agentAuthRouterMulti.name),
       ).toBe(available);
+      expect(
+        capabilities.includes(
+          SERVER_CAPABILITIES.agentAuthRouterDashboard.name,
+        ),
+      ).toBe(available);
     }
   });
   const originalFetch = global.fetch;
