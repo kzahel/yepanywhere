@@ -736,7 +736,7 @@ export function registerSessionDetailRoute(
         ? session?.provider === "codex"
           ? await readCodexHardwareKeyStatus(nativeSource.native)
           : session?.provider === "antigravity"
-            ? readAntigravityLatestTerminalStatus(nativeSource.native)
+            ? await readAntigravityLatestTerminalStatus(nativeSource.native)
             : null
         : null);
 

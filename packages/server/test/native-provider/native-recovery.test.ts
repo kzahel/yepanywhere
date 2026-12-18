@@ -108,7 +108,7 @@ describe.runIf(providers.includes("antigravity"))(
           "conversations",
         ),
       };
-      expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+      expect(await readAntigravityLatestTerminalStatus(native)).toBeNull();
 
       // Turn 2 hits Google RPC HTTP 429 QUOTA_EXHAUSTED.
       const resetAt = "2026-12-16T07:12:47Z";
@@ -155,7 +155,7 @@ describe.runIf(providers.includes("antigravity"))(
         liveStatus?.kind === "terminal" ? liveStatus.details : "",
       ).toContain(`Quota resets at ${resetAt}`);
 
-      const coldStatus = readAntigravityLatestTerminalStatus(native);
+      const coldStatus = await readAntigravityLatestTerminalStatus(native);
       expect(coldStatus).toMatchObject({
         kind: "terminal",
         provider: "antigravity",
@@ -179,7 +179,7 @@ describe.runIf(providers.includes("antigravity"))(
 
       expect(f.proc.getInfo().providerRuntimeStatus).toBeNull();
       await f.stop();
-      expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+      expect(await readAntigravityLatestTerminalStatus(native)).toBeNull();
 
       await f.close();
       expect(f.errors).toEqual([]);

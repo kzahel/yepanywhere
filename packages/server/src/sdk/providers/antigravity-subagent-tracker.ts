@@ -11,6 +11,7 @@ import {
   readAntigravityTurnSubagentLaunches,
 } from "../../sessions/antigravity-subagent-links.js";
 import { AntigravitySummariesReader } from "../../sessions/antigravity-summaries.js";
+import type { ProviderSqliteWorkerHost } from "../../storage/provider-sqlite-worker-host.js";
 import type { SDKMessage } from "../types.js";
 import type { AntigravityBackground } from "./antigravity-background.js";
 import { antigravitySummariesPath } from "./antigravity-runtime.js";
@@ -18,6 +19,8 @@ import type { AntigravityTranscript } from "./antigravity-transcript.js";
 
 export interface AntigravitySubagentTrackerOptions {
   readonly sessionId: string;
+  readonly workerHost?: ProviderSqliteWorkerHost;
+  readonly isCompacting?: () => boolean;
   readonly storageScope: string;
   readonly signal: AbortSignal;
   readonly background: AntigravityBackground;
@@ -49,7 +52,16 @@ class RecentSet {
   }
 }
 
+interface ReconcileOptions {
+  silent?: boolean;
+  inTurn?: boolean;
+  root?: boolean;
+}
+
 export class AntigravitySubagentTracker {
+  private closed = false;
+  private reconciling?: Promise<void>;
+  private pendingReconcile?: ReconcileOptions;
   private summariesReader: AntigravitySummariesReader | undefined;
   // Bounded to the most recent: a new call's child is found only among its
   // own prompt's launches or its own result, never an old turn's child.
@@ -75,6 +87,7 @@ export class AntigravitySubagentTracker {
   private getSummariesReader(): AntigravitySummariesReader {
     this.summariesReader ??= new AntigravitySummariesReader(
       antigravitySummariesPath(this.opts.storageScope),
+      { workerHost: this.opts.workerHost },
     );
     return this.summariesReader;
   }
@@ -83,7 +96,7 @@ export class AntigravitySubagentTracker {
     return this.getSummariesReader().readRow(this.opts.sessionId);
   }
 
-  supportsRootSettlement(): boolean | undefined {
+  supportsRootSettlement(): Promise<boolean | undefined> {
     return this.getSummariesReader().supportsRootSettlement();
   }
 
@@ -96,10 +109,15 @@ export class AntigravitySubagentTracker {
     this.invalidateTranscriptAnchors();
     if (resumed) {
       try {
-        const priorSnap = this.getSummariesReader().readRelationshipSnapshot([
-          this.opts.sessionId,
-        ]);
-        for (const row of priorSnap.rows) {
+        const scope = this.opts.storageScope;
+        const priorSnap =
+          await this.getSummariesReader().readRelationshipSnapshotAsync(
+            [this.opts.sessionId],
+            [],
+            {},
+            { expectedScopeDir: { directory: scope, scope } },
+          );
+        for (const row of priorSnap?.rows ?? []) {
           if (
             typeof row.conversation_id === "string" &&
             row.conversation_id !== this.opts.sessionId
@@ -302,20 +320,57 @@ export class AntigravitySubagentTracker {
     return this.resolvedSubagentToolCalls.has(toolCallId);
   }
 
-  reconcile(opts: { silent?: boolean; inTurn?: boolean } = {}): void {
-    if (this.opts.signal.aborted) return;
+  private get stopped(): boolean {
+    return this.closed || this.opts.signal.aborted;
+  }
+
+  // Retention snapshots can be requested on every streamed message. Join an
+  // in-flight refresh and retain at most one follow-up for actual changes.
+  reconcile(opts: ReconcileOptions = {}): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.reconciling) {
+      if (!opts.silent) {
+        this.pendingReconcile = {
+          ...opts,
+          root: opts.root || this.pendingReconcile?.root,
+        };
+      }
+      return this.reconciling;
+    }
+    this.reconciling = this.drainReconciliations(opts);
+    return this.reconciling;
+  }
+
+  private async drainReconciliations(opts: ReconcileOptions): Promise<void> {
+    try {
+      await this.refresh(opts);
+      while (!this.stopped && this.pendingReconcile) {
+        const next = this.pendingReconcile;
+        this.pendingReconcile = undefined;
+        await this.refresh(next);
+      }
+    } finally {
+      this.reconciling = undefined;
+    }
+  }
+
+  private async refresh(opts: ReconcileOptions): Promise<void> {
     const reader = this.getSummariesReader();
-    const inTurn = opts.inTurn ?? this.opts.isInTurn();
     let changedState = false;
     // Always track verified active direct children from summaries DB
     // independently of whether individual tool calls could be linked
     // (for example, when two identical launches stay intentionally unlinked).
     // Skip scanning altogether once a full pass completed for the current
     // DB+WAL+data_version, even on multi-page unindexed stores.
-    const discovery = reader.readActiveDirectChildren(this.opts.sessionId, {
-      afterRowId: this.activeChildrenCursor,
-      knownCompletedVersion: this.completedDiscoveryVersion,
-    });
+    const discovery = await reader.readActiveDirectChildren(
+      this.opts.sessionId,
+      {
+        afterRowId: this.activeChildrenCursor,
+        knownCompletedVersion: this.completedDiscoveryVersion,
+      },
+    );
+    if (this.stopped) return;
+    const inTurn = opts.inTurn ?? this.opts.isInTurn();
     if (discovery && !discovery.skippedUnchanged) {
       // Always keep verified active children discovered on this page even
       // if an unrelated WAL commit changed DB version mid-walk.
@@ -357,9 +412,18 @@ export class AntigravitySubagentTracker {
       }
     }
     if (this.opts.background.hasActiveSubagents()) {
-      const statuses = reader.readChildStatuses(
-        this.opts.background.activeSubagentIds(),
-      );
+      const ids = this.opts.background.activeSubagentIds();
+      const statuses = await reader.readChildStatuses(ids);
+      if (this.stopped) return;
+      // A launch during the await was never part of this query. Its absence
+      // from the returned map says nothing about whether it has settled.
+      const queried = new Set(ids);
+      if (
+        this.opts.background.activeSubagentIds().some((id) => !queried.has(id))
+      ) {
+        this.pendingReconcile = { ...opts, ...this.pendingReconcile };
+        return;
+      }
       if (
         this.opts.background.reconcileSubagents(statuses, {
           expectedParentId: this.opts.sessionId,
@@ -369,11 +433,30 @@ export class AntigravitySubagentTracker {
         changedState = true;
       }
     }
-    if (changedState && opts.silent) {
-      queueMicrotask(() => {
-        if (!this.opts.signal.aborted) this.opts.onProviderRetentionChange?.();
-      });
+    const rootChanged = opts.root && (await this.reconcileRoot());
+    if (!this.stopped && (rootChanged || (changedState && opts.silent))) {
+      this.opts.onProviderRetentionChange?.();
     }
+  }
+
+  private async reconcileRoot(): Promise<boolean> {
+    if (!this.canReconcileRoot()) return false;
+    const supported = await this.supportsRootSettlement();
+    if (!this.canReconcileRoot()) return false;
+    if (supported === false) return this.opts.background.stopTrackingRoot();
+    const row = await this.readRootSummary();
+    return (
+      this.canReconcileRoot() && this.opts.background.reconcileRoot(() => row)
+    );
+  }
+
+  private canReconcileRoot(): boolean {
+    return (
+      !this.stopped &&
+      !this.opts.isInTurn() &&
+      !this.opts.isCompacting?.() &&
+      this.opts.background.hasUnsettledRoot()
+    );
   }
 
   private isScopeCurrent(scope: AntigravityTurnScope, epoch: number): boolean {
@@ -492,7 +575,7 @@ export class AntigravitySubagentTracker {
   schedulePromptAnchorVerification(promptScope: AntigravityTurnScope): void {
     const epoch = this.anchorEpoch;
     if (
-      this.opts.signal.aborted ||
+      this.stopped ||
       promptScope.verifiedUserStep !== undefined ||
       !this.isScopeCurrent(promptScope, epoch)
     ) {
@@ -500,7 +583,7 @@ export class AntigravitySubagentTracker {
     }
     this.enqueue(async () => {
       if (
-        this.opts.signal.aborted ||
+        this.stopped ||
         promptScope.verifiedUserStep !== undefined ||
         !this.isScopeCurrent(promptScope, epoch)
       ) {
@@ -511,10 +594,7 @@ export class AntigravitySubagentTracker {
         this.opts.sessionId,
         promptScope,
       );
-      if (
-        this.opts.signal.aborted ||
-        !this.isScopeCurrent(promptScope, epoch)
-      ) {
+      if (this.stopped || !this.isScopeCurrent(promptScope, epoch)) {
         return;
       }
       if (result.replaced) {
@@ -549,7 +629,7 @@ export class AntigravitySubagentTracker {
     // one turn never race over `claimedSubagentIds`.
     this.enqueue(async () => {
       if (
-        this.opts.signal.aborted ||
+        this.stopped ||
         call.failed ||
         !call.completed ||
         this.resolvedSubagentToolCalls.has(toolCallId)
@@ -574,21 +654,22 @@ export class AntigravitySubagentTracker {
         }
       }
       const reader = this.getSummariesReader();
-      const isAllowedLiveChild = (
+      const isAllowedLiveChild = async (
         candidateId: string,
         pairedWithInvokeSubagent: boolean,
       ) => {
         if (this.claimedSubagentIds.has(candidateId)) return false;
-        const row = reader.readRow(candidateId);
+        const row = await reader.readRow(candidateId);
         if (row) return row.parentConversationId === this.opts.sessionId;
         // agy flushes conversation_summaries.db asynchronously after spawning
         // a subagent, so accept a freshly paired invoke_subagent result while
         // the summary row is still pending.
         return pairedWithInvokeSubagent;
       };
-      if (childId && !isAllowedLiveChild(childId, true)) {
+      if (childId && !(await isAllowedLiveChild(childId, true))) {
         childId = undefined;
       }
+      if (this.stopped || epoch !== this.anchorEpoch) return;
       if (
         !childId &&
         inTurn &&
@@ -603,14 +684,14 @@ export class AntigravitySubagentTracker {
           this.opts.sessionId,
           turnScope,
         );
-        if (this.opts.signal.aborted) return;
+        if (this.stopped) return;
         if (!this.isScopeCurrent(turnScope, epoch)) {
-          this.reconcile({ inTurn });
+          await this.reconcile({ inTurn });
           return;
         }
         if (turnResult.replaced) {
           this.invalidateTranscriptAnchors();
-          this.reconcile({ inTurn });
+          await this.reconcile({ inTurn });
           return;
         }
         if (turnResult.verifiedUserStep !== undefined) {
@@ -626,7 +707,8 @@ export class AntigravitySubagentTracker {
         const allowedUnclaimed = new Set<string>();
         for (const launch of launches) {
           if (!launch.pairedWithInvokeSubagent) continue;
-          const row = reader.readRow(launch.childId);
+          const row = await reader.readRow(launch.childId);
+          if (this.stopped || !this.isScopeCurrent(turnScope, epoch)) return;
           if (row && row.parentConversationId !== this.opts.sessionId) continue;
           // Track every verified/provisional child launched in this prompt
           // for background retention even if identical calls remain unlinked.
@@ -658,15 +740,12 @@ export class AntigravitySubagentTracker {
         );
         childId = correlated.get(toolCallId)?.childId;
       }
-      if (
-        !childId ||
-        this.opts.signal.aborted ||
-        this.claimedSubagentIds.has(childId)
-      ) {
-        this.reconcile({ inTurn });
+      if (!childId || this.stopped || this.claimedSubagentIds.has(childId)) {
+        await this.reconcile({ inTurn });
         return;
       }
-      const verifiedRow = reader.readRow(childId);
+      const verifiedRow = await reader.readRow(childId);
+      if (this.stopped || call.failed || epoch !== this.anchorEpoch) return;
       if (
         verifiedRow &&
         verifiedRow.parentConversationId !== this.opts.sessionId
@@ -692,7 +771,7 @@ export class AntigravitySubagentTracker {
         inTurn,
         { seenInSummaries: verifiedRow !== undefined },
       );
-      this.reconcile({ inTurn });
+      await this.reconcile({ inTurn });
     });
   }
 
@@ -703,6 +782,8 @@ export class AntigravitySubagentTracker {
   }
 
   close(): void {
+    this.closed = true;
+    this.invalidateTranscriptAnchors();
     this.summariesReader?.close();
     this.summariesReader = undefined;
   }

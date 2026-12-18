@@ -4,6 +4,7 @@ import {
   getProviderSqliteWorker,
   type ProviderSqliteBatchQueryResult,
   type ProviderSqliteBatchStep,
+  type ProviderSqliteWorkerHost,
 } from "../storage/provider-sqlite-worker-host.js";
 import type {
   OpenCodeMessage,
@@ -102,7 +103,14 @@ export class OpenCodeDbReader {
   private projectIdCache = new Map<string, string>();
   private sessionColumns: Set<string> | undefined;
 
-  constructor(private databasePath: string) {}
+  private readonly workerHost: ProviderSqliteWorkerHost;
+
+  constructor(
+    private databasePath: string,
+    options: { workerHost?: ProviderSqliteWorkerHost } = {},
+  ) {
+    this.workerHost = options.workerHost ?? getProviderSqliteWorker();
+  }
 
   private resetCaches(): void {
     this.projectIdCache.clear();
@@ -121,14 +129,13 @@ export class OpenCodeDbReader {
       return null;
     }
     try {
-      const reply =
-        await getProviderSqliteWorker().run<ProviderSqliteBatchQueryResult>({
-          op: "batchQuery",
-          path: this.databasePath,
-          steps,
-          transactional: options.transactional,
-          keepOpen: true,
-        });
+      const reply = await this.workerHost.run<ProviderSqliteBatchQueryResult>({
+        op: "batchQuery",
+        path: this.databasePath,
+        steps,
+        transactional: options.transactional,
+        keepOpen: true,
+      });
       if (reply.unavailable || !reply.results) {
         this.resetCaches();
         if (options.strict) {
@@ -706,7 +713,7 @@ export class OpenCodeDbReader {
   close(): void {
     this.closed = true;
     this.resetCaches();
-    void getProviderSqliteWorker().closePath(this.databasePath);
+    void this.workerHost.closePath(this.databasePath);
   }
 }
 

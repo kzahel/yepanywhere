@@ -19,7 +19,6 @@ import {
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
 import {
-  decodeAntigravityErrorStepPayload,
   publishUnloggedAntigravityTurnErrors,
   readAntigravityDbErrorSteps,
 } from "../../src/sessions/antigravity-db-errors.js";
@@ -222,7 +221,21 @@ async function createConversationFixture(options?: {
 }
 
 describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
-  it("decodes real agy step_type=17 protobuf payloads and safely rejects malformed input", () => {
+  it("decodes real agy step_type=17 protobuf payloads and safely rejects malformed input", async () => {
+    const f = await createConversationFixture();
+    const decode = async (
+      payload: Uint8Array | null,
+      metadata?: Uint8Array,
+    ) => {
+      f.insertStep(0, 17, 3, payload, metadata);
+      const [row] = await readAntigravityDbErrorSteps({
+        scope: f.conversationsDir,
+        conversationId: CONV_ID,
+      });
+      if (!row) return undefined;
+      const { step: _step, ...decoded } = row;
+      return decoded;
+    };
     const quotaFull =
       "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 92h12m47s.";
     const quotaShort =
@@ -254,7 +267,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
         }),
       ],
     });
-    expect(decodeAntigravityErrorStepPayload(payload)).toEqual({
+    expect(await decode(payload)).toEqual({
       error: quotaFull,
       shortMessage: quotaShort,
       httpStatus: 429,
@@ -274,7 +287,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       stepType: 17,
       shortMsg: quotaShort,
     });
-    expect(decodeAntigravityErrorStepPayload(shortOnly, metaOnly)).toEqual({
+    expect(await decode(shortOnly, metaOnly)).toEqual({
       error: quotaShort,
       shortMessage: quotaShort,
       timestamp: new Date(1796813154 * 1000).toISOString(),
@@ -285,13 +298,13 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       stepType: 17,
       altMsg: "QUOTA_EXHAUSTED",
     });
-    expect(decodeAntigravityErrorStepPayload(altOnly)).toEqual({
+    expect(await decode(altOnly)).toEqual({
       error: "QUOTA_EXHAUSTED",
     });
 
     // Multi-byte UTF-8 string exceeding 8 KiB is cut cleanly on a UTF-8 boundary (no U+FFFD).
     const longUtf8 = `${"a".repeat(8191)}€€€`;
-    const decodedLong = decodeAntigravityErrorStepPayload(
+    const decodedLong = await decode(
       buildErrorStepPayload({ stepType: 17, fullMsg: longUtf8 }),
     );
     expect(decodedLong?.error).toBe("a".repeat(8191));
@@ -299,16 +312,14 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
 
     // Rejects wrong step_type, empty/null, and truncated garbage without throwing.
     expect(
-      decodeAntigravityErrorStepPayload(
+      await decode(
         buildErrorStepPayload({ stepType: 15, fullMsg: "not an error step" }),
       ),
     ).toBeUndefined();
-    expect(decodeAntigravityErrorStepPayload(null)).toBeUndefined();
-    expect(decodeAntigravityErrorStepPayload(new Uint8Array())).toBeUndefined();
+    expect(await decode(null)).toBeUndefined();
+    expect(await decode(new Uint8Array())).toBeUndefined();
     expect(
-      decodeAntigravityErrorStepPayload(
-        Uint8Array.from([0x08, 0x11, 0xc2, 0x01, 0xff, 0xff, 0x01]),
-      ),
+      await decode(Uint8Array.from([0x08, 0x11, 0xc2, 0x01, 0xff, 0xff, 0x01])),
     ).toBeUndefined();
   });
 
@@ -473,7 +484,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
     // Corrupt DB file degrades to [] rather than throwing.
     await writeFile(f.convDbPath, "not a sqlite database");
     expect(
-      readAntigravityDbErrorSteps({
+      await readAntigravityDbErrorSteps({
         scope: f.conversationsDir,
         conversationId: CONV_ID,
       }),
@@ -485,7 +496,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
     await rm(f.convDbPath);
     await symlink(outsidePath, f.convDbPath);
     expect(
-      readAntigravityDbErrorSteps({
+      await readAntigravityDbErrorSteps({
         scope: f.conversationsDir,
         conversationId: CONV_ID,
       }),
@@ -762,7 +773,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       `${CONV_ID}.db-wal`,
     ]);
 
-    const rows = readAntigravityDbErrorSteps({
+    const rows = await readAntigravityDbErrorSteps({
       scope: f.conversationsDir,
       conversationId: CONV_ID,
     });
@@ -819,7 +830,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       id: parseNativeSessionId(CONV_ID),
       storageScope: f.conversationsDir,
     };
-    const terminalStatus = readAntigravityLatestTerminalStatus(native);
+    const terminalStatus = await readAntigravityLatestTerminalStatus(native);
     expect(terminalStatus).toEqual({
       kind: "terminal",
       provider: "antigravity",
@@ -878,7 +889,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
     } finally {
       convDb.close();
     }
-    expect(readAntigravityLatestTerminalStatus(native)).toBeNull();
+    expect(await readAntigravityLatestTerminalStatus(native)).toBeNull();
 
     const recoveredLive = new AntigravityLiveProjection(EMPTY_ANTIGRAVITY_LOG);
     const recoveredPublished: SDKMessage[] = [];
@@ -918,7 +929,7 @@ describe("Antigravity unlogged DB ERROR_MESSAGE recovery", () => {
       );
       cancelFixture.closeConvDb();
       expect(
-        readAntigravityLatestTerminalStatus({
+        await readAntigravityLatestTerminalStatus({
           family: "antigravity",
           id: parseNativeSessionId(CONV_ID),
           storageScope: cancelFixture.conversationsDir,

@@ -1739,7 +1739,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           markBusy.finalize();
         }
         expect(
-          summariesReader.readActiveDirectChildren(PARENT_ID),
+          await summariesReader.readActiveDirectChildren(PARENT_ID),
         ).toMatchObject({
           children: [
             {
@@ -1753,8 +1753,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           truncated: false,
         });
         // Repeated call on unchanged DB/WAL hits cache (returns identical result object).
-        const firstActive = summariesReader.readActiveDirectChildren(PARENT_ID);
-        expect(summariesReader.readActiveDirectChildren(PARENT_ID)).toBe(
+        const firstActive =
+          await summariesReader.readActiveDirectChildren(PARENT_ID);
+        expect(await summariesReader.readActiveDirectChildren(PARENT_ID)).toBe(
           firstActive,
         );
         // A status-only index (without parent_conversation_id) MUST NOT bypass
@@ -1764,9 +1765,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         f.db.exec(
           "CREATE INDEX idx_status_only ON conversation_summaries(status)",
         );
-        const page1 = summariesReader.readActiveDirectChildren(PARENT_ID, {
-          maxScanRows: 1,
-        });
+        const page1 = await summariesReader.readActiveDirectChildren(
+          PARENT_ID,
+          {
+            maxScanRows: 1,
+          },
+        );
         expect(page1).toMatchObject({
           children: [],
           truncated: true,
@@ -1778,10 +1782,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         let pages = 0;
         while (cursor > 0 && pages < 10) {
           pages++;
-          const next = summariesReader.readActiveDirectChildren(PARENT_ID, {
-            maxScanRows: 1,
-            afterRowId: cursor,
-          });
+          const next = await summariesReader.readActiveDirectChildren(
+            PARENT_ID,
+            {
+              maxScanRows: 1,
+              afterRowId: cursor,
+            },
+          );
           for (const c of next?.children ?? []) {
             discovered.push(c.conversationId);
           }
@@ -1796,11 +1803,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         expect(completedVersion).toBeTruthy();
         // Passing knownCompletedVersion on an unchanged multi-page DB skips
         // scanning immediately instead of rescanning page 1!
-        const skipped = summariesReader.readActiveDirectChildren(PARENT_ID, {
-          maxScanRows: 1,
-          afterRowId: 0,
-          knownCompletedVersion: completedVersion,
-        });
+        const skipped = await summariesReader.readActiveDirectChildren(
+          PARENT_ID,
+          {
+            maxScanRows: 1,
+            afterRowId: 0,
+            knownCompletedVersion: completedVersion,
+          },
+        );
         expect(skipped).toEqual({
           children: [],
           truncated: false,
@@ -1816,7 +1826,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           resetIdle.finalize();
         }
         expect(
-          summariesReader.readActiveDirectChildren(PARENT_ID),
+          await summariesReader.readActiveDirectChildren(PARENT_ID),
         ).toMatchObject({
           children: [],
           truncated: false,

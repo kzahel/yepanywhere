@@ -11,11 +11,14 @@ import { readAntigravityLatestStepError } from "./antigravity-db-errors.js";
  * Uses an O(1) read-only tail check without creating `-wal`/`-shm` sidecars;
  * returns `null` as soon as a subsequent turn appends another step.
  */
-export function readAntigravityLatestTerminalStatus(
+export async function readAntigravityLatestTerminalStatus(
   native: NativeSessionRef,
-): ProviderRuntimeStatus {
+): Promise<ProviderRuntimeStatus> {
   if (native.family !== "antigravity") return null;
-  const step = readAntigravityLatestStepError(native.storageScope, native.id);
+  const step = await readAntigravityLatestStepError(
+    native.storageScope,
+    native.id,
+  );
   if (!step?.timestamp) return null;
   return buildAntigravityTerminalStatusFromFields(
     step,

@@ -1,15 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { getLogger } from "../logging/logger.js";
-import {
-  loadSqliteDriver,
-  type SqliteDatabase,
-  type SqliteStatement,
-  type SqliteValue,
-} from "../storage/sqlite.js";
+import type { SqliteValue } from "../storage/sqlite.js";
 import {
   getProviderSqliteWorker,
   type ProviderSqliteQueryResult,
+  type ProviderSqliteWorkerHost,
 } from "../storage/provider-sqlite-worker-host.js";
 import { findCodexRolloutRepresentation } from "../utils/codexRolloutFiles.js";
 import type { FileWatcherChangeHints } from "../watcher/FileWatcher.js";
@@ -27,14 +23,6 @@ export function codexStateDatabasePath(
     : undefined;
 }
 
-/** One finite acquisition owns this read-only connection and its statement. */
-export interface CodexStateQueryLease {
-  readonly query: SqliteStatement;
-  /** The opened file is still the database the native path names. */
-  isCurrent(): Promise<boolean>;
-  close(): void;
-}
-
 /**
  * Run a one-shot read-only query against Codex's state database off the main
  * event loop, verifying canonical path and inode identity inside the worker
@@ -47,25 +35,30 @@ export async function queryCodexStateOffThread<Row>(
   params: readonly SqliteValue[],
   mode: "get",
   databasePath?: string,
-): Promise<{ found: true; value: Row | undefined } | undefined>;
+  workerHost?: ProviderSqliteWorkerHost,
+): Promise<{ found: true; source: string; value: Row | undefined } | undefined>;
 export async function queryCodexStateOffThread<Row>(
   sessionsDir: string,
   sql: string,
   params: readonly SqliteValue[],
   mode: "all",
   databasePath?: string,
-): Promise<{ found: true; value: Row[] } | undefined>;
+  workerHost?: ProviderSqliteWorkerHost,
+): Promise<{ found: true; source: string; value: Row[] } | undefined>;
 export async function queryCodexStateOffThread<Row>(
   sessionsDir: string,
   sql: string,
   params: readonly SqliteValue[],
   mode: "get" | "all",
   databasePath?: string,
-): Promise<{ found: true; value: Row | Row[] | undefined } | undefined> {
+  workerHost?: ProviderSqliteWorkerHost,
+): Promise<
+  { found: true; source: string; value: Row | Row[] | undefined } | undefined
+> {
   const path = databasePath ?? codexStateDatabasePath(sessionsDir);
   if (!path) return undefined;
   try {
-    const reply = await getProviderSqliteWorker().run<
+    const reply = await (workerHost ?? getProviderSqliteWorker()).run<
       ProviderSqliteQueryResult<Row | Row[]>
     >({
       op: "query",
@@ -76,74 +69,9 @@ export async function queryCodexStateOffThread<Row>(
       mode,
       keepOpen: false,
     });
-    if (reply.unavailable) return undefined;
-    return { found: true, value: reply.value };
+    if (reply.unavailable || !reply.source) return undefined;
+    return { found: true, source: reply.source, value: reply.value };
   } catch {
-    return undefined;
-  }
-}
-
-/**
- * Open one read-only statement on Codex's state database. No directory
- * enumeration, native row writes, migrations, checkpoints or busy timeout: the
- * adapter is synchronous, so busy/locked fails the read and callers fall back.
- * A missing database, driver or unsupported schema (a failed prepare) returns
- * undefined. SQLite may create WAL/SHM reader sidecars on a read-only open.
- */
-export async function openCodexStateQuery(
-  sessionsDir: string,
-  sql: string,
-  databasePath?: string,
-): Promise<CodexStateQueryLease | undefined> {
-  // An explicit locator belongs to the caller's native profile. Never borrow
-  // a process-wide CODEX_SQLITE_HOME for a different private session scope.
-  const path = databasePath ?? codexStateDatabasePath(sessionsDir);
-  if (!path) return undefined;
-  let database: SqliteDatabase | undefined;
-  let query: SqliteStatement | undefined;
-  try {
-    const physical = await realpath(path),
-      before = await stat(physical);
-    if (!before.isFile()) return undefined;
-    const driver = loadSqliteDriver();
-    if (!driver) return undefined;
-    database = driver.open(physical, { readOnly: true });
-    query = database.prepare(sql);
-    const openedDatabase = database,
-      openedQuery = query;
-    let closed = false;
-    const isCurrent = async () => {
-      if (closed) return false;
-      try {
-        if ((await realpath(path)) !== physical) return false;
-        const current = await stat(physical);
-        return (
-          current.isFile() &&
-          current.dev === before.dev &&
-          current.ino === before.ino
-        );
-      } catch {
-        return false;
-      }
-    };
-    if (!(await isCurrent())) {
-      openedQuery.finalize();
-      openedDatabase.close();
-      return undefined;
-    }
-    return {
-      query: openedQuery,
-      isCurrent,
-      close() {
-        if (closed) return;
-        closed = true;
-        openedQuery.finalize();
-        openedDatabase.close();
-      },
-    };
-  } catch {
-    query?.finalize();
-    database?.close();
     return undefined;
   }
 }
@@ -250,6 +178,7 @@ async function fileStamp(path: string): Promise<string | null> {
 export function createCodexThreadChangeHints(
   sessionsDir: string,
   databasePath = codexStateDatabasePath(sessionsDir),
+  workerHost?: ProviderSqliteWorkerHost,
 ): FileWatcherChangeHints {
   let identity: string | undefined;
   let stamp: string | undefined;
@@ -279,7 +208,7 @@ export function createCodexThreadChangeHints(
 
   const readRows = async (sinceMs: number): Promise<ChangedThreadRow[]> => {
     if (!databasePath) throw new Error("SQLite unavailable");
-    const reply = await getProviderSqliteWorker().run<
+    const reply = await (workerHost ?? getProviderSqliteWorker()).run<
       ProviderSqliteQueryResult<ChangedThreadRow[]>
     >({
       op: "query",

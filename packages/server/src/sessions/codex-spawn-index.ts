@@ -1,4 +1,5 @@
-import { openCodexStateQuery } from "./codex-thread-index.js";
+import type { ProviderSqliteWorkerHost } from "../storage/provider-sqlite-worker-host.js";
+import { queryCodexStateOffThread } from "./codex-thread-index.js";
 
 /** Positive locators only. Native child headers still prove scoped parentage. */
 export interface CodexSpawnLocator {
@@ -8,9 +9,9 @@ export interface CodexSpawnLocator {
   childPath: string | null;
 }
 
-/** One finite acquisition owns this read-only connection and its statement. */
+/** A single parent observation, invalidated by replacement or changed edges. */
 export interface CodexSpawnIndexLease {
-  read(parentId: string): CodexSpawnLocator[];
+  readonly rows: readonly CodexSpawnLocator[];
   isCurrent(): Promise<boolean>;
   close(): void;
 }
@@ -28,22 +29,36 @@ const QUERY = `SELECT p.id AS parentId, p.rollout_path AS parentPath,
 /** A missing database, driver or unsupported schema returns undefined. */
 export async function openCodexSpawnIndex(
   sessionsDir: string,
+  parentId: string,
   databasePath?: string,
+  workerHost?: ProviderSqliteWorkerHost,
 ): Promise<CodexSpawnIndexLease | undefined> {
-  const lease = await openCodexStateQuery(sessionsDir, QUERY, databasePath);
-  if (!lease) return undefined;
+  const read = () =>
+    queryCodexStateOffThread<CodexSpawnLocator>(
+      sessionsDir,
+      QUERY,
+      [parentId],
+      "all",
+      databasePath,
+      workerHost,
+    );
+  const initial = await read();
+  if (!initial?.value.length) return undefined;
+  const version = JSON.stringify(initial.value);
   let closed = false;
   return {
-    read(parentId) {
-      if (closed) throw new Error("Codex native spawn index retired");
-      // A missing parent, missing child locator or unsupported schema is
-      // unavailable/partial evidence, never an authoritative empty set.
-      return lease.query.all<CodexSpawnLocator>(parentId);
+    rows: initial.value,
+    async isCurrent() {
+      if (closed) return false;
+      const current = await read();
+      return (
+        !closed &&
+        current?.source === initial.source &&
+        JSON.stringify(current.value) === version
+      );
     },
-    isCurrent: lease.isCurrent,
     close() {
       closed = true;
-      lease.close();
     },
   };
 }

@@ -1,8 +1,7 @@
 # The server does blocking storage work on its one request thread
 
-Status: Shape 1 and local-DB stall fixes landed 2026-12-10; Shapes 2–4
-explicitly deferred pending post-fix stall evidence (user-directed,
-2026-12-10).
+Status: Shape 1 completed 2026-12-18. Shapes 2–4 remain deferred pending
+post-fix stall evidence (user-directed, 2026-12-10).
 
 ## Problem
 
@@ -141,6 +140,15 @@ CPU bursts but cannot interrupt a call that is asleep on a lock.
 4. **Async executable probes (`5fcb100a8`).** Replaced `accessSync` on async
    Claude and Antigravity PATH/executable checks with `fs.promises.access`,
    and added a 2 s env-keyed cache for Antigravity runtime resolution.
+
+## Remaining provider reads moved off-thread (2026-12-18)
+
+[Plan 204 Stage 2](../../docs/tactical/204-performance-lock-in-and-cleanup.md)
+moved the live Antigravity summaries tracker, per-conversation error and
+terminal reads, and Codex spawn-edge lookups to the shared SQLite worker.
+The [barrier test](../../packages/server/test/perf-budgets/provider-sqlite-event-loop-budget.test.ts)
+holds a SQLite query while retained requests complete. Other provider queries
+wait in FIFO order until release or the 15-second stall recycle.
 
 ## Deferred (Shapes 2–4)
 

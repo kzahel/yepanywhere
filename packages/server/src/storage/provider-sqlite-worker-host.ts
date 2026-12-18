@@ -1,7 +1,7 @@
 /**
  * Main-thread host for the dedicated provider-owned SQLite read worker.
  *
- * Provider databases (Antigravity `conversation_summaries.db`, Codex
+ * Provider databases (Antigravity summaries and conversations, Codex
  * `state_5.sqlite` / `thread_history_1.sqlite`, OpenCode `opencode.db`) live
  * wherever the provider placed them, often on NFS or another network mount.
  * Running read-only queries and their synchronous stat/realpath/lock calls on
@@ -91,7 +91,35 @@ export interface ProviderSqliteAntigravityRelationshipRequest {
   keepOpen?: boolean;
 }
 
+export interface AntigravityActiveChildrenOptions {
+  limit?: number;
+  maxScanRows?: number;
+  afterRowId?: number;
+  knownCompletedVersion?: string;
+}
+
+type AntigravityTrackerRequest = { databasePath: string } & (
+  | { op: "antigravity.supportsRootSettlement" }
+  | { op: "antigravity.readChildStatuses"; childIds: readonly string[] }
+  | {
+      op: "antigravity.readActiveDirectChildren";
+      parentId: string;
+      options: AntigravityActiveChildrenOptions;
+    }
+);
+
+type AntigravityErrorRequest = { scope: string; conversationId: string } & (
+  | { op: "antigravity.latestError" }
+  | {
+      op: "antigravity.errorRanges";
+      ranges: readonly (readonly [number, number])[];
+      limit: number;
+    }
+);
+
 export type ProviderSqliteRequest =
+  | AntigravityTrackerRequest
+  | AntigravityErrorRequest
   | ProviderSqliteQueryRequest
   | ProviderSqliteBatchQueryRequest
   | ProviderSqliteAntigravityReadRowRequest
@@ -101,6 +129,7 @@ export type ProviderSqliteRequest =
 export interface ProviderSqliteQueryResult<T = unknown> {
   unavailable: boolean;
   value?: T;
+  source?: string;
   stamp?: string;
 }
 

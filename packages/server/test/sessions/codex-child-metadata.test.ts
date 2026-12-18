@@ -302,7 +302,7 @@ it("treats missing/old indexes as unavailable, fences physical database replacem
   expect(await f.source.isCurrent(next.version)).toBe(false);
   f.source.releaseObservation?.();
   f.db.exec("DROP INDEX idx_thread_spawn_edges_parent_status");
-  expect(await openCodexSpawnIndex(f.scope)).toBeUndefined();
+  expect(await openCodexSpawnIndex(f.scope, "parent")).toBeUndefined();
 });
 
 it("publishes already-read anchors through an aliased home and falls back when the parent SQL locator is unavailable", async () => {

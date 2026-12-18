@@ -1,15 +1,11 @@
-import { realpathSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { getLogger } from "../logging/logger.js";
 import type { AntigravityLiveProjection } from "../sdk/providers/antigravity-live-projection.js";
 import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-owners.js";
 import type { SDKMessage } from "../sdk/types.js";
 import {
-  loadSqliteDriver,
-  type SqliteDatabase,
-  type SqliteStatement,
-} from "../storage/sqlite.js";
+  getProviderSqliteWorker,
+  type ProviderSqliteWorkerHost,
+} from "../storage/provider-sqlite-worker-host.js";
 import type { Message } from "../supervisor/types.js";
 import { antigravityStepMessageId } from "./antigravity-log-projection.js";
 import {
@@ -32,16 +28,6 @@ import type { AntigravityTurnScope } from "./antigravity-subagent-links.js";
  * in the native store.
  */
 
-const STEP_TYPE_ERROR_MESSAGE = 17;
-const MAX_STEP_PAYLOAD_BYTES = 1024 * 1024;
-const MAX_METADATA_BYTES = 64 * 1024;
-const MAX_ERROR_STRING_BYTES = 8 * 1024;
-const DEFAULT_ERROR_ROW_LIMIT = 64;
-
-/** Reasonable UTC epoch bounds (2000-01-01 to 2100-01-01) for protobuf Timestamps. */
-const MIN_TIMESTAMP_SECONDS = 946_684_800;
-const MAX_TIMESTAMP_SECONDS = 4_102_444_800;
-
 let loggedUnexpectedDbError = false;
 
 interface DecodedAntigravityDbError {
@@ -62,6 +48,7 @@ export interface AntigravityDbErrorStep extends DecodedAntigravityDbError {
 interface ReadAntigravityDbErrorsOptions {
   /** Physical `conversations` directory. */
   scope: string;
+  workerHost?: ProviderSqliteWorkerHost;
   conversationId: string;
   /** Only return steps strictly greater than this step index. */
   afterStep?: number;
@@ -73,359 +60,18 @@ interface ReadAntigravityDbErrorsOptions {
   limit?: number;
 }
 
-function readVarint(
-  bytes: Uint8Array,
-  offset: number,
-  end: number,
-): { value: bigint; next: number } | undefined {
-  let value = 0n;
-  let shift = 0n;
-  let pos = offset;
-  for (let i = 0; i < 10; i++) {
-    if (pos >= end) return undefined;
-    const byte = bytes[pos++]!;
-    value |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) return { value, next: pos };
-    shift += 7n;
-  }
-  return undefined;
-}
-
-function walkProtobufFields(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-  visit: (
-    fieldNumber: number,
-    wireType: number,
-    value: bigint | Uint8Array,
-  ) => void,
-): void {
-  let pos = start;
-  while (pos < end) {
-    const tag = readVarint(bytes, pos, end);
-    if (!tag) return;
-    pos = tag.next;
-    const fieldNumber = Number(tag.value >> 3n);
-    const wireType = Number(tag.value & 7n);
-    if (!Number.isSafeInteger(fieldNumber) || fieldNumber <= 0) return;
-    if (wireType === 0) {
-      const value = readVarint(bytes, pos, end);
-      if (!value) return;
-      pos = value.next;
-      visit(fieldNumber, 0, value.value);
-    } else if (wireType === 1) {
-      if (pos + 8 > end) return;
-      pos += 8;
-    } else if (wireType === 2) {
-      const len = readVarint(bytes, pos, end);
-      if (!len || len.value > BigInt(end - len.next)) return;
-      const byteLen = Number(len.value);
-      pos = len.next;
-      visit(fieldNumber, 2, bytes.subarray(pos, pos + byteLen));
-      pos += byteLen;
-    } else if (wireType === 5) {
-      if (pos + 4 > end) return;
-      pos += 4;
-    } else {
-      return;
-    }
-  }
-}
-
-function toSafeInt(value: bigint): number | undefined {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
-  return Number(value);
-}
-
-function decodeUtf8Bounded(bytes: Uint8Array): string | undefined {
-  if (bytes.byteLength === 0) return undefined;
-  let end = bytes.byteLength;
-  if (end > MAX_ERROR_STRING_BYTES) {
-    end = MAX_ERROR_STRING_BYTES;
-    // Back out of any multi-byte UTF-8 sequence straddling the byte limit.
-    while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  }
-  if (end === 0) return undefined;
-  const slice = end < bytes.byteLength ? bytes.subarray(0, end) : bytes;
-  const text = Buffer.from(
-    slice.buffer,
-    slice.byteOffset,
-    slice.byteLength,
-  ).toString("utf8");
-  const trimmed = text.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function decodeProtobufTimestamp(bytes: Uint8Array): string | undefined {
-  let seconds: number | undefined;
-  let nanos = 0;
-  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
-    if (wireType !== 0 || typeof value !== "bigint") return;
-    if (field === 1) seconds = toSafeInt(value);
-    else if (field === 2) {
-      const parsed = toSafeInt(value);
-      if (parsed !== undefined && parsed >= 0 && parsed < 1_000_000_000) {
-        nanos = parsed;
-      }
-    }
-  });
-  if (
-    seconds === undefined ||
-    seconds < MIN_TIMESTAMP_SECONDS ||
-    seconds > MAX_TIMESTAMP_SECONDS
-  ) {
-    return undefined;
-  }
-  const ms = seconds * 1000 + Math.floor(nanos / 1_000_000);
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-function decodeMetadataTimestamp(bytes: Uint8Array): string | undefined {
-  let timestamp: string | undefined;
-  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
-    if (field === 1 && wireType === 2 && value instanceof Uint8Array) {
-      timestamp ??= decodeProtobufTimestamp(value);
-    }
-  });
-  return timestamp;
-}
-
-interface DecodedErrorDetails {
-  error: string;
-  shortMessage?: string;
-  httpStatus?: number;
-  rpcStatus?: string;
-  rpcReason?: string;
-  quotaResetAt?: string;
-  quotaResetDelay?: string;
-}
-
-function readValidHttpStatus(value: unknown): number | undefined {
-  if (typeof value === "bigint") {
-    const num = toSafeInt(value);
-    return num !== undefined && num >= 100 && num <= 599 ? num : undefined;
-  }
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 100 &&
-    value <= 599
-  ) {
-    return value;
-  }
-  return undefined;
-}
-
-function readCleanString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function extractRpcDetailFields(
-  detail: unknown,
-  out: {
-    rpcReason?: string;
-    quotaResetAt?: string;
-    quotaResetDelay?: string;
-  },
-): void {
-  if (!detail || typeof detail !== "object") return;
-  const record = detail as Record<string, unknown>;
-  out.rpcReason ??= readCleanString(record.reason);
-  const metadata = record.metadata;
-  if (metadata && typeof metadata === "object") {
-    const meta = metadata as Record<string, unknown>;
-    const resetTs = readCleanString(meta.quotaResetTimeStamp);
-    if (resetTs && !Number.isNaN(Date.parse(resetTs))) {
-      out.quotaResetAt ??= resetTs;
-    }
-    out.quotaResetDelay ??= readCleanString(meta.quotaResetDelay);
-  }
-}
-
-function decodeErrorDetails(
-  bytes: Uint8Array,
-): DecodedErrorDetails | undefined {
-  let shortMsg: string | undefined;
-  let fullMsg: string | undefined;
-  let altMsg: string | undefined;
-  let rawJsonBody: string | undefined;
-  let httpStatus: number | undefined;
-  let rpcStatus: string | undefined;
-  const rpcMeta: {
-    rpcReason?: string;
-    quotaResetAt?: string;
-    quotaResetDelay?: string;
-  } = {};
-
-  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
-    if (field === 7 && wireType === 0) {
-      httpStatus ??= readValidHttpStatus(value);
-      return;
-    }
-    if (wireType !== 2 || !(value instanceof Uint8Array)) return;
-    if (field === 1) shortMsg ??= decodeUtf8Bounded(value);
-    else if (field === 2) fullMsg ??= decodeUtf8Bounded(value);
-    else if (field === 5) rawJsonBody ??= decodeUtf8Bounded(value);
-    else if (field === 9) altMsg ??= decodeUtf8Bounded(value);
-    else if (field === 10) {
-      const detailJson = decodeUtf8Bounded(value);
-      if (detailJson) {
-        try {
-          extractRpcDetailFields(JSON.parse(detailJson), rpcMeta);
-        } catch {
-          // Ignore malformed detail entries.
-        }
-      }
-    }
-  });
-
-  if (rawJsonBody) {
-    try {
-      const parsed = JSON.parse(rawJsonBody) as {
-        error?: {
-          code?: unknown;
-          status?: unknown;
-          details?: unknown[];
-        };
-      };
-      const errObj = parsed?.error;
-      if (errObj && typeof errObj === "object") {
-        httpStatus ??= readValidHttpStatus(errObj.code);
-        rpcStatus ??= readCleanString(errObj.status);
-        if (Array.isArray(errObj.details)) {
-          for (const detail of errObj.details) {
-            extractRpcDetailFields(detail, rpcMeta);
-          }
-        }
-      }
-    } catch {
-      // Ignore non-JSON response bodies.
-    }
-  }
-
-  const error = fullMsg ?? shortMsg ?? altMsg;
-  if (!error) return undefined;
-  return {
-    error,
-    ...(shortMsg ? { shortMessage: shortMsg } : {}),
-    ...(httpStatus !== undefined ? { httpStatus } : {}),
-    ...(rpcStatus ? { rpcStatus } : {}),
-    ...(rpcMeta.rpcReason ? { rpcReason: rpcMeta.rpcReason } : {}),
-    ...(rpcMeta.quotaResetAt ? { quotaResetAt: rpcMeta.quotaResetAt } : {}),
-    ...(rpcMeta.quotaResetDelay
-      ? { quotaResetDelay: rpcMeta.quotaResetDelay }
-      : {}),
-  };
-}
-
-function decodeErrorMessageContainer(
-  bytes: Uint8Array,
-): DecodedErrorDetails | undefined {
-  let details: DecodedErrorDetails | undefined;
-  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
-    if (field === 3 && wireType === 2 && value instanceof Uint8Array) {
-      details ??= decodeErrorDetails(value);
-    }
-  });
-  return details;
-}
-
-/**
- * Decode a `step_type = 17` (`ERROR_MESSAGE`) `step_payload` protobuf blob
- * (with optional `metadata` column fallback for the timestamp). Never throws.
- */
-export function decodeAntigravityErrorStepPayload(
-  stepPayload: Uint8Array | null | undefined,
-  metadata?: Uint8Array | null | undefined,
-): DecodedAntigravityDbError | undefined {
-  if (
-    !(stepPayload instanceof Uint8Array) ||
-    stepPayload.byteLength === 0 ||
-    stepPayload.byteLength > MAX_STEP_PAYLOAD_BYTES
-  ) {
-    return undefined;
-  }
-  let mismatchedType = false;
-  let timestamp: string | undefined;
-  let details: DecodedErrorDetails | undefined;
-  walkProtobufFields(
-    stepPayload,
-    0,
-    stepPayload.byteLength,
-    (field, wireType, value) => {
-      if (field === 1 && wireType === 0 && typeof value === "bigint") {
-        if (value !== BigInt(STEP_TYPE_ERROR_MESSAGE)) mismatchedType = true;
-      } else if (field === 5 && wireType === 2 && value instanceof Uint8Array) {
-        timestamp ??= decodeMetadataTimestamp(value);
-      } else if (
-        field === 24 &&
-        wireType === 2 &&
-        value instanceof Uint8Array
-      ) {
-        details ??= decodeErrorMessageContainer(value);
-      }
-    },
-  );
-  if (mismatchedType || !details) return undefined;
-  if (
-    !timestamp &&
-    metadata instanceof Uint8Array &&
-    metadata.byteLength > 0 &&
-    metadata.byteLength <= MAX_METADATA_BYTES
-  ) {
-    timestamp = decodeMetadataTimestamp(metadata);
-  }
-  return {
-    ...details,
-    ...(timestamp ? { timestamp } : {}),
-  };
-}
-
-function assertConversationFileInStoreSync(
-  physicalScope: string,
-  filePath: string,
-  required: boolean,
-): boolean {
-  let physical: string;
-  try {
-    physical = realpathSync(filePath);
-  } catch (error) {
-    if (!required && (error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
-  if (
-    dirname(physical) !== physicalScope ||
-    basename(physical) !== basename(filePath)
-  ) {
-    throw new Error("Antigravity conversation database escapes its store");
-  }
-  if (!statSync(physical).isFile()) {
-    throw new Error("Invalid Antigravity conversation database file");
-  }
-  return true;
-}
-
 /**
  * Read bounded `step_type = 17` (`ERROR_MESSAGE`) rows from
  * `conversations/<conversationId>.db` within `(afterStep, beforeStep)`.
  * Uses `immutable=1` unless both `-wal` and `-shm` exist so cold reads never
  * create `-wal` or `-shm` sidecars. Degrades gracefully to `[]` on any error.
  */
-export function readAntigravityDbErrorSteps(
+export async function readAntigravityDbErrorSteps(
   options: ReadAntigravityDbErrorsOptions,
-): AntigravityDbErrorStep[] {
+): Promise<AntigravityDbErrorStep[]> {
   const { scope, conversationId } = options;
   if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return [];
-  const limit = Math.max(
-    1,
-    Math.min(options.limit ?? DEFAULT_ERROR_ROW_LIMIT, 256),
-  );
+  const limit = Math.max(1, Math.min(options.limit ?? 64, 256));
   const rawRanges: Array<readonly [number, number]> = options.ranges
     ? [...options.ranges]
     : [
@@ -448,57 +94,16 @@ export function readAntigravityDbErrorSteps(
     }
   }
 
-  let db: SqliteDatabase | undefined;
-  let stmt: SqliteStatement | undefined;
   try {
-    db = openAntigravityConversationDbReadOnly(scope, conversationId);
-    if (!db) return [];
-    stmt = db.prepare(
-      `SELECT idx, step_payload, metadata
-       FROM steps
-       WHERE step_type = ?
-         AND idx > ?
-         AND idx < ?
-         AND step_payload IS NOT NULL
-         AND length(step_payload) <= ?
-       ORDER BY idx ASC
-       LIMIT ?`,
-    );
-    const out: AntigravityDbErrorStep[] = [];
-    const seenSteps = new Set<number>();
-    for (const [rangeStart, rangeEnd] of mergedRanges) {
-      if (out.length >= 256) break;
-      const rows = stmt.all<{
-        idx?: unknown;
-        step_payload?: unknown;
-        metadata?: unknown;
-      }>(
-        STEP_TYPE_ERROR_MESSAGE,
-        rangeStart,
-        rangeEnd,
-        MAX_STEP_PAYLOAD_BYTES,
-        Math.min(limit, 256 - out.length),
-      );
-      for (const row of rows) {
-        if (
-          typeof row.idx !== "number" ||
-          !Number.isSafeInteger(row.idx) ||
-          row.idx < 0 ||
-          seenSteps.has(row.idx)
-        ) {
-          continue;
-        }
-        const decoded = decodeAntigravityErrorStepPayload(
-          row.step_payload instanceof Uint8Array ? row.step_payload : undefined,
-          row.metadata instanceof Uint8Array ? row.metadata : undefined,
-        );
-        if (decoded) {
-          seenSteps.add(row.idx);
-          out.push({ step: row.idx, ...decoded });
-        }
-      }
-    }
-    return out;
+    return await (options.workerHost ?? getProviderSqliteWorker()).run<
+      AntigravityDbErrorStep[]
+    >({
+      op: "antigravity.errorRanges",
+      scope,
+      conversationId,
+      ranges: mergedRanges,
+      limit,
+    });
   } catch (error) {
     if (!loggedUnexpectedDbError) {
       loggedUnexpectedDbError = true;
@@ -508,53 +113,7 @@ export function readAntigravityDbErrorSteps(
       );
     }
     return [];
-  } finally {
-    try {
-      stmt?.finalize();
-    } catch {
-      // Ignore cleanup errors.
-    }
-    try {
-      db?.close();
-    } catch {
-      // Ignore cleanup errors.
-    }
   }
-}
-
-function openAntigravityConversationDbReadOnly(
-  scope: string,
-  conversationId: string,
-): SqliteDatabase | undefined {
-  if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return undefined;
-  let dbPath: string;
-  let hasWal: boolean;
-  let hasShm: boolean;
-  try {
-    const physicalScope = realpathSync(scope);
-    dbPath = join(physicalScope, `${conversationId}.db`);
-    if (!assertConversationFileInStoreSync(physicalScope, dbPath, false)) {
-      return undefined;
-    }
-    hasWal = assertConversationFileInStoreSync(
-      physicalScope,
-      `${dbPath}-wal`,
-      false,
-    );
-    hasShm = assertConversationFileInStoreSync(
-      physicalScope,
-      `${dbPath}-shm`,
-      false,
-    );
-  } catch {
-    return undefined;
-  }
-
-  const driver = loadSqliteDriver();
-  if (!driver) return undefined;
-  const target =
-    hasWal && hasShm ? dbPath : `${pathToFileURL(dbPath).href}?immutable=1`;
-  return driver.open(target, { readOnly: true });
 }
 
 /**
@@ -564,48 +123,18 @@ function openAntigravityConversationDbReadOnly(
  * are never copied into JS, and opens cold DBs with `immutable=1` to avoid
  * creating `-wal`/`-shm` sidecars.
  */
-export function readAntigravityLatestStepError(
+export async function readAntigravityLatestStepError(
   scope: string,
   conversationId: string,
-): AntigravityDbErrorStep | undefined {
-  let db: SqliteDatabase | undefined;
-  let stmt: SqliteStatement | undefined;
+  workerHost: ProviderSqliteWorkerHost = getProviderSqliteWorker(),
+): Promise<AntigravityDbErrorStep | undefined> {
+  if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) return undefined;
   try {
-    db = openAntigravityConversationDbReadOnly(scope, conversationId);
-    if (!db) return undefined;
-    stmt = db.prepare(
-      `SELECT idx, step_type,
-         CASE WHEN step_type = ? AND length(step_payload) <= ? THEN step_payload END AS step_payload,
-         CASE WHEN step_type = ? AND length(metadata) <= ? THEN metadata END AS metadata
-       FROM steps
-       ORDER BY idx DESC
-       LIMIT 1`,
-    );
-    const row = stmt.get<{
-      idx?: unknown;
-      step_type?: unknown;
-      step_payload?: unknown;
-      metadata?: unknown;
-    }>(
-      STEP_TYPE_ERROR_MESSAGE,
-      MAX_STEP_PAYLOAD_BYTES,
-      STEP_TYPE_ERROR_MESSAGE,
-      MAX_METADATA_BYTES,
-    );
-    if (
-      !row ||
-      row.step_type !== STEP_TYPE_ERROR_MESSAGE ||
-      typeof row.idx !== "number" ||
-      !Number.isSafeInteger(row.idx) ||
-      row.idx < 0
-    ) {
-      return undefined;
-    }
-    const decoded = decodeAntigravityErrorStepPayload(
-      row.step_payload instanceof Uint8Array ? row.step_payload : undefined,
-      row.metadata instanceof Uint8Array ? row.metadata : undefined,
-    );
-    return decoded ? { step: row.idx, ...decoded } : undefined;
+    return await workerHost.run<AntigravityDbErrorStep | undefined>({
+      op: "antigravity.latestError",
+      scope,
+      conversationId,
+    });
   } catch (error) {
     if (!loggedUnexpectedDbError) {
       loggedUnexpectedDbError = true;
@@ -615,17 +144,6 @@ export function readAntigravityLatestStepError(
       );
     }
     return undefined;
-  } finally {
-    try {
-      stmt?.finalize();
-    } catch {
-      // Ignore cleanup errors.
-    }
-    try {
-      db?.close();
-    } catch {
-      // Ignore cleanup errors.
-    }
   }
 }
 
@@ -709,6 +227,7 @@ function mergeDbErrorsInOrder(
  */
 export async function spliceAntigravityDbErrors(options: {
   scope: string;
+  workerHost?: ProviderSqliteWorkerHost;
   conversationId: string;
   request: AntigravityLogWindowRequest;
   window: AntigravityLogWindow;
@@ -739,7 +258,8 @@ export async function spliceAntigravityDbErrors(options: {
     ) {
       return window;
     }
-    const cursorMatch = readAntigravityDbErrorSteps({
+    const cursorMatch = await readAntigravityDbErrorSteps({
+      workerHost: options.workerHost,
       scope,
       conversationId,
       afterStep: cursorStep - 1,
@@ -759,7 +279,8 @@ export async function spliceAntigravityDbErrors(options: {
       ...(latest.stepGaps ?? []),
       [latest.last.step, cursorStep],
     ];
-    const dbErrors = readAntigravityDbErrorSteps({
+    const dbErrors = await readAntigravityDbErrorSteps({
+      workerHost: options.workerHost,
       scope,
       conversationId,
       ranges,
@@ -833,11 +354,14 @@ export async function spliceAntigravityDbErrors(options: {
   if (ranges.length === 0) return window;
 
   const seen = new Set(window.messages.map((m) => m.uuid));
-  const dbErrors = readAntigravityDbErrorSteps({
-    scope,
-    conversationId,
-    ranges,
-  }).filter(
+  const dbErrors = (
+    await readAntigravityDbErrorSteps({
+      workerHost: options.workerHost,
+      scope,
+      conversationId,
+      ranges,
+    })
+  ).filter(
     (row) => !seen.has(antigravityStepMessageId(conversationId, row.step)),
   );
   if (dbErrors.length === 0) return window;
@@ -900,16 +424,17 @@ export async function publishUnloggedAntigravityTurnErrors(
     live.boundary.step,
     lastLoggedStep,
   );
-  const dbErrors = options?.requireTerminalStep
-    ? (() => {
-        const latest = readAntigravityLatestStepError(scope, sessionId);
-        return latest && latest.step > afterStep ? [latest] : [];
-      })()
-    : readAntigravityDbErrorSteps({
-        scope,
-        conversationId: sessionId,
-        afterStep,
-      });
+  let dbErrors: AntigravityDbErrorStep[];
+  if (options?.requireTerminalStep) {
+    const latest = await readAntigravityLatestStepError(scope, sessionId);
+    dbErrors = latest && latest.step > afterStep ? [latest] : [];
+  } else {
+    dbErrors = await readAntigravityDbErrorSteps({
+      scope,
+      conversationId: sessionId,
+      afterStep,
+    });
+  }
   for (const row of dbErrors) {
     const message = antigravityDbErrorMessage(sessionId, row) as SDKMessage;
     if (

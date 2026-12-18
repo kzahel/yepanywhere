@@ -779,9 +779,14 @@ describe("Antigravity durable child relationships", () => {
     ];
     const reader = new AntigravitySummariesReader(f.dbPath);
     try {
-      const snap = reader.readRelationshipSnapshot([PARENT_ID], missing, {
-        maxSeeds: 256,
-      });
+      const snap = await reader.readRelationshipSnapshotAsync(
+        [PARENT_ID],
+        missing,
+        {
+          maxSeeds: 256,
+        },
+      );
+      if (!snap) throw new Error("Unexpected scope mismatch");
       expect(snap.truncated).toBe(true);
       const ids = snap.rows.map((r) => r.conversation_id);
       expect(ids).toContain(PARENT_ID);

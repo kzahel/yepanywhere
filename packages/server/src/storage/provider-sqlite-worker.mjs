@@ -1,6 +1,6 @@
 /**
  * Dedicated worker thread for read-only provider-owned SQLite databases
- * (Antigravity `conversation_summaries.db`, Codex `state_5.sqlite` /
+ * (Antigravity summaries and conversation databases, Codex `state_5.sqlite` /
  * `thread_history_1.sqlite`, OpenCode `opencode.db`).
  *
  * Provider databases sit wherever the provider puts them (frequently on NFS
@@ -18,6 +18,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
 
 const MAX_OPEN_HANDLES = 16;
@@ -37,14 +38,17 @@ function loadReadOnlyDriver() {
   driverLoaded = true;
   try {
     if (process.versions.bun) {
-      const { Database } = requireBuiltin("bun:sqlite");
+      const { Database, constants } = requireBuiltin("bun:sqlite");
       if (typeof Database === "function") {
-        cachedDriver = (filePath) =>
-          new Database(filePath, {
-            create: false,
-            strict: true,
-            readonly: true,
-          });
+        // Bun treats a file: URI as a literal filename without SQLITE_OPEN_URI.
+        // Enable URI parsing only for the worker-built immutable target.
+        cachedDriver = (filePath, immutable) =>
+          new Database(
+            filePath,
+            immutable
+              ? constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI
+              : { create: false, strict: true, readonly: true },
+          );
         return cachedDriver;
       }
     }
@@ -126,7 +130,13 @@ function getStatement(entry, sql) {
   return stmt;
 }
 
-function openEntry(physicalPath, requestedPath, stamp, keepOpen) {
+function openEntry(
+  physicalPath,
+  requestedPath,
+  stamp,
+  keepOpen,
+  immutable = false,
+) {
   if (keepOpen) {
     const existing = handles.get(physicalPath);
     if (existing && existing.stamp === stamp) {
@@ -143,7 +153,12 @@ function openEntry(physicalPath, requestedPath, stamp, keepOpen) {
   if (!openReadOnly) {
     throw new Error("SQLite is unavailable");
   }
-  const db = openReadOnly(physicalPath);
+  const db = openReadOnly(
+    immutable
+      ? `${pathToFileURL(physicalPath).href}?immutable=1`
+      : physicalPath,
+    immutable,
+  );
   const entry = {
     db,
     stamp,
@@ -217,7 +232,10 @@ function runSingleQuery(req) {
         return { unavailable: true };
       }
     }
-    return { unavailable: false, value, stamp };
+    const source = req.verifyPath
+      ? JSON.stringify([physicalPath, before.dev, before.ino])
+      : undefined;
+    return { unavailable: false, value, stamp, source };
   } finally {
     if (ephemeral) closeEntry(entry);
   }
@@ -294,11 +312,11 @@ function assertInStoreSync(storeDir, filePath, required) {
   }
   const expectedName = basename(filePath);
   if (dirname(physical) !== storeDir || basename(physical) !== expectedName) {
-    throw new Error("Antigravity summaries database escapes its native store");
+    throw new Error("Antigravity database escapes its native store");
   }
   const info = statSync(physical);
   if (!info.isFile()) {
-    throw new Error("Invalid Antigravity summaries database file");
+    throw new Error("Invalid Antigravity database file");
   }
   return info;
 }
@@ -696,6 +714,530 @@ function handleAntigravityReadRelationshipSnapshot(req) {
   }
 }
 
+function readChildStatuses(entry, columns, childIds) {
+  if (!columns.has("conversation_id")) return undefined;
+  const parentCol = columns.has("parent_conversation_id")
+    ? "CASE WHEN length(parent_conversation_id) <= 256 THEN parent_conversation_id ELSE NULL END AS parent_conversation_id"
+    : "NULL AS parent_conversation_id";
+  const statusCol = columns.has("status")
+    ? "CASE WHEN length(status) <= 128 THEN status ELSE NULL END AS status"
+    : "NULL AS status";
+  const idleCol = columns.has("not_fully_idle")
+    ? "not_fully_idle"
+    : "0 AS not_fully_idle";
+  const killedCol = columns.has("killed") ? "killed" : "0 AS killed";
+  const modifiedCol = columns.has("last_modified_time")
+    ? "substr(last_modified_time, 1, 128) AS last_modified_time"
+    : "NULL AS last_modified_time";
+  const sql = `SELECT conversation_id, ${parentCol}, ${statusCol}, ${idleCol}, ${killedCol}, ${modifiedCol}
+        FROM conversation_summaries
+        WHERE conversation_id IN (SELECT value FROM json_each(?))`;
+
+  return getStatement(entry, sql).all(JSON.stringify([...new Set(childIds)]));
+}
+
+function planUsesActiveChildrenIndex(entry, indexedSql, parentId, limit) {
+  try {
+    const plan = getStatement(entry, `EXPLAIN QUERY PLAN ${indexedSql}`).all(
+      parentId,
+      limit,
+    );
+    const details = plan
+      .map((row) => (typeof row.detail === "string" ? row.detail : ""))
+      .filter(Boolean);
+    // Require an index search that explicitly constrains `parent_conversation_id=`
+    // so a status-only or other-column index cannot bypass the unindexed scan cap.
+    const usesParentIndex = details.some((detail) =>
+      /\bSEARCH conversation_summaries USING (?:COVERING )?INDEX\b[^(\n]*\([^)\n]*\bparent_conversation_id\s*=/i.test(
+        detail,
+      ),
+    );
+    const scansTable = details.some((detail) =>
+      /\bSCAN conversation_summaries\b/i.test(detail),
+    );
+    return usesParentIndex && !scansTable;
+  } catch {
+    return false;
+  }
+}
+
+function readActiveDirectChildren(entry, stamp, parentId, options) {
+  const {
+    limit = 64,
+    maxScanRows = ANTIGRAVITY_RELATIONSHIP_MAX_SCAN_ROWS,
+    afterRowId = 0,
+  } = options;
+  const version = getStatement(entry, "PRAGMA data_version").get()
+    ?.data_version;
+  const versionKey = `${stamp}#${version}`;
+  if (options.knownCompletedVersion === versionKey)
+    return { versionKey, skippedUnchanged: true };
+  const columns = readAntigravityColumns(entry);
+  if (!columns.has("conversation_id") || !columns.has("parent_conversation_id"))
+    return undefined;
+  const titleCol = columns.has("title")
+    ? "CASE WHEN length(title) <= 512 THEN title ELSE substr(title, 1, 512) END AS title"
+    : "NULL AS title";
+  const agentCol = columns.has("agent_name")
+    ? "CASE WHEN length(agent_name) <= 128 THEN agent_name ELSE NULL END AS agent_name"
+    : "NULL AS agent_name";
+  const statusCol = columns.has("status")
+    ? "CASE WHEN length(status) <= 128 THEN status ELSE NULL END AS status"
+    : "NULL AS status";
+  const idleCol = columns.has("not_fully_idle")
+    ? "not_fully_idle"
+    : "0 AS not_fully_idle";
+  const killedCol = columns.has("killed") ? "killed" : "0 AS killed";
+  const runningPredicate = columns.has("status")
+    ? columns.has("not_fully_idle")
+      ? "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle = 1)"
+      : "status = 'CASCADE_RUN_STATUS_RUNNING'"
+    : columns.has("not_fully_idle")
+      ? "not_fully_idle = 1"
+      : "0";
+  const alivePredicate = columns.has("killed")
+    ? "(killed IS NULL OR killed = 0)"
+    : "1";
+  const indexedSql = `SELECT conversation_id, ${titleCol}, ${agentCol}, ${statusCol}, ${idleCol}, ${killedCol}
+        FROM conversation_summaries
+        WHERE parent_conversation_id = ?
+          AND ${alivePredicate}
+          AND ${runningPredicate}
+        ORDER BY conversation_id ASC
+        LIMIT ?`;
+
+  if (planUsesActiveChildrenIndex(entry, indexedSql, parentId, limit)) {
+    return {
+      versionKey,
+      rows: getStatement(entry, indexedSql).all(parentId, limit),
+    };
+  }
+  // Bound source rows examined per probe using a rowid cursor so
+  // unindexed schemas neither scan an unbounded table nor permanently
+  // miss running children past `maxScanRows`.
+  const boundedSql = `WITH bounded AS MATERIALIZED (
+          SELECT rowid AS _rowid, conversation_id, parent_conversation_id, ${titleCol}, ${agentCol}, ${statusCol}, ${idleCol}, ${killedCol}
+          FROM conversation_summaries
+          WHERE rowid > ?
+          ORDER BY rowid ASC
+          LIMIT ?
+        )
+        SELECT conversation_id, title, agent_name, status, not_fully_idle, killed, 0 AS _is_meta, 0 AS _has_more, 0 AS _last_rowid
+        FROM (
+          SELECT conversation_id, title, agent_name, status, not_fully_idle, killed
+          FROM bounded
+          WHERE parent_conversation_id = ?
+            AND ${alivePredicate}
+            AND ${runningPredicate}
+          ORDER BY conversation_id ASC
+          LIMIT ?
+        )
+        UNION ALL
+        SELECT
+          NULL, NULL, NULL, NULL, 0, 0,
+          1 AS _is_meta,
+          CASE
+            WHEN (SELECT COUNT(*) FROM bounded) = ?
+              AND EXISTS (SELECT 1 FROM conversation_summaries WHERE rowid > (SELECT MAX(_rowid) FROM bounded))
+            THEN 1 ELSE 0
+          END AS _has_more,
+          COALESCE((SELECT MAX(_rowid) FROM bounded), 0) AS _last_rowid`;
+
+  const rows = getStatement(entry, boundedSql).all(
+    afterRowId,
+    maxScanRows,
+    parentId,
+    limit,
+    maxScanRows,
+  );
+  const meta = rows.pop();
+  const nextCursorRowId =
+    meta?._is_meta === 1 &&
+    meta._has_more === 1 &&
+    meta._last_rowid > afterRowId
+      ? meta._last_rowid
+      : undefined;
+  return { versionKey, rows, nextCursorRowId };
+}
+
+function handleTrackerRead(req) {
+  const { entry, fileStateStamp } = openAntigravityEntry(
+    req.databasePath,
+    true,
+  );
+  if (req.op === "antigravity.readActiveDirectChildren") {
+    return readActiveDirectChildren(
+      entry,
+      fileStateStamp,
+      req.parentId,
+      req.options,
+    );
+  }
+  const columns = readAntigravityColumns(entry);
+  if (req.op === "antigravity.readChildStatuses") {
+    return readChildStatuses(entry, columns, req.childIds);
+  }
+  return (
+    columns.has("status") &&
+    columns.has("not_fully_idle") &&
+    columns.has("last_modified_time")
+  );
+}
+
+const STEP_TYPE_ERROR_MESSAGE = 17;
+const MAX_STEP_PAYLOAD_BYTES = 1024 * 1024;
+const MAX_METADATA_BYTES = 64 * 1024;
+const MAX_ERROR_STRING_BYTES = 8 * 1024;
+
+/** Reasonable UTC epoch bounds (2000-01-01 to 2100-01-01) for protobuf Timestamps. */
+const MIN_TIMESTAMP_SECONDS = 946_684_800;
+const MAX_TIMESTAMP_SECONDS = 4_102_444_800;
+
+function readVarint(bytes, offset, end) {
+  let value = 0n;
+  let shift = 0n;
+  let pos = offset;
+  for (let i = 0; i < 10; i++) {
+    if (pos >= end) return undefined;
+    const byte = bytes[pos++];
+    value |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { value, next: pos };
+    shift += 7n;
+  }
+  return undefined;
+}
+
+function walkProtobufFields(bytes, start, end, visit) {
+  let pos = start;
+  while (pos < end) {
+    const tag = readVarint(bytes, pos, end);
+    if (!tag) return;
+    pos = tag.next;
+    const fieldNumber = Number(tag.value >> 3n);
+    const wireType = Number(tag.value & 7n);
+    if (!Number.isSafeInteger(fieldNumber) || fieldNumber <= 0) return;
+    if (wireType === 0) {
+      const value = readVarint(bytes, pos, end);
+      if (!value) return;
+      pos = value.next;
+      visit(fieldNumber, 0, value.value);
+    } else if (wireType === 1) {
+      if (pos + 8 > end) return;
+      pos += 8;
+    } else if (wireType === 2) {
+      const len = readVarint(bytes, pos, end);
+      if (!len || len.value > BigInt(end - len.next)) return;
+      const byteLen = Number(len.value);
+      pos = len.next;
+      visit(fieldNumber, 2, bytes.subarray(pos, pos + byteLen));
+      pos += byteLen;
+    } else if (wireType === 5) {
+      if (pos + 4 > end) return;
+      pos += 4;
+    } else {
+      return;
+    }
+  }
+}
+
+function toSafeInt(value) {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+  return Number(value);
+}
+
+function decodeUtf8Bounded(bytes) {
+  if (bytes.byteLength === 0) return undefined;
+  let end = bytes.byteLength;
+  if (end > MAX_ERROR_STRING_BYTES) {
+    end = MAX_ERROR_STRING_BYTES;
+    // Back out of any multi-byte UTF-8 sequence straddling the byte limit.
+    while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  }
+  if (end === 0) return undefined;
+  const slice = end < bytes.byteLength ? bytes.subarray(0, end) : bytes;
+  const text = Buffer.from(
+    slice.buffer,
+    slice.byteOffset,
+    slice.byteLength,
+  ).toString("utf8");
+  const trimmed = text.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function decodeProtobufTimestamp(bytes) {
+  let seconds;
+  let nanos = 0;
+  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (wireType !== 0 || typeof value !== "bigint") return;
+    if (field === 1) seconds = toSafeInt(value);
+    else if (field === 2) {
+      const parsed = toSafeInt(value);
+      if (parsed !== undefined && parsed >= 0 && parsed < 1_000_000_000) {
+        nanos = parsed;
+      }
+    }
+  });
+  if (
+    seconds === undefined ||
+    seconds < MIN_TIMESTAMP_SECONDS ||
+    seconds > MAX_TIMESTAMP_SECONDS
+  ) {
+    return undefined;
+  }
+  const ms = seconds * 1000 + Math.floor(nanos / 1_000_000);
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+function decodeMetadataTimestamp(bytes) {
+  let timestamp;
+  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (field === 1 && wireType === 2 && value instanceof Uint8Array) {
+      timestamp ??= decodeProtobufTimestamp(value);
+    }
+  });
+  return timestamp;
+}
+
+function readValidHttpStatus(value) {
+  if (typeof value === "bigint") {
+    const num = toSafeInt(value);
+    return num !== undefined && num >= 100 && num <= 599 ? num : undefined;
+  }
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 100 &&
+    value <= 599
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+function readCleanString(value) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractRpcDetailFields(detail, out) {
+  if (!detail || typeof detail !== "object") return;
+  out.rpcReason ??= readCleanString(detail.reason);
+  const metadata = detail.metadata;
+  if (metadata && typeof metadata === "object") {
+    const resetTs = readCleanString(metadata.quotaResetTimeStamp);
+    if (resetTs && !Number.isNaN(Date.parse(resetTs))) {
+      out.quotaResetAt ??= resetTs;
+    }
+    out.quotaResetDelay ??= readCleanString(metadata.quotaResetDelay);
+  }
+}
+
+function decodeErrorDetails(bytes) {
+  let shortMsg;
+  let fullMsg;
+  let altMsg;
+  let rawJsonBody;
+  let httpStatus;
+  let rpcStatus;
+  const rpcMeta = {};
+
+  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (field === 7 && wireType === 0) {
+      httpStatus ??= readValidHttpStatus(value);
+      return;
+    }
+    if (wireType !== 2 || !(value instanceof Uint8Array)) return;
+    if (field === 1) shortMsg ??= decodeUtf8Bounded(value);
+    else if (field === 2) fullMsg ??= decodeUtf8Bounded(value);
+    else if (field === 5) rawJsonBody ??= decodeUtf8Bounded(value);
+    else if (field === 9) altMsg ??= decodeUtf8Bounded(value);
+    else if (field === 10) {
+      const detailJson = decodeUtf8Bounded(value);
+      if (detailJson) {
+        try {
+          extractRpcDetailFields(JSON.parse(detailJson), rpcMeta);
+        } catch {
+          // Ignore malformed detail entries.
+        }
+      }
+    }
+  });
+
+  if (rawJsonBody) {
+    try {
+      const parsed = JSON.parse(rawJsonBody);
+      const errObj = parsed?.error;
+      if (errObj && typeof errObj === "object") {
+        httpStatus ??= readValidHttpStatus(errObj.code);
+        rpcStatus ??= readCleanString(errObj.status);
+        if (Array.isArray(errObj.details)) {
+          for (const detail of errObj.details) {
+            extractRpcDetailFields(detail, rpcMeta);
+          }
+        }
+      }
+    } catch {
+      // Ignore non-JSON response bodies.
+    }
+  }
+
+  const error = fullMsg ?? shortMsg ?? altMsg;
+  if (!error) return undefined;
+  return {
+    error,
+    ...(shortMsg ? { shortMessage: shortMsg } : {}),
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    ...(rpcStatus ? { rpcStatus } : {}),
+    ...(rpcMeta.rpcReason ? { rpcReason: rpcMeta.rpcReason } : {}),
+    ...(rpcMeta.quotaResetAt ? { quotaResetAt: rpcMeta.quotaResetAt } : {}),
+    ...(rpcMeta.quotaResetDelay
+      ? { quotaResetDelay: rpcMeta.quotaResetDelay }
+      : {}),
+  };
+}
+
+function decodeErrorMessageContainer(bytes) {
+  let details;
+  walkProtobufFields(bytes, 0, bytes.byteLength, (field, wireType, value) => {
+    if (field === 3 && wireType === 2 && value instanceof Uint8Array) {
+      details ??= decodeErrorDetails(value);
+    }
+  });
+  return details;
+}
+
+/**
+ * Decode a `step_type = 17` (`ERROR_MESSAGE`) `step_payload` protobuf blob
+ * (with optional `metadata` column fallback for the timestamp). Never throws.
+ */
+function decodeAntigravityErrorStepPayload(stepPayload, metadata) {
+  if (
+    !(stepPayload instanceof Uint8Array) ||
+    stepPayload.byteLength === 0 ||
+    stepPayload.byteLength > MAX_STEP_PAYLOAD_BYTES
+  ) {
+    return undefined;
+  }
+  let mismatchedType = false;
+  let timestamp;
+  let details;
+  walkProtobufFields(
+    stepPayload,
+    0,
+    stepPayload.byteLength,
+    (field, wireType, value) => {
+      if (field === 1 && wireType === 0 && typeof value === "bigint") {
+        if (value !== BigInt(STEP_TYPE_ERROR_MESSAGE)) mismatchedType = true;
+      } else if (field === 5 && wireType === 2 && value instanceof Uint8Array) {
+        timestamp ??= decodeMetadataTimestamp(value);
+      } else if (
+        field === 24 &&
+        wireType === 2 &&
+        value instanceof Uint8Array
+      ) {
+        details ??= decodeErrorMessageContainer(value);
+      }
+    },
+  );
+  if (mismatchedType || !details) return undefined;
+  if (
+    !timestamp &&
+    metadata instanceof Uint8Array &&
+    metadata.byteLength > 0 &&
+    metadata.byteLength <= MAX_METADATA_BYTES
+  ) {
+    timestamp = decodeMetadataTimestamp(metadata);
+  }
+  return {
+    ...details,
+    ...(timestamp ? { timestamp } : {}),
+  };
+}
+
+function decodeErrorRow(row) {
+  if (!row || !Number.isSafeInteger(row.idx) || row.idx < 0) return undefined;
+  const decoded = decodeAntigravityErrorStepPayload(
+    row.step_payload,
+    row.metadata,
+  );
+  return decoded ? { step: row.idx, ...decoded } : undefined;
+}
+
+// Keep raw protobuf blobs (up to 1 MiB per row) and decoding inside the worker.
+function readAntigravityErrors(req) {
+  const latest = req.op === "antigravity.latestError";
+  const missing = latest ? undefined : [];
+  let path, immutable;
+  try {
+    const scope = realpathSync(req.scope);
+    if (scope !== req.scope) return missing;
+    path = join(scope, `${req.conversationId}.db`);
+    if (!assertInStoreSync(scope, path, false)) return missing;
+    const wal = assertInStoreSync(scope, `${path}-wal`, false);
+    const shm = assertInStoreSync(scope, `${path}-shm`, false);
+    // A normal read-only open can still create missing sidecars. Immutable
+    // ignores WAL frames, so use it only when the live pair is absent.
+    immutable = !(wal && shm);
+  } catch {
+    return missing;
+  }
+  const { entry } = openEntry(path, path, undefined, false, immutable);
+  try {
+    if (latest) {
+      const row = getStatement(
+        entry,
+        `SELECT idx, step_type,
+           CASE WHEN step_type = ? AND length(step_payload) <= ? THEN step_payload END AS step_payload,
+           CASE WHEN step_type = ? AND length(metadata) <= ? THEN metadata END AS metadata
+         FROM steps ORDER BY idx DESC LIMIT 1`,
+      ).get(
+        STEP_TYPE_ERROR_MESSAGE,
+        MAX_STEP_PAYLOAD_BYTES,
+        STEP_TYPE_ERROR_MESSAGE,
+        MAX_METADATA_BYTES,
+      );
+      return row?.step_type === STEP_TYPE_ERROR_MESSAGE
+        ? decodeErrorRow(row)
+        : undefined;
+    }
+
+    const stmt = getStatement(
+      entry,
+      `SELECT idx, step_payload,
+         CASE WHEN length(metadata) <= ? THEN metadata END AS metadata
+       FROM steps
+       WHERE step_type = ? AND idx > ? AND idx < ?
+         AND step_payload IS NOT NULL AND length(step_payload) <= ?
+       ORDER BY idx ASC LIMIT ?`,
+    );
+    const errors = new Map();
+    entry.db.exec("BEGIN");
+    for (const [start, end] of req.ranges) {
+      if (errors.size >= 256) break;
+      const rows = stmt.all(
+        MAX_METADATA_BYTES,
+        STEP_TYPE_ERROR_MESSAGE,
+        start,
+        end,
+        MAX_STEP_PAYLOAD_BYTES,
+        Math.min(req.limit, 256 - errors.size),
+      );
+      for (const row of rows) {
+        if (errors.has(row.idx)) continue;
+        const decoded = decodeErrorRow(row);
+        if (decoded) errors.set(row.idx, decoded);
+      }
+    }
+    entry.db.exec("COMMIT");
+    return [...errors.values()];
+  } finally {
+    // Ephemeral even on failure. Closing also rolls back a failed read.
+    closeEntry(entry);
+  }
+}
+
 function handleRequest(req) {
   switch (req.op) {
     case "closePath":
@@ -708,6 +1250,13 @@ function handleRequest(req) {
       return runSingleQuery(req);
     case "batchQuery":
       return runBatchQuery(req);
+    case "antigravity.errorRanges":
+    case "antigravity.latestError":
+      return readAntigravityErrors(req);
+    case "antigravity.supportsRootSettlement":
+    case "antigravity.readChildStatuses":
+    case "antigravity.readActiveDirectChildren":
+      return handleTrackerRead(req);
     case "antigravity.readRow":
       return handleAntigravityReadRow(req);
     case "antigravity.readAllRows":

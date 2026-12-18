@@ -344,10 +344,11 @@ describe.each(providers.filter(supportsNativeChildScenario))(
       if (isCodex(provider)) {
         const nativeIndex = await openCodexSpawnIndex(
           f.environment.CODEX_SESSIONS_DIR!,
+          f.nativeId(),
         );
         expect(nativeIndex).toBeDefined();
         try {
-          expect(nativeIndex!.read(f.nativeId())).toContainEqual(
+          expect(nativeIndex!.rows).toContainEqual(
             expect.objectContaining({
               parentId: f.nativeId(),
               childId,

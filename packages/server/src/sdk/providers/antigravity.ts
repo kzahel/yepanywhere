@@ -915,31 +915,13 @@ export class AntigravityProvider implements AgentProvider {
         signal,
         background,
         isInTurn: () => !!foregroundUpdate,
+        isCompacting: () => compacting,
         publish,
         onProviderRetentionChange: options.onProviderRetentionChange,
       });
       await subagents.initialize(Boolean(options.resumeSessionId));
-      const reconcileRoot = (silent = false) => {
-        if (
-          foregroundUpdate ||
-          compacting ||
-          !background.needsSummaryObservation()
-        )
-          return;
-        const changed =
-          subagents?.supportsRootSettlement() === false
-            ? background.stopTrackingRoot()
-            : background.reconcileRoot(() => subagents?.readRootSummary());
-        if (!changed) return;
-        const notify = () => {
-          if (!signal.aborted) options.onProviderRetentionChange?.();
-        };
-        if (silent) queueMicrotask(notify);
-        else notify();
-      };
       controls.reconcileSubagents = (opts) => {
-        subagents?.reconcile(opts);
-        reconcileRoot(opts?.silent);
+        void subagents?.reconcile({ ...opts, root: true });
       };
       unobserveSummaries = options.observeAntigravitySummaries?.(
         namespace.storageScope,
@@ -950,11 +932,13 @@ export class AntigravityProvider implements AgentProvider {
             !background.needsSummaryObservation()
           )
             return;
-          subagents?.reconcile();
-          reconcileRoot();
+          void subagents?.reconcile({ root: true });
         },
       );
-      if (unobserveSummaries && subagents.supportsRootSettlement() !== false)
+      if (
+        unobserveSummaries &&
+        (await subagents.supportsRootSettlement()) !== false
+      )
         background.trackRoot();
       controls.compact = async (argument) => {
         if (compacting || foregroundUpdate || inputHeld())
@@ -996,7 +980,7 @@ export class AntigravityProvider implements AgentProvider {
           compacting = false;
           sampler.settle();
           runtime.endingTurn();
-          reconcileRoot();
+          void subagents?.reconcile({ root: true });
           changed();
         }
       };
@@ -1070,8 +1054,10 @@ export class AntigravityProvider implements AgentProvider {
               undefined,
             );
           }
-          subagents?.reconcile({ inTurn: false });
-          if (update.sessionUpdate === "usage_update") reconcileRoot();
+          void subagents?.reconcile({
+            inTurn: false,
+            root: update.sessionUpdate === "usage_update",
+          });
         }
       };
       let nextInput: Awaited<ReturnType<typeof input.next>> | undefined;
@@ -1354,8 +1340,7 @@ export class AntigravityProvider implements AgentProvider {
         await checkpoint?.settle(publish);
         while (updates.length) yield updates.shift()!;
         background.foregroundSettled(failure ? undefined : promptStartedAt);
-        subagents.reconcile({ inTurn: false });
-        reconcileRoot();
+        await subagents.reconcile({ inTurn: false, root: true });
         const last = transcript.close();
         if (last) {
           publish(last, activeTurnModel);
