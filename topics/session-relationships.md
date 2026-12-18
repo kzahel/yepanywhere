@@ -565,6 +565,37 @@ transcript/mapping reads while structural acquisition remains header-only.
 Per-child structural versions avoid rewriting unrelated siblings for an anchor
 change; activity alone changes neither evidence nor metadata events.
 
+### Creator ids on session summaries
+
+Session summaries can carry an optional `createdBySessionId`. It lets the
+sidebar and session page nest or list API-created sessions without one
+relationship request per row. Retained global session pages, sidebar snapshots,
+the non-retained global list fallback, session detail and `/metadata` all
+supply it. It is the canonical YA id of the session's creator. That creator
+must be a session on this same server, joined by an accepted incoming
+`created_session` edge with active `local-authenticated` evidence. A peer's
+session id is never presented in the local namespace. When two or more
+creators qualify, the field is withheld rather than guessed. Self-edges and
+non-YA ids never qualify.
+
+The field follows the operator boundary above. Only a superuser principal
+receives it. Limited users, public-share captures and older servers omit it,
+so absence means unknown, not "no creator". Each list page reads its
+creators in one batch, as SQL only. That batch uses the store's lazy bulk
+incoming-page and evidence statements, over up to 64 anchors per read. It adds
+no provider reads, identity adoption or receipts. A failed read omits the field
+and does not fail the summary. The value is not stored in retained collection
+rows; it is attached per request. Common admission commits the creator edge in
+the same transaction as the creation itself, so the first summary read after
+creation already includes it. Every bus event dirties live collection views,
+so no new invalidation event exists for this field.
+
+Clients treat the creator as immutable creation metadata. A row or event that
+omits the field never clears a known value, and the value follows session-id
+remaps like the parent and fork references do. API-created sessions nested by
+this field remain independent YA sessions. They do not become read-only
+provider children.
+
 ### Authorization
 
 Relationships describe causality, lineage and structure; they confer no grant,

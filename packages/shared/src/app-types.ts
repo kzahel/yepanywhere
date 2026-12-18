@@ -704,6 +704,15 @@ export interface AppSessionSummary
   parentSessionKind?: "btw-aside";
   /** Source session whose provider transcript was cloned or forked. */
   forkedFromSessionId?: string;
+  /**
+   * Canonical YA session id, on this same server, that created this session
+   * through an accepted durable `created_session` relationship (a launch-
+   * authenticated v0 creation). Operator provenance: absent when no such
+   * relationship is recorded, when the creator is a session on another
+   * server, when the creator is ambiguous, for limited users and public
+   * shares, and from older servers. Absence is not proof of no creator.
+   */
+  createdBySessionId?: string;
   /** Client-declared creation provenance; absent for older or external sessions. */
   creationProvenance?: SessionCreationProvenance;
   labels?: string[];
@@ -1254,6 +1263,7 @@ export function isAppSession(value: unknown): value is AppSession {
     "parentSessionId",
     "parentSessionKind",
     "forkedFromSessionId",
+    "createdBySessionId",
     "initialPrompt",
     "lastAgentText",
     "lastHumanTurnAt",

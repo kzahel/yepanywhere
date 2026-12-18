@@ -13,6 +13,7 @@ import {
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import { projectRelationshipBatch } from "./session-relationship-query.js";
+import { readCreatedSessionParents } from "./created-session-parent-read.js";
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
@@ -153,6 +154,21 @@ export class ProviderChildRelationshipService {
     return this.acceptedMany([{ native, sessionId: publicParentId }]).get(
       publicParentId,
     );
+  }
+
+  /**
+   * Same profile SQL owner, other predicate: unique local `created_session`
+   * creators. Callers gate on readsCreatedSessionParents first. A failed read
+   * omits the optional field instead of failing the summary that carries it.
+   */
+  createdSessionParents(sessionIds: readonly string[]): Map<string, string> {
+    if (this.retired || !sessionIds.length) return new Map();
+    try {
+      return readCreatedSessionParents(this.index, this.serverId, sessionIds);
+    } catch (error) {
+      this.onError(error);
+      return new Map();
+    }
   }
 
   /** One bounded projection of selected parents; no provider I/O or retained row cache. */

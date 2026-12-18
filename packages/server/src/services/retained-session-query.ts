@@ -690,6 +690,7 @@ export class RetainedSessionQuery {
       | ReadonlyMap<string, ProviderChildSessionSummary[] | undefined>
       | undefined,
     forInbox = false,
+    creators?: ReadonlyMap<string, string>,
   ): GlobalSessionItem & { modelConfig?: InboxModelConfig } {
     const item = JSON.parse(row.item) as StoredCollectionItem;
     const modelConfig = item.inboxModelConfig;
@@ -702,13 +703,20 @@ export class RetainedSessionQuery {
       );
     const accepted = children?.get(item.id);
     if (accepted !== undefined) item.providerChildren = accepted;
+    const creator = creators?.get(item.id);
+    if (creator) item.createdBySessionId = creator;
     return forInbox && modelConfig ? { ...item, modelConfig } : item;
   }
+  /** `includeCreators` is the caller's principal decision; rows never store it. */
   private hydrateRows(
     rows: readonly CollectionStoredRow[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
     forInbox = false,
+    includeCreators = false,
   ) {
+    const creators = includeCreators
+      ? relationships?.createdSessionParents(rows.map((row) => row.id))
+      : undefined;
     const children = relationships?.acceptedMany(
       rows.flatMap((row) =>
         row.parent_json
@@ -721,7 +729,7 @@ export class RetainedSessionQuery {
           : [],
       ),
     );
-    return rows.map((row) => this.hydrate(row, children, forInbox));
+    return rows.map((row) => this.hydrate(row, children, forInbox, creators));
   }
   private async synchronizeSources(includeMetadata = false) {
     const state = await this.service.readState();
@@ -793,6 +801,7 @@ export class RetainedSessionQuery {
   private pageResult(
     query: CollectionPageQuery,
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
     const rows = this.sql.select({ ...query, limit: query.limit + 1 });
     const projects = new Map(this.names);
@@ -800,7 +809,12 @@ export class RetainedSessionQuery {
       projects.set(row.project_id, JSON.parse(row.name_json) as string);
     }
     return {
-      sessions: this.hydrateRows(rows.slice(0, query.limit), relationships),
+      sessions: this.hydrateRows(
+        rows.slice(0, query.limit),
+        relationships,
+        false,
+        includeCreators,
+      ),
       hasMore: rows.length > query.limit,
       stats: this.sql.stats(query.accessibleProjectIds),
       projects: [...projects]
@@ -841,13 +855,14 @@ export class RetainedSessionQuery {
   page(
     query: CollectionPageQuery,
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
     return this.runShared(
-      JSON.stringify(["page", query]),
+      JSON.stringify(["page", query, includeCreators]),
       relationships,
       async () => {
         await this.synchronize(Date.now());
-        return this.pageResult(query, relationships);
+        return this.pageResult(query, relationships, includeCreators);
       },
     );
   }
@@ -856,8 +871,14 @@ export class RetainedSessionQuery {
     limits: SidebarSessionLimits,
     accessibleProjectIds?: readonly string[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
-    const request = JSON.stringify(["sidebar", limits, accessibleProjectIds]);
+    const request = JSON.stringify([
+      "sidebar",
+      limits,
+      accessibleProjectIds,
+      includeCreators,
+    ]);
     return this.runShared(request, relationships, async () => {
       const start = performance.now();
       await this.synchronize(Date.now());
@@ -881,7 +902,12 @@ export class RetainedSessionQuery {
       }
       const selectedAt = performance.now();
       const snapshot: SidebarSessionSnapshot<GlobalSessionItem> = {
-        rows: this.hydrateRows([...selected.values()], relationships),
+        rows: this.hydrateRows(
+          [...selected.values()],
+          relationships,
+          false,
+          includeCreators,
+        ),
         windows,
         catalog: this.catalog(),
         nextTransitionAt: this.archiveTransition(accessibleProjectIds),

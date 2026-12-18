@@ -34,6 +34,7 @@ const REMAP_MERGE_GROUPS = {
     "parentSessionId",
     "parentSessionKind",
     "forkedFromSessionId",
+    "createdBySessionId",
     "creationProvenance",
     "labels",
     "inboxVisibility",
@@ -74,6 +75,7 @@ void _remapMergeCoversAllRecordFields;
 const SESSION_REFERENCE_FIELDS = [
   "parentSessionId",
   "forkedFromSessionId",
+  "createdBySessionId",
 ] as const satisfies readonly (keyof SessionCollectionRecord)[];
 
 /**

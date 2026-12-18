@@ -1,4 +1,6 @@
 import type { Hono } from "hono";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import {
   type ProviderName,
   type SessionMetadataResponse,
@@ -410,6 +412,11 @@ export function registerSessionDetailSubresourceRoutes(
         lastSeenAt,
         hasUnread,
         ...(providerChildren ? { providerChildren } : {}),
+        ...createdSessionParentField(
+          deps.providerChildRelationships,
+          principalFor(c),
+          sessionId,
+        ),
       },
       ownership,
       processState:

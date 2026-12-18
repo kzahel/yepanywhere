@@ -49,6 +49,11 @@ export interface GlobalSessionItem
   parentSessionKind?: "btw-aside";
   /** Source session whose provider transcript was cloned or forked. */
   forkedFromSessionId?: string;
+  /**
+   * Local session whose durable `created_session` relationship created this
+   * one. Operator-only and absent on older servers; absence is not proof.
+   */
+  createdBySessionId?: AppSessionSummary["createdBySessionId"];
   /** Iterations a running `/clearloop` still has to do; absent when none runs. */
   clearloop?: SessionClearloopBadge;
   /** Initial prompt text accepted by YA for new-session recovery/copy. */

@@ -27,6 +27,21 @@ export function isFreshObservation(
   return observation.observedAt >= (recordObservedAt ?? NO_OBSERVATION);
 }
 
+/** Related-session metadata that rows and events carry under the same names. */
+export function sessionRelationMetadataFields(source: {
+  parentSessionId?: string | null;
+  parentSessionKind?: "btw-aside" | null;
+  forkedFromSessionId?: string | null;
+  createdBySessionId?: string;
+}) {
+  return {
+    parentSessionId: source.parentSessionId,
+    parentSessionKind: source.parentSessionKind,
+    forkedFromSessionId: source.forkedFromSessionId,
+    createdBySessionId: source.createdBySessionId,
+  };
+}
+
 export function canApplyObservedField<T>(
   currentValue: T | undefined,
   nextValue: T | undefined,
@@ -117,6 +132,7 @@ export function withMetadataFields(
     parentSessionId?: string | null;
     parentSessionKind?: "btw-aside" | null;
     forkedFromSessionId?: string | null;
+    createdBySessionId?: string;
     creationProvenance?: GlobalSessionItem["creationProvenance"];
     clearloop?: SessionClearloopBadge | null;
     executor?: string;
@@ -206,6 +222,11 @@ export function withMetadataFields(
           )
         ? { forkedFromSessionId: fields.forkedFromSessionId }
         : {}),
+    // A durable creator never changes, and omission (an unauthorized or older
+    // server projection) is unknown rather than a clear.
+    ...(fields.createdBySessionId
+      ? { createdBySessionId: fields.createdBySessionId }
+      : {}),
     ...(canApplyObservedField(
       record.creationProvenance,
       fields.creationProvenance,

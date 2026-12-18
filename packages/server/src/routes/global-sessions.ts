@@ -49,6 +49,11 @@ import type { ProjectScanner } from "../projects/scanner.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
 import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import {
+  readsCreatedSessionParents,
+  withCreatedSessionParents,
+} from "../sessions/created-session-parent-read.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
@@ -156,6 +161,8 @@ export interface GlobalSessionItem {
   parentSessionKind?: "btw-aside";
   /** Source session whose provider transcript was cloned or forked. */
   forkedFromSessionId?: string;
+  /** Unique local `created_session` creator; operator-only, see AppSessionSummary. */
+  createdBySessionId?: string;
   creationProvenance?: SessionCreationProvenance;
   labels?: string[];
   inboxVisibility?: SessionInboxVisibility;
@@ -615,6 +622,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       limits,
       accessibleProjectIdsForRequest(c),
       deps.providerChildRelationships,
+      readsCreatedSessionParents(principalFor(c)),
     );
     const serialize = performance.now();
     const response = c.body(sharedJsonBody(snapshot), 200, JSON_HEADERS);
@@ -668,6 +676,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
               accessibleProjectIds,
             },
             deps.providerChildRelationships,
+            readsCreatedSessionParents(principalFor(c)),
           ),
         ),
         200,
@@ -694,20 +703,27 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       return c.json(unchanged);
     }
 
-    return c.json(
-      await readCollection({
-        filterProjectId,
-        searchQuery,
-        afterCursor,
-        includeArchived,
-        starredOnly,
-        categorizedOnly,
-        includeStats,
-        limit,
-        accessibleProjectIds,
-        generation,
-      }),
-    );
+    const walked = await readCollection({
+      filterProjectId,
+      searchQuery,
+      afterCursor,
+      includeArchived,
+      starredOnly,
+      categorizedOnly,
+      includeStats,
+      limit,
+      accessibleProjectIds,
+      generation,
+    });
+    // The shared walk is principal-neutral; creators attach per request.
+    return c.json({
+      ...walked,
+      sessions: withCreatedSessionParents(
+        walked.sessions,
+        deps.providerChildRelationships,
+        principalFor(c),
+      ),
+    });
   });
 
   /**

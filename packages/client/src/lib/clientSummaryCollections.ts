@@ -69,6 +69,8 @@ export interface SessionCollectionRecord {
   parentSessionId?: string;
   parentSessionKind?: "btw-aside";
   forkedFromSessionId?: string;
+  /** Immutable creator relationship; a row omitting it never clears it. */
+  createdBySessionId?: string;
   creationProvenance?: GlobalSessionItem["creationProvenance"];
   /**
    * Normalized session labels. `[]` is an observed clear and absent means

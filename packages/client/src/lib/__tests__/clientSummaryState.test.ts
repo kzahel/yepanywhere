@@ -2894,3 +2894,63 @@ it("does not let an older Inbox read settling after a clear restore labels or vi
     inboxVisibility: "default",
   });
 });
+
+it("keeps a durable creator through omitting rows, remaps and list projection", () => {
+  const query = { scope: "global-sessions" as const, limit: 50 };
+  const snapshot = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    sessions: GlobalSessionItem[],
+    observedAt: number,
+  ) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      { query, sessions, hasMore: false },
+      observedAt,
+    );
+  const remap = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    oldSessionId: string,
+    newSessionId: string,
+  ) =>
+    applySessionCollectionIdRemapped(state, {
+      type: "session-id-remapped",
+      oldSessionId,
+      newSessionId,
+      projectId: PROJECT_ID,
+      processId: "process-1",
+      provider: "claude",
+      timestamp: RECENT,
+    });
+  let state = snapshot(
+    createEmptyClientSummaryState(),
+    [
+      globalSession("temporary-parent"),
+      globalSession("temporary-child", {
+        createdBySessionId: "temporary-parent",
+      }),
+    ],
+    100,
+  );
+  // A fresher projection without the operator-only field is not a clear.
+  state = snapshot(
+    state,
+    [globalSession("temporary-parent"), globalSession("temporary-child")],
+    200,
+  );
+  // The creator follows its own remap, and the child's record survives its
+  // remap onto a canonical row that never observed the creator.
+  state = remap(state, "temporary-parent", "canonical-parent");
+  state = snapshot(state, [globalSession("canonical-child")], 300);
+  state = remap(state, "temporary-child", "canonical-child");
+
+  const record = selectSessionCollectionRecord(state, "canonical-child");
+  expect(record?.createdBySessionId).toBe("canonical-parent");
+  expect(sessionCollectionRecordToGlobalSessionItem(record!)).toMatchObject({
+    id: "canonical-child",
+    createdBySessionId: "canonical-parent",
+  });
+  expect(
+    selectSessionCollectionRecord(state, "canonical-parent")
+      ?.createdBySessionId,
+  ).toBeUndefined();
+});

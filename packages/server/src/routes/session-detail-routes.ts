@@ -1,3 +1,5 @@
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
 import {
@@ -768,6 +770,13 @@ export function registerSessionDetailRoute(
       ),
       sessionId,
     );
+    const createdBy = publicShare
+      ? {}
+      : createdSessionParentField(
+          deps.providerChildRelationships,
+          principalFor(c),
+          sessionId,
+        );
 
     const metadataMs = performance.now() - metadataStartMs;
 
@@ -908,6 +917,7 @@ export function registerSessionDetailRoute(
             effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
             contextUsage,
             ...(providerChildren ? { providerChildren } : {}),
+            ...createdBy,
           },
           messages: visibleProcessMessages,
           transcriptSnapshotUpdatedAt,
@@ -1413,6 +1423,7 @@ export function registerSessionDetailRoute(
         lastSeenAt,
         hasUnread,
         ...(providerChildren ? { providerChildren } : {}),
+        ...createdBy,
       },
       messages: session.messages,
       ...(loadedSession.transcriptComplete === false

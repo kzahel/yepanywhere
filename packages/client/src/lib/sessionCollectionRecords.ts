@@ -39,6 +39,7 @@ export function sessionCollectionRecordToGlobalSessionItem(
     parentSessionId: record.parentSessionId,
     parentSessionKind: record.parentSessionKind,
     forkedFromSessionId: record.forkedFromSessionId,
+    createdBySessionId: record.createdBySessionId,
     creationProvenance: record.creationProvenance,
     ...presentSessionLabelFields(record),
     clearloop: record.clearloop,
