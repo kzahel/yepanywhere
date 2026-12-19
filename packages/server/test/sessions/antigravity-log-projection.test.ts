@@ -379,6 +379,28 @@ describe("Antigravity log projection", () => {
       ],
     },
     {
+      name: "a cancel on 1.6.1: partial text ERROR with its error_code",
+      records: [
+        user(0, "C"),
+        planner(
+          1,
+          {
+            content: "PARTIAL ",
+            error: "context canceled by user",
+            error_code: 2,
+          },
+          "ERROR",
+        ),
+        user(2, "D"),
+      ],
+      expected: [
+        "step-0 user C",
+        "step-1:text assistant PARTIAL ",
+        "step-1:error error context canceled by user",
+        "step-2 user D",
+      ],
+    },
+    {
       name: "a cancel on 1.5.28: partial thinking/text/calls CANCELED, then next turn",
       records: [
         user(0, "C"),
@@ -602,6 +624,30 @@ describe("Antigravity log projection", () => {
       `${fields},"created_at":`,
     );
     expect(parseAntigravityLogHead(line)).toBeUndefined();
+  });
+
+  it("reads the timestamp after an error code (1.6.1)", () => {
+    const head = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"ERROR","error":"context canceled by user","error_code":2,"created_at":"${at}",`;
+    expect(parseAntigravityLogHead(head)).toMatchObject({
+      type: "PLANNER_RESPONSE",
+      createdAt: at,
+      error: "context canceled by user",
+    });
+    expect(antigravityUnreadableRecord(head, "invalid body")).toMatchObject({
+      createdAt: at,
+    });
+    for (const fields of [
+      '"error":"x","error_code":1.5',
+      '"error":"x","error_code":2,"error_code":3',
+    ])
+      expect(
+        parseAntigravityLogHead(
+          head.replace(
+            '"error":"context canceled by user","error_code":2',
+            fields,
+          ),
+        ),
+      ).toBeUndefined();
   });
 
   it("rejects an exit code in a non-GENERIC head", () => {

@@ -90,9 +90,16 @@ rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
 prompt answers at the reply, and wakes arrive in `background` as described
 under [vanilla execution](#vanilla-execution).
 
-The native test pin is 1.5.30 as of 2026-12-13. The floor stays at
+The native test pin is 1.6.1 as of 2026-12-19. The floor stays at
 1.5.13. The scripted macOS arm64 scenarios pass on 1.5.30, including
-comparison of the projected log with ACP replay.
+comparison of the projected log with ACP replay. On 2026-12-19 the Linux x64
+scenarios pass on 1.6.1 (82, with the app/v0, gap-repro and hosted-reload
+cases). The only drift found is an integer `error_code` after `error` in
+the log, e.g. on a canceled reply; YA's strict reader marked that record
+unreadable, which dropped the partial reply and merged the surrounding
+user rows, until the reader accepted the field
+([storage](antigravity-native-storage.md)). The ACP stream needed no
+change.
 
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or

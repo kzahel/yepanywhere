@@ -202,6 +202,7 @@ const SHAPES = new Map<string, Shape>([
         "thinking",
         "tool_calls",
         "error",
+        "error_code",
         ...TOKEN_KEYS,
       ],
     },
@@ -212,7 +213,7 @@ const SHAPES = new Map<string, Shape>([
       source: "MODEL",
       statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
       required: "content",
-      keys: ["error", "media", "exit_code"],
+      keys: ["error", "error_code", "media", "exit_code"],
     },
   ],
   [
@@ -234,7 +235,7 @@ const SHAPES = new Map<string, Shape>([
       source: "SYSTEM",
       statuses: ["DONE"],
       required: "error",
-      keys: ["content"],
+      keys: ["content", "error_code"],
     },
   ],
 ]);
@@ -336,7 +337,7 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
     if (
       (STRING_KEYS.has(key) && typeof value !== "string") ||
       (TOKEN_KEYS.includes(key) && typeof value !== "number") ||
-      (key === "exit_code" &&
+      ((key === "exit_code" || key === "error_code") &&
         (typeof value !== "number" || !Number.isSafeInteger(value))) ||
       (key === "media" && !Array.isArray(value)) ||
       (key === "tool_calls" && !Array.isArray(value))
@@ -453,10 +454,11 @@ export interface AntigravityLogHead {
 
 /**
  * Optional `error` and `exit_code` members follow `status` in either order,
- * then `created_at`. A long error can push the timestamp past the head.
+ * then `created_at`; `error_code` (1.6.1) directly follows `error`. A long
+ * error can push the timestamp past the head.
  */
 const HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"error":"((?:[^"\\]|\\.){0,256})"(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?)?(?:,"created_at":"([^"\\]{1,64})"(?=[,}]))?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"error":"((?:[^"\\]|\\.){0,256})"(?:,"error_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?)?(?:,"created_at":"([^"\\]{1,64})"(?=[,}]))?/;
 
 /** A record's leading fields, or undefined when they are not in that form. */
 export function parseAntigravityLogHead(
@@ -472,6 +474,7 @@ export function parseAntigravityLogHead(
     status,
     exitBefore,
     errorText,
+    errorCode,
     exitAfter,
     createdAt,
   ] = match;
@@ -486,6 +489,10 @@ export function parseAntigravityLogHead(
     !Number.isSafeInteger(step) ||
     (exitBefore !== undefined && exitAfter !== undefined) ||
     prefix.startsWith(',"exit_code":', match[0].length) ||
+    prefix.startsWith(',"error_code":', match[0].length) ||
+    (errorCode !== undefined &&
+      (!shape.keys.includes("error_code") ||
+        !Number.isSafeInteger(Number(errorCode)))) ||
     (exitCode !== undefined &&
       (!shape.keys.includes("exit_code") ||
         !Number.isSafeInteger(Number(exitCode))))
@@ -513,7 +520,7 @@ export function parseAntigravityLogHead(
  * they are in the observed order. Only `step_index` is required.
  */
 const UNREADABLE_HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}](?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?)?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}](?:"error_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?)?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
 
 /**
  * An unreadable line as a record that holds its place, from its first bytes

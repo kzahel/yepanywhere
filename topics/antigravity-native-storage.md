@@ -104,11 +104,11 @@ Every record has `step_index`, `type`, `source`, `status` and `created_at`.
 | `type` | `source` | Other fields | Records | `step_type` in the database |
 | --- | --- | --- | ---: | ---: |
 | `USER_INPUT` | `USER_EXPLICIT` | `content` | 9 | 14 |
-| `PLANNER_RESPONSE` | `MODEL` | `model`, token counts, and any of `content`, `thinking`, `tool_calls` | 348 | 15 |
-| `GENERIC` | `MODEL` | `content`, optional `error` and integer `exit_code` (`agy` 1.5.30 writes `exit_code` between `status` and `created_at`) | 778 | 132 |
+| `PLANNER_RESPONSE` | `MODEL` | `model`, token counts, and any of `content`, `thinking`, `tool_calls`; an `ERROR` record adds `error` and (`agy` 1.6.1) integer `error_code` | 348 | 15 |
+| `GENERIC` | `MODEL` | `content`, optional `error`, `error_code` and integer `exit_code` (`agy` 1.5.30 writes `exit_code` between `status` and `created_at`) | 778 | 132 |
 | `SYSTEM_MESSAGE` | `SYSTEM` | `content` | 133 | 101 |
 | `CHECKPOINT` | `SYSTEM` | `content`, token counts | 3 | 23 |
-| `ERROR_MESSAGE` | `SYSTEM` | `error`, sometimes `content` | 0 | 17 |
+| `ERROR_MESSAGE` | `SYSTEM` | `error`, sometimes `content` and `error_code` | 0 | 17 |
 
 The `step_type` column is inferred from equal counts and matching positions,
 not from decoding. The probes confirmed the pairing step by step on owned
@@ -783,7 +783,8 @@ users see. A window:
   512 bytes must begin `{"step_index":N,"source":…,"type":…,"status":…`
   with a source and status the type allows; anything else is unknown. A
   short `"error"` and a `GENERIC` record's `"exit_code"` can follow in
-  either order before `"created_at"`. An error too long for the head
+  either order before `"created_at"`; `"error_code"` (`agy` 1.6.1, e.g. 2
+  on a canceled `PLANNER_RESPONSE`) directly follows `"error"`. An error too long for the head
   (a native `GENERIC:ERROR` had 458 bytes) leaves the placeholder without
   error text or a timestamp. The
   [provider contract](antigravity.md#cold-history-from-the-log) says what
