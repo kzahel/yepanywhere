@@ -49,6 +49,10 @@ import { useQuoteReply } from "../contexts/QuoteReplyContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useSessionViewerComment } from "../contexts/SessionViewerCommentContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import {
+  type FileViewerScrollMemory,
+  useFileViewerScrollMemory,
+} from "../hooks/useFileViewerScrollMemory";
 import { useFileVersionControl } from "../hooks/useFileVersionControl";
 import { useQuoteReplyButtonMode } from "../hooks/useQuoteReplyButtonMode";
 import { useRegisterQuoteableTextSource } from "../hooks/useQuoteableTextSource";
@@ -220,12 +224,6 @@ interface FileViewerProps {
   onNavigateFile?: (filePath: string) => void;
   /** A folder whose path-segment list opens on arrival (`folder=` in a URL). */
   initialFolder?: string;
-}
-
-export interface FileViewerScrollMemory {
-  /** Offset to restore once content renders, in place of the line target. */
-  initialTop?: number;
-  save(top: number): void;
 }
 
 export type FileViewerMode = "full" | "range";
@@ -1345,20 +1343,13 @@ export const FileViewer = memo(function FileViewer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [fullscreen]);
 
-  // A reload returns to the reader's offset once, after the content it was
-  // measured against has rendered; until then the line target stays unused.
-  const pendingScrollTop = useRef(scrollMemory?.initialTop);
-  const scrollContentKey = highlightRenderKey ?? fileData;
-  useEffect(() => {
-    const top = pendingScrollTop.current;
-    const viewerBody = fileViewerBodyRef.current;
-    if (top === undefined || !scrollContentKey || !viewerBody) return;
-    const frame = requestAnimationFrame(() => {
-      pendingScrollTop.current = undefined;
-      viewerBody.scrollTop = top;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [scrollContentKey]);
+  const [findBody, setFindBody] = useState<HTMLDivElement | null>(null);
+  // Until a reload's offset is restored the line target stays unused.
+  const pendingScrollTop = useFileViewerScrollMemory(
+    scrollMemory,
+    findBody,
+    highlightRenderKey ?? fileData,
+  );
 
   // Scroll to highlighted line when it's rendered
   useEffect(() => {
@@ -1383,7 +1374,12 @@ export const FileViewer = memo(function FileViewer({
         );
       });
     }
-  }, [effectiveLineNumber, highlightRenderKey, highlightedLineRef]);
+  }, [
+    effectiveLineNumber,
+    highlightRenderKey,
+    highlightedLineRef,
+    pendingScrollTop,
+  ]);
 
   const handleCopy = useCallback(async () => {
     if (fileData?.content === undefined) return;
@@ -1578,7 +1574,6 @@ export const FileViewer = memo(function FileViewer({
 
   // Find searches what this view shows: the HTML preview's frame, else the
   // source, text, Markdown or diff rendered in the body.
-  const [findBody, setFindBody] = useState<HTMLDivElement | null>(null);
   const [htmlFindSource, setHtmlFindSource] = useState<ViewerFindSource | null>(
     null,
   );
@@ -1604,22 +1599,6 @@ export const FileViewer = memo(function FileViewer({
       [showsHtmlPreview, htmlFindSource, showsText, findBody],
     ),
   );
-  useEffect(() => {
-    if (!scrollMemory || !findBody) return;
-    let frame = 0;
-    const onScroll = () => {
-      if (frame || pendingScrollTop.current !== undefined) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        scrollMemory.save(findBody.scrollTop);
-      });
-    };
-    findBody.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      findBody.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(frame);
-    };
-  }, [scrollMemory, findBody]);
 
   // Render loading state
   if (

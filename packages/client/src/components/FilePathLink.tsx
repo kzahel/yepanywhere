@@ -27,6 +27,7 @@ import {
   useQuoteReply,
 } from "../contexts/QuoteReplyContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import type { FileViewerScrollMemory } from "../hooks/useFileViewerScrollMemory";
 import { useFileVersionControl } from "../hooks/useFileVersionControl";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
@@ -65,7 +66,6 @@ import {
 import {
   FileViewer,
   type FileViewerMode,
-  type FileViewerScrollMemory,
   type FileViewerSource,
 } from "./FileViewer";
 import {

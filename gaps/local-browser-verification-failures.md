@@ -3,9 +3,6 @@
 Full local browser verification of `80b3d0c9e` on 2026-10-16 passed 408
 cases, skipped ten and failed three with one worker in 20 minutes:
 
-- `packages/client/e2e/file-viewer-minimize.spec.ts`, “in the right pane,
-  finds past a wide table and keeps its place on reload”: a scroll-position
-  predicate expected greater than 3972 but remained 3944 for five seconds.
 - `packages/client/e2e/mcp-app-view.spec.ts`, phone-width case: the first
   sequential typing assertion expected `S` but received
   `Plan a trip to OsloS`. The composer already contained draft text; this
@@ -28,9 +25,14 @@ auto-start publication scope; no assertion or timeout was weakened.
 Local screenshots and error contexts are retained under
 `packages/client/test-results/25db954f-b5f7-4330-a12d-a9b0d1880f37/`.
 Publication summaries are in `.artifacts/publish/run.mgNKmi/`.
-Run these three specs independently and in their observed order, preserving
+Run both specs independently and in their observed order, preserving
 the existing assertions, before choosing fixes. See also
 [shared fixture isolation](e2e-shared-server-isolation.md).
+
+The third failure, the right pane's reload position in
+`file-viewer-minimize.spec.ts`, was a product defect: the offset was restored
+once, before the toolbar wrapped onto a second row, so the browser clamped it.
+`useFileViewerScrollMemory` now repeats the restore until it lands.
 
 Found 2026-10-16 while finishing and publishing project-app auto-start.
 Contributing-model: 6-Astra.
