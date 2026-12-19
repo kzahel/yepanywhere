@@ -49,11 +49,23 @@ function error(message: string): void {
   console.error(`[build-bundle] ERROR: ${message}`);
 }
 
-function execStep(command: string, cwd?: string): void {
+function execStep(command: string, env?: NodeJS.ProcessEnv): void {
   execSync(command, {
     stdio: "inherit",
-    cwd: cwd || ROOT_DIR,
+    cwd: ROOT_DIR,
+    env: { ...process.env, ...env },
   });
+}
+
+/**
+ * Type checking the client needs more than 2 GB. Node's default heap follows
+ * host memory, so 7 GB macOS runners stop there. A caller's own limit wins.
+ */
+function clientBuildNodeOptions(): string {
+  const inherited = process.env.NODE_OPTIONS ?? "";
+  return /--max[-_]old[-_]space[-_]size/.test(inherited)
+    ? inherited
+    : `${inherited} --max-old-space-size=4096`.trim();
 }
 
 function step(name: string, fn: () => void): void {
@@ -96,7 +108,9 @@ step("Build shared package", () => {
 // Build client
 step("Build client", () => {
   log("Building @yep-anywhere/client (Vite production build)...");
-  execStep("pnpm --filter @yep-anywhere/client build");
+  execStep("pnpm --filter @yep-anywhere/client build", {
+    NODE_OPTIONS: clientBuildNodeOptions(),
+  });
 
   // Verify client dist exists
   if (!fs.existsSync(CLIENT_DIST)) {
