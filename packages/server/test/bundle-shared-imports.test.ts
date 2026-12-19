@@ -6,13 +6,14 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { rewriteSharedImports } from "../../../scripts/rewrite-shared-imports.js";
 
-it("loads rewritten root, flat, nested and dotted imports without workspace links", () => {
+it("loads rewritten root, flat, directory, nested and dotted imports without workspace links", () => {
   const root = mkdtempSync(join(tmpdir(), "ya bundle imports "));
   try {
     writeFileSync(join(root, "package.json"), '{"type":"module"}');
     const modules = {
       "index.js": 'export const root = "root";',
       "sqlite.js": 'export const flat = "flat";',
+      "pi-schema/index.js": 'export const directory = "directory";',
       "experimental/simple-client.generated.js":
         'export const schema = "schema";',
       "experimental/conversation-protocol.js":
@@ -29,12 +30,13 @@ it("loads rewritten root, flat, nested and dotted imports without workspace link
     const source = `
       import { root } from "@yep-anywhere/shared";
       import { flat } from '@yep-anywhere/shared/sqlite';
+      import { directory } from "@yep-anywhere/shared/pi-schema";
       import { schema } from "@yep-anywhere/shared/experimental/simple-client.generated";
       export { protocol } from "@yep-anywhere/shared/experimental/conversation-protocol";
       import { compiler } from "@yep-anywhere/shared/transcript/compiler";
       import "@yep-anywhere/shared/server-runtime";
       const { parser } = await import("@yep-anywhere/shared/transcript/parsers/bash");
-      export const values = [root, flat, schema, compiler, parser, globalThis.sideEffect];
+      export const values = [root, flat, directory, schema, compiler, parser, globalThis.sideEffect];
     `;
     const entry = join(root, "entry.js");
     writeFileSync(
@@ -52,11 +54,28 @@ it("loads rewritten root, flat, nested and dotted imports without workspace link
     );
     expect(JSON.parse(result)).toEqual({
       protocol: "protocol",
-      values: ["root", "flat", "schema", "compiler", "parser", "side effect"],
+      values: [
+        "root",
+        "flat",
+        "directory",
+        "schema",
+        "compiler",
+        "parser",
+        "side effect",
+      ],
     });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("refuses a subpath that shared does not export", () => {
+  expect(() =>
+    rewriteSharedImports(
+      'import "@yep-anywhere/shared/not-exported";',
+      "./bundled/shared/dist/index.js",
+    ),
+  ).toThrow("does not export ./not-exported");
 });
 
 it("leaves ordinary strings and other package names unchanged", () => {
