@@ -285,6 +285,7 @@ function normalizeCodexTerminalReason(
     case "apiKeySpendLimitExceeded":
     case "projectSpendLimitExceeded":
     case "organizationSpendLimitExceeded":
+    case "gatewaySpendLimitExceeded":
     case "rateLimitExceeded":
     case "flexUnavailable":
       return "rate_limit";

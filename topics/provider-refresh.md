@@ -220,7 +220,25 @@ Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
 
-On 2026-12-15 the installed CLI and npm latest are 0.177.4
+On 2026-12-19 the installed CLI and npm latest are 0.179.0. The
+regenerated subset adds a `gatewaySpendLimitExceeded` `codexErrorInfo`
+variant, which now maps to `rate_limit` with the other spend limits;
+optional `isolatedDynamicTools` on `thread/start` and its response;
+optional `itemsRevision` on `thread/resume`; and doc-only notes that a
+sandbox retry approval carries its own `approvalId` under the same
+`itemId` and on Responses client-session metadata. YA answers each
+approval request independently and sends none of the new fields. A
+no-turn `model/list` with hidden models returns 13 (two hidden);
+GPT-6.3 Astra stays default at medium, and every visible id is already in
+`PREFERRED_MODEL_ORDER`. Native scenarios: Codex (14) and Codex OSS (6)
+pass on Linux with scripted model responses; no model turn ran. Host
+note: Linux Codex also keeps arg0 temp directories in `tmp/arg0-linux`.
+graehl's `~/bin/codex` wrapper cleaned only `tmp/arg0`, and 2,938 empty
+leftovers made every `codex --version` take about 3.4 s. That timed out
+three `codex.test.ts` CLI probes until the wrapper also cleaned
+`arg0-linux`.
+
+Previous refresh, 2026-12-15: the installed CLI and npm latest are 0.177.4
 (`rust-v0.177.4`, `50c90d2e92`). The regenerated subset adds optional
 `useSearchMcp` on thread start, resume and fork, optional `outputSchema`
 on dynamic tool specs, optional `httpUrl` on MCP server status, and a
