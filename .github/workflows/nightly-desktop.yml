@@ -24,7 +24,8 @@ env:
 
 jobs:
   select:
-    if: github.ref == 'refs/heads/main'
+    # Forks have neither the signing secrets nor upstream's release history.
+    if: github.repository == 'kzahel/yepanywhere' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.select.outputs.build }}
