@@ -120,6 +120,7 @@ export interface SessionMetadata {
   /** Durable YA-owned recap rows merged into the transcript view only. */
   recapMessages?: DurableRecapMessage[];
   localCommandMessages?: DurableLocalCommandMessage[];
+  interruptSources?: Record<string, string>;
   /** Same-session rewinds; the reader groups the rows they dropped. */
   rewindRecords?: SessionRewindRecord[];
   /** A rewind the next provider resume must apply. */
@@ -515,6 +516,14 @@ export class SessionMetadataService {
       ],
     }));
     await this.metadataSaver.flush();
+  }
+
+  recordInterrupt(sessionId: string, uuid: string, source: string) {
+    this.updateSessionMetadata(sessionId, (metadata) => ({
+      ...metadata,
+      interruptSources: { ...metadata.interruptSources, [uuid]: source },
+    }));
+    return this.save();
   }
 
   getRewindRecords(sessionId: string): SessionRewindRecord[] {
@@ -1342,6 +1351,8 @@ export class SessionMetadataService {
     if (updated.localCommandMessages?.length) {
       cleaned.localCommandMessages = updated.localCommandMessages;
     }
+    if (updated.interruptSources)
+      cleaned.interruptSources = updated.interruptSources;
     if (updated.rewindRecords?.length) {
       cleaned.rewindRecords = updated.rewindRecords;
     }

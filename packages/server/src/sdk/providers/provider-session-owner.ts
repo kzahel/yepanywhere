@@ -1187,7 +1187,9 @@ export class ProviderSessionOwner {
               "This provider adapter has no session-option control implementation",
             );
       case "interrupt":
-        return await session.interrupt?.();
+        return await session.interrupt?.(
+          typeof args[0] === "string" ? args[0] : undefined,
+        );
       case "supportedModels":
         return await session.supportedModels?.();
       case "supportedCommands":

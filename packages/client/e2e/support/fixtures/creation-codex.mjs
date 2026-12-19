@@ -188,6 +188,34 @@ async function handle(message) {
       });
       break;
     }
+    case "turn/steer": {
+      const text = params.input.map((item) => item.text).join("\n");
+      row("event_msg", {
+        type: "user_message",
+        message: text,
+        client_id: params.clientUserMessageId,
+      });
+      respond(id, { turnId: params.expectedTurnId });
+      break;
+    }
+    case "turn/interrupt": {
+      respond(id, {});
+      row("event_msg", {
+        type: "turn_aborted",
+        turn_id: params.turnId,
+        reason: "interrupted",
+      });
+      notify("turn/completed", {
+        threadId: native,
+        turn: {
+          id: params.turnId,
+          items: [],
+          status: "interrupted",
+          error: null,
+        },
+      });
+      break;
+    }
     case "turn/start": {
       if (params.threadId !== native)
         throw new Error("Public id reached native input");
@@ -223,6 +251,7 @@ async function handle(message) {
       };
       respond(id, { turn });
       notify("turn/started", { threadId: native, turn });
+      if (process.env.YEP_E2E_HOLD_FOR_INTERRUPT === "true") break;
       while (!existsSync(`${gate}.reply`))
         await new Promise((resolve) => setTimeout(resolve, 20));
       row("response_item", {

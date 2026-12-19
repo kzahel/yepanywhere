@@ -2393,7 +2393,7 @@ function SessionPageContent({
     effectiveProvider,
   );
 
-  const handleAbort = async () => {
+  const handleAbort = async (source: "esc" | "button") => {
     if (status.owner === "self" && status.processId) {
       // Try interrupt first (graceful stop), fall back to abort if not supported
       try {
@@ -2402,7 +2402,7 @@ function SessionPageContent({
           processId: status.processId,
           processState,
         });
-        const result = await api.interruptProcess(status.processId);
+        const result = await api.interruptProcess(status.processId, source);
         logSessionUiTrace("stop-interrupt-result", {
           sessionId,
           processId: status.processId,

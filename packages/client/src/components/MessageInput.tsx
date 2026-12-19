@@ -222,7 +222,7 @@ interface Props {
   modeChangePending?: boolean;
   isRunning?: boolean;
   isThinking?: boolean;
-  onStop?: () => void;
+  onStop?: (source: "esc" | "button") => void;
   onDone?: () => void;
   doneTitle?: string;
   draftKey: string; // localStorage key for draft persistence
@@ -1875,12 +1875,14 @@ export function MessageInput({
       !e.altKey &&
       isRunning &&
       isThinking &&
+      !e.defaultPrevented &&
+      !e.nativeEvent.isComposing &&
       !escapeInterruptDisabledSetting.read() &&
       onStop
     ) {
       e.preventDefault();
       e.stopPropagation();
-      onStop();
+      onStop("esc");
       return;
     }
 
@@ -2008,7 +2010,6 @@ export function MessageInput({
     }
 
     if (e.key === "Enter") {
-      // Skip Enter during IME composition (e.g. Chinese/Japanese/Korean input)
       if (e.nativeEvent.isComposing) return;
 
       if (
@@ -2051,7 +2052,6 @@ export function MessageInput({
         return;
       }
 
-      // If voice recording is active, Enter submits (on any device)
       if (voiceButtonRef.current?.isListening) {
         e.preventDefault();
         deliver(primaryRoute);

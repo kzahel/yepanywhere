@@ -309,7 +309,11 @@ export function createProcessesRoutes(deps: ProcessesDeps): Hono {
   routes.post("/:processId/interrupt", async (c) => {
     const processId = c.req.param("processId");
 
-    const result = await deps.supervisor.interruptProcess(processId);
+    const source = c.req.query("source");
+    const result = await deps.supervisor.interruptProcess(
+      processId,
+      source === "esc" || source === "button" ? source : "ya",
+    );
     if (!result.success && !result.supported) {
       // Process not found or doesn't support interrupt
       if (

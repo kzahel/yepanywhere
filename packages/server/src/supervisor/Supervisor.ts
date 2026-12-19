@@ -6,6 +6,7 @@ import {
 } from "./session-worker-launches.js";
 import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
+import { recordTurnInterruption } from "../codex/turn-interruption.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
@@ -5180,14 +5181,10 @@ export class Supervisor {
     return process ? this.abortProcessWithVerification(process.id) : null;
   }
 
-  /**
-   * Interrupt the current turn of a running process gracefully.
-   * Unlike abort, this stops the current turn but keeps the process alive.
-   *
-   * @returns Object with success status and whether interrupt is supported
-   */
+  /** Keep the provider alive unless the interrupt fails or times out. */
   async interruptProcess(
     processId: string,
+    source = "ya",
   ): Promise<{ success: boolean; supported: boolean; hardAborted?: boolean }> {
     const process = this.processes.get(processId);
     if (!process) return { success: false, supported: false };
@@ -5202,36 +5199,35 @@ export class Supervisor {
 
     await this.pauseRecapsUntilUserTurn(processId);
 
-    // Check if the process supports interrupt
-    if (!process.supportsInterrupt) {
-      return { success: false, supported: false };
-    }
+    if (!process.supportsInterrupt) return { success: false, supported: false };
 
     const log = getLogger();
+    const context = {
+      source,
+      sessionId: process.sessionId,
+      processId: process.id,
+      projectId: process.projectId,
+    };
     log.info(
       {
+        ...context,
         event: "session_interrupt_requested",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
         currentState: process.state.type,
       },
       `Session interrupt requested: ${process.sessionId}`,
     );
 
-    const { interrupted, timedOut } =
-      await this.interruptProcessWithTimeout(process);
-    if (interrupted) {
-      return { success: true, supported: true };
-    }
+    const { interrupted, timedOut } = await this.interruptProcessWithTimeout(
+      process,
+      source,
+    );
+    if (interrupted) return { success: true, supported: true };
 
     if (timedOut) {
       log.warn(
         {
+          ...context,
           event: "session_interrupt_timeout",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
           currentState: process.state.type,
           timeoutMs: this.interruptTimeoutMs,
         },
@@ -5241,10 +5237,8 @@ export class Supervisor {
 
     log.warn(
       {
+        ...context,
         event: "session_interrupt_incomplete",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
         currentState: process.state.type,
       },
       `Session interrupt incomplete; hard-aborting process: ${process.sessionId}`,
@@ -5343,11 +5337,11 @@ export class Supervisor {
 
   private async interruptProcessWithTimeout(
     process: Process,
-    options?: { extraMessages?: UserMessage[]; preamble?: string },
+    source: string,
   ): Promise<{ interrupted: boolean; timedOut: boolean }> {
     const log = getLogger();
     const interruptPromise = process
-      .interrupt(options)
+      .interrupt({ source })
       .then((interrupted) => ({ interrupted, timedOut: false }))
       .catch((error) => {
         log.warn(
@@ -5662,6 +5656,11 @@ export class Supervisor {
           event.message,
         );
         this.dirtyFileEditorService?.observeMessage(process, event.message);
+        recordTurnInterruption(
+          this.sessionMetadataService,
+          process.sessionId,
+          event.message,
+        );
         if (
           isCompactBoundaryMessage(event.message) ||
           isCompactSuccessStatus(event.message)

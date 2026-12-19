@@ -43,6 +43,7 @@ export interface CodexTurnRuntimeState {
   turnModelOverride: string | null;
   latestTokenUsage?: TokenUsageSnapshot;
   activeTurnId: string | null;
+  interruptRequest?: { turnId: string; source: string };
   pendingTurnStart: Promise<string | null> | null;
   pendingCompaction?: {
     retryAttempt: number;

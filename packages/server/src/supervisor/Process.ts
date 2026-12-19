@@ -568,7 +568,7 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   /** Whether effort changes can be published into an active provider turn. */
   effortUpdatesActiveTurn?: boolean;
   /** Function to interrupt current turn gracefully (SDK 0.2.7+) */
-  interruptFn?: () => Promise<undefined | boolean>;
+  interruptFn?: (source?: string) => Promise<undefined | boolean>;
   /**
    * Function to steer an active turn with additional user input.
    * Returns false when steering is unavailable and caller should enqueue.
@@ -778,8 +778,7 @@ export class Process {
   private publishAgentSessionViewsFn: ProcessConstructorOptions["publishAgentSessionViewsFn"];
   private effortUpdatesActiveTurn: boolean;
 
-  /** Function to interrupt current turn gracefully (SDK 0.2.7+) */
-  private interruptFn: (() => Promise<undefined | boolean>) | null;
+  private interruptFn: ProcessConstructorOptions["interruptFn"];
   /** Function to steer an active turn (provider-specific, currently Codex app-server) */
   private steerFn: ((message: UserMessage) => Promise<boolean>) | null;
   private readonly steerUsesMessageQueue: boolean;
@@ -994,7 +993,7 @@ export class Process {
     this.publishAgentSelfSelectionFn = options.publishAgentSelfSelectionFn;
     this.publishAgentSessionViewsFn = options.publishAgentSessionViewsFn;
     this.effortUpdatesActiveTurn = options.effortUpdatesActiveTurn === true;
-    this.interruptFn = options.interruptFn ?? null;
+    this.interruptFn = options.interruptFn;
     this.steerFn = options.steerFn ?? null;
     this.steerUsesMessageQueue = options.steerUsesMessageQueue ?? false;
     this.appendConversationContextFn = options.appendConversationContextFn;
@@ -1888,22 +1887,13 @@ export class Process {
     return true;
   }
 
-  /**
-   * Whether this process supports graceful interrupt.
-   * Only Claude SDK 0.2.7+ supports this.
-   */
   get supportsInterrupt(): boolean {
-    return this.interruptFn !== null;
+    return !!this.interruptFn;
   }
 
-  /**
-   * Interrupt the current turn gracefully without killing the process.
-   * The query will stop processing the current turn and return control.
-   * Only supported by Claude SDK 0.2.7+.
-   *
-   * @returns true if the interrupt was triggered, false if not supported
-   */
+  /** Stop this turn while retaining the provider session. */
   async interrupt(options?: {
+    source?: string;
     extraMessages?: UserMessage[];
     preamble?: string;
     beforeQueueDrain?: () => Promise<void>;
@@ -1925,7 +1915,7 @@ export class Process {
     );
 
     if (this.queuedCompactionBlocksInput) return false;
-    const interrupted = await this.interruptFn();
+    const interrupted = await this.interruptFn(options?.source);
 
     if (interrupted !== false) {
       await options?.beforeQueueDrain?.();

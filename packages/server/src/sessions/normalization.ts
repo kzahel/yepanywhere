@@ -45,6 +45,7 @@ import {
   parseCodexToolArguments,
 } from "../codex/normalization.js";
 import * as instructions from "../codex/instruction-messages.js";
+import { abortedTurnRow } from "../codex/turn-interruption.js";
 import {
   isCodexCompactionOutput,
   codexCompactionOutputHasCheckpoint,
@@ -1925,17 +1926,12 @@ function convertCodexEventMsg(
       };
 
     case "turn_aborted":
-      return {
+      return abortedTurnRow(
+        payload,
+        getCodexEventPayloadTurnId(payload),
         uuid,
-        type: "system",
-        subtype: "turn_aborted",
-        content:
-          payload.error?.message ||
-          payload.reason ||
-          payload.message ||
-          "Turn aborted",
-        timestamp: entry.timestamp,
-      };
+        entry.timestamp,
+      );
 
     case "sub_agent_activity":
       return {

@@ -1104,9 +1104,9 @@ export const api = {
       { method: "POST" },
     ),
 
-  interruptProcess: (processId: string) =>
+  interruptProcess: (processId: string, source?: "esc" | "button") =>
     fetchJSON<{ interrupted: boolean; supported: boolean; aborted?: boolean }>(
-      `/processes/${processId}/interrupt`,
+      `/processes/${processId}/interrupt${source ? `?source=${source}` : ""}`,
       { method: "POST" },
     ),
 

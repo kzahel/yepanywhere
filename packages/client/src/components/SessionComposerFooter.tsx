@@ -141,7 +141,7 @@ export interface SessionComposerFooterProps {
     typeof useSessionForkActions
   >["forkSummaryDraft"];
   generallySupportsSteering: boolean;
-  handleAbort: () => Promise<void>;
+  handleAbort: (source: "esc" | "button") => Promise<void>;
   handleApprove: () => Promise<void>;
   handleApproveAcceptEdits: () => Promise<void>;
   handleAttach: ReturnType<typeof useSessionAttachmentUploads>["handleAttach"];

@@ -7,6 +7,7 @@
 import { getCodexToolCorrelation } from "@yep-anywhere/shared";
 import { isCodexBackgroundProcessOutput } from "../../codex/normalization.js";
 import { logSDKMessage } from "../messageLogger.js";
+import { interruptionText } from "../../codex/turn-interruption.js";
 import type { SDKMessage } from "../types.js";
 import type { TurnError } from "./codex-protocol/generated/v2/TurnError.js";
 import type { CodexAppServerClient } from "./codex-app-server-client.js";
@@ -633,6 +634,15 @@ export async function* consumeCodexTurn(
         // A current native thread match is stronger than presentation ids.
         msg._codexOwnedCommand = true;
       }
+      const request = runtimeState.interruptRequest;
+      if (
+        request &&
+        msg.subtype === "turn_aborted" &&
+        msg.codexTurnId === request.turnId
+      ) {
+        msg.interruptSource = request.source;
+        msg.content = interruptionText(msg.content, request.source);
+      }
       failureTrace.lastEmittedMessage = describeSDKMessageForFailureTrace(msg);
       yield msg;
     }
@@ -659,6 +669,7 @@ export async function* consumeCodexTurn(
   }
   logSuppressedPreTurnNotifications("turn consumption ended");
   runtimeState.activeTurnId = null;
+  runtimeState.interruptRequest = undefined;
   failureTrace.activeTurnId = null;
 
   if (signal.aborted) {

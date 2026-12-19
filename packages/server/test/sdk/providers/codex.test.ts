@@ -3082,7 +3082,7 @@ describe("CodexProvider app-server lifecycle", () => {
       ).toBe(true);
       await waitForFakeCodexRequest(logPath, "turn/steer");
 
-      await session.interrupt?.();
+      await session.interrupt?.("esc");
       await consume;
 
       const requests = readFakeCodexRequests(logPath);
@@ -3111,6 +3111,7 @@ describe("CodexProvider app-server lifecycle", () => {
           (message) =>
             message.type === "system" &&
             message.subtype === "turn_aborted" &&
+            message.content === "Interrupted by YA (Esc)" &&
             message.codexTurnId === "turn-steered",
         ),
       ).toBe(true);

@@ -4750,9 +4750,11 @@ describe("MessageInput", () => {
       },
     );
 
+    fireEvent.keyDown(textarea, { key: "Escape", isComposing: true });
+    expect(onStop).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: "Escape" });
 
-    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("esc");
   });
 
   it("can unbind Escape through Stop without disabling click or overlay cancellation", () => {
@@ -4773,7 +4775,7 @@ describe("MessageInput", () => {
     fireEvent.keyDown(textarea, { key: "Escape" });
     expect(onStop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText("toolbarStop"));
-    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("button");
 
     fireEvent.contextMenu(screen.getByLabelText("toolbarStop"));
     fireEvent.keyDown(screen.getByRole("menuitem"), { key: "Escape" });

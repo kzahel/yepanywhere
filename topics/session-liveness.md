@@ -129,6 +129,15 @@ and why Codex background terminals do not retain a session.
   turn, not silence and not progress. YA must render it explicitly and reconcile
   pending tool rows, queued-message state, and ownership rather than leaving an
   old spinner to imply work may still be continuing.
+- Codex live and saved interruptions with the same native turn ID share one
+  transcript row. YA names the control (Esc or Stop button) when the client
+  reported it for that turn. A YA interrupt request without a known control
+  gets a generic YA label. Provider interruptions without a matching request
+  keep their own explanation. Session metadata preserves the source across
+  reloads without changing Codex history. Older events without a turn ID
+  stay separate because timing alone cannot identify a turn.
+- Escape in the composer leaves the turn running during IME composition or
+  when another handler has already consumed the key.
 - Background or detached tool handles count as useful session context only
   when YA can tie them to a currently awaited foreground tool result. Detached
   jobs alone are not liveness evidence for the agent turn.

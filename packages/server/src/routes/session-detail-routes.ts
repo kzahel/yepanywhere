@@ -1,4 +1,5 @@
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { interruptionText } from "../codex/turn-interruption.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
@@ -1198,6 +1199,19 @@ export function registerSessionDetailRoute(
         },
       ),
     };
+    const sources = metadata?.interruptSources;
+    if (sources) {
+      for (const [i, message] of session.messages.entries()) {
+        if (message.subtype !== "turn_aborted" || !message.uuid) continue;
+        const source = sources[message.uuid];
+        if (source && !message.interruptSource)
+          session.messages[i] = {
+            ...message,
+            content: interruptionText(message.content, source),
+            interruptSource: source,
+          };
+      }
+    }
     if (!beforeMessageId) {
       session = applySessionOverlaysToSession(
         session,

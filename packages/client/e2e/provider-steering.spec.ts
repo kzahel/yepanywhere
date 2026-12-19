@@ -9,6 +9,94 @@ test.skip(
 );
 test.afterAll(() => presentUiCaptures());
 
+test("Codex keeps one interruption with the YA control that requested it", async ({
+  browser,
+}) => {
+  const f = await createCodexCreationFixture(
+    true,
+    false,
+    { YEP_E2E_HOLD_FOR_INTERRUPT: "true" },
+    { serveBuiltClient: true },
+  );
+  const page = await browser.newPage({
+    viewport: { width: 1200, height: 600 },
+    serviceWorkers: "block",
+  });
+  try {
+    await f.request("/projects", {
+      path: Buffer.from(f.projectId, "base64url").toString(),
+    });
+    await f.releaseAck();
+    const response = await f.request(
+      `/projects/${f.projectId}/session-creations`,
+      {
+        requestId: "steering_interrupt",
+        provider: "codex",
+        model: "gpt-6.1-sol",
+        message: "Check the current changes.",
+      },
+    );
+    expect(response.status).toBe(202);
+    const { sessionId } = await response.json();
+    await page.goto(
+      `${f.server.baseUrl}/projects/${f.projectId}/sessions/${sessionId}`,
+    );
+    const composer = page.locator("textarea:visible").last();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    await composer.pressSequentially("Focus on tests.");
+    await expect(composer).toHaveValue("Focus on tests.");
+    await composer.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          (await f.requests()).filter((r) => r.method === "turn/steer").length,
+      )
+      .toBe(1);
+    expect(
+      (await f.requests()).some((r) => r.method === "turn/interrupt"),
+    ).toBe(false);
+    await expect(composer).toBeFocused();
+    await composer.press("Escape");
+    const esc = page.getByText("Interrupted by YA (Esc)", { exact: true });
+    await expect(esc).toBeVisible();
+    await expect(stop).toHaveCount(0);
+    await composer.pressSequentially("Check the tests too.");
+    await expect(composer).toHaveValue("Check the tests too.");
+    await composer.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          (await f.requests()).filter((r) => r.method === "turn/start").length,
+      )
+      .toBe(2);
+    const stopped = page.waitForResponse((r) =>
+      r.url().includes("/interrupt?source=button"),
+    );
+    await stop.click();
+    const result = await stopped;
+    expect(result.ok(), await result.text()).toBe(true);
+    const button = page.getByText("Interrupted by YA (Stop button)", {
+      exact: true,
+    });
+    await expect(button).toBeVisible();
+    await page.mouse.move(1, 1);
+    await page.reload();
+    await expect(esc).toBeVisible();
+    await expect(button).toBeVisible();
+    await expect(
+      page.getByText(/^(Conversation interrupted|interrupted)$/i),
+    ).toHaveCount(0);
+    await recordUiCapture(page, "codex-stop-desktop");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(button).toBeVisible();
+    await recordUiCapture(page, "codex-stop-phone");
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
 test("launch steering preserves live owners across settings changes and server replacement", async ({
   browser,
 }) => {

@@ -1950,6 +1950,20 @@ describe("Codex Normalization", () => {
     ]);
   });
 
+  it("matches each interrupted turn to its own live row", () => {
+    const entries: CodexSessionEntry[] = ["first", "second"].map((turn_id) => ({
+      type: "event_msg",
+      timestamp: "2026-12-19T23:16:44Z",
+      payload: { type: "turn_aborted", turn_id, reason: "interrupted" },
+    }));
+    expect(
+      normalizeSession(buildLoadedSession(entries)).messages.map((m) => m.uuid),
+    ).toEqual([
+      "codex-turn-interrupted-first",
+      "codex-turn-interrupted-second",
+    ]);
+  });
+
   it("emits turn_aborted as a visible system entry", () => {
     const entries: CodexSessionEntry[] = [
       {

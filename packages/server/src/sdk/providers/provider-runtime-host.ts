@@ -1839,7 +1839,7 @@ class HostedAgentSession {
           }
         : {}),
       ...(capabilities.interrupt
-        ? { interrupt: () => this.rpc("interrupt") }
+        ? { interrupt: (source) => this.rpc("interrupt", [source]) }
         : {}),
       ...(capabilities.supportedModels
         ? { supportedModels: () => this.rpc("supportedModels") }

@@ -22,6 +22,7 @@ import {
   renderLiveToolOutput,
 } from "./live-tool-output.js";
 import type { SDKMessage } from "../types.js";
+import { interruptedTurnId } from "../../codex/turn-interruption.js";
 import type { RawResponseItemCompletedNotification } from "./codex-protocol/index.js";
 import {
   asCodexAgentMessageDeltaNotification,
@@ -372,7 +373,7 @@ export function convertNotificationToSDKMessages(
             type: "system",
             subtype: "turn_aborted",
             session_id: sessionId,
-            uuid: `codex-turn-interrupted-${params.turn.id}`,
+            uuid: interruptedTurnId(params.turn.id),
             content: params.turn.error?.message || "Conversation interrupted",
             reason: "interrupted",
             isSynthetic: true,

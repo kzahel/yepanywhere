@@ -269,7 +269,7 @@ export interface MessageInputToolbarProps {
   // Actions
   isRunning?: boolean;
   isThinking?: boolean;
-  onStop?: () => void;
+  onStop?: (source: "button") => void;
   onDone?: () => void;
   doneTitle?: string;
   onSend?: () => void;
@@ -3714,7 +3714,7 @@ export function MessageInputToolbar({
           : null,
         stop: showStopButton
           ? {
-              onStop: onStop!,
+              onStop: () => onStop!("button"),
             }
           : null,
         send: showSendButton
