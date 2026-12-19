@@ -4121,7 +4121,7 @@ export class Process {
     if (!removed.length) return false;
     for (const id of removed.flatMap(apiInputIds)) {
       this.acceptedApiInputs.delete(id);
-      for (const listener of [...this.apiInputCancelled]) {
+      for (const listener of Array.from(this.apiInputCancelled)) {
         try {
           listener(id);
         } catch {

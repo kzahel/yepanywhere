@@ -263,7 +263,7 @@ export class CodexSession {
 
   /** The `AgentSession` the provider returns for this session. */
   toAgentSession(): AgentSession {
-    const session = this;
+    const currentPid = () => this.appServer?.pid;
     return {
       iterator: this.iterator,
       queue: this.queue,
@@ -272,7 +272,7 @@ export class CodexSession {
       getProviderRetention: () => this.providerWork.getSnapshot(),
       getProviderActivity: () => this.getProviderActivity(),
       get pid() {
-        return session.appServer?.pid;
+        return currentPid();
       },
       probeLiveness: () => this.probeLiveness(),
       publishAgentctlSessionId: (sessionId, browserDebugEnvironment) =>
