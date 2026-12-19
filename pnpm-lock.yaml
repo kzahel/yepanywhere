@@ -269,11 +269,11 @@ importers:
         specifier: ^2.13.2
         version: 2.13.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.347
-        version: 0.3.347(@anthropic-ai/sdk@1.21.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
+        specifier: 0.3.353
+        version: 0.3.353(@anthropic-ai/sdk@1.23.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       '@anthropic-ai/sdk':
-        specifier: 1.21.0
-        version: 1.21.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
+        specifier: 1.23.0
+        version: 1.23.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       '@hono/node-server':
         specifier: ^2.1.6
         version: 2.1.6(patch_hash=0f8d901a2bd24358f487c51f87b3aec0448e96beca1f8b3276a99ce11b7b8310)(hono@4.13.18)
@@ -375,8 +375,8 @@ importers:
         specifier: 1.10.0
         version: 1.10.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       '@openai/codex':
-        specifier: 0.177.4
-        version: 0.177.4
+        specifier: 0.179.0
+        version: 0.179.0
       opencode-ai:
         specifier: 1.19.6
         version: 1.19.6
@@ -417,52 +417,52 @@ packages:
   '@antfu/install-pkg@2.0.1':
     resolution: {integrity: sha512-iCKVQcIC0e3oDxEfs3SHQGW+ovhBMZmS1TE+bTk50rVyMCBmCfClv7Qi3HQKlumYwvjb/iIMeWCW2i67q6kFfQ==}
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.347':
-    resolution: {integrity: sha512-2JT7VIgQoncL5WzW41NUqmuMfgMJfXIW36ppspvMm3s/PhyXhxYdO6YIdT9yC81lKDbVEKmH/wmJdwJquP1Opg==}
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.353':
+    resolution: {integrity: sha512-PrZoJvdaWRwgDa/9bxAuXzeuYWcK4p833K5q9q9ESGD6MXEgEnwzNzgLdzQS6nZE+t67Dh8i6Gi2GZDd9+DlCg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.347':
-    resolution: {integrity: sha512-Ae7iKYJYYz5jUcNoOqBfLyW/Ip32oe+PYbLsGajBYCUNR/PSmDLZCGsHEM/ZPzpnQGr+nlxrYQoMn0CKcI2w2A==}
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.353':
+    resolution: {integrity: sha512-HAikHkZy0gjDn+70ivuB1PipiUOvdbIG3nRZ5yn69fcinG2b+++UOFs6DE9BcLfSLRHRUILP1kFgVwiiVMDx5w==}
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.347':
-    resolution: {integrity: sha512-SB3kf7B6J2WunNILzhIscf4Xw+rYw080MtAMfqdMS5K1n06BO/mvFg0SeaZ2Cguxmqbdsu6F9NBqaWLvF5F2xQ==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.353':
+    resolution: {integrity: sha512-1Zdt+d5+pcHVR10cjx1EU0HydXZCm6e50dP89lJU9oF0/IFUK/6+As0CgL90ivKuicnpbyZjesXYDDrXldIOtg==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.347':
-    resolution: {integrity: sha512-1xZVJoc3OcPhxAIoO3Ku2p9k5NLxuYaldQwjeWsXPskQG8QS7vQ8Ue5wQv49GaifSTot7LD0I1VCps609m6b8Q==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.353':
+    resolution: {integrity: sha512-H0/BS6MeTSNRFuza4Pd1fw5X7L5zyz+vP6P6fpI+FTXN2oS8lpGVecwblvet7oy7hx5VZ1TpGCYrq7GhtuaTkw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.347':
-    resolution: {integrity: sha512-/Km/JsvNVX5kI3k+CNp2jOtbi9FQaM/ZqANee4Ay6yG0Sth5PB0Jm3rlEUr20SzI24UUaZWFOJ562+7dS1eexA==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.353':
+    resolution: {integrity: sha512-8tZv/e2Z76SZPXGBFglnVD1Fir4Z1cz4EggXgFdiMIhP1w3D+aK8AIqkRq7xYUfRMnpKWOo2EtBA9hOIX18H3g==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.347':
-    resolution: {integrity: sha512-t+CTiMVVGnQm0nxAN5Pql87Gq5HaUvlnBGCAYlbfuD9wVyn3/nPnvidKNhfmBXTupkJzzseqYrxxW/W8Jir6Rg==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.353':
+    resolution: {integrity: sha512-AF7R6OtP+8PDb9+NomBUjWR32hPpbZyKaSDd5ZKqEbtfV8K8SAxZvKqyeOE7bfO+G9TwkNmjZDhuLjqzllS5Mw==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.347':
-    resolution: {integrity: sha512-uEHSyXkYLPuMaJAF/Ai8r2vk5K/vs+T3m7XYAlhfXpeDlcLdKS1nERegm3RpfCB5aXRjaST4JblCrFncBAyKUw==}
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.353':
+    resolution: {integrity: sha512-GX0IrLl78Lo94tTu9fmob4rLa2VMKsv16/RAFJ2CukwcVPAhgMYp4FdBeaFmz6VMiQGmQrnhT+pbM4BV/YEITw==}
     cpu: [arm64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.347':
-    resolution: {integrity: sha512-rPH8yGFsuLpoDEM8+HXLHTfXTePoplVun2EGkS3P/b7XiuctFB4kfFtZffLlLuc0tEshhA2LQ7OBgLVEDswgbg==}
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.353':
+    resolution: {integrity: sha512-7+i/KMr108ITvmdzM/+lSqwkvkorcXYPsL001VAxZkkIH6v+7x2H3eHJ3O5mUgm7vGPKt8DB64ARl+Tp8xev8Q==}
     cpu: [x64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk@0.3.347':
-    resolution: {integrity: sha512-EaFgkFe2yIOnDzmDGwBe0CCRvssdMRg2z674/R1H/iHED3yjXQ16rnIR3IX/ReyhRnIGTzHWkJDdwweiuuIAAw==}
+  '@anthropic-ai/claude-agent-sdk@0.3.353':
+    resolution: {integrity: sha512-hdFaGUX33nWSO+jr3wkwv48JOYfmWsyetA6u6HB5P9ig925ImL1qh613YZDW0Ut/dF5Qi1MX9kyrYA5s/fJ6qw==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -478,8 +478,8 @@ packages:
       zod:
         optional: true
 
-  '@anthropic-ai/sdk@1.21.0':
-    resolution: {integrity: sha512-9hYt+VatxGY+JGHesj7HWZ8UIi42o0uXMrJdVISjrmye/XnquLUIm2wowj33yeMN6X8DDxeAFCeRNz0J+MStbw==}
+  '@anthropic-ai/sdk@1.23.0':
+    resolution: {integrity: sha512-R0eEORr+MLywbXVkUHniDBcCpsan3kLsBrgTS9UUkrCXpO63ZNkN45CfbfRYGZQb47bg2tsBkjYESmUgxJad9A==}
     hasBin: true
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -1754,43 +1754,43 @@ packages:
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
 
-  '@openai/codex@0.177.4':
-    resolution: {integrity: sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==}
+  '@openai/codex@0.179.0':
+    resolution: {integrity: sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA==}
     engines: {node: '>=16'}
     hasBin: true
 
-  '@openai/codex@0.177.4-darwin-arm64':
-    resolution: {integrity: sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==}
+  '@openai/codex@0.179.0-darwin-arm64':
+    resolution: {integrity: sha512-JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aBw8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [darwin]
 
-  '@openai/codex@0.177.4-darwin-x64':
-    resolution: {integrity: sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ==}
+  '@openai/codex@0.179.0-darwin-x64':
+    resolution: {integrity: sha512-k0UcN5+YNcOD7MsRSP8mhhKRid82/rRrsIRgEmxRv2rm6pek7rOQVFe7uwWyCLpQPQt+H2xpKC+u1oYSHaNSkQ==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [darwin]
 
-  '@openai/codex@0.177.4-linux-arm64':
-    resolution: {integrity: sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q==}
+  '@openai/codex@0.179.0-linux-arm64':
+    resolution: {integrity: sha512-lC8ru79BqsM45MgS5GD7oRYKucRp7KrKrSPkk9WMecOZPJ2M9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [linux]
 
-  '@openai/codex@0.177.4-linux-x64':
-    resolution: {integrity: sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==}
+  '@openai/codex@0.179.0-linux-x64':
+    resolution: {integrity: sha512-4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [linux]
 
-  '@openai/codex@0.177.4-win32-arm64':
-    resolution: {integrity: sha512-c4edkyME8PO+dq1lz5W9KsEqjcnGG3YpOS/lHKqgw0G9N9YMiRkAxHGlXVcA8xpVyl1rO3hYeLrN4vDWHNdAhg==}
+  '@openai/codex@0.179.0-win32-arm64':
+    resolution: {integrity: sha512-qD1noukqopmXQG7PXztLkEGFQGVZGck+AsR5wOgyzHL3nmSHzTkD58IEh1eFwHCOuj4fYcTdLDno6lqc1d51hQ==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [win32]
 
-  '@openai/codex@0.177.4-win32-x64':
-    resolution: {integrity: sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==}
+  '@openai/codex@0.179.0-win32-x64':
+    resolution: {integrity: sha512-+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3InEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
@@ -5175,44 +5175,44 @@ snapshots:
       package-manager-detector: 1.8.0
       tinyexec: 1.3.1
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.347':
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.353':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.347(@anthropic-ai/sdk@1.21.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))':
+  '@anthropic-ai/claude-agent-sdk@0.3.353(@anthropic-ai/sdk@1.23.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)))(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))':
     dependencies:
-      '@anthropic-ai/sdk': 1.21.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
+      '@anthropic-ai/sdk': 1.23.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))
       zod: 4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)
     optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.347
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.347
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.353
+      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.353
 
   '@anthropic-ai/sdk@0.129.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))':
     dependencies:
@@ -5221,7 +5221,7 @@ snapshots:
     optionalDependencies:
       zod: 4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38)
 
-  '@anthropic-ai/sdk@1.21.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))':
+  '@anthropic-ai/sdk@1.23.0(zod@4.6.7(patch_hash=7fe82375cbd25fac1d9fea1564f2b1fc1e6e62965fbf4b37ee86b677bac03b38))':
     dependencies:
       '@opentelemetry/api': 1.9.1
       json-schema-to-ts: 3.1.1
@@ -6438,31 +6438,31 @@ snapshots:
   '@nodable/entities@3.1.0':
     optional: true
 
-  '@openai/codex@0.177.4':
+  '@openai/codex@0.179.0':
     optionalDependencies:
-      '@openai/codex-darwin-arm64': '@openai/codex@0.177.4-darwin-arm64'
-      '@openai/codex-darwin-x64': '@openai/codex@0.177.4-darwin-x64'
-      '@openai/codex-linux-arm64': '@openai/codex@0.177.4-linux-arm64'
-      '@openai/codex-linux-x64': '@openai/codex@0.177.4-linux-x64'
-      '@openai/codex-win32-arm64': '@openai/codex@0.177.4-win32-arm64'
-      '@openai/codex-win32-x64': '@openai/codex@0.177.4-win32-x64'
+      '@openai/codex-darwin-arm64': '@openai/codex@0.179.0-darwin-arm64'
+      '@openai/codex-darwin-x64': '@openai/codex@0.179.0-darwin-x64'
+      '@openai/codex-linux-arm64': '@openai/codex@0.179.0-linux-arm64'
+      '@openai/codex-linux-x64': '@openai/codex@0.179.0-linux-x64'
+      '@openai/codex-win32-arm64': '@openai/codex@0.179.0-win32-arm64'
+      '@openai/codex-win32-x64': '@openai/codex@0.179.0-win32-x64'
 
-  '@openai/codex@0.177.4-darwin-arm64':
+  '@openai/codex@0.179.0-darwin-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-darwin-x64':
+  '@openai/codex@0.179.0-darwin-x64':
     optional: true
 
-  '@openai/codex@0.177.4-linux-arm64':
+  '@openai/codex@0.179.0-linux-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-linux-x64':
+  '@openai/codex@0.179.0-linux-x64':
     optional: true
 
-  '@openai/codex@0.177.4-win32-arm64':
+  '@openai/codex@0.179.0-win32-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-win32-x64':
+  '@openai/codex@0.179.0-win32-x64':
     optional: true
 
   '@opentelemetry/api@1.9.1': {}
