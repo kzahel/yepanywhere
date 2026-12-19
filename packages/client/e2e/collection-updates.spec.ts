@@ -337,7 +337,9 @@ test("native collection writes update localhost views through retained reads wit
     );
     expect(samples).toHaveLength(text.length);
     for (const sample of samples) {
-      expect(sample.actual).toBe(sample.expected);
+      // A frame slower than the key interval may already show later keys.
+      expect(sample.actual.startsWith(sample.expected)).toBe(true);
+      expect(text.startsWith(sample.actual)).toBe(true);
     }
     const slowest = Math.max(...samples.map((sample) => sample.latency));
     await recordTyping(info, "collection-updates", samples, slowest);

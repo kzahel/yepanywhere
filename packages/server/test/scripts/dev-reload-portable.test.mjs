@@ -27,11 +27,15 @@ function alive(pid) {
   }
 }
 
+// A reload reply waits for the wrapper's backend preflight, itself limited to
+// 10 seconds in scripts/dev.js; slow hosts take several.
+const REQUEST_TIMEOUT_MS = 15_000;
+
 function request(port, message) {
   return new Promise((resolveRequest, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: Number(port) });
     let response = "";
-    socket.setTimeout(2_000, () =>
+    socket.setTimeout(REQUEST_TIMEOUT_MS, () =>
       socket.destroy(new Error("request timeout")),
     );
     socket.on("error", reject);
