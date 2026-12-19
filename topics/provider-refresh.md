@@ -1441,7 +1441,21 @@ protocol files had changed.
 
 ## Claude
 
-The 2026-12-15 refresh pairs Claude Code 2.1.347 with exact agent SDK
+On 2026-12-19 the exact agent SDK moves to 0.3.353 (npm `latest` and
+`next`, bundling Claude Code 2.1.353) and `@anthropic-ai/sdk` to 1.23.0.
+The SDK message union and query control methods are unchanged. Typings
+add `conversation_ended` to `TerminalReason`, which YA does not read,
+optional `attachments` on `UserPromptSubmit` hook input, an optional
+transport `closeNow()`, and sandbox network `allow`/`ask`/`deny` request
+rules; YA uses none of these. `settingsDelivery` still defaults to
+`'argv'`. With `settingSources: []`, no-turn handshakes on 0.3.347 and
+0.3.353 return the same 13 models. Claude Code drops its `design`,
+`design-consent` and `design-revoke` commands, which YA never names.
+Native scenarios: the Claude scenarios (16) pass, the Claude provider
+unit tests (48) pass and the server typecheck is clean; no model turn
+ran. Existing provider-host workers must restart to load the SDK.
+
+The previous refresh, 2026-12-15, paired Claude Code 2.1.347 with exact agent SDK
 0.3.347 (npm `latest` and `next`) and `@anthropic-ai/sdk` 1.21.0, which
 no YA source imports. The SDK message union, query control methods and
 hook events are unchanged. No-turn handshakes before and after return the

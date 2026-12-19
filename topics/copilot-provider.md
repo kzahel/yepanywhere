@@ -51,7 +51,12 @@ a string `context.cwd`, and every `user.message` and `assistant.message`
 has string `content`. Commentary-phase assistant messages may arrive as
 chunks (`chunkIndex`/`chunkCount`), each with its own `messageId`, and
 render as separate messages. `user.message` events with `source` `memory`
-or `system` render as user text. `@github/copilot-sdk` 1.0.34 records
+or `system` render as user text. On 2026-12-19 a one-shot 1.0.129 run
+wrote `session.start` with `copilotVersion` 1.0.129 and a string
+`context.cwd`, and a `user.message` with string `content`. The account's
+monthly quota stopped the turn before any `assistant.message`, so the
+assistant shape is unverified on 1.0.129. `@github/copilot-sdk` 1.0.34, still the latest
+release, records
 `copilotCliVersion` 1.0.112. The SDK proposal below covers execution.
 
 ## Correction recorded (2026-06-21)
