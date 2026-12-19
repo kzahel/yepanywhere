@@ -107,6 +107,13 @@ createInterface({ input: process.stdin })
                   : file,
           isStreaming: false,
         });
+      // YA refuses to run Pi unless its permission-gate extension loaded.
+      if (q.type === "get_commands")
+        return reply(q, {
+          commands: args.includes("--extension")
+            ? [{ name: "yep-anywhere-effort-retry", source: "extension" }]
+            : [],
+        });
       if (q.type !== "prompt") return reply(q);
       if (process.env.YEP_E2E_PI_REFUSE === "1")
         return reply(q, undefined, false);
