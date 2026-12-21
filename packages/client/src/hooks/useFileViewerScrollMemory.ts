@@ -22,11 +22,10 @@ export function useFileViewerScrollMemory(
   contentKey: unknown,
 ): RefObject<number | undefined> {
   const pendingTop = useRef(scrollMemory?.initialTop);
-  const contentReady = Boolean(contentKey);
 
   useEffect(() => {
     const top = pendingTop.current;
-    if (top === undefined || !contentReady || !body) return;
+    if (top === undefined || !contentKey || !body) return;
     const stop = () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -52,7 +51,7 @@ export function useFileViewerScrollMemory(
     for (const type of READER_INPUTS)
       window.addEventListener(type, finish, { capture: true, passive: true });
     return stop;
-  }, [body, contentKey, contentReady]);
+  }, [body, contentKey]);
 
   useEffect(() => {
     if (!scrollMemory || !body) return;
