@@ -116,6 +116,18 @@
   object-fit: contain;
 }
 
+.videoBadge {
+  grid-area: 1 / 1;
+  place-self: end;
+  margin: var(--space-1);
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  line-height: 1.2;
+}
+
 .placeholder {
   display: inline-flex;
   align-items: center;

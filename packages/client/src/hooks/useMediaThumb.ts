@@ -87,6 +87,7 @@ function observeThumbnail(
 export function useMediaThumb(
   { id, mediaKind }: Pick<MediaGalleryItem, "id" | "mediaKind">,
   width: number,
+  videoThumbnails = false,
 ) {
   const { sourceKey, transport } = useCurrentSourceRuntime();
   const frameRef = useRef<HTMLSpanElement>(null);
@@ -95,17 +96,17 @@ export function useMediaThumb(
     null,
   );
   const noThumbnail = useRef<string>(undefined);
+  const supported =
+    mediaKind === "image" || (mediaKind === "video" && videoThumbnails);
   const key = mediaThumbCacheKey(sourceKey, id, width);
 
   useEffect(() => {
     const element = frameRef.current;
-    if (mediaKind === "image" && element)
-      return observeThumbnail(element, setVisible);
-  }, [mediaKind]);
+    if (supported && element) return observeThumbnail(element, setVisible);
+  }, [supported]);
 
   useEffect(() => {
-    if (!visible || mediaKind !== "image" || noThumbnail.current === key)
-      return;
+    if (!visible || !supported || noThumbnail.current === key) return;
     const controller = new AbortController();
     const { signal } = controller;
     let url: string | undefined;
@@ -133,13 +134,10 @@ export function useMediaThumb(
       if (url) URL.revokeObjectURL(url);
       setPreview((previous) => (previous?.url === url ? null : previous));
     };
-  }, [id, key, mediaKind, sourceKey, transport, visible, width]);
+  }, [id, key, sourceKey, supported, transport, visible, width]);
 
   return {
     frameRef,
-    url:
-      visible && mediaKind === "image" && preview?.key === key
-        ? preview.url
-        : undefined,
+    url: visible && supported && preview?.key === key ? preview.url : undefined,
   };
 }

@@ -38,10 +38,19 @@ function markVisible(elements: Element[], isIntersecting = true) {
   });
 }
 
-function Thumb({ id, video = false }: { id: string; video?: boolean }) {
+function Thumb({
+  id,
+  video = false,
+  videoThumbnails = false,
+}: {
+  id: string;
+  video?: boolean;
+  videoThumbnails?: boolean;
+}) {
   const { frameRef, url } = useMediaThumb(
     { id, mediaKind: video ? "video" : "image" },
     360,
+    videoThumbnails,
   );
   return <span ref={frameRef}>{url}</span>;
 }
@@ -171,5 +180,26 @@ describe("useMediaThumb", () => {
     markVisible(elements, false);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
     expect(container.textContent).toBe("");
+  });
+
+  it("loads video thumbnails when videoThumbnails is enabled", async () => {
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn(() => "blob:video-poster");
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    fetchResponse.mockResolvedValue(
+      new Response("poster", { headers: { "content-type": "image/webp" } }),
+    );
+    const { container } = render(<Thumb id="clip-1" video videoThumbnails />);
+    const elements = [...container.children];
+    markVisible(elements);
+    await waitFor(() =>
+      expect(container.textContent).toBe("blob:video-poster"),
+    );
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+    expect(fetchResponse.mock.calls[0]?.[0]).toBe("/media/clip-1/thumb?w=360");
   });
 });

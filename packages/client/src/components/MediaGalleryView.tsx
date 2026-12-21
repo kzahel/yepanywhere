@@ -22,6 +22,7 @@ import { useMediaGalleryPages } from "../hooks/useMediaGalleryPages";
 import { useMediaThumb } from "../hooks/useMediaThumb";
 import { useProjects } from "../hooks/useProjects";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import { useServerSettings } from "../hooks/useServerSettings";
 import { type MessageKey, useI18n } from "../i18n";
 import { createLocalStorageValue } from "../lib/localStorageValue";
 import {
@@ -90,6 +91,8 @@ function Gallery({
   onNavigateToSession,
 }: MediaGalleryViewProps) {
   const { t } = useI18n();
+  const { settings } = useServerSettings();
+  const videoThumbnails = settings?.mediaGallery?.videoThumbnails === true;
   const mode = useSyncExternalStore(
     viewMode.subscribe,
     viewMode.read,
@@ -191,6 +194,7 @@ function Gallery({
         query={query}
         mode={mode}
         showSession={scope !== "session"}
+        videoThumbnails={videoThumbnails}
         onNavigateToSession={onNavigateToSession}
       />
     </section>
@@ -275,11 +279,13 @@ function GalleryResults({
   query,
   mode,
   showSession,
+  videoThumbnails,
   onNavigateToSession,
 }: {
   query: MediaGalleryQuery;
   mode: ReturnType<typeof viewMode.read>;
   showSession: boolean;
+  videoThumbnails: boolean;
   onNavigateToSession?: MediaGalleryViewProps["onNavigateToSession"];
 }) {
   const { t } = useI18n();
@@ -354,6 +360,7 @@ function GalleryResults({
               item={item}
               index={index}
               showSession={showSession}
+              videoThumbnails={videoThumbnails}
               basePath={basePath}
               onOpen={open}
               onNavigateToSession={onNavigateToSession}
@@ -416,6 +423,7 @@ const GalleryCard = memo(function GalleryCard({
   item,
   index,
   showSession,
+  videoThumbnails,
   basePath,
   onOpen,
   onNavigateToSession,
@@ -423,12 +431,13 @@ const GalleryCard = memo(function GalleryCard({
   item: MediaGalleryItem;
   index: number;
   showSession: boolean;
+  videoThumbnails: boolean;
   basePath: string;
   onOpen: (index: number) => void;
   onNavigateToSession?: MediaGalleryViewProps["onNavigateToSession"];
 }) {
   const { t } = useI18n();
-  const { frameRef, url } = useMediaThumb(item, THUMB_WIDTH);
+  const { frameRef, url } = useMediaThumb(item, THUMB_WIDTH, videoThumbnails);
   const [failedUrl, setFailedUrl] = useState<string>();
   const path = `${basePath}/projects/${encodeURIComponent(item.projectId)}/sessions/${encodeURIComponent(item.sessionId)}`;
   const href = item.messageId
@@ -462,12 +471,19 @@ const GalleryCard = memo(function GalleryCard({
           ref={frameRef}
         >
           {url && url !== failedUrl ? (
-            <img
-              src={url}
-              alt=""
-              decoding="async"
-              onError={() => setFailedUrl(url)}
-            />
+            <>
+              <img
+                src={url}
+                alt=""
+                decoding="async"
+                onError={() => setFailedUrl(url)}
+              />
+              {isVideo ? (
+                <span className={styles.videoBadge} aria-hidden="true">
+                  ▶
+                </span>
+              ) : null}
+            </>
           ) : (
             <span className={styles.placeholder}>
               {isVideo ? (

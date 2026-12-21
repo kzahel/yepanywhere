@@ -44,6 +44,7 @@ import {
 import { MediaIndexStore } from "./MediaIndexStore.js";
 import { MediaThumbnailService } from "./MediaThumbnailService.js";
 import type { ToolResultMediaStore } from "./ToolResultMediaStore.js";
+import { detectFfmpeg, extractVideoFramePng } from "./ffmpeg-thumbnail.js";
 import { Hono } from "hono";
 
 interface MediaGalleryRuntimeOptions {
@@ -260,6 +261,10 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
       index,
       thumbnails,
       isEnabled: () => getSettings().enabled,
+      videoThumbnailsEnabled: () => getSettings().videoThumbnails,
+      isFfmpegAvailable: (forceRefresh) => detectFfmpeg({ forceRefresh }),
+      extractVideoFrame: async (filePath) =>
+        (await detectFfmpeg()) ? extractVideoFramePng(filePath) : undefined,
     }),
   );
   const local = {

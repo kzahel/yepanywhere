@@ -100,6 +100,23 @@ export class MediaIndexStore {
     if (items.length) this.database.transaction(() => this.upsert(items));
   }
 
+  count(): number {
+    const row = this.database
+      .cached("SELECT COUNT(*) AS count FROM media_index_items")
+      .get<{ count: number }>();
+    return row?.count ?? 0;
+  }
+
+  clear(): number {
+    return this.database.transaction(() => {
+      const deleted = this.database
+        .cached("DELETE FROM media_index_items")
+        .run();
+      this.database.cached("DELETE FROM media_index_checkpoints").run();
+      return Number(deleted.changes ?? 0);
+    });
+  }
+
   private upsert(items: readonly MediaIndexItem[]): void {
     const insert = this.database.cached(`
       INSERT INTO media_index_items (

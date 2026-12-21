@@ -1032,14 +1032,25 @@ at batch and read boundaries. A subsequent list request continues from
 the stored checkpoint. Disabling the gallery or turning backfill off
 cancels the active pass. The gallery starts no startup scan or idle polling.
 
-`GET /api/media/:id/thumb` returns an image thumbnail or 204 for video.
-Images use width buckets of 240, 360 and 480 pixels. Successful WebP renders
-use a disk LRU under `<data-dir>/cache/media-thumbs/`, with a default limit
-of 256 MiB. `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the limit in bytes, with
-zero disabling disk retention. GIF, SVG and failed conversions use the
-original response with the existing active-content safeguards. Image
-thumbnail responses use a private one-day cache with ETag revalidation.
-`GET /api/media/:id/content` serves the original representation.
+`GET /api/media/:id/thumb` returns a WebP image thumbnail or 204 for video by
+default. When `mediaGallery.videoThumbnails` is opted in and `ffmpeg` is
+detected on the server, video thumbnail requests extract a single bounded
+frame (`-protocol_whitelist file`, `-threads 1`, 5 s timeout) and convert it
+to WebP through the same disk cache; missing `ffmpeg` or extraction failures
+return 204 rather than raw video bytes. Images use width buckets of 240, 360
+and 480 pixels. Successful WebP renders use a disk LRU under
+`<data-dir>/cache/media-thumbs/`, with a default limit of 256 MiB.
+`YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the limit in bytes, with zero disabling
+disk retention. GIF, SVG and failed image conversions use the original
+response with the existing active-content safeguards. Thumbnail responses use
+a private one-day cache with ETag revalidation. `GET /api/media/:id/content`
+serves the original representation.
+
+Superuser maintenance routes `GET /api/media/status` (lazy `ffmpeg` detection
+and index/thumbnail cache stats) and `DELETE /api/media/cache` (abort active
+backfill and clear `media_index_items`, `media_index_checkpoints`, and
+`<data-dir>/cache/media-thumbs/`) remain reachable even while the gallery is
+disabled, and refuse limited users with HTTP 403.
 
 ### Gallery views and browser thumbnails
 

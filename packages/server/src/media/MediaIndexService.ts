@@ -111,6 +111,8 @@ export class MediaIndexService {
   private sync?: Promise<void>;
   private pass?: Promise<void>;
   private backfillAbort?: AbortController;
+  private clearing = false;
+  private clearInFlight?: Promise<number>;
   private readonly getSettings: () => MediaGallerySettings;
 
   constructor(
@@ -124,6 +126,33 @@ export class MediaIndexService {
   applySettings(settings: MediaGallerySettings): void {
     if (!settings.enabled || settings.backfill !== "recent") {
       this.backfillAbort?.abort();
+    }
+  }
+
+  count(): number {
+    return this.store.count();
+  }
+
+  clear(): Promise<number> {
+    this.clearInFlight ??= this.performClear().finally(() => {
+      this.clearInFlight = undefined;
+    });
+    return this.clearInFlight;
+  }
+
+  private async performClear(): Promise<number> {
+    this.clearing = true;
+    try {
+      while (this.pass) {
+        this.backfillAbort?.abort();
+        await this.pass.catch(() => undefined);
+      }
+      this.checkpoints?.clear();
+      this.checkpoints = undefined;
+      this.attempted.clear();
+      return this.store.clear();
+    } finally {
+      this.clearing = false;
     }
   }
 
@@ -293,7 +322,7 @@ export class MediaIndexService {
         indexedSessions++;
       else pending.push({ row, session, version });
     }
-    if (pending.length && !this.pass) {
+    if (pending.length && !this.pass && !this.clearing) {
       pending.sort(
         (a, b) =>
           (this.attempted.get(a.session.sessionId) ?? 0) -

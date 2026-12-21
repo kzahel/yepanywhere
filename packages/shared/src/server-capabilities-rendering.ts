@@ -18,6 +18,8 @@ export const RENDERING_SERVER_CAPABILITIES = {
         "GET /api/media",
         "GET /api/media/:id/thumb",
         "GET /api/media/:id/content",
+        "GET /api/media/status",
+        "DELETE /api/media/cache",
       ],
       routeModules: ["packages/server/src/routes/media-gallery.ts"],
     },

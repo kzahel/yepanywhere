@@ -1,6 +1,10 @@
 import { isUrlProjectId } from "@yep-anywhere/shared";
-import type { MediaGalleryQuery } from "@yep-anywhere/shared/media-gallery";
-import { Hono } from "hono";
+import type {
+  ClearMediaGalleryCacheResult,
+  MediaGalleryQuery,
+  MediaGalleryStatus,
+} from "@yep-anywhere/shared/media-gallery";
+import { Hono, type MiddlewareHandler } from "hono";
 import { levelFor } from "../auth/limitedUserPolicy.js";
 import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
 import type { SessionAccessResolver } from "../auth/sessionAccess.js";
@@ -16,6 +20,7 @@ import {
 interface MediaGalleryRoutesDeps extends MediaGalleryContentDeps {
   index: MediaIndexService;
   isEnabled?: () => boolean;
+  isFfmpegAvailable?: (forceRefresh?: boolean) => Promise<boolean>;
   sessionAccess: Pick<SessionAccessResolver, "resolve">;
   hiddenProjects(username: string): Promise<ReadonlySet<string>>;
 }
@@ -25,10 +30,52 @@ export function createMediaGalleryRoutes(deps: MediaGalleryRoutesDeps) {
     Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
   }>();
   const isEnabled = deps.isEnabled ?? (() => true);
-  routes.use("/media/*", async (c, next) =>
-    isEnabled() ? next() : c.json({ error: "Media gallery is disabled" }, 403),
-  );
-  routes.get("/media", async (c) => {
+  const requireEnabled: MiddlewareHandler = async (c, next) =>
+    isEnabled() ? next() : c.json({ error: "Media gallery is disabled" }, 403);
+
+  routes.get("/media/status", async (c) => {
+    const principal = c.get(PRINCIPAL_VARIABLE);
+    if (!principal) return c.json({ error: "Unauthorized" }, 401);
+    if (principal.kind !== "superuser")
+      return c.json({ error: "Administrator access required" }, 403);
+    const forceRefresh = c.req.query("refresh") === "1";
+    const [ffmpegAvailable, thumbStats] = await Promise.all([
+      deps.isFfmpegAvailable
+        ? deps.isFfmpegAvailable(forceRefresh)
+        : Promise.resolve(false),
+      deps.thumbnails.stats(),
+    ]);
+    const status: MediaGalleryStatus = {
+      ffmpegAvailable,
+      cache: {
+        indexedItems: deps.index.count(),
+        thumbnailCount: thumbStats.thumbnailCount,
+        thumbnailBytes: thumbStats.thumbnailBytes,
+      },
+    };
+    c.header("Cache-Control", "private, no-store");
+    return c.json(status);
+  });
+
+  routes.delete("/media/cache", async (c) => {
+    const principal = c.get(PRINCIPAL_VARIABLE);
+    if (!principal) return c.json({ error: "Unauthorized" }, 401);
+    if (principal.kind !== "superuser")
+      return c.json({ error: "Administrator access required" }, 403);
+    const [clearedItems, clearedThumbs] = await Promise.all([
+      deps.index.clear(),
+      deps.thumbnails.clear(),
+    ]);
+    const result: ClearMediaGalleryCacheResult = {
+      clearedItems,
+      clearedThumbnails: clearedThumbs.clearedThumbnails,
+      freedBytes: clearedThumbs.freedBytes,
+    };
+    c.header("Cache-Control", "private, no-store");
+    return c.json(result);
+  });
+
+  routes.get("/media", requireEnabled, async (c) => {
     const principal = c.get(PRINCIPAL_VARIABLE);
     if (!principal) return c.json({ error: "Unauthorized" }, 401);
     const raw = c.req.query();
@@ -127,7 +174,7 @@ export function createMediaGalleryRoutes(deps: MediaGalleryRoutesDeps) {
       return item;
   };
 
-  routes.get("/media/:id/thumb", async (c) => {
+  routes.get("/media/:id/thumb", requireEnabled, async (c) => {
     const item = await authorizedItem(
       c.req.param("id"),
       c.get(PRINCIPAL_VARIABLE),
@@ -136,7 +183,7 @@ export function createMediaGalleryRoutes(deps: MediaGalleryRoutesDeps) {
       ? serveMediaGalleryItem(c, item, true, deps)
       : c.json({ error: "Media not found" }, 404);
   });
-  routes.get("/media/:id/content", async (c) => {
+  routes.get("/media/:id/content", requireEnabled, async (c) => {
     const item = await authorizedItem(
       c.req.param("id"),
       c.get(PRINCIPAL_VARIABLE),

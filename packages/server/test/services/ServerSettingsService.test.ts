@@ -57,6 +57,7 @@ describe("ServerSettingsService", () => {
       enabled: false,
       backfill: "recent",
       recentDays: 90,
+      videoThumbnails: true,
     } as const;
     await reloaded.updateSettings({ mediaGallery: configured });
     const next = new ServerSettingsService({ dataDir: testDir });

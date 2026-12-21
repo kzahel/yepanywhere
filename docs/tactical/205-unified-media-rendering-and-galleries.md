@@ -133,6 +133,13 @@ to eight batches, 8 MiB of native reads, and a 200 ms allowance. Recent
 backfill reaches parity for Antigravity (`transcript_full.jsonl`) and Pi
 JSONL alongside Claude, Codex, and Grok, using provider-native message IDs.
 Inline media, the shared viewer, and in-session slideshow stay always on.
+**Settings → Storage → Media gallery** also includes a **Clear media cache**
+action (`DELETE /api/media/cache` + browser IndexedDB clear, available even
+when the gallery is off, without touching attachments or preserved tool-result
+images) and an opt-in **Video preview thumbnails** switch
+(`mediaGallery.videoThumbnails`, default off, gated on lazy `ffmpeg` detection
+via `GET /api/media/status`) that extracts bounded single-frame WebP posters
+for indexed videos.
 Contracts:
 [`topics/storage-settings.md`](../../topics/storage-settings.md#media-gallery)
 and

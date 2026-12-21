@@ -4,23 +4,33 @@ import {
   DEFAULT_MEDIA_GALLERY_SETTINGS,
   MAX_MEDIA_GALLERY_RECENT_DAYS,
   MIN_MEDIA_GALLERY_RECENT_DAYS,
+  normalizeMediaGallerySettings,
   type MediaGallerySettings,
+  type MediaGalleryStatus,
 } from "@yep-anywhere/shared/media-gallery";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  clearMediaGalleryCache,
+  fetchMediaGalleryStatus,
+} from "../../api/mediaGalleryClient";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
+import { Button } from "../../components/ui/Button";
 import {
   type SegmentedOption,
   SegmentedControl,
 } from "../../components/ui/SegmentedControl";
 import { TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
+import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import {
   type ServerSettingsUpdate,
   useServerSettings,
 } from "../../hooks/useServerSettings";
 import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
+import { mediaThumbCache } from "../../lib/mediaThumbCache";
+import { formatBytes } from "../gitDiffPreviewContent";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
 import { HideInSettingsSearch } from "./SettingsSearchContext";
@@ -79,12 +89,19 @@ export function StorageSettings() {
   const mediaPreservation =
     settings?.toolResultMediaPreservation ?? "on-demand";
   // An older server has no gallery setting to change; omit it entirely.
-  const mediaGallery = serverHasCapability(
+  const hasMediaGallery = serverHasCapability(
     version,
     SERVER_CAPABILITIES.mediaGallery,
-  )
-    ? (settings?.mediaGallery ?? DEFAULT_MEDIA_GALLERY_SETTINGS)
-    : undefined;
+  );
+  const mediaGallery = useMemo(
+    () =>
+      hasMediaGallery
+        ? settings?.mediaGallery
+          ? normalizeMediaGallerySettings(settings.mediaGallery)
+          : DEFAULT_MEDIA_GALLERY_SETTINGS
+        : undefined,
+    [hasMediaGallery, settings?.mediaGallery],
+  );
 
   const undoState = useMemo(
     () =>
@@ -226,6 +243,34 @@ function MediaGalleryControls({
   updateSettings: (updates: ServerSettingsUpdate) => Promise<unknown>;
 }) {
   const { t } = useI18n();
+  const { sourceKey, transport } = useCurrentSourceRuntime();
+  const [status, setStatus] = useState<MediaGalleryStatus | null>(null);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearFeedback, setClearFeedback] = useState<string | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
+  const activeSourceRef = useRef(sourceKey);
+  activeSourceRef.current = sourceKey;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setStatus(null);
+    setStatusUnavailable(false);
+    setClearFeedback(null);
+    setClearError(null);
+    void fetchMediaGalleryStatus(transport, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setStatus(next);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        const code =
+          err instanceof Error && "status" in err ? err.status : undefined;
+        if (code === 404) setStatusUnavailable(true);
+      });
+    return () => controller.abort();
+  }, [transport]);
+
   // Send only the edited field. The server merges it into the stored value,
   // so a save still in flight for another field is never overwritten with
   // this render's stale copy.
@@ -234,6 +279,60 @@ function MediaGalleryControls({
       // The hook keeps the actionable error visible in this pane.
     });
   };
+
+  const handleClearCache = async () => {
+    if (clearing) return;
+    const requestSourceKey = sourceKey;
+    setClearing(true);
+    setClearError(null);
+    setClearFeedback(null);
+    try {
+      const [result] = await Promise.all([
+        clearMediaGalleryCache(transport),
+        mediaThumbCache.clear(requestSourceKey),
+      ]);
+      if (activeSourceRef.current !== requestSourceKey) return;
+      setStatus((previous) =>
+        previous
+          ? {
+              ...previous,
+              cache: {
+                indexedItems: 0,
+                thumbnailCount: 0,
+                thumbnailBytes: 0,
+              },
+            }
+          : previous,
+      );
+      setClearFeedback(
+        result.clearedItems > 0 || result.clearedThumbnails > 0
+          ? t("mediaGalleryCacheClearedSummary", {
+              items: result.clearedItems,
+              thumbnails: result.clearedThumbnails,
+              size: formatBytes(result.freedBytes),
+            })
+          : t("mediaGalleryCacheClearedEmpty"),
+      );
+    } catch (err) {
+      if (activeSourceRef.current !== requestSourceKey) return;
+      setClearError(
+        err instanceof Error ? err.message : t("mediaGalleryCacheClearError"),
+      );
+    } finally {
+      if (activeSourceRef.current === requestSourceKey) setClearing(false);
+    }
+  };
+
+  const cacheSummary = status
+    ? status.cache.indexedItems > 0 || status.cache.thumbnailCount > 0
+      ? t("mediaGalleryCacheStats", {
+          items: status.cache.indexedItems,
+          thumbnails: status.cache.thumbnailCount,
+          size: formatBytes(status.cache.thumbnailBytes),
+        })
+      : t("mediaGalleryCacheEmpty")
+    : null;
+
   return (
     <>
       <SettingsItem
@@ -303,6 +402,74 @@ function MediaGalleryControls({
             saved={value.recentDays}
             onCommit={(recentDays) => save({ recentDays })}
           />
+        </SettingsItem>
+      )}
+      {value.enabled && status && (
+        <SettingsItem
+          as="label"
+          id="media-gallery-video-thumbnails"
+          label={t("mediaGalleryVideoThumbnailsTitle")}
+          description={
+            status.ffmpegAvailable
+              ? t("mediaGalleryVideoThumbnailsDescription")
+              : t("mediaGalleryVideoThumbnailsUnavailable")
+          }
+          keywords={[
+            "media",
+            "gallery",
+            "video",
+            "thumbnails",
+            "preview",
+            "ffmpeg",
+          ]}
+          valueText={value.videoThumbnails ? t("commonOn") : t("commonOff")}
+        >
+          <Switch
+            aria-label={t("mediaGalleryVideoThumbnailsTitle")}
+            checked={value.videoThumbnails}
+            disabled={!status.ffmpegAvailable && !value.videoThumbnails}
+            onCheckedChange={(videoThumbnails) => save({ videoThumbnails })}
+          />
+        </SettingsItem>
+      )}
+      {!statusUnavailable && (
+        <SettingsItem
+          id="media-gallery-cache"
+          label={t("mediaGalleryCacheTitle")}
+          description={t("mediaGalleryCacheDescription")}
+          keywords={[
+            "media",
+            "gallery",
+            "cache",
+            "thumbnails",
+            "index",
+            "clear",
+            "storage",
+          ]}
+          after={
+            <HideInSettingsSearch>
+              {cacheSummary && (
+                <p className={styles.cacheStatus}>{cacheSummary}</p>
+              )}
+              {clearFeedback && (
+                <p className={styles.cacheStatus} role="status">
+                  {clearFeedback}
+                </p>
+              )}
+              {clearError && <Banner tone="error">{clearError}</Banner>}
+            </HideInSettingsSearch>
+          }
+        >
+          <Button
+            disabled={clearing}
+            onClick={() => {
+              void handleClearCache();
+            }}
+          >
+            {clearing
+              ? t("mediaGalleryCacheClearing")
+              : t("mediaGalleryCacheClear")}
+          </Button>
         </SettingsItem>
       )}
     </>

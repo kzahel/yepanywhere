@@ -113,7 +113,12 @@ async function readMediaGallery(page: Page, baseURL: string | undefined) {
 test.afterEach(async ({ page, baseURL }) => {
   await putSettings(page, baseURL, {
     toolResultMediaPreservation: "on-demand",
-    mediaGallery: { enabled: false, backfill: "off", recentDays: 14 },
+    mediaGallery: {
+      enabled: false,
+      backfill: "off",
+      recentDays: 14,
+      videoThumbnails: false,
+    },
   });
 });
 
@@ -216,7 +221,12 @@ test("Media stays hidden until enabled in Storage settings", async ({
   await expect(toggle).toBeChecked();
   await expect
     .poll(() => readMediaGallery(page, baseURL))
-    .toEqual({ enabled: true, backfill: "off", recentDays: 14 });
+    .toEqual({
+      enabled: true,
+      backfill: "off",
+      recentDays: 14,
+      videoThumbnails: false,
+    });
   await expect(sidebarMedia).toBeVisible();
   await expect(
     page.getByRole("radio", { name: "Live sessions only" }),
@@ -225,7 +235,12 @@ test("Media stays hidden until enabled in Storage settings", async ({
   await page.getByRole("radio", { name: "Include recent sessions" }).click();
   await expect
     .poll(() => readMediaGallery(page, baseURL))
-    .toEqual({ enabled: true, backfill: "recent", recentDays: 14 });
+    .toEqual({
+      enabled: true,
+      backfill: "recent",
+      recentDays: 14,
+      videoThumbnails: false,
+    });
   const days = page.getByRole("spinbutton", {
     name: "Recent sessions window (days)",
   });
@@ -283,9 +298,37 @@ test("Media stays hidden until enabled in Storage settings", async ({
   await page.keyboard.press("Enter");
   await expect
     .poll(() => readMediaGallery(page, baseURL))
-    .toEqual({ enabled: true, backfill: "recent", recentDays: 30 });
+    .toEqual({
+      enabled: true,
+      backfill: "recent",
+      recentDays: 30,
+      videoThumbnails: false,
+    });
   await expect(days).toBeFocused();
   await expect(days).toHaveValue("30");
+
+  const videoToggle = page.getByRole("switch", {
+    name: "Video preview thumbnails",
+  });
+  await expect(videoToggle).toBeVisible();
+  await expect(videoToggle).not.toBeChecked();
+  if (await videoToggle.isEnabled()) {
+    await videoToggle.click();
+    await expect(videoToggle).toBeChecked();
+    await expect
+      .poll(() => readMediaGallery(page, baseURL))
+      .toEqual({
+        enabled: true,
+        backfill: "recent",
+        recentDays: 30,
+        videoThumbnails: true,
+      });
+  }
+
+  const clearButton = page.getByRole("button", { name: "Clear media cache" });
+  await expect(clearButton).toBeVisible();
+  await clearButton.click();
+  await expect(page.getByText(/Media cache cleared\.|Cleared /)).toBeVisible();
 
   await sidebarMedia.click();
   const gallery = page.getByRole("region", { name: "Media" });

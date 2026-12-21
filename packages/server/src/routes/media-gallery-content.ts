@@ -42,6 +42,8 @@ export interface MediaGalleryContentDeps {
   scope: SessionPathScopeResolver;
   scanner: Pick<ProjectScanner, "listProjects">;
   storagePolicy: ProjectStoragePolicy;
+  videoThumbnailsEnabled?: () => boolean;
+  extractVideoFrame?: (filePath: string) => Promise<Buffer | undefined>;
 }
 
 interface GalleryOriginal {
@@ -213,13 +215,40 @@ export async function serveMediaGalleryItem(
   thumbnail: boolean,
   deps: MediaGalleryContentDeps,
 ): Promise<Response> {
-  if (thumbnail && item.mediaKind === "video") return c.body(null, 204);
+  const allowVideoThumb = deps.videoThumbnailsEnabled?.() === true;
+  if (thumbnail && item.mediaKind === "video" && !allowVideoThumb)
+    return c.body(null, 204);
   const original = await resolveOriginal(c, item, deps);
   if (!original) return c.json({ error: "Media not found" }, 404);
   const { file, mimeType, path, validator } = original;
   let ownsFile = !!file;
   try {
-    if (thumbnail && mimeType.startsWith("video/")) return c.body(null, 204);
+    const isVideo = item.mediaKind === "video" || mimeType.startsWith("video/");
+    if (thumbnail && isVideo) {
+      if (!allowVideoThumb || !path || !deps.extractVideoFrame)
+        return c.body(null, 204);
+      const generated = await deps.thumbnails.getVideo(
+        validator,
+        galleryThumbnailWidth(c.req.query("w")),
+        () => deps.extractVideoFrame!(path),
+      );
+      // Never serve raw video bytes from the thumbnail endpoint.
+      if (!generated) return c.body(null, 204);
+      const metadata = responseMetadata(generated.etag);
+      const headers = createUntrustedFileResponseHeaders({
+        contentType: "image/webp",
+        filePath: "thumbnail.webp",
+        baseHeaders: {
+          ...mutableFileCacheHeaders(metadata),
+          "Cache-Control": MEDIA_THUMB_CACHE_CONTROL,
+          "Content-Length": String(generated.bytes.length),
+        },
+      });
+      headers.delete("Last-Modified");
+      if (isMutableFileNotModified(c.req.raw.headers, metadata))
+        return createNotModifiedResponse(headers);
+      return new Response(new Uint8Array(generated.bytes), { headers });
+    }
     const generated = thumbnail
       ? await deps.thumbnails.get(
           validator,

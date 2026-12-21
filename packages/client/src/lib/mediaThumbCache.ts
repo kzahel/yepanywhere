@@ -23,6 +23,16 @@ export function mediaThumbCacheKey(
   return JSON.stringify([sourceKey, itemId, width]);
 }
 
+function keyMatchesSource(key: IDBValidKey, sourceKey: string): boolean {
+  if (typeof key !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return Array.isArray(parsed) && parsed[0] === sourceKey;
+  } catch {
+    return false;
+  }
+}
+
 export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
   const database = sharedDatabase(DB_NAME, 1, (db) => {
     db.createObjectStore(METADATA).createIndex(BY_ACCESS, "lastAccessedAt");
@@ -106,6 +116,45 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
                   }
                   cursor.continue();
                 };
+              };
+            }),
+        )
+        .catch(() => {});
+    },
+
+    async clear(sourceKey?: string): Promise<void> {
+      await database
+        .run(
+          (db) =>
+            new Promise<void>((resolve, reject) => {
+              const tx = db.transaction([METADATA, BLOBS, BUDGET], "readwrite");
+              const metadata = tx.objectStore(METADATA);
+              const blobs = tx.objectStore(BLOBS);
+              const budget = tx.objectStore(BUDGET);
+              tx.oncomplete = () => resolve();
+              tx.onabort = () => reject(tx.error);
+              if (sourceKey === undefined) {
+                metadata.clear();
+                blobs.clear();
+                budget.put(0, TOTAL_BYTES);
+                return;
+              }
+              let remainingBytes = 0;
+              const cursorRequest = metadata.openCursor();
+              cursorRequest.onsuccess = () => {
+                const cursor = cursorRequest.result;
+                if (!cursor) {
+                  budget.put(remainingBytes, TOTAL_BYTES);
+                  return;
+                }
+                const entry = cursor.value as ThumbnailMetadata;
+                if (keyMatchesSource(cursor.primaryKey, sourceKey)) {
+                  blobs.delete(cursor.primaryKey);
+                  cursor.delete();
+                } else {
+                  remainingBytes += entry.bytes;
+                }
+                cursor.continue();
               };
             }),
         )

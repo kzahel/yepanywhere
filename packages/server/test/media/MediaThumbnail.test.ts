@@ -1,9 +1,18 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
 import { MediaThumbnailService } from "../../src/media/MediaThumbnailService.js";
+import {
+  clearFfmpegProbeCache,
+  detectFfmpeg,
+  extractVideoFramePng,
+} from "../../src/media/ffmpeg-thumbnail.js";
+
+const execFileAsync = promisify(execFile);
 
 it("generates width-bucketed WebP, coalesces reads and evicts least recently used files", async () => {
   const dir = await mkdtemp(join(tmpdir(), "media-thumbnails-"));
@@ -58,6 +67,105 @@ it("generates width-bucketed WebP, coalesces reads and evicts least recently use
         Buffer.from("bad"),
       ),
     ).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("reports stats without creating the cache directory, clears cached files, and prevents stale renders from repopulating", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "media-thumbs-clear-"));
+  try {
+    const thumbnails = new MediaThumbnailService(dir);
+    expect(await thumbnails.stats()).toEqual({
+      thumbnailCount: 0,
+      thumbnailBytes: 0,
+    });
+    expect(await readdir(dir)).toEqual([]);
+
+    const frame = await sharp({
+      create: { width: 320, height: 180, channels: 3, background: "#2b6cb0" },
+    })
+      .png()
+      .toBuffer();
+
+    const videoThumb = await thumbnails.getVideo(
+      "video-1",
+      360,
+      async () => frame,
+    );
+    expect(videoThumb).toBeTruthy();
+    const afterRender = await thumbnails.stats();
+    expect(afterRender.thumbnailCount).toBe(1);
+    expect(afterRender.thumbnailBytes).toBe(videoThumb!.bytes.length);
+
+    let releaseInFlight!: () => void;
+    const inFlightGate = new Promise<void>((resolve) => {
+      releaseInFlight = resolve;
+    });
+    const inFlight = thumbnails.get("in-flight", 360, "image/png", async () => {
+      await inFlightGate;
+      return frame;
+    });
+    // Allow get() to register the in-flight render before clearing.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const cleared = await thumbnails.clear();
+    expect(cleared).toEqual({
+      clearedThumbnails: 1,
+      freedBytes: videoThumb!.bytes.length,
+    });
+    releaseInFlight();
+    await inFlight;
+
+    expect(await thumbnails.stats()).toEqual({
+      thumbnailCount: 0,
+      thumbnailBytes: 0,
+    });
+    expect(await readdir(join(dir, "cache", "media-thumbs"))).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("detects missing ffmpeg cleanly and extracts a video frame when ffmpeg is available", async () => {
+  clearFfmpegProbeCache();
+  expect(
+    await detectFfmpeg({
+      command: "definitely-not-a-real-ffmpeg-binary-yep",
+      forceRefresh: true,
+    }),
+  ).toBe(false);
+  expect(
+    await extractVideoFramePng("/nonexistent/video.mp4", {
+      command: "definitely-not-a-real-ffmpeg-binary-yep",
+    }),
+  ).toBeUndefined();
+
+  if (!(await detectFfmpeg({ forceRefresh: true }))) return;
+  const dir = await mkdtemp(join(tmpdir(), "media-ffmpeg-"));
+  try {
+    const videoPath = join(dir, "2026-12-21T10:00:00.mp4");
+    await execFileAsync("ffmpeg", [
+      "-nostdin",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=teal:s=320x180:d=0.2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      videoPath,
+    ]);
+    const png = await extractVideoFramePng(videoPath);
+    expect(png).toBeTruthy();
+    expect(await sharp(png!).metadata()).toMatchObject({
+      format: "png",
+      width: 320,
+      height: 180,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

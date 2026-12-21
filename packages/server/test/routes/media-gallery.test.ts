@@ -60,6 +60,25 @@ it("gates all media endpoints by default and applies persisted settings to an em
         error: "Media gallery is disabled",
       });
     }
+    // Status and cache clear stay available to superusers while disabled.
+    const disabledStatus = await instance.app.request("/api/media/status", {
+      headers,
+    });
+    expect(disabledStatus.status).toBe(200);
+    expect(await disabledStatus.json()).toMatchObject({
+      ffmpegAvailable: expect.any(Boolean),
+      cache: { indexedItems: 0, thumbnailCount: 0, thumbnailBytes: 0 },
+    });
+    const disabledClear = await instance.app.request("/api/media/cache", {
+      method: "DELETE",
+      headers,
+    });
+    expect(disabledClear.status).toBe(200);
+    expect(await disabledClear.json()).toEqual({
+      clearedItems: 0,
+      clearedThumbnails: 0,
+      freedBytes: 0,
+    });
     expect((await put(true)).status).toBe(200);
     const response = await instance.app.request(gallery, { headers });
     expect(response.status).toBe(200);
@@ -155,6 +174,10 @@ async function fixture() {
   const app = new Hono<{
     Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
   }>();
+  let videoThumbnails = false;
+  let ffmpegAvailable = false;
+  let extractVideoFrame: (filePath: string) => Promise<Buffer | undefined> =
+    async () => undefined;
   app.use("/api/*", access);
   app.route(
     "/api",
@@ -181,6 +204,9 @@ async function fixture() {
       }),
       media,
       thumbnails: new MediaThumbnailService(dataDir),
+      videoThumbnailsEnabled: () => videoThumbnails,
+      isFfmpegAvailable: async () => ffmpegAvailable,
+      extractVideoFrame: (filePath) => extractVideoFrame(filePath),
     }),
   );
   const seed = (
@@ -195,8 +221,10 @@ async function fixture() {
       timestamp,
       message: { role: "assistant", content },
     });
-  const request = (path: string, headers: HeadersInit = {}) =>
-    app.request(path, { headers });
+  const request = (path: string, headers: HeadersInit = {}, method = "GET") =>
+    app.request(path, { method, headers });
+  const appRequestDelete = (headers: HeadersInit = {}) =>
+    app.request("/api/media/cache", { method: "DELETE", headers });
   const list = async (query = "", headers?: HeadersInit) => {
     const response = await request(`/api/media${query}`, headers);
     expect(response.status).toBe(200);
@@ -213,12 +241,24 @@ async function fixture() {
     allowed,
     denied,
     request,
+    appRequestDelete,
     list,
     seed,
     index,
     storage,
     grant,
     sessions,
+    setVideoThumbnails(enabled: boolean) {
+      videoThumbnails = enabled;
+    },
+    setFfmpegAvailable(available: boolean) {
+      ffmpegAvailable = available;
+    },
+    setExtractVideoFrame(
+      fn: (filePath: string) => Promise<Buffer | undefined>,
+    ) {
+      extractVideoFrame = fn;
+    },
     async close() {
       media.close();
       await index.close();
@@ -530,5 +570,107 @@ describe("media-gallery routes", () => {
     expect(Buffer.from(await valid.arrayBuffer())).toEqual(image);
     expect((await fetch("Other")).status).toBe(404);
     expect((await fetch("Alias")).status).toBe(404);
+  });
+
+  it("reports media cache status and clears server index and thumbnails for superusers only", async () => {
+    const image = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: "green" },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(join(fx.allowedPath, "photo.png"), image);
+    fx.seed(fx.allowed, "one", "[Photo](photo.png)");
+    fx.setFfmpegAvailable(true);
+
+    const { items } = await fx.list("", viewer);
+    expect(items).toHaveLength(1);
+    const thumb = await fx.request(`/api/media/${items[0]!.id}/thumb?w=360`);
+    expect(thumb.status).toBe(200);
+    const thumbBytes = (await thumb.arrayBuffer()).byteLength;
+
+    expect((await fx.request("/api/media/status", viewer)).status).toBe(403);
+    expect((await fx.appRequestDelete(viewer)).status).toBe(403);
+
+    const statusBefore = await fx.request("/api/media/status");
+    expect(statusBefore.status).toBe(200);
+    expect(await statusBefore.json()).toEqual({
+      ffmpegAvailable: true,
+      cache: {
+        indexedItems: 1,
+        thumbnailCount: 1,
+        thumbnailBytes: thumbBytes,
+      },
+    });
+
+    const cleared = await fx.appRequestDelete();
+    expect(cleared.status).toBe(200);
+    expect(await cleared.json()).toEqual({
+      clearedItems: 1,
+      clearedThumbnails: 1,
+      freedBytes: thumbBytes,
+    });
+
+    const statusAfter = await fx.request("/api/media/status");
+    expect(await statusAfter.json()).toEqual({
+      ffmpegAvailable: true,
+      cache: {
+        indexedItems: 0,
+        thumbnailCount: 0,
+        thumbnailBytes: 0,
+      },
+    });
+    expect((await fx.list("")).items).toEqual([]);
+  });
+
+  it("generates opt-in video poster thumbnails and falls back to 204 when disabled or extraction fails", async () => {
+    const frame = await sharp({
+      create: { width: 480, height: 270, channels: 3, background: "navy" },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(join(fx.allowedPath, "clip.mp4"), "fake-mp4-bytes");
+    fx.seed(fx.allowed, "vid", "[Clip](clip.mp4)");
+    const { items } = await fx.list("", viewer);
+    const clipId = items[0]!.id;
+
+    // Off by default: returns 204 without extracting.
+    let calls = 0;
+    fx.setExtractVideoFrame(async () => {
+      calls++;
+      return frame;
+    });
+    expect(
+      (await fx.request(`/api/media/${clipId}/thumb?w=360`, viewer)).status,
+    ).toBe(204);
+    expect(calls).toBe(0);
+
+    // Enabled: extracts a WebP poster thumbnail and serves 304 on matching ETag.
+    fx.setVideoThumbnails(true);
+    const thumb = await fx.request(`/api/media/${clipId}/thumb?w=360`, viewer);
+    expect(thumb.status).toBe(200);
+    expect(thumb.headers.get("Content-Type")).toBe("image/webp");
+    expect(
+      await sharp(Buffer.from(await thumb.arrayBuffer())).metadata(),
+    ).toMatchObject({ format: "webp", width: 360, height: 203 });
+    expect(calls).toBe(1);
+
+    const etag = thumb.headers.get("ETag")!;
+    const cached = await fx.request(`/api/media/${clipId}/thumb?w=360`, {
+      ...viewer,
+      "If-None-Match": etag,
+    });
+    expect(cached.status).toBe(304);
+    expect(calls).toBe(1);
+
+    // Failed extraction must return 204, never raw video bytes.
+    await fx.appRequestDelete();
+    fx.seed(fx.allowed, "vid2", "[Clip](clip.mp4)");
+    const { items: refreshed } = await fx.list("", viewer);
+    fx.setExtractVideoFrame(async () => undefined);
+    const failed = await fx.request(
+      `/api/media/${refreshed[0]!.id}/thumb?w=360`,
+      viewer,
+    );
+    expect(failed.status).toBe(204);
   });
 });

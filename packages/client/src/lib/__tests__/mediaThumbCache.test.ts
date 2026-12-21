@@ -72,4 +72,28 @@ describe("media thumbnail cache", () => {
     ).resolves.toBeUndefined();
     expect(await unavailable.load("a")).toBeNull();
   });
+
+  it("clears entries for one source without touching another and resets the byte budget", async () => {
+    const cache = createMediaThumbCache(12);
+    const localA = mediaThumbCacheKey("local", "a", 360);
+    const localB = mediaThumbCacheKey("local", "b", 360);
+    const remote = mediaThumbCacheKey("relay:host", "a", 360);
+    await cache.store(localA, new Blob(["1234"]));
+    await cache.store(localB, new Blob(["5678"]));
+    await cache.store(remote, new Blob(["9012"]));
+
+    await cache.clear("local");
+    expect(await cache.load(localA)).toBeNull();
+    expect(await cache.load(localB)).toBeNull();
+    expect(await (await cache.load(remote))?.text()).toBe("9012");
+
+    // Reclaimed budget lets new local blobs fit without evicting remote.
+    await cache.store(localA, new Blob(["abcd1234"]));
+    expect(await (await cache.load(localA))?.text()).toBe("abcd1234");
+    expect(await (await cache.load(remote))?.text()).toBe("9012");
+
+    await cache.clear();
+    expect(await cache.load(localA)).toBeNull();
+    expect(await cache.load(remote)).toBeNull();
+  });
 });

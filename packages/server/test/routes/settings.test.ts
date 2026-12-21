@@ -119,10 +119,20 @@ describe("Settings Routes", () => {
       enabled: true,
       backfill: "off",
       recentDays: 14,
+      videoThumbnails: false,
     });
-    const response = await put({ backfill: "recent", recentDays: 1 });
+    const response = await put({
+      backfill: "recent",
+      recentDays: 1,
+      videoThumbnails: true,
+    });
     expect(response.status).toBe(200);
-    const gallery = { enabled: true, backfill: "recent", recentDays: 1 };
+    const gallery = {
+      enabled: true,
+      backfill: "recent",
+      recentDays: 1,
+      videoThumbnails: true,
+    };
     expect(await response.json()).toMatchObject({
       settings: { mediaGallery: gallery },
     });
@@ -147,6 +157,7 @@ describe("Settings Routes", () => {
       { recentDays: 91 },
       { recentDays: 1.5 },
       { recentDays: "14" },
+      { videoThumbnails: "yes" },
     ]) {
       const response = await routes.request("/", {
         method: "PUT",
@@ -2965,7 +2976,12 @@ describe("Settings Routes", () => {
         claudeGatewayStartCommand: "copilot-api start",
         globalInstructions: "private instructions",
         clientDefaults: { steerNowDefault: true },
-        mediaGallery: { enabled: true, backfill: "recent", recentDays: 7 },
+        mediaGallery: {
+          enabled: true,
+          backfill: "recent",
+          recentDays: 7,
+          videoThumbnails: true,
+        },
       };
     });
 
@@ -2974,7 +2990,12 @@ describe("Settings Routes", () => {
       expect(read).toMatchObject({
         clientDefaults: { steerNowDefault: true },
         serviceWorkerEnabled: true,
-        mediaGallery: { enabled: true, backfill: "recent", recentDays: 7 },
+        mediaGallery: {
+          enabled: true,
+          backfill: "recent",
+          recentDays: 7,
+          videoThumbnails: true,
+        },
       });
       for (const withheld of [
         "lifecycleWebhookUrl",

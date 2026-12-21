@@ -176,11 +176,12 @@ settings.mediaGallery = {
   enabled: boolean; // default false
   backfill: "off" | "recent"; // default "off"
   recentDays: number; // whole days 1–90, default 14
+  videoThumbnails: boolean; // default false; requires ffmpeg on server
 };
 ```
 
 An absent or malformed stored value resolves field by field to those
-defaults. A `PUT` may send any subset of the three fields; the server merges it
+defaults. A `PUT` may send any subset of the four fields; the server merges it
 into the stored value and rejects unknown fields or out-of-range values.
 
 - **Media gallery** is a switch. Turning it on adds the **Media** sidebar
@@ -199,6 +200,19 @@ into the stored value and rejects unknown fields or out-of-range values.
   loses focus, and restores the saved value otherwise, so typing never
   triggers a write. A settings refresh while an edit is pending leaves the
   focused draft in place.
+- **Video preview thumbnails** appears while the gallery is enabled once
+  server status (`GET /api/media/status`) reports whether `ffmpeg` is detected.
+  It is off by default; turning it on lets `GET /api/media/:id/thumb` extract
+  a bounded single-frame WebP poster via `ffmpeg` and `sharp` (confined to
+  local `file:` input). When `ffmpeg` is not detected, enabling the switch is
+  disabled and video cards remain on their placeholder.
+- **Media gallery cache** shows current server index and thumbnail cache
+  counts and offers **Clear media cache** (`DELETE /api/media/cache`), which
+  aborts any active backfill pass, clears `media_index_items`,
+  `media_index_checkpoints`, `<data-dir>/cache/media-thumbs/`, and this
+  browser's IndexedDB thumbnail cache for the active server. It remains
+  available even while the gallery is disabled, and never deletes attachments,
+  project files, or preserved tool-result images.
 
 Each control writes only its own field, for example
 `{ mediaGallery: { backfill: "recent" } }`, so a save still in flight for one
@@ -206,8 +220,9 @@ field cannot be overwritten by a stale copy of another. The section is
 omitted on servers without the `media-gallery` capability.
 
 Settings search finds the section by media, gallery, images, videos,
-backfill, index, and sidebar. Undo restores all three fields with the other
-Storage choices.
+backfill, index, cache, thumbnails, clear, ffmpeg, and sidebar. Undo restores
+all four `mediaGallery` fields with the other Storage choices (cache clearing
+is a one-shot action outside Undo).
 
 Limited users cannot open Storage settings, and their settings writes are
 refused. They can read `mediaGallery`, so their client hides the gallery

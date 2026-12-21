@@ -43,7 +43,11 @@ const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=";
 const at = new Date().toISOString();
 const agyId = "77777777-0000-0000-0000-000000000000";
-const recent = { enabled: true, backfill: "recent", recentDays: 14 } as const;
+const recent: MediaGallerySettings = {
+  ...DEFAULT_MEDIA_GALLERY_SETTINGS,
+  enabled: true,
+  backfill: "recent",
+};
 const idle = { inProgress: false, indexedSessions: 0, totalSessions: 0 };
 const dirs: string[] = [];
 afterEach(async () => {
@@ -382,6 +386,31 @@ describe("MediaIndexService", () => {
       expect(fx.store.checkpoints().size).toBe(0);
     },
   );
+
+  it("aborts an active backfill pass and clears both items and checkpoints on clear()", async () => {
+    await using fx = await fixture("claude", { getSettings: () => recent });
+    fx.index.observe({}, fx.session, text("live", "[live](latest.png)"));
+    expect(fx.index.count()).toBe(1);
+    const realRead = appendSource.readAppendSourceBatch;
+    let reading: AbortSignal | undefined;
+    vi.spyOn(appendSource, "readAppendSourceBatch").mockImplementationOnce(
+      async (...args) => {
+        const signal = args[1].signal;
+        reading = signal;
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return realRead(...args);
+      },
+    );
+    await fx.list();
+    await vi.waitFor(() => expect(reading).toBeDefined());
+    const cleared = await fx.index.clear();
+    expect(reading?.aborted).toBe(true);
+    expect(cleared).toBe(1);
+    expect(fx.index.count()).toBe(0);
+    expect(fx.store.checkpoints().size).toBe(0);
+  });
 
   it.each([
     ["an unknown ancestor", 2 * 1024 * 1024],

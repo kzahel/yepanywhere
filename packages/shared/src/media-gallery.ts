@@ -6,6 +6,7 @@ export interface MediaGallerySettings {
   enabled: boolean;
   backfill: MediaGalleryBackfillMode;
   recentDays: number;
+  videoThumbnails: boolean;
 }
 
 export const MIN_MEDIA_GALLERY_RECENT_DAYS = 1;
@@ -16,6 +17,7 @@ export const DEFAULT_MEDIA_GALLERY_SETTINGS: Readonly<MediaGallerySettings> = {
   enabled: false,
   backfill: "off",
   recentDays: DEFAULT_MEDIA_GALLERY_RECENT_DAYS,
+  videoThumbnails: false,
 };
 
 function settingsRecord(raw: unknown): Record<string, unknown> | undefined {
@@ -40,12 +42,17 @@ function isRecentDays(value: unknown): value is number {
 export function normalizeMediaGallerySettings(
   raw: unknown,
 ): MediaGallerySettings {
-  const { enabled, backfill, recentDays } = settingsRecord(raw) ?? {};
+  const { enabled, backfill, recentDays, videoThumbnails } =
+    settingsRecord(raw) ?? {};
   const defaults = DEFAULT_MEDIA_GALLERY_SETTINGS;
   return {
     enabled: typeof enabled === "boolean" ? enabled : defaults.enabled,
     backfill: isBackfillMode(backfill) ? backfill : defaults.backfill,
     recentDays: isRecentDays(recentDays) ? recentDays : defaults.recentDays,
+    videoThumbnails:
+      typeof videoThumbnails === "boolean"
+        ? videoThumbnails
+        : defaults.videoThumbnails,
   };
 }
 
@@ -74,6 +81,11 @@ export function parseMediaGallerySettings(
             error: `mediaGallery.recentDays must be an integer between ${MIN_MEDIA_GALLERY_RECENT_DAYS} and ${MAX_MEDIA_GALLERY_RECENT_DAYS}`,
           };
         value.recentDays = field;
+        break;
+      case "videoThumbnails":
+        if (typeof field !== "boolean")
+          return { error: "mediaGallery.videoThumbnails must be a boolean" };
+        value.videoThumbnails = field;
         break;
       default:
         return { error: `Unknown mediaGallery setting: ${key}` };
@@ -125,4 +137,21 @@ export interface MediaGalleryPage {
     indexedSessions: number;
     totalSessions: number;
   };
+}
+
+export interface MediaGalleryCacheStats {
+  indexedItems: number;
+  thumbnailCount: number;
+  thumbnailBytes: number;
+}
+
+export interface MediaGalleryStatus {
+  ffmpegAvailable: boolean;
+  cache: MediaGalleryCacheStats;
+}
+
+export interface ClearMediaGalleryCacheResult {
+  clearedItems: number;
+  clearedThumbnails: number;
+  freedBytes: number;
 }

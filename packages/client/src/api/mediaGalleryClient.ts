@@ -1,6 +1,8 @@
 import type {
+  ClearMediaGalleryCacheResult,
   MediaGalleryPage,
   MediaGalleryQuery,
+  MediaGalleryStatus,
 } from "@yep-anywhere/shared/media-gallery";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import type { SourceTransport } from "../lib/transport";
@@ -15,6 +17,25 @@ export function fetchMediaGalleryPage(
     if (value !== undefined) params.set(key, String(value));
   }
   return transport.fetch<MediaGalleryPage>(`/media?${params}`, { signal });
+}
+
+export function fetchMediaGalleryStatus(
+  transport: Pick<SourceTransport, "fetch">,
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean },
+): Promise<MediaGalleryStatus> {
+  const query = options?.forceRefresh ? "?refresh=1" : "";
+  return transport.fetch<MediaGalleryStatus>(`/media/status${query}`, {
+    signal,
+  });
+}
+
+export function clearMediaGalleryCache(
+  transport: Pick<SourceTransport, "fetch">,
+): Promise<ClearMediaGalleryCacheResult> {
+  return transport.fetch<ClearMediaGalleryCacheResult>("/media/cache", {
+    method: "DELETE",
+  });
 }
 
 export function mediaThumbApiPath(id: string, width: number): string {

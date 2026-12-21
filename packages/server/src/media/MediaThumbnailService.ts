@@ -35,6 +35,7 @@ export class MediaThumbnailService {
   private readonly directory: string;
   private readonly entries = new Map<string, number>();
   private totalBytes = 0;
+  private generation = 0;
   private ready?: Promise<void>;
   private disk: Promise<void> = Promise.resolve();
   private readonly rendering = new Map<
@@ -58,6 +59,78 @@ export class MediaThumbnailService {
     if (mimeType === "image/svg+xml" || mimeType === "image/gif") return;
     const safeWidth = galleryThumbnailWidth(String(width));
     const key = sha256(JSON.stringify(["webp-v1", validator, safeWidth]));
+    return this.getOrGenerate(key, safeWidth, readOriginal);
+  }
+
+  async getVideo(
+    validator: string,
+    width: number,
+    extractFrame: () => Promise<Buffer | undefined>,
+  ): Promise<MediaThumbnail | undefined> {
+    const safeWidth = galleryThumbnailWidth(String(width));
+    const key = sha256(JSON.stringify(["video-webp-v1", validator, safeWidth]));
+    return this.getOrGenerate(key, safeWidth, extractFrame);
+  }
+
+  async stats(): Promise<{ thumbnailCount: number; thumbnailBytes: number }> {
+    return this.onDisk(async () => {
+      if (!this.ready) {
+        const exists = await readdir(this.directory).then(
+          () => true,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          },
+        );
+        if (!exists) return { thumbnailCount: 0, thumbnailBytes: 0 };
+      }
+      await this.initialize();
+      return {
+        thumbnailCount: this.entries.size,
+        thumbnailBytes: this.totalBytes,
+      };
+    });
+  }
+
+  async clear(): Promise<{ clearedThumbnails: number; freedBytes: number }> {
+    this.generation++;
+    this.rendering.clear();
+    return this.onDisk(async () => {
+      let clearedThumbnails = 0;
+      let freedBytes = 0;
+      const files = await readdir(this.directory, {
+        withFileTypes: true,
+      }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (files) {
+        for (const file of files) {
+          if (!file.isFile()) continue;
+          const isThumb = /^[a-f\d]{64}\.webp$/.test(file.name);
+          const isPart = !isThumb && /^[a-f\d-]{36}\.part$/.test(file.name);
+          if (!isThumb && !isPart) continue;
+          const filePath = join(this.directory, file.name);
+          if (isThumb) {
+            const info = await stat(filePath).catch(() => undefined);
+            clearedThumbnails++;
+            freedBytes += info?.size ?? 0;
+          }
+          await rm(filePath, { force: true }).catch(() => undefined);
+        }
+      }
+      this.entries.clear();
+      this.totalBytes = 0;
+      this.ready = undefined;
+      return { clearedThumbnails, freedBytes };
+    });
+  }
+
+  private async getOrGenerate(
+    key: string,
+    safeWidth: number,
+    readOriginal: () => Promise<Buffer | undefined>,
+  ): Promise<MediaThumbnail | undefined> {
     const inFlight = this.rendering.get(key);
     if (inFlight) return inFlight;
     const cached = await this.onDisk(async () => {
@@ -80,9 +153,15 @@ export class MediaThumbnailService {
     const queued = this.rendering.get(key);
     if (queued) return queued;
     if (this.rendering.size >= MAX_CONCURRENT_RENDERS) return;
-    const render = this.generate(key, safeWidth, readOriginal).finally(() =>
-      this.rendering.delete(key),
-    );
+    const generation = this.generation;
+    const render = this.generate(
+      key,
+      safeWidth,
+      readOriginal,
+      generation,
+    ).finally(() => {
+      if (this.rendering.get(key) === render) this.rendering.delete(key);
+    });
     this.rendering.set(key, render);
     return render;
   }
@@ -91,6 +170,7 @@ export class MediaThumbnailService {
     key: string,
     width: number,
     readOriginal: () => Promise<Buffer | undefined>,
+    generation: number,
   ) {
     try {
       const original = await readOriginal();
@@ -106,8 +186,13 @@ export class MediaThumbnailService {
         })
         .webp({ quality: 80 })
         .toBuffer();
-      if (bytes.length <= this.maxBytes && this.maxBytes > 0) {
+      if (
+        generation === this.generation &&
+        bytes.length <= this.maxBytes &&
+        this.maxBytes > 0
+      ) {
         await this.onDisk(async () => {
+          if (generation !== this.generation) return;
           await this.initialize();
           const temp = join(this.directory, `${randomUUID()}.part`);
           try {
