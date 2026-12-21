@@ -3,6 +3,7 @@ import { SourceContextMenu } from "../components/SourceContextMenu";
 import { useOptionalToastContext } from "../contexts/ToastContext";
 import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
+import { selectionContextMenuBelongsToBrowser } from "./useSelectionActionCapture";
 
 function inlineCodeTarget(event: MouseEvent<HTMLElement>) {
   const code =
@@ -33,8 +34,18 @@ export function useInlineCodeActions() {
   };
   const handleContextMenu = (event: MouseEvent<HTMLElement>) => {
     const code = inlineCodeTarget(event);
-    // Linked paths keep the richer file menu; a live range keeps quote actions.
-    if (!code || code.closest("a") || event.shiftKey) return false;
+    const target = event.target instanceof Element ? event.target : null;
+    const win = code?.ownerDocument.defaultView ?? window;
+    // Linked targets (wrapping or inside <code>), touch/coarse-pointer menus,
+    // and live ranges keep the browser or richer menu.
+    if (
+      !code ||
+      target?.closest("a") ||
+      selectionContextMenuBelongsToBrowser(event.nativeEvent, win) ||
+      event.shiftKey
+    ) {
+      return false;
+    }
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed) return false;
     event.preventDefault();

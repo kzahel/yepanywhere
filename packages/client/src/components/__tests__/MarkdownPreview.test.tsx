@@ -20,25 +20,41 @@ describe("MarkdownPreview", () => {
       <I18nProvider>
         <MarkdownPreview
           html={
-            '<p><code>lo-teacher-v3-test</code> <code>docs/a file.md</code> <a href="/file"><code>linked.md</code></a></p><pre><code>block-word</code></pre>'
+            '<p><code>lo-teacher-v3-test</code> <code>docs/a file.md</code> <a href="/file"><code>linked.md</code></a> <code><a href="https://example.com">https://example.com</a></code></p><pre><code>block-word</code></pre>'
           }
           onContextMenu={contextMenu}
         />
       </I18nProvider>,
     );
     const code = container.querySelectorAll("code");
+    const nestedLink = code[3]!.querySelector("a")!;
     fireEvent.doubleClick(code[0]!);
     expect(document.getSelection()?.toString()).toBe("lo-teacher-v3-test");
     fireEvent.doubleClick(code[1]!);
     expect(document.getSelection()?.toString()).toBe("docs/a file.md");
-    fireEvent.doubleClick(code[3]!);
+    fireEvent.doubleClick(code[4]!);
     expect(document.getSelection()?.toString()).toBe("docs/a file.md");
     document.getSelection()?.removeAllRanges();
     fireEvent.contextMenu(code[2]!);
-    expect(contextMenu).toHaveBeenCalledOnce();
+    expect(contextMenu).toHaveBeenCalledTimes(1);
+    const nestedLinkMenu = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(fireEvent(nestedLink, nestedLinkMenu)).toBe(true);
+    expect(screen.queryByRole("menuitem", { name: "Copy text" })).toBeNull();
+    expect(contextMenu).toHaveBeenCalledTimes(2);
+    const touchMenu = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(touchMenu, "pointerType", { value: "touch" });
+    expect(fireEvent(code[0]!, touchMenu)).toBe(true);
+    expect(screen.queryByRole("menuitem", { name: "Copy text" })).toBeNull();
+    expect(contextMenu).toHaveBeenCalledTimes(3);
     fireEvent.contextMenu(code[0]!);
     expect(screen.getByRole("menuitem", { name: "Copy text" })).toBeTruthy();
-    expect(contextMenu).toHaveBeenCalledOnce();
+    expect(contextMenu).toHaveBeenCalledTimes(3);
   });
   afterEach(() => {
     document.getSelection()?.removeAllRanges();

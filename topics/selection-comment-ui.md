@@ -653,10 +653,12 @@ already covers whole-paragraph quoting on those platforms.
 Double-clicking inline fixed-font text in native YA Markdown selects the whole
 item, including hyphens, spaces and path separators. Fenced/multiline code keeps
 ordinary selection. With no live selection, an unlinked inline code item offers
-Copy text on right-click; selected ranges retain the existing copy/quote menu,
-and known file links retain their richer file menu. No inline copy icon is
-added. Known path menus offer Comment on path when the containing session draft
-is available; it inserts the path and focuses the composer without sending.
+Copy text on fine-pointer right-click; links wrapping or nested inside inline
+code (such as auto-linkified URLs), touch/coarse-pointer context menus, selected
+ranges, and known file links keep their browser, quote, or richer file menu. No
+inline copy icon is added. Known path menus offer Comment on path when the
+containing session draft is available; it inserts the path and focuses the
+composer without sending.
 
 The repo-view project browser follows the same inline-code selection rule.
 Its breadcrumb copy action copies the current source file/directory's
