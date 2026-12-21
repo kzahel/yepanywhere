@@ -462,7 +462,7 @@ test("Clear opens a new session for the project and provider", async ({
 test.describe("at phone width", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("the header's sidebar button opens the sidebar", async ({
+  test("the header's sidebar button opens the sidebar, or New Session on middle click", async ({
     page,
     baseURL,
   }) => {
@@ -471,6 +471,18 @@ test.describe("at phone width", () => {
       name: "Open sidebar",
       exact: true,
     });
+    const sessionUrl = page.url();
+    const popupPromise = page.context().waitForEvent("page");
+    await opener.click({ button: "middle" });
+    const popup = await popupPromise;
+    await popup.waitForURL(
+      (url) =>
+        url.pathname === "/new-session" &&
+        url.searchParams.get("sidebar") === "expanded",
+    );
+    await popup.close();
+    expect(page.url()).toBe(sessionUrl);
+
     await opener.click();
     await expect(
       page.locator("[data-sidebar].open, [data-sidebar-overlay]"),

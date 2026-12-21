@@ -168,8 +168,8 @@ Relative to the landed surface:
 
 ### Sidebar launcher gestures
 
-The page-header Open/Toggle sidebar control and the collapsed-rail Expand
-sidebar control share one launcher contract. A normal click opens or toggles
+The Open/Toggle sidebar control in page and session headers and the
+collapsed-rail Expand sidebar control share one launcher contract. A normal click opens or toggles
 the sidebar in the current tab. Middle-click and browser-modified clicks open
 New Session in a separate browsing context, preserve the direct or relay base
 path, and add `sidebar=expanded` without changing the source tab. Their

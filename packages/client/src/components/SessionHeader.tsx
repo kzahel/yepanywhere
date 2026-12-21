@@ -1,4 +1,3 @@
-import launcherStyles from "./SidebarLauncher.module.css";
 import { useI18n } from "../i18n";
 import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
 import { SessionCapabilityRestrictionBadge } from "./CapabilityRestrictionBadge";
@@ -21,6 +20,7 @@ import { SessionRenameEditor } from "./SessionRenameEditor";
 import { SessionRouterAccountChip } from "./SessionRouterAccountChip";
 import { SessionAppAction } from "./SessionRightPane";
 import { SessionCreatorBar } from "./SessionCreatorBar";
+import { SidebarLauncher } from "./SidebarLauncher";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
 import { Menu, MenuGroup, MenuItem } from "./ui/Menu";
@@ -352,24 +352,6 @@ export function SessionHeader({
   versionInfo,
 }: SessionHeaderProps) {
   const { t } = useI18n();
-  // Sidebar icon component
-  const SidebarIcon = () => (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <line x1="9" y1="3" x2="9" y2="21" />
-    </svg>
-  );
-
   return (
     <header
       ref={headerRef}
@@ -396,15 +378,11 @@ export function SessionHeader({
           {/* Sidebar opener for the overlay sidebar only. On desktop the
             sidebar owns its own toggle, expanded or collapsed. */}
           {!isWideScreen && (
-            <IconButton
-              className={launcherStyles.sidebarToggle}
-              data-sidebar-toggle
-              size="large"
-              onClick={openSidebar}
+            <SidebarLauncher
               label={t("sessionOpenSidebar")}
-            >
-              <SidebarIcon />
-            </IconButton>
+              newSessionLabel={t("sidebarNewSession")}
+              onActivate={openSidebar}
+            />
           )}
           <HostIdentityMarker />
           <SessionAppAction

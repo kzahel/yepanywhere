@@ -1,5 +1,4 @@
 import headerStyles from "../components/SessionHeader.module.css";
-import launcherStyles from "../components/SidebarLauncher.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
 import sessionStyles from "./SessionPage.module.css";
 import styles from "./ProviderChildSessionPage.module.css";
@@ -7,11 +6,10 @@ import { Link, useParams } from "react-router-dom";
 import { MessageList } from "../components/MessageList";
 import { ProviderBadge } from "../components/ProviderBadge";
 import { SessionParentBar } from "../components/SessionParentBar";
-import { SidebarToggleIcon } from "../components/SidebarLauncher";
+import { SidebarLauncher } from "../components/SidebarLauncher";
 import { ThinkingIndicator } from "../components/ThinkingIndicator";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
-import { IconButton } from "../components/ui/Button";
 import { Spinner } from "../components/ui/Spinner";
 import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -131,15 +129,11 @@ function ProviderChildSessionView({
               )}
             >
               {!isWideScreen && (
-                <IconButton
-                  className={launcherStyles.sidebarToggle}
-                  data-sidebar-toggle
-                  size="large"
-                  onClick={openSidebar}
+                <SidebarLauncher
                   label={t("sessionOpenSidebar")}
-                >
-                  <SidebarToggleIcon />
-                </IconButton>
+                  newSessionLabel={t("sidebarNewSession")}
+                  onActivate={openSidebar}
+                />
               )}
               {projectName && (
                 <div
