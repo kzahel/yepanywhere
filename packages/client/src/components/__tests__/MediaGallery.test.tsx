@@ -271,6 +271,27 @@ describe("MediaGallery", () => {
     expect(document.activeElement).toBe(field);
   });
 
+  it("offers a session-scoped jump only for items with a source message", async () => {
+    fetch.mockResolvedValue(result([first, { ...second, messageId: "" }]));
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <MediaGalleryView
+            scope="session"
+            projectId="project-1"
+            sessionId="session-1"
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByText("second.png");
+    const [jump] = screen.getAllByRole("link", { name: "Jump to message" });
+    expect(jump?.getAttribute("href")).toBe(
+      "/projects/project-1/sessions/session-1?searchMatch=turn%2F1",
+    );
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+
   it("bounds indexing rechecks and releases the timer when the gallery closes", async () => {
     fetch.mockResolvedValue({
       ...result([]),

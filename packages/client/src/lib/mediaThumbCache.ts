@@ -20,7 +20,7 @@ export function mediaThumbCacheKey(
   itemId: string,
   width: number,
 ): string {
-  return `${sourceKey}:${itemId}:${width}`;
+  return JSON.stringify([sourceKey, itemId, width]);
 }
 
 export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {

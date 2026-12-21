@@ -52,6 +52,10 @@ export function ProjectsPage() {
   const { t } = useI18n();
   const { projects, loading, error, refetch } = useProjects();
   const { version } = useVersion();
+  const supportsMediaGallery = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.mediaGallery,
+  );
 
   const supportsProjectSettings =
     serverHasCapability(version, SERVER_CAPABILITIES.projectService) ||
@@ -547,6 +551,7 @@ export function ProjectsPage() {
               {sortedProjects.map((project) => (
                 <ProjectCard
                   appEnabled={projectsWithApps.has(project.id)}
+                  mediaEnabled={supportsMediaGallery}
                   key={project.id}
                   project={project}
                   needsAttentionCount={

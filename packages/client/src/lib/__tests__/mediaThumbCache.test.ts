@@ -13,7 +13,7 @@ describe("media thumbnail cache", () => {
 
   it("isolates sources and widths and touches the metadata store on a hit", async () => {
     const cache = createMediaThumbCache();
-    const local = mediaThumbCacheKey("local", "same-item", 360);
+    const local = mediaThumbCacheKey("host", "relay:same-item", 360);
     const relay = mediaThumbCacheKey("host:relay", "same-item", 360);
     expect(await cache.load(local)).toBeNull();
     const write = vi.spyOn(IDBObjectStore.prototype, "put");
@@ -27,7 +27,7 @@ describe("media thumbnail cache", () => {
     expect(await (await cache.load(local))?.text()).toBe("local");
     expect(await (await cache.load(relay))?.text()).toBe("relay");
     expect(
-      await cache.load(mediaThumbCacheKey("local", "same-item", 240)),
+      await cache.load(mediaThumbCacheKey("host", "relay:same-item", 240)),
     ).toBeNull();
     expect(
       write.mock.contexts.map((store) => (store as IDBObjectStore).name),

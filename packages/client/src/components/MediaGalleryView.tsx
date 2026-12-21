@@ -507,11 +507,15 @@ const GalleryCard = memo(function GalleryCard({
           ) : null}
         </span>
       </ButtonBase>
-      <Link to={href} className={styles.sessionLink} onClick={followSession}>
-        {t(
-          showSession ? "mediaGalleryOpenSession" : "mediaGalleryJumpToMessage",
-        )}
-      </Link>
+      {showSession || item.messageId ? (
+        <Link to={href} className={styles.sessionLink} onClick={followSession}>
+          {t(
+            showSession
+              ? "mediaGalleryOpenSession"
+              : "mediaGalleryJumpToMessage",
+          )}
+        </Link>
+      ) : null}
     </li>
   );
 });

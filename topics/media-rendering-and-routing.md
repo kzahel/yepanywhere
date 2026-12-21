@@ -1024,9 +1024,10 @@ thumbnail responses use a private one-day cache with ETag revalidation.
 ### Gallery views and browser thumbnails
 
 Servers with the `media-gallery` capability show **Media** in the sidebar,
-in project-filtered Sessions, and in the session header. The server-wide
-`/media` route adds a project filter. The `/projects/:projectId/media` route
-and the session header restrict the same gallery to their respective scopes.
+on project cards, in project-filtered Sessions, and in the session header.
+The server-wide `/media` route adds a project filter. The
+`/projects/:projectId/media` route and the session header restrict the gallery
+to their respective scopes.
 The session gallery uses the managed right pane when enabled, with a modal
 when the pane is disabled. Direct and relay routes use the current source.
 Clients hide these entry points on older servers, and direct visits to a
@@ -1043,14 +1044,18 @@ or leaving the gallery.
 
 Both layouts open the existing image/video viewer and link to the source
 message using the session search jump when the index has a message ID.
-The viewer steps through the loaded filtered results and prefetches adjacent
-images using its slideshow cache. Video playback loads on demand.
+Without a message ID, server and project galleries link to the session,
+and the session gallery omits the jump. The viewer steps through loaded
+filtered results and prefetches adjacent images using its slideshow cache.
+Video playback loads on demand.
 
 Image thumbnails load near the viewport through the source transport, with
 at most four concurrent remote thumbnail reads per source. The gallery
 revokes thumbnail object URLs when their cards leave the load window or
-unmount. Video cards show a play badge without issuing thumbnail requests,
-and an empty thumbnail response leaves a placeholder.
+unmount. Video cards show a play badge without issuing thumbnail requests.
+An empty response (204) or a client error (4xx) leaves a placeholder for
+the life of that card. A server error (5xx) can retry when the card re-enters
+the load window.
 
 The browser reuses thumbnail blobs for up to one day in a 64 MiB IndexedDB
 LRU, keyed by source, item and width. Access-time changes touch only

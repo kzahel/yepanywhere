@@ -113,6 +113,46 @@ describe("useMediaThumb", () => {
     expect(fetchResponse).toHaveBeenCalledTimes(1);
   });
 
+  it("retries a 503 on scroll re-entry and suppresses further requests after a 204", async () => {
+    fetchResponse
+      .mockResolvedValueOnce(new Response("Try again", { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { container } = render(<Thumb id="image" />);
+    const elements = [...container.children];
+
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+
+    markVisible(elements, false);
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(2);
+
+    markVisible(elements, false);
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toBe("");
+  });
+
+  it("suppresses a 404 rejected by the source transport", async () => {
+    fetchResponse.mockRejectedValue(
+      Object.assign(new Error("Not found"), { status: 404 }),
+    );
+    const { container } = render(<Thumb id="image" />);
+    const elements = [...container.children];
+
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+
+    markVisible(elements, false);
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+  });
+
   it("revokes the blob URL when the thumbnail leaves the load window", async () => {
     vi.stubGlobal(
       "URL",

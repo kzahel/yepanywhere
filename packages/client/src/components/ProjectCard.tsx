@@ -14,6 +14,7 @@ import { Button, buttonClassName, IconButton } from "./ui/Button";
 
 interface ProjectCardProps {
   appEnabled?: boolean;
+  mediaEnabled?: boolean;
   project: Project;
   /** Number of sessions needing approval/input in this project */
   needsAttentionCount: number;
@@ -64,6 +65,7 @@ function formatRelativeTime(timestamp: string): string {
  */
 export function ProjectCard({
   appEnabled = false,
+  mediaEnabled = false,
   project,
   needsAttentionCount,
   thinkingCount,
@@ -82,6 +84,7 @@ export function ProjectCard({
   const navigate = useNavigate();
   const [codeNameError, setCodeNameError] = useState<string | null>(null);
   const codeNameErrorId = useId();
+  const projectName = projectDisplayName(project);
 
   const handleNewSession = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -216,9 +219,7 @@ export function ProjectCard({
                   </Badge>
                 </span>
               )}
-              <span className={styles.nameText}>
-                {projectDisplayName(project)}
-              </span>
+              <span className={styles.nameText}>{projectName}</span>
               {onUpdateCodeName && (
                 <ProjectCodeNameEditor
                   project={project}
@@ -295,6 +296,17 @@ export function ProjectCard({
           </span>
         </div>
       </Link>
+      {mediaEnabled && (
+        <div className={styles.mediaActions}>
+          <Link
+            to={`${basePath}/projects/${encodeURIComponent(project.id)}/media`}
+            className={buttonClassName({ size: "small", touchTarget: "large" })}
+            aria-label={t("mediaGalleryProjectTitle", { project: projectName })}
+          >
+            {t("mediaGalleryTitle")}
+          </Link>
+        </div>
+      )}
     </li>
   );
 }

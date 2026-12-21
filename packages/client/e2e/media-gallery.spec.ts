@@ -212,6 +212,20 @@ test("Project and session gallery entry points preserve their scopes", async ({
   );
   const scopes = await serveGallery(page, projectId);
   await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto("/projects");
+  const projectMedia = page.locator(`a[href="/projects/${projectId}/media"]`);
+  await expect(projectMedia).toHaveText("Media");
+  await recordUiCapture(page, "projects-media-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(projectMedia).toBeVisible();
+  await recordUiCapture(page, "projects-media-phone");
+  await projectMedia.click();
+  await expect(
+    page.getByText("Release overview.svg", { exact: true }),
+  ).toBeVisible();
+  expect(scopes.at(-1)).toEqual({ project: projectId, session: null });
+
+  await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`/sessions?project=${projectId}`);
   const media = page
     .locator("[data-session-header]")

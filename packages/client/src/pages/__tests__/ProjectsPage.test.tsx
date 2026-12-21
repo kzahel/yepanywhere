@@ -277,6 +277,18 @@ describe("ProjectsPage", () => {
     expect(state.refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("links project cards directly to Media when the server supports it", () => {
+    const before = renderProjectsPage();
+    expect(screen.queryByRole("link", { name: "Alpha media" })).toBeNull();
+    before.unmount();
+
+    state.version = { capabilities: [SERVER_CAPABILITIES.mediaGallery.name] };
+    renderProjectsPage();
+    expect(
+      screen.getByRole("link", { name: "Alpha media" }).getAttribute("href"),
+    ).toBe("/projects/project-1/media");
+  });
+
   it("mounts the page header during cold loading", () => {
     state.loading = true;
     renderProjectsPage();

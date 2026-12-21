@@ -1,12 +1,13 @@
 .card {
   position: relative;
   --app-link-width: 2.75rem;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-lg);
 }
 
 .link {
   display: block;
   padding: 1rem;
-  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   text-decoration: none;
   color: inherit;
@@ -14,6 +15,12 @@
 
 .link:hover {
   background: var(--bg-hover);
+}
+
+.mediaActions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 1rem var(--space-2);
 }
 
 .header {

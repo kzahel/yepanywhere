@@ -25,6 +25,10 @@ export function mediaContentApiPath(id: string): string {
   return `/api/media/${encodeURIComponent(id)}/content`;
 }
 
+function isClientErrorStatus(status: unknown): boolean {
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
 export async function fetchMediaThumbnail(
   id: string,
   width: number,
@@ -35,17 +39,27 @@ export async function fetchMediaThumbnail(
   signal: AbortSignal,
 ): Promise<Blob | null> {
   const path = toSourceTransportApiPath(mediaThumbApiPath(id, width));
-  const response =
-    transport.capabilities.streamedResponses && transport.fetchStream
-      ? await transport.fetchStream(path, { signal })
-      : await transport.fetchResponse(path, { signal });
-  if (response.status === 204) return null;
+  const response = await (transport.capabilities.streamedResponses &&
+  transport.fetchStream
+    ? transport.fetchStream(path, { signal })
+    : transport.fetchResponse(path, { signal })
+  ).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "status" in error &&
+      isClientErrorStatus(error.status)
+    )
+      return null;
+    throw error;
+  });
+  if (!response || response.status === 204) return null;
   if (
-    !response.ok ||
-    !response.headers.get("content-type")?.startsWith("image/")
+    response.ok &&
+    response.headers.get("content-type")?.startsWith("image/")
   ) {
-    await response.body?.cancel();
-    return null;
+    return response.blob();
   }
-  return response.blob();
+  await response.body?.cancel();
+  if (isClientErrorStatus(response.status)) return null;
+  throw new Error(`Could not load media thumbnail (HTTP ${response.status})`);
 }
