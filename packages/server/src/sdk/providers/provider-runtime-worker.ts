@@ -1,6 +1,7 @@
 import "../../startupEnv.js";
 import type { PermissionMode } from "@yep-anywhere/shared";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
+import { ensureDetachedProjectDirectory } from "../../projects/paths.js";
 import { prepareSessionSandbox } from "../../session-sandbox.js";
 import { getModuleEnv } from "../../yaModuleEnv.js";
 import {
@@ -171,6 +172,7 @@ async function main(): Promise<void> {
           "Provider worker sandbox request has the wrong provider",
         );
       }
+      await ensureDetachedProjectDirectory(providerOptions.cwd);
       const sessionSandbox = sandboxOptions
         ? await prepareSessionSandbox(sandboxOptions)
         : undefined;

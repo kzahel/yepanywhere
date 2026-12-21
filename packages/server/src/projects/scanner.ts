@@ -46,7 +46,7 @@ import type { Project } from "../supervisor/types.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
 import { CODEX_SESSIONS_DIR, CodexSessionScanner } from "./codex-scanner.js";
 import { GEMINI_TMP_DIR, GeminiSessionScanner } from "./gemini-scanner.js";
-import { enrichProjectPaths } from "./launch-project.js";
+import { enrichProjectPaths, isLaunchablePath } from "./launch-project.js";
 import {
   CLAUDE_PROJECTS_DIR,
   canonicalizeProjectPath,
@@ -55,7 +55,6 @@ import {
   getProjectIdentityKey,
   getProjectName,
   isAbsolutePath,
-  isProjectFolder,
   normalizeProjectPathForDedup,
 } from "./paths.js";
 
@@ -1367,8 +1366,9 @@ export class ProjectScanner {
       return null;
     }
 
-    // New work needs the folder; a saved session's history does not.
-    if (!options?.savedSession && !(await isProjectFolder(projectPath)))
+    // Detached workspaces are recreated on launch. Saved history can be
+    // read even when the folder is unavailable.
+    if (!options?.savedSession && !(await isLaunchablePath(projectPath)))
       return null;
 
     // Determine provider: use preferred if specified, otherwise check for Codex/Gemini sessions

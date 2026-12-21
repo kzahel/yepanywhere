@@ -31,6 +31,7 @@ import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-bu
 import {
   assertSavedProviderLaunch,
   assertSavedProviderReady,
+  prepareProviderSessionSandbox,
   resolveSavedCreationNamespace,
   recordKnownProviderRefusal,
   reserveLocalMemory,
@@ -109,7 +110,6 @@ import {
 import {
   getSessionSandboxSettingsError,
   openClaudeSandboxTranscriptDirectory,
-  prepareSessionSandbox,
   type PrepareSessionSandboxOptions,
 } from "../session-sandbox.js";
 import { getProvider } from "../sdk/providers/index.js";
@@ -690,7 +690,7 @@ export interface SessionCopyResult {
   sessionId: string;
   entries?: number;
   sandboxStateKey?: string;
-  sessionSandbox?: Awaited<ReturnType<typeof prepareSessionSandbox>>;
+  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
   launchSettings: EffectiveSessionLaunchSettingsValue;
 }
 
@@ -698,7 +698,7 @@ interface ManagedProviderLaunch {
   identity: ManagedProcessIdentity;
   authorize(): Promise<void>;
   runtime?: import("../sdk/providers/types.js").StartSessionOptions["creationRuntime"];
-  sessionSandbox?: Awaited<ReturnType<typeof prepareSessionSandbox>>;
+  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
 }
 
 export class Supervisor {
@@ -1364,7 +1364,7 @@ export class Supervisor {
         await provider.getAuthStatus(),
         routed,
       );
-      const sessionSandbox = await prepareSessionSandbox(
+      const sessionSandbox = await prepareProviderSessionSandbox(
         this.newSessionSandboxOptions(
           provider.name,
           request.projectPath,
@@ -2774,7 +2774,7 @@ export class Supervisor {
     );
     const sessionSandbox =
       managedLaunch?.sessionSandbox ??
-      (await prepareSessionSandbox(sessionSandboxOptions));
+      (await prepareProviderSessionSandbox(sessionSandboxOptions));
 
     const agentServerAccess = this.agentServerAccessForLaunch(
       Boolean(sessionSandbox) ||
@@ -3542,7 +3542,7 @@ export class Supervisor {
     ) => {
       if (saved)
         await options.creation!.authorize(store!.assertCurrent(saved.attempt));
-      const sessionSandbox = await prepareSessionSandbox({
+      const sessionSandbox = await prepareProviderSessionSandbox({
         instructions: this.newSessionSandboxOptions(
           provider.name,
           options.projectPath,

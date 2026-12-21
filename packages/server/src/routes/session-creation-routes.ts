@@ -6,11 +6,11 @@ import { sessionCreationReceipt } from "../sessions/session-creation-acceptance.
 import { readLimitedJsonObject } from "./limited-json-body.js";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import { isUrlProjectId } from "@yep-anywhere/shared";
-import { mkdir } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import { launchProject } from "../projects/launch-project.js";
 import {
   DETACHED_PROJECT_PATH,
+  ensureDetachedProjectDirectory,
   limitedDetachedProjectPath,
 } from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -82,7 +82,7 @@ export function registerSessionCreationRoutes(
     const projectPath = username
       ? limitedDetachedProjectPath(username)
       : DETACHED_PROJECT_PATH;
-    await mkdir(projectPath, { recursive: true, mode: 0o700 });
+    await ensureDetachedProjectDirectory(projectPath);
     if (executor) throw new Error("SSH executors have been removed");
     return projectPath;
   };

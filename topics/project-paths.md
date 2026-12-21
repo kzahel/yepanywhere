@@ -56,8 +56,12 @@ afterward.
 - **Saved history does not need the folder.** Opening a saved session reads
   its transcript whether or not the project folder, or a link to it, still
   exists. A missing folder never makes a saved session "not found".
-- **Continuing work needs the folder.** Sending to a stopped session whose
-  folder is gone is refused with HTTP 409 and
+- **Detached workspaces are recreated at launch.** Starting or resuming
+  in the shared No project workspace or a limited user's private workspace
+  recreates that same temporary directory if it was deleted, including for
+  sandboxed and hosted launches.
+- **Continuing work in other projects needs the folder.** Sending to a stopped
+  session whose folder is gone is refused with HTTP 409 and
   `reason: "project-folder-missing"`. The message names the folder, says the
   history is still available and that restoring the folder allows continuing.
   Nothing is started somewhere else, with one exception: a Claude session

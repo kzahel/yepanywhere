@@ -59,7 +59,7 @@
  */
 
 import { realpathSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { mkdir, open, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -172,6 +172,28 @@ export function decodeProjectId(id: UrlProjectId): string {
   return Buffer.from(id, "base64url").toString("utf-8");
 }
 
+export function isDetachedProjectPath(projectPath: string): boolean {
+  // A backslash is a literal filename character on POSIX.
+  const windows = sep === "\\";
+  const path = windows ? canonicalizeProjectPath(projectPath) : projectPath;
+  const root = windows
+    ? canonicalizeProjectPath(DETACHED_PROJECT_PATH)
+    : DETACHED_PROJECT_PATH;
+  const name = basename(path);
+  return (
+    path === root ||
+    (dirname(path) === root + "/users" && name !== "." && name !== "..")
+  );
+}
+
+export async function ensureDetachedProjectDirectory(
+  projectPath: string,
+): Promise<boolean> {
+  if (!isDetachedProjectPath(projectPath)) return false;
+  await mkdir(projectPath, { recursive: true, mode: 0o700 });
+  return true;
+}
+
 /**
  * Get the name (basename) of a project from its path.
  *
@@ -179,15 +201,6 @@ export function decodeProjectId(id: UrlProjectId): string {
  * getProjectName("/home/user/my-project")
  * // => "my-project"
  */
-export function isDetachedProjectPath(projectPath: string): boolean {
-  const normalized = canonicalizeProjectPath(projectPath);
-  return (
-    normalized === canonicalizeProjectPath(DETACHED_PROJECT_PATH) ||
-    dirname(normalized) ===
-      canonicalizeProjectPath(join(DETACHED_PROJECT_PATH, "users"))
-  );
-}
-
 export function getProjectName(projectPath: string): string {
   return isDetachedProjectPath(projectPath)
     ? DETACHED_PROJECT_NAME

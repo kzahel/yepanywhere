@@ -1,4 +1,9 @@
 import { getLogger } from "../logging/logger.js";
+import { ensureDetachedProjectDirectory } from "../projects/paths.js";
+import {
+  prepareSessionSandbox,
+  type PrepareSessionSandboxOptions,
+} from "../session-sandbox.js";
 import {
   ProviderMemoryBudget,
   ProviderMemoryCapacityError,
@@ -48,6 +53,13 @@ export function assertSavedProviderLaunch(
     throw new Error("Saved creation cannot switch its selected runtime owner");
   if (!provider.getNewSessionNamespace)
     throw new Error("Provider has no durable namespace contract");
+}
+
+export async function prepareProviderSessionSandbox(
+  options: PrepareSessionSandboxOptions,
+) {
+  await ensureDetachedProjectDirectory(options.projectPath);
+  return prepareSessionSandbox(options);
 }
 
 export function resolveSavedCreationNamespace(

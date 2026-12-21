@@ -6,6 +6,7 @@ import {
   canonicalizeProjectPath,
   encodeProjectId,
   getProjectIdentityKey,
+  isDetachedProjectPath,
   isProjectFolder,
 } from "./paths.js";
 
@@ -107,6 +108,13 @@ export async function enrichProjectPaths(
   );
 }
 
+/** A detached launch can recreate its directory after project lookup. */
+export async function isLaunchablePath(projectPath: string): Promise<boolean> {
+  return (
+    isDetachedProjectPath(projectPath) || (await isProjectFolder(projectPath))
+  );
+}
+
 /**
  * The refusal for continuing work whose folder is gone. A session never
  * moves to another folder by itself (a deleted Claude worktree is resolved to
@@ -115,7 +123,7 @@ export async function enrichProjectPaths(
 export async function missingProjectFolder(
   projectPath: string,
 ): Promise<{ error: string; reason: "project-folder-missing" } | undefined> {
-  if (await isProjectFolder(projectPath)) return undefined;
+  if (await isLaunchablePath(projectPath)) return undefined;
   return {
     error: `This session's folder no longer exists: ${projectPath}. Its history is still available. Restore the folder to continue here.`,
     reason: "project-folder-missing",

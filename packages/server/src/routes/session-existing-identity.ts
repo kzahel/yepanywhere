@@ -12,7 +12,11 @@ import {
   selectStoredIdentity,
   type SessionIdentityLookup,
 } from "../sessions/SessionIdentityStore.js";
-import { encodeProjectId, isProjectFolder } from "../projects/paths.js";
+import {
+  encodeProjectId,
+  isDetachedProjectPath,
+  isProjectFolder,
+} from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { isRecordedClaudeWorktree } from "../sessions/claude-relocation.js";
 import {
@@ -266,8 +270,8 @@ export async function resolveExistingSessionIdentity(options: {
 /**
  * A stopped Claude session whose working folder is a worktree Claude recorded
  * for its saved project, since deleted, continues in the saved project: Claude
- * itself continues there and clears its worktree binding. Any other missing
- * folder is left for the caller to refuse.
+ * itself continues there and clears its worktree binding. The caller handles
+ * other missing folders.
  */
 export async function continueAfterDeletedClaudeWorktree<
   T extends ExistingSessionIdentity | null,
@@ -275,6 +279,7 @@ export async function continueAfterDeletedClaudeWorktree<
   if (
     identity?.native?.family !== "claude" ||
     identity.workingProjectId === identity.transcriptProjectId ||
+    isDetachedProjectPath(identity.workingProject.path) ||
     (await isProjectFolder(identity.workingProject.path)) ||
     !(await isProjectFolder(identity.transcriptProject.path)) ||
     !(await isRecordedClaudeWorktree(

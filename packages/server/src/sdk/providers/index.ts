@@ -1,4 +1,5 @@
 import { assertAndroidWorkspaceAvailable } from "../../lib/android-workspace.js";
+import { ensureDetachedProjectDirectory } from "../../projects/paths.js";
 /**
  * Provider exports.
  *
@@ -271,6 +272,7 @@ function runtimeProvider(rawProvider: AgentProvider): AgentProvider {
             options: Parameters<AgentProvider["startSession"]>[0],
           ) => {
             await assertAndroidWorkspaceAvailable(options.cwd);
+            await ensureDetachedProjectDirectory(options.cwd);
             return withInstructionRestoration(
               await target.startSession(options),
               options,
