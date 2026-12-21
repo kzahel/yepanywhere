@@ -28,6 +28,7 @@ import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { confirmDialog, promptDialog } from "../components/ui/ConfirmDialog";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProjects } from "../hooks/useProjects";
@@ -52,10 +53,7 @@ export function ProjectsPage() {
   const { t } = useI18n();
   const { projects, loading, error, refetch } = useProjects();
   const { version } = useVersion();
-  const supportsMediaGallery = serverHasCapability(
-    version,
-    SERVER_CAPABILITIES.mediaGallery,
-  );
+  const mediaGalleryEnabled = useMediaGalleryEnabled();
 
   const supportsProjectSettings =
     serverHasCapability(version, SERVER_CAPABILITIES.projectService) ||
@@ -551,7 +549,7 @@ export function ProjectsPage() {
               {sortedProjects.map((project) => (
                 <ProjectCard
                   appEnabled={projectsWithApps.has(project.id)}
-                  mediaEnabled={supportsMediaGallery}
+                  mediaEnabled={mediaGalleryEnabled}
                   key={project.id}
                   project={project}
                   needsAttentionCount={

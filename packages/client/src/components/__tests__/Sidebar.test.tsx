@@ -93,6 +93,7 @@ const {
   },
   versionState: {
     capabilities: [] as string[],
+    mediaGalleryEnabled: false,
   },
   categoriesState: {
     supported: false,
@@ -235,6 +236,11 @@ vi.mock("../../hooks/useServerSettings", () => ({
   useServerSettings: () => ({
     settings: {
       publicSharesEnabled: false,
+      mediaGallery: {
+        enabled: versionState.mediaGalleryEnabled,
+        backfill: "off",
+        recentDays: 14,
+      },
     },
   }),
 }));
@@ -439,6 +445,7 @@ describe("Sidebar collapsed toggle", () => {
     projectQueueSidebarCountState.count = 0;
     projectsState.projects = [];
     versionState.capabilities = [];
+    versionState.mediaGalleryEnabled = false;
   });
 
   afterEach(() => {
@@ -462,13 +469,21 @@ describe("Sidebar collapsed toggle", () => {
     );
   }
 
-  it("shows Media only when the current server supports the gallery", () => {
+  it("shows Media only when the server supports and enables the gallery", () => {
+    versionState.mediaGalleryEnabled = true;
     renderSidebar();
     expect(
       screen.queryByRole("link", { name: "mediaGalleryTitle" }),
     ).toBeNull();
     cleanup();
+    versionState.mediaGalleryEnabled = false;
     versionState.capabilities = [SERVER_CAPABILITIES.mediaGallery.name];
+    renderSidebar();
+    expect(
+      screen.queryByRole("link", { name: "mediaGalleryTitle" }),
+    ).toBeNull();
+    cleanup();
+    versionState.mediaGalleryEnabled = true;
     renderSidebar();
     expect(
       screen

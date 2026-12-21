@@ -1,8 +1,4 @@
-import {
-  SERVER_CAPABILITIES,
-  projectDisplayName,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
+import { projectDisplayName } from "@yep-anywhere/shared";
 import type {
   MediaGalleryItem,
   MediaGalleryQuery,
@@ -21,11 +17,11 @@ import {
 import { Link } from "react-router-dom";
 import { mediaContentApiPath } from "../api/mediaGalleryClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useMediaGalleryPages } from "../hooks/useMediaGalleryPages";
 import { useMediaThumb } from "../hooks/useMediaThumb";
 import { useProjects } from "../hooks/useProjects";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
-import { useVersion } from "../hooks/useVersion";
 import { type MessageKey, useI18n } from "../i18n";
 import { createLocalStorageValue } from "../lib/localStorageValue";
 import {
@@ -67,10 +63,10 @@ const SOURCE_LABELS: Record<MediaGallerySource, MessageKey> = {
 };
 
 export function MediaGalleryView(props: MediaGalleryViewProps) {
-  const { version } = useVersion();
+  const enabled = useMediaGalleryEnabled();
   const { sourceKey } = useCurrentSourceRuntime();
-  if (!serverHasCapability(version, SERVER_CAPABILITIES.mediaGallery))
-    return null;
+  // A disabled gallery refuses every /api/media request with 403.
+  if (!enabled) return null;
   if (props.scope === "project" && !props.projectId) return null;
   if (props.scope === "session" && !props.sessionId) return null;
   return (

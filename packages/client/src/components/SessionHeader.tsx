@@ -800,7 +800,6 @@ export function SessionHeader({
             <SessionMediaGalleryAction
               projectId={projectId}
               sessionId={actualSessionId}
-              version={versionInfo}
             />
           )}
           <SessionPublicShareControls

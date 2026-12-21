@@ -119,3 +119,21 @@ Parent contracts:
 - Run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm css:check`,
   `pnpm css:classes`, `pnpm css:hooks`, `pnpm test`, and focused Playwright
   verification (including desktop and narrow/mobile captures).
+
+## Follow-up: opt-in gallery (2026-12-21)
+
+The indexed gallery is now opt-in. **Settings → Storage → Media gallery**
+(`mediaGallery.enabled`, default off) gates live indexing, all three
+`/api/media` routes (403 while disabled), and every client entry point: the
+sidebar, project cards, project-filtered Sessions, and the session header.
+Direct gallery visits show a disabled notice and send no gallery request.
+Historical backfill is a separate choice. `"off"` is the default; `"recent"`
+covers a 1–90 day window, 14 by default. Each demand-driven pass is bounded
+to eight batches, 8 MiB of native reads, and a 200 ms allowance. Recent
+backfill reaches parity for Antigravity (`transcript_full.jsonl`) and Pi
+JSONL alongside Claude, Codex, and Grok, using provider-native message IDs.
+Inline media, the shared viewer, and in-session slideshow stay always on.
+Contracts:
+[`topics/storage-settings.md`](../../topics/storage-settings.md#media-gallery)
+and
+[`topics/media-rendering-and-routing.md`](../../topics/media-rendering-and-routing.md#indexed-media-gallery).

@@ -2,7 +2,6 @@ import globalStyles from "./GlobalSessionsPage.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
 import {
   ALL_PROVIDERS,
-  SERVER_CAPABILITIES,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   serverHasCapability,
@@ -64,6 +63,7 @@ import {
 } from "../components/session-search/useSearchIntersection";
 import styles from "../components/session-search/SessionSearch.module.css";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProcesses } from "../hooks/useProcesses";
 import { useProviders } from "../hooks/useProviders";
@@ -180,6 +180,7 @@ function SessionSearchPage() {
   );
   const { settings } = useServerSettings();
   const { version } = useVersion();
+  const mediaGalleryEnabled = useMediaGalleryEnabled();
   const { providers: providerInfo } = useProviders();
   const turnSearchProviders = useMemo(
     () =>
@@ -751,8 +752,7 @@ function SessionSearchPage() {
         title={t("globalSessionsTitle")}
         hostScope={hostScope}
         actions={
-          project &&
-          serverHasCapability(version, SERVER_CAPABILITIES.mediaGallery) ? (
+          project && mediaGalleryEnabled ? (
             <Link
               className={buttonClassName({ size: "small" })}
               to={`${basePath}/projects/${encodeURIComponent(project)}/media`}

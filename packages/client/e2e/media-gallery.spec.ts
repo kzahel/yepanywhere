@@ -1,6 +1,9 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
-import type { MediaGalleryItem } from "@yep-anywhere/shared/media-gallery";
+import type { ElementHandle, Page } from "@playwright/test";
+import type {
+  MediaGalleryItem,
+  MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
@@ -53,6 +56,60 @@ function fixtureImage(index: number): string {
   </svg>`;
 }
 
+type TypingSample = { value: string; ms: number; retained: boolean };
+type SampledInput = HTMLInputElement & { samples: TypingSample[] };
+
+/** Time each key from its event to the second frame that shows it. */
+async function sampleTyping(field: ElementHandle<Node>) {
+  await field.evaluate((element) => {
+    const input = element as SampledInput;
+    input.samples = [];
+    input.addEventListener("keydown", (event) => {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          input.samples.push({
+            value: input.value,
+            ms: performance.now() - event.timeStamp,
+            retained: input.isConnected && document.activeElement === input,
+          }),
+        ),
+      );
+    });
+  });
+  return {
+    last: () =>
+      field.evaluate((element) => (element as SampledInput).samples.at(-1)),
+    all: () => field.evaluate((element) => (element as SampledInput).samples),
+  };
+}
+
+async function putMediaGallery(
+  page: Page,
+  baseURL: string | undefined,
+  mediaGallery: Partial<MediaGallerySettings>,
+) {
+  const response = await page.request.put(`${baseURL}/api/settings`, {
+    headers: { "Content-Type": "application/json", "X-Yep-Anywhere": "true" },
+    data: { mediaGallery },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+async function readMediaGallery(page: Page, baseURL: string | undefined) {
+  const response = await page.request.get(`${baseURL}/api/settings`);
+  return ((await response.json()) as { settings: { mediaGallery?: unknown } })
+    .settings.mediaGallery;
+}
+
+// The gallery is opt-in and the worker's server outlives each test.
+test.afterEach(async ({ page, baseURL }) => {
+  await putMediaGallery(page, baseURL, {
+    enabled: false,
+    backfill: "off",
+    recentDays: 14,
+  });
+});
+
 async function serveGallery(
   page: Page,
   projectId: string,
@@ -98,8 +155,112 @@ async function serveGallery(
   return scopes;
 }
 
+test("Media stays hidden until enabled in Storage settings", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
+    "base64url",
+  );
+  const scopes = await serveGallery(page, projectId);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const sidebarMedia = page.locator('a[href="/media"]');
+
+  await page.goto("/projects");
+  await expect(
+    page.getByRole("link", { name: "All Sessions", exact: true }),
+  ).toBeVisible();
+  await expect(sidebarMedia).toHaveCount(0);
+  await expect(
+    page.locator(`a[href="/projects/${projectId}/media"]`),
+  ).toHaveCount(0);
+
+  await page.goto("/media");
+  await expect(page.getByText("Media gallery is off")).toBeVisible();
+  await recordUiCapture(page, "media-gallery-disabled");
+  expect(scopes).toEqual([]);
+
+  await page.getByRole("link", { name: "Open Storage settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/storage$/);
+  const toggle = page.getByRole("switch", { name: "Media gallery" });
+  await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByRole("radio", { name: "Live sessions only" }),
+  ).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect
+    .poll(() => readMediaGallery(page, baseURL))
+    .toEqual({ enabled: true, backfill: "off", recentDays: 14 });
+  await expect(sidebarMedia).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: "Live sessions only" }),
+  ).toHaveAttribute("aria-checked", "true");
+
+  await page.getByRole("radio", { name: "Include recent sessions" }).click();
+  await expect
+    .poll(() => readMediaGallery(page, baseURL))
+    .toEqual({ enabled: true, backfill: "recent", recentDays: 14 });
+  const days = page.getByRole("spinbutton", {
+    name: "Recent sessions window (days)",
+  });
+  await expect(days).toHaveValue("14");
+  await recordUiCapture(page, "storage-media-gallery-settings");
+
+  await days.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  const field = await days.elementHandle();
+  if (!field) throw new Error("Recent days field unavailable");
+  const typing = await sampleTyping(field);
+  const entry = "30";
+  for (const [index, digit] of [...entry].entries()) {
+    // An unrelated write lands mid-entry; the draft must survive it.
+    if (index === 1)
+      await putMediaGallery(page, baseURL, { backfill: "recent" });
+    await page.keyboard.press(digit);
+    await expect
+      .poll(async () => (await typing.last())?.value, {
+        intervals: [5, 10, 20],
+      })
+      .toBe(entry.slice(0, index + 1));
+  }
+  const samples = await typing.all();
+  expect(samples.map(({ value }) => value)).toEqual(["3", "30"]);
+  expect(samples.every(({ retained }) => retained)).toBe(true);
+  const maxMs = Math.max(...samples.map(({ ms }) => ms));
+  testInfo.annotations.push({
+    type: "typing",
+    description: `Max recent-days key acknowledgement ${maxMs.toFixed(1)} ms`,
+  });
+  console.log(
+    `[media-gallery] recent days: ${samples.length} keys, max acknowledgement ${maxMs.toFixed(1)} ms`,
+  );
+  expect(maxMs).toBeLessThan(100);
+  await expect(days).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => readMediaGallery(page, baseURL))
+    .toEqual({ enabled: true, backfill: "recent", recentDays: 30 });
+
+  await sidebarMedia.click();
+  const gallery = page.getByRole("region", { name: "Media" });
+  await expect(gallery.getByRole("listitem")).toHaveCount(pageSize);
+  expect(scopes.at(-1)).toEqual({ project: null, session: null });
+
+  await page.goto("/settings/storage");
+  await page.getByRole("switch", { name: "Media gallery" }).click();
+  await expect
+    .poll(() => readMediaGallery(page, baseURL))
+    .toMatchObject({ enabled: false });
+  await expect(sidebarMedia).toHaveCount(0);
+  await expect(
+    page.getByRole("spinbutton", { name: "Recent sessions window (days)" }),
+  ).toHaveCount(0);
+});
+
 test("Media search acknowledges native keys while another results page arrives", async ({
   page,
+  baseURL,
 }, testInfo) => {
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
@@ -109,6 +270,7 @@ test("Media search acknowledges native keys while another results page arrives",
     releaseMore = resolve;
   });
   await serveGallery(page, projectId, more);
+  await putMediaGallery(page, baseURL, { enabled: true });
   await page.setViewportSize({ width: 1000, height: 600 });
   try {
     await page.goto("/media");
@@ -125,53 +287,21 @@ test("Media search acknowledges native keys while another results page arrives",
     await input.focus();
     const field = await input.elementHandle();
     if (!field) throw new Error("Media search field unavailable");
-    await field.evaluate((element) => {
-      const input = element as HTMLInputElement & {
-        samples: Array<{ value: string; ms: number; retained: boolean }>;
-      };
-      input.samples = [];
-      input.addEventListener("keydown", (event) => {
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            input.samples.push({
-              value: input.value,
-              ms: performance.now() - event.timeStamp,
-              retained: input.isConnected && document.activeElement === input,
-            }),
-          ),
-        );
-      });
-    });
+    const typing = await sampleTyping(field);
     const query = "overview";
     for (const [index, letter] of [...query].entries()) {
       if (index === 2) releaseMore();
       await page.keyboard.press(letter);
       await expect
-        .poll(
-          () =>
-            field.evaluate(
-              (element) =>
-                (
-                  element as HTMLInputElement & {
-                    samples: Array<{ value: string }>;
-                  }
-                ).samples.at(-1)?.value,
-            ),
-          { intervals: [5, 10, 20] },
-        )
+        .poll(async () => (await typing.last())?.value, {
+          intervals: [5, 10, 20],
+        })
         .toBe(query.slice(0, index + 1));
       if (index === 2) {
         await expect(gallery.getByRole("listitem")).toHaveCount(pageSize * 2);
       }
     }
-    const samples = await field.evaluate(
-      (element) =>
-        (
-          element as HTMLInputElement & {
-            samples: Array<{ value: string; ms: number; retained: boolean }>;
-          }
-        ).samples,
-    );
+    const samples = await typing.all();
     expect(samples.map(({ value }) => value)).toEqual(
       [...query].map((_, i) => query.slice(0, i + 1)),
     );
@@ -206,11 +336,13 @@ test("Media search acknowledges native keys while another results page arrives",
 
 test("Project and session gallery entry points preserve their scopes", async ({
   page,
+  baseURL,
 }) => {
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
   );
   const scopes = await serveGallery(page, projectId);
+  await putMediaGallery(page, baseURL, { enabled: true });
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto("/projects");
   const projectMedia = page.locator(`a[href="/projects/${projectId}/media"]`);

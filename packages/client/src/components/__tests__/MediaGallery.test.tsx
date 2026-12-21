@@ -23,10 +23,11 @@ import { MediaGalleryPage as GalleryRoute } from "../../pages/MediaGalleryPage";
 import type { LocalMediaModal } from "../LocalMediaModal";
 import { MediaGalleryView } from "../MediaGalleryView";
 
-const { fetch, version, modal, source } = vi.hoisted(() => ({
+const { fetch, version, gallery, modal, source } = vi.hoisted(() => ({
   fetch:
     vi.fn<(path: string, init?: RequestInit) => Promise<MediaGalleryPage>>(),
   version: { current: "0.15.2" },
+  gallery: { enabled: true, canAdminister: true },
   modal: vi.fn<(props: ComponentProps<typeof LocalMediaModal>) => void>(),
   source: { basePath: "", sourceKey: "local" },
 }));
@@ -40,6 +41,21 @@ const transport = {
 };
 vi.mock("../../hooks/useVersion", () => ({
   useVersion: () => ({ version: { current: version.current }, loading: false }),
+}));
+vi.mock("../../hooks/useServerSettings", () => ({
+  useServerSettings: () => ({
+    settings: {
+      mediaGallery: {
+        enabled: gallery.enabled,
+        backfill: "off",
+        recentDays: 14,
+      },
+    },
+    isLoading: false,
+  }),
+}));
+vi.mock("../../hooks/useActingPrincipal", () => ({
+  useCanAdministerHost: () => gallery.canAdminister,
 }));
 vi.mock("../../hooks/useRemoteBasePath", () => ({
   useRemoteBasePath: () => source.basePath,
@@ -134,6 +150,8 @@ function renderGallery() {
 describe("MediaGallery", () => {
   beforeEach(() => {
     version.current = "0.15.2";
+    gallery.enabled = true;
+    gallery.canAdminister = true;
     source.basePath = "";
     source.sourceKey = "local";
     fetch.mockReset();
@@ -343,7 +361,29 @@ describe("MediaGallery", () => {
         screen.getByText("This server does not support the media gallery."),
       ).toBeDefined();
       expect(fetch).not.toHaveBeenCalled();
+
+      // Supported but not opted in: the routes would answer 403, so the page
+      // explains the setting instead of asking.
       version.current = "0.15.2";
+      gallery.enabled = false;
+      ui.rerender(renderRoute());
+      expect(screen.getByText("Media gallery is off")).toBeDefined();
+      expect(
+        screen
+          .getByRole("link", { name: "Open Storage settings" })
+          .getAttribute("href"),
+      ).toBe("/settings/storage");
+      gallery.canAdminister = false;
+      ui.rerender(renderRoute());
+      expect(
+        screen.getByText("The media gallery is turned off on this server."),
+      ).toBeDefined();
+      expect(
+        screen.queryByRole("link", { name: "Open Storage settings" }),
+      ).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+
+      gallery.enabled = true;
       ui.rerender(renderRoute());
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
       expect(fetch.mock.lastCall?.[0]).toContain(

@@ -1,9 +1,10 @@
 # Storage Settings
 
-> Storage location and tool-result preservation are separate server-wide
-> choices. YA uses its configured data directory and makes no persistent copy
-> of tool-result images by default; project-local storage and preservation each
-> require their own explicit opt-in.
+> Storage location, tool-result preservation, and the indexed media gallery are
+> separate server-wide choices. YA uses its configured data directory, makes no
+> persistent copy of tool-result images, and keeps the media gallery off by
+> default; project-local storage, preservation, and the gallery each require
+> their own explicit opt-in.
 
 Topic: project-directory-storage
 
@@ -17,9 +18,9 @@ Parent contracts:
 ## Placement And Scope
 
 Settings exposes a first-class **Storage** category immediately after
-**Source Control**. A dedicated category is justified even with only two
-controls because both are server-wide trust and retention decisions, neither
-fits an existing category honestly. **Performance** would misstate filesystem
+**Source Control**. The category was justified by its first two controls,
+which are server-wide trust and retention decisions that fit no existing
+category honestly. **Performance** would misstate filesystem
 consent as tuning;
 **Source Control** would omit attachments and media; **Local Access** and
 **Environment** own different server concerns.
@@ -161,10 +162,50 @@ Failure to preserve an optional copy must not interrupt the provider turn,
 delete an older copy, or silently place the bytes in another location. The
 bounded transient handle remains usable when preservation fails.
 
-The [media gallery](media-rendering-and-routing.md#indexed-media-gallery)
-keeps rebuildable image and video metadata in `cache.sqlite` and generated
-WebP thumbnails in a bounded app-data cache. It stores original tool-result
-bytes only through the separate preservation setting described above.
+## Media Gallery
+
+The third section, directly below **Tool result images**, opts in to the
+[indexed media gallery](media-rendering-and-routing.md#indexed-media-gallery).
+The gallery keeps rebuildable image and video metadata in `cache.sqlite` and
+generated WebP thumbnails in a bounded app-data cache. It stores original
+tool-result bytes only through the separate preservation setting described
+above. The setting is server-persisted as:
+
+```ts
+settings.mediaGallery = {
+  enabled: boolean; // default false
+  backfill: "off" | "recent"; // default "off"
+  recentDays: number; // whole days 1–90, default 14
+};
+```
+
+An absent or malformed stored value resolves field by field to those
+defaults. A `PUT` may send any subset of the three fields; the server merges it
+into the stored value and rejects unknown fields or out-of-range values.
+
+- **Media gallery** is a switch. Turning it on adds the **Media** sidebar
+  item and the project, project-filtered Sessions, and session-header gallery
+  entry points, and indexes media from managed live sessions from then on.
+  Turning it off hides those entry points and cancels any active backfill pass
+  without deleting index entries. Inline transcript media and the shared
+  viewer work either way.
+- **Historical media backfill** appears only while the gallery is enabled. It
+  uses the same stacked choice list as the sections above. **Live sessions
+  only** (`"off"`, the default) reads no historical transcripts. **Include
+  recent sessions** (`"recent"`) lets a gallery request index recently updated
+  sessions in bounded passes. It starts no startup scan or idle polling.
+- **Recent sessions window (days)** appears only for recent backfill. The
+  numeric field saves a whole number from 1 to 90 when it loses focus and
+  restores the saved value otherwise, so typing never triggers a write.
+
+Settings search finds the section by media, gallery, images, videos,
+backfill, index, and sidebar. Undo restores all three fields with the other
+Storage choices.
+
+Limited users cannot open Storage settings, and their settings writes are
+refused. They can read `mediaGallery`, so their client hides the gallery
+entry points while it is disabled. A direct visit then shows a plain
+disabled notice. The superuser's notice links to this section instead.
 
 ## Changes, Mixed Locations, And Legacy Data
 

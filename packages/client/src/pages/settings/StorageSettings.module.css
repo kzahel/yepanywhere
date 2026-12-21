@@ -11,3 +11,8 @@
   flex-wrap: wrap;
   font-weight: 600;
 }
+
+.days {
+  width: 80px;
+  max-width: 100%;
+}

@@ -1,4 +1,3 @@
-import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import {
   lazy,
   memo,
@@ -9,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import type { useVersion } from "../hooks/useVersion";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useI18n } from "../i18n";
 import {
   clearSessionViewer,
@@ -29,14 +28,11 @@ const MediaGalleryView = lazy(() =>
 export function SessionMediaGalleryAction({
   projectId,
   sessionId,
-  version,
 }: {
   projectId: string;
   sessionId: string;
-  version: ReturnType<typeof useVersion>["version"];
 }) {
-  if (!serverHasCapability(version, SERVER_CAPABILITIES.mediaGallery))
-    return null;
+  if (!useMediaGalleryEnabled()) return null;
   return (
     <SessionGalleryButton
       key={JSON.stringify([projectId, sessionId])}

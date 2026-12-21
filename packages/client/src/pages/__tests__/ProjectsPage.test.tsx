@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
     capabilities?: string[];
     remoteCompatibilityLevel?: number;
   },
+  mediaGalleryEnabled: false,
   isRemoteClient: false,
   loading: false,
   error: null as Error | null,
@@ -139,6 +140,19 @@ vi.mock("../../hooks/useProjectQueues", () => ({
 
 vi.mock("../../hooks/useVersion", () => ({
   useVersion: () => ({ version: state.version }),
+}));
+
+vi.mock("../../hooks/useServerSettings", () => ({
+  useServerSettings: () => ({
+    settings: {
+      mediaGallery: {
+        enabled: state.mediaGalleryEnabled,
+        backfill: "off",
+        recentDays: 14,
+      },
+    },
+    isLoading: false,
+  }),
 }));
 
 vi.mock("../../hooks/useActingPrincipal", async (importOriginal) => ({
@@ -246,6 +260,7 @@ describe("ProjectsPage", () => {
     state.deleteRecoveredItem.mockReset();
     state.inboxCountsByProject = new Map();
     state.version = { capabilities: [PROJECT_QUEUE_CAPABILITY] };
+    state.mediaGalleryEnabled = false;
     state.isRemoteClient = false;
     state.loading = false;
     state.error = null;
@@ -277,12 +292,19 @@ describe("ProjectsPage", () => {
     expect(state.refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("links project cards directly to Media when the server supports it", () => {
-    const before = renderProjectsPage();
+  it("links project cards to Media only once the gallery is enabled", () => {
+    state.mediaGalleryEnabled = true;
+    const unsupported = renderProjectsPage();
     expect(screen.queryByRole("link", { name: "Alpha media" })).toBeNull();
-    before.unmount();
+    unsupported.unmount();
 
+    state.mediaGalleryEnabled = false;
     state.version = { capabilities: [SERVER_CAPABILITIES.mediaGallery.name] };
+    const disabled = renderProjectsPage();
+    expect(screen.queryByRole("link", { name: "Alpha media" })).toBeNull();
+    disabled.unmount();
+
+    state.mediaGalleryEnabled = true;
     renderProjectsPage();
     expect(
       screen.getByRole("link", { name: "Alpha media" }).getAttribute("href"),

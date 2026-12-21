@@ -1044,14 +1044,20 @@ thumbnail responses use a private one-day cache with ETag revalidation.
 ### Gallery views and browser thumbnails
 
 Servers with the `media-gallery` capability show **Media** in the sidebar,
-on project cards, in project-filtered Sessions, and in the session header.
+on project cards, in project-filtered Sessions, and in the session header
+once `mediaGallery.enabled` is true
+([Storage settings](storage-settings.md#media-gallery)).
 The server-wide `/media` route adds a project filter. The
 `/projects/:projectId/media` route and the session header restrict the gallery
 to their respective scopes.
 The session gallery uses the managed right pane when enabled, with a modal
 when the pane is disabled. Direct and relay routes use the current source.
-Clients hide these entry points on older servers, and direct visits to a
-gallery route show an unavailable state without requesting gallery data.
+Clients hide these entry points on older servers and while the gallery is
+disabled. Direct visits to a gallery route send no gallery request in either
+state. They show an unavailable notice on older servers and a disabled notice
+otherwise. The disabled notice links the superuser to Settings → Storage and
+tells a limited user only that the gallery is off. Inline transcript media,
+the shared viewer, and in-session slideshow do not depend on this setting.
 
 Grid and List share a browser-local preference included in explicit browser
 settings transfer. Both offer image and video filters, source filters for
