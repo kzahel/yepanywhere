@@ -76,6 +76,11 @@ const AgentsPage = lazy(() =>
     default: AgentsPage,
   })),
 );
+const MediaGalleryPage = lazy(() =>
+  import("./pages/MediaGalleryPage").then(({ MediaGalleryPage }) => ({
+    default: MediaGalleryPage,
+  })),
+);
 const IssuesPage = lazy(() =>
   import("./pages/IssuesPage").then((m) => ({ default: m.IssuesPage })),
 );
@@ -386,6 +391,14 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
                     <Route
                       path="/issues"
                       element={routeModule(<IssuesPage />)}
+                    />
+                    <Route
+                      path="/media"
+                      element={routeModule(<MediaGalleryPage />)}
+                    />
+                    <Route
+                      path="/projects/:projectId/media"
+                      element={routeModule(<MediaGalleryPage />)}
                     />
                     <Route path="/inbox" element={routeModule(<InboxPage />)} />
                     <Route

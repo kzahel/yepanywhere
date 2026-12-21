@@ -462,6 +462,21 @@ describe("Sidebar collapsed toggle", () => {
     );
   }
 
+  it("shows Media only when the current server supports the gallery", () => {
+    renderSidebar();
+    expect(
+      screen.queryByRole("link", { name: "mediaGalleryTitle" }),
+    ).toBeNull();
+    cleanup();
+    versionState.capabilities = [SERVER_CAPABILITIES.mediaGallery.name];
+    renderSidebar();
+    expect(
+      screen
+        .getByRole("link", { name: "mediaGalleryTitle" })
+        .getAttribute("href"),
+    ).toBe("/remote/test/media");
+  });
+
   it("expands the sidebar on a normal click", () => {
     renderSidebar();
 

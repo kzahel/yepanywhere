@@ -2,6 +2,7 @@ import globalStyles from "./GlobalSessionsPage.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
 import {
   ALL_PROVIDERS,
+  SERVER_CAPABILITIES,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   serverHasCapability,
@@ -17,12 +18,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { createSessionApi } from "../api/sessionClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { BulkActionBar } from "../components/BulkActionBar";
 import { FilterDropdown } from "../components/FilterDropdown";
 import type { HostScopeDropdownProps } from "../components/HostScopeDropdown";
+import { buttonClassName } from "../components/ui/Button";
 import { PageHeader } from "../components/PageHeader";
 import { SessionListItem } from "../components/SessionListItem";
 import {
@@ -743,6 +750,17 @@ function SessionSearchPage() {
       <PageHeader
         title={t("globalSessionsTitle")}
         hostScope={hostScope}
+        actions={
+          project &&
+          serverHasCapability(version, SERVER_CAPABILITIES.mediaGallery) ? (
+            <Link
+              className={buttonClassName({ size: "small" })}
+              to={`${basePath}/projects/${encodeURIComponent(project)}/media`}
+            >
+              {t("mediaGalleryTitle")}
+            </Link>
+          ) : undefined
+        }
         titleElement={
           <SearchHeader
             query={query}

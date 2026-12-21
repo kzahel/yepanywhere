@@ -6,6 +6,7 @@ const DIRECT_APP_ROUTE_SEGMENTS = new Set([
   "git-status",
   "inbox",
   "issues",
+  "media",
   "new-session",
   "projects",
   "routers",

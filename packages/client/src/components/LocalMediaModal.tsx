@@ -66,6 +66,12 @@ import {
 } from "../lib/text";
 import type { SourceTransport } from "../lib/transport";
 import {
+  isHtmlContentType,
+  isPdfContentType,
+  isTextContentType,
+  readBlobText,
+} from "../lib/localResourceContentTypes";
+import {
   describeImageSizing,
   type ImageSizing,
 } from "../lib/vectorImageSizing";
@@ -91,6 +97,7 @@ import {
   useSessionArtifactLink,
   useSessionViewerSessionId,
 } from "./SessionManagedViewer";
+import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";
 import { useSessionAppPublicHref } from "./SessionAppLinks";
@@ -114,8 +121,8 @@ interface LocalMediaModalProps {
   path: string;
   /** Semantic source path. Null means the image has no filesystem identity. */
   filePath?: string | null;
-  /** Existing viewer that owns this nested modal's park/restore lifecycle. */
-  parentViewerId?: string;
+  /** Parent viewer for park/restore, or null to open a standalone modal. */
+  parentViewerId?: string | null;
   mediaType: LocalResourceMediaType;
   mediaSource?: LocalMediaSource;
   imageNavigation?: ImageViewerNavigation;
@@ -394,46 +401,6 @@ async function fetchLocalResourceBlob(
   return transport.fetchBlob(toSourceTransportApiPath(apiPath));
 }
 
-function readBlobText(blob: Blob): Promise<string> {
-  const text = (blob as Blob & { text?: () => Promise<string> }).text;
-  if (typeof text === "function") {
-    return text.call(blob);
-  }
-
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
-    reader.readAsText(blob);
-  });
-}
-
-function normalizeContentType(contentType: string): string {
-  return contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-}
-
-function isHtmlContentType(contentType: string): boolean {
-  return normalizeContentType(contentType) === "text/html";
-}
-
-function isPdfContentType(contentType: string): boolean {
-  return normalizeContentType(contentType) === "application/pdf";
-}
-
-function isTextContentType(contentType: string): boolean {
-  const normalized = normalizeContentType(contentType);
-  return (
-    normalized.startsWith("text/") ||
-    normalized === "application/json" ||
-    normalized === "application/x-ndjson" ||
-    normalized === "application/xml" ||
-    normalized === "application/yaml" ||
-    normalized === "application/x-yaml" ||
-    normalized === "application/toml" ||
-    normalized === "application/x-toml"
-  );
-}
-
 /**
  * The inline preview nodes are built imperatively, so their module classes are
  * resolved once into a finite map instead of being looked up by computed key.
@@ -522,7 +489,10 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
       : ((filePath === undefined ? path : filePath) ??
         transcriptGallery?.filePath);
   const managed = Boolean(
-    !parentViewerId && sessionId && mediaType === "image" && registrationPath,
+    parentViewerId === undefined &&
+      sessionId &&
+      mediaType === "image" &&
+      registrationPath,
   );
 
   useEffect(() => {
@@ -598,7 +568,10 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     sessionId,
   ]);
   return managed ? null : (
-    <LocalMediaModalView {...props} managedViewerId={parentViewerId} />
+    <LocalMediaModalView
+      {...props}
+      managedViewerId={parentViewerId ?? undefined}
+    />
   );
 }
 
@@ -730,12 +703,10 @@ function LocalMediaModalView({
           )
         }
         actions={
-          imageModalActive ? (
-            <span
-              className={styles.imageToolbarHost}
-              ref={setImageToolbarHost}
-            />
-          ) : undefined
+          <MediaModalNavigation
+            imageToolbar={imageModalActive ? setImageToolbarHost : undefined}
+            navigation={imageNavigation}
+          />
         }
         headerClassName={imageModalActive ? styles.imageHeader : undefined}
         headerActionsClassName={

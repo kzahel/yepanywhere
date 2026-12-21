@@ -1021,6 +1021,44 @@ original response with the existing active-content safeguards. Image
 thumbnail responses use a private one-day cache with ETag revalidation.
 `GET /api/media/:id/content` serves the original representation.
 
+### Gallery views and browser thumbnails
+
+Servers with the `media-gallery` capability show **Media** in the sidebar,
+in project-filtered Sessions, and in the session header. The server-wide
+`/media` route adds a project filter. The `/projects/:projectId/media` route
+and the session header restrict the same gallery to their respective scopes.
+The session gallery uses the managed right pane when enabled, with a modal
+when the pane is disabled. Direct and relay routes use the current source.
+Clients hide these entry points on older servers, and direct visits to a
+gallery route show an unavailable state without requesting gallery data.
+
+Grid and List share a browser-local preference included in explicit browser
+settings transfer. Both offer image and video filters, source filters for
+attachments, tool outputs and Markdown links, and debounced text search.
+Duplicate collapsing is on by default. **Load more** follows the active query's
+cursor. An active index reports progress and offers manual refresh. The first
+page can recheck up to three times while the tab is visible and connected.
+Rechecks stop when browsing more pages, opening the viewer, changing filters,
+or leaving the gallery.
+
+Both layouts open the existing image/video viewer and link to the source
+message using the session search jump when the index has a message ID.
+The viewer steps through the loaded filtered results and prefetches adjacent
+images using its slideshow cache. Video playback loads on demand.
+
+Image thumbnails load near the viewport through the source transport, with
+at most four concurrent remote thumbnail reads per source. The gallery
+revokes thumbnail object URLs when their cards leave the load window or
+unmount. Video cards show a play badge without issuing thumbnail requests,
+and an empty thumbnail response leaves a placeholder.
+
+The browser reuses thumbnail blobs for up to one day in a 64 MiB IndexedDB
+LRU, keyed by source, item and width. Access-time changes touch only
+metadata. Unavailable storage or quota failures fall back to fetching via
+the transport. The browser cache holds thumbnails only, is never consulted
+until an item appears in the authorized gallery feed, and writes nothing in
+the project directory.
+
 ## Which route serves the file (the "doors")
 
 There are two routing systems and several serving routes. The serving route

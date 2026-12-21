@@ -241,6 +241,10 @@ export function Sidebar({
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
 
   const { routerDashboardSidebarEnabled } = useRouterDashboardSidebar();
+  const supportsMediaGallery = serverHasCapability(
+    versionInfo,
+    SERVER_CAPABILITIES.mediaGallery,
+  );
   const supportsRouterNav = serverHasCapability(
     versionInfo,
     SERVER_CAPABILITIES.agentAuthRouter.name,
@@ -1046,6 +1050,15 @@ export function Sidebar({
               onClick={onNavigate}
               basePath={basePath}
             />
+            {supportsMediaGallery && (
+              <SidebarNavItem
+                to="/media"
+                icon={SidebarIcons.media}
+                label={t("mediaGalleryTitle")}
+                onClick={onNavigate}
+                basePath={basePath}
+              />
+            )}
             {issuesEnabled && !isLimitedUser && (
               <SidebarNavItem
                 to="/issues"

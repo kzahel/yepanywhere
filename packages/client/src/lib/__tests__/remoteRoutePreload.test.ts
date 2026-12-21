@@ -97,6 +97,26 @@ describe("initial remote route preloading", () => {
     },
   );
 
+  it.each(["media", "projects/project-1/media"])(
+    "preloads the gallery for direct and relay %s routes",
+    (path) => {
+      expect(
+        getInitialRemoteRouteModuleKeys(`/remote/${path}`, "/remote/"),
+      ).toEqual(["remoteApp", "layouts", "mediaGalleryPage"]);
+      expect(
+        getInitialRemoteRouteModuleKeys(
+          `/remote/-/relay/host/${path}`,
+          "/remote/",
+        ),
+      ).toEqual([
+        "remoteApp",
+        "relayConnectionGate",
+        "layouts",
+        "mediaGalleryPage",
+      ]);
+    },
+  );
+
   it("preloads the legacy redirect without the authenticated page graph", () => {
     expect(
       getInitialRemoteRouteModuleKeys("/old-host/projects/project-1", "/"),

@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useMediaThumb } from "../useMediaThumb";
+
+const { fetchResponse, runtime } = vi.hoisted(() => {
+  const fetchResponse = vi.fn();
+  return {
+    fetchResponse,
+    runtime: {
+      sourceKey: "relay",
+      transport: { capabilities: { sameOriginUrls: false }, fetchResponse },
+    },
+  };
+});
+
+vi.mock("../../contexts/SourceRuntimeContext", () => ({
+  useCurrentSourceRuntime: () => runtime,
+}));
+vi.mock("../../lib/mediaThumbCache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/mediaThumbCache")>()),
+  mediaThumbCache: {
+    load: vi.fn().mockResolvedValue(null),
+    store: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+let visibility: IntersectionObserverCallback;
+function markVisible(elements: Element[], isIntersecting = true) {
+  act(() => {
+    visibility(
+      elements.map(
+        (target) => ({ target, isIntersecting }) as IntersectionObserverEntry,
+      ),
+      {} as IntersectionObserver,
+    );
+  });
+}
+
+function Thumb({ id, video = false }: { id: string; video?: boolean }) {
+  const { frameRef, url } = useMediaThumb(
+    { id, mediaKind: video ? "video" : "image" },
+    360,
+  );
+  return <span ref={frameRef}>{url}</span>;
+}
+
+describe("useMediaThumb", () => {
+  beforeEach(() => {
+    fetchResponse.mockReset();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          visibility = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("waits for visibility, limits relay reads to four, and drops offscreen queued work", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    fetchResponse.mockImplementation(
+      () => new Promise<Response>((resolve) => pending.push(resolve)),
+    );
+    const { container } = render(
+      Array.from({ length: 9 }, (_, i) => <Thumb key={i} id={String(i)} />),
+    );
+    expect(fetchResponse).not.toHaveBeenCalled();
+    const elements = [...container.children];
+    markVisible(elements);
+    await waitFor(() => expect(fetchResponse).toHaveBeenCalledTimes(4));
+    markVisible(elements.slice(4, 5), false);
+    await act(async () => {
+      for (const resolve of pending.splice(0))
+        resolve(new Response(null, { status: 204 }));
+    });
+    expect(fetchResponse).toHaveBeenCalledTimes(8);
+    expect(fetchResponse.mock.calls.map(([path]) => path)).not.toContain(
+      "/media/4/thumb?w=360",
+    );
+    await act(async () => {
+      for (const resolve of pending)
+        resolve(new Response(null, { status: 204 }));
+    });
+  });
+
+  it("skips videos and leaves an empty response on a stable placeholder", async () => {
+    fetchResponse.mockResolvedValue(new Response(null, { status: 204 }));
+    const { container } = render(
+      <>
+        <Thumb id="video" video />
+        <Thumb id="image" />
+      </>,
+    );
+    const elements = [...container.children];
+    markVisible(elements);
+    await waitFor(() => expect(fetchResponse).toHaveBeenCalledTimes(1));
+    expect(fetchResponse.mock.calls[0]?.[0]).toBe("/media/image/thumb?w=360");
+    expect(container.textContent).toBe("");
+    markVisible(elements, false);
+    markVisible(elements);
+    await act(async () => {});
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it("revokes the blob URL when the thumbnail leaves the load window", async () => {
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn(() => "blob:preview");
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    fetchResponse.mockResolvedValue(
+      new Response("preview", { headers: { "content-type": "image/webp" } }),
+    );
+    const { container } = render(<Thumb id="image" />);
+    const elements = [...container.children];
+    markVisible(elements);
+    await waitFor(() => expect(container.textContent).toBe("blob:preview"));
+    markVisible(elements, false);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+    expect(container.textContent).toBe("");
+  });
+});

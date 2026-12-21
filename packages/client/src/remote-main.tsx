@@ -95,6 +95,9 @@ const loadHostPickerPageModule = cachedModule(
   () => import("./pages/HostPickerPage"),
 );
 const loadInboxPageModule = cachedModule(() => import("./pages/InboxPage"));
+const loadMediaGalleryPageModule = cachedModule(
+  () => import("./pages/MediaGalleryPage"),
+);
 const loadIssuesPageModule = cachedModule(() => import("./pages/IssuesPage"));
 const loadLegacyRelayRouteRedirectModule = cachedModule(
   () => import("./pages/LegacyRelayRouteRedirect"),
@@ -231,6 +234,11 @@ const InboxPage = lazy(() =>
     default: InboxPage,
   })),
 );
+const MediaGalleryPage = lazy(() =>
+  loadMediaGalleryPageModule().then(({ MediaGalleryPage }) => ({
+    default: MediaGalleryPage,
+  })),
+);
 const IssuesPage = lazy(() =>
   loadIssuesPageModule().then(({ IssuesPage }) => ({ default: IssuesPage })),
 );
@@ -338,6 +346,7 @@ const initialRemoteModuleLoaders: Record<
   hostPickerPage: loadHostPickerPageModule,
   inboxPage: loadInboxPageModule,
   issuesPage: loadIssuesPageModule,
+  mediaGalleryPage: loadMediaGalleryPageModule,
   layouts: loadLayoutsModule,
   legacyRelayRouteRedirect: loadLegacyRelayRouteRedirectModule,
   multiHostInboxGate: loadMultiHostInboxGateModule,
@@ -445,6 +454,11 @@ const APP_ROUTES = (
       <Route path="routers" element={routeModule(<RouterDashboardPage />)} />
       <Route path="inbox" element={routeModule(<InboxPage />)} />
       <Route path="issues" element={routeModule(<IssuesPage />)} />
+      <Route path="media" element={routeModule(<MediaGalleryPage />)} />
+      <Route
+        path="projects/:projectId/media"
+        element={routeModule(<MediaGalleryPage />)}
+      />
       <Route path="git-status" element={routeModule(<GitStatusPage />)} />
       <Route path="bang-commands" element={routeModule(<BangCommandsPage />)} />
       <Route path="devices" element={routeModule(<EmulatorPage />)} />

@@ -65,6 +65,7 @@ export const BROWSER_SETTINGS_BACKUP_KEYS = [
   UI_KEYS.sidebarSpacing,
   UI_KEYS.panelSlideAnimations,
   UI_KEYS.diffViewMode,
+  UI_KEYS.mediaGalleryViewMode,
   UI_KEYS.outputToolPreviewLineCount,
   UI_KEYS.tabSize,
   UI_KEYS.contentMaxWidth,

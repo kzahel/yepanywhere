@@ -12,6 +12,7 @@ export type RemoteRouteModuleKey =
   | "hostPickerPage"
   | "inboxPage"
   | "issuesPage"
+  | "mediaGalleryPage"
   | "layouts"
   | "legacyRelayRouteRedirect"
   | "localSourcePage"
@@ -55,6 +56,9 @@ function selectedAppPageModules(pathname: string): RemoteRouteModuleKey[] {
   }
   if (/^\/projects\/[^/]+\/browse(?:\/|$)/.test(pathname)) {
     return [...modules, "localSourcePage"];
+  }
+  if (/^(?:\/projects\/[^/]+)?\/media\/?$/.test(pathname)) {
+    return [...modules, "mediaGalleryPage"];
   }
   if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) {
     return [...modules, "projectSessionsRedirect"];

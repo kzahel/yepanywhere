@@ -12,7 +12,7 @@
       "maxLines": 2440
     },
     "packages/client/src/components/LocalMediaModal.tsx": {
-      "maxLines": 1832
+      "maxLines": 1803
     },
     "packages/client/src/components/MessageInput.tsx": {
       "maxLines": 3176
