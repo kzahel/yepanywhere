@@ -815,7 +815,10 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
     capabilities.push(SERVER_CAPABILITIES.agentApiBootstrap.name);
     capabilities.push(SERVER_CAPABILITIES.agentApiManagement.name);
   }
-  capabilities.push(SERVER_CAPABILITIES.claudeGatewayServices.name);
+  capabilities.push(
+    SERVER_CAPABILITIES.claudeGatewayServices.name,
+    SERVER_CAPABILITIES.mediaGallery.name,
+  );
   if (options?.getExperimentalConversationAvailable?.())
     capabilities.push(SERVER_CAPABILITIES.experimentalConversation.name);
   if (options?.getSqliteStatus?.().state === "ready") {

@@ -161,6 +161,11 @@ Failure to preserve an optional copy must not interrupt the provider turn,
 delete an older copy, or silently place the bytes in another location. The
 bounded transient handle remains usable when preservation fails.
 
+The [media gallery](media-rendering-and-routing.md#indexed-media-gallery)
+keeps rebuildable image and video metadata in `cache.sqlite` and generated
+WebP thumbnails in a bounded app-data cache. It stores original tool-result
+bytes only through the separate preservation setting described above.
+
 ## Changes, Mixed Locations, And Legacy Data
 
 The media-preservation setting affects future captures only; changing it does

@@ -1,3 +1,4 @@
+import type { Process } from "../supervisor/Process.js";
 import type {
   ProviderName,
   ToolResultMedia,
@@ -39,7 +40,7 @@ const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const MEDIA_ID_RE = /^[A-Za-z0-9_-]{43}$/;
 const CONTENT_HASH_RE = /^[a-f0-9]{64}$/;
 
-interface ValidatedMedia {
+export interface ValidatedMedia {
   bytes: Buffer;
   contentHash: string;
   extension: "gif" | "jpg" | "mp4" | "png" | "webp";
@@ -123,6 +124,7 @@ export class ToolResultMediaStore {
     ToolResultMediaCatalogEntry & { bytes: Buffer; lastAccessedAt: number }
   >();
   private transientMediaBytes = 0;
+  private closed = false;
   /** Expires transient media while no insert or read arrives to prune it. */
   private unregisterTransientSweep: (() => void) | null = null;
 
@@ -139,6 +141,62 @@ export class ToolResultMediaStore {
       options.transientMediaMaxBytes ?? DEFAULT_TRANSIENT_MEDIA_MAX_BYTES;
     this.transientMediaTtlMs =
       options.transientMediaTtlMs ?? DEFAULT_TRANSIENT_MEDIA_TTL_MS;
+  }
+
+  private galleryObserver?: (process: Process, message: unknown) => void;
+
+  setGalleryObserver(observer: typeof this.galleryObserver): void {
+    this.galleryObserver = observer;
+  }
+
+  close(): void {
+    this.closed = true;
+    this.galleryObserver = undefined;
+    this.transientMedia.clear();
+    this.transientMediaBytes = 0;
+    this.unregisterTransientSweep?.();
+    this.unregisterTransientSweep = null;
+  }
+
+  observeGalleryProcess(process: Process): void {
+    if (!this.galleryObserver) return;
+    process.subscribe((event) => {
+      if (event.type === "message")
+        this.galleryObserver?.(process, event.message);
+    });
+  }
+
+  retainGalleryInline(
+    coordinate: {
+      provider: ProviderName;
+      projectId: UrlProjectId;
+      sessionId: string;
+      toolCallId: string;
+      mediaIndex: number;
+    },
+    media: ValidatedMedia,
+  ): string | undefined {
+    if (
+      this.closed ||
+      !isSafeSegment(coordinate.sessionId) ||
+      media.bytes.length > this.transientMediaMaxBytes
+    )
+      return;
+    const id = mediaIdFor({ ...coordinate, contentHash: media.contentHash });
+    this.rememberTransient(
+      {
+        ...coordinate,
+        id,
+        version: STORE_VERSION,
+        contentHash: media.contentHash,
+        mimeType: media.mimeType,
+        byteLength: media.bytes.length,
+        width: media.width,
+        height: media.height,
+      },
+      media.bytes,
+    );
+    return id;
   }
 
   createMaterializer(
@@ -449,7 +507,7 @@ export class ToolResultMediaStore {
     entry: ToolResultMediaCatalogEntry,
     bytes: Buffer,
   ): void {
-    if (bytes.length > this.transientMediaMaxBytes) return;
+    if (this.closed || bytes.length > this.transientMediaMaxBytes) return;
     const existing = this.transientMedia.get(entry.id);
     if (existing) this.transientMediaBytes -= existing.bytes.length;
     this.transientMedia.set(entry.id, {
@@ -532,7 +590,7 @@ function looksLikeVideoPath(
   return name.endsWith(".mp4") || name.endsWith(".m4v");
 }
 
-function validateMedia(bytes: Buffer): ValidatedMedia | null {
+export function validateMedia(bytes: Buffer): ValidatedMedia | null {
   const detected = detectImage(bytes) ?? detectMp4(bytes);
   if (!detected) return null;
   return {
@@ -670,7 +728,7 @@ function readWebpDimensions(
   return null;
 }
 
-function mediaIdFor(input: {
+export function mediaIdFor(input: {
   provider: ProviderName;
   projectId: UrlProjectId;
   sessionId: string;

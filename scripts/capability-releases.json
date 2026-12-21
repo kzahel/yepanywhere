@@ -23,6 +23,7 @@
     "0.15.1": "2026-12-04"
   },
   "sourceIntroductions": {
+    "media-gallery": "2026-12-21",
     "agent-auth-router-dashboard": "2026-12-18",
     "agent-auth-router-multi": "2026-12-17",
     "session-relationships": "2026-11-06",

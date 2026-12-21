@@ -55,8 +55,41 @@ CREATE TABLE claude_transcript_queues(generation TEXT NOT NULL,source_offset INT
  position INTEGER,record TEXT NOT NULL,PRIMARY KEY(generation,source_offset)) WITHOUT ROWID;
 `;
 
+const MEDIA_INDEX_SCHEMA = `
+CREATE TABLE media_index_items (
+ id TEXT PRIMARY KEY NOT NULL,
+ session_id TEXT NOT NULL,
+ project_id TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ timestamp_ms INTEGER NOT NULL,
+ media_kind TEXT NOT NULL CHECK (media_kind IN ('image', 'video')),
+ source_kind TEXT NOT NULL CHECK (source_kind IN ('attachment', 'tool_result', 'markdown_path')),
+ role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
+ label TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ width INTEGER,
+ height INTEGER,
+ byte_length INTEGER,
+ file_path TEXT,
+ media_id TEXT,
+ source_locator TEXT,
+ message_id TEXT NOT NULL,
+ dedup_key TEXT NOT NULL
+);
+CREATE INDEX media_index_feed ON media_index_items(timestamp_ms DESC, id);
+CREATE INDEX media_index_project_feed ON media_index_items(project_id, timestamp_ms DESC, id);
+CREATE INDEX media_index_session_feed ON media_index_items(session_id, timestamp_ms DESC, id);
+CREATE TABLE media_index_checkpoints (
+ session_id TEXT PRIMARY KEY NOT NULL,
+ source_version TEXT NOT NULL,
+ cursor TEXT NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+`;
+
 export const CACHE_SCHEMA_STEPS: readonly CacheSchemaStep[] = [
   { version: 1, sql: CLAUDE_TRANSCRIPT_SCHEMA, rebuild: true },
+  { version: 2, sql: MEDIA_INDEX_SCHEMA },
 ];
 
 // YA cache file identity (ASCII YACA).

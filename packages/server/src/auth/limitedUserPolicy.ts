@@ -356,6 +356,13 @@ export function decideLimitedRoute(
     (/^\/api\/artifacts\/vhost-sites\/[^/]+$/.test(path) && method === "DELETE")
   )
     return { kind: "allow" };
+  // The gallery filters by session grants and confines path reads to the
+  // authorized session before resolving any file.
+  if (
+    isRead &&
+    /^\/api\/media(?:\/[a-f0-9]{64}\/(?:thumb|content))?$/.test(path)
+  )
+    return { kind: "allow" };
   if (hasPrefix(path, DENIED_PREFIXES)) return { kind: "deny" };
   // Provider sign-in signs the host's CLI into an account. Even its status
   // read carries a live device code that would sign the host into whichever

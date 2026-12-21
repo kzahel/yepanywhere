@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  mediaGallery: {
+    id: 170,
+    direction: "server",
+    name: "media-gallery",
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterDashboard: {
     id: 169,
     direction: "server",

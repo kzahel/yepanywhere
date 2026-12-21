@@ -957,6 +957,39 @@ Implemented in `lib/vectorImageSizing.ts` (classification),
 `LocalMediaModal.module.css` (inline frame), and `ImageViewer.tsx` +
 `ImageViewer.module.css` (viewer fit).
 
+## Indexed media gallery
+
+The `media-gallery` server capability covers three authenticated routes.
+`GET /api/media` returns newest media first with an opaque cursor. It supports
+project and session scopes, image/video and source filters, substring search
+over label, file path and session title, and optional deduplication by path or
+inline content. Deduplication keeps the newest match within the caller's
+authorized scope before pagination. Bytes and native transcript locations
+stay out of the feed.
+
+Session view grants and session ownership govern both list and item requests.
+A path read also follows the authenticated session's file-access scope.
+Managed attachments use their exact session's upload roots. Tool-result
+handles use their existing store, with an indexed native byte range as the
+fallback for supported inline formats. Disk originals support byte ranges.
+
+Historical discovery reads supported Claude and Codex JSONL and Grok update
+logs on demand. Compressed rollouts and other provider histories without an
+append source are outside this backfill. Managed live messages contribute media
+for all providers and use public session identities. The response reports how
+many eligible sessions in scope have reached the observed end of their
+source. A subsequent list request continues any bounded work still pending.
+The gallery starts no startup scan or idle polling.
+
+`GET /api/media/:id/thumb` returns an image thumbnail or 204 for video.
+Images use width buckets of 240, 360 and 480 pixels. Successful WebP renders
+use a disk LRU under `<data-dir>/cache/media-thumbs/`, with a default limit
+of 256 MiB. `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the limit in bytes, with
+zero disabling disk retention. GIF, SVG and failed conversions use the
+original response with the existing active-content safeguards. Image
+thumbnail responses use a private one-day cache with ETag revalidation.
+`GET /api/media/:id/content` serves the original representation.
+
 ## Which route serves the file (the "doors")
 
 There are two routing systems and several serving routes. The serving route

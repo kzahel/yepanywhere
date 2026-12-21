@@ -2,6 +2,31 @@ import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const RENDERING_SERVER_CAPABILITIES = {
+  mediaGallery: {
+    id: CAPABILITY_ID_ALLOCATIONS.mediaGallery.id,
+    name: "media-gallery",
+    kind: "permanent",
+    area: "rendering",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Browse indexed session images and videos with scoped filters and authenticated original and thumbnail reads.",
+    clientFallback:
+      "Hide gallery views and keep existing transcript media controls.",
+    serverContract: {
+      routes: [
+        "GET /api/media",
+        "GET /api/media/:id/thumb",
+        "GET /api/media/:id/content",
+      ],
+      routeModules: ["packages/server/src/routes/media-gallery.ts"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "The gallery can be omitted on servers that lack the indexed media routes.",
+    },
+  },
   unicodeProseMath: {
     id: CAPABILITY_ID_ALLOCATIONS.unicodeProseMath.id,
     name: "unicode-prose-math",

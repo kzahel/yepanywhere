@@ -326,7 +326,10 @@ export function parseLineColumn(str: string): {
  * @param text - The text to search for file paths
  * @returns Array of detected file paths with positions
  */
-export function detectFilePaths(text: string): DetectedFilePath[] {
+export function detectFilePaths(
+  text: string,
+  accepts = isLikelyFilePath,
+): DetectedFilePath[] {
   const results: DetectedFilePath[] = [];
   const pattern = new RegExp(FILE_PATH_PATTERN.source, "g");
 
@@ -338,7 +341,7 @@ export function detectFilePaths(text: string): DetectedFilePath[] {
     const matchStr = match[0];
 
     // Validate that this looks like a real file path
-    if (!isLikelyFilePath(matchStr)) continue;
+    if (!accepts(matchStr)) continue;
 
     // Parse line/column
     const { path, line, column } = parseLineColumn(matchStr);

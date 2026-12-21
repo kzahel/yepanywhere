@@ -5566,9 +5566,7 @@ export class Supervisor {
   }
 
   private observeProcessEvents(process: Process): void {
-    if (this.observedProcessIds.has(process.id)) {
-      return;
-    }
+    if (this.observedProcessIds.has(process.id)) return;
     this.observedProcessIds.add(process.id);
     const harnessContext = {
       id: process.id,
@@ -5578,6 +5576,7 @@ export class Supervisor {
       confined: !!process.sandboxEnforcement,
     };
     this.harnessRelationships?.registerProcess(harnessContext);
+    this.toolResultMediaStore?.observeGalleryProcess(process);
     process.subscribe((event) => {
       if (
         event.type === "state-change" ||

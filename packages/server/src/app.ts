@@ -340,10 +340,9 @@ import { gatewayEffortProbeCache } from "./services/GatewayEffortProbe.js";
 import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
 import { grokACPProvider } from "./sdk/providers/grok-acp.js";
 
-import { createLocalFileRoutes } from "./routes/local-file.js";
 import { createFileEditRoutes } from "./routes/file-edit.js";
 import { ArtifactRebuildService } from "./services/ArtifactRebuildService.js";
-import { createLocalImageRoutes } from "./routes/local-image.js";
+import { createMediaGalleryRuntime } from "./media/media-gallery-runtime.js";
 import {
   createLocalResourcePathPolicy,
   isPathInsideDirectory,
@@ -1774,6 +1773,7 @@ export function createApp(options: AppOptions): AppResult {
     // Cache the promise before asynchronous cleanup can close shared services.
     sessionReadersDisposal ??= (async () => {
       sessionReadLifetime.abort();
+      await mediaGallery.close();
       providerObservations.dispose();
       await providerChildRelationships.close();
       authorizedRelationships.dispose();
@@ -3341,6 +3341,21 @@ export function createApp(options: AppOptions): AppResult {
       antigravitySessionsDir: options.antigravitySessionsDir,
     }),
   });
+  const mediaGallery = createMediaGalleryRuntime({
+    dataDir: effectiveDataDir,
+    database: discoverySqlite.getCacheDatabase(),
+    catalog: retainedCollections,
+    metadata: options.sessionMetadataService,
+    supervisor,
+    codexReader: codexReaderFactory,
+    scope: sessionPathScope,
+    sessionAccess: sessionAccessResolver,
+    scanner,
+    media: toolResultMediaStore,
+    storagePolicy: projectStoragePolicy,
+    hiddenProjects: (username) => projectAppStore.hiddenProjectIds(username),
+  });
+  app.route("/api", mediaGallery.routes);
   providerObservations.attachRetainedCollections(retainedCollections);
   conversationSubscriptions = new ConversationSubscriptions(
     createProviderConversationSource({
@@ -4186,26 +4201,6 @@ export function createApp(options: AppOptions): AppResult {
       }),
     );
   }
-
-  // Local media/file serving — both doors enforce the live file-access
-  // allow-set (uploads ∪ temp ∪ home ∪ custom, plus projects). Always mounted;
-  // the policy denies anything outside the set.
-  app.route(
-    "/api/local-image",
-    createLocalImageRoutes({
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-      scanner,
-    }),
-  );
-  app.route(
-    "/api/local-file",
-    createLocalFileRoutes({
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-      scanner,
-    }),
-  );
 
   // Push notification routes
   if (options.pushService) {

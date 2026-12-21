@@ -50,6 +50,11 @@
       "import": "./dist/jsonl.js",
       "types": "./dist/jsonl.d.ts"
     },
+    "./media-gallery": {
+      "source": "./src/media-gallery.ts",
+      "import": "./dist/media-gallery.js",
+      "types": "./dist/media-gallery.d.ts"
+    },
     "./issues": {
       "source": "./src/issues.ts",
       "import": "./dist/issues.js",

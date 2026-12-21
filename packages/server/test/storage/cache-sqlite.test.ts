@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CACHE_SCHEMA_STEPS,
   type CacheSchemaStep,
   openCacheDatabase,
 } from "../../src/storage/cache-sqlite.js";
@@ -74,6 +75,45 @@ describe("rebuildable cache storage", () => {
     ]);
     // History before the latest rebuild is optional: the same file reopens.
     expect(reopen(rebuilt.dir, [V2_REBUILD]).reset).toEqual([]);
+  });
+
+  it("adds the v2 media projection while preserving existing Claude cache data", () => {
+    using data = dataDir();
+    const previous = openCacheDatabase({
+      dataDir: data.dir,
+      steps: CACHE_SCHEMA_STEPS.slice(0, 1),
+    });
+    previous.exec(
+      "INSERT INTO claude_transcript_tasks(generation,state) VALUES ('g','{}')",
+    );
+    previous.close();
+    const current = openCacheDatabase({ dataDir: data.dir });
+    try {
+      expect(current.cached("PRAGMA user_version").get()).toEqual({
+        user_version: 2,
+      });
+      expect(
+        current.cached("SELECT state FROM claude_transcript_tasks").get(),
+      ).toEqual({ state: "{}" });
+      expect(
+        current
+          .cached(
+            "SELECT name FROM sqlite_schema WHERE name LIKE 'media_index_%' ORDER BY name",
+          )
+          .all(),
+      ).toEqual([
+        { name: "media_index_checkpoints" },
+        { name: "media_index_feed" },
+        { name: "media_index_items" },
+        { name: "media_index_project_feed" },
+        { name: "media_index_session_feed" },
+      ]);
+      expect(
+        current.cached("PRAGMA table_info(media_index_items)").all(),
+      ).not.toContainEqual(expect.objectContaining({ type: "BLOB" }));
+    } finally {
+      current.close();
+    }
   });
 
   it("replaces a file it cannot use instead of refusing to start", () => {

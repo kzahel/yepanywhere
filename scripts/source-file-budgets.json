@@ -64,7 +64,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4339
+      "maxLines": 4334
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1878
@@ -130,7 +130,7 @@
       "maxLines": 6174
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6697
+      "maxLines": 6696
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1903,
