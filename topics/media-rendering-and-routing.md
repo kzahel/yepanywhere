@@ -1018,7 +1018,12 @@ days. It supports Claude, uncompressed Codex and Pi JSONL, Grok update logs,
 and Antigravity's physical `transcript_full.jsonl` under the session's brain
 directory. Antigravity history acquisition reads only that log. For a Codex
 fork, backfill uses ancestor rollout paths already known to the server's
-Codex index.
+Codex index. A missing ancestor or insufficient budget for a Codex header
+leaves that session pending while other eligible sources can still advance.
+
+Backfilled Antigravity and Pi entries link to the same message IDs as their
+session transcripts. Previously backfilled entries from the older projection
+are rebuilt on demand within the configured backfill window.
 
 The response counts eligible sessions in scope and how many have reached
 the observed end of their source. Each pass runs up to eight batches, reads

@@ -90,6 +90,15 @@ CREATE TABLE media_index_checkpoints (
 export const CACHE_SCHEMA_STEPS: readonly CacheSchemaStep[] = [
   { version: 1, sql: CLAUDE_TRANSCRIPT_SCHEMA, rebuild: true },
   { version: 2, sql: MEDIA_INDEX_SCHEMA },
+  {
+    version: 3,
+    // Native media IDs now match the transcript projection.
+    sql: `
+DELETE FROM media_index_items
+WHERE provider IN ('antigravity', 'pi') AND source_locator IS NOT NULL;
+DELETE FROM media_index_checkpoints
+WHERE source_version ->> 2 IN ('antigravity', 'pi');`,
+  },
 ];
 
 // YA cache file identity (ASCII YACA).

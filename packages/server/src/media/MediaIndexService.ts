@@ -25,6 +25,7 @@ import {
   extractLiveMedia,
   extractNativeMedia,
   MAX_MEDIA_RECORD_BYTES,
+  type AntigravityMediaState,
 } from "./media-index-extraction.js";
 
 export interface MediaCatalogRow extends GallerySession {
@@ -61,7 +62,7 @@ interface MediaIndexDependencies {
     row: ProjectedCatalogRow,
     signal: AbortSignal,
     budget: MediaAppendBudget,
-  ): Promise<MediaAppendSegment[]>;
+  ): Promise<MediaAppendSegment[] | undefined>;
   getSettings?: () => MediaGallerySettings;
   batchesPerPass?: number;
   maxBytesPerPass?: number;
@@ -73,7 +74,7 @@ export interface MediaAppendSegment extends AppendSourceSegment {
   ordinal?: boolean;
 }
 
-interface MediaAppendBudget {
+export interface MediaAppendBudget {
   bytesLeft: number;
   deadline: number;
 }
@@ -360,7 +361,7 @@ export class MediaIndexService {
         if (this.attempted.size > 4096)
           this.attempted.delete(this.attempted.keys().next().value!);
         const done = await this.advance(work, signal, budget, maxBytes);
-        if (done === undefined) break;
+        if (done === undefined) continue;
         if (!done) pending.push(work);
         else this.attempted.delete(work.session.sessionId);
       } catch (error) {
@@ -385,20 +386,25 @@ export class MediaIndexService {
     const segments = await this.deps.segments(row, signal, budget);
     signal.throwIfAborted();
     const deadlineMs = budget.deadline - performance.now();
-    if (deadlineMs <= 0 || budget.bytesLeft <= MAX_PROBE_BYTES_PER_BATCH)
+    if (
+      !segments ||
+      deadlineMs <= 0 ||
+      budget.bytesLeft <= MAX_PROBE_BYTES_PER_BATCH
+    )
       return;
     const previous = this.checkpoints?.get(session.sessionId);
     const scopeChanged =
       previous &&
       (JSON.parse(previous.sourceVersion) as string[]).slice(1).join("\0") !==
         (JSON.parse(version) as string[]).slice(1).join("\0");
-    const [cursor, savedTools] =
+    const [cursor, savedTools, savedPlanner] =
       previous && !scopeChanged
         ? (JSON.parse(previous.cursor) as [
             string,
             [string, { path: string; name: string }][],
+            AntigravityMediaState["planner"]?,
           ])
-        : ([undefined, []] as const);
+        : ([undefined, [], undefined] as const);
     const batch = await readAppendSourceBatch(segments, {
       cursor,
       signal,
@@ -419,6 +425,13 @@ export class MediaIndexService {
     signal.throwIfAborted();
     budget.bytesLeft -= batch.bytesRead;
     const tools: ToolPaths = new Map(batch.reset ? [] : savedTools);
+    const antigravity: AntigravityMediaState | undefined =
+      row.catalogFamily === "antigravity"
+        ? {
+            conversationId: row.nativeSessionId,
+            planner: batch.reset ? undefined : (savedPlanner ?? undefined),
+          }
+        : undefined;
     const fallbackTime = Date.parse(row.createdAt ?? row.updatedAt) || 0;
     const items = batch.records.flatMap(
       ({ segment, offset, byteLength, entry }) =>
@@ -430,13 +443,14 @@ export class MediaIndexService {
           tools,
           segments[segment]?.ordinal,
           row.projectPath,
+          antigravity,
         ),
     );
     signal.throwIfAborted();
     const checkpoint = {
       sourceVersion: version,
       done: batch.done,
-      cursor: JSON.stringify([batch.cursor, [...tools]]),
+      cursor: JSON.stringify([batch.cursor, [...tools], antigravity?.planner]),
     };
     this.store.writeBatch(
       session.sessionId,

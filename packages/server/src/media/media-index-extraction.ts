@@ -11,7 +11,13 @@ import type { MediaGalleryItem } from "@yep-anywhere/shared/media-gallery";
 import MarkdownIt from "markdown-it";
 import { LOCAL_MEDIA_CONTENT_TYPES } from "../routes/local-resource-policy.js";
 import { grokEventUuid } from "../sdk/providers/grok-message-identity.js";
-import { normalizeAntigravityLogToolCall } from "../sessions/antigravity-log-projection.js";
+import { piToolResultUuid } from "../sdk/providers/pi-event-mapping.js";
+import {
+  antigravityResultText,
+  antigravityStepMessageId,
+  antigravityStepToolId,
+  normalizeAntigravityLogToolCall,
+} from "../sessions/antigravity-log-projection.js";
 import { parseAntigravityUserRequest } from "../sessions/antigravity-user-request.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import {
@@ -48,6 +54,11 @@ const markdown = new MarkdownIt({ html: false, linkify: true });
 
 type ObjectRecord = Record<string, unknown>;
 type ToolPaths = Map<string, { path: string; name: string }>;
+
+export interface AntigravityMediaState {
+  conversationId: string;
+  planner?: { step: number; calls: number };
+}
 
 interface NativeMediaContext {
   locator?: MediaSourceLocator;
@@ -301,7 +312,7 @@ function rememberTool(
   if (
     !callId ||
     !tool ||
-    !/^(?:read(?:_file)?|view_?image|imageview|view_?(?:video|file)|write(?:_file)?)$/.test(
+    !/^(?:read(?:_file)?|view_?image|imageview|view_?(?:video|file))$/.test(
       tool,
     )
   )
@@ -674,6 +685,7 @@ function piMessage(record: ObjectRecord): ObjectRecord | undefined {
     case "assistant":
       return {
         ...common,
+        uuid: string(message.yaMessageId) ?? uuid,
         role: message.role,
         content: Array.isArray(message.content)
           ? message.content.map((part: unknown) => {
@@ -689,34 +701,79 @@ function piMessage(record: ObjectRecord): ObjectRecord | undefined {
             })
           : message.content,
       };
-    case "toolResult":
+    case "toolResult": {
+      const toolCallId = String(message.toolCallId ?? "");
       return {
         ...common,
+        uuid: toolCallId ? piToolResultUuid(toolCallId) : uuid,
         content: [
           {
             type: "tool_result",
-            tool_use_id: message.toolCallId,
+            tool_use_id: toolCallId,
             content: message.content,
             is_error: message.isError,
           },
         ],
       };
+    }
     default:
       return undefined;
   }
 }
 
-function antigravityMessage(record: ObjectRecord): ObjectRecord | undefined {
+function antigravityToolResult(
+  record: ObjectRecord,
+  toolId: string,
+): ObjectRecord {
+  const text =
+    typeof record.content === "string"
+      ? antigravityResultText(record.content).trim()
+      : "";
+  const inline =
+    /^data:(?:image|video)\/[a-z\d.+-]+;base64,[a-z\d+/_=-]+$/i.test(text)
+      ? text
+      : undefined;
+  return {
+    uuid: `${toolId}:result`,
+    timestamp: record.created_at,
+    content: [
+      {
+        type: "tool_result",
+        tool_use_id: toolId,
+        content: [record.media, inline],
+        is_error: record.status === "ERROR" || record.status === "CANCELED",
+      },
+    ],
+  };
+}
+
+function antigravityMessage(
+  record: ObjectRecord,
+  state: AntigravityMediaState,
+): ObjectRecord | undefined {
   const step = record.step_index;
   if (typeof step !== "number" || !Number.isSafeInteger(step) || step < 0)
     return;
-  const uuid = `agy-step-${step}`;
-  const common = { uuid, timestamp: record.created_at };
+  const { conversationId, planner } = state;
+  if (record.type === "GENERIC") {
+    if (!planner) return;
+    const index = step - planner.step - 1;
+    if (index < 0 || index >= planner.calls) return;
+    if (index === planner.calls - 1) state.planner = undefined;
+    return antigravityToolResult(
+      record,
+      antigravityStepToolId(conversationId, planner.step, index),
+    );
+  }
+
+  state.planner = undefined;
+  const timestamp = record.created_at;
   const text = string(record.content);
   switch (record.type) {
     case "USER_INPUT":
       return {
-        ...common,
+        uuid: antigravityStepMessageId(conversationId, step),
+        timestamp,
         role: "user",
         content: text
           ? (parseAntigravityUserRequest(text)?.text ?? text)
@@ -725,36 +782,25 @@ function antigravityMessage(record: ObjectRecord): ObjectRecord | undefined {
       };
     case "PLANNER_RESPONSE": {
       const content: ObjectRecord[] = text ? [{ type: "text", text }] : [];
-      if (Array.isArray(record.tool_calls)) {
+      if (Array.isArray(record.tool_calls) && record.tool_calls.length) {
+        state.planner = { step, calls: record.tool_calls.length };
         for (const [index, raw] of record.tool_calls.entries()) {
           const call = object(raw);
           const name = smallString(call?.name);
           const args = object(call?.args);
           if (!name || !args) continue;
-          // Native GENERIC results use the consecutive steps after their planner.
           content.push({
             type: "tool_use",
-            id: `agy-step-${step + index + 1}`,
+            id: antigravityStepToolId(conversationId, step, index),
             ...normalizeAntigravityLogToolCall(name, args),
           });
         }
       }
-      return { ...common, role: "assistant", content };
-    }
-    case "GENERIC": {
-      const paths: MediaCandidate[] = [];
-      if (text)
-        markdownMedia(text, "assistant", (candidate) => paths.push(candidate));
       return {
-        ...common,
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: uuid,
-            content: [record.content, record.media, paths],
-            is_error: record.status === "ERROR" || record.status === "CANCELED",
-          },
-        ],
+        uuid: antigravityStepMessageId(conversationId, step, "text"),
+        timestamp,
+        role: "assistant",
+        content,
       };
     }
     default:
@@ -766,11 +812,19 @@ function nativeMessage(
   raw: unknown,
   locator: MediaSourceLocator,
   ordinal?: boolean,
+  antigravity?: AntigravityMediaState,
 ): ObjectRecord | undefined {
   const record = object(raw);
   if (!record) return undefined;
   if (record.type === "message") return piMessage(record);
-  if (record.step_index !== undefined) return antigravityMessage(record);
+  if (antigravity) return antigravityMessage(record, antigravity);
+  // A byte locator already carries the tool identity from its planner.
+  if (
+    record.type === "GENERIC" &&
+    record.step_index !== undefined &&
+    locator.inline?.toolCallId
+  )
+    return antigravityToolResult(record, locator.inline.toolCallId);
   const payload = object(record.payload);
   if (record.type === "response_item" && payload) {
     const callId = smallString(payload.call_id);
@@ -878,8 +932,9 @@ export function extractNativeMedia(
   tools: ToolPaths,
   ordinal?: boolean,
   projectPath?: string,
+  antigravity?: AntigravityMediaState,
 ): MediaIndexItem[] {
-  const message = nativeMessage(raw, locator, ordinal);
+  const message = nativeMessage(raw, locator, ordinal, antigravity);
   return message
     ? collectReferences(
         message,

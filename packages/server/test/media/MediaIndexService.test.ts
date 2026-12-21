@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import {
   appendFile,
   mkdir,
@@ -18,11 +19,21 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MediaIndexService,
+  type MediaAppendBudget,
+  type MediaAppendSegment,
   type MediaCatalogRow,
 } from "../../src/media/MediaIndexService.js";
 import { MediaIndexStore } from "../../src/media/MediaIndexStore.js";
-import { resolveAntigravityMediaSegments } from "../../src/media/media-gallery-runtime.js";
+import {
+  resolveAntigravityMediaSegments,
+  resolveCodexMediaSegments,
+} from "../../src/media/media-gallery-runtime.js";
 import { readLocatedMedia } from "../../src/media/media-index-extraction.js";
+import {
+  antigravityLogLines,
+  projectAntigravityLog,
+} from "../../src/sessions/antigravity-log-projection.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import type { ProjectedCatalogRow } from "../../src/sessions/catalog-identity.js";
 import * as appendSource from "../../src/sessions/transcript-append-source.js";
 import * as ingestion from "../../src/sessions/transcript-ingestion.js";
@@ -65,10 +76,14 @@ async function fixture(
     await mkdir(conversations);
     await mkdir(logs, { recursive: true });
   }
+  const piStore = join(dir, "--fixture--");
+  if (provider === "pi") await mkdir(piStore);
   const file =
-    provider === "antigravity"
-      ? join(logs, "transcript_full.jsonl")
-      : join(dir, provider === "grok" ? "updates.jsonl" : "session.jsonl");
+    provider === "pi"
+      ? join(piStore, "t_native-session.jsonl")
+      : provider === "antigravity"
+        ? join(logs, "transcript_full.jsonl")
+        : join(dir, provider === "grok" ? "updates.jsonl" : "session.jsonl");
   const session = {
     projectId,
     sessionId: "public-session",
@@ -97,10 +112,15 @@ async function fixture(
   };
   let current: MediaCatalogRow = { ...session, source: row };
   let generation = 1;
+  const otherRows: (readonly [string, MediaCatalogRow])[] = [];
   const database = openCacheDatabase({ dataDir: dir });
   const store = new MediaIndexStore(database);
   const segments = vi.fn(
-    async (source: ProjectedCatalogRow, signal: AbortSignal) =>
+    async (
+      source: ProjectedCatalogRow,
+      signal: AbortSignal,
+      _budget: MediaAppendBudget,
+    ): Promise<MediaAppendSegment[] | undefined> =>
       provider === "antigravity"
         ? resolveAntigravityMediaSegments(source, signal)
         : [{ path: file }],
@@ -109,7 +129,10 @@ async function fixture(
     changes: async (mark) => ({
       mark: { catalogEpoch: "test", catalogGeneration: generation },
       full: !mark,
-      rows: mark?.catalogGeneration === generation ? [] : [["key", current]],
+      rows:
+        mark?.catalogGeneration === generation
+          ? []
+          : [["key", current], ...otherRows],
       removed: [],
     }),
     ...options,
@@ -128,6 +151,13 @@ async function fixture(
     row,
     list: (query: MediaGalleryQuery = {}) =>
       index.list(query, () => true, undefined, new AbortController().signal),
+    addRow: (row: ProjectedCatalogRow) => {
+      otherRows.push([
+        row.sessionId,
+        { ...row, provider: row.provider ?? row.catalogFamily, source: row },
+      ]);
+      generation++;
+    },
     publish: (overrides?: Partial<ProjectedCatalogRow>) => {
       current = {
         ...session,
@@ -353,10 +383,85 @@ describe("MediaIndexService", () => {
     },
   );
 
-  it("indexes Antigravity prompt paths, planner text and matched tool results from the physical brain log", async () => {
+  it.each([
+    ["an unknown ancestor", 2 * 1024 * 1024],
+    ["too little header budget", 64 * 1024],
+  ] as const)(
+    "defers a Codex source with %s and indexes the next session in the same pass",
+    async (_reason, maxBytesPerPass) => {
+      await using fx = await fixture("codex", {
+        getSettings: () => recent,
+        maxBytesPerPass,
+      });
+      const sibling = join(fx.dir, "ready.jsonl");
+      fx.addRow({
+        ...fx.row,
+        sessionId: "ready",
+        nativeSessionId: "ready-native",
+        provider: "claude",
+        catalogFamily: "claude",
+        updatedAt: new Date(Date.parse(at) - 1000).toISOString(),
+        location: { kind: "file", path: sibling },
+      });
+      await writeFile(
+        sibling,
+        JSON.stringify(text("ready-message", "[image](ready.png)")) + "\n",
+      );
+      await writeFile(
+        fx.file,
+        JSON.stringify({
+          timestamp: at,
+          type: "session_meta",
+          payload: {
+            id: fx.row.nativeSessionId,
+            timestamp: at,
+            cwd: fx.dir,
+            originator: "yep-anywhere",
+            cli_version: "0.152.1",
+            history_mode: "paginated",
+            history_base: {
+              thread_id: "11111111-1111-7111-8111-111111111111",
+              end_ordinal_exclusive: 2,
+              end_byte_offset: 256,
+            },
+          },
+        }) + "\n",
+      );
+      fx.segments.mockImplementation((row, signal, budget) =>
+        row.catalogFamily === "codex"
+          ? resolveCodexMediaSegments(
+              fx.file,
+              row.nativeSessionId,
+              fx.dir,
+              signal,
+              budget,
+            )
+          : Promise.resolve([{ path: sibling }]),
+      );
+
+      await fx.list();
+      await vi.waitFor(() =>
+        expect(fx.store.checkpoints().get("ready")?.done).toBe(true),
+      );
+      expect(fx.store.checkpoints().has(fx.row.sessionId)).toBe(false);
+      expect(fx.segments.mock.calls.map(([row]) => row.sessionId)).toEqual([
+        fx.row.sessionId,
+        "ready",
+      ]);
+    },
+  );
+
+  it("matches the projected Antigravity prompt, planner and tool result IDs across batches", async () => {
     await using fx = await fixture("antigravity");
     const upload = join(fx.dir, "upload.png");
     const records = [
+      // Put the planner at the end of a batch so its results need the checkpoint.
+      ...Array.from({ length: 126 }, () => ({
+        type: "SYSTEM_MESSAGE",
+        source: "SYSTEM",
+        content:
+          "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nquiet\n</SYSTEM_MESSAGE>",
+      })),
       {
         type: "USER_INPUT",
         source: "USER_EXPLICIT",
@@ -373,6 +478,7 @@ describe("MediaIndexService", () => {
           },
           { name: "view_file", args: { Path: "view.png" } },
           { name: "write_file", args: { Path: "created.png", Content: "" } },
+          { name: "view_file", args: { Path: "README.md" } },
           { name: "take_screenshot", args: {} },
         ],
       },
@@ -382,7 +488,12 @@ describe("MediaIndexService", () => {
       {
         type: "GENERIC",
         source: "MODEL",
-        content: "[Rendered](render.png)",
+        content: "[README logo](docs/logo.png)",
+      },
+      {
+        type: "GENERIC",
+        source: "MODEL",
+        content: "Screenshot attached",
         media: [{ type: "image", data: PNG, mime_type: "image/png" }],
       },
     ];
@@ -399,44 +510,58 @@ describe("MediaIndexService", () => {
         )
         .join("\n") + "\n",
     );
+    const transcript = await projectAntigravityLog(
+      antigravityLogLines(createReadStream(fx.file)),
+      { conversationId: fx.row.nativeSessionId, ownerLive: false },
+    );
+    if (transcript.status !== "known") throw new Error(transcript.reason);
+    const prompt = transcript.messages.find(
+      (message) =>
+        typeof message.message?.content === "string" &&
+        message.message.content.includes("Sketch"),
+    )!;
+    const planner = transcript.messages.find(
+      (message) => message.message?.content === "[plan](plan.jpg)",
+    )!;
+    const [read, view, , , screenshot] = transcript.messages.filter(
+      (message) =>
+        Array.isArray(message.message?.content) &&
+        message.message.content.some((part) => part.type === "tool_result"),
+    );
     const page = await fx.complete();
-    expect(page.items).toHaveLength(8);
+    expect(page.items).toHaveLength(6);
     expect(page.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          messageId: "agy-step-0",
+          messageId: prompt.uuid,
           label: "Sketch",
           sourceKind: "markdown_path",
         }),
         expect.objectContaining({
-          messageId: "agy-step-0",
+          messageId: prompt.uuid,
           label: "Upload",
           sourceKind: "attachment",
         }),
-        expect.objectContaining({ messageId: "agy-step-1", label: "plan" }),
+        expect.objectContaining({ messageId: planner.uuid, label: "plan" }),
         expect.objectContaining({
-          messageId: "agy-step-2",
+          messageId: read!.uuid,
           label: "read.png",
           sourceKind: "tool_result",
         }),
         expect.objectContaining({
-          messageId: "agy-step-3",
+          messageId: view!.uuid,
           label: "view.png",
           sourceKind: "tool_result",
         }),
         expect.objectContaining({
-          messageId: "agy-step-4",
-          label: "created.png",
+          messageId: screenshot!.uuid,
+          mimeType: "image/png",
           sourceKind: "tool_result",
-        }),
-        expect.objectContaining({
-          messageId: "agy-step-5",
-          filePath: join(fx.dir, "render.png"),
         }),
       ]),
     );
     const image = page.items.find(
-      (item) => item.messageId === "agy-step-5" && item.mediaId,
+      (item) => item.messageId === screenshot!.uuid && item.mediaId,
     )!;
     const locator = fx.store.get(image.id)!.sourceLocator!;
     expect(
@@ -469,7 +594,7 @@ describe("MediaIndexService", () => {
     expect(await resolveAntigravityMediaSegments(fx.row, signal)).toEqual([]);
   });
 
-  it("indexes Pi messages by native id and recovers inline user and tool images", async () => {
+  it("matches Pi transcript IDs and recovers inline user and tool images", async () => {
     await using fx = await fixture("pi");
     const image = { type: "image", data: PNG, mimeType: "image/png" };
     const messages = [
@@ -479,6 +604,7 @@ describe("MediaIndexService", () => {
       },
       {
         role: "assistant",
+        yaMessageId: "live-pi-assistant",
         content: [
           { type: "text", text: "[output](output.png)" },
           {
@@ -507,34 +633,60 @@ describe("MediaIndexService", () => {
     ];
     await writeFile(
       fx.file,
-      messages
-        .map((message, index) =>
-          JSON.stringify({
-            type: "message",
-            id: `pi-${index}`,
-            parentId: index === 0 ? null : `pi-${index - 1}`,
-            timestamp: at,
-            message,
-          }),
-        )
+      [
+        {
+          type: "session",
+          version: 3,
+          id: fx.row.nativeSessionId,
+          cwd: fx.dir,
+          timestamp: at,
+        },
+        ...messages.map((message, index) => ({
+          type: "message",
+          id: `pi-${index}`,
+          parentId: index === 0 ? null : `pi-${index - 1}`,
+          timestamp: at,
+          message,
+        })),
+      ]
+        .map((record) => JSON.stringify(record))
         .join("\n") + "\n",
     );
+    const reader = new PiSessionReader({
+      sessionsDir: fx.dir,
+      projectPath: fx.dir,
+    });
+    let loaded: Awaited<ReturnType<PiSessionReader["getSession"]>>;
+    try {
+      loaded = await reader.getSession(
+        fx.row.nativeSessionId,
+        fx.session.projectId,
+      );
+    } finally {
+      reader.close();
+    }
+    if (loaded?.data.provider !== "pi")
+      throw new Error("Pi session did not load");
+    const [user, assistant, read, capture] = loaded.data.session.messages;
     const page = await fx.complete();
     expect(page.items).toHaveLength(5);
     expect(page.items).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ messageId: "pi-0", label: "input" }),
-        expect.objectContaining({ messageId: "pi-1", label: "output" }),
+        expect.objectContaining({ messageId: user!.uuid, label: "input" }),
         expect.objectContaining({
-          messageId: "pi-2",
+          messageId: assistant!.uuid,
+          label: "output",
+        }),
+        expect.objectContaining({
+          messageId: read!.uuid,
           label: "read.png",
           sourceKind: "tool_result",
         }),
       ]),
     );
     for (const [messageId, sourceKind] of [
-      ["pi-0", "attachment"],
-      ["pi-3", "tool_result"],
+      [user!.uuid, "attachment"],
+      [capture!.uuid, "tool_result"],
     ]) {
       const entry = page.items.find(
         (item) =>

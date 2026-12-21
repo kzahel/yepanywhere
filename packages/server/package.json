@@ -22,7 +22,6 @@
     "dev:mock": "AUTH_DISABLED=true node ../../scripts/run-with-safe-home.js tsx --conditions source src/index.ts",
     "model-api": "node src/model-api/main.mjs",
     "build": "tsc && node ../../scripts/copy-server-assets.mjs",
-    "typecheck": "pnpm --filter @yep-anywhere/shared build && tsc --noEmit",
     "typecheck:test": "tsc -p tsconfig.test.json",
     "test": "node ../../scripts/run-with-safe-home.js --temporary-home vitest run",
     "test:e2e": "node ../../scripts/run-with-safe-home.js vitest run test/e2e",

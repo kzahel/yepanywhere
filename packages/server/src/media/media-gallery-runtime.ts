@@ -37,6 +37,8 @@ import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
   MediaIndexService,
+  type MediaAppendBudget,
+  type MediaAppendSegment,
   type MediaCatalogRow,
 } from "./MediaIndexService.js";
 import { MediaIndexStore } from "./MediaIndexStore.js";
@@ -80,6 +82,59 @@ export async function resolveAntigravityMediaSegments(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
+  }
+}
+
+export async function resolveCodexMediaSegments(
+  path: string,
+  nativeSessionId: string,
+  sessionsDir: string,
+  signal: AbortSignal,
+  budget: MediaAppendBudget,
+): Promise<MediaAppendSegment[] | undefined> {
+  const fileIndex = codexRootFileIndex(sessionsDir);
+  const deferred = new Error("Codex media source deferred");
+  try {
+    const lineage = await resolveCodexRolloutLineage({
+      requestedSessionId: nativeSessionId,
+      leafFilePath: path,
+      // Reuse observed ancestors without enumerating stores.
+      resolveRolloutPath: async (id) => {
+        const ancestor = fileIndex.knownRolloutPath(id);
+        if (!ancestor?.endsWith(".jsonl")) throw deferred;
+        return ancestor;
+      },
+      maxSegments: 32,
+      signal,
+      readMeta: (path) =>
+        readCodexSessionMeta(path, async (path, maxBytes) => {
+          if (
+            budget.bytesLeft < maxBytes ||
+            performance.now() >= budget.deadline
+          )
+            throw deferred;
+          const line = await readFirstLine(path, maxBytes, {
+            signal,
+            deadline: budget.deadline,
+            onBytesRead: (bytes) => {
+              budget.bytesLeft -= bytes;
+            },
+          });
+          if (!line) throw deferred;
+          return line;
+        }),
+    });
+    return lineage.referenceBacked
+      ? lineage.segments.map((segment) => ({
+          path: segment.filePath,
+          end: segment.end?.end_byte_offset,
+          ordinal: true,
+        }))
+      : [{ path }];
+  } catch (error) {
+    if (error !== deferred) throw error;
+    // Leave the checkpoint pending for a later pass.
+    return undefined;
   }
 }
 
@@ -174,37 +229,13 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
         return [{ path: resolved }];
       }
       if (row.catalogFamily !== "codex") return [{ path }];
-      const fileIndex = codexRootFileIndex(
+      return resolveCodexMediaSegments(
+        path,
+        row.nativeSessionId,
         row.nativeStorageScope ?? options.codexSessionsDir,
-      );
-      const lineage = await resolveCodexRolloutLineage({
-        requestedSessionId: row.nativeSessionId,
-        leafFilePath: path,
-        // A gallery request can reuse observed ancestors without enumerating stores.
-        resolveRolloutPath: async (id) =>
-          fileIndex.knownRolloutPath(id) ?? null,
-        maxSegments: 32,
         signal,
-        readMeta: (path) =>
-          readCodexSessionMeta(path, (path, maxBytes) => {
-            if (!path.endsWith(".jsonl") || budget.bytesLeft <= 0)
-              return Promise.resolve(null);
-            return readFirstLine(path, Math.min(maxBytes, budget.bytesLeft), {
-              signal,
-              deadline: budget.deadline,
-              onBytesRead: (bytes) => {
-                budget.bytesLeft -= bytes;
-              },
-            });
-          }),
-      });
-      return lineage.referenceBacked
-        ? lineage.segments.map((segment) => ({
-            path: segment.filePath,
-            end: segment.end?.end_byte_offset,
-            ordinal: true,
-          }))
-        : [{ path }];
+        budget,
+      );
     },
   });
   media.setGalleryObserver((process, message) => {

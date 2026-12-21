@@ -260,6 +260,10 @@ const BACKGROUND_TASK_TERMINAL_ERROR_RE =
 const RESULT_TIMES =
   /^(?:(?:Created|Completed) At: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\n)+/;
 
+export function antigravityResultText(content: string): string {
+  return content.replace(RESULT_TIMES, "");
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -806,7 +810,7 @@ export class AntigravityLogProjection {
       if (
         record.type === "GENERIC" &&
         record.status === "CANCELED" &&
-        record.content.replace(RESULT_TIMES, "") === CANCELED_CONTENT
+        antigravityResultText(record.content) === CANCELED_CONTENT
       ) {
         // Never ran to a result: interrupted, as a call the log ends before.
         // A canceled record with any other content shows it, as an error.
@@ -824,7 +828,7 @@ export class AntigravityLogProjection {
         );
         const content =
           record.type === "GENERIC"
-            ? record.content.replace(RESULT_TIMES, "")
+            ? antigravityResultText(record.content)
             : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`;
         const isError =
           record.type === "UNREADABLE" ||
