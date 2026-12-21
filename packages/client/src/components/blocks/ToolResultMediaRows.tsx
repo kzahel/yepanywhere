@@ -13,6 +13,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { usePublicShareContext } from "../../contexts/PublicShareContext";
 import { useRememberedDisclosureState } from "../../contexts/RememberedDisclosureStateContext";
 import {
   useOptionalSessionMetadata,
@@ -21,16 +22,20 @@ import {
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../../hooks/useInlineMedia";
 import { useI18n } from "../../i18n";
-import { toSourceTransportApiPath } from "../../lib/sourceTransportPaths";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import { useImageResourceActions } from "../ImageResourceActions";
-import { LocalMediaModal, type LocalMediaSource } from "../LocalMediaModal";
+import {
+  fetchLocalMediaBlob,
+  LocalMediaModal,
+  type LocalMediaSource,
+} from "../LocalMediaModal";
 import {
   InlineMediaRef,
   toolResultMediaRejectionKeys,
 } from "../InlineMediaRef";
 import { useSessionMediaGallery } from "../../contexts/SessionMediaGalleryContext";
 import { transcriptStoredMediaId } from "../../lib/sessionTranscriptMedia";
+import { publicTranscriptMediaSource } from "../../lib/transcriptMediaSources";
 import { getProjectRelativePath } from "../../lib/text";
 import { Banner } from "../ui/Banner";
 import { ButtonBase } from "../ui/Button";
@@ -156,6 +161,7 @@ function StoredToolResultMediaRow({
   status: ToolCallItem["status"];
 }) {
   const { projectId, sessionId } = useSessionMetadata();
+  const publicShare = usePublicShareContext();
   const transport = useCurrentSourceRuntime().transport;
   const { t } = useI18n();
   const [expanded, setExpanded] = useRememberedDisclosureState(
@@ -167,12 +173,15 @@ function StoredToolResultMediaRow({
   const [modalOpen, setModalOpen] = useState(false);
   const apiPath = `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(media.id)}`;
   const mediaSource = useMemo<LocalMediaSource>(
-    () => ({ buildApiPath: () => apiPath }),
-    [apiPath],
+    () =>
+      publicShare && sourcePath
+        ? publicTranscriptMediaSource(publicShare, sourcePath)
+        : { buildApiPath: () => apiPath },
+    [apiPath, publicShare, sourcePath],
   );
   const loadBlob = useCallback(
-    () => transport.fetchBlob(toSourceTransportApiPath(apiPath)),
-    [apiPath, transport],
+    () => fetchLocalMediaBlob(filename, mediaSource, "inline", transport),
+    [filename, mediaSource, transport],
   );
   const openSessionMedia = useSessionMediaGallery();
   const galleryId = transcriptStoredMediaId(media.id);
@@ -248,7 +257,7 @@ function StoredToolResultMediaRow({
             expanded={expanded}
             onToggle={() => setExpanded((current) => !current)}
             onOpen={openViewer}
-            onContextMenu={imageActions.handleContextMenu}
+            onContextMenu={isVideo ? undefined : imageActions.handleContextMenu}
           />
         </span>
       </div>

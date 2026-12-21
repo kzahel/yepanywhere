@@ -48,6 +48,7 @@ interface OpenOptions {
 
 type OpenMedia = (id: string | undefined, options?: OpenOptions) => boolean;
 interface SelectedGallery {
+  openSeq: number;
   entries: readonly SessionTranscriptMedia[];
   initialId: string;
   options: OpenOptions;
@@ -81,6 +82,7 @@ export function SessionMediaGalleryProvider({
   }, [items]);
 
   const [selected, setSelected] = useState<SelectedGallery | null>(null);
+  const openSeqRef = useRef(0);
   const open = useCallback<OpenMedia>((id, options = {}) => {
     if (!id) return false;
     const currentItems = itemsRef.current;
@@ -111,7 +113,9 @@ export function SessionMediaGalleryProvider({
       opened = pathEntry;
     }
     if (opened?.mediaType !== "image") return false;
+    openSeqRef.current += 1;
     setSelected({
+      openSeq: openSeqRef.current,
       entries: entries.filter((entry) => entry.mediaType === "image"),
       initialId: id,
       options: {
@@ -137,7 +141,7 @@ export function SessionMediaGalleryProvider({
       )}
       {selected && (
         <SessionMediaGalleryViewer
-          key={selected.initialId}
+          key={selected.openSeq}
           selected={selected}
           onClose={close}
           scrollToRenderId={scrollToRenderId}

@@ -647,7 +647,9 @@ with Markdown image references without flattening those two roles.
 - **Public-share transcript media** — live responses and newly captured frozen
   revisions carry the safe server-rendered Markdown augment, without private
   project-path discovery. The public client rewrites its semantic local-media
-  links to share-scoped file routes before activation. Recognized assets cover
+  links to share-scoped file routes before activation. Stored tool media with
+  a transcript-visible source path uses that share's raw file route for its
+  inline preview and full viewer. Recognized assets cover
   the supported image set (APNG, AVIF, BMP, GIF, ICO, JPEG, PNG, SVG, TIFF,
   and WebP) and video set (AVI, MKV, MOV, MP4, OGV, and WebM); authorization
   and served MIME types must remain aligned with Markdown recognition.
@@ -704,7 +706,9 @@ Opening an image from a standalone tool result, explored group, turn gallery,
 user attachment, or transcript Markdown starts the same slideshow. It includes
 the images in the loaded transcript in transcript order, even when their rows
 are outside the visible render window. The slide list is captured when the
-viewer opens. A single image has no previous or next controls. Video and audio
+viewer opens. Clicking a transcript image while the slideshow is parked opens
+the viewer at that image. The composer controller's Restore action resumes the
+parked slide. A single image has no previous or next controls. Video and audio
 open their own players.
 
 The previous and next controls wrap at the ends of the list, and arrow keys
