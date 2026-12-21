@@ -39,6 +39,7 @@ describe("parseGatewayServices", () => {
         disablePlanMode: true,
         contextWindowTokens: 252_000,
         maxOutputTokens: 32_000,
+        supportsVision: false,
         codexEnabled: true,
         codexWireApi: "responses",
       }),
@@ -53,12 +54,14 @@ describe("parseGatewayServices", () => {
       disablePlanMode: true,
       contextWindowTokens: 252_000,
       maxOutputTokens: 32_000,
+      supportsVision: false,
       codexEnabled: true,
       codexWireApi: "responses",
     });
   });
 
   it.each([
+    ["a non-boolean vision override", service({ supportsVision: "true" })],
     ["an id that is not a slug", service({ id: "Not A Slug" })],
     ["a duplicate id", service()],
     ["a URL with credentials", service({ url: "http://a:b@127.0.0.1:8001" })],

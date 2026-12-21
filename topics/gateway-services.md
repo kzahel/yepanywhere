@@ -39,7 +39,8 @@ editor, so late metadata cannot replace an editor while input is underway.
   (lowercase slug, stable, referenced by qualified model ids), a `url`, and
   optionally a `label`, a compact `shortName` for showing where a model runs, a
   `serviceCommand`, `autoStop` with `autoStopAfterSeconds`, `contextWindowTokens`
-  and `maxOutputTokens`, `maxModels`, `effortLevels` with `defaultEffortLevel`,
+  and `maxOutputTokens`, `supportsVision` for Pi, `maxModels`,
+  `effortLevels` with `defaultEffortLevel`,
   `disableAgent` / `disablePlanMode` overrides, `codexEnabled`, and
   `codexWireApi`.
 - `codexWireApi` defaults to `responses`. Current Codex refuses to load a
@@ -359,6 +360,19 @@ selectable from a plain terminal session.
   endpoint has advertised: it is refreshed from each catalog read, and a
   service whose catalog has not been read yet keeps the models pi was last
   told rather than being emptied.
+- Pi receives `input: ["text", "image"]` for models whose row advertises image
+  input in `modalities.input`, `input_modalities`, or
+  `capabilities.supports.vision`. Otherwise it receives `input: ["text"]`.
+  Set the service's `supportsVision` to `true` or `false` in `gatewayServices`
+  via `PUT /api/settings` to override every model on that service. Stock vLLM
+  `/v1/models` omits image support, so a service dedicated to a vision model
+  such as Qwen needs `"supportsVision": true`.
+- Pi's `maxTokens` uses the service's `maxOutputTokens` when configured,
+  otherwise the model's `capabilities.limits.max_output_tokens` or
+  `max_output_tokens`. Without any of these values Pi uses its own default
+  (16,384 for a custom chat model). vLLM's `max_model_len` describes the
+  total context. Set `maxOutputTokens` explicitly when the endpoint allows a
+  larger completion and omits the output limit from the catalog.
 - Per enabled service, YA writes `$CLAUDE_CONFIG_DIR/ya-<id>.settings.json`
   carrying the transport environment, and — for a service CodexOSS may use —
   `$CODEX_HOME/ya-<id>.config.toml` carrying a `model_providers` entry. The

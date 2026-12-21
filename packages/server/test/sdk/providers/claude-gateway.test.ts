@@ -371,6 +371,42 @@ describe("ClaudeGatewayProvider", () => {
     ]);
   });
 
+  it("reads Copilot-style vision and output metadata, with configured output taking precedence", () => {
+    const catalog = {
+      data: [
+        {
+          id: "copilot-vision",
+          capabilities: {
+            supports: { vision: true },
+            limits: { max_output_tokens: 4000 },
+          },
+        },
+        {
+          id: "bad-limit",
+          input_modalities: ["text"],
+          max_model_len: 32768,
+          max_output_tokens: 1.5,
+        },
+      ],
+    };
+    const [vision, text] = parseClaudeGatewayModels(catalog);
+    expect(vision).toMatchObject({
+      inputModalities: ["text", "image"],
+      maxOutputTokens: 4000,
+    });
+    expect(text).toMatchObject({
+      inputModalities: ["text"],
+      contextWindow: 32768,
+    });
+    expect(text).not.toHaveProperty("maxOutputTokens");
+    const configured = parseClaudeGatewayModels(catalog, {
+      declared: { maxOutputTokens: 32_000 },
+    });
+    expect(configured.map((model) => model.maxOutputTokens)).toEqual([
+      32_000, 32_000,
+    ]);
+  });
+
   it("takes the service's stated effort levels over the catalog's", () => {
     const [model] = parseClaudeGatewayModels(
       {

@@ -45,14 +45,19 @@ interface GatewayModel {
   /** vLLM names itself here, and states the model's window below. */
   owned_by?: unknown;
   max_model_len?: unknown;
+  max_output_tokens?: unknown;
+  input_modalities?: unknown;
+  modalities?: { input?: unknown };
   capabilities?: {
     type?: unknown;
     limits?: {
       max_context_window_tokens?: unknown;
       max_prompt_tokens?: unknown;
+      max_output_tokens?: unknown;
     };
     supports?: {
       reasoning_effort?: unknown;
+      vision?: unknown;
     };
   };
   policy?: {
@@ -273,6 +278,30 @@ function modelWindows(
   };
 }
 
+function advertisedInputModalities(item: GatewayModel): string[] | undefined {
+  const input = item.modalities?.input ?? item.input_modalities;
+  if (Array.isArray(input)) {
+    const modalities = input.filter(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    );
+    if (modalities.length) return modalities;
+  }
+
+  const vision = item.capabilities?.supports?.vision;
+  if (typeof vision !== "boolean") return undefined;
+  return vision ? ["text", "image"] : ["text"];
+}
+
+function advertisedOutputTokens(item: GatewayModel): number | undefined {
+  return [
+    item.capabilities?.limits?.max_output_tokens,
+    item.max_output_tokens,
+  ].find(
+    (value): value is number =>
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0,
+  );
+}
+
 /** Context and output sizes stated in a service's own configuration. */
 export interface DeclaredGatewayWindows {
   contextWindowTokens?: number;
@@ -349,6 +378,9 @@ function parseClaudeGatewayCatalog(
     });
     const supportedEffortLevels = effort?.levels ?? [];
     const advertisedWindows = modelWindows(item, options.declared);
+    const inputModalities = advertisedInputModalities(item);
+    const maxOutputTokens =
+      options.declared?.maxOutputTokens ?? advertisedOutputTokens(item);
     launchMetadata.set(
       id,
       advertisedWindows ? { windows: advertisedWindows } : {},
@@ -359,6 +391,8 @@ function parseClaudeGatewayCatalog(
       ...(advertisedWindows
         ? { contextWindow: advertisedWindows.contextWindow }
         : {}),
+      ...(inputModalities ? { inputModalities } : {}),
+      ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
       supportsEffort: supportedEffortLevels.length > 0,
       ...(supportedEffortLevels.length > 0
         ? {

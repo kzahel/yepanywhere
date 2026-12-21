@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../../src/logging/logger.js";
 import type { GatewayService } from "@yep-anywhere/shared";
 import { gatewayServiceCliInvocations } from "@yep-anywhere/shared";
 import { syncGatewayServiceExports } from "../../../src/sdk/providers/gatewayServiceExport.js";
@@ -37,6 +38,7 @@ describe("gateway service export", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     paths = { codexHome: "", claudeHome: "" };
   });
 
@@ -204,6 +206,7 @@ describe("gateway service export", () => {
   });
 
   it("still runs when pi's registry is not plain JSON", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     // Startup awaits this sync and exits on a rejection, so a commented pi
     // registry must not stop a server whose user never enabled the export.
     await writeFile(
@@ -219,6 +222,7 @@ describe("gateway service export", () => {
         piAgentDir,
       }),
     ).resolves.toMatchObject({ written: [] });
+    expect(warn).not.toHaveBeenCalled();
     await expect(
       syncGatewayServiceExports({
         services: [service()],
@@ -227,6 +231,10 @@ describe("gateway service export", () => {
         piAgentDir,
       }),
     ).resolves.toMatchObject({ written: expect.any(Array) });
+    expect(warn).toHaveBeenCalledWith(
+      { path: join(piAgentDir, "models.json"), error: undefined },
+      expect.stringContaining("Left pi's model registry unchanged"),
+    );
     await expect(readdir(paths.claudeHome)).resolves.toEqual([
       "ya-vllm.settings.json",
     ]);

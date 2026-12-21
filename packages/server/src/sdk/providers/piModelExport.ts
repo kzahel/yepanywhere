@@ -48,6 +48,7 @@ interface PiModelEntry {
   id: string;
   name: string;
   reasoning: boolean;
+  input: ("text" | "image")[];
   contextWindow?: number;
   maxTokens?: number;
 }
@@ -99,17 +100,19 @@ export function piProviderEntry(
     // The catalog reads YA already makes send a literal dummy bearer; a service
     // needing a real key has nowhere to put one yet either way.
     apiKey: "none",
-    models: models.map((model) => ({
-      id: model.id,
-      name: `${model.name} (${where})`,
-      // pi decides whether to offer a thinking level from this flag, and the
-      // same resolution already decided whether YA offers one.
-      reasoning: (model.supportedEffortLevels?.length ?? 0) > 0,
-      ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-      ...(service.maxOutputTokens
-        ? { maxTokens: service.maxOutputTokens }
-        : {}),
-    })),
+    models: models.map((model) => {
+      const vision =
+        service.supportsVision ?? model.inputModalities?.includes("image");
+      const maxTokens = service.maxOutputTokens ?? model.maxOutputTokens;
+      return {
+        id: model.id,
+        name: `${model.name} (${where})`,
+        reasoning: (model.supportedEffortLevels?.length ?? 0) > 0,
+        input: vision ? ["text", "image"] : ["text"],
+        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+        ...(maxTokens === undefined ? {} : { maxTokens }),
+      };
+    }),
   };
 }
 

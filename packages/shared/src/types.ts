@@ -129,6 +129,8 @@ export interface ModelInfo {
   size?: number;
   /** Context window size in tokens (for local models) */
   contextWindow?: number;
+  /** Maximum generated tokens, when advertised separately from the context window. */
+  maxOutputTokens?: number;
   /** Parameter count string, e.g. "30.5B" (for local models) */
   parameterSize?: string;
   /** Base model this preset was derived from, e.g. "qwen3-coder:30b" */

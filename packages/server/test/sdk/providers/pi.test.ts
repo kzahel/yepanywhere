@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../../src/logging/logger.js";
 import type { StreamAugmenter } from "../../../src/augments/index.js";
 import { PiSessionReader } from "../../../src/sessions/pi-reader.js";
 import { createSessionSubscription } from "../../../src/subscriptions.js";
@@ -46,6 +47,7 @@ const originalPiEnv = {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(originalPiEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -421,8 +423,19 @@ describe("PiProvider turn refused over its thinking level", () => {
   });
 
   it("does not resend a prompt the extension could not set aside", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     const pi = refusingPiProcess({ extensionLoaded: true, commandFails: true });
     const yielded = await runRefusedTurn(pi);
+    expect(warn).toHaveBeenCalledWith(
+      { event: expect.objectContaining({ type: "extension_error" }) },
+      "pi RPC: extension error",
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        failures: [expect.stringContaining("failed reply")],
+      }),
+      "pi: refused turn could not be set aside; not resending it",
+    );
     expect(pi.commands).toEqual([
       "prompt ping",
       "get_commands",
@@ -1109,6 +1122,7 @@ describe("pi model catalog metadata", () => {
         id: "openai/gpt",
         name: "GPT",
         contextWindow: 272_000,
+        maxOutputTokens: 128_000,
         inputModalities: ["text", "image"],
         supportsEffort: true,
         supportedEffortLevels: ["low", "medium", "high", "xhigh"],

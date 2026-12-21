@@ -2,13 +2,12 @@
 
 The complete passing unit suite emits WARN output from intentionally rejected
 project-queue dispatch, clearloop failure/reconciliation, transcript fork,
-unavailable CUDA voice registration, gateway readiness timeout and invalid Pi
-model-registry tests. These messages make a successful run noisy and prevent a
-literal zero-warning claim. Installed MC launch tests and lint are clean.
+unavailable CUDA voice registration and gateway readiness timeout. These
+messages make a successful run noisy and prevent a literal zero-warning claim. Installed MC launch tests and lint are clean.
 
 Owners are the server queue scheduler/clearloop, session-fork, voice-registry,
-Claude-gateway and Pi model-export tests. Capture the relevant logger calls in
-those negative tests and assert their intended diagnostics, preserving
+and Claude-gateway tests. Capture the relevant logger calls in those negative
+tests and assert their intended diagnostics, preserving
 production warning behavior. Do not silence warnings globally. Multiple
 unrelated test owners are outside the installed-client discovery change, so
 this remains adjacent test hygiene rather than a reason to change their
@@ -21,6 +20,9 @@ and stall cases. The four Android JVM variants and Android lint are
 warning-free. Capturing the unrelated server diagnostics spans queue,
 clearloop, fork, voice, gateway, registry and highlight fixtures; it cannot
 be folded safely into native lease ownership. No global filter was added.
+
+The invalid Pi registry fixtures now assert the expected warning during both
+registry sync and service export (2026-12-21).
 
 Found 2026-10-02 while validating the installed Machine Control consumer with
 the full unit suite (server 6,307 and client 6,634 passing tests).

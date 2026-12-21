@@ -1,8 +1,10 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GatewayService, ModelInfo } from "@yep-anywhere/shared";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../../src/logging/logger.js";
+import { parseClaudeGatewayModels } from "../../../src/sdk/providers/claude-gateway.js";
 import {
   piModelsJsonPath,
   syncPiModelExport,
@@ -41,9 +43,16 @@ const HAND_WRITTEN = {
 };
 
 let agentDir: string;
+let tempRoot: string;
 
 beforeEach(async () => {
-  agentDir = await mkdtemp(join(tmpdir(), "ya-pi-models-"));
+  tempRoot = await mkdtemp(join(tmpdir(), "ya-pi-models-"));
+  agentDir = tempRoot;
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(tempRoot, { recursive: true, force: true });
 });
 
 async function readRegistry(): Promise<Record<string, unknown>> {
@@ -81,6 +90,7 @@ describe("pi model registry export", () => {
           // The same resolution that decides whether YA offers a thinking
           // level decides whether pi does.
           reasoning: true,
+          input: ["text"],
           contextWindow: 208896,
           maxTokens: 32768,
         },
@@ -92,6 +102,103 @@ describe("pi model registry export", () => {
         await readFile(`${piModelsJsonPath(agentDir)}.ya-backup`, "utf8"),
       ),
     ).toEqual(HAND_WRITTEN);
+  });
+
+  it("exports each model's advertised modalities and output limit", async () => {
+    const models = parseClaudeGatewayModels({
+      data: [
+        {
+          id: "local-vision",
+          modalities: { input: ["text", "image", "audio"] },
+          max_output_tokens: 48_000,
+        },
+        {
+          id: "local-text",
+          capabilities: {
+            supports: { vision: false },
+            limits: { max_output_tokens: 32_000 },
+          },
+        },
+        { id: "bare-vllm", owned_by: "vllm", max_model_len: 208_896 },
+      ],
+    });
+    await syncPiModelExport({
+      services: [service()],
+      enabled: true,
+      models: new Map([["vllm", models]]),
+      agentDir,
+    });
+
+    const registry = (await readRegistry()).providers as Record<
+      string,
+      { models: unknown[] }
+    >;
+    expect(registry["ya-vllm"]?.models).toEqual([
+      expect.objectContaining({
+        id: "local-vision",
+        input: ["text", "image"],
+        maxTokens: 48_000,
+      }),
+      expect.objectContaining({
+        id: "local-text",
+        input: ["text"],
+        maxTokens: 32_000,
+      }),
+      {
+        id: "bare-vllm",
+        name: "bare-vllm (127.0.0.1:8001)",
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 208_896,
+      },
+    ]);
+  });
+
+  it("applies service settings to stock vLLM and overrides advertised metadata", async () => {
+    const id = "Qwen/Qwen4-35B-A3B-FP8";
+    const bare = parseClaudeGatewayModels({
+      data: [{ id, owned_by: "vllm", max_model_len: 208_896 }],
+    });
+    const advertised: ModelInfo = {
+      id: "local-vision",
+      name: "Vision",
+      inputModalities: ["text", "image"],
+      maxOutputTokens: 2048,
+    };
+
+    async function exportedModel(
+      config: Partial<GatewayService>,
+      models: ModelInfo[],
+    ) {
+      await syncPiModelExport({
+        services: [service(config)],
+        enabled: true,
+        models: new Map([["vllm", models]]),
+        agentDir,
+      });
+      const registry = (await readRegistry()).providers as Record<
+        string,
+        { models: unknown[] }
+      >;
+      return registry["ya-vllm"]?.models[0];
+    }
+
+    expect(
+      await exportedModel(
+        { supportsVision: true, maxOutputTokens: 65536 },
+        bare,
+      ),
+    ).toMatchObject({
+      id,
+      input: ["text", "image"],
+      maxTokens: 65536,
+      contextWindow: 208_896,
+    });
+    expect(
+      await exportedModel({ supportsVision: false, maxOutputTokens: 32768 }, [
+        advertised,
+      ]),
+    ).toMatchObject({ input: ["text"], maxTokens: 32768 });
   });
 
   it("creates pi's agent directory when pi has not run yet", async () => {
@@ -187,6 +294,7 @@ describe("pi model registry export", () => {
     });
 
     it("is left alone with the export on", async () => {
+      const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
       await writeFile(piModelsJsonPath(agentDir), COMMENTED);
 
       const result = await syncPiModelExport({
@@ -197,6 +305,10 @@ describe("pi model registry export", () => {
       });
 
       expect(result.changed).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        { path: piModelsJsonPath(agentDir), error: undefined },
+        expect.stringContaining("Left pi's model registry unchanged"),
+      );
       await expectUntouched();
     });
   });

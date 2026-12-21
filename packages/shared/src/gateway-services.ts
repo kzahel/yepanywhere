@@ -92,6 +92,8 @@ export interface GatewayService {
    */
   contextWindowTokens?: number;
   maxOutputTokens?: number;
+  /** Override image input for the Pi export. Omit to use each model's catalog. */
+  supportsVision?: boolean;
   /**
    * Keep at most this many models from this service's catalog, in the order it
    * advertises them. For an endpoint that lists far more than anyone selects.
@@ -496,6 +498,12 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
       return null;
     }
     if (
+      record.supportsVision !== undefined &&
+      typeof record.supportsVision !== "boolean"
+    ) {
+      return null;
+    }
+    if (
       record.codexEnabled !== undefined &&
       typeof record.codexEnabled !== "boolean"
     ) {
@@ -590,6 +598,9 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
       ...(record.maxOutputTokens === undefined
         ? {}
         : { maxOutputTokens: record.maxOutputTokens as number }),
+      ...(record.supportsVision === undefined
+        ? {}
+        : { supportsVision: record.supportsVision }),
       ...(record.maxModels === undefined
         ? {}
         : { maxModels: record.maxModels as number }),

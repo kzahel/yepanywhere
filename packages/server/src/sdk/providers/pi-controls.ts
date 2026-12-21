@@ -66,6 +66,9 @@ export function mapPiModels(models: PiModel[]): ModelInfo[] {
         ...(isPositiveCount(model.contextWindow)
           ? { contextWindow: model.contextWindow }
           : {}),
+        ...(isPositiveCount(model.maxTokens)
+          ? { maxOutputTokens: model.maxTokens }
+          : {}),
         ...(input?.length ? { inputModalities: input } : {}),
         ...(model.reasoning === false
           ? { supportsEffort: false, supportedEffortLevels: [] }
