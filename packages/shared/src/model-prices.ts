@@ -52,9 +52,9 @@ const UPSTREAM_PROVIDER_BY_YA_PROVIDER: Readonly<Record<string, string>> = {
  * - `platform.claude.com/docs/en/about-claude/pricing` — Claude Opus 5,
  *   Sonnet 5, Fable 5.1 and Mythos 5/5.1; Opus 5.5 added on 2026-09-28;
  *   Sonnet 5.5 and Haiku 5.5 on 2026-10-08; Fable and Mythos 5.2 on
- *   2026-11-10.
+ *   2026-11-10; Opus 5.6 and Sonnet 5.6 on 2026-12-21.
  *   **Fable 5.1 and Mythos 5.1 break the family's usual 0.1x cache-read ratio
- *   at 0.025x, and Opus 5.5 and Sonnet 5.5 at 0.05x**, which is exactly why
+ *   at 0.025x, and Opus and Sonnet 5.5 and 5.6 at 0.05x**, which is exactly why
  *   this is a per-model table and not a set of per-provider ratios.
  * - `developers.openai.com/api/docs/pricing` — the GPT-5.6 family, GPT-6
  *   Astra/Sol/Luna (standard short-context rates) and the Daybreak alias. `gpt-daybreak-blue` is an alias of `gpt-5.6-sol`
@@ -69,10 +69,21 @@ const PUBLISHED_MODEL_PRICES: Readonly<
   Record<string, Readonly<Record<string, VendoredModelPrices>>>
 > = {
   anthropic: {
+    // Opus 5.6 keeps Opus 5.5's rates (read 2026-12-21). Without its own row
+    // it matched Opus 5 by prefix.
+    "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     // Opus 5.5 is cheaper than Opus 5 and caches at 0.05x, not 0.1x (read
     // 2026-09-28). Without its own row it matched Opus 5 by prefix.
     "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+    // Sonnet 5.6 keeps Sonnet 5.5's rates (read 2026-12-21). Without its own
+    // row it matched Sonnet 5 by prefix.
+    "claude-sonnet-5-6": {
+      input: 2,
+      output: 10,
+      cacheRead: 0.1,
+      cacheWrite: 2.5,
+    },
     // Sonnet 5.5 keeps Sonnet 5's $2/$10 but caches at 0.05x (read
     // 2026-10-08). Without its own row it matched Sonnet 5 by prefix.
     "claude-sonnet-5-5": {

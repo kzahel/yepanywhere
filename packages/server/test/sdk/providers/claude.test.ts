@@ -614,7 +614,7 @@ describe("ClaudeProvider model list", () => {
     });
     expect(models.find((model) => model.id === "opus")).toMatchObject({
       name: "Opus",
-      description: "Opus 5.5 with the full 1M-token context window",
+      description: "Opus 5 with the full 1M-token context window",
       contextWindow: 1_000_000,
       supportsAdaptiveThinking: true,
       supportsAutoMode: true,
@@ -623,6 +623,46 @@ describe("ClaudeProvider model list", () => {
       supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
       defaultEffortLevel: "high",
     });
+  });
+
+  it("labels the aliases from SDK 0.3.354's live rows and keeps 5.5 as previous", () => {
+    // Claude Code 2.1.354, abridged: `opus` and `sonnet` move to 5.6, Opus
+    // 5.6 advertises no fast mode, and the 5.5 models become concrete rows.
+    const models = mergeClaudeModels([
+      {
+        id: "opus",
+        resolvedModel: "claude-opus-5-6",
+        name: "Opus 5.6",
+        description: "For complex work and everyday tasks",
+        supportsAdaptiveThinking: true,
+        supportsFastMode: undefined,
+      },
+      {
+        id: "claude-opus-5-5",
+        resolvedModel: "claude-opus-5-5",
+        name: "Opus 5.5",
+        description: "For complex work and everyday tasks",
+        supportsFastMode: true,
+      },
+      {
+        id: "sonnet",
+        resolvedModel: "claude-sonnet-5-6",
+        name: "Sonnet 5.6",
+        description: "Most efficient for simpler tasks",
+      },
+    ]);
+
+    const opus = models.find((model) => model.id === "opus");
+    expect(opus?.description).toBe(
+      "Opus 5.6 with the full 1M-token context window",
+    );
+    expect(opus?.supportsFastMode).toBeFalsy();
+    expect(models.find((model) => model.id === "sonnet")?.description).toMatch(
+      /^Sonnet 5\.6 with the full 1M-token context window/,
+    );
+    expect(
+      models.find((model) => model.id === "claude-opus-5-5"),
+    ).toMatchObject({ supportsFastMode: true, catalogGroup: "additional" });
   });
 
   it("keeps the live Opus 5.5 row on the stable opus alias", () => {

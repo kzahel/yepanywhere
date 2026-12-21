@@ -34,10 +34,11 @@ const CLAUDE_EFFORT_LEVELS: EffortLevel[] = [
  * "Usage credits required for 1M context"), so it once kept a separate 200K
  * entry. Sonnet 5 lifted that gate: a live probe on this account runs
  * `--model sonnet` as `claude-sonnet-5[1m]` at a 1,000,000 window on the
- * standard tier with no error. The "Sonnet 5.5" label is pinned in the
- * description (the name stays the generic "Sonnet") rather than taken from the
- * SDK, because older `supportedModels()` responses reported the `sonnet` alias
- * as "Sonnet 4.6" even when it routed to Sonnet 5 at runtime.
+ * standard tier with no error. The description's version label comes from the
+ * live row when it names one (`alwaysExtendedDescription`). Older
+ * `supportedModels()` responses that reported
+ * the alias as "Sonnet 4.6" while it routed to Sonnet 5 predate the
+ * versioned display names current SDKs return.
  *
  * SDK 0.3.293 resolves `sonnet` to Sonnet 5.5, and a live probe ran both
  * `sonnet` and `sonnet[1m]` at a 1,000,000 window, so the rewrite no longer
@@ -53,11 +54,51 @@ const CLAUDE_LAUNCH_MODEL_ALIASES: Record<string, string> = {
   sonnet: "sonnet[1m]",
 };
 
-const ALWAYS_EXTENDED_DESCRIPTIONS: Record<string, string> = {
-  opus: "Opus 5.5 with the full 1M-token context window",
+/**
+ * Fallback version labels for the stable aliases, used when no live row
+ * names the version. SDK 0.3.354 moves `opus` to Opus 5.6 and `sonnet` to
+ * Sonnet 5.6; a live row's own label wins so the next move needs no edit.
+ */
+const ALWAYS_EXTENDED_LABELS = {
+  opus: "Opus 5.6",
+  sonnet: "Sonnet 5.6",
+} as const;
+
+const ALWAYS_EXTENDED_SUFFIXES: Record<
+  keyof typeof ALWAYS_EXTENDED_LABELS,
+  string
+> = {
+  opus: "with the full 1M-token context window",
   sonnet:
-    "Sonnet 5.5 with the full 1M-token context window · newer tokenizer bills ~30% more tokens",
+    "with the full 1M-token context window · newer tokenizer bills ~30% more tokens",
 };
+
+/**
+ * The versioned label ("Opus 5.6") a live row carries in its name (direct
+ * handshake) or at the start of its description (gateway and router rows,
+ * whose name is the bare family).
+ */
+function liveAliasLabel(
+  family: keyof typeof ALWAYS_EXTENDED_LABELS,
+  model: ModelInfo | undefined,
+): string | undefined {
+  const pattern = new RegExp(`^${family}\\s+\\d+(?:\\.\\d+)?\\b`, "i");
+  for (const text of [model?.name, model?.description]) {
+    const match = text?.trim().match(pattern);
+    if (match) return match[0].replace(/\s+/g, " ");
+  }
+  return undefined;
+}
+
+function alwaysExtendedDescription(
+  family: keyof typeof ALWAYS_EXTENDED_LABELS,
+  ...live: (ModelInfo | undefined)[]
+): string {
+  const label =
+    live.map((model) => liveAliasLabel(family, model)).find(Boolean) ??
+    ALWAYS_EXTENDED_LABELS[family];
+  return `${label} ${ALWAYS_EXTENDED_SUFFIXES[family]}`;
+}
 
 /** Normalize only aliases whose launch spelling still changes behavior. */
 export function normalizeClaudeLaunchModel(
@@ -96,18 +137,19 @@ export const CLAUDE_MODELS_FALLBACK: ModelInfo[] = [
   {
     id: "sonnet",
     name: "Sonnet",
-    description: ALWAYS_EXTENDED_DESCRIPTIONS.sonnet,
+    description: alwaysExtendedDescription("sonnet"),
     contextWindow: getModelContextWindow("sonnet[1m]", "claude"),
   },
   {
     id: "opus",
     name: "Opus",
-    description: ALWAYS_EXTENDED_DESCRIPTIONS.opus,
+    description: alwaysExtendedDescription("opus"),
     contextWindow: getModelContextWindow("opus[1m]", "claude"),
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
     supportsEffort: true,
-    supportsFastMode: true,
+    // Opus 5.6 (SDK 0.3.354's `opus`) advertises no fast mode; Opus 5.5 did.
+    supportsFastMode: false,
     supportedEffortLevels: CLAUDE_EFFORT_LEVELS,
     defaultEffortLevel: "high",
   },
@@ -336,7 +378,9 @@ export function mergeClaudeModels(models: ModelInfo[]): ModelInfo[] {
           id: model.id,
           name: model.name,
           contextWindow: getModelContextWindow("opus[1m]", "claude"),
-          description: ALWAYS_EXTENDED_DESCRIPTIONS.opus,
+          // `model` already carries any live plain-alias row over the
+          // fallback, whose own description holds only the constant label.
+          description: alwaysExtendedDescription("opus", extended, model),
         };
       }
       if (model.id === "sonnet") {
@@ -347,7 +391,9 @@ export function mergeClaudeModels(models: ModelInfo[]): ModelInfo[] {
           id: model.id,
           name: model.name,
           contextWindow: getModelContextWindow("sonnet[1m]", "claude"),
-          description: ALWAYS_EXTENDED_DESCRIPTIONS.sonnet,
+          // `model` already carries any live plain-alias row over the
+          // fallback, whose own description holds only the constant label.
+          description: alwaysExtendedDescription("sonnet", extended, model),
         };
       }
       return model;

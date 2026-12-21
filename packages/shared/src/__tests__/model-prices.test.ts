@@ -123,30 +123,34 @@ describe("findModelPrices", () => {
     });
   });
 
-  it("prices Opus 5.5 at its own rates, not Opus 5's by prefix", () => {
+  it("prices Opus 5.5 and 5.6 at their own rates, not Opus 5's by prefix", () => {
     // Cheaper than Opus 5 and caching at 0.05x; before its own row the
-    // prefix match charged it Opus 5's $5/$25 and 0.1x cache reads.
-    expect(findModelPrices("claude", "claude-opus-5-5")).toEqual({
-      input: 4,
-      output: 20,
-      cacheRead: 0.2,
-      cacheWrite: 5,
-    });
+    // prefix match charged each Opus 5's $5/$25 and 0.1x cache reads.
+    for (const id of ["claude-opus-5-5", "claude-opus-5-6[1m]"]) {
+      expect(findModelPrices("claude", id)).toEqual({
+        input: 4,
+        output: 20,
+        cacheRead: 0.2,
+        cacheWrite: 5,
+      });
+    }
     expect(findModelPrices("claude", "claude-opus-5")).toMatchObject({
       input: 5,
       cacheRead: 0.5,
     });
   });
 
-  it("prices Sonnet 5.5 and Haiku 5.5 at their own rates", () => {
-    // Sonnet 5.5 shares Sonnet 5's $2/$10 but caches at 0.05x; by prefix it
-    // would read Sonnet 5's 0.1x. Haiku 5.5 matches no other row at all.
-    expect(findModelPrices("claude", "claude-sonnet-5-5")).toEqual({
-      input: 2,
-      output: 10,
-      cacheRead: 0.1,
-      cacheWrite: 2.5,
-    });
+  it("prices Sonnet 5.5, Sonnet 5.6 and Haiku 5.5 at their own rates", () => {
+    // Sonnet 5.5 and 5.6 share Sonnet 5's $2/$10 but cache at 0.05x; by
+    // prefix they would read Sonnet 5's 0.1x. Haiku 5.5 matches no other row.
+    for (const id of ["claude-sonnet-5-5", "claude-sonnet-5-6"]) {
+      expect(findModelPrices("claude", id)).toEqual({
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+      });
+    }
     expect(findModelPrices("claude", "claude-haiku-5-5[1m]")).toEqual({
       input: 0.1,
       output: 0.5,

@@ -121,8 +121,8 @@
       "compatibleThroughVersion": "0.179.0"
     },
     "claudeCode": {
-      "compatibleThroughVersion": "2.1.353",
-      "claudeAgentSdkVersion": "0.3.353"
+      "compatibleThroughVersion": "2.1.354",
+      "claudeAgentSdkVersion": "0.3.354"
     },
     "piCli": {
       "compatibleThroughVersion": "1.10.0"
