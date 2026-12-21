@@ -8,18 +8,30 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../../contexts/SessionMetadataContext";
 import { I18nProvider } from "../../../i18n";
-import { useRemoteImage } from "../../../hooks/useRemoteImage";
 import type { ContentBlock } from "../../../types";
 import { UserPromptBlock } from "../UserPromptBlock";
 
-vi.mock("../../../hooks/useRemoteImage", () => ({
-  useRemoteImage: vi.fn(() => ({ url: null, loading: false, error: null })),
-}));
+function mockImageFetch() {
+  const fetch = vi
+    .fn()
+    .mockImplementation(
+      async () => new Response(new Blob(["image data"], { type: "image/png" })),
+    );
+  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:attachment-image";
+      static revokeObjectURL = () => {};
+    },
+  );
+  return fetch;
+}
 
 describe("UserPromptBlock", () => {
   afterEach(() => {
     cleanup();
-    vi.clearAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders Codex input_image blocks as uploaded file metadata", () => {
@@ -47,7 +59,8 @@ describe("UserPromptBlock", () => {
     expect(screen.queryByText(/data:image\/png;base64/i)).toBeNull();
   });
 
-  it("opens preview modal for Codex inline input_image attachments", () => {
+  it("opens the image viewer for Codex inline input_image attachments", async () => {
+    const fetch = mockImageFetch();
     const content: ContentBlock[] = [
       {
         type: "text",
@@ -71,8 +84,13 @@ describe("UserPromptBlock", () => {
     fireEvent.click(attachmentButton);
 
     expect(
-      screen.getByRole("img", { name: /pasted-image-1\.png/i }),
+      await screen.findByRole("img", { name: /pasted-image-1\.png/i }),
     ).toBeDefined();
+    expect(fetch).toHaveBeenCalledWith(
+      "data:image/png;base64,AAAA",
+      expect.anything(),
+    );
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeTruthy();
   });
 
   it("uses file_path name for Codex input_image attachments", async () => {
@@ -285,6 +303,7 @@ describe("UserPromptBlock", () => {
   });
 
   it("does not fetch uploaded image previews until opened", async () => {
+    const fetch = mockImageFetch();
     const remotePath =
       "/api/projects/proj/sessions/session/upload/123e4567-e89b-12d3-a456-426614174000_photo.jpg";
     const content: ContentBlock[] = [
@@ -305,20 +324,15 @@ describe("UserPromptBlock", () => {
       </I18nProvider>,
     );
 
-    await waitFor(() => {
-      expect(useRemoteImage).toHaveBeenCalledWith(remotePath, false, undefined);
-    });
-    expect(useRemoteImage).not.toHaveBeenCalledWith(
-      remotePath,
-      true,
-      undefined,
-    );
-
+    expect(fetch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /photo\.jpg/i }));
-
-    await waitFor(() => {
-      expect(useRemoteImage).toHaveBeenCalledWith(remotePath, true, undefined);
-    });
+    expect(
+      await screen.findByRole("img", { name: /photo\.jpg$/ }),
+    ).toBeTruthy();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      remotePath,
+      expect.anything(),
+    );
   });
 
   it.each([
@@ -336,6 +350,7 @@ describe("UserPromptBlock", () => {
       // The viewed logical session id differs from the path's directory
       // (provisional first-turn id, fork source id); the URL must carry the
       // physical directory so the server's exact lookup hits.
+      const fetch = mockImageFetch();
       const remotePath =
         "/api/projects/project-a/sessions/session-a/upload/123e4567-e89b-12d3-a456-426614174000_photo.jpg";
       const content = `Attached image\n\nUser uploaded files:\n- [photo.jpg](<${filePath}>) (6 kb, image/jpeg, 277x100)`;
@@ -352,23 +367,15 @@ describe("UserPromptBlock", () => {
         </SessionMetadataProvider>,
       );
 
-      await waitFor(() => {
-        expect(useRemoteImage).toHaveBeenCalledWith(
-          remotePath,
-          false,
-          undefined,
-        );
-      });
-
+      expect(fetch).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: /photo\.jpg/i }));
-
-      await waitFor(() => {
-        expect(useRemoteImage).toHaveBeenCalledWith(
-          remotePath,
-          true,
-          undefined,
-        );
-      });
+      expect(
+        await screen.findByRole("img", { name: "photo.jpg" }),
+      ).toBeTruthy();
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        remotePath,
+        expect.anything(),
+      );
     },
   );
 });

@@ -149,11 +149,12 @@ export class LocalhostSourceTransport implements SourceTransport {
     return fetchPlainJSON<T>(path, init);
   }
 
-  fetchBlob(path: string): Promise<Blob> {
+  fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
     this.assertNotDisposed();
+    const cache = isMutableFileBlobPath(path) ? "no-cache" : undefined;
     return fetchPlainBlob(
       path,
-      isMutableFileBlobPath(path) ? { cache: "no-cache" } : undefined,
+      cache || signal ? { cache, signal } : undefined,
     );
   }
 

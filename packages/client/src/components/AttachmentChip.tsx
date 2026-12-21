@@ -1,4 +1,3 @@
-import promptStyles from "./blocks/UserPromptBlock.module.css";
 import { planThumbnail } from "@yep-anywhere/shared";
 import { getPersistedAttachmentUploadUrl } from "../lib/attachmentUploadUrl";
 export { getPersistedAttachmentUploadUrl } from "../lib/attachmentUploadUrl";
@@ -14,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
+import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n } from "../i18n";
 import { useRemoteImage } from "../hooks/useRemoteImage";
 import { buildPublicShareRawFileApiPath } from "../lib/publicShareFiles";
@@ -24,7 +24,11 @@ import {
   placeAttachmentHoverPreview,
 } from "../lib/attachmentHoverPreview";
 import { ButtonBase, IconButton } from "./ui/Button";
-import { Modal } from "./ui/Modal";
+import {
+  fetchMediaBlob,
+  LocalMediaModal,
+  type LocalMediaSource,
+} from "./LocalMediaModal";
 import styles from "./AttachmentChip.module.css";
 
 // Brief linger before a hover surfaces the full-size preview, so passing the
@@ -128,7 +132,6 @@ function useCachedAttachmentImage(
   attachmentId: string,
   path: string | undefined,
   remotePreviewEnabled: boolean,
-  originalEnabled: boolean,
   previewUrl?: string,
   projectId?: string,
 ): {
@@ -136,8 +139,7 @@ function useCachedAttachmentImage(
   fullUrl: string | null;
   previewWidth: number | null;
   previewHeight: number | null;
-  loading: boolean;
-  error: string | null;
+  mediaSource: LocalMediaSource;
 } {
   const [cachePreviewUrl, setCachePreviewUrl] = useState<string | null>(null);
   const [cacheFullUrl, setCacheFullUrl] = useState<string | null>(null);
@@ -147,12 +149,12 @@ function useCachedAttachmentImage(
   const [cachePreviewHeight, setCachePreviewHeight] = useState<number | null>(
     null,
   );
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [remoteEnabled, setRemoteEnabled] = useState(false);
   const previewUrlRef = useRef<string | null>(null);
   const fullUrlRef = useRef<string | null>(null);
+  const { t } = useI18n();
   const publicShare = usePublicShareContext();
+  const transport = useCurrentSourceRuntime().transport;
 
   const remotePath = useMemo(
     () =>
@@ -176,86 +178,43 @@ function useCachedAttachmentImage(
     [publicShare],
   );
 
+  const readCached = useMemo(() => {
+    let lookup: ReturnType<typeof loadCachedAttachmentPreview> | undefined;
+    return () => {
+      lookup ??= loadCachedAttachmentPreview(attachmentId, path).catch(
+        () => null,
+      );
+      return lookup;
+    };
+  }, [attachmentId, path]);
+
   useEffect(() => {
     let cancelled = false;
-    setError(null);
     setCachePreviewUrl(null);
     setCacheFullUrl(null);
     setCachePreviewWidth(null);
     setCachePreviewHeight(null);
+    setRemoteEnabled(Boolean(publicShare));
 
-    if (publicShare) {
-      setLoading(false);
-      setRemoteEnabled(true);
-      return;
-    }
+    if (publicShare || previewUrl || (!path && !attachmentId)) return;
 
-    if (previewUrl) {
-      setLoading(false);
-      setRemoteEnabled(false);
-      return () => {
-        if (previewUrlRef.current) {
-          URL.revokeObjectURL(previewUrlRef.current);
-          previewUrlRef.current = null;
-        }
-        if (fullUrlRef.current) {
-          URL.revokeObjectURL(fullUrlRef.current);
-          fullUrlRef.current = null;
-        }
-      };
-    }
+    void readCached().then((entry) => {
+      if (cancelled) return;
+      if (!entry) {
+        setRemoteEnabled(true);
+        return;
+      }
 
-    if (!path && !attachmentId) {
-      setLoading(false);
-      setRemoteEnabled(false);
-      return () => {
-        if (previewUrlRef.current) {
-          URL.revokeObjectURL(previewUrlRef.current);
-          previewUrlRef.current = null;
-        }
-        if (fullUrlRef.current) {
-          URL.revokeObjectURL(fullUrlRef.current);
-          fullUrlRef.current = null;
-        }
-      };
-    }
-
-    setLoading(true);
-    setRemoteEnabled(false);
-    loadCachedAttachmentPreview(attachmentId, path)
-      .then((entry) => {
-        if (cancelled) return;
-        if (!entry) {
-          setLoading(false);
-          setRemoteEnabled(true);
-          return;
-        }
-
-        const thumbBlob = entry.thumbnailBlob ?? entry.fullBlob;
-        const previewObjectUrl = URL.createObjectURL(thumbBlob);
-        const fullObjectUrl = URL.createObjectURL(entry.fullBlob);
-        previewUrlRef.current = previewObjectUrl;
-        fullUrlRef.current = fullObjectUrl;
-        setCachePreviewUrl(previewObjectUrl);
-        setCacheFullUrl(fullObjectUrl);
-        setCachePreviewWidth(entry.thumbnailWidth ?? null);
-        setCachePreviewHeight(entry.thumbnailHeight ?? null);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (remotePath) {
-          setError(null);
-          setRemoteEnabled(true);
-        } else {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load attachment preview",
-          );
-        }
-        setLoading(false);
-      });
+      const thumbBlob = entry.thumbnailBlob ?? entry.fullBlob;
+      const previewObjectUrl = URL.createObjectURL(thumbBlob);
+      const fullObjectUrl = URL.createObjectURL(entry.fullBlob);
+      previewUrlRef.current = previewObjectUrl;
+      fullUrlRef.current = fullObjectUrl;
+      setCachePreviewUrl(previewObjectUrl);
+      setCacheFullUrl(fullObjectUrl);
+      setCachePreviewWidth(entry.thumbnailWidth ?? null);
+      setCachePreviewHeight(entry.thumbnailHeight ?? null);
+    });
 
     return () => {
       cancelled = true;
@@ -268,29 +227,68 @@ function useCachedAttachmentImage(
         fullUrlRef.current = null;
       }
     };
-  }, [attachmentId, path, previewUrl, remotePath, publicShare]);
+  }, [attachmentId, path, previewUrl, publicShare, readCached]);
 
   const remote = useRemoteImage(
     remotePath,
     remotePreviewEnabled && remoteEnabled && !previewUrl,
     fetchSharedBlob,
   );
-  const original = useRemoteImage(
+  const loadedRemote = useRef(remote.blob);
+  loadedRemote.current = remote.blob;
+  const originalPath =
     !publicShare &&
-      remotePath?.startsWith("/api/local-image?") &&
-      path?.replaceAll("\\", "/").includes("/.rendez/delivered/")
+    remotePath?.startsWith("/api/local-image?") &&
+    path?.replaceAll("\\", "/").includes("/.rendez/delivered/")
       ? `${remotePath}&rendezOriginal=1`
-      : null,
-    originalEnabled,
+      : null;
+  const mediaSource = useMemo<LocalMediaSource>(
+    () => ({
+      buildApiPath: () => remotePath ?? "attachment-preview",
+      fetchBlob: async (_path, _apiPath, _purpose, signal) => {
+        if (publicShare) {
+          if (!remotePath || !fetchSharedBlob)
+            throw new Error(t("inlineImageUnavailable"));
+          return loadedRemote.current ?? fetchSharedBlob(remotePath);
+        }
+        if (previewUrl) {
+          const response = await fetch(previewUrl, { signal });
+          if (!response.ok) throw new Error(t("inlineImageUnavailable"));
+          return response.blob();
+        }
+        const cached = await readCached();
+        if (cached) return cached.fullBlob;
+        signal?.throwIfAborted();
+        if (originalPath) {
+          try {
+            return await fetchMediaBlob(originalPath, transport, signal);
+          } catch {
+            signal?.throwIfAborted();
+          }
+        }
+        if (loadedRemote.current) return loadedRemote.current;
+        if (remotePath) return fetchMediaBlob(remotePath, transport, signal);
+        throw new Error(t("inlineImageUnavailable"));
+      },
+    }),
+    [
+      fetchSharedBlob,
+      originalPath,
+      previewUrl,
+      publicShare,
+      readCached,
+      remotePath,
+      t,
+      transport,
+    ],
   );
 
   return {
     previewUrl: previewUrl ?? cachePreviewUrl ?? remote.url,
-    fullUrl: previewUrl ?? cacheFullUrl ?? original.url ?? remote.url,
+    fullUrl: previewUrl ?? cacheFullUrl ?? remote.url,
     previewWidth: cachePreviewWidth,
     previewHeight: cachePreviewHeight,
-    loading: loading || remote.loading,
-    error: error ?? remote.error,
+    mediaSource,
   };
 }
 
@@ -363,13 +361,11 @@ function ImageAttachmentChip({
     fullUrl,
     previewWidth,
     previewHeight,
-    loading,
-    error,
+    mediaSource,
   } = useCachedAttachmentImage(
     cacheKey,
     path,
-    showModal || showHoverPreview || nearViewport,
-    showModal,
+    showHoverPreview || nearViewport,
     previewUrl,
     routeProjectId,
   );
@@ -527,16 +523,13 @@ function ImageAttachmentChip({
           document.body,
         )}
       {showModal && (
-        <Modal title={originalName} onClose={() => setShowModal(false)}>
-          <div
-            className={promptStyles.uploadedImageModal}
-            data-uploaded-image-modal
-          >
-            {loading && <div>Loading...</div>}
-            {error && <div>Failed to load image</div>}
-            {fullUrl && <img src={fullUrl} alt={originalName} />}
-          </div>
-        </Modal>
+        <LocalMediaModal
+          path={originalName}
+          filePath={path ?? null}
+          mediaType="image"
+          mediaSource={mediaSource}
+          onClose={() => setShowModal(false)}
+        />
       )}
     </>
   );

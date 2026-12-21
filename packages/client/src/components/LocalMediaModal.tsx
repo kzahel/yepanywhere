@@ -27,6 +27,8 @@ import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
+import { useMediaSlideLoader } from "../hooks/useMediaSlideLoader";
+import { mediaSlideKey, type MediaSlideRequest } from "../lib/mediaSlideCache";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { useViewerFind } from "../hooks/useViewerFind";
@@ -66,7 +68,6 @@ import type { SourceTransport } from "../lib/transport";
 import {
   describeImageSizing,
   type ImageSizing,
-  isVectorImage,
 } from "../lib/vectorImageSizing";
 import {
   FilePathContextMenu,
@@ -100,7 +101,13 @@ export interface LocalMediaSource {
     path: string,
     apiPath: string,
     purpose: "inline" | "modal",
+    signal?: AbortSignal,
   ) => Promise<Blob>;
+}
+
+export interface MediaSlideTarget {
+  path: string;
+  mediaSource?: LocalMediaSource;
 }
 
 interface LocalMediaModalProps {
@@ -112,20 +119,9 @@ interface LocalMediaModalProps {
   mediaType: LocalResourceMediaType;
   mediaSource?: LocalMediaSource;
   imageNavigation?: ImageViewerNavigation;
+  prefetchTargets?: readonly MediaSlideTarget[];
   dismissOnBack?: boolean;
   onClose: () => void;
-}
-
-interface DisplayedLocalMedia {
-  /** The fetched bytes behind an object URL; null when `url` is the server's. */
-  blob: Blob | null;
-  fileName: string;
-  filePath: string | null;
-  imageNavigation?: Pick<ImageViewerNavigation, "count" | "current">;
-  mediaType: LocalResourceMediaType;
-  path: string;
-  url: string;
-  vector: boolean;
 }
 
 interface LocalFileModalProps {
@@ -298,8 +294,19 @@ function isLocalMediaType(
 export async function fetchMediaBlob(
   apiPath: string,
   transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
+  signal?: AbortSignal,
 ): Promise<Blob> {
-  return transport.fetchBlob(toSourceTransportApiPath(apiPath));
+  const transportPath = toSourceTransportApiPath(apiPath);
+  if (
+    signal &&
+    transport.capabilities.streamedResponses &&
+    transport.fetchStream
+  ) {
+    return (await transport.fetchStream(transportPath, { signal })).blob();
+  }
+  return signal
+    ? transport.fetchBlob(transportPath, signal)
+    : transport.fetchBlob(transportPath);
 }
 
 function buildMediaApiPath(
@@ -339,36 +346,44 @@ export async function fetchLocalMediaBlob(
   purpose: "inline" | "modal",
   transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
   scope?: LocalFileScope,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const apiPath = buildMediaApiPath(path, mediaSource, scope);
   if (!apiPath) {
     throw new Error("Media is outside this view");
   }
-  return mediaSource?.fetchBlob
-    ? mediaSource.fetchBlob(path, apiPath, purpose)
-    : fetchMediaBlob(apiPath, transport);
+  if (!mediaSource?.fetchBlob)
+    return fetchMediaBlob(apiPath, transport, signal);
+  return signal
+    ? mediaSource.fetchBlob(path, apiPath, purpose, signal)
+    : mediaSource.fetchBlob(path, apiPath, purpose);
 }
 
-async function decodeImageUrl(url: string): Promise<void> {
-  const image = new Image();
-  image.src = url;
-
-  if (typeof image.decode === "function") {
-    await image.decode();
-    return;
-  }
-
-  if (image.complete) {
-    if (image.naturalWidth > 0) {
-      return;
-    }
-    throw new Error("Failed to decode image");
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error("Failed to decode image"));
-  });
+function mediaSlideRequest(
+  { path, mediaSource }: MediaSlideTarget,
+  mediaType: LocalResourceMediaType,
+  transport: SourceTransport,
+  scope?: LocalFileScope,
+): MediaSlideRequest {
+  return {
+    key: mediaSlideKey(
+      mediaType,
+      path,
+      buildMediaApiPath(path, mediaSource, scope),
+      mediaSource?.fetchBlob,
+    ),
+    path,
+    mediaType,
+    directUrl: directLocalPlayerUrl(
+      path,
+      mediaType,
+      mediaSource,
+      transport,
+      scope,
+    ),
+    fetchBlob: (signal) =>
+      fetchLocalMediaBlob(path, mediaSource, "modal", transport, scope, signal),
+  };
 }
 
 async function fetchLocalResourceBlob(
@@ -496,6 +511,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     onClose,
     parentViewerId,
     path,
+    prefetchTargets,
   } = props;
   const sessionId = useSessionViewerSessionId();
   const managedViewerId = useId();
@@ -558,6 +574,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
           mediaType={mediaType}
           mediaSource={mediaSource}
           imageNavigation={managedNavigation}
+          prefetchTargets={prefetchTargets}
           dismissOnBack={dismissOnBack}
           managedViewerId={managedViewerId}
           ownsManagedViewer
@@ -576,6 +593,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     mediaSource,
     mediaType,
     path,
+    prefetchTargets,
     semanticFilePath,
     sessionId,
   ]);
@@ -591,6 +609,7 @@ function LocalMediaModalView({
   mediaType,
   mediaSource,
   imageNavigation,
+  prefetchTargets,
   dismissOnBack = true,
   managedViewerId,
   ownsManagedViewer = false,
@@ -613,10 +632,20 @@ function LocalMediaModalView({
   );
   const [imageToolbarHost, setImageToolbarHost] =
     useState<HTMLSpanElement | null>(null);
-  const [displayedMedia, setDisplayedMedia] =
-    useState<DisplayedLocalMedia | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const semanticFilePath = filePath === undefined ? path : filePath;
+  const prefetchRequests = useMemo(
+    () =>
+      prefetchTargets?.map((target) =>
+        mediaSlideRequest(target, "image", transport, fileScope),
+      ) ?? [],
+    [prefetchTargets, transport, fileScope],
+  );
+  const { displayedMedia, loading, error } = useMediaSlideLoader(
+    transport,
+    mediaSlideRequest({ path, mediaSource }, mediaType, transport, fileScope),
+    semanticFilePath,
+    prefetchRequests,
+  );
   const [keyboardNavigationSequence, setKeyboardNavigationSequence] =
     useState(0);
   const displayedMediaRef = useRef(displayedMedia);
@@ -626,10 +655,10 @@ function LocalMediaModalView({
   const imageNavigationRef = useRef(imageNavigation);
   imageNavigationRef.current = imageNavigation;
   const hasImageNavigation = Boolean(imageNavigation);
-  const requestedImageCount = imageNavigation?.count;
-  const requestedImageCurrent = imageNavigation?.current;
   const requestedFileName = getFileName(path);
-  const semanticFilePath = filePath === undefined ? path : filePath;
+  const displayedFileName = displayedMedia
+    ? getFileName(displayedMedia.path)
+    : requestedFileName;
   const openImageInNewTabLabel = t("fileViewerOpenImageNewTab" as never);
   const close = useCallback(() => {
     if (managedViewerId && ownsManagedViewer) {
@@ -642,98 +671,7 @@ function LocalMediaModalView({
   }, [managedViewerId]);
 
   useEffect(() => {
-    let cancelled = false;
-    let pendingObjectUrl: string | null = null;
-    let transferredObjectUrl = false;
-    setError(null);
-
-    const directUrl = directLocalPlayerUrl(
-      path,
-      mediaType,
-      mediaSource,
-      transport,
-      fileScope,
-    );
-    if (directUrl) {
-      setDisplayedMedia({
-        blob: null,
-        fileName: requestedFileName,
-        filePath: semanticFilePath,
-        mediaType,
-        path,
-        url: directUrl,
-        vector: false,
-      });
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-
-    void fetchLocalMediaBlob(path, mediaSource, "modal", transport, fileScope)
-      .then(async (blob) => {
-        if (cancelled) return;
-        pendingObjectUrl = URL.createObjectURL(blob);
-        if (mediaType === "image" && displayedMediaRef.current) {
-          await decodeImageUrl(pendingObjectUrl);
-        }
-        if (cancelled) return;
-        setDisplayedMedia({
-          blob,
-          fileName: requestedFileName,
-          filePath: semanticFilePath,
-          imageNavigation:
-            requestedImageCount !== undefined &&
-            requestedImageCurrent !== undefined
-              ? {
-                  count: requestedImageCount,
-                  current: requestedImageCurrent,
-                }
-              : undefined,
-          mediaType,
-          path,
-          url: pendingObjectUrl,
-          vector: isVectorImage(blob.type, path),
-        });
-        transferredObjectUrl = true;
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load media");
-        setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-      if (pendingObjectUrl && !transferredObjectUrl) {
-        URL.revokeObjectURL(pendingObjectUrl);
-      }
-    };
-  }, [
-    fileScope,
-    mediaSource,
-    mediaType,
-    path,
-    requestedFileName,
-    requestedImageCount,
-    requestedImageCurrent,
-    semanticFilePath,
-    transport,
-  ]);
-
-  // Only a fetched Blob's URL is this modal's to revoke.
-  const displayedObjectUrl = displayedMedia?.blob ? displayedMedia.url : null;
-  useEffect(
-    () => () => {
-      if (displayedObjectUrl) {
-        URL.revokeObjectURL(displayedObjectUrl);
-      }
-    },
-    [displayedObjectUrl],
-  );
-
-  useEffect(() => {
-    if (mediaType !== "image" || !hasImageNavigation) {
+    if (mediaType !== "image" || !hasImageNavigation || minimized) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -753,18 +691,10 @@ function LocalMediaModalView({
     };
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [hasImageNavigation, mediaType]);
+  }, [hasImageNavigation, mediaType, minimized]);
 
   const displayedImage =
     displayedMedia?.mediaType === "image" ? displayedMedia : null;
-  const displayedNavigation =
-    displayedImage?.imageNavigation && hasImageNavigation
-      ? {
-          ...displayedImage.imageNavigation,
-          onNext: () => imageNavigationRef.current?.onNext(),
-          onPrevious: () => imageNavigationRef.current?.onPrevious(),
-        }
-      : undefined;
   const imageModalActive =
     mediaType === "image" || displayedMedia?.mediaType === "image";
   const openDisplayedImage = useCallback(() => {
@@ -774,8 +704,8 @@ function LocalMediaModalView({
   }, []);
   const displayedImageBlob = displayedImage?.blob;
   const imageActions = useImageResourceActions({
-    fileName: displayedImage?.fileName ?? requestedFileName,
-    filePath: displayedImage?.filePath ?? semanticFilePath,
+    fileName: displayedFileName,
+    filePath: displayedImage ? displayedImage.filePath : semanticFilePath,
     loadBlob: displayedImageBlob
       ? () => Promise.resolve(displayedImageBlob)
       : undefined,
@@ -795,10 +725,10 @@ function LocalMediaModalView({
               title={openImageInNewTabLabel}
               onContextMenu={imageActions.handleContextMenu}
             >
-              {displayedImage.fileName}
+              {displayedFileName}
             </a>
           ) : (
-            (displayedMedia?.fileName ?? requestedFileName)
+            displayedFileName
           )
         }
         actions={
@@ -820,38 +750,41 @@ function LocalMediaModalView({
         closeOnBackspace={dismissOnBack}
         variant={imageModalActive ? "image-viewer" : undefined}
       >
-        {displayedImage ? (
-          <div className={styles.imageFrame} aria-busy={loading}>
+        {imageModalActive ? (
+          <div
+            className={`${styles.imageFrame}${managedViewerId ? ` ${styles.imageFrameManaged}` : ""}`}
+          >
             <ImageViewer
-              key={`${displayedImage.path}\0${displayedImage.url}`}
-              fileName={displayedImage.fileName}
+              fileName={displayedFileName}
+              loadingFileName={loading ? requestedFileName : undefined}
               initialNavigationChrome={
                 imageNavigationInputRef.current === "keyboard"
                   ? "position"
                   : "all"
               }
               keyboardNavigationSequence={keyboardNavigationSequence}
-              navigation={displayedNavigation}
+              navigation={imageNavigation}
               onContextMenu={imageActions.handleContextMenu}
               onNavigationInput={(input) => {
                 imageNavigationInputRef.current = input;
               }}
               toolbarHost={imageToolbarHost}
-              url={displayedImage.url}
-              vector={displayedImage.vector}
+              url={displayedImage?.url}
+              vector={displayedImage?.vector}
             />
             {error ? (
               <Banner tone="error" className={styles.imageLoadError}>
-                {error}
+                {imageNavigation
+                  ? t("imageViewerGalleryLoadFailed", {
+                      name: requestedFileName,
+                      error,
+                    })
+                  : error}
               </Banner>
             ) : null}
           </div>
         ) : (
-          <div
-            className={`${styles.modalContent}${
-              imageModalActive ? ` ${styles.imagePlaceholder}` : ""
-            }`}
-          >
+          <div className={styles.modalContent}>
             {loading && <div className={styles.loading}>Loading...</div>}
             {error && <Banner tone="error">{error}</Banner>}
             {displayedMedia?.mediaType === "video" ? (

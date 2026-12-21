@@ -30,6 +30,7 @@ import {
   fetchLocalMediaBlob,
   LocalMediaModal,
   type LocalMediaSource,
+  type MediaSlideTarget,
   useLocalFileScope,
 } from "./LocalMediaModal";
 import { LocalImageThumbnail } from "./LocalImageThumbnail";
@@ -354,7 +355,6 @@ export function AssistantTurnImageGallery({
     (candidate: TurnInlineImage, origin: "gallery" | "source") => {
       viewerOriginRef.current = origin;
       viewerReturnIdRef.current = origin === "source" ? candidate.id : null;
-      setFeaturedId(candidate.id);
       setSelectedImage(candidate);
     },
     [],
@@ -372,26 +372,25 @@ export function AssistantTurnImageGallery({
 
   const selectRelativeViewerImage = useCallback(
     (offset: number) => {
-      if (!selectedImage || candidates.length < 2) {
-        return;
-      }
-      const currentIndex = candidates.findIndex(
-        (candidate) => candidate.id === selectedImage.id,
-      );
-      if (currentIndex < 0) {
-        return;
-      }
-      const nextIndex =
-        (currentIndex + offset + candidates.length) % candidates.length;
-      const nextCandidate = candidates[nextIndex];
-      if (!nextCandidate) {
-        return;
-      }
-      setFeaturedId(nextCandidate.id);
-      setSelectedImage(nextCandidate);
+      setSelectedImage((current) => {
+        if (!current || candidates.length < 2) return current;
+        const index = candidates.findIndex(
+          (candidate) => candidate.id === current.id,
+        );
+        if (index < 0) return current;
+        return (
+          candidates[
+            (index + offset + candidates.length) % candidates.length
+          ] ?? current
+        );
+      });
     },
-    [candidates, selectedImage],
+    [candidates],
   );
+
+  useEffect(() => {
+    if (selectedImage) setFeaturedId(selectedImage.id);
+  }, [selectedImage]);
 
   const closeViewer = useCallback(() => {
     const selectedId = selectedImage?.id ?? null;
@@ -424,6 +423,16 @@ export function AssistantTurnImageGallery({
   const selectedImageIndex = selectedImage
     ? candidates.findIndex((candidate) => candidate.id === selectedImage.id)
     : -1;
+  const prefetchTargets = useMemo(() => {
+    if (selectedImageIndex < 0 || candidates.length < 2) return undefined;
+    return [1, -1].flatMap((step): MediaSlideTarget[] => {
+      const candidate =
+        candidates[
+          (selectedImageIndex + step + candidates.length) % candidates.length
+        ];
+      return candidate ? [{ path: candidate.path, mediaSource }] : [];
+    });
+  }, [candidates, mediaSource, selectedImageIndex]);
   const imageNavigation =
     selectedImageIndex >= 0 && candidates.length > 1
       ? {
@@ -721,6 +730,7 @@ export function AssistantTurnImageGallery({
             mediaType="image"
             mediaSource={mediaSource}
             imageNavigation={imageNavigation}
+            prefetchTargets={prefetchTargets}
             onClose={closeViewer}
           />
         ) : null}

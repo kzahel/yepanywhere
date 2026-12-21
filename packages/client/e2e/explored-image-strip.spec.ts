@@ -40,6 +40,11 @@ test("grouped image reads show thumbnails that open the viewer", async ({
   await page.setViewportSize({ width: 1000, height: 600 });
   await openExploredGroup(page, baseURL);
 
+  await page.getByRole("button", { name: "diagram.png", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("img", { name: "diagram.png" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
   const toggle = page.getByRole("button", { name: "2 images" });
   await expect(toggle).toBeVisible();
   await toggle.click();
@@ -57,15 +62,80 @@ test("grouped image reads show thumbnails that open the viewer", async ({
       )
       .toBeGreaterThan(0);
   }
-  await recordUiCapture(page, "explored-image-strip-desktop");
-
-  await thumbnails.first().click();
-  await expect(page.locator("[data-modal-image-viewer]")).toHaveCount(1, {
-    timeout: 10000,
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    // The fixture's 512px badge is the incoming image. Hold its real decode
+    // at publication so this test can step while the replacement is pending.
+    const badgeGate = new Promise<void>((resolve) => {
+      window.addEventListener(
+        "release-badge-decode",
+        () => {
+          HTMLImageElement.prototype.decode = decode;
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      if (this.naturalWidth === 512) await badgeGate;
+    };
   });
-  await page.keyboard.press("Escape");
+  const releaseBadge = () =>
+    page.evaluate(() =>
+      window.dispatchEvent(new Event("release-badge-decode")),
+    );
 
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expect(thumbnails).toHaveCount(2);
-  await recordUiCapture(page, "explored-image-strip-phone");
+  try {
+    await thumbnails.first().click();
+    const outgoing = dialog.getByRole("img", { name: "diagram.png" });
+    await expect(outgoing).toBeVisible();
+    await dialog.getByRole("button", { name: "Next image" }).click();
+    const loading = dialog.getByText("2 of 2 · Loading badge.png…");
+    await expect(loading).toBeVisible();
+    await expect(outgoing).toBeVisible();
+
+    await page.keyboard.press("ArrowLeft");
+    await expect(dialog.getByText("1 of 2", { exact: true })).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(loading).toBeVisible();
+    await expect(outgoing).toBeVisible();
+    const controller = page.getByRole("group", {
+      name: /File viewer: .*badge\.png/,
+    });
+    const expectStatusAboveController = async () => {
+      await expect
+        .poll(async () => {
+          const [statusBox, controllerBox] = await Promise.all([
+            loading.boundingBox(),
+            controller.boundingBox(),
+          ]);
+          return (
+            !!statusBox &&
+            !!controllerBox &&
+            statusBox.y + statusBox.height <= controllerBox.y
+          );
+        })
+        .toBe(true);
+    };
+    await expectStatusAboveController();
+    await recordUiCapture(page, "slideshow-loading-desktop");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(loading).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Next image" }),
+    ).toBeVisible();
+    await expectStatusAboveController();
+    await recordUiCapture(page, "slideshow-loading-phone");
+
+    await releaseBadge();
+    await expect(dialog.getByRole("img", { name: "badge.png" })).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(outgoing).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(dialog.getByRole("img", { name: "badge.png" })).toBeVisible();
+  } finally {
+    await releaseBadge();
+  }
 });

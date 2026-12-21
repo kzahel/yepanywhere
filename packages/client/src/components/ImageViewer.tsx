@@ -5,6 +5,7 @@ import {
   type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -12,6 +13,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 import { buttonClassName, IconButton } from "./ui/Button";
 import { SegmentedControl } from "./ui/SegmentedControl";
+import { Spinner } from "./ui/Spinner";
 import styles from "./ImageViewer.module.css";
 
 interface ImageDimensions {
@@ -87,6 +89,7 @@ export function ImageViewer({
   fileName,
   initialNavigationChrome = "all",
   keyboardNavigationSequence = 0,
+  loadingFileName,
   navigation,
   onContextMenu,
   onNavigationInput,
@@ -97,11 +100,12 @@ export function ImageViewer({
   fileName: string;
   initialNavigationChrome?: "all" | "position";
   keyboardNavigationSequence?: number;
+  loadingFileName?: string;
   navigation?: ImageViewerNavigation;
   onContextMenu?: (event: ReactMouseEvent<Element>) => void;
   onNavigationInput?: (input: ImageViewerNavigationInput) => void;
   toolbarHost?: HTMLElement | null;
-  url: string;
+  url?: string;
   /**
    * Vector sources have no pixel grid to preserve, so "Fit" may enlarge them to
    * the stage. Raster sources stay shrink-only: scaling one past its natural
@@ -110,6 +114,7 @@ export function ImageViewer({
   vector?: boolean;
 }) {
   const { t } = useI18n();
+  const imageRef = useRef<HTMLImageElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<
@@ -133,6 +138,7 @@ export function ImageViewer({
   const navigationFocusWithinRef = useRef(false);
   const navigationHideTimerRef = useRef<number | null>(null);
   const keyboardNavigationSequenceRef = useRef(keyboardNavigationSequence);
+  const loading = loadingFileName !== undefined;
   const [dimensions, setDimensions] = useState<ImageDimensions | null>(null);
   const [viewMode, setViewMode] = useState<ImageViewMode>("fit");
   const [scale, setScale] = useState(1);
@@ -180,12 +186,13 @@ export function ImageViewer({
       setNavigationChrome("hidden");
       return;
     }
-    revealNavigationChrome(initialNavigationChrome);
+    if (!loading) revealNavigationChrome(initialNavigationChrome);
     return clearNavigationHideTimer;
   }, [
     clearNavigationHideTimer,
     hasNavigation,
     initialNavigationChrome,
+    loading,
     revealNavigationChrome,
   ]);
 
@@ -196,6 +203,23 @@ export function ImageViewer({
     keyboardNavigationSequenceRef.current = keyboardNavigationSequence;
     revealNavigationChrome("position");
   }, [keyboardNavigationSequence, revealNavigationChrome]);
+
+  useLayoutEffect(() => {
+    const image = imageRef.current;
+    setDimensions(
+      url && image?.complete && image.naturalWidth > 0
+        ? { height: image.naturalHeight, width: image.naturalWidth }
+        : null,
+    );
+    setScale(1);
+    setViewMode("fit");
+    pointersRef.current.clear();
+    gestureRef.current = null;
+    if (stageRef.current) {
+      stageRef.current.scrollLeft = 0;
+      stageRef.current.scrollTop = 0;
+    }
+  }, [url]);
 
   const getFitScale = useCallback(() => {
     const stage = stageRef.current;
@@ -439,7 +463,7 @@ export function ImageViewer({
       } satisfies CSSProperties)
     : undefined;
   const zoomLabel = `${Math.round(getCurrentScale() * 100)}%`;
-  const toolbar = (
+  const toolbar = url ? (
     <div
       className={cx(
         styles.toolbar,
@@ -490,13 +514,25 @@ export function ImageViewer({
         {t("fileViewerDownload" as never)}
       </a>
     </div>
-  );
+  ) : null;
+
+  const position = navigation
+    ? t("imageViewerGalleryPosition", {
+        count: navigation.count,
+        current: navigation.current,
+      })
+    : null;
+  const status = loading
+    ? position
+      ? t("imageViewerGalleryLoading", { position, name: loadingFileName })
+      : t("inlineImageLoading")
+    : position;
 
   return (
     <div
       className={cx(
         styles.viewer,
-        navigation && styles.hasNavigation,
+        (navigation || loading) && styles.hasStatus,
         toolbarHost !== undefined && styles.toolbarPortaled,
       )}
     >
@@ -525,20 +561,23 @@ export function ImageViewer({
         >
           <div className={styles.canvas} style={canvasStyle}>
             <div className={cx(styles.surface, VIEW_MODE_CLASS[viewMode])}>
-              <img
-                className={cx(styles.image, vector && styles.vector)}
-                src={url}
-                alt={fileName}
-                draggable={false}
-                onContextMenu={onContextMenu}
-                style={imageStyle}
-                onLoad={(event) => {
-                  setDimensions({
-                    height: event.currentTarget.naturalHeight,
-                    width: event.currentTarget.naturalWidth,
-                  });
-                }}
-              />
+              {url ? (
+                <img
+                  ref={imageRef}
+                  className={cx(styles.image, vector && styles.vector)}
+                  src={url}
+                  alt={fileName}
+                  draggable={false}
+                  onContextMenu={onContextMenu}
+                  style={imageStyle}
+                  onLoad={(event) => {
+                    setDimensions({
+                      height: event.currentTarget.naturalHeight,
+                      width: event.currentTarget.naturalWidth,
+                    });
+                  }}
+                />
+              ) : null}
             </div>
           </div>
         </div>
@@ -546,7 +585,7 @@ export function ImageViewer({
           <div
             className={cx(
               styles.navigation,
-              NAVIGATION_CHROME_CLASS[navigationChrome],
+              NAVIGATION_CHROME_CLASS[loading ? "all" : navigationChrome],
             )}
             role="group"
             aria-label={t("imageViewerGalleryNavigation")}
@@ -596,18 +635,17 @@ export function ImageViewer({
           </div>
         ) : null}
       </div>
-      {navigation ? (
+      {status ? (
         <output
           className={cx(
             styles.position,
-            POSITION_CHROME_CLASS[navigationChrome],
+            POSITION_CHROME_CLASS[loading ? "all" : navigationChrome],
           )}
           aria-live="polite"
+          title={status}
         >
-          {t("imageViewerGalleryPosition", {
-            count: navigation.count,
-            current: navigation.current,
-          })}
+          {loading && <Spinner size="small" />}
+          <span className={styles.statusText}>{status}</span>
         </output>
       ) : null}
     </div>

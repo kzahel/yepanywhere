@@ -76,6 +76,10 @@ describe("public share attachments", () => {
       relayUsername: "owner",
       path: `/public-api/shares/public-secret/files/raw?${new URLSearchParams({ path: attachmentPath, viewerId: "viewer-123" })}`,
     });
+    expect(fetchPublicShareBlobViaRelay).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("toolbar", { name: "Image view controls" }),
+    ).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:shared-attachment");

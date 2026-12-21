@@ -4439,6 +4439,8 @@
   "imageViewerClose": "Close image viewer",
   "imageViewerCloseImage": "Close viewer and return from {name}",
   "imageViewerGalleryNavigation": "Gallery image navigation",
+  "imageViewerGalleryLoadFailed": "Could not load {name}. {error}",
+  "imageViewerGalleryLoading": "{position} · Loading {name}…",
   "imageViewerGalleryPosition": "{current} of {count}",
   "imageViewerPrevious": "Previous image",
   "imageViewerNext": "Next image",

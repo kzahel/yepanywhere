@@ -1,17 +1,20 @@
 import mediaStyles from "../LocalMediaLink.module.css";
-import type { ToolResultMedia } from "@yep-anywhere/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../../hooks/useInlineMedia";
 import { useI18n } from "../../i18n";
 import type { ExplorationParent } from "../../lib/sessionDetail/explorationProjection";
+import {
+  getStoredImageMediaId,
+  sessionImageSource,
+} from "../../lib/sessionImageSource";
 import { getPathBasename } from "../../lib/text";
 import { LocalImageThumbnail } from "../LocalImageThumbnail";
 import {
   fetchLocalMediaBlob,
   LocalMediaModal,
-  type LocalMediaSource,
+  type MediaSlideTarget,
   useLocalFileScope,
 } from "../LocalMediaModal";
 import { IconButton } from "../ui/Button";
@@ -27,38 +30,6 @@ export interface ExploredImage {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function storedImageMediaId(
-  media: readonly ToolResultMedia[] | undefined,
-): string | undefined {
-  for (const entry of media ?? []) {
-    if (entry.state === "stored" && entry.mimeType.startsWith("image/")) {
-      return entry.id;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Where an image's bytes come from. The stored copy is served by the session's
- * own media route, which anyone who may read the session may use, and it is
- * the image the model saw even when the file has since changed, moved, or only
- * ever existed in a sandbox's private scratch space. The host-path read is the
- * fallback for a read the server kept no copy of.
- */
-function useExploredImageSource(
-  image: ExploredImage | null,
-): LocalMediaSource | undefined {
-  const session = useOptionalSessionMetadata();
-  const projectId = session?.projectId;
-  const sessionId = session?.sessionId;
-  const mediaId = image?.mediaId;
-  return useMemo(() => {
-    if (!mediaId || !projectId || !sessionId) return undefined;
-    const apiPath = `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(mediaId)}`;
-    return { buildApiPath: () => apiPath };
-  }, [mediaId, projectId, sessionId]);
 }
 
 function imagePathForTool(input: unknown, structured: unknown): string | null {
@@ -90,7 +61,7 @@ export function collectExploredImages(
     if (!isImageResult) continue;
     const path = imagePathForTool(parent.item.toolInput, structured);
     if (!path) continue;
-    const mediaId = storedImageMediaId(parent.item.toolResult?.media);
+    const mediaId = getStoredImageMediaId(parent.item.toolResult?.media);
     const seen = byPath.get(path);
     if (seen) {
       // One entry per path, showing the latest bytes read from it.
@@ -118,7 +89,13 @@ function ExploredImageThumbnail({
 }) {
   const transport = useCurrentSourceRuntime().transport;
   const fileScope = useLocalFileScope();
-  const source = useExploredImageSource(image);
+  const session = useOptionalSessionMetadata();
+  const projectId = session?.projectId;
+  const sessionId = session?.sessionId;
+  const source = useMemo(
+    () => sessionImageSource(projectId, sessionId, image.mediaId),
+    [image.mediaId, projectId, sessionId],
+  );
   const loadBlob = useCallback(
     () =>
       fetchLocalMediaBlob(image.path, source, "inline", transport, fileScope),
@@ -154,7 +131,32 @@ export function ExploredImageStrip({
   const expanded = override ?? inlineMediaExpandedByDefault;
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const open = openIndex === null ? null : (images[openIndex] ?? null);
-  const openSource = useExploredImageSource(open);
+  const session = useOptionalSessionMetadata();
+  const projectId = session?.projectId;
+  const sessionId = session?.sessionId;
+  const openMediaId = open?.mediaId;
+  const openSource = useMemo(
+    () => sessionImageSource(projectId, sessionId, openMediaId),
+    [openMediaId, projectId, sessionId],
+  );
+  const prefetchTargets = useMemo(() => {
+    if (openIndex === null || images.length < 2) return undefined;
+    return [1, -1].flatMap((step): MediaSlideTarget[] => {
+      const image = images[(openIndex + step + images.length) % images.length];
+      return image
+        ? [
+            {
+              path: image.path,
+              mediaSource: sessionImageSource(
+                projectId,
+                sessionId,
+                image.mediaId,
+              ),
+            },
+          ]
+        : [];
+    });
+  }, [images, openIndex, projectId, sessionId]);
   const label = t(
     images.length === 1 ? "exploredImagesOne" : "exploredImagesMany",
     { count: images.length },
@@ -190,6 +192,7 @@ export function ExploredImageStrip({
           path={open.path}
           mediaType="image"
           mediaSource={openSource}
+          prefetchTargets={prefetchTargets}
           imageNavigation={
             images.length > 1 && openIndex !== null
               ? {

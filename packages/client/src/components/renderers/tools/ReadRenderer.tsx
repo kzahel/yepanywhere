@@ -15,6 +15,7 @@ import {
 } from "react";
 import type { ZodError } from "zod";
 import { useSchemaValidationContext } from "../../../contexts/SchemaValidationContext";
+import { usePublicShareContext } from "../../../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../../../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../../../contexts/SourceRuntimeContext";
 import { useI18n } from "../../../i18n";
@@ -24,7 +25,16 @@ import { useRemoteImage } from "../../../hooks/useRemoteImage";
 import { useTextTooltipAttributes } from "../../../hooks/useTooltipAppearance";
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { useScrollPreservingToggle } from "../../../lib/scrollAnchor";
-import { getPathBasename, makeDisplayPath } from "../../../lib/text";
+import { fetchPublicShareRawFileBlob } from "../../../lib/publicShareFiles";
+import {
+  getStoredImageMediaId,
+  sessionImageSource,
+} from "../../../lib/sessionImageSource";
+import {
+  getPathBasename,
+  getProjectRelativePath,
+  makeDisplayPath,
+} from "../../../lib/text";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import {
   FILE_MARKDOWN_PREVIEW_BASE_DENSITY,
@@ -39,6 +49,8 @@ import {
 } from "../../LocalMediaModal";
 import { SchemaWarning } from "../../SchemaWarning";
 import { ShikiHtml } from "../../ShikiHtml";
+import { FilePathCopyButton } from "../../FilePathLink";
+import { FilePathDisplay } from "../../ui/FilePathDisplay";
 import { SessionFilePathLink } from "../../SessionFilePathLink";
 import {
   FixedFontMathToggle,
@@ -486,9 +498,145 @@ function blobFromBase64(base64: string, type: string): Blob {
   return new Blob([bytes], { type });
 }
 
-/**
- * Image file result - renders as img tag
- */
+function useReadImageViewer(
+  file: ImageFile,
+  filePath: string | undefined,
+  mediaId: string | undefined,
+) {
+  const meta = useOptionalSessionMetadata();
+  const publicShare = usePublicShareContext();
+  const projectId = meta?.projectId;
+  const sessionId = meta?.sessionId;
+  const transport = useCurrentSourceRuntime().transport;
+  const fileScope = useLocalFileScope();
+  const [modalOpen, setModalOpen] = useState(false);
+  const openViewer = useCallback(() => setModalOpen(true), []);
+  const sessionSource = useMemo(
+    () =>
+      publicShare
+        ? undefined
+        : sessionImageSource(projectId, sessionId, mediaId),
+    [mediaId, projectId, publicShare, sessionId],
+  );
+  const inlineBase64 = sessionSource ? undefined : file.base64;
+  const loadProvidedBlob = useCallback(async () => {
+    if (inlineBase64) return blobFromBase64(inlineBase64, file.type);
+    if (publicShare && filePath) {
+      return fetchPublicShareRawFileBlob(publicShare, null, filePath);
+    }
+    throw new Error("Read image result carries neither bytes nor a file path");
+  }, [file.type, filePath, inlineBase64, publicShare]);
+  const mediaSource = useMemo<LocalMediaSource | undefined>(
+    () =>
+      sessionSource ??
+      (inlineBase64 || publicShare || !filePath
+        ? { fetchBlob: loadProvidedBlob }
+        : undefined),
+    [filePath, inlineBase64, loadProvidedBlob, publicShare, sessionSource],
+  );
+  const fileName = filePath ? getFileName(filePath) : "image";
+  const path = filePath ?? fileName;
+  const loadBlob = useCallback(
+    () =>
+      fetchLocalMediaBlob(path, mediaSource, "inline", transport, fileScope),
+    [fileScope, mediaSource, path, transport],
+  );
+  const imageActions = useImageResourceActions({
+    fileName,
+    filePath,
+    loadBlob,
+    onOpen: openViewer,
+  });
+
+  return {
+    fileName,
+    inlineBase64,
+    loadBlob,
+    openViewer,
+    onContextMenu: imageActions.handleContextMenu,
+    viewer: (
+      <>
+        {modalOpen && (
+          <LocalMediaModal
+            path={path}
+            filePath={filePath ?? null}
+            mediaType="image"
+            mediaSource={mediaSource}
+            onClose={() => setModalOpen(false)}
+          />
+        )}
+        {imageActions.contextMenuElement}
+      </>
+    ),
+  };
+}
+
+function ReadImagePath({
+  displayPath,
+  filePath,
+  onContextMenu,
+  openViewer,
+}: {
+  displayPath: string;
+  filePath: string;
+  onContextMenu: ReturnType<typeof useReadImageViewer>["onContextMenu"];
+  openViewer: () => void;
+}) {
+  const meta = useOptionalSessionMetadata();
+  return (
+    <>
+      <Button
+        variant="link"
+        aria-label={displayPath}
+        onClick={openViewer}
+        onContextMenu={onContextMenu}
+        title={filePath}
+      >
+        <span className={pathStyles.filePathLinkName} data-file-path-link-name>
+          <FilePathDisplay displayPath={displayPath} />
+        </span>
+      </Button>
+      <FilePathCopyButton
+        filePath={
+          getProjectRelativePath(filePath, meta?.projectPath) ?? filePath
+        }
+      />
+    </>
+  );
+}
+
+function ReadImageSummary({
+  children,
+  file,
+  filePath,
+  displayPath,
+  mediaId,
+}: {
+  children: ReactNode;
+  file: ImageFile;
+  filePath: string;
+  displayPath: string;
+  mediaId?: string;
+}) {
+  const { openViewer, onContextMenu, viewer } = useReadImageViewer(
+    file,
+    filePath,
+    mediaId,
+  );
+  return (
+    <span className={pathStyles.fileLinkLabel} data-file-link-label>
+      <ReadImagePath
+        displayPath={displayPath}
+        filePath={filePath}
+        openViewer={openViewer}
+        onContextMenu={onContextMenu}
+      />
+      {children}
+      {viewer}
+    </span>
+  );
+}
+
 function ImageFileResult({
   file,
   filePath,
@@ -506,41 +654,17 @@ function ImageFileResult({
   const hasDimensions =
     dimensions?.originalWidth != null && dimensions?.originalHeight != null;
 
-  // Respect the "Expand Inline Media by Default" appearance setting. Like the
-  // markdown/transcript media previews, start collapsed unless the user opts in,
-  // and let the setting drive expansion until the user toggles this preview.
   const { inlineMediaExpandedByDefault } = useInlineMedia();
   const [override, setOverride] = useState<boolean | null>(null);
   const expanded = override ?? inlineMediaExpandedByDefault;
-  const [modalOpen, setModalOpen] = useState(false);
-  const transport = useCurrentSourceRuntime().transport;
-  const fileScope = useLocalFileScope();
-  // Provider bytes survive only until YA materializes tool-result media, after
-  // which the result carries metadata and a path. Read the file back for those
-  // rows rather than showing a broken preview.
-  const inlineBase64 = file.base64;
-  const loadBlob = useCallback(async () => {
-    if (inlineBase64) return blobFromBase64(inlineBase64, file.type);
-    if (filePath) {
-      return fetchLocalMediaBlob(
-        filePath,
-        undefined,
-        "inline",
-        transport,
-        fileScope,
-      );
-    }
-    throw new Error("Read image result carries neither bytes nor a file path");
-  }, [file.type, filePath, inlineBase64, transport, fileScope]);
-  const mediaSource = useMemo<LocalMediaSource | undefined>(
-    () =>
-      inlineBase64
-        ? { buildApiPath: () => "inline-read-image", fetchBlob: loadBlob }
-        : undefined,
-    [inlineBase64, loadBlob],
-  );
-  // Bytes already in hand render without a fetch; a materialized result reads
-  // its file back through the shared image loader.
+  const {
+    fileName,
+    inlineBase64,
+    loadBlob,
+    openViewer,
+    onContextMenu,
+    viewer,
+  } = useReadImageViewer(file, filePath, undefined);
   const inlineDataUrl = inlineBase64
     ? `data:${file.type};base64,${inlineBase64}`
     : null;
@@ -550,14 +674,6 @@ function ImageFileResult({
     loadBlob,
   );
   const previewUrl = inlineDataUrl ?? fetchedPreviewUrl;
-  const openViewer = useCallback(() => setModalOpen(true), []);
-  const fileName = filePath ? getFileName(filePath) : "image";
-  const imageActions = useImageResourceActions({
-    fileName,
-    filePath,
-    loadBlob,
-    onOpen: openViewer,
-  });
 
   return (
     <div className={styles.readImageResult} data-read-image-result>
@@ -575,9 +691,11 @@ function ImageFileResult({
         </IconButton>
         {filePath && displayPath ? (
           <span className={pathStyles.fileRangeInline} data-file-range-inline>
-            <SessionFilePathLink
+            <ReadImagePath
               displayPath={displayPath}
               filePath={filePath}
+              openViewer={openViewer}
+              onContextMenu={onContextMenu}
             />
           </span>
         ) : (
@@ -606,7 +724,7 @@ function ImageFileResult({
             className={styles.imagePreviewButton}
             aria-label={`Open ${fileName}`}
             onClick={openViewer}
-            onContextMenu={imageActions.handleContextMenu}
+            onContextMenu={onContextMenu}
           >
             <img
               className={styles.readImage}
@@ -627,16 +745,7 @@ function ImageFileResult({
               : t("inlineImageLoading")}
           </span>
         ))}
-      {modalOpen ? (
-        <LocalMediaModal
-          path={inlineBase64 ? fileName : (filePath ?? fileName)}
-          filePath={filePath ?? null}
-          mediaType="image"
-          mediaSource={mediaSource}
-          onClose={() => setModalOpen(false)}
-        />
-      ) : null}
-      {imageActions.contextMenuElement}
+      {viewer}
     </div>
   );
 }
@@ -846,10 +955,12 @@ function ReadInteractiveSummary({
   input,
   result,
   isError,
+  mediaId,
 }: {
   input: ReadInput;
   result: ReadResultWithAugment | undefined;
   isError: boolean;
+  mediaId?: string;
 }) {
   const { enabled, reportValidationError, isToolIgnored } =
     useSchemaValidationContext();
@@ -918,7 +1029,12 @@ function ReadInteractiveSummary({
 
   if (result.type === "image") {
     return (
-      <ReadFilePathSummary displayPath={displayPath} filePath={input.file_path}>
+      <ReadImageSummary
+        displayPath={displayPath}
+        filePath={input.file_path}
+        file={result.file}
+        mediaId={mediaId}
+      >
         <span
           className={pathStyles.fileLineCountInline}
           data-file-line-count-inline
@@ -928,7 +1044,7 @@ function ReadInteractiveSummary({
         {showValidationWarning && validationErrors && (
           <SchemaWarning toolName="Read" errors={validationErrors} />
         )}
-      </ReadFilePathSummary>
+      </ReadImageSummary>
     );
   }
 
@@ -1025,9 +1141,14 @@ export const readRenderer = defineTool(toolDisplayContracts.Read, {
     return r.file.numLines <= 0 ? "0 lines" : getFileName(r.file.filePath);
   },
 
-  renderInteractiveSummary(input, result, isError, _context) {
+  renderInteractiveSummary(input, result, isError, context) {
     return (
-      <ReadInteractiveSummary input={input} result={result} isError={isError} />
+      <ReadInteractiveSummary
+        input={input}
+        result={result}
+        isError={isError}
+        mediaId={getStoredImageMediaId(context.toolResultMedia)}
+      />
     );
   },
 });

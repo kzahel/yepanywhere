@@ -178,7 +178,7 @@ export interface SourceTransport {
   fetch<T>(path: string, init?: RequestInit): Promise<T>;
   /** Response body and available headers; a 304 is returned without a body. */
   fetchResponse(path: string, init?: RequestInit): Promise<Response>;
-  fetchBlob(path: string): Promise<Blob>;
+  fetchBlob(path: string, signal?: AbortSignal): Promise<Blob>;
   /**
    * GET a file body as a Response whose body streams in as it arrives.
    * Present only where the backing connection can stream; rejects for an

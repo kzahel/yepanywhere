@@ -2,7 +2,14 @@ import itemStyles from "../RenderItemComponent.module.css";
 import styles from "./ExploredToolGroup.module.css";
 import timelineStyles from "../TranscriptTimeline.module.css";
 import rowsStyles from "./ToolCallRow.module.css";
-import { type CSSProperties, memo, useId, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRememberedDisclosureState } from "../../contexts/RememberedDisclosureStateContext";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import { useI18n } from "../../i18n";
@@ -76,6 +83,7 @@ function renderEntrySummary(
     isStreaming: item.status === "pending",
     theme: "dark",
     toolUseId: item.id,
+    toolResultMedia: item.toolResult?.media,
     provider: sessionProvider,
     projectPath,
   };
@@ -180,7 +188,10 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
     ? t("explorationCollapse")
     : t("explorationExpand");
   const rawParents = projection.parents.filter(parentNeedsRawDetails);
-  const exploredImages = collectExploredImages(projection.parents);
+  const exploredImages = useMemo(
+    () => collectExploredImages(projection.parents),
+    [projection.parents],
+  );
   const bodyId = `${accessibilityId}-body`;
   const intrinsicHeight = estimateExplorationGroupHeightPx({
     detailRowCount: rawParents.length,

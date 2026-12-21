@@ -6,7 +6,7 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-.viewer.hasNavigation {
+.viewer.hasStatus {
   grid-template-rows: auto minmax(0, 1fr) 1.75rem;
 }
 
@@ -14,7 +14,7 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
-.viewer.hasNavigation.toolbarPortaled {
+.viewer.hasStatus.toolbarPortaled {
   grid-template-rows: minmax(0, 1fr) 1.75rem;
 }
 
@@ -121,10 +121,13 @@
 }
 
 .position {
-  display: grid;
+  display: flex;
   min-width: 0;
   min-height: 1.75rem;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--font-size-base);
@@ -139,6 +142,12 @@
 
 .position.hidden {
   opacity: 0;
+}
+
+.statusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .canvas {

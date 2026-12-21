@@ -31,7 +31,7 @@ export function useRemoteImage(
   enabled = true,
   fetchBlob?: (apiPath: string) => Promise<Blob>,
 ): RemoteImageResult {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [image, setImage] = useState<{ url: string; blob: Blob } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,14 +51,14 @@ export function useRemoteImage(
 
     if (!apiPath || !enabled) {
       revokeCurrentBlobUrl();
-      setBlobUrl(null);
+      setImage(null);
       setError(null);
       return;
     }
 
     if (sameOriginUrls) {
       revokeCurrentBlobUrl();
-      setBlobUrl(null);
+      setImage(null);
       setLoading(false);
       setError(null);
       return;
@@ -69,7 +69,7 @@ export function useRemoteImage(
     setError(null);
 
     revokeCurrentBlobUrl();
-    setBlobUrl(null);
+    setImage(null);
 
     const request = fetchBlob
       ? fetchBlob(apiPath)
@@ -79,7 +79,7 @@ export function useRemoteImage(
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
         blobUrlRef.current = url;
-        setBlobUrl(url);
+        setImage({ url, blob });
         setLoading(false);
       })
       .catch((err) => {
@@ -104,7 +104,7 @@ export function useRemoteImage(
     return { url: apiPath, loading: false, error: null };
   }
 
-  return { url: blobUrl, loading, error };
+  return { url: image?.url ?? null, blob: image?.blob, loading, error };
 }
 
 /**

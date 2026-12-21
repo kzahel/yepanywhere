@@ -1,4 +1,7 @@
-import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
+import type {
+  ProjectPathLinkTarget,
+  ToolResultMedia,
+} from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 
 /**
@@ -36,6 +39,7 @@ export interface RenderContext {
   getToolUse?: (id: string) => { name: string; input: unknown } | undefined;
   /** Structured tool result data (from message.toolUseResult) */
   toolUseResult?: unknown;
+  toolResultMedia?: readonly ToolResultMedia[];
   /** Whether thinking blocks are expanded (shared state) */
   thinkingExpanded?: boolean;
   /** Toggle thinking blocks expanded state */

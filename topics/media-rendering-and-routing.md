@@ -201,7 +201,9 @@ than stat-validated because their HTML also depends on the running renderer,
 not only on source-file metadata. Relay fetches continue to request the source
 server on every access; the relay protocol does not maintain a browser HTTP
 cache. Opaque transient session-media handles remain `no-store`, while
-content-addressed preserved media may remain explicitly immutable.
+content-addressed preserved media may remain explicitly immutable. An open
+slideshow reuses the loaded bytes while it retains a slide. Closing the modal
+releases that cache, so reopening a mutable path revalidates it.
 
 ## Where media appears in the UI
 
@@ -257,7 +259,7 @@ and the route it pulls from.
 ### Modals opened by clicking a link
 
 - **File viewer modal (tool-result filename links)** — click a filename in a
-  `Read`/`Edit`/`Grep`/`Write` row and a modal opens showing the file: code with
+  text `Read` or an `Edit`/`Grep`/`Write` row and a modal opens showing the file: code with
   highlighting, a Markdown preview, or — for images — the picture in the modal
   body. `SessionFilePathLink` → `FilePathLink` → `FileViewer` (in
   `FileViewerModal`). Routes: `/api/projects/:id/files` (metadata) and
@@ -279,6 +281,14 @@ and the route it pulls from.
   an inline `<audio>` player, and the modal plays it. Like video, a direct
   transport hands the player the range-seekable server URL rather than a
   `Blob`. Audio is never an image-gallery candidate.
+- **Image Read results and image attachments** — the filename in a grouped
+  or standalone image `Read` result opens the same image viewer as an expanded
+  preview. Grouped reads use the stored session media handle when present.
+  Legacy inline bytes and the scoped local-image route cover reads without one.
+  Image filenames retain image resource actions on right-click. An image
+  attachment opens with fit, zoom, download, and image actions using the
+  full-size cached upload or the applicable upload, local-file, or public-share
+  route. Persisted session attachments can park and restore the viewer.
 - **Local file modal (rendered-text file links without project context)** —
   click a non-media local file link on a surface with no active project; a modal
   renders text/JSON/log inline, PDFs from a blob URL, and an explicitly selected
@@ -676,6 +686,24 @@ generic **+ Gallery** action opens it at the last featured image, or the first
 source image when none has yet been featured, and becomes **− Gallery** while
 open. With the gallery setting disabled, manual and automatic per-image
 expansion retain their ordinary full inline presentation.
+
+### Slideshow loading and caching
+
+Compact turn galleries and explored image strips wrap at either end of the
+image list. Buttons and arrow keys advance from the requested position,
+including while a slide is still loading. The bottom status shows that
+position and the incoming filename while the outgoing image remains visible.
+Image actions still apply to the displayed image. A failed slide leaves the
+previous image and its actions available, identifies the failed filename,
+and keeps navigation usable.
+
+The modal retains up to 16 slides and 64 MiB of source blobs in a per-viewer
+least-recently-used cache. A slide larger than the byte budget is displayable
+while selected. After the active slide has loaded and decoded, its immediate
+neighbors can prefetch and share the same request if selected during loading.
+Superseded requests are canceled where supported, and late responses cannot
+replace the selected slide. Closing the modal releases its object URLs and
+retires pending work.
 
 ### Proposed: galleries for adjacent image-producing activities
 
