@@ -827,6 +827,9 @@ export async function readLocatedMedia(
   const inline = locator.inline;
   if (
     !inline ||
+    !Number.isSafeInteger(locator.offset) ||
+    locator.offset < 0 ||
+    !Number.isSafeInteger(locator.byteLength) ||
     locator.byteLength < 1 ||
     locator.byteLength > MAX_MEDIA_RECORD_BYTES
   )
@@ -835,7 +838,7 @@ export async function readLocatedMedia(
   const handle = await open(locator.path, "r");
   try {
     const stats = await handle.stat();
-    if (!stats.isFile() || locator.offset + locator.byteLength > stats.size)
+    if (!stats.isFile() || locator.byteLength > stats.size - locator.offset)
       return;
     const line = Buffer.allocUnsafe(locator.byteLength);
     let filled = 0;
@@ -859,7 +862,7 @@ export async function readLocatedMedia(
         .filter((block) => block?.type === "tool_result");
       if (results.length) {
         const index = results.findIndex(
-          (block) => block?.tool_use_id === inline.toolCallId,
+          (block) => smallString(block?.tool_use_id) === inline.toolCallId,
         );
         if (index < 0) return;
         if (index === 0) resultCandidates(message?.toolUseResult, candidates);

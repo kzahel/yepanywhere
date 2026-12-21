@@ -968,7 +968,8 @@ authorized scope before pagination. Bytes and native transcript locations
 stay out of the feed.
 
 Session view grants and session ownership govern both list and item requests.
-A path read also follows the authenticated session's file-access scope.
+A path read follows the session's file-access scope and uses the resolved
+file's image or video extension to determine its content type.
 Managed attachments use their exact session's upload roots. Tool-result
 handles use their existing store, with an indexed native byte range as the
 fallback for supported inline formats. Disk originals support byte ranges.

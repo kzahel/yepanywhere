@@ -24,6 +24,24 @@ import { createMediaGalleryRoutes } from "../../src/routes/media-gallery.js";
 import { createSessionPathScopeResolver } from "../../src/routes/session-path-scope.js";
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 
+import { createApp } from "../setup/create-app.js";
+
+it("serves the media feed from an embedded app with auth services absent", async () => {
+  const instance = createApp({ getCatalogFamilies: () => [] });
+  try {
+    const response = await instance.app.request("/api/media", {
+      headers: { "X-Yep-Anywhere": "true" },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      items: [],
+      nextCursor: null,
+    });
+  } finally {
+    await instance.disposeSessionReaders();
+  }
+});
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "media-route-"));
   const dataDir = join(root, "data");
@@ -309,6 +327,33 @@ describe("media-gallery routes", () => {
     expect(
       (await fx.request(imageUrl, { ...viewer, "If-None-Match": etag })).status,
     ).toBe(404);
+  });
+
+  it("classifies local media by the resolved file path before serving bytes", async () => {
+    const document = join(fx.allowedPath, "notes.txt");
+    const svg = join(fx.allowedPath, "drawing.svg");
+    await writeFile(document, "Project notes");
+    await writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await symlink(document, join(fx.allowedPath, "document.png"), "file");
+    await symlink(svg, join(fx.allowedPath, "drawing.png"), "file");
+    fx.seed(
+      fx.allowed,
+      "links",
+      "[Document](document.png) [Drawing](drawing.png)",
+    );
+
+    const { items } = await fx.list("", viewer);
+    const original = (label: string) =>
+      fx.request(
+        `/api/media/${items.find((item) => item.label === label)!.id}/content`,
+        viewer,
+      );
+    expect((await original("Document")).status).toBe(404);
+    const drawing = await original("Drawing");
+    expect(drawing.status).toBe(200);
+    expect(drawing.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(drawing.headers.get("Content-Security-Policy")).toContain("sandbox");
+    expect(await drawing.text()).toContain("<svg");
   });
 
   it("serves an inline attachment from a newly emitted user message", async () => {

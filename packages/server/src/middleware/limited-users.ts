@@ -35,6 +35,11 @@ import {
 } from "./authenticated-transport.js";
 import { WS_INTERNAL_AUTHENTICATED } from "./internal-auth.js";
 
+export const operatorPrincipal: MiddlewareHandler = async (c, next) => {
+  c.set(PRINCIPAL_VARIABLE, SUPERUSER);
+  await next();
+};
+
 export interface LimitedUsersMiddlewareOptions {
   /**
    * Grants for a limited user who may act now: null when the feature is off

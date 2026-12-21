@@ -196,9 +196,9 @@ export class MediaIndexStore {
       args.push(search, search, search);
     }
     const filters = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const order = "timestampMs DESC, id ASC";
+    const order = "timestamp_ms DESC, id ASC";
     const cursor = after
-      ? "(timestampMs < ? OR (timestampMs = ? AND id > ?))"
+      ? "timestamp_ms <= ? AND (timestamp_ms < ? OR id > ?)"
       : "";
     if (after) args.push(after.timestampMs, after.timestampMs, after.id);
     args.push(limit);

@@ -55,7 +55,6 @@ import {
 } from "./core-api/production-sources.js";
 import { createV0Routes } from "./routes/v0/index.js";
 import { startScheduleRuntime } from "./schedules/runtime.js";
-import { PRINCIPAL_VARIABLE, SUPERUSER } from "./auth/principal.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
@@ -151,7 +150,10 @@ import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
 import { SessionAccessResolver } from "./auth/sessionAccess.js";
 import type { SubscriptionAccessTarget } from "./routes/ws-relay-handlers.js";
 import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
-import { createLimitedUsersMiddleware } from "./middleware/limited-users.js";
+import {
+  createLimitedUsersMiddleware,
+  operatorPrincipal,
+} from "./middleware/limited-users.js";
 import { createUsersRoutes } from "./routes/users.js";
 import { createPdfjsRoutes } from "./routes/pdfjs.js";
 import { createProjectTemplateSourceRoutes } from "./routes/project-template-source.js";
@@ -1080,12 +1082,10 @@ export function createApp(options: AppOptions): AppResult {
   }
 
   if (!limitedUsersService || !options.authService) {
-    const operatorPrincipal: MiddlewareHandler = async (c, next) => {
-      c.set(PRINCIPAL_VARIABLE, SUPERUSER);
-      await next();
-    };
     app.use("/v0/*", operatorPrincipal);
     app.use("/api/peers/*", operatorPrincipal);
+    app.use("/api/media", operatorPrincipal);
+    app.use("/api/media/*", operatorPrincipal);
   }
 
   // Mount /api routers only after the security and auth middleware above:

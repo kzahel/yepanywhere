@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { fromUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import type { MediaIndexItem } from "../media/MediaIndexStore.js";
@@ -18,7 +18,10 @@ import {
   resolveUploadStoragePath,
 } from "../uploads/manager.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
-import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import {
+  createLocalResourcePathPolicy,
+  LOCAL_MEDIA_CONTENT_TYPES,
+} from "./local-resource-policy.js";
 import {
   createMutableFileCacheMetadata,
   createMutableFileResponse,
@@ -66,6 +69,14 @@ async function openOriginal(
   };
 }
 
+function openLocalMedia(
+  path: string,
+): Promise<GalleryOriginal | undefined> | undefined {
+  const mimeType = LOCAL_MEDIA_CONTENT_TYPES[extname(path).toLowerCase()];
+  if (mimeType?.startsWith("image/") || mimeType?.startsWith("video/"))
+    return openOriginal(path, mimeType);
+}
+
 async function openAttachment(
   path: string,
   item: MediaIndexItem,
@@ -111,7 +122,7 @@ async function openAttachment(
       physicalAnchor &&
       physicalPath === join(physicalAnchor, relative(anchor, path))
     )
-      return openOriginal(physicalPath, item.mimeType);
+      return openLocalMedia(physicalPath);
   }
 }
 
@@ -188,7 +199,7 @@ async function resolveOriginal(
         physicalDataDir,
       )
     )
-      return openOriginal(result.file.resolvedPath, item.mimeType);
+      return openLocalMedia(result.file.resolvedPath);
   }
 }
 
@@ -208,6 +219,7 @@ export async function serveMediaGalleryItem(
   const { file, mimeType, path, validator } = original;
   let ownsFile = !!file;
   try {
+    if (thumbnail && mimeType.startsWith("video/")) return c.body(null, 204);
     const generated = thumbnail
       ? await deps.thumbnails.get(
           validator,
