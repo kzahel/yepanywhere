@@ -2,7 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getLogger } from "../logging/logger.js";
 import { isCodexRolloutFileName } from "../utils/codexRolloutFiles.js";
-import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
+import {
+  DirectoryWatchClosedError,
+  watchSharedDirectory,
+} from "./SharedDirectoryWatcher.js";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import type {
   EventBus,
@@ -136,6 +139,21 @@ export type FileWatcherBaselineState =
   | "failed"
   | "stopped";
 
+const WATCH_RECOVERY_BASE_MS = 250;
+const MAX_WATCH_RECOVERY_ATTEMPTS = 5;
+const WATCH_RECOVERY_STABILITY_MS = 30_000;
+
+function canRecoverWatch(error: unknown): boolean {
+  // Retry only identified transient failures. Shared watch budget failures
+  // surface as EMFILE, and an unknown allocation failure must also stop here.
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return (
+    error instanceof DirectoryWatchClosedError ||
+    code === "ENOENT" ||
+    code === "ENOTDIR"
+  );
+}
+
 const DEFAULT_RESCAN_SLOW_LOG_THRESHOLD_MS = 250;
 const PERIODIC_RESCAN_BACKOFF_RATIO = 0.5;
 const PERIODIC_RESCAN_RECOVERY_RATIO = 0.1;
@@ -164,7 +182,6 @@ export class FileWatcher {
     string,
     { identity: string; watcher: fs.FSWatcher }
   >();
-  private fileWatchFailed = false;
   // Bun 1.3.14 on macOS misses writes even with an inode fs.watch. One
   // provider-owned timer stats at most eight fixed files, never a corpus.
   private readonly fixedFilePoll =
@@ -180,9 +197,14 @@ export class FileWatcher {
   private lastFullRescanAt = 0;
   private rescanSlowLogThresholdMs: number;
   private watcher: fs.FSWatcher | null = null;
+  private started = false;
+  private watchAttachedAt: number | undefined;
+  private recoveryAttempts = 0;
+  private recoveryTimer: NodeJS.Timeout | undefined;
   private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
   private rescanTimer: NodeJS.Timeout | null = null;
   private rescanInProgress = false;
+  private rescanPromise: Promise<void> | null = null;
   private periodicRescanTimer: NodeJS.Timeout | null = null;
   private knownFileFingerprints: Map<string, FileFingerprint> = new Map();
   private lastRescanMetrics: FileWatcherRescanMetrics | null = null;
@@ -260,19 +282,19 @@ export class FileWatcher {
    * Start watching for file changes.
    */
   start(): void {
-    if (this.watcher) {
-      return; // Already watching
-    }
+    if (this.started) return;
+    this.started = true;
+    this.attachWatch(false);
+  }
 
-    this.observationError = null;
-    this.fileWatchFailed = false;
-    this.observationEpoch = ++lastObservationEpoch;
+  private attachWatch(recovering: boolean): void {
     try {
       const lifecycleGeneration = ++this.lifecycleGeneration;
       this.watcher = watchSharedDirectory(
         this.watchDir,
         { recursive: this.recursive },
         (eventType, filename) => {
+          if (!this.isCurrentLifecycle(lifecycleGeneration)) return;
           if (!filename) {
             getLogger().debug(
               `[FileWatcher] Raw event provider=${this.provider} type=${eventType} file=<null> path=${this.watchDir}`,
@@ -286,52 +308,55 @@ export class FileWatcher {
 
       const watcher = this.watcher;
       watcher.on("error", (error) => {
-        if (this.watcher !== watcher) return;
-        this.observationError = error.message;
-        console.error("[FileWatcher] Error:", error);
+        if (this.watcher === watcher) this.failObservation(error);
       });
       watcher.on("close", () => {
-        if (this.watcher !== watcher) return;
-        this.watcher = null;
-        this.releaseFixedFiles();
+        if (this.watcher === watcher)
+          this.failObservation(
+            new DirectoryWatchClosedError(
+              "Directory watcher closed unexpectedly",
+            ),
+          );
       });
       this.refreshFileWatches();
+      if (!this.watcher) return;
       if (this.companionWatchDir) {
         const companion = this.companionWatchDir;
-        try {
-          const companionWatcher = watchSharedDirectory(
-            companion.dir,
-            { recursive: false },
-            (eventType, filename) => {
-              if (!filename) {
-                for (const name of companion.files)
-                  this.handleAbsoluteFileEvent(
-                    eventType,
-                    path.join(companion.dir, name),
-                    true,
-                  );
-                return;
-              }
-              if (!companion.fileSet.has(filename)) return;
-              this.handleAbsoluteFileEvent(
-                eventType,
-                path.join(companion.dir, filename),
-                true,
-              );
-            },
-          );
-          this.companionWatcher = companionWatcher;
-          companionWatcher.on("error", (error) => {
+        const companionWatcher = watchSharedDirectory(
+          companion.dir,
+          { recursive: false },
+          (eventType, filename) => {
             if (this.companionWatcher !== companionWatcher) return;
-            this.failFileWatches(error);
-          });
-          companionWatcher.on("close", () => {
-            if (this.companionWatcher !== companionWatcher) return;
-            this.companionWatcher = null;
-          });
-        } catch (error) {
-          this.failFileWatches(error);
-        }
+            if (!filename) {
+              for (const name of companion.files)
+                this.handleAbsoluteFileEvent(
+                  eventType,
+                  path.join(companion.dir, name),
+                  true,
+                );
+              return;
+            }
+            if (!companion.fileSet.has(filename)) return;
+            this.handleAbsoluteFileEvent(
+              eventType,
+              path.join(companion.dir, filename),
+              true,
+            );
+          },
+        );
+        this.companionWatcher = companionWatcher;
+        companionWatcher.on("error", (error) => {
+          if (this.companionWatcher === companionWatcher)
+            this.failObservation(error);
+        });
+        companionWatcher.on("close", () => {
+          if (this.companionWatcher === companionWatcher)
+            this.failObservation(
+              new DirectoryWatchClosedError(
+                "Companion directory watcher closed",
+              ),
+            );
+        });
       }
       if (
         this.fixedFilePoll &&
@@ -355,7 +380,10 @@ export class FileWatcher {
       }
 
       getLogger().info(`[FileWatcher] Watching ${this.watchDir}`);
-      this.scheduleInitialBaseline(lifecycleGeneration);
+      this.observationError = null;
+      this.observationEpoch = ++lastObservationEpoch;
+      this.watchAttachedAt = Date.now();
+      this.scheduleInitialBaseline(lifecycleGeneration, recovering);
 
       if (this.periodicRescanMs > 0) {
         this.periodicRescanCurrentMs = this.periodicRescanMs;
@@ -368,27 +396,70 @@ export class FileWatcher {
         );
       }
     } catch (error) {
-      this.observationError =
-        error instanceof Error ? error.message : String(error);
-      console.error("[FileWatcher] Failed to start:", error);
+      this.failObservation(error, "[FileWatcher] Failed to start:");
     }
   }
 
-  /**
-   * Stop watching for file changes.
-   */
+  private failObservation(
+    error: unknown,
+    logMessage = "[FileWatcher] Error:",
+  ): void {
+    if (
+      this.watchAttachedAt !== undefined &&
+      Date.now() - this.watchAttachedAt >= WATCH_RECOVERY_STABILITY_MS
+    ) {
+      this.recoveryAttempts = 0;
+    }
+    this.observationError =
+      error instanceof Error ? error.message : String(error);
+    this.detachWatch();
+    this.initialBaselineState = "failed";
+    console.error(logMessage, error);
+
+    this.clearRecoveryTimer();
+    if (
+      !this.started ||
+      !canRecoverWatch(error) ||
+      this.recoveryAttempts >= MAX_WATCH_RECOVERY_ATTEMPTS
+    )
+      return;
+
+    const delay = WATCH_RECOVERY_BASE_MS * 2 ** this.recoveryAttempts;
+    this.recoveryTimer = runOutsideRequestContext(() =>
+      setTimeout(() => {
+        this.recoveryTimer = undefined;
+        this.recoveryAttempts += 1;
+        this.attachWatch(true);
+      }, delay),
+    );
+    this.recoveryTimer.unref();
+  }
+
+  private clearRecoveryTimer(): void {
+    clearTimeout(this.recoveryTimer);
+    this.recoveryTimer = undefined;
+  }
+
   stop(): void {
+    this.started = false;
+    this.clearRecoveryTimer();
+    this.recoveryAttempts = 0;
+    this.detachWatch();
+    this.knownFileFingerprints.clear();
+    this.initialBaselineState = "stopped";
+    getLogger().info("[FileWatcher] Stopped");
+  }
+
+  private detachWatch(): void {
     this.lifecycleGeneration += 1;
+    this.watchAttachedAt = undefined;
+    const watcher = this.watcher;
+    const companion = this.companionWatcher;
+    this.watcher = null;
+    this.companionWatcher = null;
+    watcher?.close();
+    companion?.close();
     this.releaseFixedFiles();
-    this.fileWatchFailed = false;
-    if (this.watcher) {
-      this.watcher.close();
-      this.watcher = null;
-    }
-    if (this.companionWatcher) {
-      this.companionWatcher.close();
-      this.companionWatcher = null;
-    }
 
     // Clear all debounce timers
     for (const timer of this.debounceTimers.values()) {
@@ -404,14 +475,10 @@ export class FileWatcher {
       this.periodicRescanTimer = null;
     }
     this.periodicRescanHints = undefined;
-    this.knownFileFingerprints.clear();
     this.initialBaselineTouchedPaths.clear();
     this.rescanRequestedDuringBaseline = false;
     this.rescanRequestedDuringRun = false;
     this.rescanTouchedPaths.clear();
-    this.initialBaselineState = "stopped";
-
-    getLogger().info("[FileWatcher] Stopped");
   }
 
   /**
@@ -437,6 +504,11 @@ export class FileWatcher {
       watching: this.isWatching,
       baselineState: this.initialBaselineState,
       error: this.observationError,
+      ...(this.recoveryTimer
+        ? { recovering: true }
+        : this.started && this.observationError !== null
+          ? { circuitOpen: true }
+          : {}),
     };
   }
 
@@ -464,17 +536,25 @@ export class FileWatcher {
       : this.getInitialBaselineMetrics();
   }
 
-  private scheduleInitialBaseline(lifecycleGeneration: number): void {
+  private scheduleInitialBaseline(
+    lifecycleGeneration: number,
+    recovering: boolean,
+  ): void {
+    // A detached scan stops after its outstanding filesystem batch drains.
+    const previousScans = [this.initialBaselinePromise, this.rescanPromise];
     this.initialBaselineState = "scheduled";
     this.initialBaselineMetrics = null;
     this.initialBaselineTouchedPaths.clear();
     this.initialBaselinePromise = new Promise<void>((resolve) => {
       setImmediate(resolve);
-    }).then(() => this.buildInitialBaseline(lifecycleGeneration));
+    })
+      .then(() => Promise.all(previousScans))
+      .then(() => this.buildInitialBaseline(lifecycleGeneration, recovering));
   }
 
   private async buildInitialBaseline(
     lifecycleGeneration: number,
+    recovering: boolean,
   ): Promise<FileWatcherBaselineMetrics | null> {
     if (!this.isCurrentLifecycle(lifecycleGeneration)) return null;
     this.initialBaselineState = "running";
@@ -516,8 +596,15 @@ export class FileWatcher {
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
-        baseline.set(filePath, fingerprint);
+        if (!recovering || this.wasTouchedDuringBaseline(filePath)) {
+          baseline.set(filePath, fingerprint);
+        }
       }
+      if (
+        recovering &&
+        !this.publishFingerprintChanges(baseline, lifecycleGeneration)
+      )
+        return null;
       this.knownFileFingerprints = baseline;
       metrics.filesIndexed = this.knownFileFingerprints.size;
       metrics.durationMs = Date.now() - startedAt;
@@ -682,6 +769,7 @@ export class FileWatcher {
     isCompanion: boolean,
   ): void {
     this.refreshFileWatches();
+    if (!this.watcher) return;
     const duringInitialBaseline =
       this.initialBaselineState === "scheduled" ||
       this.initialBaselineState === "running";
@@ -836,7 +924,7 @@ export class FileWatcher {
   }
 
   private runRescan(reason: FileWatcherRescanReason): Promise<void> {
-    return this.rescanAndEmit(reason).catch((error) => {
+    const scan = this.rescanAndEmit(reason).catch((error) => {
       getLogger().error(
         {
           event: "file_watcher_rescan_failed",
@@ -848,6 +936,8 @@ export class FileWatcher {
         "FILE_WATCHER: rescan failed",
       );
     });
+    if (this.rescanInProgress) this.rescanPromise ??= scan;
+    return scan;
   }
 
   private scheduleNextPeriodicRescan(): void {
@@ -856,10 +946,12 @@ export class FileWatcher {
       clearTimeout(this.periodicRescanTimer);
     }
 
+    const lifecycleGeneration = this.lifecycleGeneration;
     this.periodicRescanTimer = setTimeout(() => {
       this.periodicRescanTimer = null;
       void this.runPeriodicCheck().finally(() => {
-        this.scheduleNextPeriodicRescan();
+        if (this.isCurrentLifecycle(lifecycleGeneration))
+          this.scheduleNextPeriodicRescan();
       });
     }, this.periodicRescanCurrentMs);
   }
@@ -870,9 +962,10 @@ export class FileWatcher {
    * walks the whole tree, as it always did.
    */
   private async runPeriodicCheck(): Promise<void> {
+    const lifecycleGeneration = this.lifecycleGeneration;
     const hints = this.periodicRescanHints;
     const paths = hints ? await hints.changedPaths().catch(() => null) : null;
-    if (!this.watcher || hints !== this.periodicRescanHints) return;
+    if (!this.isCurrentLifecycle(lifecycleGeneration)) return;
     if (
       paths === null ||
       Date.now() - this.lastFullRescanAt >= this.periodicFullRescanFloorMs
@@ -930,7 +1023,8 @@ export class FileWatcher {
     this.rescanTouchedPaths.clear();
     const metrics = this.createRescanMetrics(reason);
     const startedAt = Date.now();
-    const lifecycleGeneration = this.watcher ? this.lifecycleGeneration : null;
+    const generation = this.lifecycleGeneration;
+    const lifecycleGeneration = this.watcher ? generation : null;
     let completed = false;
 
     try {
@@ -968,35 +1062,15 @@ export class FileWatcher {
       }
       metrics.currentFiles = current.size;
 
-      // Create/modify events
-      for (const [fullPath, fingerprint] of current.entries()) {
-        const previousFingerprint = this.knownFileFingerprints.get(fullPath);
-        if (
-          previousFingerprint === undefined ||
-          !this.areFingerprintsEqual(previousFingerprint, fingerprint)
-        ) {
-          this.emitFileChangeEvent(
-            fullPath,
-            previousFingerprint === undefined ? "create" : "modify",
-            metrics,
-            fingerprint,
-          );
-        }
-      }
-
-      // Delete events
-      for (const fullPath of this.knownFileFingerprints.keys()) {
-        if (!current.has(fullPath)) {
-          this.emitFileChangeEvent(fullPath, "delete", metrics);
-        }
-      }
-
+      completed = this.publishFingerprintChanges(current, generation, metrics);
+      if (!completed) return;
       this.knownFileFingerprints = current;
       metrics.knownFilesAfter = this.knownFileFingerprints.size;
     } finally {
       const runAgain = this.rescanRequestedDuringRun;
       this.rescanRequestedDuringRun = false;
       this.rescanInProgress = false;
+      this.rescanPromise = null;
       this.rescanTouchedPaths.clear();
       if (completed) {
         this.lastFullRescanAt = Date.now();
@@ -1013,9 +1087,45 @@ export class FileWatcher {
         (lifecycleGeneration === null ||
           this.isCurrentLifecycle(lifecycleGeneration))
       ) {
-        setImmediate(() => void this.runRescan("fallback"));
+        setImmediate(() => {
+          if (
+            lifecycleGeneration === null ||
+            this.isCurrentLifecycle(lifecycleGeneration)
+          )
+            void this.runRescan("fallback");
+        });
       }
     }
+  }
+
+  private publishFingerprintChanges(
+    current: Map<string, FileFingerprint>,
+    generation: number,
+    metrics?: FileWatcherRescanMetrics,
+  ): boolean {
+    for (const [fullPath, fingerprint] of current.entries()) {
+      const previousFingerprint = this.knownFileFingerprints.get(fullPath);
+      if (
+        previousFingerprint === undefined ||
+        !this.areFingerprintsEqual(previousFingerprint, fingerprint)
+      ) {
+        this.emitFileChangeEvent(
+          fullPath,
+          previousFingerprint === undefined ? "create" : "modify",
+          metrics,
+          fingerprint,
+        );
+        if (generation !== this.lifecycleGeneration) return false;
+      }
+    }
+
+    for (const fullPath of this.knownFileFingerprints.keys()) {
+      if (!current.has(fullPath)) {
+        this.emitFileChangeEvent(fullPath, "delete", metrics);
+        if (generation !== this.lifecycleGeneration) return false;
+      }
+    }
+    return true;
   }
 
   private wasTouchedDuringRescan(filePath: string): boolean {
@@ -1191,7 +1301,7 @@ export class FileWatcher {
   }
 
   private refreshFileWatches(): void {
-    if (this.fixedFilePoll || this.fileWatchFailed || !this.watcher) return;
+    if (this.fixedFilePoll || !this.watcher) return;
     const targets: Array<{
       key: string;
       fullPath: string;
@@ -1225,7 +1335,7 @@ export class FileWatcher {
         this.fileWatches.delete(key);
         previous?.watcher.close();
         if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-        this.failFileWatches(error);
+        this.failObservation(error);
         return;
       }
       if (previous?.identity === identity) continue;
@@ -1241,27 +1351,22 @@ export class FileWatcher {
         this.fileWatches.set(key, { identity, watcher });
         watcher.on("error", (error) => {
           if (this.fileWatches.get(key)?.watcher === watcher)
-            this.failFileWatches(error);
+            this.failObservation(error);
         });
         watcher.on("close", () => {
           if (this.fileWatches.get(key)?.watcher === watcher)
-            this.failFileWatches(
-              new Error("Native metadata file watcher closed"),
+            this.failObservation(
+              new DirectoryWatchClosedError(
+                "Native metadata file watcher closed",
+              ),
             );
         });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-        this.failFileWatches(error);
+        this.failObservation(error);
         return;
       }
     }
-  }
-
-  private failFileWatches(error: unknown): void {
-    this.fileWatchFailed = true;
-    this.observationError =
-      error instanceof Error ? error.message : String(error);
-    this.releaseFixedFiles();
   }
 
   private releaseFixedFiles(): void {

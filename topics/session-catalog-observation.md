@@ -623,6 +623,16 @@ compare the same `(mtime, size)` fingerprint. A size change with a fixed
 on Windows, where an append-only writer may hold a handle open while the
 last-write timestamp stays unchanged.
 
+A disappeared path (`ENOENT` or `ENOTDIR`) or an unexpected native watcher
+close ends the observation epoch. Diagnostics report the failure and whether
+recovery is queued or the circuit is open. Recovery reattaches directory and
+metadata watches with up to five exponentially delayed attempts. An attachment
+that lasts at least 30 seconds restores the full retry allowance. Resource,
+permission, watch-budget and unclassified errors open the circuit immediately.
+After reattachment, a gap scan compares file fingerprints and emits file changes
+for additions, modifications and removals before the new epoch certifies
+coverage. Shutdown cancels pending recovery.
+
 Fallback and periodic tree rescans use asynchronous directory reads and stat
 files in bounded batches. One rescan runs per watcher; overlapping requests
 coalesce into one trailing fallback pass. Exact file events observed during a

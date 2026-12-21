@@ -4,6 +4,8 @@ import { sep } from "node:path";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { FocusedDirectoryWorker } from "./FocusedDirectoryWorker.js";
 
+export class DirectoryWatchClosedError extends Error {}
+
 type Listener = (event: string, filename: string | null) => void;
 interface WatchEntry {
   path: string;
@@ -289,7 +291,12 @@ export class SharedDirectoryWatcher {
     });
     native.on("close", () => {
       if (entry.native === native)
-        this.fail(entry, new Error("Directory watcher closed unexpectedly"));
+        this.fail(
+          entry,
+          new DirectoryWatchClosedError(
+            "Directory watcher closed unexpectedly",
+          ),
+        );
     });
     this.updateReferences(entry);
     // A new directory identity or recursive mode creates an observation gap.
