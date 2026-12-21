@@ -33,6 +33,13 @@ background wait loops altogether):
   processes, works identically across all provider harnesses, survives
   supervisor compaction/restarts, and directly eliminates the abandoned-timer
   failure mode in [premature-idle-turn-watchdog.md](premature-idle-turn-watchdog.md).
+- **First-party parent-watching script / helper (`ya-wait` built in):**
+  First-party and extend the `ya-wait.py` pattern directly inside YA (bundled
+  with the v0 agent runtime) so any supervising harness can invoke a single
+  supported helper to monitor one or more local/peer workers, surface pending
+  `/requests` details (`requestId`, `canRespond`, tool/question summary) on
+  `waiting-input`, and consume future child signals cleanly through tool output
+  instead of relying on an out-of-band dotfiles script.
 - **Blocking multi-session wait / SSE endpoint:** Add a single-request
   multi-session wait endpoint (or SSE stream over `$AGENT_YA_V0_SOCKET` / HTTP,
   e.g. `GET /v0/wait?targets=self:<id>,peer:<id>&mode=any|all&until=idle,attention,error&timeoutMs=...`)
@@ -88,7 +95,57 @@ macOS, Linux, and Windows.
 - Optionally consider a session-level opt-in for warm-cache compaction on idle
   above a configured context threshold.
 
-### 5. Related open v0 supervisor gaps
+### 5. Child-to-parent side channel (tagged signals / outbox)
+
+v0 sessions are intentionally independent today, which makes cross-machine
+supervision cleanly one-way (`topics/peer-access.md`: A → B does not imply
+B → A) but leaves spawned workers without a lightweight way to message their
+parent mid-turn (for example, to flag a blocker, ask a clarifying question,
+report an out-of-scope permission snag, or share a discovery that affects a
+parallel sibling worker).
+
+- **Session-local outbox (`signals`) over existing one-way `/follow`:** A
+  bounded, append-only per-session outbox on the worker's own server (e.g.
+  `POST /v0/servers/self/sessions/{selfId}/signals` with monotonic `seq`,
+  `kind`/tags such as `question`, `blocked`, `finding`, `progress`, and short
+  text) surfaced via `signalSeq` / latest signal metadata on
+  `GET .../sessions/{id}/follow`. Workers need no parent session ID, no broad
+  `management` authority, and no reverse peer credentials; the parent's watcher
+  (`ya-wait` / first-party helper) receives signals through the exact tool-call
+  channel the supervisor already orchestrates, keeping supervisor context
+  explicit and avoiding injected fake-human turns.
+- **Hierarchy first, swarm-compatible later:** Start with parent/child
+  hierarchy where the supervisor routes relevant findings between workers via
+  `POST .../inputs`. If peer-to-peer broadcast ("swarm") is ever needed across
+  machines, the same bounded append-only + `afterSeq` follow primitive
+  generalizes to a hub-hosted channel/board without requiring N×N peer pairing.
+
+### 6. Required empirical research before designing the API
+
+Before selecting routes, schemas, or launch policies, ground the design in
+direct observation rather than assumptions:
+
+- **Harness behavior & source inspection:** Run targeted experiments, inspect
+  process lifecycles and logs, and read upstream CLI source (especially Codex
+  CLI) to understand exact mechanics across Codex, Claude Code, and Antigravity:
+  - How Codex's soft/inline question prompts behave (currently feel hint-like
+    and may not be handled accurately in YA), versus hard permission prompts
+    (e.g. reading outside the workspace folder).
+  - How Claude Code's `AskUserQuestion`, tool approvals, and local
+    IPC/channels/teams behave compared to v0's cross-machine model.
+  - How Antigravity behaves both as worker and as supervisor (background work,
+    questions, wakeups).
+- **Rollout audit of existing `ya-supervisor` runs:** Inspect real transcripts
+  and logs from our own supervisor rollouts across harnesses to measure how
+  well `ya-wait.py` is working in practice, where workers stall or hit
+  unexpected permission/question prompts, and how different harnesses perform as
+  supervisors coordinating parallel sessions.
+- **Permission & question handling in v0:** Reconcile `tool-approval`
+  (`canRespond: true` today), soft/blocking provider questions
+  ([v0-blocking-questions-need-a-launch-policy.md](../v0-blocking-questions-need-a-launch-policy.md)),
+  and explicit child signals so they compose cleanly without duplicating state.
+
+### 7. Related open v0 supervisor gaps
 
 These existing concrete gaps directly affect supervisor workflows and should be
 considered together when prioritizing v0 usability:
@@ -115,3 +172,5 @@ reactive waiting in `dotfiles`.
 
 Found 2026-12-13 while refining `ya-supervisor` workflow ergonomics (warm-cache
 end-of-run self-compaction and reactive worker waiting).
+Updated 2026-12-19 to capture child-to-parent side-channel ideas, first-party
+`ya-wait` bundling, and the empirical harness/rollout research prerequisite.
