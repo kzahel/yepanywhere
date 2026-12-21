@@ -14,6 +14,7 @@ import {
   parseAgentCatalogReply,
 } from "../../src/agent-api/controller-protocol.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
+import { getLogger } from "../../src/logging/logger.js";
 import { ApiAttachmentUploads } from "../../src/core-api/attachment-uploads.js";
 import { receiptSchema } from "../../src/core-api/command-contracts.js";
 import type {
@@ -73,6 +74,7 @@ const savedSettings = {
 } as const;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   try {
     for (const close of cleanup.splice(0).reverse()) await close();
   } finally {
@@ -490,7 +492,15 @@ it.skipIf(process.platform === "win32")(
     ).toMatchObject({ routerId: "replacement", poolId: pool });
 
     home.offerPools([pool]);
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     const ambiguous = await create("ambiguous-pool");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "agent_auth_router_refused",
+        routerStatus: 409,
+      }),
+      "Agent Auth Router refused a new session before provider start",
+    );
     expect(ambiguous).toMatchObject({
       state: "failed",
       failure: {
@@ -624,7 +634,7 @@ it("advertises resume and enforces management and peer session grants", async ()
     await f.app.request(`${server}/capabilities`)
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-16.3",
+    revision: "2026-12-21.1",
     operations: expect.arrayContaining(["resumeSession"]),
   });
   const schema = await (

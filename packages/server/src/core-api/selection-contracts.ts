@@ -3,11 +3,24 @@ import { isRouterId } from "../services/router-launch-selection.js";
 
 export const routerIdSchema = z.string().min(1).max(200).refine(isRouterId);
 
-export const selectableProvider = z.enum(["claude", "codex", "antigravity"]);
+export const aarProvider = z.enum(["claude", "codex", "antigravity"]);
+export const launchProvider = z.enum([
+  ...aarProvider.options,
+  "claude-gateway",
+  "claude-ollama",
+  "codex-oss",
+  "grok",
+  "opencode",
+  "pi",
+]);
 
-export const selectionQuery = z
+export function supportsAarRouting(provider: z.infer<typeof launchProvider>) {
+  return aarProvider.options.some((name) => name === provider);
+}
+
+export const selectionQueryFields = z
   .object({
-    provider: selectableProvider.describe("Configured launch harness."),
+    provider: launchProvider.describe("Configured launch harness."),
     routerId: routerIdSchema
       .optional()
       .describe(
@@ -15,15 +28,26 @@ export const selectionQuery = z
       ),
     routing: z
       .enum(["direct", "aar"])
-      .default("aar")
+      .optional()
       .describe(
-        "Choose the catalog to inspect. AAR is the default; direct explicitly reads the host provider's catalog. Neither launches a session.",
+        "Defaults to aar for Claude, Codex and Antigravity and to direct for other providers. Only those three providers support AAR discovery.",
       ),
   })
-  .strict()
+  .strict();
+
+export const selectionQuery = selectionQueryFields
+  .transform(({ routing, ...query }) => ({
+    ...query,
+    routing: routing ?? (supportsAarRouting(query.provider) ? "aar" : "direct"),
+  }))
   .refine(
     ({ routing, routerId }) => routing === "aar" || routerId === undefined,
     "routerId requires AAR routing",
+  )
+  .refine(
+    ({ routing, provider }) =>
+      routing === "direct" || supportsAarRouting(provider),
+    "This provider only supports direct routing",
   );
 
 /** Public launch choices only: never forward arbitrary provider/router fields. */
@@ -66,7 +90,7 @@ const routerSelectionCapabilities = {
 };
 
 export const selectionSchema = z.object({
-  provider: selectableProvider,
+  provider: launchProvider,
   routing: z.enum(["direct", "aar"]),
   available: z
     .boolean()
@@ -116,7 +140,7 @@ export const selectionSchema = z.object({
         name: z.string(),
         routerId: z.string().optional(),
         routerLabel: z.string().optional(),
-        provider: selectableProvider,
+        provider: aarProvider,
         accountIds: z.array(z.string()),
         policy: z.string(),
         revision: z.number(),
@@ -129,7 +153,7 @@ export const selectionSchema = z.object({
         id: z.string(),
         displayName: z.string().optional(),
         routerId: z.string().optional(),
-        provider: selectableProvider,
+        provider: aarProvider,
         enabled: z.boolean(),
         directAccountAccess: z.boolean().optional(),
         freshness: z.enum(["fresh", "stale", "unknown"]),

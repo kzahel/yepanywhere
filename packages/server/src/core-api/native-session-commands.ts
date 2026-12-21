@@ -25,6 +25,7 @@ import {
   SessionRouterSwitchError,
 } from "../services/session-router-account-switch.js";
 import { routerAccountSwitchResult } from "./router-account-switch-contracts.js";
+import { supportsAarRouting } from "./selection-contracts.js";
 import { routerTargetFailureCode } from "../services/router-target-resolution.js";
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
@@ -288,7 +289,10 @@ export function nativeSessionCommandOwner(
         receipt.creator.principal.kind === "peer"
           ? undefined
           : (receipt.creator.sessionId ?? undefined);
-      const caller = callerId ? deps.callerLaunch?.(callerId) : undefined;
+      const caller =
+        callerId && supportsAarRouting(request.provider)
+          ? deps.callerLaunch?.(callerId)
+          : undefined;
       const explicitRouter = Boolean(
         request.routerPoolId || request.routerAccountId,
       );

@@ -36,3 +36,9 @@ once, before the toolbar wrapped onto a second row, so the browser clamped it.
 
 Found 2026-10-16 while finishing and publishing project-app auto-start.
 Contributing-model: 6-Astra.
+
+2026-12-21: Whole-tree lint reports `lint/correctness/useExhaustiveDependencies`
+for `contentKey` in `useFileViewerScrollMemory.ts:27`. The dependency re-runs
+the pending restore when content identity changes. Resolving the diagnostic
+requires verifying that browser behavior, which falls outside the Pi gateway
+and HTTP v0 work.

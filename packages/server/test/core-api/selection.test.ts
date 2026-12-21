@@ -248,6 +248,70 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
   ).toBe(200);
 });
 
+it("discovers enabled direct-only providers without contacting AAR", async () => {
+  const discover = vi.fn();
+  const getAvailableModels = vi.fn().mockResolvedValue([model]);
+  const providers = ["pi", "claude-gateway", "codex-oss"] as const;
+  const sources = productionApiSources({
+    scanner: {
+      readRetainedProjects: async () => ({
+        projects: [],
+        complete: true,
+        refreshing: false,
+      }),
+    },
+    sessions: {
+      read: async () => ({
+        rows: [],
+        catalog: {
+          catalogEpoch: "fixture",
+          catalogGeneration: 1,
+          complete: true,
+          refreshing: false,
+        },
+      }),
+    },
+    providers: () =>
+      providers.map((name) => ({
+        name,
+        displayName: name,
+        supportsSteering: true,
+        supportsPermissionMode: true,
+        getAvailableModels,
+      })),
+    agentAuthRouter: { selection: discover, selectionAll: discover },
+    hiddenProjects: async () => new Set(),
+  });
+  const app = new Hono<{ Variables: { yaPrincipal: ApiPrincipal } }>();
+  app.use("*", async (c, next) => {
+    c.set(PRINCIPAL_VARIABLE, SUPERUSER);
+    await next();
+  });
+  app.route("/v0", createV0Routes(new CoreApi("A", sources)));
+
+  const path = "/v0/servers/self/selection?provider=";
+  for (const provider of providers) {
+    const response = await app.request(path + provider);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      provider,
+      routing: "direct",
+      available: true,
+      models: [model],
+    });
+  }
+  expect((await app.request(path + "pi&routing=direct")).status).toBe(200);
+  for (const query of [
+    "pi&routing=aar",
+    "claude-gateway&routerId=work",
+    "claude-ollama",
+  ]) {
+    expect((await app.request(path + query)).status).toBe(400);
+  }
+  expect(getAvailableModels).toHaveBeenCalledTimes(4);
+  expect(discover).not.toHaveBeenCalled();
+});
+
 it("discovers router-qualified choices through a partial outage and filters by router id", async () => {
   let workOffline = false;
   const selection = vi.fn();

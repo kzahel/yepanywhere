@@ -25,6 +25,7 @@ import {
 } from "../../src/services/agent-auth-router-control.js";
 import {
   createSessionRequest,
+  type CreateSessionRequest,
   inputRequest,
 } from "../../src/core-api/command-contracts.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
@@ -611,7 +612,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     commands,
     projects: async () => ({ items: [project] }),
     providers: async () =>
-      ["claude", "codex"].map((id) => ({
+      ["claude", "codex", "pi", "claude-gateway", "codex-oss"].map((id) => ({
         id,
         name: id,
         supportsSteering: true,
@@ -631,7 +632,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
   try {
     const create = async (
       requestId: string,
-      provider: "claude" | "codex",
+      provider: CreateSessionRequest["provider"],
       extra: Record<string, unknown> = {},
     ) => {
       const response = await app.request("/v0/servers/self/sessions", {
@@ -827,6 +828,64 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
         message: expect.stringContaining("routerAllowCredits: true"),
       },
     });
+    for (const [provider, model] of [
+      ["pi", "ya-thor/Qwen/Qwen4-35B-A3B-FP8"],
+      ["claude-gateway", "thor::Qwen/Qwen4-35B-A3B-FP8"],
+      ["codex-oss", "Qwen/Qwen4-35B-A3B-FP8"],
+    ] as const) {
+      expect(
+        await create(`local-${provider}`, provider, {
+          model,
+          thinking: "on:high",
+        }),
+      ).toMatchObject({ state: "accepted", sessionId: "child" });
+      const settings = startSession.mock.lastCall![3];
+      expect(settings).toMatchObject({
+        providerName: provider,
+        model,
+        requestedModel: model,
+        effort: "high",
+        thinking: { type: "adaptive" },
+      });
+      for (const field of [
+        "routerId",
+        "routerPoolId",
+        "routerAccountId",
+        "routerPolicy",
+      ])
+        expect(settings).not.toHaveProperty(field);
+    }
+
+    expect(
+      await create("direct-pi-default", "pi", { routing: "direct" }),
+    ).toMatchObject({ state: "accepted" });
+    expect(startSession.mock.lastCall![3]).toMatchObject({
+      providerName: "pi",
+      model: undefined,
+    });
+
+    startSession.mockClear();
+    for (const [provider, extra] of [
+      ["pi", { routerPoolId: "pool" }],
+      ["claude-gateway", { routerAccountId: "account" }],
+      ["codex-oss", { routing: "direct", routerPoolId: "pool" }],
+      ["claude-ollama", {}], // Recognized launch provider, disabled in this fixture.
+    ] as const) {
+      const response = await app.request("/v0/servers/self/sessions", {
+        method: "POST",
+        ...apiCommand({
+          requestId: `refused-${provider}`,
+          projectId: project.id,
+          provider,
+          model: "release-model",
+          prompt: "child work",
+          ...extra,
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("invalid_request");
+    }
+    expect(startSession).not.toHaveBeenCalled();
   } finally {
     store.close();
     database.close();

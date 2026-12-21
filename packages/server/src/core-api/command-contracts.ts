@@ -6,7 +6,11 @@ import {
   SESSION_LABEL_PATTERN,
 } from "@yep-anywhere/shared";
 import { attachmentIds } from "./attachment-contracts.js";
-import { routerIdSchema, selectableProvider } from "./selection-contracts.js";
+import {
+  launchProvider,
+  routerIdSchema,
+  supportsAarRouting,
+} from "./selection-contracts.js";
 import {
   API_CLIENT_PATTERN,
   BOOT_INSTRUCTIONS_MAX_CHARACTERS,
@@ -30,8 +34,8 @@ export const createSessionRequest = z
       .describe(
         "Existing authorized project id from this server's projects collection. The server owns its path.",
       ),
-    provider: selectableProvider.describe(
-      "Configured native harness. Other providers, remote executors and blank-session creation are not qualified in this slice.",
+    provider: launchProvider.describe(
+      "Enabled native provider. Only Claude, Codex and Antigravity support router fields; other providers always launch directly.",
     ),
     prompt: z
       .string()
@@ -76,7 +80,7 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerId, routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
+        "Launch directly through the requested provider on the target server and skip caller routing inheritance. Cannot be combined with routerId, routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
       ),
     routerId: routerIdSchema
       .optional()
@@ -89,14 +93,16 @@ export const createSessionRequest = z
       .max(256)
       .optional()
       .describe(
-        "Pool id from selection; select afresh at launch. No automatic direct fallback.",
+        "AAR providers only. Pool id from selection; select afresh at launch. No automatic direct fallback.",
       ),
     routerAccountId: z
       .string()
       .min(1)
       .max(256)
       .optional()
-      .describe("Explicit account, or manual account within routerPoolId."),
+      .describe(
+        "AAR providers only. Explicit account, or manual account within routerPoolId.",
+      ),
     routerPolicy: z
       .string()
       .min(1)
@@ -182,18 +188,27 @@ export const createSessionRequest = z
       Boolean(prompt.trim() || attachmentIds?.length),
     "Initial prompt or attachments required",
   )
-  .refine(
-    (body) =>
-      body.routing !== "direct" ||
-      (body.routerId === undefined &&
-        body.routerPoolId === undefined &&
-        body.routerAccountId === undefined &&
-        body.routerPolicy === undefined &&
-        body.routerClaudeAiConnectors === undefined &&
-        body.routerAllowCredits === undefined &&
-        body.routerSessionSize === undefined),
-    "Direct routing cannot be combined with router fields",
-  )
+  .superRefine((body, context) => {
+    if (body.routing !== "direct" && supportsAarRouting(body.provider)) return;
+    const hasRouterFields = [
+      body.routerId,
+      body.routerPoolId,
+      body.routerAccountId,
+      body.routerPolicy,
+      body.routerClaudeAiConnectors,
+      body.routerAllowCredits,
+      body.routerSessionSize,
+    ].some((value) => value !== undefined);
+    if (hasRouterFields) {
+      context.addIssue({
+        code: "custom",
+        message:
+          body.routing === "direct"
+            ? "Direct routing cannot be combined with router fields"
+            : "Router fields require an AAR provider",
+      });
+    }
+  })
   .refine(
     (body) =>
       body.routerId === undefined ||

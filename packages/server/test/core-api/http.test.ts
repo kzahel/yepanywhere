@@ -153,6 +153,49 @@ describe("isolated v0 application and HTTP reads", () => {
     ).toEqual([]);
   });
 
+  it("advertises native launch providers in focused schema and help", async () => {
+    const { app } = fixture("A", SUPERUSER);
+    const creation = await (
+      await app.request("/v0/schema?operation=createSession")
+    ).json();
+    const create = creation.paths["/v0/servers/{serverId}/sessions"].post;
+    const body = create.requestBody.content["application/json"].schema;
+    const discovery = await (
+      await app.request("/v0/schema?operation=selection")
+    ).json();
+    const selection = discovery.paths["/v0/servers/{serverId}/selection"].get;
+    const providerParameter = selection.parameters.find(
+      ({ name }: { name: string }) => name === "provider",
+    );
+    expect(body.properties.provider.enum).toEqual([
+      "claude",
+      "codex",
+      "antigravity",
+      "claude-gateway",
+      "claude-ollama",
+      "codex-oss",
+      "grok",
+      "opencode",
+      "pi",
+    ]);
+    expect(providerParameter.schema.enum).toEqual(
+      body.properties.provider.enum,
+    );
+    expect(body.required).toContain("provider");
+    expect(body.required).not.toContain("routerPoolId");
+    expect(body.required).not.toContain("routerAccountId");
+    expect(body.required).not.toContain("routing");
+    expect(body.properties.routerPoolId.description).toContain(
+      "AAR providers only",
+    );
+    const help = await (
+      await app.request("/v0/help?operation=createSession")
+    ).text();
+    expect(help).toContain(
+      "pi, claude-gateway and codex-oss always launch directly",
+    );
+  });
+
   it("describes real response schemas, isolates instances and exposes no inferred caller session", async () => {
     const { app } = fixture("A"),
       other = fixture("B", SUPERUSER);

@@ -5,7 +5,7 @@ import {
   pendingRequestsSchema,
 } from "./session-control-contracts.js";
 import {
-  selectionQuery,
+  selectionQueryFields,
   selectionSchema,
   sessionInspectionSchema,
 } from "./selection-contracts.js";
@@ -45,7 +45,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-16.3";
+export const API_REVISION = "2026-12-21.1";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -702,13 +702,13 @@ export const operationDocumentation: Record<
   selection: {
     summary: "Discover model and AAR launch choices",
     description:
-      "Operator or granted peer read. Query provider=claude|codex|antigravity and routing=aar|direct (default aar). Optional routerId filters AAR discovery. AAR lists the default, each router's availability, and reachable pools and accounts tagged by router. Direct lists the provider catalog. Discovery allocates no account. Launch rechecks eligibility.",
+      "Operator or granted peer read. Query provider=<enabled provider>. For claude, codex and antigravity, routing defaults to aar and optional routerId filters AAR discovery. All other supported providers (including pi, claude-gateway and codex-oss) use routing=direct and reject routerId. AAR lists the default, each router's availability, and reachable pools and accounts tagged by router. Direct lists the provider catalog. Discovery allocates no account. Launch rechecks eligibility.",
     example: "/v0/servers/self/selection?provider=codex",
   },
   createSession: {
     summary: "Create a native session with retry identity",
     description:
-      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerId?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,labels?,inboxVisibility?}. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and a configured local Claude, Codex or Antigravity harness. Use selection to discover model and router ids (including Antigravity native model IDs and supported thinking levels for both routing=aar and routing=direct). Set routing to "direct" to use the direct login for the requested provider on the target server. Direct cannot be combined with any router fields. An explicit pool or account requires a model from its catalog. An explicit routerId pins that router. Without it, launch uses the only connected router, or the one connected router that offers the pool (or bare account); a selection offered by several routers fails asking for routerId, and an account id resolves only when every connected router is reachable. With neither choice, a local routed caller on the same provider inherits its router, pool or account, and model when omitted. A provider mismatch needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
+      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerId?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,labels?,inboxVisibility?}. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return 409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and an enabled provider. Use selection to discover model ids and thinking controls. AAR router fields are only for claude, codex and antigravity. Providers such as pi, claude-gateway and codex-oss always launch directly and never inherit a caller\'s router binding. Set routing to "direct" on an AAR provider to skip router inheritance and use its direct login on the target server. Direct cannot be combined with router fields. An explicit pool or account requires a model from its catalog. An explicit routerId pins that router. Without it, launch uses the only connected router, or the one connected router that offers the pool (or bare account); a selection offered by several routers fails asking for routerId, and an account id resolves only when every connected router is reachable. With neither choice, a local routed caller on the same provider inherits its router, pool or account, and model when omitted. A mismatch between AAR providers needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
     example: "/v0/servers/{serverId}/sessions",
   },
   receipt: {
@@ -826,9 +826,9 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     "Stage files with uploadAttachment, then pass the returned IDs in attachmentIds. For a file-only turn, use empty prompt/text. See focused uploadAttachment help for chunking.",
     "",
-    "POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt} and any options listed in createSession help. Supply an 8–128 character Idempotency-Key and reuse the same key and body after response loss. Query selection?provider=claude|codex|antigravity for router pools and models, or add routing=direct for the direct catalog.",
+    "POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt} and an 8–128 character Idempotency-Key. Retry with the same key and body. Read selection?provider=<id> for models. Pi, Claude Gateway and other direct-only providers need no router fields.",
     "",
-    'Use "routing":"direct" for the provider login on the target server. With a pool or account, optional routerId pins a router. Omit it to use the connected router that offers the selection; an ambiguous selection fails asking for routerId. A local routed caller otherwise inherits its selection on the same provider. For another provider, choose Direct or a pool/account and model.',
+    'Claude, Codex and Antigravity default to AAR discovery. Query routing=direct for their direct catalog. A local routed caller inherits its selection on the same provider. To skip inheritance or use a different AAR provider, send "routing":"direct" or specify a pool/account and model. Optional routerId pins the router; an ambiguous selection requires it.',
     "",
     "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
     "",
@@ -937,7 +937,7 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                     ]
                   : []),
                 ...(operation.id === "selection"
-                  ? Object.entries(selectionQuery.shape).map(
+                  ? Object.entries(selectionQueryFields.shape).map(
                       ([name, schema]) => ({
                         name,
                         in: "query",

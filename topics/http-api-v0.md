@@ -12,7 +12,9 @@ IDs for native creation and prompt input. Revision `2026-12-04.1` adds
 `afterCompaction` to compact input and `continuesWithInstructions` to provider
 compaction descriptors; omitting it now refuses Antigravity compaction with
 instructions. Revision `2026-12-16.3` adds session label filtering and the
-`updateSessionMetadata` command. The API remains alpha and deliberately unstable.
+`updateSessionMetadata` command. Revision `2026-12-21.1` extends native
+creation and catalog selection to configured direct-only providers. The API
+remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -559,12 +561,21 @@ and strict JSON with `projectId`, `provider`, exact initial `prompt` and optiona
 `attachmentIds`. Optional model,
 thinking/effort, permission mode and service tier map to incumbent native
 launch controls. Permission mode defaults to `default`; bypass must be explicit.
-Configured local Claude, Codex and Antigravity can be started in catalog
-projects. Antigravity uses direct native model IDs from
+Catalog projects can launch the target server's enabled providers. Claude,
+Codex and Antigravity support AAR routing. Pi, Claude Gateway, Claude Ollama,
+CodexOSS, Grok and OpenCode launch directly. For these direct-only providers,
+omit router fields and use `selection?provider=<id>` to discover native model
+IDs and thinking controls. They use their own provider defaults when the model
+is omitted, even when the caller has an AAR binding. For example, a Pi
+request can use
+`{"projectId":"<projectId>","provider":"pi","model":"ya-thor/Qwen/Qwen4-35B-A3B-FP8","prompt":"Review this project"}`.
+The prefix is the Pi provider ID for the configured service.
+
+Antigravity uses direct native model IDs from
 `selection?provider=antigravity&routing=direct` along with optional `thinking`
 selection on `agy` 1.5+ (`off` maps to the model's lowest offered thinking
-level; legacy effort-suffixed model IDs also remain accepted). Agent Auth Router
-selections, plan mode and service tier are rejected for Antigravity creation.
+level; legacy effort-suffixed model IDs also remain accepted). Antigravity
+creation rejects plan mode and service tier.
 The creation receipt reports launch failure when the installed runtime or
 selected model does not offer the requested thinking level.
 Optional `apiClient` names the calling program, and optional
@@ -1549,17 +1560,20 @@ to discovery implicitly.
   links to focused help and OpenAPI, plus a compact create/send/follow recipe.
   `operation` is the case-sensitive operation id, not a path alias. The full
   `/v0/schema` remains available; focused selectors serve exactly one operation.
-- `GET /v0/servers/{serverId}/selection?provider=claude|codex` reads AAR launch
-  choices on demand. The default `routing=aar` lists routers and their
-  availability, `defaultRouterId`, and the granted pools and account catalogs
-  for each reachable router. Pool and account rows include their `routerId`,
-  and pool rows also include `routerLabel`. Use `?routerId=…` to filter to one
+- `GET /v0/servers/{serverId}/selection?provider=<id>` reads launch choices on
+  demand. For Claude, Codex and Antigravity, the default is `routing=aar`.
+  It lists routers and their availability, `defaultRouterId`, and the granted
+  pools and account catalogs for each reachable router. Pool and account rows
+  include their `routerId`, and pool rows also include `routerLabel`. Use
+  `?routerId=…` to filter to one
   connected router. An unknown router returns `available=false` and an empty
   router list. Top-level policy and feature flags describe the requested
   router, or the reachable default or first reachable router for an unfiltered
-  read. `routing=direct` rejects `routerId` and reads the configured provider catalog
-  and its available provenance. Model rows preserve reported effort, thinking,
-  fast/auto support and service-tier ids/labels. Omitted controls are unknown,
+  read. `routing=direct` reads the configured provider catalog and its available
+  provenance. This is the default and only mode for direct-only providers.
+  Sending `routing=aar` for one of those providers, or `routerId` for any direct
+  read, returns `400 invalid_request`. Model rows preserve reported effort,
+  thinking, fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
   Existing provider descriptors and session lists start no catalog discovery.
 - Discovery requires the existing operator principal or an explicitly granted
@@ -1590,15 +1604,18 @@ to discovery implicitly.
   over caller inheritance and may deliberately select another provider's
   routed pool or account. Without explicit selection, a local routed caller
   retains its router and pool/policy or explicit account on the same provider,
-  with its model when omitted. A provider mismatch fails with `admission_rejected` and
-  tells the caller how to choose routing for the requested provider. Launches
-  without a local router binding use Direct when no routing is specified. V0
-  creation ignores the UI's last-used pool. Thinking, tier and permission mode
-  remain explicit request controls. Retry hashing includes all selection fields.
+  with its model when omitted. A mismatch between AAR providers fails with
+  `admission_rejected` and tells the caller how to choose routing for the
+  requested provider. Direct-only providers skip caller router inheritance
+  and reject every router field with `400 invalid_request`. AAR-capable
+  providers use Direct when no routing is specified and the caller has no local
+  router binding. V0 creation ignores the UI's last-used pool. Thinking, tier
+  and permission mode remain explicit request controls. Retry hashing includes
+  all selection fields.
 - Since revision `2026-11-23.1`, the create body accepts `routing: "direct"`.
-  It starts the requested provider using the target server's direct login for
-  either the same or a different provider. If `model` is omitted or `"default"`,
-  the provider chooses its default model. Combining Direct with any router
+  It starts the requested provider through the target server's direct
+  configuration and skips caller router inheritance. If `model` is omitted or
+  `"default"`, the provider chooses its default model. Combining Direct with any router
   field returns `400 invalid_request`. A failed pool launch remains a failed
   receipt. Callers can discover Direct creation in the target's `createSession`
   schema and verify `routing.mode: "direct"` in established session detail.
