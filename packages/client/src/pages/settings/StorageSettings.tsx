@@ -1,12 +1,12 @@
 import rowsStyles from "./SettingsRows.module.css";
+import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import {
   DEFAULT_MEDIA_GALLERY_SETTINGS,
   MAX_MEDIA_GALLERY_RECENT_DAYS,
   MIN_MEDIA_GALLERY_RECENT_DAYS,
   type MediaGallerySettings,
 } from "@yep-anywhere/shared/media-gallery";
-import { useCallback, useMemo } from "react";
-import type { ServerSettings } from "../../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import {
@@ -15,7 +15,11 @@ import {
 } from "../../components/ui/SegmentedControl";
 import { TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
-import { useServerSettings } from "../../hooks/useServerSettings";
+import {
+  type ServerSettingsUpdate,
+  useServerSettings,
+} from "../../hooks/useServerSettings";
+import { useVersion } from "../../hooks/useVersion";
 import { useI18n } from "../../i18n";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
@@ -70,14 +74,27 @@ export function StorageSettings() {
   useSettingsPaneTitle(t("storageSettingsTitle"));
 
   const { settings, isLoading, error, updateSettings } = useServerSettings();
+  const { version } = useVersion();
   const projectLocation = settings?.projectDirectoryStorage ?? "app-data";
   const mediaPreservation =
     settings?.toolResultMediaPreservation ?? "on-demand";
-  const mediaGallery = settings?.mediaGallery ?? DEFAULT_MEDIA_GALLERY_SETTINGS;
+  // An older server has no gallery setting to change; omit it entirely.
+  const mediaGallery = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.mediaGallery,
+  )
+    ? (settings?.mediaGallery ?? DEFAULT_MEDIA_GALLERY_SETTINGS)
+    : undefined;
 
   const undoState = useMemo(
     () =>
-      settings ? { projectLocation, mediaPreservation, mediaGallery } : null,
+      settings
+        ? {
+            projectLocation,
+            mediaPreservation,
+            ...(mediaGallery ? { mediaGallery } : {}),
+          }
+        : null,
     [mediaGallery, mediaPreservation, projectLocation, settings],
   );
   const restoreUndoState = useCallback(
@@ -85,7 +102,9 @@ export function StorageSettings() {
       void updateSettings({
         projectDirectoryStorage: snapshot.projectLocation,
         toolResultMediaPreservation: snapshot.mediaPreservation,
-        mediaGallery: { ...snapshot.mediaGallery },
+        ...(snapshot.mediaGallery
+          ? { mediaGallery: { ...snapshot.mediaGallery } }
+          : {}),
       }).catch(() => {
         // The hook keeps the actionable error visible in this pane.
       });
@@ -181,10 +200,12 @@ export function StorageSettings() {
           />
         </SettingsItem>
 
-        <MediaGalleryControls
-          value={mediaGallery}
-          updateSettings={updateSettings}
-        />
+        {mediaGallery && (
+          <MediaGalleryControls
+            value={mediaGallery}
+            updateSettings={updateSettings}
+          />
+        )}
       </div>
       <HideInSettingsSearch>
         {error && <Banner tone="error">{error}</Banner>}
@@ -202,11 +223,14 @@ function MediaGalleryControls({
   updateSettings,
 }: {
   value: MediaGallerySettings;
-  updateSettings: (updates: Partial<ServerSettings>) => Promise<unknown>;
+  updateSettings: (updates: ServerSettingsUpdate) => Promise<unknown>;
 }) {
   const { t } = useI18n();
-  const save = (next: Partial<MediaGallerySettings>) => {
-    void updateSettings({ mediaGallery: { ...value, ...next } }).catch(() => {
+  // Send only the edited field. The server merges it into the stored value,
+  // so a save still in flight for another field is never overwritten with
+  // this render's stale copy.
+  const save = (mediaGallery: Partial<MediaGallerySettings>) => {
+    void updateSettings({ mediaGallery }).catch(() => {
       // The hook keeps the actionable error visible in this pane.
     });
   };
@@ -274,34 +298,77 @@ function MediaGalleryControls({
           description={t("mediaGalleryRecentDaysDescription")}
           keywords={["media", "gallery", "backfill", "days", "window"]}
         >
-          <TextInput
-            // Remount on an outside change (Undo, another client) so the
-            // uncontrolled draft shows the saved window.
-            key={value.recentDays}
-            className={styles.days}
-            type="number"
-            inputMode="numeric"
-            aria-label={t("mediaGalleryRecentDaysTitle")}
-            min={MIN_MEDIA_GALLERY_RECENT_DAYS}
-            max={MAX_MEDIA_GALLERY_RECENT_DAYS}
-            step={1}
-            defaultValue={value.recentDays}
-            onBlur={(event) => {
-              const days = Number(event.target.value);
-              if (
-                event.target.value.trim() !== "" &&
-                Number.isInteger(days) &&
-                days >= MIN_MEDIA_GALLERY_RECENT_DAYS &&
-                days <= MAX_MEDIA_GALLERY_RECENT_DAYS
-              ) {
-                if (days !== value.recentDays) save({ recentDays: days });
-              } else {
-                event.target.value = String(value.recentDays);
-              }
-            }}
+          <RecentDaysInput
+            label={t("mediaGalleryRecentDaysTitle")}
+            saved={value.recentDays}
+            onCommit={(recentDays) => save({ recentDays })}
           />
         </SettingsItem>
       )}
     </>
+  );
+}
+
+function parseRecentDays(text: string): number | undefined {
+  const days = Number(text);
+  return text.trim() !== "" &&
+    Number.isInteger(days) &&
+    days >= MIN_MEDIA_GALLERY_RECENT_DAYS &&
+    days <= MAX_MEDIA_GALLERY_RECENT_DAYS
+    ? days
+    : undefined;
+}
+
+/**
+ * A draft that stays mounted across settings refreshes. A refreshed value
+ * replaces the draft only while the reader has no uncommitted edit; Enter or
+ * blur commits an edit once, and an invalid one reverts to the saved value.
+ */
+function RecentDaysInput({
+  label,
+  saved,
+  onCommit,
+}: {
+  label: string;
+  saved: number;
+  onCommit: (days: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(saved));
+  const dirty = useRef(false);
+  useEffect(() => {
+    if (!dirty.current) setDraft(String(saved));
+  }, [saved]);
+  const commit = () => {
+    if (!dirty.current) return;
+    dirty.current = false;
+    const days = parseRecentDays(draft);
+    if (days === undefined) {
+      setDraft(String(saved));
+      return;
+    }
+    setDraft(String(days));
+    if (days !== saved) onCommit(days);
+  };
+  return (
+    <TextInput
+      className={styles.days}
+      type="number"
+      inputMode="numeric"
+      aria-label={label}
+      min={MIN_MEDIA_GALLERY_RECENT_DAYS}
+      max={MAX_MEDIA_GALLERY_RECENT_DAYS}
+      step={1}
+      value={draft}
+      onChange={(event) => {
+        dirty.current = true;
+        setDraft(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        commit();
+      }}
+      onBlur={commit}
+    />
   );
 }

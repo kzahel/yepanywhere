@@ -195,8 +195,15 @@ into the stored value and rejects unknown fields or out-of-range values.
   recent sessions** (`"recent"`) lets a gallery request index recently updated
   sessions in bounded passes. It starts no startup scan or idle polling.
 - **Recent sessions window (days)** appears only for recent backfill. The
-  numeric field saves a whole number from 1 to 90 when it loses focus and
-  restores the saved value otherwise, so typing never triggers a write.
+  numeric field saves a whole number from 1 to 90 once, on Enter or when it
+  loses focus, and restores the saved value otherwise, so typing never
+  triggers a write. A settings refresh while an edit is pending leaves the
+  focused draft in place.
+
+Each control writes only its own field, for example
+`{ mediaGallery: { backfill: "recent" } }`, so a save still in flight for one
+field cannot be overwritten by a stale copy of another. The section is
+omitted on servers without the `media-gallery` capability.
 
 Settings search finds the section by media, gallery, images, videos,
 backfill, index, and sidebar. Undo restores all three fields with the other

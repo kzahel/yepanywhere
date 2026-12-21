@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { SERVER_CAPABILITIES } from "@yep-anywhere/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerSettings } from "../../../api/client";
@@ -8,6 +9,7 @@ import { StorageSettings } from "../StorageSettings";
 
 const { state, updateSettings } = vi.hoisted(() => ({
   state: {
+    capabilities: [] as string[],
     settings: {
       serviceWorkerEnabled: true,
       persistRemoteSessionsToDisk: false,
@@ -27,6 +29,10 @@ vi.mock("../../../hooks/useServerSettings", () => ({
   }),
 }));
 
+vi.mock("../../../hooks/useVersion", () => ({
+  useVersion: () => ({ version: { capabilities: state.capabilities } }),
+}));
+
 vi.mock("../../../i18n", () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }));
@@ -41,6 +47,7 @@ vi.mock("../SettingsUndoContext", () => ({
 
 describe("StorageSettings", () => {
   beforeEach(() => {
+    state.capabilities = [SERVER_CAPABILITIES.mediaGallery.name];
     state.settings = {
       serviceWorkerEnabled: true,
       persistRemoteSessionsToDisk: false,
@@ -103,11 +110,28 @@ describe("StorageSettings", () => {
 
     fireEvent.click(toggle);
     expect(updateSettings).toHaveBeenCalledWith({
-      mediaGallery: { enabled: true, backfill: "off", recentDays: 14 },
+      mediaGallery: { enabled: true },
     });
   });
 
-  it("offers recent backfill and a validated window only once enabled", () => {
+  it("omits the media gallery on a server without it, including from undo", () => {
+    state.capabilities = [];
+    render(<StorageSettings />);
+
+    expect(
+      screen.queryByRole("switch", { name: "mediaGallerySettingTitle" }),
+    ).toBeNull();
+    const [snapshot, restore] = vi.mocked(useSettingsUndoBaseline).mock
+      .lastCall as unknown as [object, (snapshot: unknown) => void];
+    expect(snapshot).not.toHaveProperty("mediaGallery");
+    restore(snapshot);
+    expect(updateSettings).toHaveBeenCalledWith({
+      projectDirectoryStorage: "app-data",
+      toolResultMediaPreservation: "on-demand",
+    });
+  });
+
+  it("sends only the edited field and validates the recent window", () => {
     state.settings = {
       ...state.settings,
       mediaGallery: { enabled: true, backfill: "off", recentDays: 14 },
@@ -124,7 +148,7 @@ describe("StorageSettings", () => {
       screen.getByRole("radio", { name: "mediaGalleryBackfillRecent" }),
     );
     expect(updateSettings).toHaveBeenLastCalledWith({
-      mediaGallery: { enabled: true, backfill: "recent", recentDays: 14 },
+      mediaGallery: { backfill: "recent" },
     });
 
     state.settings = {
@@ -145,11 +169,54 @@ describe("StorageSettings", () => {
     }
     expect(updateSettings).not.toHaveBeenCalled();
 
+    // Enter commits once; the blur that follows sends nothing more.
     fireEvent.change(days, { target: { value: "30" } });
+    fireEvent.keyDown(days, { key: "Enter" });
+    fireEvent.blur(days);
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(updateSettings).toHaveBeenCalledWith({
+      mediaGallery: { recentDays: 30 },
+    });
+  });
+
+  it("keeps the recent-window draft and its input through a settings refresh", () => {
+    state.settings = {
+      ...state.settings,
+      mediaGallery: { enabled: true, backfill: "recent", recentDays: 14 },
+    };
+    const { rerender } = render(<StorageSettings />);
+    const days = screen.getByRole("spinbutton", {
+      name: "mediaGalleryRecentDaysTitle",
+    }) as HTMLInputElement;
+    days.focus();
+    fireEvent.change(days, { target: { value: "2" } });
+
+    state.settings = {
+      ...state.settings,
+      toolResultMediaPreservation: "preserve",
+      mediaGallery: { enabled: true, backfill: "recent", recentDays: 21 },
+    };
+    rerender(<StorageSettings />);
+    const refreshed = screen.getByRole("spinbutton", {
+      name: "mediaGalleryRecentDaysTitle",
+    }) as HTMLInputElement;
+    expect(refreshed).toBe(days);
+    expect(document.activeElement).toBe(days);
+    expect(days.value).toBe("2");
+
+    fireEvent.change(days, { target: { value: "25" } });
     fireEvent.blur(days);
     expect(updateSettings).toHaveBeenCalledWith({
-      mediaGallery: { enabled: true, backfill: "recent", recentDays: 30 },
+      mediaGallery: { recentDays: 25 },
     });
+
+    // With no edit pending, a later refresh replaces the draft.
+    state.settings = {
+      ...state.settings,
+      mediaGallery: { enabled: true, backfill: "recent", recentDays: 40 },
+    };
+    rerender(<StorageSettings />);
+    expect(days.value).toBe("40");
   });
 
   it("restores the media gallery with the rest of the undo baseline", () => {

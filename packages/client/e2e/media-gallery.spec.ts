@@ -83,16 +83,24 @@ async function sampleTyping(field: ElementHandle<Node>) {
   };
 }
 
-async function putMediaGallery(
+async function putSettings(
+  page: Page,
+  baseURL: string | undefined,
+  data: Record<string, unknown>,
+) {
+  const response = await page.request.put(`${baseURL}/api/settings`, {
+    headers: { "Content-Type": "application/json", "X-Yep-Anywhere": "true" },
+    data,
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+function putMediaGallery(
   page: Page,
   baseURL: string | undefined,
   mediaGallery: Partial<MediaGallerySettings>,
 ) {
-  const response = await page.request.put(`${baseURL}/api/settings`, {
-    headers: { "Content-Type": "application/json", "X-Yep-Anywhere": "true" },
-    data: { mediaGallery },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
+  return putSettings(page, baseURL, { mediaGallery });
 }
 
 async function readMediaGallery(page: Page, baseURL: string | undefined) {
@@ -103,10 +111,9 @@ async function readMediaGallery(page: Page, baseURL: string | undefined) {
 
 // The gallery is opt-in and the worker's server outlives each test.
 test.afterEach(async ({ page, baseURL }) => {
-  await putMediaGallery(page, baseURL, {
-    enabled: false,
-    backfill: "off",
-    recentDays: 14,
+  await putSettings(page, baseURL, {
+    toolResultMediaPreservation: "on-demand",
+    mediaGallery: { enabled: false, backfill: "off", recentDays: 14 },
   });
 });
 
@@ -175,6 +182,24 @@ test("Media stays hidden until enabled in Storage settings", async ({
     page.locator(`a[href="/projects/${projectId}/media"]`),
   ).toHaveCount(0);
 
+  await page.goto(`/sessions?project=${projectId}`);
+  await expect(
+    page.locator(`a[href*="/sessions/${sessionId}"]`).first(),
+  ).toBeVisible();
+  await expect(
+    page
+      .locator("[data-session-header]")
+      .getByRole("link", { name: "Media", exact: true }),
+  ).toHaveCount(0);
+
+  await page.goto(`/projects/${projectId}/sessions/${sessionId}`);
+  await expect(
+    page.locator('[data-message-list] [data-render-id="specimen-assistant-2"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Media", exact: true }),
+  ).toHaveCount(0);
+
   await page.goto("/media");
   await expect(page.getByText("Media gallery is off")).toBeVisible();
   await recordUiCapture(page, "media-gallery-disabled");
@@ -214,9 +239,27 @@ test("Media stays hidden until enabled in Storage settings", async ({
   const typing = await sampleTyping(field);
   const entry = "30";
   for (const [index, digit] of [...entry].entries()) {
-    // An unrelated write lands mid-entry; the draft must survive it.
-    if (index === 1)
-      await putMediaGallery(page, baseURL, { backfill: "recent" });
+    if (index === 1) {
+      // Another writer changes Storage mid-entry and this page refreshes
+      // its settings; the focused draft must survive the new snapshot.
+      await putSettings(page, baseURL, {
+        toolResultMediaPreservation: "preserve",
+      });
+      const refreshed = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/settings" &&
+          response.request().method() === "GET",
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await refreshed;
+      await expect(
+        page.getByRole("radio", { name: "Preserve new tool-result images" }),
+      ).toHaveAttribute("aria-checked", "true");
+      await expect(days).toBeFocused();
+      await expect(days).toHaveValue("3");
+    }
     await page.keyboard.press(digit);
     await expect
       .poll(async () => (await typing.last())?.value, {
@@ -237,10 +280,12 @@ test("Media stays hidden until enabled in Storage settings", async ({
   );
   expect(maxMs).toBeLessThan(100);
   await expect(days).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
   await expect
     .poll(() => readMediaGallery(page, baseURL))
     .toEqual({ enabled: true, backfill: "recent", recentDays: 30 });
+  await expect(days).toBeFocused();
+  await expect(days).toHaveValue("30");
 
   await sidebarMedia.click();
   const gallery = page.getByRole("region", { name: "Media" });
