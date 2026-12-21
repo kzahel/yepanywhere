@@ -120,6 +120,7 @@ interface LocalMediaModalProps {
   mediaSource?: LocalMediaSource;
   imageNavigation?: ImageViewerNavigation;
   prefetchTargets?: readonly MediaSlideTarget[];
+  transcriptGallery?: { filePath: string | null; jumpToSource?: () => void };
   dismissOnBack?: boolean;
   onClose: () => void;
 }
@@ -152,6 +153,7 @@ interface ProjectContext {
 
 interface UseLocalResourceClickOptions {
   projectContext?: ProjectContext | null;
+  openMedia?: (target: HTMLAnchorElement) => boolean;
 }
 
 interface UseLocalResourceClickResult {
@@ -167,7 +169,6 @@ interface UseLocalResourceClickResult {
   contextMenuElement: ReactNode;
   handleClick: (e: MouseEvent) => void;
   handleContextMenu: (e: MouseEvent) => void;
-  /** Opens a resource whose link was clicked outside `handleClick`'s reach. */
   openResource: (
     resource: LocalResourceRef,
     target: HTMLAnchorElement,
@@ -497,10 +498,6 @@ function renderInlinePreview(
   target.replaceChildren(frame);
 }
 
-/**
- * Modal for viewing local media files (images and videos).
- * Fetches the file via the local-image API with proper auth handling.
- */
 export function LocalMediaModal(props: LocalMediaModalProps) {
   const {
     dismissOnBack,
@@ -512,15 +509,20 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     parentViewerId,
     path,
     prefetchTargets,
+    transcriptGallery,
   } = props;
   const sessionId = useSessionViewerSessionId();
   const managedViewerId = useId();
   const mountedRef = useRef(true);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const semanticFilePath = filePath === undefined ? path : filePath;
+  const registrationPath =
+    transcriptGallery?.filePath === null
+      ? null
+      : ((filePath === undefined ? path : filePath) ??
+        transcriptGallery?.filePath);
   const managed = Boolean(
-    !parentViewerId && sessionId && mediaType === "image" && semanticFilePath,
+    !parentViewerId && sessionId && mediaType === "image" && registrationPath,
   );
 
   useEffect(() => {
@@ -534,11 +536,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     if (mountedRef.current) onCloseRef.current();
   }, []);
 
-  // Callers build navigation inline, so its identity changes on every render of
-  // the surface that owns the images. Registering the managed viewer again
-  // re-renders that surface, which would rebuild navigation again: an update
-  // loop that React aborts as exceeded update depth. Only a changed position
-  // re-registers; the handlers stay stable and read the latest caller.
+  // Inline navigation callbacks must not re-register the managed viewer.
   const navigationRef = useRef(imageNavigation);
   navigationRef.current = imageNavigation;
   const navigationCount = imageNavigation?.count;
@@ -557,14 +555,14 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
   );
 
   useEffect(() => {
-    if (!managed || !sessionId || !semanticFilePath) return;
+    if (!managed || !sessionId || !registrationPath) return;
     presentSessionViewer({
       id: managedViewerId,
       kind: "file",
       sessionId,
-      label: semanticFilePath,
-      briefLabel: getFileName(semanticFilePath),
-      filePath: semanticFilePath,
+      label: registrationPath,
+      briefLabel: getFileName(registrationPath),
+      filePath: registrationPath,
       lineSuffix: "",
       onClose: closeSource,
       renderContent: (inactive) => (
@@ -575,6 +573,7 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
           mediaSource={mediaSource}
           imageNavigation={managedNavigation}
           prefetchTargets={prefetchTargets}
+          transcriptGallery={transcriptGallery}
           dismissOnBack={dismissOnBack}
           managedViewerId={managedViewerId}
           ownsManagedViewer
@@ -594,10 +593,10 @@ export function LocalMediaModal(props: LocalMediaModalProps) {
     mediaType,
     path,
     prefetchTargets,
-    semanticFilePath,
+    transcriptGallery,
+    registrationPath,
     sessionId,
   ]);
-
   return managed ? null : (
     <LocalMediaModalView {...props} managedViewerId={parentViewerId} />
   );
@@ -611,6 +610,7 @@ function LocalMediaModalView({
   imageNavigation,
   prefetchTargets,
   dismissOnBack = true,
+  transcriptGallery,
   managedViewerId,
   ownsManagedViewer = false,
   inactive = false,
@@ -659,25 +659,23 @@ function LocalMediaModalView({
   const displayedFileName = displayedMedia
     ? getFileName(displayedMedia.path)
     : requestedFileName;
-  const openImageInNewTabLabel = t("fileViewerOpenImageNewTab" as never);
-  const close = useCallback(() => {
-    if (managedViewerId && ownsManagedViewer) {
-      clearSessionViewer(managedViewerId);
-    }
-    onClose();
-  }, [managedViewerId, onClose, ownsManagedViewer]);
+  const jumpToSource = transcriptGallery?.jumpToSource;
+  const close = useCallback(
+    (afterClose: () => void) => {
+      if (managedViewerId && ownsManagedViewer)
+        clearSessionViewer(managedViewerId);
+      afterClose();
+    },
+    [managedViewerId, ownsManagedViewer],
+  );
   const minimize = useCallback(() => {
     if (managedViewerId) minimizeSessionViewer(managedViewerId);
   }, [managedViewerId]);
 
   useEffect(() => {
-    if (mediaType !== "image" || !hasImageNavigation || minimized) {
-      return;
-    }
+    if (mediaType !== "image" || !hasImageNavigation || minimized) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       // Arrows inside an open menu move through it, not between images.
       if ((event.target as Element | null)?.closest?.('[role="menu"]')) return;
       const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
@@ -722,7 +720,7 @@ function LocalMediaModalView({
               href={displayedImage.url}
               target="_blank"
               rel="noopener noreferrer"
-              title={openImageInNewTabLabel}
+              title={t("fileViewerOpenImageNewTab" as never)}
               onContextMenu={imageActions.handleContextMenu}
             >
               {displayedFileName}
@@ -743,7 +741,7 @@ function LocalMediaModalView({
         headerActionsClassName={
           imageModalActive ? styles.imageHeaderActions : undefined
         }
-        onClose={close}
+        onClose={() => close(onClose)}
         onMinimize={managedViewerId ? minimize : undefined}
         minimized={minimized}
         closeOnBackGesture={dismissOnBack}
@@ -769,6 +767,7 @@ function LocalMediaModalView({
                 imageNavigationInputRef.current = input;
               }}
               toolbarHost={imageToolbarHost}
+              onJumpToSource={jumpToSource && (() => close(jumpToSource))}
               url={displayedImage?.url}
               vector={displayedImage?.vector}
             />
@@ -1406,6 +1405,7 @@ export function useLocalResourceClick(
     }
 
     if (resource.kind === "local-media") {
+      if (options.openMedia?.(target)) return true;
       setModal({
         path: resource.path,
         mediaType: getLocalMediaType(resource, target),

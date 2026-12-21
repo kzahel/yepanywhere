@@ -195,8 +195,10 @@ describe("tactical 126 observed display regressions", () => {
       false,
     );
     expectRich(container);
+    expect(screen.getByRole("button", { name: "example.png" })).toBeTruthy();
+    expect(screen.getByText("(image)")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /example.png.*image/ }),
+      screen.getByRole("button", { name: "Expand image preview" }),
     ).toBeTruthy();
   });
   it("identifies unchanged Read results without inventing an empty file", () => {

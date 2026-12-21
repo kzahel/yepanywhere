@@ -48,7 +48,6 @@ test("grouped image reads show thumbnails that open the viewer", async ({
   const toggle = page.getByRole("button", { name: "2 images" });
   await expect(toggle).toBeVisible();
   await toggle.click();
-
   const thumbnails = page.locator("[data-explored-images] img");
   await expect(thumbnails).toHaveCount(2, { timeout: 15000 });
   for (const thumbnail of await thumbnails.all()) {
@@ -135,7 +134,27 @@ test("grouped image reads show thumbnails that open the viewer", async ({
     await expect(outgoing).toBeVisible();
     await page.keyboard.press("ArrowRight");
     await expect(dialog.getByRole("img", { name: "badge.png" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Jump to source" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page
+        .locator("[data-explored-entry]")
+        .getByRole("button", { name: "badge.png", exact: true }),
+    ).toBeFocused();
   } finally {
     await releaseBadge();
+  }
+  if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
+    // Fresh navigation avoids the known session-pane offset after a live resize.
+    for (const [name, width, height] of [
+      ["desktop", 1000, 600],
+      ["phone", 375, 812],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await openExploredGroup(page, baseURL!);
+      await page.getByRole("button", { name: "2 images" }).click();
+      await expect(thumbnails).toHaveCount(2);
+      await recordUiCapture(page, `inline-media-${name}`);
+    }
   }
 });

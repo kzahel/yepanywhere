@@ -66,10 +66,8 @@ import { useTranscriptDragSelection } from "../hooks/useTranscriptDragSelection"
 import { useTranscriptMarginNavigation } from "../hooks/useTranscriptMarginNavigation";
 import { useI18n } from "../i18n";
 import { MessageFollowButton } from "./MessageFollowButton";
-import {
-  createRememberedDisclosureStateRegistry,
-  RememberedDisclosureStateProvider,
-} from "../contexts/RememberedDisclosureStateContext";
+import { createRememberedDisclosureStateRegistry } from "../contexts/RememberedDisclosureStateContext";
+import { SessionMediaGalleryProvider } from "../contexts/SessionMediaGalleryContext";
 import { QuoteReplyProvider } from "../contexts/QuoteReplyContext";
 import type {
   ComposerDraftSignal,
@@ -1895,7 +1893,6 @@ export const MessageList = memo(function MessageList({
     }
   }, [isProcessing, isStreaming, forceScrollToCurrent]);
 
-  // Preprocess messages into render items and group into turns
   const renderItems = useMemo(() => {
     const startedAt = highResolutionNowMs();
     markReloadPerfPhase("message_list_preprocess_start", {
@@ -4704,7 +4701,6 @@ export const MessageList = memo(function MessageList({
     publishScrollSnapshot();
     onFollowCurrent?.();
   }, [onFollowCurrent, publishScrollSnapshot, scrollToCurrent]);
-
   const followButtonTarget =
     !isScrolledToBottom && typeof document !== "undefined"
       ? followButtonPortalTarget === undefined
@@ -4723,8 +4719,12 @@ export const MessageList = memo(function MessageList({
       />
     ) : null;
   return createElement(
-    RememberedDisclosureStateProvider,
-    { registry: rememberedDisclosureStateRegistry },
+    SessionMediaGalleryProvider,
+    {
+      registry: rememberedDisclosureStateRegistry,
+      items: renderItems,
+      scrollToRenderId,
+    },
     <SessionRewindProvider value={rewindContextValue}>
       <QuoteReplyProvider onQuoteTextBlock={handleQuoteTextBlock}>
         <UserTurnNavigator

@@ -1,0 +1,20 @@
+.media {
+  max-width: 100%;
+}
+.preview {
+  display: block;
+  margin-block: var(--space-1);
+}
+
+.imageButton {
+  display: block;
+  max-width: 100%;
+  cursor: zoom-in;
+}
+
+.preview :is(img, video) {
+  display: block;
+  max-width: 100%;
+  max-height: min(60vh, 480px);
+  object-fit: contain;
+}

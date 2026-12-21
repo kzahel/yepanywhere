@@ -6,6 +6,7 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -13,11 +14,8 @@ import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import type { UserPromptDeliveryState } from "../../lib/deliveryState";
-import {
-  type UploadedFileInfo,
-  getFilename,
-  parseUserPrompt,
-} from "../../lib/parseUserPrompt";
+import { type UploadedFileInfo, getFilename } from "../../lib/parseUserPrompt";
+import { parseTranscriptUserPrompt } from "../../lib/transcriptUserPrompt";
 import type { ContentBlock } from "../../types";
 import { AttachmentChip } from "../AttachmentChip";
 import { Button, ButtonBase, IconButton } from "../ui/Button";
@@ -54,13 +52,6 @@ interface Props {
    * bubble. See lib/deliveryState.ts.
    */
   deliveryState?: UserPromptDeliveryState;
-}
-
-interface InputImageBlock extends ContentBlock {
-  type: "input_image";
-  file_path?: string;
-  image_url?: string;
-  mime_type?: string;
 }
 
 interface CorrectionDisplay {
@@ -127,152 +118,16 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
   );
 }
 
-function isInputImageBlock(block: ContentBlock): block is InputImageBlock {
-  return block.type === "input_image";
-}
-
-function stripCodexImageMarkers(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "<image>")
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function parseInlineImageData(imageUrl: string): {
-  mimeType?: string;
-  bytes?: number;
-} {
-  const match = /^data:([^;,]+)?(;base64)?,(.*)$/i.exec(imageUrl);
-  if (!match) return {};
-
-  const rawMime = match[1]?.trim();
-  const mimeType = rawMime || undefined;
-  const isBase64 = Boolean(match[2]);
-  const payload = (match[3] ?? "").trim();
-  if (!payload) return { mimeType };
-
-  if (!isBase64) {
-    const decoded = decodeURIComponent(payload);
-    return { mimeType, bytes: decoded.length };
-  }
-
-  const sanitized = payload.replace(/\s+/g, "");
-  const padding = sanitized.endsWith("==")
-    ? 2
-    : sanitized.endsWith("=")
-      ? 1
-      : 0;
-  const bytes = Math.max(0, Math.floor((sanitized.length * 3) / 4) - padding);
-  return { mimeType, bytes };
-}
-
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes < 0) return "unknown size";
-  if (bytes < 1024) return `${bytes}\u202fb`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-}
-
-function getMimeTypeFromPath(path: string): string | undefined {
-  const lowerPath = path.toLowerCase();
-  if (lowerPath.endsWith(".png")) return "image/png";
-  if (lowerPath.endsWith(".jpg") || lowerPath.endsWith(".jpeg"))
-    return "image/jpeg";
-  if (lowerPath.endsWith(".gif")) return "image/gif";
-  if (lowerPath.endsWith(".webp")) return "image/webp";
-  if (lowerPath.endsWith(".bmp")) return "image/bmp";
-  if (lowerPath.endsWith(".svg")) return "image/svg+xml";
-  return undefined;
-}
-
-function extensionForMimeType(mimeType: string): string {
-  const normalized = mimeType.toLowerCase();
-  if (normalized === "image/jpeg") return "jpg";
-  if (normalized === "image/svg+xml") return "svg";
-  const slashIndex = normalized.indexOf("/");
-  if (slashIndex === -1) return "png";
-  const ext = normalized.slice(slashIndex + 1);
-  return ext || "png";
-}
-
-function filenameFromUrl(imageUrl: string): string | null {
-  if (imageUrl.startsWith("data:")) return null;
-
-  try {
-    const parsed = new URL(imageUrl, "https://codex.local");
-    const pathname = parsed.pathname || "";
-    const segment = pathname.split("/").filter(Boolean).pop();
-    return segment ? decodeURIComponent(segment) : null;
-  } catch {
-    return null;
-  }
-}
-
-function extractCodexImageFiles(content: ContentBlock[]): UploadedFileInfo[] {
-  const files: UploadedFileInfo[] = [];
-  let imageIndex = 0;
-
-  for (const block of content) {
-    if (!isInputImageBlock(block)) continue;
-    imageIndex += 1;
-
-    const filePath =
-      typeof block.file_path === "string" ? block.file_path.trim() : "";
-    const imageUrl =
-      typeof block.image_url === "string" ? block.image_url.trim() : "";
-    const inlineData = imageUrl ? parseInlineImageData(imageUrl) : {};
-
-    const mimeType =
-      (typeof block.mime_type === "string" && block.mime_type.trim()) ||
-      inlineData.mimeType ||
-      (filePath ? getMimeTypeFromPath(filePath) : undefined) ||
-      (imageUrl ? getMimeTypeFromPath(imageUrl) : undefined) ||
-      "image/*";
-
-    const fileName =
-      (filePath && getFilename(filePath)) ||
-      (imageUrl && filenameFromUrl(imageUrl)) ||
-      `pasted-image-${imageIndex}.${extensionForMimeType(mimeType)}`;
-
-    const path =
-      filePath ||
-      (imageUrl && !imageUrl.startsWith("data:") ? imageUrl : "") ||
-      `codex-inline://image/${imageIndex}`;
-
-    files.push({
-      originalName: fileName,
-      size: formatFileSize(inlineData.bytes),
-      mimeType,
-      path,
-      previewUrl: imageUrl || undefined,
-    });
-  }
-
-  return files;
-}
-
-function mergeUploadedFiles(
-  primary: UploadedFileInfo[],
-  secondary: UploadedFileInfo[],
-): UploadedFileInfo[] {
-  const seen = new Set<string>();
-  const merged: UploadedFileInfo[] = [];
-
-  for (const file of [...primary, ...secondary]) {
-    if (seen.has(file.path)) continue;
-    seen.add(file.path);
-    merged.push(file);
-  }
-
-  return merged;
-}
-
 /**
  * Renders uploaded file attachments below the user prompt
  */
-function UploadedFilesMetadata({ files }: { files: UploadedFileInfo[] }) {
+function UploadedFilesMetadata({
+  files,
+  messageId,
+}: {
+  files: UploadedFileInfo[];
+  messageId?: string;
+}) {
   if (files.length === 0) return null;
 
   return (
@@ -280,6 +135,7 @@ function UploadedFilesMetadata({ files }: { files: UploadedFileInfo[] }) {
       {files.map((file) => (
         <AttachmentChip
           key={file.path}
+          transcriptItemId={messageId}
           originalName={file.originalName}
           path={file.path}
           mimeType={file.mimeType}
@@ -297,9 +153,11 @@ function UploadedFilesMetadata({ files }: { files: UploadedFileInfo[] }) {
  * Renders text content with optional truncation and "Show more" button
  */
 function CollapsibleText({
+  messageId,
   projectPathLinks,
   text,
 }: {
+  messageId?: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
   text: string;
 }) {
@@ -332,6 +190,7 @@ function CollapsibleText({
       <div className={textStyles.textBlock} data-text-block>
         <div ref={fullTextRef}>
           <UserPromptLinkedText
+            transcriptItemId={messageId}
             text={text}
             projectPathLinks={projectPathLinks}
           />
@@ -364,6 +223,7 @@ function CollapsibleText({
       >
         {/* A char-level cut can land mid-URL; don't link a truncated target. */}
         <UserPromptLinkedText
+          transcriptItemId={messageId}
           text={truncatedText}
           projectPathLinks={projectPathLinks}
           suppressTrailingUrl={true}
@@ -576,15 +436,23 @@ function DeliveryStateMarker({
 }
 
 function UserPromptText({
+  messageId,
   projectPathLinks,
   text,
 }: {
+  messageId?: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
   text: string;
 }) {
   const correction = parseCorrectionDisplay(text);
   if (!correction) {
-    return <CollapsibleText text={text} projectPathLinks={projectPathLinks} />;
+    return (
+      <CollapsibleText
+        messageId={messageId}
+        text={text}
+        projectPathLinks={projectPathLinks}
+      />
+    );
   }
 
   return (
@@ -649,15 +517,17 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           )
           .join("\0");
   const actionPacking = useUserPromptActionPacking(actionCount, measurementKey);
+  const { text, openedFiles, uploadedFiles } = useMemo(
+    () => parseTranscriptUserPrompt(content),
+    [content],
+  );
   if (typeof content === "string") {
-    const { text, openedFiles, uploadedFiles } = parseUserPrompt(content);
-
     // Don't render if there's no actual text content
     if (!text) {
       const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
       return hasMetadata ? (
         <>
-          <UploadedFilesMetadata files={uploadedFiles} />
+          <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
           <OpenedFilesMetadata files={openedFiles} />
         </>
       ) : null;
@@ -679,9 +549,16 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           data-user-prompt-unconfirmed={deliveryState === "sent" || undefined}
         >
           <div className={styles.messageContent} data-message-content>
-            <UserPromptText text={text} projectPathLinks={projectPathLinks} />
+            <UserPromptText
+              messageId={messageId}
+              text={text}
+              projectPathLinks={projectPathLinks}
+            />
             <DeliveryStateMarker deliveryState={deliveryState} />
-            <UploadedFilesMetadata files={uploadedFiles} />
+            <UploadedFilesMetadata
+              files={uploadedFiles}
+              messageId={messageId}
+            />
           </div>
         </div>
         <UserPromptActionButtons
@@ -702,26 +579,11 @@ export const UserPromptBlock = memo(function UserPromptBlock({
     );
   }
 
-  // Array content - extract text blocks for display
-  const textContent = content
-    .filter((block) => block.type === "text" && block.text)
-    .map((block) => block.text)
-    .join("\n");
-  const codexImageFiles = extractCodexImageFiles(content);
-  const textForParsing =
-    codexImageFiles.length > 0
-      ? stripCodexImageMarkers(textContent)
-      : textContent;
-
-  // Parse the combined text content for metadata
-  const { text, openedFiles, uploadedFiles } = parseUserPrompt(textForParsing);
-  const allUploadedFiles = mergeUploadedFiles(uploadedFiles, codexImageFiles);
-
   if (!text) {
-    const hasMetadata = openedFiles.length > 0 || allUploadedFiles.length > 0;
+    const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
     return hasMetadata ? (
       <>
-        <UploadedFilesMetadata files={allUploadedFiles} />
+        <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
         <OpenedFilesMetadata files={openedFiles} />
       </>
     ) : (
@@ -755,9 +617,13 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         data-user-prompt-unconfirmed={deliveryState === "sent" || undefined}
       >
         <div className={styles.messageContent} data-message-content>
-          <UserPromptText text={text} projectPathLinks={projectPathLinks} />
+          <UserPromptText
+            messageId={messageId}
+            text={text}
+            projectPathLinks={projectPathLinks}
+          />
           <DeliveryStateMarker deliveryState={deliveryState} />
-          <UploadedFilesMetadata files={allUploadedFiles} />
+          <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
         </div>
       </div>
       <UserPromptActionButtons

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 
 import { Profiler, type ReactNode } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
@@ -376,6 +383,156 @@ describe("MessageList rendering", () => {
       document.querySelector("[data-modal-close]") as HTMLButtonElement,
     );
     expect(container.querySelector(`.${galleryStyles.gallery}`)).toBeNull();
+  });
+
+  it("shares session navigation and prefetch across Read, Explored, attachment and Markdown", async () => {
+    window.localStorage.setItem(UI_KEYS.inlineMediaExpandedByDefault, "false");
+    invalidateLocalStorageValues();
+    const fetchBlob = vi.fn(
+      async (_path: string) => new Blob(["image"], { type: "image/png" }),
+    );
+    const runtime: YaSourceRuntime = {
+      sourceKey: asClientSummarySourceKey("test:session-media-gallery"),
+      transport: new FakeSourceTransport({ fetchBlob }),
+      api: {} as YaSourceRuntime["api"],
+      summary: {} as YaSourceRuntime["summary"],
+      sessionDetails: {} as YaSourceRuntime["sessionDetails"],
+    };
+    const read = (id: string, name: string, stored: boolean): Message[] => [
+      assistantToolUseMessage(`use-${id}`, [
+        {
+          type: "tool_use",
+          id,
+          name: "Read",
+          input: { file_path: `/repo/${name}` },
+        },
+      ]),
+      {
+        type: "user",
+        uuid: `result-${id}`,
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: id, content: "" }],
+        },
+        toolUseResult: {
+          type: "image",
+          file: { type: "image/png", originalSize: 512 },
+        },
+        toolResultMedia: stored
+          ? [
+              {
+                state: "stored",
+                toolCallId: id,
+                id: `media-${id}`,
+                mimeType: "image/png",
+                byteLength: 512,
+                filename: name,
+                width: 1000,
+                height: 1300,
+              },
+            ]
+          : undefined,
+      },
+    ];
+    const { container } = render(
+      <I18nProvider>
+        <ToolProviders>
+          <SourceRuntimeProvider runtime={runtime}>
+            <SessionMetadataProvider
+              projectId="p"
+              projectPath="/repo"
+              sessionId="s"
+            >
+              <MessageList
+                conversationViewEnabledOverride={false}
+                messages={[
+                  userMessage(
+                    "upload",
+                    "Inspect this.\n\nUser uploaded files:\n- [upload.png](/repo/upload.png) (2 KB, image/png)",
+                  ),
+                  ...read("read-one", "standalone.png", true),
+                  assistantMessage("break", "I will check two more."),
+                  ...read("read-two", "explored.png", true),
+                  ...read("read-three", "legacy.png", false),
+                  assistantMessage("answer", "Here is the result."),
+                ]}
+                markdownAugments={{
+                  answer: {
+                    html: `<p>${galleryMediaHtml("Final result", "/repo/markdown.png")}</p>`,
+                  },
+                }}
+              />
+            </SessionMetadataProvider>
+          </SourceRuntimeProvider>
+        </ToolProviders>
+      </I18nProvider>,
+    );
+    const explored = within(
+      container.querySelector("[data-explored-entry]") as HTMLElement,
+    );
+    const attachment = screen.getByRole("button", { name: "Open upload.png" });
+    const markdown = screen.getByRole("link", { name: /Final result/ });
+    const sources = [
+      [
+        screen.getByRole("button", { name: "standalone.png" }),
+        "standalone.png",
+        2,
+      ],
+      [
+        explored.getByRole("button", { name: "explored.png" }),
+        "explored.png",
+        3,
+      ],
+      [attachment, "upload.png", 1],
+      [markdown, "markdown.png", 5],
+    ] as const;
+    expect(fetchBlob).not.toHaveBeenCalled();
+    for (const [trigger, name, position] of sources) {
+      fetchBlob.mockClear();
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole("dialog");
+      await within(dialog).findByRole("img", { name });
+      expect(within(dialog).getByText(`${position} of 5`)).toBeTruthy();
+      expect(
+        within(dialog).getByRole("button", { name: "Next image" }),
+      ).toBeTruthy();
+      expect(
+        within(dialog).getByRole("button", { name: "Previous image" }),
+      ).toBeTruthy();
+      await waitFor(() => expect(fetchBlob).toHaveBeenCalledTimes(3));
+      const routes = fetchBlob.mock.calls.map(([path]) =>
+        decodeURIComponent(path),
+      );
+      const distinct = routes.map((path) =>
+        path.includes("path=")
+          ? path.split("path=")[1]
+          : path.split("/").at(-1),
+      );
+      const inOrder = [
+        "/repo/upload.png",
+        "media-read-one",
+        "media-read-two",
+        "/repo/legacy.png",
+        "/repo/markdown.png",
+      ];
+      expect(distinct[0]).toBe(inOrder[position - 1]);
+      expect(new Set(distinct.slice(1))).toEqual(
+        new Set([inOrder[position % 5], inOrder[(position + 3) % 5]]),
+      );
+      const nextRoute = routes.find((route) =>
+        route.endsWith(inOrder[position % 5]!),
+      );
+      fireEvent.keyDown(document, { key: "ArrowRight" });
+      await within(dialog).findByText(`${(position % 5) + 1} of 5`);
+      expect(
+        fetchBlob.mock.calls.filter(
+          ([path]) => decodeURIComponent(path) === nextRoute,
+        ),
+      ).toHaveLength(1);
+      fireEvent.click(
+        dialog.querySelector("[data-modal-close]") as HTMLElement,
+      );
+    }
   });
 
   it("keeps independent inline previews when compact galleries are disabled", () => {

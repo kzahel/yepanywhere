@@ -1,8 +1,16 @@
+import { parseLocalResourceLink } from "@yep-anywhere/shared";
 import { getPathBasename } from "./text";
+import {
+  getRenderedTranscriptMedia,
+  transcriptMarkdownMediaId,
+} from "./transcriptMarkdownMedia";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 
 const INLINE_IMAGE_LINK_SELECTOR =
   'a.local-media-link[data-media-type="image"], a.local-media-link[data-ya-media-type="image"]';
+
+const EMBEDDED_IMAGE_SELECTOR =
+  'img[data-ya-resource="local-media"][data-ya-media-type="image"]';
 
 export interface TurnInlineImage {
   basename: string;
@@ -37,69 +45,10 @@ export interface GalleryLayoutRow {
   items: GalleryLayoutItem[];
 }
 
-function inlineImageId(sourceItemId: string, sourceIndex: number): string {
-  return `${sourceItemId}:inline-image:${sourceIndex}`;
-}
-
 function getInlineImageAnchors(root: ParentNode): HTMLAnchorElement[] {
   return Array.from(
     root.querySelectorAll<HTMLAnchorElement>(INLINE_IMAGE_LINK_SELECTOR),
   );
-}
-
-function getInlineImagePath(anchor: HTMLAnchorElement): string | null {
-  const dataPath =
-    anchor.getAttribute("data-ya-path") ??
-    anchor
-      .closest(".local-media-link-group")
-      ?.querySelector<HTMLElement>("[data-media-path]")
-      ?.getAttribute("data-media-path");
-  if (dataPath) {
-    return dataPath;
-  }
-
-  try {
-    return new URL(anchor.href, window.location.href).searchParams.get("path");
-  } catch {
-    return null;
-  }
-}
-
-function getInlineImageLabel(anchor: HTMLAnchorElement, path: string): string {
-  const copy = anchor.cloneNode(true) as HTMLAnchorElement;
-  copy.querySelector(".local-media-type")?.remove();
-  return copy.textContent?.trim() || getPathBasename(path);
-}
-
-function extractTextItemImages(
-  item: Extract<RenderItem, { type: "text" }>,
-  originalIndexOffset: number,
-): TurnInlineImage[] {
-  if (!item.augmentHtml || typeof document === "undefined") {
-    return [];
-  }
-
-  const template = document.createElement("template");
-  template.innerHTML = item.augmentHtml;
-  const images: TurnInlineImage[] = [];
-  for (const [sourceIndex, anchor] of getInlineImageAnchors(
-    template.content,
-  ).entries()) {
-    const path = getInlineImagePath(anchor);
-    if (!path) {
-      continue;
-    }
-    images.push({
-      basename: getPathBasename(path),
-      id: inlineImageId(item.id, sourceIndex),
-      label: getInlineImageLabel(anchor, path),
-      originalIndex: originalIndexOffset + images.length,
-      path,
-      sourceIndex,
-      sourceItemId: item.id,
-    });
-  }
-  return images;
 }
 
 export function collectTurnInlineImages(
@@ -107,10 +56,19 @@ export function collectTurnInlineImages(
 ): TurnInlineImage[] {
   const images: TurnInlineImage[] = [];
   for (const item of items) {
-    if (item.type !== "text") {
-      continue;
+    if (item.type !== "text") continue;
+    for (const ref of getRenderedTranscriptMedia(item)) {
+      if (ref.mediaType !== "image" || ref.embedded) continue;
+      images.push({
+        basename: getPathBasename(ref.path),
+        id: ref.id,
+        label: ref.label,
+        originalIndex: images.length,
+        path: ref.path,
+        sourceIndex: ref.sourceIndex,
+        sourceItemId: item.id,
+      });
     }
-    images.push(...extractTextItemImages(item, images.length));
   }
   return images;
 }
@@ -119,32 +77,65 @@ export function getTurnInlineImageTargetForTarget(
   root: ParentNode,
   sourceItemId: string,
   target: EventTarget | null,
-): TurnInlineImageTarget | null {
-  if (!(target instanceof Element)) {
-    return null;
-  }
-  const control = target.closest(
-    `${INLINE_IMAGE_LINK_SELECTOR}, button.local-media-inline-toggle[data-media-type="image"]`,
+):
+  | (TurnInlineImageTarget & {
+      anchor: HTMLElement;
+      path?: string;
+      embedded?: boolean;
+    })
+  | null {
+  if (!(target instanceof Element)) return null;
+  const toggle = target.closest(
+    "button.local-media-inline-toggle[data-media-type='image']",
   );
-  if (!control || !root.contains(control)) {
-    return null;
+  const preview = target.closest(".local-media-inline-preview");
+  const embedded =
+    !preview && target.closest<HTMLElement>(EMBEDDED_IMAGE_SELECTOR);
+  if (embedded && root.contains(embedded)) {
+    const index = Array.from(
+      root.querySelectorAll(EMBEDDED_IMAGE_SELECTOR),
+    ).indexOf(embedded);
+    return {
+      id: transcriptMarkdownMediaId(sourceItemId, index, "image", true),
+      kind: "link",
+      embedded: true,
+      path: embedded.getAttribute("data-ya-path") ?? undefined,
+      anchor: embedded,
+    };
   }
+  const alternateGroup =
+    toggle?.closest(".local-media-link-group") ??
+    preview?.previousElementSibling;
   const anchor =
-    control instanceof HTMLAnchorElement
-      ? control
-      : control
-          .closest(".local-media-link-group")
-          ?.querySelector<HTMLAnchorElement>(INLINE_IMAGE_LINK_SELECTOR);
-  if (!anchor) {
-    return null;
-  }
+    target.closest<HTMLAnchorElement>(INLINE_IMAGE_LINK_SELECTOR) ??
+    alternateGroup?.querySelector<HTMLAnchorElement>(
+      INLINE_IMAGE_LINK_SELECTOR,
+    );
+  if (!anchor || !root.contains(anchor)) return null;
   const sourceIndex = getInlineImageAnchors(root).indexOf(anchor);
-  return sourceIndex >= 0
-    ? {
-        id: inlineImageId(sourceItemId, sourceIndex),
-        kind: control instanceof HTMLAnchorElement ? "link" : "toggle",
-      }
-    : null;
+  if (sourceIndex < 0) return null;
+  const path =
+    anchor.getAttribute("data-ya-path") ??
+    parseLocalResourceLink({ href: anchor.getAttribute("href") })?.path ??
+    undefined;
+  return {
+    id: transcriptMarkdownMediaId(sourceItemId, sourceIndex),
+    kind: toggle ? "toggle" : "link",
+    path,
+    anchor,
+  };
+}
+
+export function findTranscriptMarkdownImage(
+  root: ParentNode,
+  sourceIndex: number,
+  embedded: boolean | undefined,
+) {
+  return embedded
+    ? (root.querySelectorAll<HTMLElement>(EMBEDDED_IMAGE_SELECTOR)[
+        sourceIndex
+      ] ?? null)
+    : findTurnInlineImageAnchor(root, sourceIndex);
 }
 
 export function findTurnInlineImageAnchor(

@@ -1,4 +1,4 @@
-import mediaStyles from "../../LocalMediaLink.module.css";
+import type { ToolResultMediaRejectionReason } from "@yep-anywhere/shared";
 import viewerStyles from "../../FileViewer.module.css";
 import pathStyles from "../../FilePathLink.module.css";
 
@@ -49,7 +49,16 @@ import {
 } from "../../LocalMediaModal";
 import { SchemaWarning } from "../../SchemaWarning";
 import { ShikiHtml } from "../../ShikiHtml";
-import { FilePathCopyButton } from "../../FilePathLink";
+import {
+  InlineMediaRef,
+  toolResultMediaRejectionKeys,
+} from "../../InlineMediaRef";
+import { useSessionMediaGallery } from "../../../contexts/SessionMediaGalleryContext";
+import {
+  transcriptStoredMediaId,
+  transcriptToolImageId,
+} from "../../../lib/sessionTranscriptMedia";
+import { readImageMediaSource } from "../../../lib/transcriptMediaSources";
 import { FilePathDisplay } from "../../ui/FilePathDisplay";
 import { SessionFilePathLink } from "../../SessionFilePathLink";
 import {
@@ -489,19 +498,11 @@ function TextFileResult({
   );
 }
 
-function blobFromBase64(base64: string, type: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new Blob([bytes], { type });
-}
-
 function useReadImageViewer(
   file: ImageFile,
   filePath: string | undefined,
   mediaId: string | undefined,
+  galleryId: string | undefined,
 ) {
   const meta = useOptionalSessionMetadata();
   const publicShare = usePublicShareContext();
@@ -510,7 +511,7 @@ function useReadImageViewer(
   const transport = useCurrentSourceRuntime().transport;
   const fileScope = useLocalFileScope();
   const [modalOpen, setModalOpen] = useState(false);
-  const openViewer = useCallback(() => setModalOpen(true), []);
+  const openSessionMedia = useSessionMediaGallery();
   const sessionSource = useMemo(
     () =>
       publicShare
@@ -520,19 +521,27 @@ function useReadImageViewer(
   );
   const inlineBase64 = sessionSource ? undefined : file.base64;
   const loadProvidedBlob = useCallback(async () => {
-    if (inlineBase64) return blobFromBase64(inlineBase64, file.type);
     if (publicShare && filePath) {
       return fetchPublicShareRawFileBlob(publicShare, null, filePath);
     }
     throw new Error("Read image result carries neither bytes nor a file path");
-  }, [file.type, filePath, inlineBase64, publicShare]);
+  }, [filePath, publicShare]);
   const mediaSource = useMemo<LocalMediaSource | undefined>(
     () =>
       sessionSource ??
-      (inlineBase64 || publicShare || !filePath
-        ? { fetchBlob: loadProvidedBlob }
-        : undefined),
-    [filePath, inlineBase64, loadProvidedBlob, publicShare, sessionSource],
+      (inlineBase64
+        ? readImageMediaSource(inlineBase64, file.type)
+        : publicShare || !filePath
+          ? { fetchBlob: loadProvidedBlob }
+          : undefined),
+    [
+      file.type,
+      filePath,
+      inlineBase64,
+      loadProvidedBlob,
+      publicShare,
+      sessionSource,
+    ],
   );
   const fileName = filePath ? getFileName(filePath) : "image";
   const path = filePath ?? fileName;
@@ -541,6 +550,9 @@ function useReadImageViewer(
       fetchLocalMediaBlob(path, mediaSource, "inline", transport, fileScope),
     [fileScope, mediaSource, path, transport],
   );
+  const openViewer = useCallback(() => {
+    if (!openSessionMedia?.(galleryId, { mediaSource })) setModalOpen(true);
+  }, [galleryId, mediaSource, openSessionMedia]);
   const imageActions = useImageResourceActions({
     fileName,
     filePath,
@@ -571,80 +583,27 @@ function useReadImageViewer(
   };
 }
 
-function ReadImagePath({
-  displayPath,
-  filePath,
-  onContextMenu,
-  openViewer,
-}: {
-  displayPath: string;
-  filePath: string;
-  onContextMenu: ReturnType<typeof useReadImageViewer>["onContextMenu"];
-  openViewer: () => void;
-}) {
-  const meta = useOptionalSessionMetadata();
-  return (
-    <>
-      <Button
-        variant="link"
-        aria-label={displayPath}
-        onClick={openViewer}
-        onContextMenu={onContextMenu}
-        title={filePath}
-      >
-        <span className={pathStyles.filePathLinkName} data-file-path-link-name>
-          <FilePathDisplay displayPath={displayPath} />
-        </span>
-      </Button>
-      <FilePathCopyButton
-        filePath={
-          getProjectRelativePath(filePath, meta?.projectPath) ?? filePath
-        }
-      />
-    </>
-  );
-}
-
-function ReadImageSummary({
-  children,
-  file,
-  filePath,
-  displayPath,
-  mediaId,
-}: {
-  children: ReactNode;
-  file: ImageFile;
-  filePath: string;
-  displayPath: string;
-  mediaId?: string;
-}) {
-  const { openViewer, onContextMenu, viewer } = useReadImageViewer(
-    file,
-    filePath,
-    mediaId,
-  );
-  return (
-    <span className={pathStyles.fileLinkLabel} data-file-link-label>
-      <ReadImagePath
-        displayPath={displayPath}
-        filePath={filePath}
-        openViewer={openViewer}
-        onContextMenu={onContextMenu}
-      />
-      {children}
-      {viewer}
-    </span>
-  );
-}
-
 function ImageFileResult({
   file,
   filePath,
+  toolUseId,
+  mediaId,
+  inExploration = false,
+  rejection,
 }: {
   file: ImageFile;
   filePath?: string;
+  toolUseId?: string;
+  mediaId?: string;
+  inExploration?: boolean;
+  rejection?: ToolResultMediaRejectionReason;
 }) {
   const { t } = useI18n();
+  const galleryId = mediaId
+    ? transcriptStoredMediaId(mediaId)
+    : toolUseId
+      ? transcriptToolImageId(toolUseId)
+      : undefined;
   const sizeKB = file.originalSize ? Math.round(file.originalSize / 1024) : 0;
   const { dimensions } = file;
   const meta = useOptionalSessionMetadata();
@@ -656,7 +615,9 @@ function ImageFileResult({
 
   const { inlineMediaExpandedByDefault } = useInlineMedia();
   const [override, setOverride] = useState<boolean | null>(null);
-  const expanded = override ?? inlineMediaExpandedByDefault;
+  const expanded =
+    !rejection &&
+    (override ?? (!inExploration && inlineMediaExpandedByDefault));
   const {
     fileName,
     inlineBase64,
@@ -664,12 +625,12 @@ function ImageFileResult({
     openViewer,
     onContextMenu,
     viewer,
-  } = useReadImageViewer(file, filePath, undefined);
+  } = useReadImageViewer(file, filePath, mediaId, galleryId);
   const inlineDataUrl = inlineBase64
     ? `data:${file.type};base64,${inlineBase64}`
     : null;
   const { url: fetchedPreviewUrl, error: previewError } = useRemoteImage(
-    filePath ?? null,
+    filePath ?? fileName,
     expanded && !inlineBase64,
     loadBlob,
   );
@@ -677,47 +638,32 @@ function ImageFileResult({
 
   return (
     <div className={styles.readImageResult} data-read-image-result>
-      <div className={mediaStyles.group}>
-        <IconButton
-          variant="outline"
-          elevated
-          size="dense"
-          aria-expanded={expanded}
-          label={expanded ? "Collapse image" : "Expand image"}
-          title={expanded ? "Collapse inline preview" : "Expand inline preview"}
-          onClick={() => setOverride(!expanded)}
-        >
-          {expanded ? "-" : "+"}
-        </IconButton>
-        {filePath && displayPath ? (
-          <span className={pathStyles.fileRangeInline} data-file-range-inline>
-            <ReadImagePath
-              displayPath={displayPath}
-              filePath={filePath}
-              openViewer={openViewer}
-              onContextMenu={onContextMenu}
-            />
-          </span>
-        ) : (
-          <span className={mediaStyles.type}>image</span>
-        )}
-      </div>
-      {(hasDimensions || sizeKB > 0) && (
-        <div className={styles.imageInfo} data-image-info>
-          {hasDimensions && (
-            <>
-              {dimensions.originalWidth}x{dimensions.originalHeight}
-            </>
-          )}
-          {hasDimensions && sizeKB > 0 && " "}
-          {sizeKB > 0 && (
-            <>
-              ({sizeKB}
-              {"\u202f"}kb)
-            </>
-          )}
-        </div>
-      )}
+      <InlineMediaRef
+        galleryId={galleryId}
+        ariaLabel={displayPath ?? fileName}
+        label={
+          displayPath ? <FilePathDisplay displayPath={displayPath} /> : fileName
+        }
+        mediaType="image"
+        unavailableReason={
+          rejection ? t(toolResultMediaRejectionKeys[rejection]) : undefined
+        }
+        dimensions={
+          hasDimensions
+            ? `${dimensions.originalWidth}×${dimensions.originalHeight}`
+            : undefined
+        }
+        sizeLabel={sizeKB > 0 ? `${sizeKB}\u202fkb` : undefined}
+        copyPath={
+          filePath
+            ? (getProjectRelativePath(filePath, meta?.projectPath) ?? filePath)
+            : undefined
+        }
+        expanded={expanded}
+        onToggle={() => setOverride(!expanded)}
+        onOpen={openViewer}
+        onContextMenu={onContextMenu}
+      />
       {expanded &&
         (previewUrl ? (
           <ButtonBase
@@ -856,9 +802,11 @@ function PdfFileResult({
 function ReadToolResult({
   input,
   result,
+  toolUseId,
 }: {
   input?: ReadInput;
   result: ReadResultWithAugment;
+  toolUseId?: string;
 }) {
   const { enabled, reportValidationError, isToolIgnored } =
     useSchemaValidationContext();
@@ -913,6 +861,7 @@ function ReadToolResult({
           <SchemaWarning toolName="Read" errors={validationErrors} />
         )}
         <ImageFileResult
+          toolUseId={toolUseId}
           file={result.file}
           filePath={input?.file_path ?? result.file.filePath}
         />
@@ -956,11 +905,15 @@ function ReadInteractiveSummary({
   result,
   isError,
   mediaId,
+  toolUseId,
+  rejection,
 }: {
   input: ReadInput;
   result: ReadResultWithAugment | undefined;
   isError: boolean;
   mediaId?: string;
+  toolUseId?: string;
+  rejection?: ToolResultMediaRejectionReason;
 }) {
   const { enabled, reportValidationError, isToolIgnored } =
     useSchemaValidationContext();
@@ -1029,22 +982,19 @@ function ReadInteractiveSummary({
 
   if (result.type === "image") {
     return (
-      <ReadImageSummary
-        displayPath={displayPath}
-        filePath={input.file_path}
-        file={result.file}
-        mediaId={mediaId}
-      >
-        <span
-          className={pathStyles.fileLineCountInline}
-          data-file-line-count-inline
-        >
-          (image)
-        </span>
+      <>
+        <ImageFileResult
+          file={result.file}
+          filePath={input.file_path}
+          mediaId={mediaId}
+          toolUseId={toolUseId}
+          rejection={rejection}
+          inExploration
+        />
         {showValidationWarning && validationErrors && (
           <SchemaWarning toolName="Read" errors={validationErrors} />
         )}
-      </ReadImageSummary>
+      </>
     );
   }
 
@@ -1112,8 +1062,14 @@ export const readRenderer = defineTool(toolDisplayContracts.Read, {
     return <ReadToolUse input={input} />;
   },
 
-  renderToolResult(result, _isError, _context, input) {
-    return <ReadToolResult input={input} result={result} />;
+  renderToolResult(result, _isError, context, input) {
+    return (
+      <ReadToolResult
+        input={input}
+        result={result}
+        toolUseId={context.toolUseId}
+      />
+    );
   },
 
   renderFailure(failure) {
@@ -1142,12 +1098,18 @@ export const readRenderer = defineTool(toolDisplayContracts.Read, {
   },
 
   renderInteractiveSummary(input, result, isError, context) {
+    const mediaId = getStoredImageMediaId(context.toolResultMedia);
+    const rejected = context.toolResultMedia?.find(
+      (entry) => entry.state === "rejected",
+    );
     return (
       <ReadInteractiveSummary
         input={input}
         result={result}
         isError={isError}
-        mediaId={getStoredImageMediaId(context.toolResultMedia)}
+        mediaId={mediaId}
+        rejection={mediaId ? undefined : rejected?.reason}
+        toolUseId={context.toolUseId}
       />
     );
   },

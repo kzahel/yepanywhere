@@ -28,6 +28,11 @@
   background: var(--bg-secondary);
 }
 
+.sourceAction {
+  align-self: center;
+  flex: none;
+}
+
 .headerToolbar {
   padding: 0;
   border: 0;

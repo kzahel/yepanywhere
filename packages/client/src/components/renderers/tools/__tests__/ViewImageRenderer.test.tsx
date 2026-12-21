@@ -108,6 +108,15 @@ describe("ViewImageRenderer", () => {
     );
 
     expect(fetchBlob).not.toHaveBeenCalled();
+    const toggle = screen.getByRole("button", { name: "Expand image preview" });
+    expect(toggle.textContent).toBe("+");
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("img", { name: "plot.png" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Collapse image preview" }),
+    );
+    expect(screen.queryByRole("img", { name: "plot.png" })).toBeNull();
 
     fireEvent.contextMenu(screen.getByRole("button", { name: /plot\.png/i }));
     expect(

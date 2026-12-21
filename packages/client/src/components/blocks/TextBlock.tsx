@@ -42,6 +42,7 @@ import {
 import { IconButton, Button } from "../ui/Button";
 import { renderFixedFontMath } from "../ui/FixedFontMathToggle";
 import { RenderModeGlyph } from "../ui/RenderModeGlyph";
+import { useSessionMediaGallery } from "../../contexts/SessionMediaGalleryContext";
 import { useTurnImageGalleryNavigation } from "../TurnImageGallery";
 import { ParagraphQuoteRail } from "../ParagraphQuoteRail";
 import styles from "./TextBlock.module.css";
@@ -279,6 +280,44 @@ export const TextBlock = memo(function TextBlock({
     return registerMarkdownCopySource(element, text);
   }, [text]);
 
+  const turnImageGallery = useTurnImageGalleryNavigation();
+  const openSessionMedia = useSessionMediaGallery();
+  const getImageTarget = (target: EventTarget | null) => {
+    const content = copySourceRef.current;
+    return content &&
+      renderItemId &&
+      (turnImageGallery?.available || openSessionMedia)
+      ? getTurnInlineImageTargetForTarget(content, renderItemId, target)
+      : null;
+  };
+  const openImage = (target: EventTarget | null) => {
+    const image = getImageTarget(target);
+    if (image?.kind !== "link") return false;
+    if (
+      turnImageGallery?.available &&
+      turnImageGallery.candidateIds.has(image.id)
+    ) {
+      turnImageGallery.openImage(image.id);
+      return true;
+    }
+    return Boolean(
+      image.path &&
+        renderItemId &&
+        openSessionMedia?.(image.id, {
+          trigger:
+            target instanceof Element
+              ? (target.closest<HTMLElement>("button, a") ?? image.anchor)
+              : image.anchor,
+          pathEntry: {
+            id: image.id,
+            sourceItemId: renderItemId,
+            source: "path",
+            path: image.path,
+            mediaType: "image",
+          },
+        }),
+    );
+  };
   const {
     modal,
     localFileModal,
@@ -289,42 +328,30 @@ export const TextBlock = memo(function TextBlock({
     closeLocalFileModal,
     closeProjectFileModal,
     contextMenuElement,
-  } = useLocalResourceClick();
-  const turnImageGallery = useTurnImageGalleryNavigation();
+  } = useLocalResourceClick({ openMedia: openImage });
   useLocalMediaInlinePreviews(copySourceRef, undefined, undefined, {
     suppressAutomaticImages: turnImageGallery?.available === true,
   });
   const diagramViewer = useCodeFenceRenderers(copySourceRef);
-  const handleContentClick = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      const content = copySourceRef.current;
-      const galleryImageTarget =
-        content && renderItemId && turnImageGallery?.available
-          ? getTurnInlineImageTargetForTarget(
-              content,
-              renderItemId,
-              event.target,
-            )
-          : null;
-      if (
-        galleryImageTarget &&
-        turnImageGallery?.candidateIds.has(galleryImageTarget.id)
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (galleryImageTarget.kind === "link") {
-          turnImageGallery.openImage(galleryImageTarget.id);
-        } else if (turnImageGallery.active) {
-          turnImageGallery.collapse();
-        } else {
-          turnImageGallery.activate(galleryImageTarget.id);
-        }
-        return;
-      }
-      handleClick(event);
-    },
-    [handleClick, renderItemId, turnImageGallery],
-  );
+  const handleContentClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = getImageTarget(event.target);
+    if (
+      turnImageGallery?.available &&
+      target?.kind === "toggle" &&
+      turnImageGallery.candidateIds.has(target.id)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (turnImageGallery.active) turnImageGallery.collapse();
+      else turnImageGallery.activate(target.id);
+      return;
+    }
+    if (target?.embedded && openImage(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    handleClick(event);
+  };
 
   const showStreamingContent = isStreaming && useStreamingContent;
   const canToggleRendered = serverMarkdownChanged || localMathPreview.changed;

@@ -72,10 +72,14 @@ describe("turn inline media model", () => {
     expect(getTurnInlineImageTargetForTarget(root, "answer", link)).toEqual({
       id: "answer:inline-image:0",
       kind: "link",
+      anchor: link,
+      path: "/repo/result.png",
     });
     expect(getTurnInlineImageTargetForTarget(root, "answer", toggle)).toEqual({
       id: "answer:inline-image:0",
       kind: "toggle",
+      anchor: link,
+      path: "/repo/result.png",
     });
     expect(findTurnInlineImageAnchor(root, 0)).toBe(link);
   });

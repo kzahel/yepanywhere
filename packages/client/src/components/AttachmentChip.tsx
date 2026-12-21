@@ -18,27 +18,29 @@ import { useI18n } from "../i18n";
 import { useRemoteImage } from "../hooks/useRemoteImage";
 import { buildPublicShareRawFileApiPath } from "../lib/publicShareFiles";
 import { fetchPublicShareBlobViaRelay } from "../lib/publicShareRelay";
-import { loadCachedAttachmentPreview } from "../lib/attachmentPreviewCache";
+import {
+  createAttachmentMediaSource,
+  getAttachmentIdFromPersistedPath,
+  readAttachmentMediaCache,
+} from "../lib/transcriptMediaSources";
+import { transcriptAttachmentId } from "../lib/sessionTranscriptMedia";
+import { useSessionMediaGallery } from "../contexts/SessionMediaGalleryContext";
+export { getAttachmentIdFromPersistedPath } from "../lib/transcriptMediaSources";
 import {
   type AttachmentHoverBox,
   placeAttachmentHoverPreview,
 } from "../lib/attachmentHoverPreview";
 import { ButtonBase, IconButton } from "./ui/Button";
-import {
-  fetchMediaBlob,
-  LocalMediaModal,
-  type LocalMediaSource,
-} from "./LocalMediaModal";
+import { LocalMediaModal, type LocalMediaSource } from "./LocalMediaModal";
 import styles from "./AttachmentChip.module.css";
 
 // Brief linger before a hover surfaces the full-size preview, so passing the
 // cursor over a chip on the way elsewhere does not flash the overlay.
 export const HOVER_PREVIEW_LINGER_MS = 450;
 
-const ATTACHMENT_FILENAME_ID = /^([0-9a-f-]{36})_/i;
-
 export interface AttachmentChipProps {
   attachmentId?: string;
+  transcriptItemId?: string;
   originalName: string;
   path?: string;
   mimeType: string;
@@ -92,15 +94,6 @@ export function formatAttachmentName(name: string): string {
   }
 
   return `${trimmed.slice(0, ATTACHMENT_NAME_SOFT_LIMIT).replace(/[ -_]+$/u, "")}...`;
-}
-
-export function getAttachmentIdFromPersistedPath(
-  filePath: string | undefined,
-): string | null {
-  if (!filePath) return null;
-  const filename = filePath.split(/[\\/]/).pop() ?? "";
-  const match = ATTACHMENT_FILENAME_ID.exec(filename);
-  return match?.[1] ?? null;
 }
 
 /** Latches true once the element comes within a screen of the viewport. */
@@ -178,15 +171,10 @@ function useCachedAttachmentImage(
     [publicShare],
   );
 
-  const readCached = useMemo(() => {
-    let lookup: ReturnType<typeof loadCachedAttachmentPreview> | undefined;
-    return () => {
-      lookup ??= loadCachedAttachmentPreview(attachmentId, path).catch(
-        () => null,
-      );
-      return lookup;
-    };
-  }, [attachmentId, path]);
+  const readCached = useMemo(
+    () => readAttachmentMediaCache(attachmentId, path),
+    [attachmentId, path],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -236,50 +224,27 @@ function useCachedAttachmentImage(
   );
   const loadedRemote = useRef(remote.blob);
   loadedRemote.current = remote.blob;
-  const originalPath =
-    !publicShare &&
-    remotePath?.startsWith("/api/local-image?") &&
-    path?.replaceAll("\\", "/").includes("/.rendez/delivered/")
-      ? `${remotePath}&rendezOriginal=1`
-      : null;
-  const mediaSource = useMemo<LocalMediaSource>(
-    () => ({
-      buildApiPath: () => remotePath ?? "attachment-preview",
-      fetchBlob: async (_path, _apiPath, _purpose, signal) => {
-        if (publicShare) {
-          if (!remotePath || !fetchSharedBlob)
-            throw new Error(t("inlineImageUnavailable"));
-          return loadedRemote.current ?? fetchSharedBlob(remotePath);
-        }
-        if (previewUrl) {
-          const response = await fetch(previewUrl, { signal });
-          if (!response.ok) throw new Error(t("inlineImageUnavailable"));
-          return response.blob();
-        }
-        const cached = await readCached();
-        if (cached) return cached.fullBlob;
-        signal?.throwIfAborted();
-        if (originalPath) {
-          try {
-            return await fetchMediaBlob(originalPath, transport, signal);
-          } catch {
-            signal?.throwIfAborted();
-          }
-        }
-        if (loadedRemote.current) return loadedRemote.current;
-        if (remotePath) return fetchMediaBlob(remotePath, transport, signal);
-        throw new Error(t("inlineImageUnavailable"));
-      },
-    }),
+  const unavailable = t("inlineImageUnavailable");
+  const mediaSource = useMemo(
+    () =>
+      createAttachmentMediaSource({
+        path,
+        previewUrl,
+        remotePath,
+        readCached,
+        loadedBlob: () => loadedRemote.current,
+        share: publicShare,
+        transport,
+        unavailable,
+      }),
     [
-      fetchSharedBlob,
-      originalPath,
+      path,
       previewUrl,
-      publicShare,
-      readCached,
       remotePath,
-      t,
+      readCached,
+      publicShare,
       transport,
+      unavailable,
     ],
   );
 
@@ -325,6 +290,7 @@ function NonImageAttachmentChip({
 
 function ImageAttachmentChip({
   attachmentId,
+  transcriptItemId,
   originalName,
   path,
   mimeType,
@@ -339,6 +305,11 @@ function ImageAttachmentChip({
   const sessionMetadata = useOptionalSessionMetadata();
   const routeProjectId = projectId ?? sessionMetadata?.projectId;
   const [showModal, setShowModal] = useState(false);
+  const openSessionMedia = useSessionMediaGallery();
+  const galleryId =
+    transcriptItemId && path
+      ? transcriptAttachmentId(transcriptItemId, path)
+      : undefined;
   const [showHoverPreview, setShowHoverPreview] = useState(false);
   const [hoverBox, setHoverBox] = useState<AttachmentHoverBox | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
@@ -457,9 +428,16 @@ function ImageAttachmentChip({
         <ButtonBase
           ref={chipButtonRef}
           className={styles.main}
-          onClick={() => {
+          data-transcript-media-id={galleryId}
+          onClick={(event) => {
             handleHoverEnd();
-            setShowModal(true);
+            if (
+              !openSessionMedia?.(galleryId, {
+                mediaSource,
+                trigger: event.currentTarget,
+              })
+            )
+              setShowModal(true);
           }}
           onMouseEnter={handleHoverStart}
           onMouseLeave={handleHoverEnd}

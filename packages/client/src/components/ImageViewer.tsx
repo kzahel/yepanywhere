@@ -92,6 +92,7 @@ export function ImageViewer({
   loadingFileName,
   navigation,
   onContextMenu,
+  onJumpToSource,
   onNavigationInput,
   toolbarHost,
   url,
@@ -103,6 +104,7 @@ export function ImageViewer({
   loadingFileName?: string;
   navigation?: ImageViewerNavigation;
   onContextMenu?: (event: ReactMouseEvent<Element>) => void;
+  onJumpToSource?: () => void;
   onNavigationInput?: (input: ImageViewerNavigationInput) => void;
   toolbarHost?: HTMLElement | null;
   url?: string;
@@ -516,6 +518,34 @@ export function ImageViewer({
     </div>
   ) : null;
 
+  const toolbarActions = (
+    <>
+      {onJumpToSource && (
+        <IconButton
+          size="small"
+          className={styles.sourceAction}
+          variant="ghost"
+          label={t("sessionMediaJumpToSource")}
+          onClick={onJumpToSource}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <circle cx="12" cy="12" r="6" />
+            <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
+          </svg>
+        </IconButton>
+      )}
+      {toolbar}
+    </>
+  );
+
   const position = navigation
     ? t("imageViewerGalleryPosition", {
         count: navigation.count,
@@ -537,9 +567,9 @@ export function ImageViewer({
       )}
     >
       {toolbarHost === undefined
-        ? toolbar
+        ? toolbarActions
         : toolbarHost
-          ? createPortal(toolbar, toolbarHost)
+          ? createPortal(toolbarActions, toolbarHost)
           : null}
       <div
         className={styles.stageShell}

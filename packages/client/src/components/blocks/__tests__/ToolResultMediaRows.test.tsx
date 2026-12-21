@@ -156,7 +156,9 @@ describe("ToolResultMediaRows", () => {
         { ...tool, result: retainedOutput },
       );
       expect(container.querySelector('[data-tool-display="raw"]')).toBeNull();
-      expect(screen.getByText("first.png")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "first.png" })).toBeTruthy();
+      expect(screen.getByText("640×480")).toBeTruthy();
+      expect(screen.getByText("(image)")).toBeTruthy();
       expect(fetchBlob).not.toHaveBeenCalled();
       fireEvent.click(
         screen.getByRole("button", { name: "Expand image preview" }),
@@ -272,6 +274,7 @@ describe("ToolResultMediaRows", () => {
 
     expect(screen.getByText("vector.svg")).toBeTruthy();
     expect(screen.getByText("(image unavailable)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Expand/ })).toBeNull();
     expect(fetchBlob).not.toHaveBeenCalled();
   });
 

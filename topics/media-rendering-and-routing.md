@@ -212,9 +212,13 @@ and the route it pulls from.
 
 ### Inline in the transcript
 
-- **Image-bearing tool result** — `Read`, `ViewImage`, and provider-neutral
-  image-bearing results converge on the shared outline media row. Its `+ / -`
-  toggle controls a lazy object-URL preview. Route:
+- **Image- and video-bearing tool results** — standalone and grouped `Read`,
+  `ViewImage`, and provider-neutral media results use the same bordered
+  `+ / −` toggle, link-styled filename, and muted media-type suffix as
+  rendered Markdown. Dimensions, size, and path copy appear when available.
+  The toggle controls the lazy inline preview, and the filename opens the
+  full viewer. Rejected results show an unavailable reason and have no
+  preview toggle. Materialized results keep their timeline rows and load:
   `/api/projects/:id/sessions/:sid/media/:mediaId`. Relay-safe. Legacy
   unmaterialized `Read` results retain their base64 renderer as a compatibility
   fallback. The same handle and row play Grok session `videos/*.mp4`
@@ -230,14 +234,17 @@ and the route it pulls from.
   (`blocks/ExploredImageStrip.tsx`) lists the image reads a collapsed
   "Explored" group would otherwise show only by filename. It sits below the
   entry list rather than inside it, since that list is a short scrolling box.
-  Its `+ / -` toggle takes its initial state from Expand Inline Media by
-  Default; thumbnails load lazily and open `LocalMediaModal` with prev/next
-  across the strip. A read whose bytes the server stored loads that copy
+  Its batch `+ / −` toggle takes its initial state from Expand Inline Media
+  by Default. Each filename also has a separate, initially collapsed inline
+  preview. The strip thumbnails and filenames open the session slideshow.
+  A read whose bytes the server stored loads that copy
   through the session media route: it is the image the model saw, it is
   readable by anyone who may read the session, including a limited user, and
   it exists even when the path was a sandbox's private `/tmp`. Several reads
-  of one path show one entry with the latest read's bytes. Only a read with
-  no stored copy falls back to `/api/local-image` by path.
+  of one path show one tile with the latest captured bytes. The slideshow
+  retains individual read occurrences in transcript order. Reads without
+  captured bytes use embedded bytes when available or `/api/local-image`
+  by path.
 - **Embedded media inside rendered Markdown/HTML** — an `![](...)` image or
   video that appears inline within an assistant/user message body.
   `useLocalMediaInlinePreviews` (`components/LocalMediaModal.tsx`) hydrates the
@@ -252,9 +259,13 @@ and the route it pulls from.
   narrow renderer-lifetime reuse does not extend to modals, downloads, or
   other media surfaces.
 - **Legacy path-backed ViewImage result** — a historical result without a
-  media handle still opens its path through `LocalMediaModal` and
+  media handle expands and opens through the same controls. It loads from
   `/api/local-image`. New live and durable results snapshot permitted paths
   into the session media store before rendering.
+- **Explicit local media links in user prompts** — links such as
+  `[Diagram](./diagram.png)` render with the same preview and open controls.
+  The surrounding prompt retains its plain-text presentation and copy
+  returns the original prompt.
 
 ### Modals opened by clicking a link
 
@@ -687,15 +698,30 @@ source image when none has yet been featured, and becomes **− Gallery** while
 open. With the gallery setting disabled, manual and automatic per-image
 expansion retain their ordinary full inline presentation.
 
-### Slideshow loading and caching
+### Session slideshow, loading, and caching
 
-Compact turn galleries and explored image strips wrap at either end of the
-image list. Buttons and arrow keys advance from the requested position,
+Opening an image from a standalone tool result, explored group, turn gallery,
+user attachment, or transcript Markdown starts the same slideshow. It includes
+the images in the loaded transcript in transcript order, even when their rows
+are outside the visible render window. The slide list is captured when the
+viewer opens. A single image has no previous or next controls. Video and audio
+open their own players.
+
+The previous and next controls wrap at the ends of the list, and arrow keys
+advance from the requested position,
 including while a slide is still loading. The bottom status shows that
 position and the incoming filename while the outgoing image remains visible.
 Image actions still apply to the displayed image. A failed slide leaves the
 previous image and its actions available, identifies the failed filename,
-and keeps navigation usable.
+and keeps navigation usable. **Jump to source** closes the viewer and scrolls
+to the selected image's transcript row. Ordinary close returns focus to the
+opening control. When a turn-gallery thumbnail opened the viewer, close
+returns to a thumbnail in that gallery.
+
+While the viewer is closed, streaming and composer updates do not rebuild a
+session media catalog. Turn galleries and the slideshow share the same
+per-item rendered Markdown references, and opening the slideshow does not
+require the source rows to be mounted.
 
 The modal retains up to 16 slides and 64 MiB of source blobs in a per-viewer
 least-recently-used cache. A slide larger than the byte budget is displayable
@@ -1083,10 +1109,10 @@ project/file-access allow-set without fallback lookup or filesystem guessing.
   secure-by-default, so absolute paths outside projects/uploads/temp are denied
   until the user adds the folder (Settings → File access) or sets
   `ALLOWED_FILE_PATHS`.
-- **Context-specific media remains** — normalized tool-result images share one
-  media row, and modal-based local images share `LocalMediaModal`; attachments,
-  rendered Markdown placeholders, and the project `FileViewer` retain
-  context-specific presentation. Image actions now converge through one
+- **Context-specific media remains** — transcript tool results share inline
+  media controls, and transcript images share the session slideshow.
+  Attachment chips, generated Markdown, and the project `FileViewer` keep
+  their surface-specific presentation. Image actions converge through one
   capability-shaped client menu and shared clipboard/download operations.
   Further cross-surface byte reuse still belongs in a shared source adapter or
   the narrowest common rendering boundary.

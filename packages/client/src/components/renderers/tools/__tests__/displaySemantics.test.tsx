@@ -95,8 +95,8 @@ it("keeps images with only original dimensions usable", () => {
       },
     },
   });
-  expect(screen.getByText("10x20")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Expand image" }));
+  expect(screen.getByText("10×20")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Expand image preview" }));
   expect(screen.getByRole("img").getAttribute("src")).toBe(
     "data:image/png;base64,YQ==",
   );

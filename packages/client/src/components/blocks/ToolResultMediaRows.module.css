@@ -6,11 +6,9 @@
   gap: 2px;
 }
 
-/* Typography follows the shared tool summary, like Read and Edit rows: a
-   monospace file link and a smaller muted suffix. */
 .rowHeader {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-height: 20px;
   min-width: 0;
@@ -18,41 +16,7 @@
 }
 
 .summary {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.filename {
   min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  color: var(--text-primary, #ccc);
-  font-family: var(--font-mono);
-  font-size: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: none;
-  background: transparent;
-}
-
-button.filename:hover,
-button.filename:focus-visible {
-  text-decoration: underline;
-}
-
-.suffix,
-.dimensions {
-  flex: 0 0 auto;
-  color: var(--text-muted, #888);
-}
-
-.suffix {
-  font-size: 0.85em;
-}
-
-.dimensions {
-  font-size: var(--font-size-sm);
 }
 
 .row.rejected {
@@ -100,9 +64,5 @@ button.filename:focus-visible {
 @media (width <= 600px) {
   .rowHeader {
     gap: 6px;
-  }
-
-  .dimensions {
-    display: none;
   }
 }

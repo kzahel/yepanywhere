@@ -79,7 +79,7 @@ export const observedDisplayCases = [
         },
       },
     },
-    text: "10x20",
+    text: "10×20",
   },
   {
     id: "claude/Edit/observed-replacement",
@@ -147,7 +147,7 @@ export const observedDisplayCases = [
         dimensions: { originalWidth: 10, originalHeight: 20 },
       },
     },
-    text: "10x20",
+    text: "10×20",
   },
   {
     id: "claude/Edit/declined",
