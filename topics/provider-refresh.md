@@ -1473,9 +1473,12 @@ Google Cloud, Anthropic managed); `claude-opus-5-5` keeps it. The 52
 command names are unchanged.
 
 Source changes: the stable aliases' descriptions take the version label
-from the live row (`alwaysExtendedDescription`) instead of a pinned
-"Opus 5.5"/"Sonnet 5.5"; the auth/probe-failure `opus` fallback now says
-Opus 5.6 and drops fast mode; `claude-opus-5-6` and `claude-sonnet-5-6`
+from the live row (`alwaysExtendedDescription`: its resolved model id,
+then its name or description) instead of a pinned "Opus 5.5"/"Sonnet
+5.5", so a router account still on 5.5 shows 5.5; the auth/probe-failure
+`opus` fallback now says Opus 5.6 and drops fast mode; the previous-model
+registry gains `claude-opus-5-5` (the remaining Opus 5.x with Claude API
+fast mode) and `claude-sonnet-5-5`, the displaced 5.5 generation; `claude-opus-5-6` and `claude-sonnet-5-6`
 get price rows ($4/$20 and $2/$10, 0.05x cache reads, read 2026-12-21),
 without which both prefix-matched the Opus 5 and Sonnet 5 rows; and both
 join the effort-change cache-safe list after a warm-session measurement
@@ -1487,14 +1490,18 @@ alpha helpers (`copyTranscriptForFork`, `copySubagentsForFork`,
 `readUsageStats`, `loadRemoteControlHost` and its sessions-watch types),
 sandbox filesystem `ask` rules and network `yesCovers`, and optional
 tool-result fields (Grep `stoppedByMessage`, ScheduleWakeup
-`outsideLoop`); YA uses none of these.
+`outsideLoop`); YA uses none of these. `forkSession` documents that an
+`upToMessageId` at `/compact`'s output now also keeps the skills and
+goal the compaction restored; YA passes that option unchanged, and a
+fork at that boundary is untested on 2.1.354.
 
 Verification: workspace typecheck, server provider tests (1087), shared
 tests (1060) and the Claude native scenarios (16) pass. Paid smoke turns
 on an isolated YA instance: an `opus` session ran Read and Bash as
 `claude-opus-5-6`, and a `sonnet` session launched with YA's `sonnet[1m]`
-spelling ran Read as `claude-sonnet-5-6`. Existing provider-host
-workers must restart to load the SDK.
+spelling ran Read as `claude-sonnet-5-6`. Their transcripts validate
+(`scripts/validate-jsonl.ts`: 122 of 122 lines, no unknown entries).
+Existing provider-host workers must restart to load the SDK.
 
 The previous refresh, 2026-12-19, moved the exact agent SDK to 0.3.353 (npm `latest` and
 `next`, bundling Claude Code 2.1.353) and `@anthropic-ai/sdk` to 1.23.0.
@@ -2831,9 +2838,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.347` | `latest`/`next` 0.3.347 | Claude Code 2.1.347 |
-| `@anthropic-ai/sdk` | `1.21.0` | `1.21.0` | Claude SDK peer |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.354` | `latest`/`next` 0.3.354 | Claude Code 2.1.354 |
+| `@anthropic-ai/sdk` | `1.24.0` | `1.24.0` | Claude SDK peer |
 | `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
 | `@agentclientprotocol/sdk` | `2.13.2` | `2.15.0` | ACP client for Grok/Gemini (not refreshed) |
 
-Versions checked 2026-12-15.
+Claude rows checked 2026-12-21; the others 2026-12-15.

@@ -5,6 +5,22 @@ import type {
 
 const CLAUDE_ADDITIONAL_MODEL_REGISTRY = [
   {
+    // Displaced by Opus 5.6 in SDK 0.3.354; the only Opus 5.x with fast mode
+    // on the Claude API.
+    id: "claude-opus-5-5",
+    name: "Opus 5.5",
+    description: "Previous Opus generation · fast mode · full 1M context",
+    contextWindow: 1_000_000,
+    catalogGroup: "additional",
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Sonnet 5.5",
+    description: "Previous Sonnet generation · full 1M context",
+    contextWindow: 1_000_000,
+    catalogGroup: "additional",
+  },
+  {
     id: "claude-fable-5",
     name: "Fable 5",
     description: "Previous Fable generation · full 1M context",

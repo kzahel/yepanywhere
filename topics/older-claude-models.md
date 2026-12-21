@@ -17,8 +17,8 @@ Status: implementation authorized 2026-07-25. Tactical plan:
 
 - Previous models are individual, default-off choices in Providers > Claude,
   not members of the default curated catalog.
-- The maintained server-owned registry contains `claude-fable-5`,
-  `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4-8`, `claude-opus-4-6`,
+- The maintained server-owned registry contains `claude-opus-5-5`,
+  `claude-sonnet-5-5`, `claude-fable-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4-8`, `claude-opus-4-6`,
   and `claude-sonnet-4-6`. It intentionally omits Opus 4.7, Haiku 4.5, 4.5,
   and earlier models; the custom exact-id input still reaches them.
 - Since Claude Code 2.1.283 the live catalog lists concrete previous versions

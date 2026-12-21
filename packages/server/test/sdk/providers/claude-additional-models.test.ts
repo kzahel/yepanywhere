@@ -12,6 +12,8 @@ import {
 describe("Claude additional model catalog", () => {
   it("offers the maintained registry without enabling it", () => {
     expect(getClaudeAdditionalModelOptions()).toEqual([
+      expect.objectContaining({ id: "claude-opus-5-5", name: "Opus 5.5" }),
+      expect.objectContaining({ id: "claude-sonnet-5-5", name: "Sonnet 5.5" }),
       expect.objectContaining({ id: "claude-fable-5", name: "Fable 5" }),
       expect.objectContaining({ id: "claude-opus-5", name: "Opus 5" }),
       expect.objectContaining({ id: "claude-sonnet-5", name: "Sonnet 5" }),

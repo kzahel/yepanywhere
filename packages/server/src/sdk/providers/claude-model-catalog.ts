@@ -73,29 +73,58 @@ const ALWAYS_EXTENDED_SUFFIXES: Record<
     "with the full 1M-token context window · newer tokenizer bills ~30% more tokens",
 };
 
-/**
- * The versioned label ("Opus 5.6") a live row carries in its name (direct
- * handshake) or at the start of its description (gateway and router rows,
- * whose name is the bare family).
- */
-function liveAliasLabel(
+const ALIAS_FAMILY_NAMES = { opus: "Opus", sonnet: "Sonnet" } as const;
+
+/** "Opus 5.6" from a concrete id such as `claude-opus-5-6[1m]`. */
+function resolvedAliasLabel(
   family: keyof typeof ALWAYS_EXTENDED_LABELS,
   model: ModelInfo | undefined,
 ): string | undefined {
-  const pattern = new RegExp(`^${family}\\s+\\d+(?:\\.\\d+)?\\b`, "i");
+  const match = model?.resolvedModel
+    ?.trim()
+    .toLowerCase()
+    .match(
+      new RegExp(
+        `^claude-${family}-(\\d+)(?:-(\\d{1,2}))?(?:-\\d{8})?(?:\\[[^\\]]*\\])?$`,
+      ),
+    );
+  if (!match) return undefined;
+  return `${ALIAS_FAMILY_NAMES[family]} ${match[1]}${match[2] ? `.${match[2]}` : ""}`;
+}
+
+/**
+ * "Opus 5.6" from a row's name (direct handshake: "Opus 5.6" or
+ * "Claude Opus 5.6") or the start of its description (gateway and router
+ * rows, whose name is the bare family).
+ */
+function textAliasLabel(
+  family: keyof typeof ALWAYS_EXTENDED_LABELS,
+  model: ModelInfo | undefined,
+): string | undefined {
+  const pattern = new RegExp(
+    `^(?:claude\\s+)?${family}\\s+(\\d+(?:\\.\\d+)?)\\b`,
+    "i",
+  );
   for (const text of [model?.name, model?.description]) {
     const match = text?.trim().match(pattern);
-    if (match) return match[0].replace(/\s+/g, " ");
+    if (match) return `${ALIAS_FAMILY_NAMES[family]} ${match[1]}`;
   }
   return undefined;
 }
 
+/**
+ * The alias description, labeled with the version the live rows report: the
+ * concrete model any of them resolves to first, since a row's prose can lag
+ * the model it routes to, then their names and descriptions, then the
+ * fallback constant.
+ */
 function alwaysExtendedDescription(
   family: keyof typeof ALWAYS_EXTENDED_LABELS,
   ...live: (ModelInfo | undefined)[]
 ): string {
   const label =
-    live.map((model) => liveAliasLabel(family, model)).find(Boolean) ??
+    live.map((model) => resolvedAliasLabel(family, model)).find(Boolean) ??
+    live.map((model) => textAliasLabel(family, model)).find(Boolean) ??
     ALWAYS_EXTENDED_LABELS[family];
   return `${label} ${ALWAYS_EXTENDED_SUFFIXES[family]}`;
 }

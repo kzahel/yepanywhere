@@ -12,8 +12,10 @@ import {
   resolveClaudeSdkNativeExecutable,
   resolvePathExecutable,
 } from "../../../src/sdk/providers/claude-executable.js";
+import type { AgentAuthRouterCliModel } from "@yep-anywhere/shared";
 import {
   filterClaudeRemoteSlashCommands,
+  mapClaudeCliModels,
   mergeClaudeModels,
   normalizeClaudeLaunchModel,
   withClaudeGoalAlias,
@@ -394,7 +396,13 @@ describe("ClaudeProvider model list", () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       probe(provider).mockRejectedValueOnce(new Error("no runtime"));
 
-      expect(await ids(provider)).toContain("default");
+      const models = await provider.getAvailableModels();
+      expect(models.map((model) => model.id)).toContain("default");
+      // Opus 5.6, the fallback's `opus`, has no fast mode.
+      expect(models.find((model) => model.id === "opus")).toMatchObject({
+        description: "Opus 5.6 with the full 1M-token context window",
+        supportsFastMode: false,
+      });
       expect(provider.getModelCatalogStatus()).toMatchObject({
         source: "fallback",
         error: "no runtime",
@@ -625,17 +633,16 @@ describe("ClaudeProvider model list", () => {
     });
   });
 
-  it("labels the aliases from SDK 0.3.354's live rows and keeps 5.5 as previous", () => {
-    // Claude Code 2.1.354, abridged: `opus` and `sonnet` move to 5.6, Opus
-    // 5.6 advertises no fast mode, and the 5.5 models become concrete rows.
+  it("labels each alias with the version its live row resolves to", () => {
+    // Claude Code 2.1.354's shape with a future version (5.7), so a label
+    // taken from the fallback constants cannot pass: the resolved id wins
+    // over prose that names another version.
     const models = mergeClaudeModels([
       {
         id: "opus",
-        resolvedModel: "claude-opus-5-6",
-        name: "Opus 5.6",
-        description: "For complex work and everyday tasks",
-        supportsAdaptiveThinking: true,
-        supportsFastMode: undefined,
+        resolvedModel: "claude-opus-5-7[1m]",
+        name: "Opus",
+        description: "Opus 5.6 · For complex work and everyday tasks",
       },
       {
         id: "claude-opus-5-5",
@@ -646,23 +653,36 @@ describe("ClaudeProvider model list", () => {
       },
       {
         id: "sonnet",
-        resolvedModel: "claude-sonnet-5-6",
-        name: "Sonnet 5.6",
+        name: "Claude Sonnet 5.7",
         description: "Most efficient for simpler tasks",
       },
     ]);
 
-    const opus = models.find((model) => model.id === "opus");
-    expect(opus?.description).toBe(
-      "Opus 5.6 with the full 1M-token context window",
+    expect(models.find((model) => model.id === "opus")?.description).toBe(
+      "Opus 5.7 with the full 1M-token context window",
     );
-    expect(opus?.supportsFastMode).toBeFalsy();
     expect(models.find((model) => model.id === "sonnet")?.description).toMatch(
-      /^Sonnet 5\.6 with the full 1M-token context window/,
+      /^Sonnet 5\.7 with the full 1M-token context window/,
     );
     expect(
       models.find((model) => model.id === "claude-opus-5-5"),
     ).toMatchObject({ supportsFastMode: true, catalogGroup: "additional" });
+  });
+
+  it("labels a router row by the model it resolves to, not the fallback", () => {
+    // An account still on Opus 5.5 whose row names only the family.
+    const opus = mapClaudeCliModels([
+      {
+        value: "opus",
+        resolvedModel: "claude-opus-5-5",
+        displayName: "Opus",
+        description: "For complex work and everyday tasks",
+      } as AgentAuthRouterCliModel,
+    ]).find((model) => model.id === "opus");
+
+    expect(opus?.description).toBe(
+      "Opus 5.5 with the full 1M-token context window",
+    );
   });
 
   it("keeps the live Opus 5.5 row on the stable opus alias", () => {

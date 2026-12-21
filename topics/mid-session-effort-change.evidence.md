@@ -120,7 +120,11 @@ tools and system prompt plus the short conversation:
 | t3 | changed to high | 28,374 / 29 | 28,582 / 29 |
 
 Both keep the cache, as Opus 5.5 does and Sonnet 5 did not under the same
-route. The prefix is smaller than the earlier runs', so this establishes
+route. The read after the switch covers the whole prior prompt, including
+the session's own conversation (its file contents, tool results and
+earlier answers), which had only ever been sent at medium, so it is not a
+prefix warmed at high by another request. The applied effort is the route's
+reported `effort: "high"`; the request body was not captured. The prefix is smaller than the earlier runs', so this establishes
 the keyed-or-not behavior, not a cost at long context. Sonnet 5.5 was
 never measured and still warns.
 
