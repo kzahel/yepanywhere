@@ -103,18 +103,20 @@ describe("shouldWarnLongContextEffortChange", () => {
     ).toBe(false);
   });
 
-  it("stays quiet on Opus 5.5, whose cache survives an effort change", () => {
+  it("stays quiet on measured models whose cache survives an effort change", () => {
     for (const model of [
       "claude-opus-5-5",
       "claude-opus-5-5[1m]",
       "claude-opus-5-5-20260801",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6[1m]",
     ]) {
       expect(shouldWarnLongContextEffortChange({ ...base, model })).toBe(false);
     }
   });
 
   it("still warns on other Claude models or an unresolved alias", () => {
-    for (const model of ["claude-sonnet-5", "claude-opus-5-6", "opus"]) {
+    for (const model of ["claude-sonnet-5", "claude-sonnet-5-5", "opus"]) {
       expect(shouldWarnLongContextEffortChange({ ...base, model })).toBe(true);
     }
   });

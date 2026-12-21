@@ -91,7 +91,11 @@ export function parseLongContextEffortWarningSettings(
  * is not listed: it can resolve to a later version that has not been
  * measured.
  */
-const CLAUDE_EFFORT_CACHE_SAFE_MODELS: readonly string[] = ["claude-opus-5-5"];
+const CLAUDE_EFFORT_CACHE_SAFE_MODELS: readonly string[] = [
+  "claude-opus-5-5",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+];
 
 /** Strips the extended-context and dated-snapshot suffixes of a Claude id. */
 function baseClaudeModelId(model: string): string {
@@ -117,8 +121,8 @@ const CODEX_EFFORT_CACHE_BREAKING_MODELS: readonly RegExp[] = [
 
 /**
  * Whether a mid-session effort change on this provider and model keeps the
- * provider's prompt cache. On Claude, only measured ids do (Opus 5.5; Sonnet 5
- * was measured not to). On Codex, every model except the older generations
+ * provider's prompt cache. On Claude, only measured ids do (Opus 5.5 and 5.6,
+ * Sonnet 5.6; Sonnet 5 was measured not to). On Codex, every model except the older generations
  * above does. An unknown model is assumed not to.
  */
 export function effortChangeKeepsPromptCache(

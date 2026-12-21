@@ -1459,7 +1459,44 @@ protocol files had changed.
 
 ## Claude
 
-On 2026-12-19 the exact agent SDK moves to 0.3.353 (npm `latest` and
+On 2026-12-21 the exact agent SDK moves to 0.3.354 (npm `latest` and
+`next`, bundling Claude Code 2.1.354) and `@anthropic-ai/sdk` to 1.24.0.
+This is the Opus 5.6 / Sonnet 5.6 release: with `settingSources: []` and
+no inherited `ANTHROPIC_*`/`CLAUDE_*` environment, the no-turn handshake
+grows from 13 to 15 models. `opus` resolves to `claude-opus-5-6` and
+`sonnet` to `claude-sonnet-5-6`; Opus 5.5 and Sonnet 5.5 become the
+concrete rows `claude-opus-5-5` and `claude-sonnet-5-5`, which YA lists
+as previous models. `default` still resolves to Opus 5.5 on this
+subscription account. The `opus` row no longer reports
+`supportsFastMode` (Anthropic documents Opus 5.6 fast mode only on
+Google Cloud, Anthropic managed); `claude-opus-5-5` keeps it. The 52
+command names are unchanged.
+
+Source changes: the stable aliases' descriptions take the version label
+from the live row (`alwaysExtendedDescription`) instead of a pinned
+"Opus 5.5"/"Sonnet 5.5"; the auth/probe-failure `opus` fallback now says
+Opus 5.6 and drops fast mode; `claude-opus-5-6` and `claude-sonnet-5-6`
+get price rows ($4/$20 and $2/$10, 0.05x cache reads, read 2026-12-21),
+without which both prefix-matched the Opus 5 and Sonnet 5 rows; and both
+join the effort-change cache-safe list after a warm-session measurement
+([evidence](mid-session-effort-change.evidence.md#2026-12-21--opus-56-and-sonnet-56-measurement)).
+
+The SDK message union, `TerminalReason` and query control methods are
+unchanged; `settingsDelivery` still defaults to `'argv'`. Typings add
+alpha helpers (`copyTranscriptForFork`, `copySubagentsForFork`,
+`readUsageStats`, `loadRemoteControlHost` and its sessions-watch types),
+sandbox filesystem `ask` rules and network `yesCovers`, and optional
+tool-result fields (Grep `stoppedByMessage`, ScheduleWakeup
+`outsideLoop`); YA uses none of these.
+
+Verification: workspace typecheck, server provider tests (1087), shared
+tests (1060) and the Claude native scenarios (16) pass. Paid smoke turns
+on an isolated YA instance: an `opus` session ran Read and Bash as
+`claude-opus-5-6`, and a `sonnet` session launched with YA's `sonnet[1m]`
+spelling ran Read as `claude-sonnet-5-6`. Existing provider-host
+workers must restart to load the SDK.
+
+The previous refresh, 2026-12-19, moved the exact agent SDK to 0.3.353 (npm `latest` and
 `next`, bundling Claude Code 2.1.353) and `@anthropic-ai/sdk` to 1.23.0.
 The SDK message union and query control methods are unchanged. Typings
 add `conversation_ended` to `TerminalReason`, which YA does not read,

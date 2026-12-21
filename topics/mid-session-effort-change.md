@@ -1,7 +1,8 @@
 # Mid-session effort change
 
 > A mid-session effort change misses the provider's prompt cache on many
-> models (Claude keys its cache by effort except on Opus 5.5; older Codex
+> models (Claude keys its cache by effort except on Opus 5.5 and 5.6 and
+> Sonnet 5.6; older Codex
 > models send effort at request level), so on a long-context session the
 > next request re-reads the whole prompt; YA warns before such a change on
 > enabled providers past a configurable token threshold, skips models that
@@ -31,8 +32,9 @@ mid-session makes the next request miss the whole cached prefix, tools and
 system prompt included, and re-read the conversation at cache-write price.
 The request text does not change; only the `output_config.effort` parameter
 does (measured on Sonnet 5; see the
-[evidence companion](mid-session-effort-change.evidence.md)). Opus 5.5 is
-the measured exception: its cache survives the same change. On older Codex
+[evidence companion](mid-session-effort-change.evidence.md)). Opus 5.5,
+Opus 5.6 and Sonnet 5.6 are the measured exceptions: their cache survives
+the same change. On older Codex
 models the effort is the request-level `reasoning.effort`, and OpenAI's own
 guidance is to keep that unchanged to preserve the cached prefix; GPT-6
 models instead record the change in history and keep the cache. Either way a
@@ -55,8 +57,9 @@ after the fact. This topic surfaces it before.
   including cached reads on Claude) is known and at least the threshold, and
   no cache-safe mechanism exists for the provider/model pair
   (`effortChangeKeepsPromptCache` in
-  `packages/shared/src/long-context-effort-warning.ts`). On Claude the only
-  cache-safe id is `claude-opus-5-5`, ignoring a trailing `[1m]` or
+  `packages/shared/src/long-context-effort-warning.ts`). On Claude the
+  cache-safe ids are `claude-opus-5-5`, `claude-opus-5-6` and
+  `claude-sonnet-5-6`, ignoring a trailing `[1m]` or
   dated-snapshot suffix; the session's resolved model decides, and an
   unresolved selection alias such as `opus` still warns, because it may
   later resolve to an unmeasured version. On Codex the rule is inverted:
@@ -65,7 +68,7 @@ after the fact. This topic surfaces it before.
   treated as cache-safe; see § Provider notes. A session with no known model
   still warns. Each exemption rests on a warm-session measurement recorded
   in the evidence companion (`claude-opus-5-5`: 2026-09-24; Codex GPT-6:
-  2026-10-29). The behavior belongs to the provider API, not YA or the
+  2026-10-29; `claude-opus-5-6` and `claude-sonnet-5-6`: 2026-12-21). The behavior belongs to the provider API, not YA or the
   provider CLI, so re-measure on a model or CLI refresh before changing
   either list.
 - **Dialog.** States the last request size and the from/to efforts, and
@@ -121,8 +124,9 @@ after the fact. This topic surfaces it before.
   effort, so its first request re-reads the whole context just as an
   in-place change would (see the measured forks in the evidence companion).
   The fork saves nothing on the re-read; it only keeps the source session
-  unchanged and warm at its old effort. The dialog says so. On Opus 5.5
-  there is no dialog: the change keeps the cache in place.
+  unchanged and warm at its old effort. The dialog says so. On Opus 5.5,
+  Opus 5.6 and Sonnet 5.6 there is no dialog: the change keeps the cache in
+  place.
 - **Codex.** A Codex fork changes the thread id and therefore the
   `prompt_cache_key`, and measured forks re-read most of the context
   ([quick-answer fork gap](../gaps/quick-answer-fork-cache-efficiency.md)),

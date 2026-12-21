@@ -100,6 +100,30 @@ early and showed 94-99% cache hit rates, so this does not affect the
 exemption, but it will confound any repeat measurement that uses
 non-thinking turns.
 
+## 2026-12-21 — Opus 5.6 and Sonnet 5.6 measurement
+
+Agent SDK 0.3.354 (Claude Code 2.1.354), subscription login, an isolated
+YA instance started from source with no inherited `ANTHROPIC_*` or
+`CLAUDE_*` environment. Each session launched through
+`POST /api/projects/:projectId/session-creations` with the stable alias
+(`opus`, `sonnet`) at `on:medium`; the transcripts record
+`claude-opus-5-6` and `claude-sonnet-5-6`. The first turn read a file
+and, for Opus, ran Bash, so a thinking block preceded the measured turns
+(see the Opus 5.5 quirk above). Each later turn asked one arithmetic
+question; effort changed through `POST /api/processes/:processId/config`
+(`{"thinking":"on:high"}`). The prefix is Claude Code's own ~28k-token
+tools and system prompt plus the short conversation:
+
+| Turn | Effort | Opus 5.6 read / created | Sonnet 5.6 read / created |
+|---|---|---|---|
+| t2 | medium | 28,332 / 42 | 28,519 / 63 |
+| t3 | changed to high | 28,374 / 29 | 28,582 / 29 |
+
+Both keep the cache, as Opus 5.5 does and Sonnet 5 did not under the same
+route. The prefix is smaller than the earlier runs', so this establishes
+the keyed-or-not behavior, not a cost at long context. Sonnet 5.5 was
+never measured and still warns.
+
 ## 2026-10-29 — Codex 0.165.0 measurement
 
 Codex 0.165.0 made `reasoning_effort_override` stable and default-on
