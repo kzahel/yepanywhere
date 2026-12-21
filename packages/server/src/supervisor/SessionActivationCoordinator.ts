@@ -24,6 +24,7 @@ import type { BootInstructions } from "../sessions/session-boot-instructions.js"
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import { resolveInheritedForkModel } from "../sdk/providers/types.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
+import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import type { PermissionMode } from "../sdk/types.js";
 import type { Process } from "./Process.js";
 import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
@@ -971,7 +972,14 @@ export class SessionActivationCoordinator {
     const canSwitchModelNow =
       process.supportsSetModel &&
       (process.getProviderRuntimeStatus()?.kind !== "retrying" ||
-        process.supportsInterrupt);
+        process.supportsInterrupt) &&
+      // A gateway session's endpoint is fixed at spawn; another service's
+      // model is reached by restarting, never by a live switch.
+      (process.provider !== "claude-gateway" ||
+        ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
+          ClaudeGatewayProvider.serviceIdForModel(
+            process.requestedModel ?? process.model,
+          ));
     if (
       process.provider === "antigravity" &&
       (modelChanged ||

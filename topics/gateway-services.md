@@ -139,7 +139,21 @@ editor, so late metadata cannot replace an editor while input is underway.
   offers it. When two do, both gain a `<serviceId>::<model>` prefix; `/` is
   unusable as a separator because a vLLM server with no `--served-model-name`
   advertises a Hugging Face repo id that already contains one. A launch always
-  reaches the owning service under the plain name that service knows.
+  reaches the owning service under the plain name that service knows. For
+  Claude Gateway that covers both the endpoint and the model Claude Code
+  names in each request (`--model`, `setModel`, helpers, keepalive): only YA
+  records, routes and displays the qualified id.
+- A bare id two Claude Gateway services both advertise names no route, so
+  launching it is refused before any effect, with a message listing the
+  qualified ids to choose from. It is never sent to the default service. A new
+  launch is checked against a fresh catalog read. A resume is checked against
+  the catalog the server already holds, and is otherwise exempt from the
+  catalog check, so a down endpoint cannot strand a session. Over v0 the
+  refusal is a `failed` receipt with code `startup-unavailable`, not
+  `launch_uncertain`.
+- A Claude Gateway session reads its endpoint once, when it spawns. Switching
+  to a model on the same service applies live; switching to a model on another
+  service restarts the session on that service.
 - A CodexOSS session is bound to one endpoint when it launches, because each of
   its turns is a separate `codex exec`. The server process resolves the model
   against the catalog it holds, reading that catalog first when the model is

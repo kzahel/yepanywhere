@@ -15,6 +15,7 @@ import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js"
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
 import { claudeRouterEnvironment } from "./router-transport.js";
 import { claudeChildDiagnostics } from "./claude-child-diagnostics.js";
+import { extractPromptCacheRefreshUsage } from "./claude-prompt-cache-usage.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
   type ClaudeBootLaunch,
@@ -386,53 +387,6 @@ function extractClaudeAssistantText(content: unknown): string {
     }
   }
   return text;
-}
-
-function numericField(source: unknown, field: string): number | undefined {
-  if (!source || typeof source !== "object") {
-    return undefined;
-  }
-  const value = (source as Record<string, unknown>)[field];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-function extractPromptCacheRefreshUsage(
-  message: AgentSDKMessage,
-): PromptCacheRefreshResult["usage"] | undefined {
-  const record = message as {
-    usage?: unknown;
-    modelUsage?: unknown;
-    message?: { usage?: unknown };
-  };
-  const usage =
-    record.usage ?? record.modelUsage ?? record.message?.usage ?? null;
-  if (!usage) {
-    return undefined;
-  }
-
-  const result: NonNullable<PromptCacheRefreshResult["usage"]> = {};
-  const inputTokens =
-    numericField(usage, "input_tokens") ?? numericField(usage, "inputTokens");
-  const outputTokens =
-    numericField(usage, "output_tokens") ?? numericField(usage, "outputTokens");
-  const cacheReadTokens =
-    numericField(usage, "cache_read_input_tokens") ??
-    numericField(usage, "cached_input_tokens") ??
-    numericField(usage, "cacheReadTokens");
-  const cacheCreationTokens =
-    numericField(usage, "cache_creation_input_tokens") ??
-    numericField(usage, "cacheCreationTokens");
-
-  if (inputTokens !== undefined) result.inputTokens = inputTokens;
-  if (outputTokens !== undefined) result.outputTokens = outputTokens;
-  if (cacheReadTokens !== undefined) result.cacheReadTokens = cacheReadTokens;
-  if (cacheCreationTokens !== undefined) {
-    result.cacheCreationTokens = cacheCreationTokens;
-  }
-
-  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 async function* withCleanup<T>(
@@ -954,6 +908,15 @@ export class ClaudeProvider implements AgentProvider {
     return undefined;
   }
 
+  /**
+   * The model id Claude Code itself is handed (`--model`, `setModel`). A
+   * subclass may route by a YA id its endpoint does not know; `getEnv` and
+   * `getSettings` keep receiving the YA id.
+   */
+  protected modelForClaudeCode(model?: string): string | undefined {
+    return normalizeClaudeLaunchModel(model);
+  }
+
   /** Built-in tools removed from this Claude launch before model context. */
   protected getDisallowedTools(_model?: string): string[] | undefined {
     return undefined;
@@ -1197,7 +1160,7 @@ export class ClaudeProvider implements AgentProvider {
           env: this.getEnv(helperModel),
           settings: this.getSettings(helperModel),
           ...this.getDisallowedToolOptions(helperModel),
-          model: helperModel,
+          model: this.modelForClaudeCode(helperModel),
           maxTurns: 1,
           systemPrompt:
             "You are a recap helper. Reply with the recap text only, no preamble.",
@@ -1350,7 +1313,7 @@ export class ClaudeProvider implements AgentProvider {
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: summaryEnv,
           ...this.getSessionToolOptions(request, request.sessionSandbox),
-          model: normalizeClaudeLaunchModel(request.model),
+          model: this.modelForClaudeCode(request.model),
           resume: request.generatorSessionId,
           maxTurns: 1,
           spawnClaudeCodeProcess: request.sessionSandbox
@@ -1516,7 +1479,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           maxTurns: 1,
           maxBudgetUsd: CLAUDE_PROMPT_CACHE_KEEPALIVE_MAX_BUDGET_USD,
-          model: normalizeClaudeLaunchModel(options.model),
+          model: this.modelForClaudeCode(options.model),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
@@ -1957,7 +1920,7 @@ export class ClaudeProvider implements AgentProvider {
           agentProgressSummaries:
             providerSessionOptions.sdk.agentProgressSummaries,
           // Model, thinking, and effort options
-          model: normalizeClaudeLaunchModel(options.model),
+          model: this.modelForClaudeCode(options.model),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable,
@@ -2107,7 +2070,9 @@ export class ClaudeProvider implements AgentProvider {
         this.refreshPromptCache({
           sessionId: options.nativeResumeSource?.native.id ?? sessionId,
           cwd: effectiveCwd,
-          model: normalizeClaudeLaunchModel(options.model),
+          // The YA id: the keepalive resolves Claude's id itself and routes
+          // its settings by this one.
+          model: options.model,
           thinking: options.thinking,
           effort: options.effort,
           globalInstructions: options.globalInstructions,
@@ -2202,7 +2167,7 @@ export class ClaudeProvider implements AgentProvider {
           !options.routerLaunch.models.some((m) => m.id === model)
         )
           throw new Error("Model unavailable for the pinned account");
-        await sdkQuery.setModel(normalizeClaudeLaunchModel(model));
+        await sdkQuery.setModel(this.modelForClaudeCode(model));
         selectedModel = model;
       },
     };

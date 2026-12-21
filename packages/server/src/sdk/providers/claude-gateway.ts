@@ -1004,7 +1004,22 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
   ): ReturnType<ClaudeProvider["startSession"]> {
     await this.validateNativeResumeSource(options);
     await this.ensureServiceReadyForModel(options.model);
-    return super.startSession(options);
+    const session = await super.startSession(options);
+    // Claude Code reads its endpoint once, at spawn. The coordinator restarts
+    // a session to reach another service's model; never switch one live.
+    const serviceId = ClaudeGatewayProvider.serviceIdForModel(options.model);
+    const setModel = session.setModel;
+    if (setModel) {
+      session.setModel = async (model?: string) => {
+        const target = ClaudeGatewayProvider.serviceIdForModel(model);
+        if (target !== serviceId)
+          throw new Error(
+            `Model ${model ?? "default"} is served by ${target ?? "no configured service"}, but this session runs on ${serviceId ?? "no configured service"}; restart the session to switch services`,
+          );
+        await setModel(model);
+      };
+    }
+    return session;
   }
 
   private async ensureServiceReadyForModel(model?: string): Promise<void> {
@@ -1070,6 +1085,29 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     return qualified ?? undefined;
   }
 
+  /**
+   * The exposed ids that qualify a bare model id, when the bare spelling names
+   * no route because several services advertise it, from the catalog last
+   * read.
+   */
+  static qualifiedIdsForBareModel(model: string): string[] {
+    const snapshot = ClaudeGatewayProvider.currentSnapshot();
+    if (!snapshot || snapshot.routes.has(model)) return [];
+    return [...snapshot.routes]
+      .filter(
+        ([exposedId, route]) => exposedId !== model && route.modelId === model,
+      )
+      .map(([exposedId]) => exposedId);
+  }
+
+  /** The service a launch of this model reaches, default included. */
+  static serviceIdForModel(model: string | undefined): string | undefined {
+    return (
+      ClaudeGatewayProvider.resolveServiceForModel(model)?.serviceId ??
+      ClaudeGatewayProvider.defaultService()?.id
+    );
+  }
+
   private static launchContext(model?: string):
     | {
         baseUrl: string;
@@ -1099,6 +1137,16 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
       disablePlanMode:
         service.disablePlanMode ?? ClaudeGatewayProvider.gatewayDisablePlanMode,
     };
+  }
+
+  /**
+   * Claude Code names the model to the gateway in each request, so it must be
+   * the id the owning service advertised, never the qualified one YA shows
+   * when two services advertise the same name.
+   */
+  protected override modelForClaudeCode(model?: string): string | undefined {
+    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
+    return route ? route.modelId : super.modelForClaudeCode(model);
   }
 
   protected override getDisallowedTools(model?: string): string[] | undefined {

@@ -8,6 +8,7 @@ import {
   ProviderMemoryBudget,
   ProviderMemoryCapacityError,
 } from "../sdk/providers/provider-memory-budget.mjs";
+import { ProviderStartupUnavailable } from "../sdk/providers/provider-startup-unavailable.js";
 import type { AgentProvider, AuthStatus } from "../sdk/providers/types.js";
 import { RouterRefusedBeforeProvider } from "../services/AgentAuthRouter.js";
 import type {
@@ -32,10 +33,7 @@ export class ClaudeExecutableUnavailable extends Error {
   }
 }
 
-/** An installed provider refused before any effect, with the user's next step. */
-export class ProviderStartupUnavailable extends Error {
-  readonly outcome = "startup-unavailable";
-}
+export { ProviderStartupUnavailable };
 
 export function assertSavedProviderLaunch(
   provider: AgentProvider | null,
@@ -131,7 +129,12 @@ export function recordKnownProviderRefusal(
     creation.attempt.delivery !== "not-admitted"
   )
     return false;
-  if (error instanceof ProviderMemoryCapacityError) {
+  // A provider that refuses from its own start does so before any effect: a
+  // known failure, not an uncertain launch.
+  if (
+    error instanceof ProviderMemoryCapacityError ||
+    error instanceof ProviderStartupUnavailable
+  ) {
     store.failBeforeProvider(fence, "launch-refused", error.message);
     return true;
   }

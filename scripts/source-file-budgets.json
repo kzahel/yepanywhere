@@ -91,7 +91,7 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2428
+      "maxLines": 2393
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
       "maxLines": 1553
