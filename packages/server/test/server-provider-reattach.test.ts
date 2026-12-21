@@ -48,6 +48,9 @@ vi.mock(
   },
 );
 
+import { SUPERUSER } from "../src/auth/principal.js";
+import { serverAgentApiAdmission } from "../src/server-agent-api-admission.js";
+import { holdQueueRecoveryAdmission } from "../src/server-restart-control.js";
 import { reattachProviderRuntimes } from "../src/server-provider-reattach.js";
 
 function makeRuntime(
@@ -368,6 +371,77 @@ describe("reattachProviderRuntimes", () => {
       expect(readInstructionHistory).not.toHaveBeenCalled();
     } finally {
       await localSupervisor.stopBackgroundTasks();
+    }
+  });
+
+  it("holds Agent API read admission across multi-wave reattach even without queue recovery and preserves an outer queue hold", async () => {
+    const runtimes = Array.from({ length: 8 }, (_, index) =>
+      makeRuntime(`session-${index}`),
+    );
+    mockListHostedProviderRuntimes.mockResolvedValue(runtimes);
+    const wave2Gate = Promise.withResolvers<void>();
+    const wave1Done = Promise.withResolvers<void>();
+    let wave1Completed = 0;
+
+    const read = vi.fn(async () => ({ ok: true }));
+    const gatedRead = serverAgentApiAdmission(read);
+    const supervisor = {
+      reactivateSession: vi.fn(async (_projectPath: string, id: string) => {
+        if (id === "session-7") {
+          await wave2Gate.promise;
+          throw new Error("simulated wave-2 failure");
+        }
+        wave1Completed++;
+        if (wave1Completed >= 1) wave1Done.resolve();
+      }),
+    };
+    const metadata = { getEffectiveLaunchSettings: () => undefined };
+
+    const reattachPromise = reattachProviderRuntimes(
+      supervisor as never,
+      metadata,
+    );
+    await wave1Done.promise;
+
+    // While wave-1 sessions have already reattached and wave-2 is still pending,
+    // Agent API reads must get 503 controller_unavailable rather than stale not-running.
+    await expect(
+      gatedRead("followSession", SUPERUSER, {
+        serverId: "self",
+        sessionId: "session-7",
+      }),
+    ).rejects.toMatchObject({ status: 503, code: "controller_unavailable" });
+    expect(read).not.toHaveBeenCalled();
+
+    wave2Gate.resolve();
+    expect(await reattachPromise).toBe(false);
+
+    // Admission reopens cleanly after reattach settles (even with a failed worker).
+    expect(
+      await gatedRead("followSession", SUPERUSER, {
+        serverId: "self",
+        sessionId: "session-0",
+      }),
+    ).toEqual({ ok: true });
+
+    // An outer queue recovery hold remains intact after reattach finishes.
+    holdQueueRecoveryAdmission(true);
+    try {
+      mockListHostedProviderRuntimes.mockResolvedValue([
+        makeRuntime("session-only"),
+      ]);
+      const okSupervisor = { reactivateSession: vi.fn(async () => {}) };
+      expect(
+        await reattachProviderRuntimes(okSupervisor as never, metadata),
+      ).toBe(true);
+      await expect(
+        gatedRead("followSession", SUPERUSER, {
+          serverId: "self",
+          sessionId: "session-only",
+        }),
+      ).rejects.toMatchObject({ status: 503, code: "controller_unavailable" });
+    } finally {
+      holdQueueRecoveryAdmission(false);
     }
   });
 });

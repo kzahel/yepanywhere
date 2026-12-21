@@ -1,5 +1,6 @@
 let stopping = false;
 let recoveringQueues = false;
+let reattachingProviders = false;
 let safeRestartFence: symbol | undefined;
 let restartHandler: ((kind: "restart" | "SIGHUP") => void) | undefined;
 
@@ -31,7 +32,8 @@ let admittedWrites = 0;
 const writeDrainWaiters = new Set<() => void>();
 
 export function fenceServerWritesForRestart(): (() => void) | undefined {
-  if (stopping || recoveringQueues || safeRestartFence) return undefined;
+  if (stopping || recoveringQueues || reattachingProviders || safeRestartFence)
+    return undefined;
   const fence = Symbol();
   safeRestartFence = fence;
   return () => {
@@ -47,7 +49,12 @@ function releaseWrite(): void {
 export function admitServerRequest(
   mutating: boolean,
 ): (() => void) | undefined {
-  if (stopping || recoveringQueues || (mutating && safeRestartFence))
+  if (
+    stopping ||
+    recoveringQueues ||
+    reattachingProviders ||
+    (mutating && safeRestartFence)
+  )
     return undefined;
   if (!mutating) return () => {};
   admittedWrites++;
@@ -88,6 +95,11 @@ export async function drainServerRequests(): Promise<boolean> {
 /** Keep client mutation/recovery ordering closed until startup has succeeded. */
 export function holdQueueRecoveryAdmission(pending: boolean): void {
   recoveringQueues = pending;
+}
+
+/** Keep Agent API admission closed while retained provider runtimes reattach. */
+export function holdProviderReattachAdmission(pending: boolean): void {
+  reattachingProviders = pending;
 }
 
 export async function completeQueueRecovery(
