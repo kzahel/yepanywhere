@@ -4,6 +4,7 @@ import { open, stat } from "node:fs/promises";
 
 const CHUNK_BYTES = 1024 * 1024;
 const PROBE_BYTES = 1024;
+export const TRANSCRIPT_FENCE_MAX_BYTES = 2 * PROBE_BYTES;
 export type TranscriptRangeRead = (
   path: string,
   start: number,
@@ -48,6 +49,8 @@ export interface TranscriptRangeLimits {
   maxLines?: number;
   /** A longer line is dropped without being buffered or parsed. */
   maxLineBytes?: number;
+  /** Monotonic deadline checked before each chunk. */
+  deadline?: number;
   /** The range starts inside a line an earlier range began dropping. */
   dropping?: boolean;
   /** Called once per dropped line, with the byte offset the line starts at. */
@@ -109,7 +112,10 @@ export async function readTranscriptRange<T>(
   let consumed = 0;
   // `fragmentBytes` counts the open line's bytes whether or not they are
   // buffered, so a dropped line still advances `lineOffset` by its length.
-  chunks: while (consumed < length) {
+  chunks: while (
+    consumed < length &&
+    (limits.deadline === undefined || performance.now() < limits.deadline)
+  ) {
     const amount = Math.min(chunkBytes, length - consumed);
     const block = await read(filePath, start + consumed, amount);
     if (block.length !== amount)

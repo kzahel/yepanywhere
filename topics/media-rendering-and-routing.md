@@ -1004,13 +1004,28 @@ Managed attachments use their exact session's upload roots. Tool-result
 handles use their existing store, with an indexed native byte range as the
 fallback for supported inline formats. Disk originals support byte ranges.
 
-Historical discovery reads supported Claude and Codex JSONL and Grok update
-logs on demand. Compressed rollouts and other provider histories without an
-append source are outside this backfill. Managed live messages contribute media
-for all providers and use public session identities. The response reports how
-many eligible sessions in scope have reached the observed end of their
-source. A subsequent list request continues any bounded work still pending.
-The gallery starts no startup scan or idle polling.
+Media Gallery is disabled by default. While disabled, all three routes
+return HTTP 403 with `"Media gallery is disabled"`, and managed live messages
+produce no gallery entries. The server setting `mediaGallery` can enable live
+indexing for all managed providers, using their public session identities.
+The list serves existing index entries with zero historical progress until
+the operator chooses `backfill: "recent"`.
+
+Recent backfill is demand-only. It considers sessions whose catalog update
+time, or creation time when no update time is known, falls within the
+configured window. The window defaults to 14 days and accepts 1–90 whole
+days. It supports Claude, uncompressed Codex and Pi JSONL, Grok update logs,
+and Antigravity's physical `transcript_full.jsonl` under the session's brain
+directory. Antigravity history acquisition reads only that log. For a Codex
+fork, backfill uses ancestor rollout paths already known to the server's
+Codex index.
+
+The response counts eligible sessions in scope and how many have reached
+the observed end of their source. Each pass runs up to eight batches, reads
+up to 8 MiB of native transcript data, and checks its 200 ms time allowance
+at batch and read boundaries. A subsequent list request continues from
+the stored checkpoint. Disabling the gallery or turning backfill off
+cancels the active pass. The gallery starts no startup scan or idle polling.
 
 `GET /api/media/:id/thumb` returns an image thumbnail or 204 for video.
 Images use width buckets of 240, 360 and 480 pixels. Successful WebP renders

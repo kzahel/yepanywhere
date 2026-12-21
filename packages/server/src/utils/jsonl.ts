@@ -125,6 +125,11 @@ async function readFirstLineFromZstd(
 export async function readFirstLine(
   filePath: string,
   maxBytes = 4096,
+  plainRead?: {
+    signal: AbortSignal;
+    deadline: number;
+    onBytesRead(bytes: number): void;
+  },
 ): Promise<string | null> {
   if (isZstdPath(filePath)) {
     try {
@@ -136,6 +141,7 @@ export async function readFirstLine(
 
   let fd: Awaited<ReturnType<typeof open>> | null = null;
   try {
+    plainRead?.signal.throwIfAborted();
     fd = await open(filePath, "r");
     const chunkSize = Math.min(4096, maxBytes);
     const chunks: Buffer[] = [];
@@ -143,9 +149,13 @@ export async function readFirstLine(
     let content = "";
 
     while (totalBytes < maxBytes) {
+      plainRead?.signal.throwIfAborted();
+      if (plainRead && performance.now() >= plainRead.deadline) return null;
       const remaining = maxBytes - totalBytes;
       const buf = Buffer.alloc(Math.min(chunkSize, remaining));
       const { bytesRead } = await fd.read(buf, 0, buf.length, totalBytes);
+      plainRead?.onBytesRead(bytesRead);
+      plainRead?.signal.throwIfAborted();
       if (bytesRead === 0) break;
 
       chunks.push(buf.subarray(0, bytesRead));
@@ -158,6 +168,7 @@ export async function readFirstLine(
 
     return firstLineFromContent(content);
   } catch {
+    plainRead?.signal.throwIfAborted();
     return null;
   } finally {
     await fd?.close();

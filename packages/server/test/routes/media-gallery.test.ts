@@ -2,7 +2,10 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
-import type { MediaGalleryPage } from "@yep-anywhere/shared/media-gallery";
+import {
+  DEFAULT_MEDIA_GALLERY_SETTINGS,
+  type MediaGalleryPage,
+} from "@yep-anywhere/shared/media-gallery";
 import { Hono } from "hono";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -22,23 +25,57 @@ import { createLimitedUsersMiddleware } from "../../src/middleware/limited-users
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createMediaGalleryRoutes } from "../../src/routes/media-gallery.js";
 import { createSessionPathScopeResolver } from "../../src/routes/session-path-scope.js";
+import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 
 import { createApp } from "../setup/create-app.js";
 
-it("serves the media feed from an embedded app with auth services absent", async () => {
-  const instance = createApp({ getCatalogFamilies: () => [] });
-  try {
-    const response = await instance.app.request("/api/media", {
-      headers: { "X-Yep-Anywhere": "true" },
+it("gates all media endpoints by default and applies persisted settings to an embedded app", async () => {
+  const root = await mkdtemp(join(tmpdir(), "gallery-settings-"));
+  const settings = new ServerSettingsService({ dataDir: root });
+  await settings.initialize();
+  const instance = createApp({
+    dataDir: root,
+    getCatalogFamilies: () => [],
+    serverSettingsService: settings,
+  });
+  const headers = {
+    "X-Yep-Anywhere": "true",
+    "Content-Type": "application/json",
+  };
+  const gallery = "/api/media";
+  const id = "a".repeat(64);
+  const paths = [gallery, `${gallery}/${id}/thumb`, `${gallery}/${id}/content`];
+  const put = (enabled: boolean) =>
+    instance.app.request("/api/settings", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ mediaGallery: { enabled } }),
     });
+  try {
+    for (const path of paths) {
+      const response = await instance.app.request(path, { headers });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: "Media gallery is disabled",
+      });
+    }
+    expect((await put(true)).status).toBe(200);
+    const response = await instance.app.request(gallery, { headers });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
+    expect(await response.json()).toEqual({
       items: [],
       nextCursor: null,
+      indexing: { inProgress: false, indexedSessions: 0, totalSessions: 0 },
     });
+    for (const path of paths.slice(1)) {
+      expect((await instance.app.request(path, { headers })).status).toBe(404);
+    }
+    expect((await put(false)).status).toBe(200);
+    expect((await instance.app.request(gallery, { headers })).status).toBe(403);
   } finally {
     await instance.disposeSessionReaders();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -69,6 +106,7 @@ async function fixture() {
   const sessions: MediaCatalogRow[] = [allowed, denied];
   const media = new ToolResultMediaStore({ dataDir });
   const index = new MediaIndexService(store, {
+    getSettings: () => ({ ...DEFAULT_MEDIA_GALLERY_SETTINGS, enabled: true }),
     transient: media,
     changes: async (mark) => ({
       mark: { catalogEpoch: "test", catalogGeneration: 1 },

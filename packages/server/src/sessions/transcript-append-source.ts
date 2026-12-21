@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import {
   captureTranscriptFence,
+  TRANSCRIPT_FENCE_MAX_BYTES,
   digestTranscriptFence,
   isTranscriptPrefixOfDigest,
   readTranscriptRange,
@@ -46,11 +47,13 @@ export interface AppendSourceBudget {
    * a record always reaches its end or the point where it is skipped.
    */
   bytes?: number;
+  /** Hard cap on all reads, including cursor probes, when supplied. */
+  maxReadBytes?: number;
   /** Newline-terminated lines, counting skipped ones. */
   records?: number;
   /** Longer records are skipped without being buffered or parsed. */
   recordBytes?: number;
-  /** Checked between segments; one segment's read is bounded by `bytes`. */
+  /** Time allowance in milliseconds, checked at read boundaries. */
   deadlineMs?: number;
 }
 export interface AppendSourceOptions<T> {
@@ -170,14 +173,15 @@ export async function readAppendSourceBatch<T>(
     options.budget?.bytes ?? BATCH_BYTES,
     2 * maxRecordBytes,
   );
+  const maxReadBytes = options.budget?.maxReadBytes ?? Number.POSITIVE_INFINITY;
   const maxRecords = options.budget?.records ?? BATCH_RECORDS;
   const deadline =
-    Date.now() + (options.budget?.deadlineMs ?? BATCH_DEADLINE_MS);
+    performance.now() + (options.budget?.deadlineMs ?? BATCH_DEADLINE_MS);
   let bytesRead = 0;
   let examined = 0;
   let lines = 0;
   let incomplete = false;
-  let done = false;
+  let done = segments.length === 0;
   const batch = (): AppendSourceBatch<T> => ({
     records,
     cursor: JSON.stringify(cursor),
@@ -192,9 +196,12 @@ export async function readAppendSourceBatch<T>(
     cursor.segment < segments.length &&
     examined < maxBytes &&
     lines < maxRecords &&
-    Date.now() < deadline
+    performance.now() < deadline
   ) {
     options.signal.throwIfAborted();
+    // Leave room to verify the old cursor and capture the next one.
+    const probeBytes = TRANSCRIPT_FENCE_MAX_BYTES * (cursor.fence ? 2 : 1);
+    if (maxReadBytes - bytesRead <= probeBytes) break;
     const index = cursor.segment;
     const segment = segments[index] as AppendSourceSegment;
     const file = await open(segment.path, "r");
@@ -207,12 +214,14 @@ export async function readAppendSourceBatch<T>(
         const buffer = Buffer.allocUnsafe(amount);
         let filled = 0;
         while (filled < amount) {
+          options.signal.throwIfAborted();
           const { bytesRead: count } = await file.read(
             buffer,
             filled,
             amount - filled,
             offset + filled,
           );
+          options.signal.throwIfAborted();
           if (!count) break;
           filled += count;
         }
@@ -258,7 +267,11 @@ export async function readAppendSourceBatch<T>(
           read,
           segment.path,
           cursor.offset,
-          Math.min(end - cursor.offset, maxBytes - examined),
+          Math.min(
+            end - cursor.offset,
+            maxBytes - examined,
+            maxReadBytes - bytesRead - TRANSCRIPT_FENCE_MAX_BYTES,
+          ),
           (line, offset, info) => {
             if (!info.committed) {
               Object.assign(tail, {
@@ -289,6 +302,8 @@ export async function readAppendSourceBatch<T>(
           undefined,
           {
             chunkBytes: READ_BYTES,
+            deadline:
+              options.budget?.deadlineMs === undefined ? undefined : deadline,
             maxLines: maxRecords - lines,
             maxLineBytes: maxRecordBytes,
             dropping: cursor.dropping,

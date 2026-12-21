@@ -15,6 +15,7 @@ import {
 
 interface MediaGalleryRoutesDeps extends MediaGalleryContentDeps {
   index: MediaIndexService;
+  isEnabled?: () => boolean;
   sessionAccess: Pick<SessionAccessResolver, "resolve">;
   hiddenProjects(username: string): Promise<ReadonlySet<string>>;
 }
@@ -23,6 +24,10 @@ export function createMediaGalleryRoutes(deps: MediaGalleryRoutesDeps) {
   const routes = new Hono<{
     Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
   }>();
+  const isEnabled = deps.isEnabled ?? (() => true);
+  routes.use("/media/*", async (c, next) =>
+    isEnabled() ? next() : c.json({ error: "Media gallery is disabled" }, 403),
+  );
   routes.get("/media", async (c) => {
     const principal = c.get(PRINCIPAL_VARIABLE);
     if (!principal) return c.json({ error: "Unauthorized" }, 401);

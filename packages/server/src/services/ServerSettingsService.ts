@@ -13,6 +13,10 @@ import {
   type InstructionRestorationSettings,
 } from "@yep-anywhere/shared";
 import type { ArtifactViewerConfig } from "@yep-anywhere/shared";
+import {
+  normalizeMediaGallerySettings,
+  type MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { syncDirectory } from "../utils/syncDirectory.js";
@@ -115,6 +119,7 @@ export interface ServerSettings {
   computerControl?: import("../machine-control/legacy-retirement.js").LegacyComputerSettings;
   /** Experimental issue discovery; absent means disabled, viewed scope. */
   issueAssociations?: import("@yep-anywhere/shared").IssueSettings;
+  mediaGallery?: MediaGallerySettings;
   artifactViewer?: ArtifactViewerConfig;
   /** Opt-in project file delivery, independently overridable by project path. */
   rendez?: RendezSettings;
@@ -509,6 +514,11 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
+  }
+  if (settings.mediaGallery !== undefined) {
+    normalized.mediaGallery = normalizeMediaGallerySettings(
+      settings.mediaGallery,
+    );
   }
   normalized.projectDirectoryStorage =
     settings.projectDirectoryStorage === "project"

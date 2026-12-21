@@ -44,6 +44,10 @@ import {
   parseInstructionRestorationSettings,
   parseSpeechVoiceBackends,
 } from "@yep-anywhere/shared";
+import {
+  parseMediaGallerySettings,
+  type MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import { Hono, type Context } from "hono";
 import {
   isAllowedHost,
@@ -108,6 +112,7 @@ export interface SettingsRoutesDeps {
   projectStoragePolicy?: ProjectStoragePolicy;
   /** Server-stored per-session cache-billing evidence log. */
   sessionMetadataService?: SessionMetadataService;
+  onMediaGallerySettingsChanged?: (settings: MediaGallerySettings) => void;
   /** Callback to apply allowedHosts changes at runtime */
   onAllowedHostsChanged?: (value: string | undefined) => void;
   /** Callback to apply fileAccess changes at runtime */
@@ -170,6 +175,7 @@ const LIMITED_USER_SETTINGS_FIELDS = [
   "deferredJoinWindowSeconds",
   "composeAnchorsEnabled",
   "turnTimestamps",
+  "mediaGallery",
   "projectQueueQuietSeconds",
   "clearloopInactivitySeconds",
 ] as const satisfies readonly (keyof ServerSettings)[];
@@ -336,6 +342,15 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       const body = await c.req.json<Partial<ServerSettings>>();
 
       const updates: Partial<ServerSettings> = {};
+
+      if ("mediaGallery" in body) {
+        const parsed = parseMediaGallerySettings(
+          body.mediaGallery,
+          serverSettingsService.getSetting("mediaGallery"),
+        );
+        if (!parsed.value) return c.json({ error: parsed.error }, 400);
+        updates.mediaGallery = parsed.value;
+      }
 
       if ("rendez" in body) {
         try {
@@ -1286,6 +1301,9 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
               persistSettings,
             )
           : await persistSettings();
+      if (updates.mediaGallery && settings.mediaGallery) {
+        deps.onMediaGallerySettingsChanged?.(settings.mediaGallery);
+      }
       if (updates.publicSharesEnabled === false && publicShareService) {
         await publicShareService.disableAndRevoke();
       }

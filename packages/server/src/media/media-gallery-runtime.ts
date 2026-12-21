@@ -1,5 +1,10 @@
 import { realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import {
+  DEFAULT_MEDIA_GALLERY_SETTINGS,
+  normalizeMediaGallerySettings,
+  type MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import type { SessionAccessResolver } from "../auth/sessionAccess.js";
 import {
   getAllowedFilePaths,
@@ -14,10 +19,19 @@ import { createMediaGalleryRoutes } from "../routes/media-gallery.js";
 import { isPathInsideDirectory } from "../routes/local-resource-policy.js";
 import type { SessionPathScopeResolver } from "../routes/session-path-scope.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
-import { projectCatalogIdentities } from "../sessions/catalog-identity.js";
+import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import { resolvePhysicalBrainTranscriptPath } from "../sessions/antigravity-subagent-links.js";
+import {
+  projectCatalogIdentities,
+  type ProjectedCatalogRow,
+} from "../sessions/catalog-identity.js";
 import { sessionCatalogRowKey } from "../sessions/catalog-types.js";
-import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import { resolveCodexRolloutLineage } from "../sessions/codex-rollout-lineage.js";
+import { codexRootFileIndex } from "../sessions/codex-root-file-index.js";
+import {
+  readCodexSessionMeta,
+  resolveCodexRolloutLineage,
+} from "../sessions/codex-rollout-lineage.js";
+import { readFirstLine } from "../utils/jsonl.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -32,14 +46,12 @@ import { Hono } from "hono";
 
 interface MediaGalleryRuntimeOptions {
   dataDir: string;
+  serverSettingsService?: Pick<ServerSettingsService, "getSettings">;
   database: SqliteDatabase;
   catalog: RetainedSessionCollections;
   metadata?: SessionMetadataService;
   supervisor: Pick<Supervisor, "getAllProcesses" | "getProcessForSession">;
-  codexReader: (
-    projectPath: string,
-    nativeScope?: string,
-  ) => CodexSessionReader;
+  codexSessionsDir: string;
   scanner: ProjectScanner;
   storagePolicy: ProjectStoragePolicy;
   media: ToolResultMediaStore;
@@ -48,16 +60,50 @@ interface MediaGalleryRuntimeOptions {
   hiddenProjects(username: string): Promise<ReadonlySet<string>>;
 }
 
+export async function resolveAntigravityMediaSegments(
+  row: ProjectedCatalogRow,
+  signal: AbortSignal,
+): Promise<{ path: string }[]> {
+  if (row.location.kind !== "file") return [];
+  signal.throwIfAborted();
+  const transcript = await resolvePhysicalBrainTranscriptPath(
+    dirname(row.location.path),
+    row.nativeSessionId,
+    "transcript_full.jsonl",
+  );
+  signal.throwIfAborted();
+  if (transcript.status !== "ok") return [];
+  try {
+    const info = await stat(transcript.physicalTranscript);
+    signal.throwIfAborted();
+    return info.isFile() ? [{ path: transcript.physicalTranscript }] : [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
   const { catalog, metadata, media, dataDir } = options;
+  const getSettings = (): MediaGallerySettings => {
+    const raw = options.serverSettingsService?.getSettings?.().mediaGallery;
+    return raw === undefined
+      ? DEFAULT_MEDIA_GALLERY_SETTINGS
+      : normalizeMediaGallerySettings(raw);
+  };
   const processSession = (process: Process): MediaCatalogRow => ({
     sessionId: process.sessionId,
     projectId: process.projectId,
     provider: process.provider,
   });
   const index = new MediaIndexService(new MediaIndexStore(options.database), {
+    getSettings,
     async changes(mark, signal) {
-      const changes = await catalog.readChanges(mark);
+      const settings = getSettings();
+      const changes = await catalog.readChanges(
+        mark,
+        settings.enabled && settings.backfill === "recent",
+      );
       const projected = await projectCatalogIdentities(
         changes.rows,
         metadata,
@@ -106,9 +152,11 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
         : undefined;
     },
     current: (ids) => metadata?.getMetadataBatch(ids),
-    async segments(row, signal) {
+    async segments(row, signal, budget) {
       if (row.location.kind !== "file") return [];
       const path = row.location.path;
+      if (row.catalogFamily === "antigravity")
+        return resolveAntigravityMediaSegments(row, signal);
       if (row.catalogFamily === "grok") {
         const updates = join(dirname(path), "updates.jsonl");
         const [directory, resolved] = await Promise.all([
@@ -126,15 +174,29 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
         return [{ path: resolved }];
       }
       if (row.catalogFamily !== "codex") return [{ path }];
+      const fileIndex = codexRootFileIndex(
+        row.nativeStorageScope ?? options.codexSessionsDir,
+      );
       const lineage = await resolveCodexRolloutLineage({
         requestedSessionId: row.nativeSessionId,
         leafFilePath: path,
-        resolveRolloutPath: (id) =>
-          options
-            .codexReader(row.projectPath, row.nativeStorageScope)
-            .getSessionFilePath(id),
+        // A gallery request can reuse observed ancestors without enumerating stores.
+        resolveRolloutPath: async (id) =>
+          fileIndex.knownRolloutPath(id) ?? null,
         maxSegments: 32,
         signal,
+        readMeta: (path) =>
+          readCodexSessionMeta(path, (path, maxBytes) => {
+            if (!path.endsWith(".jsonl") || budget.bytesLeft <= 0)
+              return Promise.resolve(null);
+            return readFirstLine(path, Math.min(maxBytes, budget.bytesLeft), {
+              signal,
+              deadline: budget.deadline,
+              onBytesRead: (bytes) => {
+                budget.bytesLeft -= bytes;
+              },
+            });
+          }),
       });
       return lineage.referenceBacked
         ? lineage.segments.map((segment) => ({
@@ -146,6 +208,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
     },
   });
   media.setGalleryObserver((process, message) => {
+    if (!getSettings().enabled) return;
     index.observe(process, processSession(process), message, !process.executor);
   });
   const cacheSetting = process.env.YEP_MEDIA_THUMB_CACHE_MAX_BYTES;
@@ -165,6 +228,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
       ...options,
       index,
       thumbnails,
+      isEnabled: () => getSettings().enabled,
     }),
   );
   const local = {
@@ -176,6 +240,8 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
   routes.route("/local-file", createLocalFileRoutes(local));
   return {
     routes,
+    applySettings: (settings: MediaGallerySettings) =>
+      index.applySettings(settings),
     close: () => {
       media.close();
       return index.close();

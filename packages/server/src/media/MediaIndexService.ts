@@ -1,7 +1,9 @@
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import type {
-  MediaGalleryPage,
-  MediaGalleryQuery,
+import {
+  DEFAULT_MEDIA_GALLERY_SETTINGS,
+  type MediaGalleryPage,
+  type MediaGalleryQuery,
+  type MediaGallerySettings,
 } from "@yep-anywhere/shared/media-gallery";
 import type { ToolResultMediaStore } from "./ToolResultMediaStore.js";
 import { getLogger } from "../logging/logger.js";
@@ -12,6 +14,7 @@ import {
   readAppendSourceBatch,
   type AppendSourceSegment,
 } from "../sessions/transcript-append-source.js";
+import { TRANSCRIPT_FENCE_MAX_BYTES } from "../sessions/transcript-ingestion.js";
 import type {
   GallerySession,
   MediaIndexCheckpoint,
@@ -57,13 +60,22 @@ interface MediaIndexDependencies {
   segments(
     row: ProjectedCatalogRow,
     signal: AbortSignal,
+    budget: MediaAppendBudget,
   ): Promise<MediaAppendSegment[]>;
+  getSettings?: () => MediaGallerySettings;
   batchesPerPass?: number;
+  maxBytesPerPass?: number;
+  maxDurationMsPerPass?: number;
   transient?: ToolResultMediaStore;
 }
 
 export interface MediaAppendSegment extends AppendSourceSegment {
   ordinal?: boolean;
+}
+
+interface MediaAppendBudget {
+  bytesLeft: number;
+  deadline: number;
 }
 
 type CanViewSession = (session: MediaCatalogRow) => boolean;
@@ -73,6 +85,18 @@ type Work = {
   session: GallerySession;
   version: string;
 };
+
+const IDLE_INDEXING: MediaGalleryPage["indexing"] = {
+  inProgress: false,
+  indexedSessions: 0,
+  totalSessions: 0,
+};
+const EMPTY_PAGE: MediaGalleryPage = {
+  items: [],
+  nextCursor: null,
+  indexing: IDLE_INDEXING,
+};
+const MAX_PROBE_BYTES_PER_BATCH = 2 * TRANSCRIPT_FENCE_MAX_BYTES;
 
 export class MediaIndexService {
   private readonly lifetime = new AbortController();
@@ -85,11 +109,22 @@ export class MediaIndexService {
   private mark?: SessionCatalogToken;
   private sync?: Promise<void>;
   private pass?: Promise<void>;
+  private backfillAbort?: AbortController;
+  private readonly getSettings: () => MediaGallerySettings;
 
   constructor(
     readonly store: MediaIndexStore,
     private readonly deps: MediaIndexDependencies,
-  ) {}
+  ) {
+    this.getSettings =
+      deps.getSettings ?? (() => DEFAULT_MEDIA_GALLERY_SETTINGS);
+  }
+
+  applySettings(settings: MediaGallerySettings): void {
+    if (!settings.enabled || settings.backfill !== "recent") {
+      this.backfillAbort?.abort();
+    }
+  }
 
   observe(
     process: object,
@@ -97,7 +132,7 @@ export class MediaIndexService {
     message: unknown,
     localPaths = true,
   ): void {
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || !this.getSettings().enabled) return;
     let tools = this.liveTools.get(process);
     if (!tools) {
       tools = new Map();
@@ -194,6 +229,7 @@ export class MediaIndexService {
     after: MediaIndexPosition | undefined,
     requestSignal: AbortSignal,
   ): Promise<MediaGalleryPage> {
+    if (!this.getSettings().enabled) return EMPTY_PAGE;
     const signal = AbortSignal.any([requestSignal, this.lifetime.signal]);
     await this.synchronize();
     signal.throwIfAborted();
@@ -215,11 +251,15 @@ export class MediaIndexService {
       if (offset + 256 < idList.length)
         await yieldToEventLoop(undefined, { signal });
     }
+    const settings = this.getSettings();
+    if (!settings.enabled) return EMPTY_PAGE;
+    const backfill = settings.backfill === "recent";
+    const cutoff = Date.now() - settings.recentDays * 86_400_000;
     const sessions: GallerySession[] = [];
     const pending: Work[] = [];
     let indexedSessions = 0;
     let totalSessions = 0;
-    this.checkpoints ??= this.store.checkpoints();
+    if (backfill) this.checkpoints ??= this.store.checkpoints();
     for (const id of ids) {
       const session = this.withMetadata(
         this.session(id, live.get(id)),
@@ -233,7 +273,13 @@ export class MediaIndexService {
         continue;
       sessions.push(session);
       const row = session.source;
-      if (!row || !hasAppendSource(row)) continue;
+      if (
+        !backfill ||
+        !row ||
+        !hasAppendSource(row) ||
+        sourceTime(row) < cutoff
+      )
+        continue;
       totalSessions++;
       const version = JSON.stringify([
         row.sourceVersion,
@@ -241,7 +287,7 @@ export class MediaIndexService {
         session.provider,
         row.nativeSessionId,
       ]);
-      const checkpoint = this.checkpoints.get(id);
+      const checkpoint = this.checkpoints?.get(id);
       if (checkpoint?.done && checkpoint.sourceVersion === version)
         indexedSessions++;
       else pending.push({ row, session, version });
@@ -251,12 +297,20 @@ export class MediaIndexService {
         (a, b) =>
           (this.attempted.get(a.session.sessionId) ?? 0) -
             (this.attempted.get(b.session.sessionId) ?? 0) ||
-          Date.parse(b.row.updatedAt) - Date.parse(a.row.updatedAt),
+          sourceTime(b.row) - sourceTime(a.row),
       );
-      this.pass = runOutsideRequestContext(() => this.catchUp(pending))
-        .catch((error: unknown) => this.logFailure(error))
+      this.backfillAbort = new AbortController();
+      const backfillSignal = AbortSignal.any([
+        this.backfillAbort.signal,
+        this.lifetime.signal,
+      ]);
+      this.pass = runOutsideRequestContext(() =>
+        this.catchUp(pending, backfillSignal),
+      )
+        .catch((error: unknown) => this.logFailure(error, backfillSignal))
         .finally(() => {
           this.pass = undefined;
+          this.backfillAbort = undefined;
         });
     }
 
@@ -268,45 +322,71 @@ export class MediaIndexService {
     return {
       items,
       nextCursor: hasMore && last ? encodeMediaCursor(last) : null,
-      indexing: {
-        inProgress: pending.length > 0 || this.deps.discovering(),
-        indexedSessions,
-        totalSessions,
-      },
+      indexing: backfill
+        ? {
+            inProgress: pending.length > 0 || this.deps.discovering(),
+            indexedSessions,
+            totalSessions,
+          }
+        : IDLE_INDEXING,
     };
   }
 
-  private async catchUp(pending: Work[]): Promise<void> {
-    const signal = this.lifetime.signal;
+  private async catchUp(pending: Work[], signal: AbortSignal): Promise<void> {
     // Give each source one batch before reading another window of a long
     // transcript. The persisted checkpoint carries unfinished work to the
     // next demand, and no work reschedules itself after this pass.
-    const budget = this.deps.batchesPerPass ?? 24;
-    let bytesRead = 0;
-    for (
-      let i = 0;
-      i < budget && i < pending.length && bytesRead < 96 * 1024 * 1024;
-      i++
-    ) {
+    const batches = this.deps.batchesPerPass ?? 8;
+    const maxBytes = this.deps.maxBytesPerPass ?? 8 * 1024 * 1024;
+    const budget = {
+      deadline: performance.now() + (this.deps.maxDurationMsPerPass ?? 200),
+      bytesLeft: maxBytes,
+    };
+    for (let i = 0; i < batches && i < pending.length; i++) {
       await yieldToEventLoop(undefined, { signal });
+      if (
+        budget.bytesLeft <= MAX_PROBE_BYTES_PER_BATCH ||
+        performance.now() >= budget.deadline
+      )
+        break;
       const work = pending[i]!;
+      const settings = this.getSettings();
+      if (!settings.enabled || settings.backfill !== "recent") break;
+      if (sourceTime(work.row) < Date.now() - settings.recentDays * 86_400_000)
+        continue;
       try {
         this.attempted.delete(work.session.sessionId);
         this.attempted.set(work.session.sessionId, ++this.attempt);
         if (this.attempted.size > 4096)
           this.attempted.delete(this.attempted.keys().next().value!);
-        const batch = await this.advance(work, signal);
-        bytesRead += batch.bytesRead;
-        if (!batch.done) pending.push(work);
+        const done = await this.advance(work, signal, budget, maxBytes);
+        if (done === undefined) break;
+        if (!done) pending.push(work);
         else this.attempted.delete(work.session.sessionId);
       } catch (error) {
-        this.logFailure(error, work.session.sessionId);
+        if (
+          performance.now() < budget.deadline &&
+          budget.bytesLeft > MAX_PROBE_BYTES_PER_BATCH
+        )
+          this.logFailure(error, signal, work.session.sessionId);
+        // A failed append read may already have consumed some of the byte budget.
+        break;
       }
     }
   }
 
-  private async advance({ row, session, version }: Work, signal: AbortSignal) {
-    const segments = await this.deps.segments(row, signal);
+  private async advance(
+    { row, session, version }: Work,
+    signal: AbortSignal,
+    budget: MediaAppendBudget,
+    maxBytes: number,
+  ): Promise<boolean | undefined> {
+    const beforeSegmentReads = budget.bytesLeft;
+    const segments = await this.deps.segments(row, signal, budget);
+    signal.throwIfAborted();
+    const deadlineMs = budget.deadline - performance.now();
+    if (deadlineMs <= 0 || budget.bytesLeft <= MAX_PROBE_BYTES_PER_BATCH)
+      return;
     const previous = this.checkpoints?.get(session.sessionId);
     const scopeChanged =
       previous &&
@@ -323,12 +403,21 @@ export class MediaIndexService {
       cursor,
       signal,
       budget: {
-        bytes: 2 * MAX_MEDIA_RECORD_BYTES,
-        recordBytes: MAX_MEDIA_RECORD_BYTES,
+        maxReadBytes: budget.bytesLeft,
+        deadlineMs,
+        recordBytes: Math.min(
+          MAX_MEDIA_RECORD_BYTES,
+          maxBytes -
+            (beforeSegmentReads - budget.bytesLeft) -
+            MAX_PROBE_BYTES_PER_BATCH -
+            1,
+        ),
         records: 128,
       },
       decode: (value) => value,
     });
+    signal.throwIfAborted();
+    budget.bytesLeft -= batch.bytesRead;
     const tools: ToolPaths = new Map(batch.reset ? [] : savedTools);
     const fallbackTime = Date.parse(row.createdAt ?? row.updatedAt) || 0;
     const items = batch.records.flatMap(
@@ -356,11 +445,15 @@ export class MediaIndexService {
       batch.reset || !!scopeChanged,
     );
     this.checkpoints?.set(session.sessionId, checkpoint);
-    return { done: batch.done, bytesRead: batch.bytesRead };
+    return batch.done;
   }
 
-  private logFailure(error: unknown, sessionId?: string): void {
-    if (!this.lifetime.signal.aborted)
+  private logFailure(
+    error: unknown,
+    signal: AbortSignal,
+    sessionId?: string,
+  ): void {
+    if (!signal.aborted)
       getLogger().warn(
         { err: error, sessionId },
         "Media gallery catch-up failed",
@@ -373,11 +466,17 @@ export class MediaIndexService {
   }
 }
 
+function sourceTime(row: ProjectedCatalogRow): number {
+  return Date.parse(row.updatedAt) || Date.parse(row.createdAt ?? "") || 0;
+}
+
 function hasAppendSource(row: ProjectedCatalogRow): boolean {
   return (
     row.location.kind === "file" &&
     ((row.location.path.endsWith(".jsonl") &&
-      ["claude", "codex"].includes(row.catalogFamily)) ||
+      ["claude", "codex", "pi"].includes(row.catalogFamily)) ||
+      (row.catalogFamily === "antigravity" &&
+        row.location.path.endsWith(".db")) ||
       (row.catalogFamily === "grok" &&
         row.location.path.endsWith("summary.json")))
   );

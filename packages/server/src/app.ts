@@ -3304,7 +3304,6 @@ export function createApp(options: AppOptions): AppResult {
     );
   }
 
-  // Inbox routes (cross-project session aggregation)
   retainedCollections = new RetainedSessionCollections({
     dataDir: effectiveDataDir,
     database: discoverySqlite.getDatabase(),
@@ -3342,12 +3341,13 @@ export function createApp(options: AppOptions): AppResult {
     }),
   });
   const mediaGallery = createMediaGalleryRuntime({
+    serverSettingsService: options.serverSettingsService,
     dataDir: effectiveDataDir,
     database: discoverySqlite.getCacheDatabase(),
     catalog: retainedCollections,
     metadata: options.sessionMetadataService,
     supervisor,
-    codexReader: codexReaderFactory,
+    codexSessionsDir,
     scope: sessionPathScope,
     sessionAccess: sessionAccessResolver,
     scanner,
@@ -4013,12 +4013,12 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  // Server settings routes
   if (options.serverSettingsService) {
     app.route(
       "/api/settings",
       createSettingsRoutes({
         serverSettingsService: options.serverSettingsService,
+        onMediaGallerySettingsChanged: mediaGallery.applySettings,
         newSessionBootstrap: createNewSessionBootstrapRead(app),
         projectStoragePolicy,
         hostAwakeService: options.hostAwakeService,

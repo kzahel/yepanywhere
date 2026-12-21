@@ -1,5 +1,87 @@
 import type { ProviderName } from "./types.js";
 
+export type MediaGalleryBackfillMode = "off" | "recent";
+
+export interface MediaGallerySettings {
+  enabled: boolean;
+  backfill: MediaGalleryBackfillMode;
+  recentDays: number;
+}
+
+export const MIN_MEDIA_GALLERY_RECENT_DAYS = 1;
+export const MAX_MEDIA_GALLERY_RECENT_DAYS = 90;
+export const DEFAULT_MEDIA_GALLERY_RECENT_DAYS = 14;
+
+export const DEFAULT_MEDIA_GALLERY_SETTINGS: Readonly<MediaGallerySettings> = {
+  enabled: false,
+  backfill: "off",
+  recentDays: DEFAULT_MEDIA_GALLERY_RECENT_DAYS,
+};
+
+function settingsRecord(raw: unknown): Record<string, unknown> | undefined {
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : undefined;
+}
+
+function isBackfillMode(value: unknown): value is MediaGalleryBackfillMode {
+  return value === "off" || value === "recent";
+}
+
+function isRecentDays(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_MEDIA_GALLERY_RECENT_DAYS &&
+    value <= MAX_MEDIA_GALLERY_RECENT_DAYS
+  );
+}
+
+export function normalizeMediaGallerySettings(
+  raw: unknown,
+): MediaGallerySettings {
+  const { enabled, backfill, recentDays } = settingsRecord(raw) ?? {};
+  const defaults = DEFAULT_MEDIA_GALLERY_SETTINGS;
+  return {
+    enabled: typeof enabled === "boolean" ? enabled : defaults.enabled,
+    backfill: isBackfillMode(backfill) ? backfill : defaults.backfill,
+    recentDays: isRecentDays(recentDays) ? recentDays : defaults.recentDays,
+  };
+}
+
+export function parseMediaGallerySettings(
+  raw: unknown,
+  current?: MediaGallerySettings,
+): { value?: MediaGallerySettings; error?: string } {
+  const record = settingsRecord(raw);
+  if (!record) return { error: "mediaGallery must be an object" };
+  const value = { ...(current ?? DEFAULT_MEDIA_GALLERY_SETTINGS) };
+  for (const [key, field] of Object.entries(record)) {
+    switch (key) {
+      case "enabled":
+        if (typeof field !== "boolean")
+          return { error: "mediaGallery.enabled must be a boolean" };
+        value.enabled = field;
+        break;
+      case "backfill":
+        if (!isBackfillMode(field))
+          return { error: "mediaGallery.backfill must be off or recent" };
+        value.backfill = field;
+        break;
+      case "recentDays":
+        if (!isRecentDays(field))
+          return {
+            error: `mediaGallery.recentDays must be an integer between ${MIN_MEDIA_GALLERY_RECENT_DAYS} and ${MAX_MEDIA_GALLERY_RECENT_DAYS}`,
+          };
+        value.recentDays = field;
+        break;
+      default:
+        return { error: `Unknown mediaGallery setting: ${key}` };
+    }
+  }
+  return { value };
+}
+
 export type MediaGalleryKind = "image" | "video";
 export type MediaGallerySource = "attachment" | "tool_result" | "markdown_path";
 

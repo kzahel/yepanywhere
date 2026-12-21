@@ -100,6 +100,68 @@ describe("Settings Routes", () => {
     vi.unstubAllGlobals();
   });
 
+  it("merges media gallery patches and invokes the runtime with committed settings", async () => {
+    const onMediaGallerySettingsChanged = vi.fn((gallery) => {
+      expect(settings.mediaGallery).toEqual(gallery);
+    });
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+      onMediaGallerySettingsChanged,
+    });
+    const put = (mediaGallery: unknown) =>
+      routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaGallery }),
+      });
+    expect((await put({ enabled: true })).status).toBe(200);
+    expect(onMediaGallerySettingsChanged).toHaveBeenLastCalledWith({
+      enabled: true,
+      backfill: "off",
+      recentDays: 14,
+    });
+    const response = await put({ backfill: "recent", recentDays: 1 });
+    expect(response.status).toBe(200);
+    const gallery = { enabled: true, backfill: "recent", recentDays: 1 };
+    expect(await response.json()).toMatchObject({
+      settings: { mediaGallery: gallery },
+    });
+    expect(onMediaGallerySettingsChanged).toHaveBeenLastCalledWith(gallery);
+    expect(onMediaGallerySettingsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
+    const onMediaGallerySettingsChanged = vi.fn();
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+      onMediaGallerySettingsChanged,
+    });
+    for (const mediaGallery of [
+      null,
+      [],
+      true,
+      { extra: true },
+      { enabled: "true" },
+      { backfill: "all" },
+      { recentDays: 0 },
+      { recentDays: 91 },
+      { recentDays: 1.5 },
+      { recentDays: "14" },
+    ]) {
+      const response = await routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaGallery }),
+      });
+      expect(response.status, JSON.stringify(mediaGallery)).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: expect.stringContaining("mediaGallery"),
+      });
+    }
+    expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
+    expect(onMediaGallerySettingsChanged).not.toHaveBeenCalled();
+  });
+
   it("applies committed file access and completes a storage transition before reporting durability failure", async () => {
     const onFileAccessChanged = vi.fn();
     const completed = vi.fn();
@@ -2903,6 +2965,7 @@ describe("Settings Routes", () => {
         claudeGatewayStartCommand: "copilot-api start",
         globalInstructions: "private instructions",
         clientDefaults: { steerNowDefault: true },
+        mediaGallery: { enabled: true, backfill: "recent", recentDays: 7 },
       };
     });
 
@@ -2911,6 +2974,7 @@ describe("Settings Routes", () => {
       expect(read).toMatchObject({
         clientDefaults: { steerNowDefault: true },
         serviceWorkerEnabled: true,
+        mediaGallery: { enabled: true, backfill: "recent", recentDays: 7 },
       });
       for (const withheld of [
         "lifecycleWebhookUrl",

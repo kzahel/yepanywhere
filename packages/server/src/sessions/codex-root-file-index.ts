@@ -84,6 +84,10 @@ export class CodexRootFileIndex {
     return this.sessions.get(id);
   }
 
+  knownRolloutPath(id: string): string | undefined {
+    return this.paths.get(id)?.filePath;
+  }
+
   /** Merge a current enumeration once per version; paths have separate proof. */
   observe(sessions: CodexSessionMap, read: CodexRootRead, fresh = false): void {
     if (!this.accepts(read)) return;

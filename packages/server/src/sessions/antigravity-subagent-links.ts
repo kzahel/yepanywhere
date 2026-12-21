@@ -247,7 +247,7 @@ function isInsideDir(dir: string, candidate: string): boolean {
   );
 }
 
-async function resolvePhysicalBrainTranscriptPath(
+export async function resolvePhysicalBrainTranscriptPath(
   physicalScope: string,
   conversationId: string,
   filename: "transcript.jsonl" | "transcript_full.jsonl",

@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_PROJECT_QUEUE_QUIET_SECONDS } from "@yep-anywhere/shared";
+import { DEFAULT_MEDIA_GALLERY_SETTINGS } from "@yep-anywhere/shared/media-gallery";
 import { parseNewSessionDefaults } from "../../src/routes/settings-parsers.js";
 import {
   ServerSettingsService,
@@ -25,6 +26,42 @@ describe("ServerSettingsService", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await fs.rm(testDir, { recursive: true, force: true });
+  });
+
+  it("leaves Media Gallery absent by default and normalizes persisted fields independently", async () => {
+    const service = new ServerSettingsService({ dataDir: testDir });
+    await service.initialize();
+    expect(service.getSettings()).not.toHaveProperty("mediaGallery");
+    const settingsPath = path.join(testDir, "server-settings.json");
+    await fs.writeFile(
+      settingsPath,
+      JSON.stringify({
+        version: 1,
+        settings: {
+          mediaGallery: {
+            enabled: true,
+            backfill: "all",
+            recentDays: 1.5,
+            extra: true,
+          },
+        },
+      }),
+    );
+    const reloaded = new ServerSettingsService({ dataDir: testDir });
+    await reloaded.initialize();
+    expect(reloaded.getSetting("mediaGallery")).toEqual({
+      ...DEFAULT_MEDIA_GALLERY_SETTINGS,
+      enabled: true,
+    });
+    const configured = {
+      enabled: false,
+      backfill: "recent",
+      recentDays: 90,
+    } as const;
+    await reloaded.updateSettings({ mediaGallery: configured });
+    const next = new ServerSettingsService({ dataDir: testDir });
+    await next.initialize();
+    expect(next.getSetting("mediaGallery")).toEqual(configured);
   });
 
   it("round-trips provider speed and router preferences and clearing through disk", async () => {
