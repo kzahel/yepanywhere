@@ -71,6 +71,8 @@ export class ApiReceiptStore {
   private readonly scopes = new Map<string, string>();
   /** Indexed only while a retained creation receipt is dispatching or queued. */
   private readonly launchingSessions = new Map<string, LaunchingSession>();
+  /** Indexed only while a retained resume receipt is dispatching or queued. */
+  private readonly resumingSessions = new Map<string, ApiReceipt>();
   private readonly listeners = new Map<
     string,
     Set<(receipt: ApiReceipt) => void>
@@ -163,6 +165,10 @@ export class ApiReceiptStore {
   launchingSession(sessionId: string): LaunchingSession | undefined {
     const launch = this.launchingSessions.get(sessionId);
     return launch && structuredClone(launch);
+  }
+  resumingSession(sessionId: string): ApiReceipt | undefined {
+    const receipt = this.resumingSessions.get(sessionId);
+    return receipt && structuredClone(receipt);
   }
   /**
    * Public session ids remapped by builds before 2026-11-03 still resolve
@@ -272,6 +278,8 @@ export class ApiReceiptStore {
       launchProvider: input.launchProvider,
     });
     this.scopes.set(scope, receipt.id);
+    if (receipt.kind === "resumeSession" && receipt.sessionId)
+      this.resumingSessions.set(receipt.sessionId, receipt);
     return { created: true, receipt: structuredClone(receipt) };
   }
   /** Evict the oldest completed receipt; in-flight receipts are never dropped. */
@@ -333,6 +341,17 @@ export class ApiReceiptStore {
         receipt: next,
         provider: entry.launchProvider,
       });
+    if (
+      previous.sessionId &&
+      this.resumingSessions.get(previous.sessionId)?.id === id
+    )
+      this.resumingSessions.delete(previous.sessionId);
+    if (
+      next.kind === "resumeSession" &&
+      next.sessionId &&
+      (next.state === "dispatching" || next.state === "queued")
+    )
+      this.resumingSessions.set(next.sessionId, next);
     this.publish(next);
     return structuredClone(next);
   }
@@ -374,6 +393,7 @@ export class ApiReceiptStore {
     this.detachLookup();
     this.listeners.clear();
     this.launchingSessions.clear();
+    this.resumingSessions.clear();
     for (const statement of this.statements.values()) statement.finalize();
     this.statements.clear();
   }

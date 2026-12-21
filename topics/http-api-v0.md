@@ -409,7 +409,13 @@ window or a pre-compaction entry) as pending work rather than settled idle.
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer
 retention ref, and cancels all `EventBus` / `Process` / receipt listeners
-immediately on timeout, disconnect, or revocation. Cursors are stateless and
+immediately on timeout, disconnect, or revocation. While a visible
+`resumeSession` receipt is `dispatching` or `queued` for an `idle` or
+`not-running` session, `session` and `followSession` report `state: "launching"`
+(preserving existing session metadata) and subscribe `/follow` to that resume
+receipt so waiters immediately started after `POST .../resume` wait cleanly
+through startup until the session enters `in-turn` or the resume fails. Cursors
+are stateless and
 server-scoped, so they survive server restarts cleanly. Unlike
 `followConversation`, each `followSession` request performs its own lightweight
 point read rather than sharing a coalesced conversation owner. Session state

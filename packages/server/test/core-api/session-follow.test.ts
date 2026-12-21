@@ -385,6 +385,136 @@ describe("v0 followSession", () => {
     database.close();
   });
 
+  it("reports launching and wakes on resumeSession accepted or failed transitions without losing existing metadata", async () => {
+    vi.useFakeTimers();
+    const database = openSqliteOrThrow(":memory:");
+    migrateDiscoveryDatabase(database);
+    const store = new ApiReceiptStore(database);
+    const commands = new SessionCommands(
+      "A",
+      store,
+      {
+        start: async () => {
+          throw new Error("unused");
+        },
+      },
+      () => true,
+    );
+    let sessionState = "not-running";
+    const sessionListeners = new Set<() => void>();
+    const core = new CoreApi("A", {
+      projects: async () => ({ items: [] }),
+      providers: async () => [],
+      sessions: async () => ({
+        items: [
+          {
+            id: "s1",
+            projectId: "p1",
+            provider: "claude",
+            title: "Existing worker",
+            updatedAt: "2026-12-21T09:11:42.000Z",
+            state: sessionState,
+          },
+        ],
+      }),
+      commands,
+      subscribeSession: (_sessionId, onChange) => {
+        sessionListeners.add(onChange);
+        return () => {
+          sessionListeners.delete(onChange);
+        };
+      },
+    });
+
+    const { receipt } = store.reserve({
+      requestId: "resume-follow-test-1",
+      kind: "resumeSession",
+      projectId: "p1",
+      sessionId: "s1",
+      creator: {
+        serverId: "A",
+        sessionId: "parent",
+        launchId: "launch-1",
+        principal: { kind: "superuser" },
+      },
+      destinationServerId: "A",
+      payload: { prompt: "Continue" },
+    });
+
+    // Existing session reports launching while resume is dispatching, preserving title/provider
+    const initial = (await core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { waitMs: "4000" },
+    })) as { cursor: string; changed: boolean; session: ApiSession | null };
+    expect(initial).toMatchObject({
+      changed: true,
+      session: {
+        id: "s1",
+        state: "launching",
+        title: "Existing worker",
+        provider: "claude",
+      },
+    });
+
+    // Follow wakes cleanly when resume transitions to accepted + in-turn
+    const waitingAccepted = core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { after: initial.cursor, waitMs: "4000" },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sessionListeners.size).toBe(1);
+    sessionState = "in-turn";
+    store.update(receipt.id, { state: "accepted" });
+    expect(await waitingAccepted).toMatchObject({
+      changed: true,
+      session: { id: "s1", state: "in-turn", title: "Existing worker" },
+    });
+    expect(sessionListeners.size).toBe(0);
+
+    // Follow also wakes cleanly when a dispatching resume fails back to idle
+    sessionState = "idle";
+    const { receipt: failReceipt } = store.reserve({
+      requestId: "resume-follow-test-2",
+      kind: "resumeSession",
+      projectId: "p1",
+      sessionId: "s1",
+      creator: {
+        serverId: "A",
+        sessionId: "parent",
+        launchId: "launch-1",
+        principal: { kind: "superuser" },
+      },
+      destinationServerId: "A",
+      payload: { prompt: "Continue again" },
+    });
+    const launchingAgain = (await core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { waitMs: "4000" },
+    })) as { cursor: string; changed: boolean; session: ApiSession | null };
+    expect(launchingAgain.session?.state).toBe("launching");
+
+    const waitingFailed = core.read("followSession", SUPERUSER, {
+      serverId: "A",
+      sessionId: "s1",
+      query: { after: launchingAgain.cursor, waitMs: "4000" },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    store.update(failReceipt.id, {
+      state: "failed",
+      failure: { code: "router_unavailable", message: "Unavailable" },
+    });
+    expect(await waitingFailed).toMatchObject({
+      changed: true,
+      session: { id: "s1", state: "idle", title: "Existing worker" },
+    });
+    expect(sessionListeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    database.close();
+  });
+
   it("rejects invalid cursors and enforces peer session grant dependency", async () => {
     const f = sessionFollowFixture();
     const bad = await f.app.request(`${followPath}?after=c1.${"a".repeat(64)}`);

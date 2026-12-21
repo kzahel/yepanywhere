@@ -1067,3 +1067,42 @@ it("fails a resume that loses the activation race without sending to the incumbe
     await incumbent;
   }
 });
+
+it("exposes launching state to session reads and follow while a resume receipt is dispatching", async () => {
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  const f = await setup({ beforeProviderStart: () => gate });
+  try {
+    const admitted = await f.submit("resume-launching-follow");
+    expect(admitted.state).toBe("dispatching");
+
+    // Immediate session detail & follow observe launching rather than stale not-running
+    const detailRes = await f.app.request(sessionPath);
+    expect(detailRes.status).toBe(200);
+    expect(await detailRes.json()).toMatchObject({
+      id: sessionId,
+      state: "launching",
+    });
+
+    const initialFollowRes = await f.app.request(`${sessionPath}/follow`);
+    expect(initialFollowRes.status).toBe(200);
+    const initialFollow = await initialFollowRes.json();
+    expect(initialFollow).toMatchObject({
+      changed: true,
+      session: { id: sessionId, state: "launching" },
+    });
+
+    const waitingFollow = f.app.request(
+      `${sessionPath}/follow?after=${initialFollow.cursor}&waitMs=4000`,
+    );
+    release();
+    const wokenRes = await waitingFollow;
+    expect(wokenRes.status).toBe(200);
+    expect(await wokenRes.json()).toMatchObject({
+      changed: true,
+      session: { id: sessionId, state: "in-turn" },
+    });
+    await f.commands.idle();
+  } finally {
+    release();
+  }
+});

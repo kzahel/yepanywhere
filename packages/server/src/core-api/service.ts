@@ -1067,6 +1067,15 @@ export class CoreApi {
                 ),
               );
             }
+            const resuming =
+              this.sources.commands?.store.resumingSession(sessionId);
+            if (resuming) {
+              cleanups.push(
+                this.sources.commands!.store.subscribe(resuming.id, () => {
+                  onChange();
+                }),
+              );
+            }
           } catch (error) {
             releaseAll();
             throw error;
@@ -1142,8 +1151,13 @@ export class CoreApi {
           (!query.data.projectId || query.data.projectId === s.projectId);
         const detail = (item: ApiSession, backingStore?: ApiBackingStore) => {
           const inspection = this.sources.sessionInspection?.(item.id);
+          const resuming = this.resumingSessionReceipt(caller, item.id);
+          const session =
+            resuming && (item.state === "idle" || item.state === "not-running")
+              ? { ...item, state: "launching" }
+              : item;
           return {
-            ...item,
+            ...session,
             ...(inspection ? sessionInspectionSchema.parse(inspection) : {}),
             ...(backingStore
               ? {
@@ -1272,6 +1286,16 @@ export class CoreApi {
     };
   }
 
+  private resumingSessionReceipt(
+    caller: ApiPrincipal,
+    id: string,
+  ): ApiReceipt | undefined {
+    if (caller.kind === "limited") return;
+    const receipt = this.sources.commands?.store.resumingSession(id);
+    if (!receipt || !this.receiptVisible(caller, receipt)) return;
+    return receipt;
+  }
+
   private async readReadySession(
     caller: ApiPrincipal,
     input: NonNullable<Parameters<CoreApi["read"]>[2]>,
@@ -1283,7 +1307,10 @@ export class CoreApi {
         http: undefined,
       }),
     );
-    if (session.state === "launching")
+    if (
+      session.state === "launching" &&
+      !this.resumingSessionReceipt(caller, session.id)
+    )
       throw new CoreApiError(
         "session_not_ready",
         "Session is launching. Follow the creation receipt for updates.",
