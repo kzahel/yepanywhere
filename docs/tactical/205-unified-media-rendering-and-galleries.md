@@ -2,7 +2,10 @@
 
 Topic: media-rendering-and-routing
 
-Status: in progress (2026-12-21).
+Status: completed (2026-12-21). Durable behavior contracts migrated to
+[`topics/media-rendering-and-routing.md`](../../topics/media-rendering-and-routing.md),
+[`topics/provider-history-facts.md`](../../topics/provider-history-facts.md), and
+[`topics/storage-settings.md`](../../topics/storage-settings.md).
 
 Parent contracts:
 - [`topics/media-rendering-and-routing.md`](../../topics/media-rendering-and-routing.md)
