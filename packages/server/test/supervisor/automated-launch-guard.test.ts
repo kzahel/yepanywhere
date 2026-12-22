@@ -71,8 +71,34 @@ describe("AutomatedLaunchGuard", () => {
     expect(burst(target, "operator", 5)).toBe(2);
     now -= 500_000;
     expect(burst(target, "operator", 5)).toBe(0);
+    // Returning to a time already credited is not elapsed time.
+    now += 500_000;
+    expect(burst(target, "operator", 5)).toBe(0);
+    now += 1_000;
+    expect(burst(target, "operator", 5)).toBe(1);
     now += 3_600_000;
     expect(burst(target, "operator", 5)).toBe(2);
+  });
+
+  it("runs on a monotonic clock, whatever the wall clock does", () => {
+    const wall = vi.spyOn(Date, "now").mockReturnValue(1_000_000_000);
+    const target = new AutomatedLaunchGuard({ limit: "2,1" });
+    expect(burst(target, "operator", 5)).toBe(2);
+    wall.mockReturnValue(9_000_000_000);
+    expect(burst(target, "operator", 5)).toBe(0);
+    wall.mockReturnValue(1);
+    const monotonic = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(monotonic + 61_000);
+    expect(burst(target, "operator", 5)).toBe(1);
+  });
+
+  it("forgets refilled callers and bounds the ones it remembers", () => {
+    const target = guard("900000,900000");
+    for (let i = 0; i < 1_500; i++) target.admit(`session:${i}`);
+    expect(target.trackedCallers).toBe(1_000);
+    now += 60_000;
+    target.admit("session:new");
+    expect(target.trackedCallers).toBe(1);
   });
 
   it("is disabled by 0 and keeps the default for an unusable value", () => {

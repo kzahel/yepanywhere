@@ -8,6 +8,11 @@ interface BucketRate {
 const DEFAULT_CALLER_RATE: BucketRate = { burst: 12, perMinute: 3 };
 /** All automated callers together get this multiple of one caller's rate. */
 const GLOBAL_MULTIPLE = 2;
+/**
+ * Most callers remembered. A forgotten caller regains its own burst but not
+ * the shared one, so the bound costs little even under a very high rate.
+ */
+const MAX_CALLERS = 1_000;
 
 export interface AutomatedLaunchRefusal {
   code: "automated_launch_rate_limited";
@@ -15,7 +20,10 @@ export interface AutomatedLaunchRefusal {
   retryAfterSeconds: number;
 }
 
-/** Token bucket refilled from elapsed time when read; it owns no timer. */
+/**
+ * Token bucket refilled from elapsed time when read; it owns no timer. A clock
+ * that steps back credits nothing until it passes the latest reading again.
+ */
 class TokenBucket {
   private tokens: number;
   private readAt: number;
@@ -31,7 +39,7 @@ class TokenBucket {
   /** Milliseconds until a launch is available; 0 when one is available now. */
   waitMs(now: number): number {
     const elapsedMs = Math.max(0, now - this.readAt);
-    this.readAt = now;
+    this.readAt = Math.max(this.readAt, now);
     this.tokens = Math.min(
       this.rate.burst,
       this.tokens + (elapsedMs * this.rate.perMinute) / 60_000,
@@ -78,6 +86,7 @@ export class AutomatedLaunchGuard {
   private readonly rate: BucketRate | null;
   private readonly now: () => number;
   private readonly global: TokenBucket | undefined;
+  /** Ordered by last admitted launch, oldest first. */
   private readonly callers = new Map<string, TokenBucket>();
 
   constructor(
@@ -88,7 +97,8 @@ export class AutomatedLaunchGuard {
         ? options.limit
         : process.env.YEP_AUTOMATED_LAUNCH_RATE_LIMIT,
     );
-    this.now = options.now ?? Date.now;
+    // Monotonic, so a wall-clock correction neither refills nor stalls it.
+    this.now = options.now ?? (() => performance.now());
     if (this.rate)
       this.global = new TokenBucket(
         {
@@ -103,17 +113,13 @@ export class AutomatedLaunchGuard {
   admit(caller: string): AutomatedLaunchRefusal | undefined {
     if (!this.rate || !this.global) return undefined;
     const now = this.now();
-    // Only admitted launches leave an entry, so the global rate bounds these.
-    for (const [key, bucket] of this.callers)
-      if (bucket.isFull(now)) this.callers.delete(key);
-
     const bucket = this.callers.get(caller) ?? new TokenBucket(this.rate, now);
     const callerWaitMs = bucket.waitMs(now);
     const globalWaitMs = this.global.waitMs(now);
     if (!callerWaitMs && !globalWaitMs) {
       bucket.take();
       this.global.take();
-      this.callers.set(caller, bucket);
+      this.remember(caller, bucket, now);
       return undefined;
     }
 
@@ -135,5 +141,21 @@ export class AutomatedLaunchGuard {
       message: `${scope === "caller" ? "This caller is" : "Automated callers together are"} starting sessions too quickly. This request was not dispatched. Retry in ${retryAfterSeconds} seconds with a new request id.`,
       retryAfterSeconds,
     };
+  }
+
+  /** Only admitted launches are remembered, and each forgets stale ones. */
+  private remember(caller: string, bucket: TokenBucket, now: number): void {
+    this.callers.delete(caller);
+    // Stops at the first bucket still refilling; later ones are more recent.
+    for (const [key, oldest] of this.callers) {
+      if (this.callers.size < MAX_CALLERS && !oldest.isFull(now)) break;
+      this.callers.delete(key);
+    }
+    this.callers.set(caller, bucket);
+  }
+
+  /** Callers whose allowance is still tracked. */
+  get trackedCallers(): number {
+    return this.callers.size;
   }
 }
