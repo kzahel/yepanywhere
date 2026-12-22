@@ -243,7 +243,10 @@ class YaNativeReconnectInstrumentedTest {
         session.wake()
         Thread.sleep(8_000)
         await(session.scenario, "document.querySelector('[data-connection-status=connecting]') !== null")
-        assertTrue(session.manager.state.value.recoverable)
+        // Each passive retry leaves FAILED for a moment, so one sample can land
+        // on CONNECTING. Every retry must still end recoverable.
+        runBlocking { withTimeout(15_000) { session.manager.state.first { it.phase == YaConnectionPhase.FAILED } } }
+            .let { assertTrue(it.recoverable) }
         session.probe("/__probe/outage?enabled=false")
         // Two measured passive runs took ~57 s after restoration. 120 s is
         // 2x that observed maximum and includes the unchanged 60 s backstop.

@@ -188,9 +188,15 @@ class YaHostSwitchInstrumentedTest {
         checkNotNull(device.wait(Until.findObject(By.text(label)), 5_000)) { "Missing native control: $label" }
 
     private fun openHostDetails(device: UiDevice) {
+        // The details title and the retained page's title bar show the same
+        // label. Right after Back a bare label match can still be the outgoing
+        // title, whose click does nothing; only the list row names its route.
+        val hostRow = By.clickable(true)
+            .hasDescendant(By.text(hostLabel))
+            .hasDescendant(By.textStartsWith("Direct ·"))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
-            val row = device.findObject(By.text(hostLabel))
+            val row = device.findObject(hostRow)
             if (row != null) {
                 row.click()
                 button(device, "Address")
