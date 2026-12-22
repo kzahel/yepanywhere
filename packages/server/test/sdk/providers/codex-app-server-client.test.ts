@@ -1,8 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { CodexAppServerClient } from "../../../src/sdk/providers/codex-app-server-client.js";
+import { legacyGatewayServiceEntry } from "@yep-anywhere/shared";
+import { codexCli } from "../../../src/sdk/cli-installation-runtime.js";
+import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
 import { log } from "../../../src/sdk/providers/codex-log.js";
 
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -179,3 +183,121 @@ describe("credentials an endpoint repeats back", () => {
     }
   });
 });
+
+it.each([
+  { model: undefined, serviceId: "first", expectedEffort: "medium" },
+  {
+    model: "second::shared-model",
+    serviceId: "second",
+    expectedEffort: undefined,
+  },
+])(
+  "routes a Codex OSS recap to $serviceId and redacts credential diagnostics",
+  async ({ model, serviceId, expectedEffort }) => {
+    const key = 'sk-helper "fixture"';
+    const baseUrl = (id: string) => `http://${id}.test`;
+    const provider = new CodexOSSProvider();
+    provider.setGatewayServices(
+      ["first", "second"].map((id) => ({
+        ...legacyGatewayServiceEntry(baseUrl(id)),
+        id,
+        apiKey: id === serviceId ? key : "other-gateway-key",
+        codexEnabled: true,
+        ...(id === "first"
+          ? { effortLevels: ["medium" as const, "high" as const] }
+          : {}),
+      })),
+    );
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST")
+        return new Response("Unsupported parameter: reasoning_effort", {
+          status: 400,
+        });
+      if (url.startsWith(baseUrl(serviceId)))
+        expect(new Headers(init?.headers).get("authorization")).toBe(
+          `Bearer ${key}`,
+        );
+      return Response.json({ data: [{ id: "shared-model" }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const launch = vi.spyOn(codexCli, "launch").mockResolvedValue("codex");
+    const debug = vi.spyOn(log, "debug").mockImplementation(() => {});
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr });
+    const requests: Record<string, Record<string, unknown>> = {};
+    const lines = createInterface({ input: stdin });
+    lines.on("line", (line) => {
+      const { id, method, params } = JSON.parse(line);
+      if (!id) return;
+      requests[method] = params;
+      const result =
+        method === "thread/start"
+          ? { thread: { id: "helper" } }
+          : method === "turn/start"
+            ? {
+                turn: {
+                  status: "failed",
+                  items: [],
+                  error: { message: `Rejected ${key}` },
+                },
+              }
+            : { userAgent: "fixture" };
+      if (method === "turn/start") stderr.write(`Gateway echoed ${key}\n`);
+      stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+    });
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      queueMicrotask(() => child.emit("spawn"));
+      return child as unknown as ChildProcess;
+    });
+    try {
+      await expect(
+        provider.generateSummary({
+          purpose: "recap",
+          strategy: "side-session",
+          recentAssistantText: ["Worked on a fixture"],
+          model,
+        }),
+      ).rejects.toThrow("Rejected [REDACTED]");
+      expect(requests["thread/start"]).toMatchObject({
+        model: "shared-model",
+        ephemeral: true,
+      });
+      expect(requests["turn/start"]).toMatchObject({ model: "shared-model" });
+      if (expectedEffort)
+        expect(requests["turn/start"]).toHaveProperty("effort", expectedEffort);
+      else {
+        expect(requests["turn/start"]).not.toHaveProperty("effort");
+        expect(requests["turn/start"]).toMatchObject({
+          collaborationMode: {
+            settings: {
+              model: "shared-model",
+              reasoning_effort: null,
+            },
+          },
+        });
+      }
+      const [, args, options] = vi.mocked(spawn).mock.lastCall!;
+      expect(args).toContain(`model_provider="ya_${serviceId}"`);
+      expect(args).toContain(
+        `model_providers.ya_${serviceId}.base_url="${baseUrl(serviceId)}/v1"`,
+      );
+      expect(args).toContain(
+        `model_providers.ya_${serviceId}.env_key="CODEX_GATEWAY_API_KEY"`,
+      );
+      expect(args?.join(" ")).not.toContain("sk-helper");
+      expect(options).toMatchObject({ env: { CODEX_GATEWAY_API_KEY: key } });
+      expect(JSON.stringify(debug.mock.calls)).toContain(
+        "Gateway echoed [REDACTED]",
+      );
+      expect(JSON.stringify(debug.mock.calls)).not.toContain("sk-helper");
+    } finally {
+      lines.close();
+      for (const stream of [stdin, stdout, stderr]) stream.destroy();
+      debug.mockRestore();
+      launch.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);

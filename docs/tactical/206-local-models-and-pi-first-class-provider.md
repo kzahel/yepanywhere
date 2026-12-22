@@ -401,8 +401,14 @@ streams under the native item UUID with summary precedence and the same text on
 reload. The native test runs Codex 0.179.0 against scripted loopback Responses
 requests with no OpenAI login. It verifies actual command execution, steering,
 effort propagation, a cold restart to a second gateway, and live/durable UUID parity through the rollout reader and
-schema validator. Native fork and recap helpers remain unqualified for gateway
-routing. Existing file-backed cloning remains available.
+schema validator. Existing file-backed cloning remains available.
+
+Native fork and both helper strategies are also qualified against keyed
+loopback Responses endpoints on Codex 0.179.0. The test forks at a completed
+turn, preserves the saved provider key when switching gateways, and checks
+that a summary reads only the retained prefix. A separate local fork resumes
+its child rollout. Side-session recap and fork-backed summary both use
+endpoint-aware effort and keep the key out of app-server arguments.
 
 The review follow-up verifies on Codex 0.179.0 that Auto clears the previous
 effort, a model without effort levels receives no inherited effort, and cold

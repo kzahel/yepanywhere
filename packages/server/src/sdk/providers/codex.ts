@@ -1,8 +1,8 @@
 import { getCliInstallationService } from "../cli-installation-context.js";
 import { verifiedCodexLaunchPath } from "../cli-installation-runtime.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
-import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
-import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
+import { parseNativeSessionId } from "@yep-anywhere/shared";
+import { forkCodexThread } from "./codex-fork-thread.js";
 import { assertProviderForkSource } from "./types.js";
 import {
   codexInitializeParams,
@@ -46,7 +46,6 @@ import {
   isCodexCliAuthenticated,
 } from "../cli-detection.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
-import type { ThreadForkResponse } from "./codex-protocol/index.js";
 import {
   type AppServerModel,
   getFallbackCodexModelsForCliVersion,
@@ -64,13 +63,8 @@ import {
   terminateChildProcess,
 } from "./codex-app-server-client.js";
 import {
-  mapPermissionModeToThreadPolicy,
-  resolveCodexForkLastTurnId,
-} from "./codex-thread-params.js";
-import {
   generateForkBackedSummary,
   generateSideSessionRecap,
-  handleForkServerRequest,
 } from "./codex-helper-threads.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
 import {
@@ -87,10 +81,7 @@ import {
   MODEL_LIST_TIMEOUT_MS,
   withCodexTimeout,
 } from "./codex-session-state.js";
-import {
-  type CodexConfigSource,
-  createThreadForkParams,
-} from "./codex-session-config.js";
+import type { CodexConfigSource } from "./codex-session-config.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -818,110 +809,8 @@ export class CodexProvider implements AgentProvider {
   async forkSession(options: ProviderForkOptions): Promise<ProviderForkResult> {
     return this.installationCoordinator.withReadLease(
       CODEX_INSTALLATION_FAMILY,
-      () => this.forkSessionWithLease(options),
+      () => forkCodexThread(this.host, this.configSource, options),
     );
-  }
-
-  private async forkSessionWithLease(
-    options: ProviderForkOptions,
-  ): Promise<ProviderForkResult> {
-    assertProviderForkSource(options, this.name);
-    const forkEnv = this.getCodexEnv();
-    const sourceRoot = options.nativeSource?.native.storageScope;
-    if (sourceRoot) {
-      const launchRoot =
-        options.sessionSandbox?.transcriptDir ??
-        join(forkEnv.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
-      if ((await realpath(launchRoot).catch(() => undefined)) !== sourceRoot)
-        throw new Error(
-          "Codex copy source is outside the launch transcript store; scoped resume is not qualified",
-        );
-    }
-    if (options.boundary && options.boundary.kind !== "turn") {
-      throw new Error("Codex fork requires a turn boundary");
-    }
-    if (
-      options.launchSettings?.effort === "max" ||
-      options.launchSettings?.thinking?.type === "disabled"
-    ) {
-      await this.getAvailableModels();
-    }
-    const codexCommand = await this.resolveCodexCommand();
-    const appServer = new CodexAppServerClient(
-      codexCommand,
-      options.cwd,
-      forkEnv,
-      undefined,
-      options.sessionSandbox,
-    );
-    appServer.setServerRequestHandler((request) =>
-      handleForkServerRequest(request),
-    );
-
-    try {
-      await appServer.connect();
-      const experimentalApiEnabled = await this.initializeAppServer(appServer);
-      appServer.notify("initialized");
-
-      const lastTurnId =
-        options.boundary?.kind === "turn"
-          ? options.boundary.turnId
-          : options.upToMessageId
-            ? await resolveCodexForkLastTurnId(
-                appServer,
-                options.nativeSessionId,
-                options.upToMessageId,
-              )
-            : undefined;
-      const policy = mapPermissionModeToThreadPolicy(
-        options.launchSettings?.permissionMode,
-      );
-      const fork = await appServer.request<ThreadForkResponse>(
-        "thread/fork",
-        createThreadForkParams(
-          this.configSource,
-          { ...options, lastTurnId },
-          policy,
-          experimentalApiEnabled,
-        ),
-      );
-      const forkSessionId = fork.thread?.id;
-      if (!forkSessionId) {
-        throw new Error("Codex thread/fork did not return a thread id");
-      }
-
-      log.info(
-        {
-          sourceNativeSessionId: options.nativeSessionId,
-          nativeForkSessionId: forkSessionId,
-          lastTurnId: lastTurnId ?? null,
-          upToMessageId: options.upToMessageId ?? null,
-        },
-        "Forked Codex app-server thread",
-      );
-      return {
-        nativeSessionId: parseNativeSessionId(forkSessionId),
-        ...(options.nativeSource || options.sessionSandbox
-          ? {
-              native: await resolveNativeSessionRef(
-                this.name,
-                options.sessionSandbox?.transcriptDir ??
-                  join(
-                    forkEnv.CODEX_HOME ?? join(homedir(), ".codex"),
-                    "sessions",
-                  ),
-                parseNativeSessionId(forkSessionId),
-              ),
-              transcriptProjectId: toUrlProjectId(
-                fork.thread.cwd ?? options.cwd,
-              ),
-            }
-          : {}),
-        ...(fork.thread.path ? { filePath: fork.thread.path } : {}),
-      };
-    } finally {
-      await appServer.close();
-    }
   }
 
   private createInitializeParams(

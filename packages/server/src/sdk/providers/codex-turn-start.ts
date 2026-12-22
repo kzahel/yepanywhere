@@ -40,6 +40,7 @@ import {
 } from "./codex-session-state.js";
 import { createCodexUserInputs } from "./codex-skill-inputs.js";
 import {
+  createCodexEffortResetMode,
   mapPermissionModeToThreadPolicy,
   normalizePermissionMode,
 } from "./codex-thread-params.js";
@@ -362,17 +363,12 @@ function applyCodexEffortReset(
       !runtimeState.clearGatewayEffort)
   )
     return;
-  // Top-level null inherits the previous effort. Collaboration settings can
-  // clear it while preserving the mode and instructions reported on resume.
   const mode = runtimeState.collaborationMode;
-  params.collaborationMode = {
-    mode: mode?.mode ?? "default",
-    settings: {
-      model: params.model ?? runtimeState.resolvedModel,
-      reasoning_effort: null,
-      developer_instructions: mode?.settings.developer_instructions ?? null,
-    },
-  };
+  params.collaborationMode = createCodexEffortResetMode(
+    params.model ?? runtimeState.resolvedModel,
+    mode?.settings.developer_instructions ?? null,
+    mode?.mode,
+  );
 }
 
 /**

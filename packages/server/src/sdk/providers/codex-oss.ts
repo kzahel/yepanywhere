@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import {
   DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
+  HELPER_SIDE_MODEL_CHEAPEST,
   advertisedGatewayEffortLevels,
   codexProviderKey,
   gatewayModelEffort,
@@ -43,9 +44,19 @@ import {
 } from "./codex-app-server-bootstrap.js";
 import { normalizeSemver } from "./codex-model-catalog.js";
 import { CodexSession } from "./codex-session.js";
+import { forkCodexThread } from "./codex-fork-thread.js";
+import {
+  generateForkBackedSummary,
+  generateSideSessionRecap,
+} from "./codex-helper-threads.js";
+import { withCodexHelperModelWithoutEffort } from "./codex-helper-model-catalog.js";
+import type { CodexProviderHost } from "./codex-provider-host.js";
+import type { CodexConfigSource } from "./codex-session-config.js";
+import { selectCodexRecapHelperModel } from "./codex-summary-helpers.js";
 import { waitForCodexOverloadRetry } from "./codex-turn-consumer.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
+import { secretRedactor } from "../../utils/secretRedaction.js";
 import { locateCodexThread } from "../../sessions/codex-thread-locator.js";
 import { readCodexLatestLaunchSettings } from "../../sessions/codex-launch-settings.js";
 import { ProviderStartupUnavailable } from "./provider-startup-unavailable.js";
@@ -54,7 +65,11 @@ import type {
   AgentProvider,
   AgentSession,
   AuthStatus,
+  ProviderForkOptions,
+  ProviderForkResult,
   StartSessionOptions,
+  SummaryGenerationRequest,
+  SummaryGenerationResult,
 } from "./types.js";
 import { assertProviderForkSource } from "./types.js";
 
@@ -68,6 +83,7 @@ const execAsync = promisify(exec);
  * The value stays out of the arguments, which other users can read.
  */
 const GATEWAY_API_KEY_ENV = "CODEX_GATEWAY_API_KEY";
+const LOCAL_DEFAULT_MODEL = "gpt-oss:20b";
 const NATIVE_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -139,19 +155,24 @@ export class CodexOSSProvider implements AgentProvider {
     defaultMode: "gentle" as const,
   };
   readonly supportsNativeCompactThreshold = true;
+  readonly supportsRecaps = true;
 
   private codexPath?: string;
   private getServices: () => readonly GatewayService[] = () => [];
   private modelRoutes = new Map<string, CodexModelRoute>();
   /**
-   * What each service-qualified model offered when its catalog was last read.
+   * What each model offered in its current service configuration. Replacing
+   * an endpoint or its credentials must not inherit the old effort metadata.
    *
    * A launch cannot re-derive this: the per-model and per-endpoint sources live
    * in the catalog response, so resolving from configuration alone at launch
    * time would drop a selected effort for exactly the models whose levels came
    * from the endpoint rather than from the settings form.
    */
-  private modelEfforts = new Map<string, GatewayModelEffort>();
+  private readonly modelEfforts = new WeakMap<
+    GatewayService,
+    ReadonlyMap<string, GatewayModelEffort | undefined>
+  >();
   private readonly installationCoordinator: ProviderInstallationCoordinator;
   private readonly localProvider: "ollama" | "lmstudio";
   private getSteeringMode: () => SteeringMode | undefined = () => undefined;
@@ -338,6 +359,7 @@ export class CodexOSSProvider implements AgentProvider {
       const probed = await probeServiceEffort(service, service.url, payload);
       const limit = service.maxModels ?? DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT;
       const models: ModelInfo[] = [];
+      const efforts = new Map<string, GatewayModelEffort | undefined>();
       for (const row of payload.data) {
         if (models.length >= limit) break;
         const id = typeof row?.id === "string" ? row.id.trim() : "";
@@ -387,18 +409,20 @@ export class CodexOSSProvider implements AgentProvider {
                 supportsAdaptiveThinking: false,
               }),
         });
-        const effortKey = qualifiedGatewayModelId(service.id, id);
-        // Overwritten rather than rebuilt per read, so a launch racing a
-        // refresh still finds the previous answer. A model that stopped
-        // offering effort is removed, or a narrowed configuration would leave
-        // a launch snapping onto levels no longer offered.
-        if (effort) this.modelEfforts.set(effortKey, effort);
-        else this.modelEfforts.delete(effortKey);
+        efforts.set(id, effort);
       }
+      this.modelEfforts.set(service, efforts);
       return models;
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       log.debug(
-        { error, serviceId: service.id, url: service.url },
+        {
+          error: service.apiKey
+            ? secretRedactor([service.apiKey])(message)
+            : message,
+          serviceId: service.id,
+          url: service.url,
+        },
         "Failed to read CodexOSS service models",
       );
       return undefined;
@@ -570,10 +594,10 @@ export class CodexOSSProvider implements AgentProvider {
     modelId: string | undefined,
     requested: EffortLevel | undefined,
     thinking: ThinkingConfig | undefined,
-  ): string | undefined {
+  ): EffortLevel | "none" | undefined {
     if (!service || !modelId) return undefined;
     const effort =
-      this.modelEfforts.get(qualifiedGatewayModelId(service.id, modelId)) ??
+      this.modelEfforts.get(service)?.get(modelId) ??
       this.serviceModelEffort(service, modelId);
     if (!effort) return undefined;
     if (thinking?.type === "disabled")
@@ -757,6 +781,311 @@ export class CodexOSSProvider implements AgentProvider {
     return { filePath: file, modelProvider, model };
   }
 
+  private async ensureEffortCatalog(
+    service: GatewayService | undefined,
+    model: string | undefined,
+  ): Promise<void> {
+    if (
+      service &&
+      model &&
+      service.effortLevels === undefined &&
+      !this.modelEfforts.get(service)?.has(model)
+    )
+      await this.readServiceModels(service);
+  }
+
+  private endpointHost(
+    service: GatewayService | undefined,
+    model: string,
+    savedProvider?: string,
+  ): CodexProviderHost & { configSource: CodexConfigSource } {
+    const selectedProvider = service
+      ? codexProviderKey(service)
+      : this.localProvider;
+    // Codex binds the saved provider key to the thread. Keep the key while
+    // pointing its process-local configuration at the newly selected route.
+    const modelProvider = savedProvider ?? selectedProvider;
+    const serviceBaseUrl = service ? `${service.url}/v1` : undefined;
+    const builtin = isBuiltinLocalProvider(modelProvider);
+    // Codex takes no overrides for its built-in providers, so a thread saved
+    // under one can be pointed at another address but not given a key.
+    if (builtin && service?.apiKey)
+      throw new ProviderStartupUnavailable(
+        `This Codex thread was created with the built-in ${modelProvider} provider, which cannot send the API key ${gatewayServiceDisplayName(service)} requires; start a new session on that service`,
+      );
+    const providerArgs = builtin
+      ? []
+      : modelProviderArguments(
+          modelProvider,
+          service ? gatewayServiceDisplayName(service) : this.localProvider,
+          serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider),
+          service?.codexWireApi ?? "responses",
+          service?.apiKey ? GATEWAY_API_KEY_ENV : undefined,
+        );
+    return {
+      name: this.name,
+      resolveCodexCommand: async () => {
+        const path = await codexCli.launch(
+          this.codexPath,
+          this.installationCoordinator,
+        );
+        if (!path) throw new Error("Codex CLI not found");
+        return path;
+      },
+      getCodexEnv: () => {
+        const env = stripYaControlPlaneCredentials(process.env);
+        delete env.YEP_SESSION_WAKE_TOKEN;
+        delete env.YEP_SESSION_WAKE_URL;
+        delete env[GATEWAY_API_KEY_ENV];
+        if (env.CODEX_HOME === "") delete env.CODEX_HOME;
+        if (builtin && serviceBaseUrl) env.CODEX_OSS_BASE_URL = serviceBaseUrl;
+        if (service?.apiKey) env[GATEWAY_API_KEY_ENV] = service.apiKey;
+        return env;
+      },
+      appServerArgs: [
+        ...providerArgs,
+        "-c",
+        `model_provider=${tomlString(modelProvider)}`,
+      ],
+      ...(service?.apiKey ? { appServerSecrets: [service.apiKey] } : {}),
+      initializeAppServer: (appServer, clientName) =>
+        initializeCodexAppServer(appServer, (experimental) =>
+          codexInitializeParams(
+            experimental,
+            clientName?.trim() || "yep-anywhere",
+          ),
+        ),
+      configSource: {
+        modelProvider,
+        reasoningSummary: () => DEFAULT_CODEX_REASONING_SUMMARY,
+        planToolMode: () => "provider-default",
+        cyberAccessProgram: () => "provider-default",
+        subagentMaxDepth: () => null,
+        cachedModels: () => undefined,
+        gatewayReasoningEffort: (effort, thinking, modelId) =>
+          this.gatewayReasoningEffort(
+            service,
+            modelId ?? model,
+            effort,
+            thinking,
+          ),
+      },
+      getAvailableModels: async () =>
+        service
+          ? ((await this.readServiceModels(service)) ?? [])
+          : this.getOllamaModels(),
+    };
+  }
+
+  private async resolveHelperEndpoint(
+    selection: string | undefined,
+    source?: { modelProvider?: string; model?: string },
+    pinnedRoute?: Extract<
+      SummaryGenerationRequest,
+      { strategy: "side-session" }
+    >["gatewayRoute"],
+  ) {
+    let requested = selection === "default" ? undefined : selection;
+    if (
+      !pinnedRoute &&
+      !source &&
+      (!requested || requested === HELPER_SIDE_MODEL_CHEAPEST)
+    ) {
+      const models =
+        pinnedRoute === null
+          ? await this.getOllamaModels()
+          : await this.getAvailableModels();
+      requested =
+        selectCodexRecapHelperModel(requested, models) ?? models[0]?.id;
+    }
+    const qualified = requested
+      ? parseGatewayModelId(requested, (id) =>
+          this.getServices().some((service) => service.id === id),
+        )
+      : null;
+    const savedProvider = source?.modelProvider;
+    const inheritedLocal =
+      savedProvider &&
+      (isBuiltinLocalProvider(savedProvider) || savedProvider === "local") &&
+      (!requested || requested === source?.model);
+    const route =
+      pinnedRoute !== undefined
+        ? pinnedRoute
+        : (qualified ??
+          (inheritedLocal
+            ? null
+            : await this.resolveGatewayRoute(requested, source)));
+    const service = this.serviceById(route?.serviceId);
+    if (route && !service)
+      throw new ProviderStartupUnavailable(
+        "The selected Codex OSS gateway service is unavailable",
+      );
+    const endpointDefault =
+      service && !route?.modelId
+        ? (await this.readServiceModels(service))?.[0]?.id
+        : undefined;
+    if (service && !route?.modelId && !endpointDefault)
+      throw new ProviderStartupUnavailable(
+        `No Codex OSS recap model is available on ${gatewayServiceDisplayName(service)}`,
+      );
+    const model =
+      route?.modelId ??
+      endpointDefault ??
+      requested ??
+      source?.model ??
+      LOCAL_DEFAULT_MODEL;
+    return {
+      service,
+      model,
+      host: this.endpointHost(service, model, source?.modelProvider),
+    };
+  }
+
+  private async resolveHelperRollout(
+    nativeSessionId: ProviderForkOptions["nativeSessionId"],
+    nativeSource: ProviderForkOptions["nativeSource"],
+    cwd: string,
+    model: string | undefined,
+    sessionSandbox: ProviderForkOptions["sessionSandbox"],
+  ) {
+    const rollout = await this.resolveResumeRollout({
+      cwd,
+      resumeSessionId: nativeSessionId,
+      nativeResumeSource: nativeSource,
+      model,
+      sessionSandbox,
+    });
+    if (!rollout)
+      throw new Error("Codex OSS helper requires a readable native rollout");
+    return rollout;
+  }
+
+  async forkSession(options: ProviderForkOptions): Promise<ProviderForkResult> {
+    return this.installationCoordinator.withReadLease(
+      CODEX_INSTALLATION_FAMILY,
+      async () => {
+        const settings = options.launchSettings;
+        const selection = settings?.requestedModel ?? undefined;
+        const source = await this.resolveHelperRollout(
+          options.nativeSessionId,
+          options.nativeSource,
+          options.cwd,
+          selection,
+          options.sessionSandbox,
+        );
+        const { service, model, host } = await this.resolveHelperEndpoint(
+          selection,
+          source,
+        );
+        if (settings?.effort || settings?.thinking?.type === "disabled")
+          await this.ensureEffortCatalog(service, model);
+        return forkCodexThread(host, host.configSource, {
+          ...options,
+          ...(options.nativeSource
+            ? {
+                nativeSource: {
+                  ...options.nativeSource,
+                  filePath: source.filePath,
+                },
+              }
+            : {}),
+          launchSettings: {
+            permissionMode: settings?.permissionMode ?? "default",
+            serviceTier: settings?.serviceTier ?? null,
+            thinking: settings?.thinking ?? null,
+            effort: settings?.effort ?? null,
+            requestedModel: model,
+          },
+        });
+      },
+    );
+  }
+
+  async generateSummary(
+    request: SummaryGenerationRequest,
+  ): Promise<SummaryGenerationResult> {
+    return this.installationCoordinator.withReadLease(
+      CODEX_INSTALLATION_FAMILY,
+      async () => {
+        const signal = request.strategy === "fork" ? request.signal : undefined;
+        const checkCancelled = () => {
+          if (signal?.aborted)
+            throw new DOMException(
+              "Summary generation cancelled",
+              "AbortError",
+            );
+        };
+        checkCancelled();
+        const source =
+          request.strategy === "fork"
+            ? await this.resolveHelperRollout(
+                request.generatorSessionId,
+                request.nativeSource,
+                request.cwd,
+                request.model,
+                request.sessionSandbox,
+              )
+            : undefined;
+        checkCancelled();
+        const { service, model, host } = await this.resolveHelperEndpoint(
+          request.model,
+          source,
+          request.strategy === "side-session"
+            ? request.gatewayRoute
+            : undefined,
+        );
+        checkCancelled();
+        await this.ensureEffortCatalog(service, model);
+        checkCancelled();
+        const effort = this.gatewayReasoningEffort(
+          service,
+          model,
+          "low",
+          undefined,
+        );
+        const run = async (helper: CodexProviderHost) => {
+          checkCancelled();
+          const turnSettings = effort
+            ? { effort, summary: "auto" as const }
+            : {};
+          if (request.strategy === "side-session")
+            return {
+              text: await generateSideSessionRecap(
+                helper,
+                request.recentAssistantText,
+                model,
+                turnSettings,
+              ),
+            };
+          return generateForkBackedSummary(
+            helper,
+            {
+              ...request,
+              model,
+              ...(request.nativeSource && source
+                ? {
+                    nativeSource: {
+                      ...request.nativeSource,
+                      filePath: source.filePath,
+                    },
+                  }
+                : {}),
+            },
+            turnSettings,
+          );
+        };
+        return effort
+          ? run(host)
+          : withCodexHelperModelWithoutEffort(
+              host,
+              model,
+              service?.contextWindowTokens,
+              run,
+            );
+      },
+    );
+  }
+
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
     if (options.routerLaunch)
       throw new Error("Codex OSS requires a direct model endpoint");
@@ -780,50 +1109,13 @@ export class CodexOSSProvider implements AgentProvider {
     if (route && !service)
       throw new Error("The selected Codex OSS gateway service is unavailable");
 
-    const selectedProvider = service
-      ? codexProviderKey(service)
-      : this.localProvider;
-    // Codex binds the saved provider key to the thread. Keep the key while
-    // pointing its process-local configuration at the newly selected route.
-    const modelProvider = resume?.modelProvider ?? selectedProvider;
-    const serviceBaseUrl = service ? `${service.url}/v1` : undefined;
-    const builtin = isBuiltinLocalProvider(modelProvider);
-    const builtinBaseUrl = builtin ? serviceBaseUrl : undefined;
-    // Codex takes no overrides for its built-in providers, so a thread saved
-    // under one can be pointed at another address but not given a key.
-    if (builtin && service?.apiKey)
-      throw new ProviderStartupUnavailable(
-        `This Codex thread was created with the built-in ${modelProvider} provider, which cannot send the API key ${gatewayServiceDisplayName(service)} requires; start a new session on that service`,
-      );
-    const providerArgs = builtin
-      ? []
-      : modelProviderArguments(
-          modelProvider,
-          service ? gatewayServiceDisplayName(service) : this.localProvider,
-          serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider),
-          service?.codexWireApi ?? "responses",
-          service?.apiKey ? GATEWAY_API_KEY_ENV : undefined,
-        );
-    // Codex's built-in providers need a local model even on a default resume.
-    const localDefault = "gpt-oss:20b";
-    const requestedModel =
-      options.model === "default" ? undefined : options.model;
-    const model = route?.modelId ?? requestedModel ?? localDefault;
-    const readModels = async () =>
-      service
-        ? ((await this.readServiceModels(service)) ?? [])
-        : this.getOllamaModels();
-    const ensureEffortCatalog = async (modelId: string | undefined) => {
-      if (
-        service &&
-        modelId &&
-        service.effortLevels === undefined &&
-        !this.modelEfforts.has(qualifiedGatewayModelId(service.id, modelId))
-      )
-        await readModels();
-    };
+    const model =
+      route?.modelId ??
+      (options.model === "default" ? undefined : options.model) ??
+      LOCAL_DEFAULT_MODEL;
+    const endpoint = this.endpointHost(service, model, resume?.modelProvider);
     if (options.effort || options.thinking?.type === "disabled")
-      await ensureEffortCatalog(model);
+      await this.ensureEffortCatalog(service, model);
 
     const steeringMode = this.getSteeringMode();
     const installationLease =
@@ -831,11 +1123,7 @@ export class CodexOSSProvider implements AgentProvider {
         CODEX_INSTALLATION_FAMILY,
       );
     try {
-      const launchPath = await codexCli.launch(
-        this.codexPath,
-        this.installationCoordinator,
-      );
-      if (!launchPath) throw new Error("Codex CLI not found");
+      const launchPath = await endpoint.resolveCodexCommand();
       if (steeringMode === "immediate") {
         const version = normalizeSemver(
           await getCodexCliVersion(launchPath, this.installationCoordinator),
@@ -849,45 +1137,8 @@ export class CodexOSSProvider implements AgentProvider {
 
       const session = new CodexSession({
         host: {
+          ...endpoint,
           resolveCodexCommand: async () => launchPath,
-          getCodexEnv: () => {
-            const env = stripYaControlPlaneCredentials(process.env);
-            delete env.YEP_SESSION_WAKE_TOKEN;
-            delete env.YEP_SESSION_WAKE_URL;
-            if (env.CODEX_HOME === "") delete env.CODEX_HOME;
-            if (builtinBaseUrl) env.CODEX_OSS_BASE_URL = builtinBaseUrl;
-            if (service?.apiKey) env[GATEWAY_API_KEY_ENV] = service.apiKey;
-            return env;
-          },
-          appServerArgs: [
-            ...providerArgs,
-            "-c",
-            `model_provider=${tomlString(modelProvider)}`,
-          ],
-          ...(service?.apiKey ? { appServerSecrets: [service.apiKey] } : {}),
-          initializeAppServer: (appServer, clientName) =>
-            initializeCodexAppServer(appServer, (experimental) =>
-              codexInitializeParams(
-                experimental,
-                clientName?.trim() || "yep-anywhere",
-              ),
-            ),
-          configSource: {
-            modelProvider,
-            reasoningSummary: () => DEFAULT_CODEX_REASONING_SUMMARY,
-            planToolMode: () => "provider-default",
-            cyberAccessProgram: () => "provider-default",
-            subagentMaxDepth: () => null,
-            cachedModels: () => undefined,
-            gatewayReasoningEffort: (effort, thinking, modelId) =>
-              this.gatewayReasoningEffort(
-                service,
-                modelId ?? model,
-                effort,
-                thinking,
-              ),
-          },
-          getAvailableModels: readModels,
           refreshCodexSkills,
           cyberAccessProgram: () => "provider-default",
           cyberAccessDenials: new Set(),
@@ -914,17 +1165,18 @@ export class CodexOSSProvider implements AgentProvider {
           );
         const nativeModel =
           (qualified ? qualified.modelId : selected) ??
-          (service ? undefined : localDefault);
+          (service ? undefined : LOCAL_DEFAULT_MODEL);
         if (
           session.runtimeState.turnEffortOverride ||
           options.thinking?.type === "disabled"
         )
-          await ensureEffortCatalog(nativeModel);
+          await this.ensureEffortCatalog(service, nativeModel);
         await session.setModel(nativeModel);
       };
       agent.setEffort = async (effort) => {
         if (effort)
-          await ensureEffortCatalog(
+          await this.ensureEffortCatalog(
+            service,
             session.runtimeState.turnModelOverride ??
               session.runtimeState.resolvedModel,
           );

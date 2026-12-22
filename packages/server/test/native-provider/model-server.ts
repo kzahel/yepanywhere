@@ -405,6 +405,7 @@ export class Exchange {
 interface ModelServerOptions {
   catalogModel?: string;
   catalogReasoningEffort?: readonly string[];
+  rejectReasoningEffort?: boolean;
   authOptional?: boolean;
   /** Refuse every request, catalog reads included, without this bearer token. */
   requiredBearer?: string;
@@ -536,6 +537,24 @@ export async function modelServer(
         fail("Native request did not use the synthetic credential");
         res.writeHead(401);
         res.end();
+        return;
+      }
+      if (
+        options.rejectReasoningEffort &&
+        (Object.hasOwn(body, "reasoning_effort") ||
+          (body.reasoning && Object.hasOwn(body.reasoning, "effort")))
+      ) {
+        if (actualWire === "chat") {
+          auxiliaryRequests.push({ kind: "effort-probe", body });
+        } else {
+          fail("Native Responses request carried unsupported reasoning effort");
+        }
+        res.writeHead(400);
+        res.end(
+          JSON.stringify({
+            error: { message: "Unsupported parameter: reasoning_effort" },
+          }),
+        );
         return;
       }
       if (helper) {

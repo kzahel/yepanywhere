@@ -605,6 +605,11 @@ tool execution is folded into the queue scenario to avoid another native startup
 | Gentle steering | Claude, Gateway, Ollama, Codex and Grok acknowledge native receipt before the held original response completes; correction reaches actual model input, YA output and native history. |
 | Immediate steering | Claude, Gateway, Ollama and Codex cancel the held model response before delivering the correction. |
 
+The 2026-12-22 Linux Codex OSS run adds a keyed gateway case on Codex 0.179.0.
+It forks at a completed turn, checks the retained prefix in a fork-backed
+summary, and exercises a side-session recap and cancellation. The built-in
+local case also resumes a native fork.
+
 Claude variants, Codex and Codex OSS additionally retain A/B's supplied input
 UUIDs in native JSONL. Other native identity guarantees remain separately gated;
 passing text/history assertions does not close the

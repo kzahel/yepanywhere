@@ -3569,7 +3569,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       liveSourceProcess?.resolvedModel,
       liveSourceProcess?.model,
     );
-    if (!requestedModel) {
+    if (!requestedModel && providerName !== "codex-oss") {
       const fullSummary = await findSessionSummaryAcrossProviders(
         project,
         sessionId,

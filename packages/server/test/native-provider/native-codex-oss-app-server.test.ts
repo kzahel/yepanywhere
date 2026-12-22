@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { codexProviderKey, type GatewayService } from "@yep-anywhere/shared";
+import type { CodexOSSProvider } from "../../src/sdk/providers/codex-oss.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { nativeFixture } from "./fixture.js";
 import { modelServer } from "./model-server.js";
@@ -308,8 +310,230 @@ it.runIf(providers.includes("codex-oss"))(
       expect(f.nativeId()).toBe(resumeSessionId);
       resumed.finish("RESUMED_DONE");
       await f.idle();
+
+      await f.stop();
+      const source = await f.source();
+      const provider = f.adapter as CodexOSSProvider;
+      const fork = await provider.forkSession({
+        nativeSessionId: source.native.id,
+        nativeSource: source,
+        cwd: f.project,
+      });
+      expect(fork.nativeSessionId).not.toBe(source.native.id);
+      const nativeSource = {
+        native: fork.native!,
+        projectId: fork.transcriptProjectId!,
+        filePath: fork.filePath!,
+      };
+      await f.restart({
+        resumeSessionId: fork.nativeSessionId,
+        nativeResumeSource: nativeSource,
+        model: undefined,
+        initialMessage: { text: "CONTINUE_LOCAL_FORK" },
+      });
+      const continued = await f.model.next(5_000);
+      expect(continued.model).toBe("gpt-oss:20b");
+      expect(JSON.stringify(continued.body.input)).toContain("RESUMED_DONE");
+      continued.finish("LOCAL_FORK_DONE");
+      await f.idle();
+      expect(f.nativeId()).toBe(fork.nativeSessionId);
     } finally {
       await f.close();
+    }
+  },
+);
+
+it.runIf(providers.includes("codex-oss"))(
+  "forks a completed prefix into a keyed gateway and runs both summary strategies",
+  // The pinned Linux run took 3.3s across the source, fork and helper launches.
+  { timeout: 15_000 },
+  async () => {
+    const sourceKey = 'sk-native-oss-helpers-source "$fixture"';
+    const targetKey = 'sk-native-oss-helpers-target "$fixture"';
+    const model = "fixture-fork-source";
+    const summaryModel = "gpt-6.1-sol";
+    const target = await modelServer("responses", {
+      requiredBearer: targetKey,
+      catalogModel: summaryModel,
+      rejectReasoningEffort: true,
+    });
+    const f = await nativeFixture("codex-oss", "gentle", {
+      codexOssModel: model,
+      gatewayApiKey: sourceKey,
+      codexOssEffortLevels: ["medium", "high"],
+      launch: { model: `owned::${model}` },
+    }).catch(async (error) => {
+      await target.close();
+      throw error;
+    });
+    try {
+      const provider = f.adapter as CodexOSSProvider;
+      const service: GatewayService = {
+        id: "target",
+        label: "Target gateway",
+        shortName: "target",
+        url: target.url,
+        apiKey: targetKey,
+        enabled: true,
+        autoStop: false,
+        autoStopAfterSeconds: 0,
+        codexEnabled: true,
+        codexWireApi: "responses",
+      };
+      provider.setGatewayServices([
+        {
+          ...service,
+          id: "owned",
+          url: f.model.url,
+          apiKey: sourceKey,
+          effortLevels: ["medium", "high"],
+        },
+        service,
+      ]);
+      const first = await f.model.next(5_000);
+      first.finish("RETAINED_PREFIX");
+      await f.idle();
+      expect(f.proc.queueMessage({ text: "DISCARDED_INPUT" }).success).toBe(
+        true,
+      );
+      (await f.model.next(5_000)).finish("DISCARDED_REPLY");
+      await f.idle();
+      await f.stop();
+      const source = await f.source();
+      const original = await readFile(source.filePath, "utf8");
+
+      const fork = await provider.forkSession({
+        nativeSessionId: source.native.id,
+        nativeSource: source,
+        cwd: f.project,
+        upToMessageId: `msg_${first.id}`,
+        launchSettings: {
+          permissionMode: "default",
+          requestedModel: `target::${summaryModel}`,
+          serviceTier: null,
+          thinking: null,
+          effort: "high",
+        },
+      });
+      expect(fork.nativeSessionId).not.toBe(source.native.id);
+      expect(fork.native).toMatchObject({
+        id: fork.nativeSessionId,
+        storageScope: source.native.storageScope,
+      });
+      expect(fork.transcriptProjectId).toBe(source.projectId);
+      const forkHeader = JSON.parse(
+        (await readFile(fork.filePath!, "utf8")).split("\n")[0]!,
+      );
+      expect(forkHeader.payload).toMatchObject({
+        id: fork.nativeSessionId,
+        model_provider: codexProviderKey({ ...service, id: "owned" }),
+      });
+
+      const summaryRequest = {
+        purpose: "session-retitle",
+        strategy: "fork",
+        generatorSessionId: fork.nativeSessionId,
+        nativeSource: {
+          native: fork.native!,
+          projectId: fork.transcriptProjectId!,
+          filePath: fork.filePath!,
+        },
+        cwd: f.project,
+        model: summaryModel,
+      } as const;
+      const configPath = join(f.environment.CODEX_HOME!, "config.toml");
+      const config = await readFile(configPath, "utf8");
+      await writeFile(configPath, `model_reasoning_effort = "high"\n${config}`);
+      const summary = provider.generateSummary(summaryRequest);
+      const forkTurn = await Promise.race([
+        target.next(5_000),
+        summary.then(({ text }) => {
+          throw new Error(`Helper finished before its model request: ${text}`);
+        }),
+      ]);
+      expect(forkTurn.model).toBe(summaryModel);
+      const input = JSON.stringify(forkTurn.body.input);
+      expect(input).toContain("RETAINED_PREFIX");
+      expect(input).not.toMatch(/DISCARDED_(INPUT|REPLY)/);
+      expect(forkTurn.body.reasoning).not.toHaveProperty("effort");
+      if (process.platform !== "win32") {
+        const { stdout } = await exec("ps", ["-A", "-ww", "-o", "args="], {
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        const helpers = stdout
+          .split("\n")
+          .filter(
+            (line) =>
+              line.trimStart().startsWith(`${f.executable} app-server `) &&
+              line.includes(
+                `model_providers.ya_owned.base_url="${target.url}/v1"`,
+              ),
+          );
+        expect(
+          helpers.some((line) =>
+            line.includes(
+              'model_providers.ya_owned.env_key="CODEX_GATEWAY_API_KEY"',
+            ),
+          ),
+        ).toBe(true);
+        expect(
+          helpers.some(
+            (line) =>
+              line.includes(sourceKey.split(" ")[0]!) ||
+              line.includes(targetKey.split(" ")[0]!),
+          ),
+        ).toBe(false);
+      }
+      forkTurn.finish("Gateway fork title");
+      await expect(summary).resolves.toEqual({ text: "Gateway fork title" });
+      expect(await readFile(fork.filePath!, "utf8")).toContain(
+        "Gateway fork title",
+      );
+      expect(await readFile(source.filePath, "utf8")).toBe(original);
+
+      const recap = provider.generateSummary({
+        purpose: "recap",
+        strategy: "side-session",
+        model: `owned::${model}`,
+        recentAssistantText: ["RECENT_RECAP_INPUT"],
+      });
+      const recapTurn = await Promise.race([
+        f.model.next(5_000),
+        recap.then(({ text }) => {
+          throw new Error(`Helper finished before its model request: ${text}`);
+        }),
+      ]);
+      expect(recapTurn.body).toMatchObject({
+        model,
+        reasoning: { effort: "medium" },
+      });
+      expect(JSON.stringify(recapTurn.body.input)).toContain(
+        "RECENT_RECAP_INPUT",
+      );
+      recapTurn.finish("Side-session recap");
+      await expect(recap).resolves.toEqual({ text: "Side-session recap" });
+
+      const stop = new AbortController();
+      const cancelled = provider.generateSummary({
+        ...summaryRequest,
+        signal: stop.signal,
+      });
+      const held = await Promise.race([
+        target.next(5_000),
+        cancelled.then(({ text }) => {
+          throw new Error(`Helper finished before cancellation: ${text}`);
+        }),
+      ]);
+      stop.abort();
+      await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+      await held.cancelled;
+      await expect(
+        access(join(f.environment.CODEX_HOME!, "auth.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(f.model.failures).toEqual([]);
+      expect(target.failures).toEqual([]);
+    } finally {
+      await f.close().finally(() => target.close());
     }
   },
 );

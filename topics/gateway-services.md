@@ -208,15 +208,14 @@ editor, so late metadata cannot replace an editor while input is underway.
   settings, and model name even if its catalog differs. Switching to a model
   on the launch-bound service applies live, even if a catalog refresh has
   qualified the original model ID. Switching services restarts the session.
-- A **Same as main** side-session recap uses the Claude Gateway session's YA
-  model selection on its launch-bound service. This applies to both qualified
-  selections and models selected under a bare ID before a catalog collision.
-- A CodexOSS session is bound to one endpoint when it launches, because each of
-  its turns is a separate `codex exec`. The server resolves the model against
-  its catalog, reading it first when the model is unknown. The worker receives
-  the resulting route and uses it for every turn. Models absent from all
-  configured endpoints use the local provider. When the bound endpoint is
-  removed or stops offering CodexOSS, the next turn fails with an error naming it.
+- A **Same as main** side-session recap uses the session's YA model selection
+  and launch-bound endpoint for Claude Gateway and Codex OSS. This preserves a
+  bare selection after a catalog collision, and keeps a built-in local
+  Codex OSS session local after services are added.
+- A Codex OSS app-server is bound to one endpoint for all turns until the
+  session restarts. With enabled services, a bare model must resolve to a
+  service for a new session. When services share a model name, select the
+  qualified id. See [Codex OSS launch](#codexoss).
 - A catalog read may start only the default service. A non-default service that
   is not already listening contributes nothing until one of its models is
   selected, and that selection is what authorizes its start.
@@ -427,6 +426,21 @@ See [Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
   provider key can break a tie or recover the last model's route when that
   service's catalog is unreachable. Qualify the model to select a service
   explicitly.
+- Native forks work for gateway and built-in local threads, including at a
+  completed turn boundary. A fork keeps the rollout's saved provider key and
+  binds that key to the selected endpoint for the operation. A thread saved
+  under built-in Ollama or LM Studio cannot fork onto a service requiring a
+  key. Start a new session on that service to use its credentials.
+- A side-session recap can select a qualified gateway model or use the first
+  available model when the selection is unset or no cheap model is found.
+  A fork-backed recap, retitle, or handoff summary uses the archived
+  generator's native history and resolved endpoint. It can be cancelled and
+  has a bounded turn timeout.
+- Both helper modes request low effort, or the nearest supported level, only
+  when the selected model offers effort. Where the model offers no effort,
+  the helper also suppresses Codex's bundled model default. The service key
+  travels via `CODEX_GATEWAY_API_KEY` and is redacted from YA's app-server
+  diagnostics and errors.
 - Selected effort snaps to the model's advertised or configured levels.
   Disabling thinking sends `none` where supported and the minimum level
   otherwise. Auto and a switch to a model without effort levels clear the

@@ -27,6 +27,7 @@ import {
   type AgentProvider,
   resolveInheritedForkModel,
 } from "../sdk/providers/types.js";
+import { codexOSSModelSelection } from "./recap-side-model.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
 import { codexOSSProvider } from "../sdk/providers/codex-oss.js";
 import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
@@ -532,11 +533,13 @@ export class SessionActivationCoordinator {
         await this.flushPendingProcessLaunchSettings(process);
         const snapshot = structuredClone(this.processLaunchSettings(process));
         snapshot.requestedModel =
-          resolveInheritedForkModel(
-            snapshot.requestedModel ?? undefined,
-            process.resolvedModel,
-            process.model,
-          ) ?? snapshot.requestedModel;
+          (process.provider === "codex-oss"
+            ? codexOSSModelSelection(process)
+            : resolveInheritedForkModel(
+                snapshot.requestedModel ?? undefined,
+                process.resolvedModel,
+                process.model,
+              )) ?? snapshot.requestedModel;
         return snapshot;
       }
       const resolved = await this.resolveColdLaunchSettings(

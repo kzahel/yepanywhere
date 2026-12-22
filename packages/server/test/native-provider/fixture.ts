@@ -608,6 +608,7 @@ export async function nativeFixture(
     await start(options.launch);
     return {
       provider,
+      adapter,
       version,
       executable,
       root,

@@ -95,6 +95,17 @@ model in the enabled gateway catalogs. Local sessions can resume their saved
 model after gateway services are enabled. The built-in local provider uses
 `gpt-oss:20b` by default on both new threads and resumes.
 
+You can fork a thread at its current state or at a completed turn, and use
+side-session recaps or fork-backed recaps, retitles, and handoff summaries.
+Use a service-qualified helper model to pick its endpoint, or select **Same
+as main** to reuse the session's model and endpoint. Helpers use low effort
+when the endpoint supports it and omit effort otherwise.
+
+A native fork preserves the rollout's provider key, even when the selected
+service changes. Built-in local threads can fork onto a service without a key.
+For a keyed service, start a new session on that service. YA passes the key
+through the child environment and redacts it from app-server diagnostics.
+
 See [scoped Codex OSS continuation](../topics/codex-sessions.md#scoped-codex-oss-continuation)
 for the native UUID and rollout checks.
 

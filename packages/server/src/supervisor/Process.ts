@@ -1,4 +1,4 @@
-import { resolveRecapSideModel } from "./recap-side-model.js";
+import { recapSideModelOptions } from "./recap-side-model.js";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
   buildNonHumanUserTurn,
@@ -3193,7 +3193,7 @@ export class Process {
           purpose: "recap",
           strategy: "side-session",
           recentAssistantText: recent,
-          model: this.resolveHelperSideModel(),
+          ...recapSideModelOptions(this._helperSideModel, this),
         })
       ).text.trim();
       if (this.recapPausedUntilUserTurn) {
@@ -3241,10 +3241,6 @@ export class Process {
     } finally {
       this.recapInFlight = false;
     }
-  }
-
-  private resolveHelperSideModel(): string | undefined {
-    return resolveRecapSideModel(this._helperSideModel, this);
   }
 
   /**

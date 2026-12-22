@@ -248,7 +248,7 @@ export class CodexAppServerClient {
       notification: JsonRpcNotification,
     ) => boolean,
     private readonly sessionSandbox?: SessionSandboxRuntime,
-    private readonly launchArguments: string[] = [],
+    private readonly launchArguments: readonly string[] = [],
     /**
      * Credentials this process sends. An endpoint can repeat one in an error
      * body, so they are removed from its diagnostics and error text on arrival.
@@ -474,6 +474,10 @@ export class CodexAppServerClient {
         return;
       }
 
+      if (this.redact) {
+        const result = message.result as { turn?: { error?: unknown } } | null;
+        redactErrorText(result?.turn?.error, this.redact);
+      }
       pending.resolve(message.result);
     }
   }

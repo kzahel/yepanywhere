@@ -138,10 +138,6 @@ import {
 export interface CodexSessionHost
   extends Omit<CodexProviderHost, "name">,
     CodexTurnStartHost {
-  /** Process-wide configuration for a pinned model endpoint. */
-  appServerArgs?: readonly string[];
-  /** Credentials kept out of the app-server's diagnostics and errors. */
-  appServerSecrets?: readonly string[];
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
 }

@@ -3808,7 +3808,7 @@ export class Supervisor {
       providerName,
     );
     let model = resolveInheritedForkModel(source.requestedModel ?? undefined);
-    if (!model) {
+    if (!model && providerName !== "codex-oss") {
       const summary = await this.onSessionSummary?.(sessionId, projectId);
       model = resolveInheritedForkModel(
         source.requestedModel ?? undefined,

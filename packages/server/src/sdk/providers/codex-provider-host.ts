@@ -8,7 +8,11 @@ import type { CodexAppServerClient } from "./codex-app-server-client.js";
  * effect through the host.
  */
 export interface CodexProviderHost {
-  readonly name: "codex";
+  readonly name: "codex" | "codex-oss";
+  /** Process-wide configuration for a pinned model endpoint. */
+  readonly appServerArgs?: readonly string[];
+  /** Credentials kept out of the app-server diagnostics. */
+  readonly appServerSecrets?: readonly string[];
   resolveCodexCommand(): Promise<string>;
   getCodexEnv(): NodeJS.ProcessEnv;
   initializeAppServer(

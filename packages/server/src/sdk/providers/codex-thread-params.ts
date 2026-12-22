@@ -10,6 +10,7 @@ import type {
   ThreadStartParams,
   TurnStartParams,
 } from "./codex-protocol/index.js";
+import type { CollaborationMode } from "./codex-protocol/generated/CollaborationMode.js";
 import type { SandboxPolicy as CodexSandboxPolicy } from "./codex-protocol/generated/v2/SandboxPolicy.js";
 import type { CodexAppServerClient } from "./codex-app-server-client.js";
 import { getOptionalString } from "./codex-item-conversion.js";
@@ -206,6 +207,22 @@ export function buildThreadPermissionParams(
     approvalPolicy: policy.approvalPolicy,
     approvalsReviewer: "user",
     sandbox: policy.sandbox,
+  };
+}
+
+/** A null top-level effort inherits the thread setting. This clears it. */
+export function createCodexEffortResetMode(
+  model: string,
+  developerInstructions: string | null,
+  mode: CollaborationMode["mode"] = "default",
+): CollaborationMode {
+  return {
+    mode,
+    settings: {
+      model,
+      reasoning_effort: null,
+      developer_instructions: developerInstructions,
+    },
   };
 }
 

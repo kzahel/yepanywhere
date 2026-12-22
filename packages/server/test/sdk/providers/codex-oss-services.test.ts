@@ -149,6 +149,32 @@ describe("CodexOSS gateway services", () => {
     gatewayEffortProbeCache.forget();
   });
 
+  it("refuses a native fork from a built-in provider to a keyed gateway", async () => {
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "owned-test-key" })]);
+    await withRollout("ollama", "local-model", async (options) => {
+      await expect(
+        provider.forkSession({
+          nativeSessionId: parseNativeSessionId(options.resumeSessionId!),
+          nativeSource: {
+            ...options.nativeResumeSource!,
+            filePath: options.nativeResumeSource!.filePath!,
+          },
+          cwd: options.cwd,
+          launchSettings: {
+            permissionMode: "default",
+            requestedModel: "vllm::local-model",
+            serviceTier: null,
+            thinking: null,
+            effort: null,
+          },
+        }),
+      ).rejects.toThrow(
+        /built-in ollama provider, which cannot send the API key/,
+      );
+    });
+  });
+
   it("lists models from a configured endpoint instead of ollama", async () => {
     const fetchMock = vi.fn(async () =>
       vllmCatalog(["deepseek-v4-flash", "deepseek-v4-flash-0731"]),
@@ -400,6 +426,31 @@ describe("CodexOSS gateway services", () => {
     expect(
       (await provider.launch("gpt-5-codex", { effort: "high" })).turn.effort,
     ).toBe("high");
+  });
+
+  it("drops cached effort when a service ID is moved to a different endpoint", async () => {
+    const provider = new TestCodexOSSProvider();
+    const original = service({ effortLevels: ["high"] });
+    provider.setGatewayServices([original]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/v1/models")
+          ? vllmCatalog(["shared-model"])
+          : new Response("Reasoning effort is unsupported", { status: 400 }),
+      ),
+    );
+    await provider.getAvailableModels();
+
+    expect(
+      (await provider.launch("vllm::shared-model", { effort: "high" })).turn
+        .effort,
+    ).toBe("high");
+    provider.setGatewayServices([service({ url: "http://127.0.0.1:8002" })]);
+    expect(
+      (await provider.launch("vllm::shared-model", { effort: "high" })).turn
+        .effort,
+    ).toBeUndefined();
   });
 
   it("offers what the endpoint answered when nothing else describes the model", async () => {

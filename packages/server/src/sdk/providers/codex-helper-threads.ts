@@ -38,15 +38,43 @@ import {
   type SummaryGenerationRequest,
   type SummaryGenerationResult,
 } from "./types.js";
+import { createCodexEffortResetMode } from "./codex-thread-params.js";
 import { normalizeThreadItem } from "./codex-item-conversion.js";
 import type { JsonRpcServerRequest } from "./codex-json-rpc.js";
+
+type CodexHelperTurnSettings = Pick<
+  TurnStartParams,
+  "effort" | "summary" | "collaborationMode"
+>;
+const DEFAULT_HELPER_TURN_SETTINGS: CodexHelperTurnSettings = {
+  effort: "low",
+  summary: "auto",
+};
+
+function resolveHelperTurnSettings(
+  host: CodexProviderHost,
+  settings: CodexHelperTurnSettings,
+  experimentalApiEnabled: boolean,
+  model: string,
+  developerInstructions: string | null,
+): CodexHelperTurnSettings {
+  if (host.name !== "codex-oss" || settings.effort || !experimentalApiEnabled)
+    return settings;
+  return {
+    ...settings,
+    collaborationMode: createCodexEffortResetMode(model, developerInstructions),
+  };
+}
 
 export async function generateSideSessionRecap(
   host: CodexProviderHost,
   recentAssistantText: string[],
   requestedModel?: string,
+  turnSettings: CodexHelperTurnSettings = DEFAULT_HELPER_TURN_SETTINGS,
 ): Promise<string> {
   const userPrompt = createCodexRecapPrompt(recentAssistantText);
+  const developerInstructions =
+    "You are a recap helper. Reply with the recap text only, no preamble. Do not call tools.";
   const model = await resolveCodexRecapHelperModel(requestedModel, () =>
     host.getAvailableModels(),
   );
@@ -56,6 +84,7 @@ export async function generateSideSessionRecap(
   const timeout = setTimeout(() => {
     timedOut = true;
     abortController.abort();
+    void appServer.close();
   }, CODEX_RECAP_TIMEOUT_MS);
   timeout.unref?.();
 
@@ -63,6 +92,10 @@ export async function generateSideSessionRecap(
     codexCommand,
     homedir(),
     host.getCodexEnv(),
+    undefined,
+    undefined,
+    host.appServerArgs,
+    host.appServerSecrets,
   );
   appServer.setServerRequestHandler(async (request) =>
     handleRecapServerRequest(request),
@@ -70,7 +103,7 @@ export async function generateSideSessionRecap(
 
   try {
     await appServer.connect();
-    await host.initializeAppServer(appServer);
+    const experimentalApiEnabled = await host.initializeAppServer(appServer);
     appServer.notify("initialized");
 
     const threadResult = await appServer.request<ThreadStartResponse>(
@@ -82,8 +115,7 @@ export async function generateSideSessionRecap(
         sandbox: "read-only",
         ephemeral: true,
         experimentalRawEvents: false,
-        developerInstructions:
-          "You are a recap helper. Reply with the recap text only, no preamble. Do not call tools.",
+        developerInstructions,
       } satisfies ThreadStartParams,
     );
 
@@ -93,8 +125,13 @@ export async function generateSideSessionRecap(
         threadId: threadResult.thread.id,
         model,
         input: [{ type: "text", text: userPrompt, text_elements: [] }],
-        effort: "low",
-        summary: "auto",
+        ...resolveHelperTurnSettings(
+          host,
+          turnSettings,
+          experimentalApiEnabled,
+          model ?? threadResult.model,
+          developerInstructions,
+        ),
       } satisfies TurnStartParams,
     );
 
@@ -157,6 +194,7 @@ export async function generateSideSessionRecap(
 export async function generateForkBackedSummary(
   host: CodexProviderHost,
   request: Extract<SummaryGenerationRequest, { strategy: "fork" }>,
+  turnSettings: CodexHelperTurnSettings = DEFAULT_HELPER_TURN_SETTINGS,
 ): Promise<SummaryGenerationResult> {
   assertProviderForkSource(
     {
@@ -188,6 +226,8 @@ export async function generateForkBackedSummary(
     summaryEnv,
     undefined,
     request.sessionSandbox,
+    host.appServerArgs,
+    host.appServerSecrets,
   );
   const abortController = new AbortController();
   let timedOut = false;
@@ -225,9 +265,13 @@ export async function generateForkBackedSummary(
       throw new Error(
         "Codex summary source requires native rollout path support",
       );
+    const resumeParams = createCodexForkSummaryThreadResumeParams(
+      request,
+      experimentalApiEnabled,
+    );
     const threadResult = await appServer.request<ThreadResumeResponse>(
       "thread/resume",
-      createCodexForkSummaryThreadResumeParams(request, experimentalApiEnabled),
+      resumeParams,
     );
     if (
       request.nativeSource &&
@@ -240,8 +284,13 @@ export async function generateForkBackedSummary(
       {
         threadId,
         input: [{ type: "text", text: userPrompt, text_elements: [] }],
-        effort: "low",
-        summary: "auto",
+        ...resolveHelperTurnSettings(
+          host,
+          turnSettings,
+          experimentalApiEnabled,
+          threadResult.model,
+          resumeParams.developerInstructions ?? null,
+        ),
         approvalPolicy: "untrusted",
       } satisfies TurnStartParams,
     );

@@ -927,6 +927,8 @@ export type SummaryGenerationRequest<
       strategy: "side-session";
       recentAssistantText: string[];
       model?: string;
+      /** A same-as-main helper may bind the current endpoint, including local (null). */
+      gatewayRoute?: { serviceId: string; modelId?: string } | null;
     }
   | {
       purpose: "recap";
