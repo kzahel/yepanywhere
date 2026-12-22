@@ -187,17 +187,17 @@ async function processMemory() {
     });
 }
 
-function cachedSample(read, fallback) {
+function cachedSample(read, fallback, now = () => performance.now()) {
   let promise;
-  let until = 0;
+  let until = -Infinity;
   return () => {
-    if (Date.now() >= until) {
+    if (now() >= until) {
       until = Infinity;
       promise = Promise.resolve()
         .then(read)
         .catch(fallback)
         .finally(() => {
-          until = Date.now() + SNAPSHOT_MS;
+          until = now() + SNAPSHOT_MS;
         });
     }
     return promise;
@@ -287,7 +287,7 @@ export class ProviderMemoryBudget {
     )
       this.#budget = Number(value) * MiB;
     this.#readHost = readHost;
-    this.#readProcesses = cachedSample(readProcesses, () => []);
+    this.#readProcesses = cachedSample(readProcesses, () => [], now);
     this.#readProportionalBytes = readProportionalBytes;
     this.#now = now;
   }

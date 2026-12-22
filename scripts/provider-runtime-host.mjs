@@ -1393,7 +1393,10 @@ export class ProviderRuntimeHost {
       started = true;
       return returnEntry ? entry : publicRuntimeEntry(entry);
     } catch (error) {
-      await this.terminateRuntime(runtimeId, "launch failure").catch(() => {});
+      await this.terminateRuntime(runtimeId, "launch failure").catch(() => {
+        // Keep the settling overlap when a surviving process group could still allocate.
+        started = true;
+      });
       throw error;
     } finally {
       releaseMemory(started);
