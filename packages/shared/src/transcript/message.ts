@@ -1,5 +1,11 @@
-import type { AppContentBlock, AppMessageExtensions } from "../app-types.js";
+import type {
+  AppContentBlock,
+  AppMessageExtensions,
+  DeliveredBySession,
+} from "../app-types.js";
 import type { ToolResultMedia } from "../tool-result-media.js";
+
+export type { DeliveredBySession };
 
 export type ContentBlock = AppContentBlock;
 
@@ -31,6 +37,8 @@ export interface Message {
   uuid?: string;
   /** Authoritative user-input identities represented by this row, including its primary ID. */
   inputMessageIds?: string[];
+  /** Local session that sent this user turn, when the server reports one. */
+  deliveredBySession?: DeliveredBySession;
   /** Entry type - use for discrimination (user/assistant/system/summary/etc.) */
   type?: string;
   /** Legacy role field (use type instead) */

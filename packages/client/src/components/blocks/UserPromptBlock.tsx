@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
+import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import type { UserPromptDeliveryState } from "../../lib/deliveryState";
@@ -24,6 +25,7 @@ import { Popover } from "../ui/Popover";
 import { ForkTurnMenu } from "./ForkTurnMenu";
 import { useUserPromptActionPacking } from "./useUserPromptActionPacking";
 import { UserPromptLinkedText } from "./UserPromptLinkedText";
+import { UserPromptSenderLink } from "./UserPromptSenderLink";
 
 const MAX_LINES = 12;
 const MAX_CHARS = MAX_LINES * 100;
@@ -52,6 +54,8 @@ interface Props {
    * bubble. See lib/deliveryState.ts.
    */
   deliveryState?: UserPromptDeliveryState;
+  /** Session that sent this turn, linked beneath the bubble. */
+  deliveredBy?: DeliveredBySession;
 }
 
 interface CorrectionDisplay {
@@ -496,7 +500,11 @@ export const UserPromptBlock = memo(function UserPromptBlock({
   forkAfterDisabled,
   extraActions,
   deliveryState,
+  deliveredBy,
 }: Props) {
+  const senderLink = deliveredBy && (
+    <UserPromptSenderLink sender={deliveredBy} />
+  );
   const unconfirmedClass =
     deliveryState === "sent" ? styles.userPromptUnconfirmed : "";
   const actionCount =
@@ -529,6 +537,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         <>
           <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
           <OpenedFilesMetadata files={openedFiles} />
+          {senderLink}
         </>
       ) : null;
     }
@@ -575,6 +584,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           extraActions={extraActions}
         />
         <OpenedFilesMetadata files={openedFiles} />
+        {senderLink}
       </div>
     );
   }
@@ -585,19 +595,23 @@ export const UserPromptBlock = memo(function UserPromptBlock({
       <>
         <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
         <OpenedFilesMetadata files={openedFiles} />
+        {senderLink}
       </>
     ) : (
-      <div
-        className={`${listStyles.message} ${styles.messageUserPrompt}`}
-        data-message
-        data-message-user-prompt
-      >
-        <div className={styles.messageContent} data-message-content>
-          <div className={textStyles.textBlock} data-text-block>
-            [Complex content]
+      <>
+        <div
+          className={`${listStyles.message} ${styles.messageUserPrompt}`}
+          data-message
+          data-message-user-prompt
+        >
+          <div className={styles.messageContent} data-message-content>
+            <div className={textStyles.textBlock} data-text-block>
+              [Complex content]
+            </div>
           </div>
         </div>
-      </div>
+        {senderLink}
+      </>
     );
   }
 
@@ -640,6 +654,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         extraActions={extraActions}
       />
       <OpenedFilesMetadata files={openedFiles} />
+      {senderLink}
     </div>
   );
 });

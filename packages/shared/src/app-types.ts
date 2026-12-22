@@ -94,9 +94,22 @@ export type CodexUserTurnMessageProvenance =
   | "event-only"
   | "legacy-response";
 
+/** The local YA session that sent a user turn; caller-declared, never authority. */
+export interface DeliveredBySession {
+  sessionId: string;
+  projectId?: string;
+  title?: string;
+}
+
 export interface AppMessageExtensions {
   /** Authoritative identities of user inputs represented by this transcript row. */
   inputMessageIds?: string[];
+
+  /**
+   * Sender of a cross-session user turn, added by authorized session reads.
+   * Absent for ordinary turns, limited users, public shares and older servers.
+   */
+  deliveredBySession?: DeliveredBySession;
   /**
    * Message identifier - copied from uuid by SessionReader.
    * Fallback: "msg-{index}" when uuid is not available.

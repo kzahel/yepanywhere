@@ -47,6 +47,10 @@ for (const viewport of [
         });
         await metadata.initialize();
         await metadata.setTitle(sessionId, "Review from another session");
+        await metadata.setTitle(
+          "reviewer",
+          "Review the storage migration for ordering and rollback problems",
+        );
         await metadata.recordNonHumanUserTurn(sessionId, {
           messageId,
           sourceSessionId: "reviewer",
@@ -177,6 +181,12 @@ for (const viewport of [
       await expect(page).toHaveURL(new RegExp(`nonHumanTurn=${messageId}$`));
       const target = page.locator(`[data-render-id="${messageId}"]`).first();
       await expect(target).toBeInViewport();
+      const sender = target.getByRole("link", { name: /^Sent by/ });
+      await expect(sender).toContainText("Review the storage migration");
+      await expect(sender).toHaveAttribute(
+        "href",
+        `/projects/${projectId}/sessions/reviewer`,
+      );
       await recordUiCapture(
         page,
         `non-human-user-turn-target-${viewport.width}`,

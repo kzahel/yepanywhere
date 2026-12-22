@@ -1,6 +1,7 @@
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { interruptionText } from "../codex/turn-interruption.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
+import { projectDeliveredTurnSenders } from "../sessions/delivered-turn-senders.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
 import {
@@ -771,6 +772,12 @@ export function registerSessionDetailRoute(
       ),
       sessionId,
     );
+    const turnSenders = {
+      sessionId,
+      service: deps.sessionMetadataService,
+      principal: principalFor(c),
+      publicShare,
+    };
     const createdBy = publicShare
       ? {}
       : createdSessionParentField(
@@ -793,6 +800,7 @@ export function registerSessionDetailRoute(
         const processMessages = sdkMessagesToClientMessages(
           structuredClone(sdkMessages),
         );
+        projectDeliveredTurnSenders(processMessages, turnSenders);
         if (isClaudeSdkProviderName(process.provider)) {
           augmentTaskListSnapshots(processMessages);
         }
@@ -1150,6 +1158,7 @@ export function registerSessionDetailRoute(
       ...session,
       messages: detachSessionMessageProjection(session.messages),
     };
+    projectDeliveredTurnSenders(session.messages, turnSenders);
     if (isClaudeSdkProviderName(session.provider)) {
       pruneTaskListSnapshotsToLatest(session.messages);
     }

@@ -7,7 +7,11 @@ import { NotificationService } from "../../src/notifications/NotificationService
 import { MockServerClaudeProvider } from "../../src/sdk/mock.js";
 import type { Process as SessionProcess } from "../../src/supervisor/Process.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
-import { encodeProjectId, type Project } from "../../src/supervisor/types.js";
+import {
+  encodeProjectId,
+  type Message,
+  type Project,
+} from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import {
   createSessionsRoutes,
@@ -49,6 +53,7 @@ it("delivers explicit cross-session input without Inbox escalation and acknowled
   };
   const scanner = {
     listProjects: async () => [project],
+    getOrCreateProject: async () => project,
   } as unknown as SessionsDeps["scanner"];
   const readerFactory: SessionsDeps["readerFactory"] = () =>
     ({
@@ -66,6 +71,7 @@ it("delivers explicit cross-session input without Inbox escalation and acknowled
         },
       ],
       getAgentMappings: async () => [],
+      getSession: async () => null,
     }) as unknown as ReturnType<SessionsDeps["readerFactory"]>;
   const deps = {
     scanner,
@@ -136,6 +142,18 @@ it("delivers explicit cross-session input without Inbox escalation and acknowled
         .getMessageHistory()
         .some((message) => message.uuid === turn.messageId),
     ).toBe(true);
+    await metadata.setTitle("sender", "Sending session");
+    const detail = await routes.request(
+      `/projects/${project.id}/sessions/receiver`,
+    );
+    const rows = ((await detail.json()) as { messages: Message[] }).messages;
+    expect(
+      rows.flatMap((row) =>
+        row.deliveredBySession ? [[row.uuid, row.deliveredBySession]] : [],
+      ),
+    ).toEqual([
+      [turn.messageId, { sessionId: "sender", title: "Sending session" }],
+    ]);
     const deliveredInbox = await (await inbox.request("/")).json();
     for (const tier of [
       "needsAttention",

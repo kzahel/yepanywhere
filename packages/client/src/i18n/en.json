@@ -2078,6 +2078,8 @@
   "userPromptDeliverySent": "Sent — waiting for the session to record it",
   "userPromptDeliverySentLabel": "sent",
   "userPromptDeliverySentDetail": "This message reached the server but isn't recorded in the session yet. A message sent while the agent was busy is recorded when the agent picks it up. The faint style and this tag disappear once it's confirmed.",
+  "userPromptSenderLabel": "Sent by",
+  "userPromptSenderFallback": "another session",
   "userPromptShowStartingHere": "Show starting here",
   "forkSummaryCancel": "Cancel fork summary",
   "toolbarAttachFiles": "Attach files",

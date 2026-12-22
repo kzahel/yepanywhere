@@ -334,6 +334,32 @@ confirmed in `transcript.jsonl`) provide it. Pi's saved node IDs can still
 differ from YA's delivery UUID. A failed lookup leaves the receipt pending until
 dismissed. See [provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
 
+### Per-turn sender link
+
+The receipt names only the latest delivery. YA also keeps the sender of each
+session's 200 most recent cross-session turns, acknowledged or not, and a later
+durable-ID upgrade moves the matching entry even after its receipt was
+acknowledged or superseded. A session whose receipt predates this history gets
+the link for that one turn.
+
+Session reads add an optional `deliveredBySession` (`sessionId`, plus
+`projectId` and `title` when known) to each matching user row. A row matches by
+its own ID or any of its `inputMessageIds`; transcript text is never consulted.
+The project and title come from saved metadata and session identity, so a sender
+never costs a transcript read. A live echo carries just
+`messageMetadata.sourceSessionId`, which is enough for the link to appear before
+any reload.
+
+The client shows "Sent by _title_" under the bubble, linking to the sender
+within the current relay path. It prefers the sender's live title and project,
+then the server's, then "another session" and the current project. A session's
+message to itself has no link. Like creator IDs, senders are operator
+provenance: session reads omit them, and the sender ID on buffered live echoes,
+for limited users and public shares, and the client hides the link for limited
+users. Older servers omit the field and no link appears after a reload; this
+needs no capability because no request depends on it. Providers without stable
+saved user-message identity, noted above, lose the link on reload.
+
 ## Startup Snapshot And Progressive Reconciliation
 
 Inbox needs to discover provider activity that occurred outside YA or while YA
