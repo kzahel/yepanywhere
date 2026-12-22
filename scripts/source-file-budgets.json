@@ -11,9 +11,6 @@
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2440
     },
-    "packages/client/src/components/LocalMediaModal.tsx": {
-      "maxLines": 1786
-    },
     "packages/client/src/components/MessageInput.tsx": {
       "maxLines": 3176
     },

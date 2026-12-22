@@ -7,8 +7,8 @@ import {
 import {
   type LocalMediaSource,
   LocalMediaModal,
-  useLocalMediaInlinePreviews,
 } from "../../src/components/LocalMediaModal";
+import { useLocalMediaInlinePreviews } from "../../src/components/localMediaInlinePreviews";
 import { I18nProvider } from "../../src/i18n";
 import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../src/lib/clientSummaryStore";
 import type { YaSourceRuntime } from "../../src/lib/sourceRuntime";

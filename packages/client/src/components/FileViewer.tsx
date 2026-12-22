@@ -108,9 +108,9 @@ import {
   LocalFileModal,
   LocalMediaModal,
   type LocalMediaSource,
-  useLocalMediaInlinePreviews,
   useLocalResourceClick,
 } from "./LocalMediaModal";
+import { useLocalMediaInlinePreviews } from "./localMediaInlinePreviews";
 import { fetchMediaBlob } from "../lib/fetchMediaBlob";
 import {
   buildProjectFileViewUrl,

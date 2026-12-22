@@ -1,0 +1,84 @@
+import type { LocalResourceMediaType } from "@yep-anywhere/shared";
+import type { LocalFileScope } from "../hooks/useLocalFileScope";
+import { fetchMediaBlob } from "./fetchMediaBlob";
+import { getSourceRuntimeRegistry } from "./sourceRuntime";
+import type { SourceTransport } from "./transport";
+
+export interface LocalMediaSource {
+  buildApiPath?: (path: string) => string | null;
+  fetchBlob?: (
+    path: string,
+    apiPath: string,
+    purpose: "inline" | "modal",
+    signal?: AbortSignal,
+  ) => Promise<Blob>;
+}
+
+export function localFileDoor(
+  kind: "local-image" | "local-file",
+  scope: LocalFileScope | undefined,
+): string {
+  return scope
+    ? `/api/sessions/${encodeURIComponent(scope.sessionId)}/${kind}`
+    : `/api/${kind}`;
+}
+
+export function localMediaApiPath(path: string, scope?: LocalFileScope): string {
+  return `${localFileDoor("local-image", scope)}?path=${encodeURIComponent(path)}`;
+}
+
+export function isLocalMediaType(
+  value: string | null,
+): value is LocalResourceMediaType {
+  return value === "image" || value === "video" || value === "audio";
+}
+
+export function buildMediaApiPath(
+  path: string,
+  mediaSource?: LocalMediaSource,
+  scope?: LocalFileScope,
+): string | null {
+  return mediaSource?.buildApiPath?.(path) ?? localMediaApiPath(path, scope);
+}
+
+/**
+ * The server URL a direct transport can hand a video or audio element, which
+ * streams and range-seeks it instead of holding the whole file in a Blob. Null
+ * over relay, for images (SVG sizing and image actions read their bytes), and
+ * when a media source supplies the bytes itself.
+ */
+export function directLocalPlayerUrl(
+  path: string,
+  mediaType: LocalResourceMediaType,
+  mediaSource: LocalMediaSource | undefined,
+  transport: SourceTransport,
+  scope?: LocalFileScope,
+): string | null {
+  if (
+    mediaType === "image" ||
+    !transport.capabilities.sameOriginUrls ||
+    mediaSource?.fetchBlob
+  ) {
+    return null;
+  }
+  return buildMediaApiPath(path, mediaSource, scope);
+}
+
+export async function fetchLocalMediaBlob(
+  path: string,
+  mediaSource: LocalMediaSource | undefined,
+  purpose: "inline" | "modal",
+  transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
+  scope?: LocalFileScope,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const apiPath = buildMediaApiPath(path, mediaSource, scope);
+  if (!apiPath) {
+    throw new Error("Media is outside this view");
+  }
+  if (!mediaSource?.fetchBlob)
+    return fetchMediaBlob(apiPath, transport, signal);
+  return signal
+    ? mediaSource.fetchBlob(path, apiPath, purpose, signal)
+    : mediaSource.fetchBlob(path, apiPath, purpose);
+}

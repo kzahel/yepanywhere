@@ -36,9 +36,9 @@ import { FileViewerModal } from "../FilePathLink";
 import {
   LocalFileModal,
   LocalMediaModal,
-  useLocalMediaInlinePreviews,
   useLocalResourceClick,
 } from "../LocalMediaModal";
+import { useLocalMediaInlinePreviews } from "../localMediaInlinePreviews";
 import { IconButton, Button } from "../ui/Button";
 import { renderFixedFontMath } from "../ui/FixedFontMathToggle";
 import { RenderModeGlyph } from "../ui/RenderModeGlyph";

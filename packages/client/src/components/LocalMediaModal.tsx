@@ -12,7 +12,6 @@ import {
 import {
   type MouseEvent,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -25,7 +24,6 @@ import { projectRawFileApiPath } from "../api/fileClient";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import { useInlineMedia } from "../hooks/useInlineMedia";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useMediaSlideLoader } from "../hooks/useMediaSlideLoader";
 import { mediaSlideKey, type MediaSlideRequest } from "../lib/mediaSlideCache";
@@ -49,8 +47,15 @@ import {
   requireRenderedFileClipboardPayload,
   requireRenderedHtmlClipboardPayload,
 } from "../lib/renderedFileClipboard";
-import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
-import { fetchMediaBlob } from "../lib/fetchMediaBlob";
+import {
+  buildMediaApiPath,
+  directLocalPlayerUrl,
+  fetchLocalMediaBlob,
+  isLocalMediaType,
+  localFileDoor,
+  localMediaApiPath,
+  type LocalMediaSource,
+} from "../lib/localMediaSource";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import {
   clearSessionViewer,
@@ -72,10 +77,6 @@ import {
   isTextContentType,
   readBlobText,
 } from "../lib/localResourceContentTypes";
-import {
-  describeImageSizing,
-  type ImageSizing,
-} from "../lib/vectorImageSizing";
 import {
   FilePathContextMenu,
   ResourceContextMenu,
@@ -102,16 +103,6 @@ import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";
 import { useSessionAppPublicHref } from "./SessionAppLinks";
-
-export interface LocalMediaSource {
-  buildApiPath?: (path: string) => string | null;
-  fetchBlob?: (
-    path: string,
-    apiPath: string,
-    purpose: "inline" | "modal",
-    signal?: AbortSignal,
-  ) => Promise<Blob>;
-}
 
 export interface MediaSlideTarget {
   path: string;
@@ -246,20 +237,12 @@ function normalizeResourceForProjectContext(
   };
 }
 
-export { useLocalFileScope, type LocalFileScope };
-
-function localFileDoor(
-  kind: "local-image" | "local-file",
-  scope: LocalFileScope | undefined,
-): string {
-  return scope
-    ? `/api/sessions/${encodeURIComponent(scope.sessionId)}/${kind}`
-    : `/api/${kind}`;
-}
-
-function localMediaApiPath(path: string, scope?: LocalFileScope): string {
-  return `${localFileDoor("local-image", scope)}?path=${encodeURIComponent(path)}`;
-}
+export {
+  fetchLocalMediaBlob,
+  type LocalFileScope,
+  type LocalMediaSource,
+  useLocalFileScope,
+};
 
 function localResourceApiPath(
   resource: LocalResourceRef,
@@ -294,62 +277,6 @@ function localResourceApiPath(
   return `${localFileDoor("local-file", scope)}?${params.toString()}`;
 }
 
-function isLocalMediaType(
-  value: string | null,
-): value is LocalResourceMediaType {
-  return value === "image" || value === "video" || value === "audio";
-}
-
-function buildMediaApiPath(
-  path: string,
-  mediaSource?: LocalMediaSource,
-  scope?: LocalFileScope,
-): string | null {
-  return mediaSource?.buildApiPath?.(path) ?? localMediaApiPath(path, scope);
-}
-
-/**
- * The server URL a direct transport can hand a video or audio element, which
- * streams and range-seeks it instead of holding the whole file in a Blob. Null
- * over relay, for images (SVG sizing and image actions read their bytes), and
- * when a media source supplies the bytes itself.
- */
-function directLocalPlayerUrl(
-  path: string,
-  mediaType: LocalResourceMediaType,
-  mediaSource: LocalMediaSource | undefined,
-  transport: SourceTransport,
-  scope?: LocalFileScope,
-): string | null {
-  if (
-    mediaType === "image" ||
-    !transport.capabilities.sameOriginUrls ||
-    mediaSource?.fetchBlob
-  ) {
-    return null;
-  }
-  return buildMediaApiPath(path, mediaSource, scope);
-}
-
-export async function fetchLocalMediaBlob(
-  path: string,
-  mediaSource: LocalMediaSource | undefined,
-  purpose: "inline" | "modal",
-  transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
-  scope?: LocalFileScope,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  const apiPath = buildMediaApiPath(path, mediaSource, scope);
-  if (!apiPath) {
-    throw new Error("Media is outside this view");
-  }
-  if (!mediaSource?.fetchBlob)
-    return fetchMediaBlob(apiPath, transport, signal);
-  return signal
-    ? mediaSource.fetchBlob(path, apiPath, purpose, signal)
-    : mediaSource.fetchBlob(path, apiPath, purpose);
-}
-
 function mediaSlideRequest(
   { path, mediaSource }: MediaSlideTarget,
   mediaType: LocalResourceMediaType,
@@ -382,70 +309,6 @@ async function fetchLocalResourceBlob(
   transport: SourceTransport,
 ): Promise<Blob> {
   return transport.fetchBlob(toSourceTransportApiPath(apiPath));
-}
-
-/**
- * The inline preview nodes are built imperatively, so their module classes are
- * resolved once into a finite map instead of being looked up by computed key.
- */
-const inlinePreviewClass = {
-  error: styles.inlineError ?? "",
-  frame: styles.inlineFrame ?? "",
-  frameVector: styles.inlineFrameVector ?? "",
-  image: styles.inlineImage ?? "",
-  imageButton: styles.inlineImageButton ?? "",
-  loading: styles.inlineLoading ?? "",
-  player: styles.inlinePlayer ?? "",
-} as const;
-
-function renderInlinePreview(
-  target: HTMLElement,
-  path: string,
-  mediaType: LocalResourceMediaType,
-  url: string,
-  sizing: ImageSizing,
-) {
-  const frame = document.createElement("span");
-  frame.className =
-    sizing === "vector-unsized"
-      ? `${inlinePreviewClass.frame} ${inlinePreviewClass.frameVector}`
-      : inlinePreviewClass.frame;
-
-  if (mediaType === "video") {
-    const video = document.createElement("video");
-    video.controls = true;
-    video.muted = true;
-    video.className = inlinePreviewClass.player;
-    // A server URL is read on demand; fetch only what the poster frame needs
-    // until the reader plays it.
-    video.preload = "metadata";
-    video.src = url;
-    frame.append(video);
-  } else if (mediaType === "audio") {
-    const audio = document.createElement("audio");
-    audio.controls = true;
-    audio.className = inlinePreviewClass.player;
-    audio.preload = "metadata";
-    audio.src = url;
-    frame.append(audio);
-  } else {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = inlinePreviewClass.imageButton;
-    button.title = `Open ${getFileName(path)}`;
-    button.setAttribute("aria-label", `Open ${getFileName(path)}`);
-    button.dataset.localMediaPreviewTrigger = "true";
-
-    const image = document.createElement("img");
-    image.className = inlinePreviewClass.image;
-    image.src = url;
-    image.alt = getFileName(path);
-    button.append(image);
-
-    frame.append(button);
-  }
-
-  target.replaceChildren(frame);
 }
 
 export function LocalMediaModal(props: LocalMediaModalProps) {
@@ -1579,208 +1442,4 @@ export function useLocalResourceClick(
  */
 export function useLocalMediaClick() {
   return useLocalResourceClick();
-}
-
-export function useLocalMediaInlinePreviews(
-  rootRef: RefObject<HTMLElement | null>,
-  refreshKey?: unknown,
-  mediaSource?: LocalMediaSource,
-  options: { suppressAutomaticImages?: boolean } = {},
-) {
-  const { inlineMediaExpandedByDefault } = useInlineMedia();
-  const transport = useCurrentSourceRuntime().transport;
-  const fileScope = useLocalFileScope();
-
-  useEffect(() => {
-    void refreshKey;
-    const root = rootRef.current;
-    if (!root) return;
-    const objectUrls = new Set<string>();
-    const loadedMedia = new Map<string, { url: string; sizing: ImageSizing }>();
-    const pendingMedia = new Map<
-      string,
-      Promise<{ url: string; sizing: ImageSizing }>
-    >();
-    let disposed = false;
-
-    const getInlineMediaType = (element: HTMLElement) => {
-      const mediaType = element.getAttribute("data-media-type");
-      return isLocalMediaType(mediaType) ? mediaType : "image";
-    };
-
-    const setToggleExpanded = (
-      toggle: HTMLButtonElement,
-      expanded: boolean,
-      mediaType: LocalResourceMediaType,
-    ) => {
-      toggle.dataset.expanded = String(expanded);
-      toggle.setAttribute("aria-expanded", String(expanded));
-      toggle.setAttribute(
-        "aria-label",
-        `${expanded ? "Collapse" : "Expand"} ${mediaType}`,
-      );
-      toggle.title = expanded
-        ? "Collapse inline preview"
-        : "Expand inline preview";
-      toggle.textContent = expanded ? "-" : "+";
-    };
-
-    const getPreviewForToggle = (
-      toggle: HTMLButtonElement,
-    ): HTMLElement | null => {
-      const preview =
-        toggle.closest(".local-media-link-group")?.nextElementSibling ?? null;
-      return preview instanceof HTMLElement &&
-        preview.classList.contains("local-media-inline-preview")
-        ? preview
-        : null;
-    };
-
-    const syncDefaultExpansion = () => {
-      const toggles = root.querySelectorAll<HTMLButtonElement>(
-        "button.local-media-inline-toggle",
-      );
-      for (const toggle of toggles) {
-        if (toggle.dataset.userToggled === "true") continue;
-        const mediaType = getInlineMediaType(toggle);
-        const defaultExpanded =
-          options.suppressAutomaticImages && mediaType === "image"
-            ? false
-            : inlineMediaExpandedByDefault;
-        if (toggle.dataset.defaultExpanded === String(defaultExpanded)) {
-          continue;
-        }
-
-        setToggleExpanded(toggle, defaultExpanded, mediaType);
-        toggle.dataset.defaultExpanded = String(defaultExpanded);
-
-        const preview = getPreviewForToggle(toggle);
-        if (preview && preview.dataset.userToggled !== "true") {
-          preview.setAttribute("data-expanded", String(defaultExpanded));
-          preview.dataset.defaultExpanded = String(defaultExpanded);
-        }
-      }
-    };
-
-    const loadMedia = (
-      path: string,
-      mediaType: LocalResourceMediaType,
-    ): Promise<{ url: string; sizing: ImageSizing }> => {
-      const cacheKey = `${mediaType}\0${path}`;
-      const loaded = loadedMedia.get(cacheKey);
-      if (loaded) return Promise.resolve(loaded);
-
-      const pending = pendingMedia.get(cacheKey);
-      if (pending) return pending;
-
-      const directUrl = directLocalPlayerUrl(
-        path,
-        mediaType,
-        mediaSource,
-        transport,
-        fileScope,
-      );
-      if (directUrl) {
-        const media = { url: directUrl, sizing: "raster" as const };
-        loadedMedia.set(cacheKey, media);
-        return Promise.resolve(media);
-      }
-
-      const request = fetchLocalMediaBlob(
-        path,
-        mediaSource,
-        "inline",
-        transport,
-        fileScope,
-      )
-        .then(async (blob) => {
-          const objectUrl = URL.createObjectURL(blob);
-          objectUrls.add(objectUrl);
-          const sizing = await describeImageSizing(blob, path);
-          const media = { url: objectUrl, sizing };
-          if (disposed) {
-            objectUrls.delete(objectUrl);
-            URL.revokeObjectURL(objectUrl);
-          } else {
-            loadedMedia.set(cacheKey, media);
-          }
-          return media;
-        })
-        .finally(() => pendingMedia.delete(cacheKey));
-      pendingMedia.set(cacheKey, request);
-      return request;
-    };
-
-    const refresh = () => {
-      syncDefaultExpansion();
-      const elements = Array.from(
-        root.querySelectorAll<HTMLElement>(".local-media-inline-preview"),
-      );
-      for (const element of elements) {
-        if (element.getAttribute("data-expanded") === "false") continue;
-        if (element.dataset.inlineMounted === "true") continue;
-        const path = element.getAttribute("data-media-path");
-        if (!path) continue;
-        const mediaType = getInlineMediaType(element);
-        element.dataset.inlineMounted = "true";
-        element.replaceChildren();
-
-        const cacheKey = `${mediaType}\0${path}`;
-        const loaded = loadedMedia.get(cacheKey);
-        if (loaded) {
-          renderInlinePreview(
-            element,
-            path,
-            mediaType,
-            loaded.url,
-            loaded.sizing,
-          );
-          continue;
-        }
-
-        const loading = document.createElement("span");
-        loading.className = inlinePreviewClass.loading;
-        loading.textContent = "Loading...";
-        element.append(loading);
-
-        loadMedia(path, mediaType)
-          .then(({ url, sizing }) => {
-            if (disposed || !element.isConnected) return;
-            renderInlinePreview(element, path, mediaType, url, sizing);
-          })
-          .catch((err) => {
-            if (disposed || !element.isConnected) return;
-            const error = document.createElement("span");
-            error.className = inlinePreviewClass.error;
-            error.textContent =
-              err instanceof Error ? err.message : "Failed to load media";
-            element.replaceChildren(error);
-          });
-      }
-    };
-
-    refresh();
-    const observer = new MutationObserver(refresh);
-    observer.observe(root, {
-      attributeFilter: ["data-expanded"],
-      attributes: true,
-      childList: true,
-      subtree: true,
-    });
-    return () => {
-      disposed = true;
-      observer.disconnect();
-      for (const url of objectUrls) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [
-    inlineMediaExpandedByDefault,
-    rootRef,
-    refreshKey,
-    mediaSource,
-    options.suppressAutomaticImages,
-    transport,
-    fileScope,
-  ]);
 }

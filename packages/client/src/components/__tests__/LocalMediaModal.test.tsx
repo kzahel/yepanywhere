@@ -22,8 +22,8 @@ import {
   LocalFileModal,
   LocalMediaModal,
   type LocalMediaSource,
-  useLocalMediaInlinePreviews,
 } from "../LocalMediaModal";
+import { useLocalMediaInlinePreviews } from "../localMediaInlinePreviews";
 import { SessionViewerProvider } from "../SessionManagedViewer";
 
 const originalCreateObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
