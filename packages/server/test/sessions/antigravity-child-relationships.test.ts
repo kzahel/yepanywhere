@@ -1052,7 +1052,15 @@ describe("Antigravity durable child relationships", () => {
       f.onError.mockImplementation(reject);
     });
 
+    // The service releases an observation once its acquisition has read,
+    // rechecked and committed, so this records finished acquisitions.
+    const settled: string[] = [];
     for (const { native, source } of observed) {
+      const release = source.releaseObservation!;
+      source.releaseObservation = () => {
+        release();
+        settled.push(native.id);
+      };
       const original = source.handleFileChange!;
       source.handleFileChange = async (event) => {
         try {
@@ -1111,6 +1119,7 @@ describe("Antigravity durable child relationships", () => {
         done = resolve;
       });
       snapshotSpy.mockClear();
+      settled.length = 0;
       const reparentCommits = new Set<string>();
       f.onCommit.mockImplementation((sessionId) => {
         reparentCommits.add(sessionId);
@@ -1130,15 +1139,18 @@ describe("Antigravity durable child relationships", () => {
         timestamp: "2026-11-21T17:21:00.000Z",
       });
       await finished;
+      // Whichever parent commits first reports both, so commit callbacks alone
+      // can arrive before the other parent's own isCurrent read.
       await f.wait(
         () =>
-          reparentCommits.has(`public-${PARENT_ID}`) &&
-          reparentCommits.has(`public-${targetParentId}`) &&
+          settled.includes(PARENT_ID) &&
+          settled.includes(targetParentId) &&
           f.service.accepted(f.parent, "public-parent")?.length === 1 &&
           f.service
             .accepted(targetNative, `public-${targetParentId}`)
             ?.some((c) => c.id === CHILD_ID) === true,
       );
+      expect([...settled].sort()).toEqual([PARENT_ID, targetParentId].sort());
       expect(snapshotSpy).toHaveBeenCalledTimes(5);
       expect([...reparentCommits].sort()).toEqual(
         [`public-${PARENT_ID}`, `public-${targetParentId}`].sort(),
