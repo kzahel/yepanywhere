@@ -213,6 +213,7 @@ export class SecureConnection implements Connection {
    * handled first and fail the sequence check.
    */
   private inboundQueue: Promise<void> = Promise.resolve();
+  private closingQueue: Promise<void> | null = null;
   private pendingResumeClientNonce: string | null = null;
   private pendingResumeServerNonce: string | null = null;
   private minimumResumeProtocolVersion: number | null = null;
@@ -437,13 +438,7 @@ export class SecureConnection implements Connection {
 
       const ws = this.ws;
 
-      ws.onerror = (event) => {
-        console.error("[SecureConnection] Error:", event);
-      };
-
-      ws.onclose = (event) => {
-        this.handleSocketClose(event, authRejectHandler);
-      };
+      this.bindSocketLifecycle(ws, authRejectHandler);
 
       ws.onmessage = (event) => {
         armResumeTimeout();
@@ -1008,6 +1003,7 @@ export class SecureConnection implements Connection {
    * Ensure connection is authenticated, reconnecting if necessary.
    */
   private async ensureConnected(): Promise<void> {
+    if (this.closingQueue) await this.closingQueue;
     if (
       this.ws?.readyState === WEBSOCKET_OPEN_STATE &&
       this.connectionState === "authenticated"
@@ -1019,24 +1015,41 @@ export class SecureConnection implements Connection {
       return this.connectionPromise;
     }
 
-    this.connectionPromise = this.connectAndAuthenticate();
+    const attempt = this.connectAndAuthenticate();
+    this.connectionPromise = attempt;
     try {
-      await this.connectionPromise;
+      await attempt;
     } finally {
-      this.connectionPromise = null;
+      if (this.connectionPromise === attempt) this.connectionPromise = null;
     }
   }
 
-  /**
-   * Handle WebSocket close events. Extracted to avoid duplication across
-   * connectAndAuthenticate, resumeOnExistingSocket, and authenticateOnExistingSocket.
-   */
-  private handleSocketClose(
-    event: CloseEvent,
-    authRejectHandler?: (err: Error) => void,
+  private bindSocketLifecycle(
+    ws: SecureConnectionSocket,
+    reject: (error: Error) => void,
   ): void {
+    ws.onerror = (event) => console.error("[SecureConnection] Error:", event);
+    ws.onclose = (event) => void this.handleSocketClose(ws, event, reject);
+  }
+
+  private async handleSocketClose(
+    ws: SecureConnectionSocket,
+    event: CloseEvent,
+    reject: (error: Error) => void,
+  ): Promise<void> {
+    const closeError = new WebSocketCloseError(event.code, event.reason);
+    if (this.ws !== ws) return reject(closeError);
     console.log("[SecureConnection] Closed:", event.code, event.reason);
     const wasAuthenticated = this.connectionState === "authenticated";
+    const key = this.sessionKey;
+    if (wasAuthenticated && key) {
+      // The socket is already closed for writes. Finish handling frames it delivered.
+      ws.onclose = null;
+      ws.onmessage = null;
+      this.closingQueue = this.inboundQueue;
+      await this.closingQueue;
+      if (this.ws !== ws || this.sessionKey !== key) return reject(closeError);
+    }
     this.ws = null;
     this.sessionKey = null;
     this.srpSession = null;
@@ -1044,18 +1057,16 @@ export class SecureConnection implements Connection {
     this.pendingResumeServerNonce = null;
     this.resetSequenceState();
 
-    const closeError = new WebSocketCloseError(event.code, event.reason);
-
+    this.protocol.rejectAllPending(closeError);
     if (!wasAuthenticated) {
       this.connectionState = "failed";
-      authRejectHandler?.(closeError);
+      reject(closeError);
     } else {
       this.connectionState = "disconnected";
       this.connectionManager?.handleClose(closeError);
       this.onDisconnect?.(closeError);
     }
 
-    this.protocol.rejectAllPending(closeError);
     this.protocol.notifySubscriptionsClosed(closeError);
   }
 
@@ -1204,13 +1215,7 @@ export class SecureConnection implements Connection {
         }
       };
 
-      ws.onerror = (event) => {
-        console.error("[SecureConnection] Error:", event);
-      };
-
-      ws.onclose = (event) => {
-        this.handleSocketClose(event, authRejectHandler);
-      };
+      this.bindSocketLifecycle(ws, authRejectHandler);
 
       ws.onmessage = async (event) => {
         if (
@@ -1650,6 +1655,7 @@ export class SecureConnection implements Connection {
     this.lastInboundSeq = null;
     this.inboundChunks.reset();
     this.inboundQueue = Promise.resolve();
+    this.closingQueue = null;
   }
 
   /**
@@ -1871,7 +1877,7 @@ export class SecureConnection implements Connection {
     );
 
     const activeConnectionAttempt = this.connectionPromise;
-    if (activeConnectionAttempt) {
+    if (activeConnectionAttempt && !this.closingQueue) {
       // A lazy fetch/subscribe recovery is already rebuilding the same secure
       // transport. Let it finish so forceReconnect does not orphan its promise.
       try {
@@ -1969,13 +1975,7 @@ export class SecureConnection implements Connection {
 
       const ws = this.ws;
 
-      ws.onerror = (event) => {
-        console.error("[SecureConnection] Error:", event);
-      };
-
-      ws.onclose = (event) => {
-        this.handleSocketClose(event, authRejectHandler);
-      };
+      this.bindSocketLifecycle(ws, authRejectHandler);
 
       ws.onmessage = async (event) => {
         if (this.connectionState === "srp_hello_sent") {

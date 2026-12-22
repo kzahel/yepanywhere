@@ -20,6 +20,8 @@ import {
   encryptToBinaryEnvelope,
 } from "../nacl-wrapper";
 
+import { ScriptedResumeSocket, resumeSession } from "./ScriptedResumeSocket";
+
 const KEY = new Uint8Array(32).fill(7);
 const OTHER_KEY = new Uint8Array(32).fill(8);
 const REQUEST_ID = "3f1b2a4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
@@ -189,6 +191,14 @@ describe("secure transport crypto worker", () => {
           : payload[0];
       }),
     ).toEqual([12, 0, 1, 2]);
+
+    client.setKey(OTHER_KEY);
+    await client.send(socket, JSON_PAYLOAD);
+    expect(ScriptedWorker.latest).not.toBe(worker);
+    expect(decryptBinaryEnvelopeRaw(frames.at(-1)!, OTHER_KEY)?.format).toBe(
+      BinaryFormat.JSON,
+    );
+    client.setKey(null);
   });
 
   it("handles incoming chunks and control frames in arrival order", async () => {
@@ -244,6 +254,61 @@ describe("secure transport crypto worker", () => {
     expect(socket.close).not.toHaveBeenCalled();
     conn.close();
   });
+
+  it.each([false, true])(
+    "handles a remote close with a paused worker (force reconnect: %s)",
+    async (forceReconnect) => {
+      const socket = new ScriptedResumeSocket();
+      const nextSocket = new ScriptedResumeSocket();
+      const openSocket = vi.fn(async () => nextSocket);
+      const onDisconnect = vi.fn();
+      const conn = await SecureConnection.forResumeOnlyWithSocket(
+        socket,
+        resumeSession,
+        { onDisconnect },
+        { relayUrl: "ws://relay", relayUsername: "test-host", openSocket },
+      );
+      const worker = ScriptedWorker.latest!;
+      const receive = socket.onmessage;
+      const socketClosed = new Promise<void>((resolve) => {
+        socket.onmessage = (event) => {
+          worker.paused = true;
+          receive?.(event);
+          queueMicrotask(() => {
+            socket.close(4004, "Security client revoked");
+            resolve();
+          });
+        };
+      });
+
+      const response = conn.fetch("/api/test", { method: "DELETE" });
+      void response.catch(() => undefined);
+      await socketClosed;
+      expect(() => conn.sendMessage({ type: "ping", id: "closed" })).toThrow(
+        "WebSocket not connected",
+      );
+      const decrypt = worker.requests.find(
+        (request) => request.type === "decrypt",
+      );
+      expect(decrypt).toBeDefined();
+
+      if (forceReconnect) {
+        await conn.forceReconnect();
+        await expect(response).rejects.toThrow(/reconnect/i);
+        expect(openSocket).toHaveBeenCalledOnce();
+        expect(onDisconnect).not.toHaveBeenCalled();
+        await expect(conn.fetch("/api/test")).resolves.toEqual({
+          authenticated: true,
+        });
+        conn.close();
+      } else {
+        worker.resume(decrypt!);
+        await expect(response).resolves.toEqual({ authenticated: true });
+        expect(onDisconnect).toHaveBeenCalledOnce();
+      }
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    },
+  );
 
   it("assigns consecutive sequences and drops pending sends when the connection closes", async () => {
     const conn = new SecureConnection("ws://localhost", "user", "password");

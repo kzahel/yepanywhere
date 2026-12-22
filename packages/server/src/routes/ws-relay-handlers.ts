@@ -587,10 +587,10 @@ export function handleResponseStreamCancel(
   id: string,
 ): void {
   const stream = connState.responseStreams.get(id);
-  if (stream) {
-    cancelResponseStream(stream);
-    if (stream.connectionWindow) wakeNativeResponseStreams(connState);
-  }
+  if (!stream) return;
+  cancelResponseStream(stream);
+  if (stream.connectionWindow) wakeNativeResponseStreams(connState);
+  else connState.outbound?.dropChunks(id);
 }
 
 function sendBinaryMessage(
@@ -1160,7 +1160,8 @@ async function streamRelayResponse(
             connState,
             stream,
             piece.byteLength,
-          ))
+          )) ||
+          (stream.cancelled && !connectionWindow)
         ) {
           break reading;
         }
@@ -1181,17 +1182,13 @@ async function streamRelayResponse(
     );
   } finally {
     stream.ended = true;
-    if (connectionWindow) wakeNativeResponseStreams(connState);
-    if (
-      !connectionWindow ||
-      stream.ackedBytes === stream.sentBytes ||
-      connState.cleanupStarted
-    ) {
-      connState.responseStreams.delete(id);
-    } else {
-      // Completed/cancelled data may still be queued in the relay. Only receipt
-      // releases its credit; expiry closes the connection rather than guessing.
-      armResponseReceiptDeadline(stream);
+    if (connectionWindow) {
+      wakeNativeResponseStreams(connState);
+      if (stream.ackedBytes === stream.sentBytes || connState.cleanupStarted) {
+        connState.responseStreams.delete(id);
+      } else {
+        armResponseReceiptDeadline(stream);
+      }
     }
     if (!completed) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
@@ -1199,6 +1196,7 @@ async function streamRelayResponse(
 
   if (!stream.cancelled || connectionWindow)
     await connState.outbound?.waitForChunks(id);
+  if (!connectionWindow) connState.responseStreams.delete(id);
   if (!connState.cleanupStarted && (!stream.cancelled || connectionWindow)) {
     send(
       { type: "response_stream_end", id, ...(error ? { error } : {}) },
@@ -1333,6 +1331,8 @@ export async function handleRequest(
       responseFrameMode.kind === "srp_encrypted" && !!send.sendResponseChunk,
     );
     const runAfterResponseTasks = async (): Promise<void> => {
+      if (closeAfterResponse || afterResponseTasks.length)
+        await connState.outbound?.waitForControl();
       for (const task of afterResponseTasks) {
         try {
           await task();

@@ -1,10 +1,19 @@
-import { BinaryFormat, decodeResponseChunkPayload } from "@yep-anywhere/shared";
+import type { HttpBindings } from "@hono/node-server";
+import {
+  BinaryFormat,
+  RELAY_RESPONSE_STREAM_CHUNK_BYTES,
+  decodeResponseChunkPayload,
+} from "@yep-anywhere/shared";
+import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decryptBinaryEnvelopeRaw } from "../../src/crypto/index.js";
+import { getAuthenticatedSrpTransport } from "../../src/middleware/authenticated-transport.js";
 import {
   cleanupConnectionState,
   createConnectionState,
   createSendFn,
+  handleRequest,
+  handleResponseStreamCancel,
 } from "../../src/routes/ws-relay-handlers.js";
 
 const REQUEST_ID = "3f1b2a4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
@@ -114,6 +123,117 @@ describe("relay outbound frame priority", () => {
     await vi.runAllTimersAsync();
     expect(chunk(3)).toBe(false);
     expect(wire).toHaveLength(2);
+  });
+
+  it.each(["closeAfterResponse", "deferAfterResponse"] as const)(
+    "emits a backpressured response before %s closes the socket",
+    async (closeMode) => {
+      vi.useFakeTimers();
+      const { send, socket, state, wire, setBufferedAmount } = setup();
+      state.username = "reader";
+      state.sessionId = "session";
+      state.transportNonce = "nonce";
+      state.authenticationMethod = "srp-resume";
+      setBufferedAmount(256 * 1024);
+
+      const app = new Hono<{ Bindings: HttpBindings }>();
+      app.delete("/api/revoke", (c) => {
+        const transport = getAuthenticatedSrpTransport(c.env)!;
+        if (closeMode === "deferAfterResponse") {
+          transport.deferAfterResponse(transport.closeConnection);
+        } else {
+          transport.closeAfterResponse();
+        }
+        return c.json({ revoked: true });
+      });
+      const close = vi.spyOn(socket, "close");
+      const request = handleRequest(
+        {
+          type: "request",
+          id: REQUEST_ID,
+          method: "DELETE",
+          path: "/api/revoke",
+        },
+        send,
+        socket,
+        app,
+        "http://localhost",
+        state,
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      expect(wire).toEqual([]);
+      expect(close).not.toHaveBeenCalled();
+
+      setBufferedAmount(0);
+      await vi.runAllTimersAsync();
+      await request;
+      expect(wire).toEqual([{ seq: 0, value: REQUEST_ID }]);
+      expect(close).toHaveBeenCalledOnce();
+      expect(state.cleanupStarted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("bounds a stalled control drain and clears its deadline on close", async () => {
+    vi.useFakeTimers();
+    const { send, state, wire, setBufferedAmount } = setup();
+    setBufferedAmount(256 * 1024);
+    send({ type: "pong", id: "blocked" });
+    const settled = vi.fn();
+    const timedOut = state.outbound!.waitForControl(500).then(settled);
+
+    await vi.advanceTimersByTimeAsync(499);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await timedOut;
+    expect(settled).toHaveBeenCalledOnce();
+    expect(wire).toEqual([]);
+
+    const interrupted = state.outbound!.waitForControl(500);
+    cleanupConnectionState(state);
+    await interrupted;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drops queued browser response chunks even after the body has been read", async () => {
+    vi.useFakeTimers();
+    const { send, socket, state, wire, setBufferedAmount } = setup();
+    setBufferedAmount(256 * 1024);
+    const size = 2 * RELAY_RESPONSE_STREAM_CHUNK_BYTES;
+    const app = new Hono<{ Bindings: HttpBindings }>();
+    app.get(
+      "/api/file",
+      () =>
+        new Response(new Uint8Array(size), {
+          headers: { "Content-Type": "video/mp4" },
+        }),
+    );
+    const request = handleRequest(
+      {
+        type: "request",
+        id: REQUEST_ID,
+        method: "GET",
+        path: "/api/file",
+        stream: true,
+      },
+      send,
+      socket,
+      app,
+      "http://localhost",
+      state,
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.responseStreams.get(REQUEST_ID)).toMatchObject({
+      ended: true,
+      sentBytes: size,
+    });
+    handleResponseStreamCancel(state, REQUEST_ID);
+
+    setBufferedAmount(0);
+    await vi.runAllTimersAsync();
+    await request;
+    expect(wire).toEqual([{ seq: 0, value: REQUEST_ID }]);
+    expect(state.responseStreams.size).toBe(0);
   });
 
   it("returns false and releases the socket when an immediate chunk send fails", () => {

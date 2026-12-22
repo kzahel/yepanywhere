@@ -98,7 +98,8 @@ limit.
   error; a client that hears nothing fails the body and cancels.
 - **Cancellation.** A reader that cancels, or a request abandoned before its
   stream starts, sends `response_stream_cancel`, and the server stops reading
-  the file. Closing the connection releases every stream.
+  the file. For browser streams the server also drops body chunks still
+  queued for that request. Closing the connection releases every stream.
 - **Failure after the start.** The status has already been delivered, so a
   read failure arrives as `response_stream_end` with `error`, and the
   client's body read rejects with it.
@@ -110,12 +111,17 @@ The server lets interactive messages and JSON responses pass queued media
 chunks. It sequences encrypted frames in send order and sends each stream's
 end marker after that stream's last chunk. When the WebSocket has buffered
 256 KiB or more, queued frames wait for capacity. Connection teardown
-discards any frames that are still queued.
+discards any frames that are still queued. When a response triggers
+connection closure or deferred revocation, the server gives queued control
+frames up to 750 ms to reach the socket before it proceeds.
 
 Browser clients process authenticated envelopes in a dedicated Web Worker
 when available and fall back to the same synchronous crypto when worker
 startup or delivery fails. Decrypted frames are applied in arrival order,
 and queued sends are scoped to the authenticated socket that accepted them.
+A remote socket close lets already delivered frames finish processing before
+pending requests are rejected. A local close or forced reconnect discards
+that work immediately.
 
 Native beta peers select `stream: "connection"` instead of `true`. This is a
 coordinated native/server update without an echo negotiation or old-beta mode.

@@ -1,5 +1,6 @@
 const BUFFERED_HIGH_WATER_BYTES = 256 * 1024;
 const BACKPRESSURE_RECHECK_MS = 8;
+const CONTROL_DRAIN_TIMEOUT_MS = 750;
 
 type Emit = () => void;
 
@@ -17,7 +18,8 @@ type SocketState = {
 /** Owns queued frames and flush scheduling for one socket. */
 export class RelayOutboundScheduler {
   private readonly control: Emit[] = [];
-  private readonly bulk: BulkFrame[] = [];
+  private bulk: BulkFrame[] = [];
+  private readonly controlWaiters = new Set<() => void>();
   private readonly lastChunk = new Map<string, BulkFrame>();
   private cancelFlush: (() => void) | null = null;
   private closed = false;
@@ -43,6 +45,29 @@ export class RelayOutboundScheduler {
     return this.isOpen();
   }
 
+  dropChunks(requestId: string): void {
+    if (!this.lastChunk.has(requestId)) return;
+    this.lastChunk.delete(requestId);
+    this.bulk = this.bulk.filter((frame) => {
+      if (frame.requestId !== requestId) return true;
+      frame.drained?.();
+      return false;
+    });
+  }
+
+  waitForControl(timeoutMs = CONTROL_DRAIN_TIMEOUT_MS): Promise<void> {
+    if (!this.control.length) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(deadline);
+        this.controlWaiters.delete(finish);
+        resolve();
+      };
+      const deadline = setTimeout(finish, timeoutMs);
+      this.controlWaiters.add(finish);
+    });
+  }
+
   waitForChunks(requestId: string): Promise<void> | undefined {
     const tail = this.lastChunk.get(requestId);
     if (!tail) return undefined;
@@ -56,6 +81,7 @@ export class RelayOutboundScheduler {
     this.cancelFlush?.();
     this.cancelFlush = null;
     this.control.length = 0;
+    this.resolveControlWaiters();
     for (const frame of this.bulk) frame.drained?.();
     this.bulk.length = 0;
     this.lastChunk.clear();
@@ -85,6 +111,11 @@ export class RelayOutboundScheduler {
     while (this.control.length && this.isOpen() && !this.isBackpressured()) {
       this.emit(this.control.shift()!);
     }
+    if (!this.control.length) this.resolveControlWaiters();
+  }
+
+  private resolveControlWaiters(): void {
+    for (const finish of this.controlWaiters) finish();
   }
 
   private flush(): void {

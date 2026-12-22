@@ -33,6 +33,7 @@ export class CryptoWorkerClient {
 
   setKey(key: Uint8Array | null): void {
     this.sessionKey = key?.slice() ?? null;
+    this.workerFailed = false;
     this.outbound = null;
     this.pendingBinaryBytes = 0;
     const worker = this.worker;
