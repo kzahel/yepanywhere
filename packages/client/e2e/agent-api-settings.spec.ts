@@ -1,10 +1,14 @@
 import { expect, test } from "./fixtures.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test("agent API discovery previews its bootstrap and acknowledges typing during a settings reply", async ({
   page,
   baseURL,
-}) => {
+}, testInfo) => {
   let enabled = false;
   let management = false;
   let release = () => {};
@@ -52,23 +56,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
     await toggleControl.click();
     const search = page.getByRole("searchbox", { name: "Search settings" });
     await search.focus();
-    await search.evaluate((element) => {
-      const input = element as HTMLInputElement;
-      (window as unknown as { apiTyping: number[] }).apiTyping = [];
-      input.addEventListener("keydown", () => {
-        const start = performance.now();
-        input.addEventListener(
-          "input",
-          () =>
-            requestAnimationFrame(() => {
-              (window as unknown as { apiTyping: number[] }).apiTyping.push(
-                performance.now() - start,
-              );
-            }),
-          { once: true },
-        );
-      });
-    });
+    const attachTypingDiagnostics = await startTypingDiagnostics(search);
     let typed = "";
     for (const character of "Agent API discovery") {
       typed += character;
@@ -77,17 +65,38 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
       await expect(search).toHaveValue(typed, { timeout: 100 });
     }
     await expect(toggle).toBeChecked();
+    const readSamples = () =>
+      search.evaluate(
+        (element) =>
+          (
+            element as HTMLInputElement & {
+              typingDiagnostics: {
+                keys: { secondFrameMs?: number; retained?: boolean }[];
+              };
+            }
+          ).typingDiagnostics.keys,
+      );
     await expect
-      .poll(() =>
-        page.evaluate(
-          () => (window as unknown as { apiTyping: number[] }).apiTyping.length,
-        ),
+      .poll(
+        async () =>
+          (await readSamples()).filter(
+            (sample) => sample.secondFrameMs !== undefined,
+          ).length,
       )
       .toBe(typed.length);
-    const times = await page.evaluate(
-      () => (window as unknown as { apiTyping: number[] }).apiTyping,
+    const samples = await readSamples();
+    const maxMs = Math.max(
+      ...samples.map((sample) => sample.secondFrameMs ?? Number.NaN),
     );
-    expect(Math.max(...times), JSON.stringify(times)).toBeLessThanOrEqual(100);
+    // Records every 100 ms target miss before shared CI gates on its ceiling.
+    await attachTypingDiagnostics(
+      testInfo,
+      "agent-api-settings-search",
+      samples,
+      maxMs,
+    );
+    expect(samples.every((sample) => sample.retained)).toBe(true);
+    expect(maxMs).toBeLessThan(typingAckLimitMs);
     await search.clear();
     await page.goto(`${baseURL}/settings/local-access`);
     await expect(toggle).toBeChecked();

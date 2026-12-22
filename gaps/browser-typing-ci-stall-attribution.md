@@ -108,3 +108,17 @@ case recorded no phase attribution, so the cause remains open. It now attaches
 the shared diagnostics, records every target miss and uses the 500 ms
 shared-CI ceiling (3.5 times the observed maximum). The controlled-host gate
 stays at 100 ms.
+
+Also on December 22, settings search in `agent-api-settings.spec.ts` retained
+all 19 prefixes but recorded 160.0 ms on the eighteenth key in
+[51108201044](https://github.com/kzahel/yepanywhere/actions/runs/51108201044/job/157821169680).
+The other 18 keys measured at most 19.3 ms. It was the only failure in 63 CI
+runs on `main` since December 12; passing runs did not save their maxima. The
+case ran first on its shard, and the trace shows Playwright's own key
+round trips rising to 250-419 ms over the last four keys, 14 keys after the
+held settings reply was released. That is consistent with a busy host but does
+not establish the cause. The old probe timed one frame from the keydown
+handler. The case now uses the shared two-frame probe from the event
+timestamp, attaches its diagnostics, records every target miss and uses the
+500 ms shared-CI ceiling (3.1 times the observed miss). The controlled-host
+gate stays at 100 ms.
