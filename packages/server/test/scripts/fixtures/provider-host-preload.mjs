@@ -65,7 +65,11 @@ if (
       return full;
     };
     async function waitForBarrier(name) {
-      const deadline = Date.now() + 30_000;
+      // Only a leak guard, equal to the case's own 300s limit. The case bounds
+      // each step and stops this worker, and a provider that quits earlier
+      // looks like a lost runtime: Intel CI 50985515884 held this barrier past
+      // the former 30s while the replacement backend was still starting.
+      const deadline = Date.now() + 300_000;
       while (!stopped && !existsSync(join(root, name))) {
         if (Date.now() > deadline)
           throw new Error(`Provider barrier timed out: ${name}`);
