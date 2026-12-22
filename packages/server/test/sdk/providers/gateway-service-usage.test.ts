@@ -201,8 +201,9 @@ describe("gateway service usage", () => {
   });
   it("keeps the non-default Claude Gateway service open across a model ID collision", async () => {
     const services = [
-      service({ id: "default", url: "http://127.0.0.1:8002" }),
+      service({ id: "svc-a", url: "http://127.0.0.1:8002" }),
       service({
+        id: "svc-b",
         serviceCommand: "vllm-serve start",
         autoStop: true,
         autoStopAfterSeconds: 300,
@@ -210,7 +211,7 @@ describe("gateway service usage", () => {
     ];
     await ClaudeGatewayProvider.configureGatewayServices({
       services,
-      defaultServiceId: "default",
+      defaultServiceId: "svc-a",
     });
     const provider = new ClaudeGatewayProvider({
       ensureReady: async () => null,
@@ -225,7 +226,7 @@ describe("gateway service usage", () => {
     );
     await provider.getAvailableModels();
     const route = await provider.resolveLaunchGatewayRoute(model);
-    expect(route?.serviceId).toBe("vllm");
+    expect(route?.serviceId).toBe("svc-b");
     const session = {
       ...liveProcess("claude-gateway", model, {
         gatewayServiceId: route?.serviceId,
@@ -236,8 +237,8 @@ describe("gateway service usage", () => {
 
     defaultModels = [model];
     expect((await provider.getAvailableModels()).map((row) => row.id)).toEqual([
-      `default::${model}`,
-      `vllm::${model}`,
+      `svc-a::${model}`,
+      `svc-b::${model}`,
     ]);
     expect(ClaudeGatewayProvider.resolveServiceForModel(model)).toBeUndefined();
 
@@ -245,8 +246,8 @@ describe("gateway service usage", () => {
     const counts = gatewayServiceUsage(supervisor);
     expect(counts).toEqual(
       new Map([
-        ["default", 0],
-        ["vllm", 1],
+        ["svc-a", 0],
+        ["svc-b", 1],
       ]),
     );
     noteGatewayServiceUsage(counts);

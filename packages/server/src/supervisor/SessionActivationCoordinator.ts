@@ -982,9 +982,10 @@ export class SessionActivationCoordinator {
       // model is reached by restarting, never by a live switch.
       (process.provider !== "claude-gateway" ||
         ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
-          ClaudeGatewayProvider.serviceIdForModel(
-            process.requestedModel ?? process.model,
-          ));
+          (process.gatewayServiceId ??
+            ClaudeGatewayProvider.serviceIdForModel(
+              process.requestedModel ?? process.model,
+            )));
     if (
       process.provider === "antigravity" &&
       (modelChanged ||

@@ -2896,7 +2896,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(await initializeProviderRuntimeHost()).toBe(true);
 
     const model = "shared-model";
-    const services = ["default", "vllm"].map((id) => ({
+    const services = ["svc-a", "svc-b"].map((id) => ({
       ...legacyGatewayServiceEntry(`https://${id}.example.test`),
       id,
       effortLevels: ["low" as const],
@@ -2917,11 +2917,11 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     const provider = getProvider("claude-gateway")!;
     try {
       const first = await provider.startSession({ cwd: runtimeRoot, model });
-      expect(first.gatewayServiceId).toBe("vllm");
+      expect(first.gatewayServiceId).toBe("svc-b");
       const firstEvent = await first.iterator.next();
       expect(firstEvent.value).toMatchObject({
         session_id: "fake-session-1",
-        gatewayRoute: { serviceId: "vllm", modelId: model },
+        gatewayRoute: { serviceId: "svc-b", modelId: model },
       });
       expect(first.initializedSessionId).toBeUndefined();
       expect(first.getRuntimeUnviewedSince?.()).toBeInstanceOf(Date);
@@ -2944,8 +2944,8 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       defaultAdvertisesModel = true;
       await provider.getAvailableModels();
       expect(ClaudeGatewayProvider.qualifiedIdsForBareModel(model)).toEqual([
-        `default::${model}`,
-        `vllm::${model}`,
+        `svc-a::${model}`,
+        `svc-b::${model}`,
       ]);
       const second = await provider.startSession({
         cwd: runtimeRoot,
@@ -2966,7 +2966,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       expect(second.initializedSessionId).toBe("canonical-session");
       // The replacement server resolved no endpoint of its own for this resume;
       // the worker is still bound to the one it launched against.
-      expect(second.gatewayServiceId).toBe("vllm");
+      expect(second.gatewayServiceId).toBe("svc-b");
       expect(second.pid).toBe(first.pid);
       const secondEvent = await second.iterator.next();
       expect(secondEvent.value?.session_id).toBe("fake-session-2");

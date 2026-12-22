@@ -435,69 +435,98 @@ describe("Process", () => {
       await process.abort();
     });
 
-    it("routes same-as-main Gateway recaps to the selected service for a shared model", async () => {
-      const upstreamModel = "org/shared-model";
-      const requestedModel = `svc-b::${upstreamModel}`;
-      const services = ["svc-a", "svc-b"].map((id) => ({
-        ...legacyGatewayServiceEntry(`https://${id}.example.test`),
-        id,
-        effortLevels: ["low" as const],
-      }));
-      await ClaudeGatewayProvider.configureGatewayServices({ services });
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => Response.json({ data: [{ id: upstreamModel }] })),
-      );
-      const controller = createControllableIterator();
-      const provider = new ClaudeGatewayProvider({
-        ensureReady: async () => null,
-      });
-      const generateSummary = vi
-        .spyOn(provider, "generateSummary")
-        .mockResolvedValue({ text: "recap" });
-      const process = new Process(controller.iterator, {
-        queue: new MessageQueue(),
-        projectPath: "/test",
-        projectId: "proj-1" as UrlProjectId,
-        sessionId: "sess-1",
-        provider: "claude-gateway",
-        idleTimeoutMs: 100,
-        recapMode: "side-session",
-        helperSideModel: "same-as-main",
-        requestedModel,
-        model: upstreamModel,
-      });
-      try {
-        expect(
-          (await provider.getAvailableModels()).map((model) => model.id),
-        ).toEqual([`svc-a::${upstreamModel}`, requestedModel]);
-        controller.push({
-          type: "system",
-          subtype: "init",
-          session_id: "sess-1",
+    it.each(["qualified ID", "bare ID that later collides"] as const)(
+      "routes same-as-main Gateway recaps to the selected service for a %s",
+      async (launch) => {
+        const upstreamModel = "org/shared-model";
+        const qualifiedModel = `svc-b::${upstreamModel}`;
+        const requestedModel =
+          launch === "qualified ID" ? qualifiedModel : upstreamModel;
+        let defaultAdvertises = launch === "qualified ID";
+        const services = ["svc-a", "svc-b"].map((id) => ({
+          ...legacyGatewayServiceEntry(`https://${id}.example.test`),
+          id,
+          effortLevels: ["low" as const],
+        }));
+        await ClaudeGatewayProvider.configureGatewayServices({
+          services,
+          defaultServiceId: "svc-a",
         });
-        controller.push({
-          type: "assistant",
-          message: { content: "after", model: upstreamModel },
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (url: string) =>
+            Response.json({
+              data:
+                url.startsWith(services[1]!.url) || defaultAdvertises
+                  ? [{ id: upstreamModel }]
+                  : [],
+            }),
+          ),
+        );
+        const controller = createControllableIterator();
+        const provider = new ClaudeGatewayProvider({
+          ensureReady: async () => null,
         });
-        controller.push({ type: "result", session_id: "sess-1" });
-        await waitFor(() => expect(process.state.type).toBe("idle"));
-        expect(process.resolvedModel).toBe(upstreamModel);
-        await expect(process.requestRecap(provider)).resolves.toMatchObject({
-          emitted: true,
-        });
-        expect(generateSummary).toHaveBeenCalledWith({
-          purpose: "recap",
-          strategy: "side-session",
-          recentAssistantText: ["after"],
-          model: requestedModel,
-        });
-      } finally {
-        controller.finish();
-        await process.abort();
-        await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
-        vi.unstubAllGlobals();
-      }
-    });
+        const generateSummary = vi
+          .spyOn(provider, "generateSummary")
+          .mockResolvedValue({ text: "recap" });
+        try {
+          await provider.getAvailableModels();
+          const route =
+            await provider.resolveLaunchGatewayRoute(requestedModel);
+          expect(route?.serviceId).toBe("svc-b");
+          const process = new Process(controller.iterator, {
+            queue: new MessageQueue(),
+            projectPath: "/test",
+            projectId: "proj-1" as UrlProjectId,
+            sessionId: "sess-1",
+            provider: "claude-gateway",
+            idleTimeoutMs: 100,
+            recapMode: "side-session",
+            helperSideModel: "same-as-main",
+            gatewayServiceId: route?.serviceId,
+            requestedModel,
+            model: upstreamModel,
+          });
+          try {
+            defaultAdvertises = true;
+            expect(
+              (await provider.getAvailableModels()).map((model) => model.id),
+            ).toEqual([`svc-a::${upstreamModel}`, qualifiedModel]);
+            controller.push({
+              type: "system",
+              subtype: "init",
+              session_id: "sess-1",
+            });
+            controller.push({
+              type: "assistant",
+              message: { content: "after", model: upstreamModel },
+            });
+            controller.push({ type: "result", session_id: "sess-1" });
+            await waitFor(() => expect(process.state.type).toBe("idle"));
+            expect(process.resolvedModel).toBe(upstreamModel);
+            await expect(process.requestRecap(provider)).resolves.toMatchObject(
+              {
+                emitted: true,
+              },
+            );
+            expect(generateSummary).toHaveBeenCalledWith({
+              purpose: "recap",
+              strategy: "side-session",
+              recentAssistantText: ["after"],
+              model: qualifiedModel,
+            });
+          } finally {
+            controller.finish();
+            await process.abort();
+          }
+        } finally {
+          await ClaudeGatewayProvider.configureGatewayServices({
+            services: [],
+          });
+          vi.unstubAllGlobals();
+        }
+      },
+    );
   });
 });

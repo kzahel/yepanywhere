@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  legacyGatewayServiceEntry,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
 import { Process } from "../../src/supervisor/Process.js";
@@ -390,67 +393,98 @@ describe("SessionActivationCoordinator", () => {
     expect(restarted).toBe(true);
   });
 
-  it("restarts a Claude Gateway session to reach another service's model", async () => {
-    await ClaudeGatewayProvider.configureGatewayServices({
-      services: (["thor-04", "thor-05"] as const).map((id, index) => ({
+  it.each(["qualified legacy ID", "bare ID that later collides"] as const)(
+    "switches live only within the Claude Gateway service for a %s",
+    async (launch) => {
+      const model = "org/shared-model";
+      const startedBare = launch === "bare ID that later collides";
+      const services = ["svc-a", "svc-b"].map((id) => ({
+        ...legacyGatewayServiceEntry(`https://${id}.example.test`),
         id,
-        label: "",
-        shortName: "",
-        url: `http://127.0.0.1:800${index + 4}`,
-        enabled: true,
-        autoStop: false,
-        autoStopAfterSeconds: 0,
-        codexEnabled: false,
-        codexWireApi: "responses" as const,
-      })),
-      defaultServiceId: "thor-04",
-    });
-    try {
-      const live: Array<string | undefined> = [];
-      const restarts: Array<string | undefined> = [];
-      const gatewayProcess = {
-        id: "gateway-1",
-        sessionId: "session-gateway",
-        projectPath: "/tmp/proj",
-        provider: "claude-gateway",
-        permissionMode: "default",
-        state: { type: "idle" },
-        isTerminated: false,
-        hasUnverifiedProviderOwnership: false,
-        requestedModel: "thor-04::Qwen/Qwen4-35B-A3B-FP8",
-        resolvedModel: "Qwen/Qwen4-35B-A3B-FP8",
-        model: "thor-04::Qwen/Qwen4-35B-A3B-FP8",
-        supportsSetModel: true,
-        supportsEffortChange: true,
-        supportsThinkingModeChange: false,
-        supportsServiceTierChange: false,
-        supportsInterrupt: true,
-        getProviderRuntimeStatus: () => null,
-        setModel: async (model?: string) => {
-          live.push(model);
-          return true;
-        },
-      } as unknown as Process;
-      const gatewayCoordinator = coordinator({
-        getProcess: () => gatewayProcess,
-        restartProcess: async (_process, _path, _mode, settings) => {
-          restarts.push(settings.model);
-          return gatewayProcess;
-        },
+        effortLevels: ["low" as const],
+      }));
+      await ClaudeGatewayProvider.configureGatewayServices({
+        services,
+        defaultServiceId: "svc-a",
       });
+      let defaultModels = startedBare ? ["other"] : ["other", model];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          Response.json({
+            data: (url.startsWith(services[0]!.url)
+              ? defaultModels
+              : ["other", model]
+            ).map((id) => ({ id })),
+          }),
+        ),
+      );
+      const provider = new ClaudeGatewayProvider({
+        ensureReady: async () => null,
+      });
+      try {
+        await provider.getAvailableModels();
+        const requestedModel = startedBare ? model : `svc-b::${model}`;
+        const route = await provider.resolveLaunchGatewayRoute(requestedModel);
+        expect(route?.serviceId).toBe("svc-b");
+        if (startedBare) {
+          defaultModels = ["other", model];
+          await provider.getAvailableModels();
+          expect(ClaudeGatewayProvider.qualifiedIdsForBareModel(model)).toEqual(
+            [`svc-a::${model}`, `svc-b::${model}`],
+          );
+        }
 
-      await gatewayCoordinator.reconfigureProcess("gateway-1", {
-        model: "thor-04::shared-coder",
-      });
-      await gatewayCoordinator.reconfigureProcess("gateway-1", {
-        model: "thor-05::Qwen/Qwen4-35B-A3B-FP8",
-      });
-      expect(live).toEqual(["thor-04::shared-coder"]);
-      expect(restarts).toEqual(["thor-05::Qwen/Qwen4-35B-A3B-FP8"]);
-    } finally {
-      await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
-    }
-  });
+        const live: Array<string | undefined> = [];
+        const restarts: Array<string | undefined> = [];
+        const gatewayProcess = {
+          id: "gateway-1",
+          sessionId: "session-gateway",
+          projectPath: "/tmp/proj",
+          provider: "claude-gateway",
+          permissionMode: "default",
+          state: { type: "idle" },
+          isTerminated: false,
+          hasUnverifiedProviderOwnership: false,
+          gatewayServiceId: startedBare ? route?.serviceId : undefined,
+          requestedModel,
+          resolvedModel: model,
+          model: requestedModel,
+          supportsSetModel: true,
+          supportsEffortChange: true,
+          supportsThinkingModeChange: false,
+          supportsServiceTierChange: false,
+          supportsInterrupt: true,
+          getProviderRuntimeStatus: () => null,
+          setModel: async (next?: string) => {
+            live.push(next);
+            return true;
+          },
+        } as unknown as Process;
+        const gatewayCoordinator = coordinator({
+          getProcess: () => gatewayProcess,
+          restartProcess: async (_process, _path, _mode, settings) => {
+            restarts.push(settings.model);
+            return gatewayProcess;
+          },
+        });
+
+        await gatewayCoordinator.reconfigureProcess("gateway-1", {
+          model: "svc-b::other",
+        });
+        await gatewayCoordinator.reconfigureProcess("gateway-1", {
+          model: "svc-a::other",
+        });
+        expect({ live, restarts }).toEqual({
+          live: ["svc-b::other"],
+          restarts: ["svc-a::other"],
+        });
+      } finally {
+        await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("validates Antigravity reset-to-default against the default catalog entry and allows active-turn fixed-effort switch", async () => {
     const modelCalls: Array<string | undefined> = [];

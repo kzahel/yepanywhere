@@ -150,10 +150,11 @@ editor, so late metadata cannot replace an editor while input is underway.
 - The server resolves the Claude Gateway service and upstream model before
   starting the session. The worker uses that route for the endpoint, launch
   settings, and model name even if its catalog differs. Switching to a model
-  on the same service applies live. Switching services restarts the session.
+  on the launch-bound service applies live, even if a catalog refresh has
+  qualified the original model ID. Switching services restarts the session.
 - A **Same as main** side-session recap uses the Claude Gateway session's YA
-  model selection. A selection like `service-b::org/model` routes the recap
-  to service B even when both services report `org/model` in their replies.
+  model selection on its launch-bound service. This applies to both qualified
+  selections and models selected under a bare ID before a catalog collision.
 - A CodexOSS session is bound to one endpoint when it launches, because each of
   its turns is a separate `codex exec`. The server resolves the model against
   its catalog, reading it first when the model is unknown. The worker receives

@@ -11,8 +11,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({
 }));
 
 const SHARED = "Qwen/Qwen4-35B-A3B-FP8";
-const THOR_04 = "http://127.0.0.1:8004";
-const THOR_05 = "http://127.0.0.1:8005";
+const SERVICE_A_URL = "http://127.0.0.1:8004";
+const SERVICE_B_URL = "http://127.0.0.1:8005";
 
 function service(id: string, url: string): GatewayService {
   return {
@@ -66,8 +66,8 @@ async function configure(
   defaultServiceId = Object.keys(catalogs)[0],
 ) {
   const urls: Record<string, string> = {
-    "thor-04": THOR_04,
-    "thor-05": THOR_05,
+    "svc-a": SERVICE_A_URL,
+    "svc-b": SERVICE_B_URL,
   };
   vi.stubGlobal(
     "fetch",
@@ -101,31 +101,31 @@ describe("Claude Gateway launch model", () => {
   it("hands Claude Code the upstream id while routing a qualified id to its service", async () => {
     const launches = recordLaunches();
     const provider = await configure({
-      "thor-04": [SHARED, "shared-coder"],
-      "thor-05": [SHARED, "shared-coder"],
+      "svc-a": [SHARED, "shared-coder"],
+      "svc-b": [SHARED, "shared-coder"],
     });
     await provider.getAvailableModels();
 
     const session = await provider.startSession({
       cwd: process.cwd(),
-      model: `thor-05::${SHARED}`,
+      model: `svc-b::${SHARED}`,
     });
     try {
       expect(launches).toHaveLength(1);
       const [launch] = launches;
       expect(launch!.options.model).toBe(SHARED);
       expect(launch!.options.env).toMatchObject({
-        ANTHROPIC_BASE_URL: THOR_05,
+        ANTHROPIC_BASE_URL: SERVICE_B_URL,
         ANTHROPIC_MODEL: SHARED,
       });
       // A switch within the service reaches Claude Code under the plain id.
-      await session.setModel!("thor-05::shared-coder");
+      await session.setModel!("svc-b::shared-coder");
       expect(launch!.setModel).toHaveBeenLastCalledWith("shared-coder");
 
       // Another service's model cannot be reached by the running process,
       // whose endpoint was fixed at spawn.
-      await expect(session.setModel!(`thor-04::${SHARED}`)).rejects.toThrow(
-        /runs on thor-05/,
+      await expect(session.setModel!(`svc-a::${SHARED}`)).rejects.toThrow(
+        /runs on svc-b/,
       );
       expect(launch!.setModel).toHaveBeenCalledTimes(1);
 
@@ -135,7 +135,7 @@ describe("Claude Gateway launch model", () => {
       expect(keepalive.options).toMatchObject({
         model: SHARED,
         resume: "native-session",
-        env: { ANTHROPIC_BASE_URL: THOR_05 },
+        env: { ANTHROPIC_BASE_URL: SERVICE_B_URL },
       });
     } finally {
       await session.abort();
@@ -144,14 +144,14 @@ describe("Claude Gateway launch model", () => {
     // A resume launches the same way.
     const resumed = await provider.startSession({
       cwd: process.cwd(),
-      model: `thor-05::${SHARED}`,
+      model: `svc-b::${SHARED}`,
       resumeSessionId: "native-session",
     });
     try {
       expect(launches.at(-1)!.options).toMatchObject({
         model: SHARED,
         resume: "native-session",
-        env: { ANTHROPIC_BASE_URL: THOR_05, ANTHROPIC_MODEL: SHARED },
+        env: { ANTHROPIC_BASE_URL: SERVICE_B_URL, ANTHROPIC_MODEL: SHARED },
       });
     } finally {
       await resumed.abort();
@@ -163,8 +163,8 @@ describe("Claude Gateway launch model", () => {
     // a resume skips that read but must not fall through to the default service.
     const launches = recordLaunches();
     const provider = await configure({
-      "thor-04": [SHARED],
-      "thor-05": [SHARED],
+      "svc-a": [SHARED],
+      "svc-b": [SHARED],
     });
     await provider.getAvailableModels();
     const refusal = resolveProviderLaunchModel(
@@ -174,23 +174,19 @@ describe("Claude Gateway launch model", () => {
     );
     await expect(refusal).rejects.toBeInstanceOf(ProviderStartupUnavailable);
     await expect(refusal).rejects.toThrow(
-      `name one of: thor-04::${SHARED}, thor-05::${SHARED}`,
+      `name one of: svc-a::${SHARED}, svc-b::${SHARED}`,
     );
     await expect(
-      resolveProviderLaunchModel(
-        provider,
-        { model: `thor-04::${SHARED}` },
-        true,
-      ),
-    ).resolves.toEqual({ model: `thor-04::${SHARED}` });
+      resolveProviderLaunchModel(provider, { model: `svc-a::${SHARED}` }, true),
+    ).resolves.toEqual({ model: `svc-a::${SHARED}` });
     expect(launches).toHaveLength(0);
   });
 
   it("launches a bare id unchanged when one service advertises it", async () => {
     const launches = recordLaunches();
     const provider = await configure({
-      "thor-04": ["other-model"],
-      "thor-05": [SHARED],
+      "svc-a": ["other-model"],
+      "svc-b": [SHARED],
     });
     await provider.getAvailableModels();
 
@@ -199,10 +195,10 @@ describe("Claude Gateway launch model", () => {
       model: SHARED,
     });
     try {
-      expect(session.gatewayServiceId).toBe("thor-05");
+      expect(session.gatewayServiceId).toBe("svc-b");
       expect(launches[0]!.options.model).toBe(SHARED);
       expect(launches[0]!.options.env).toMatchObject({
-        ANTHROPIC_BASE_URL: THOR_05,
+        ANTHROPIC_BASE_URL: SERVICE_B_URL,
         ANTHROPIC_MODEL: SHARED,
       });
     } finally {
@@ -211,16 +207,16 @@ describe("Claude Gateway launch model", () => {
   });
   it("honors the supplied route after the worker's catalog re-keys the launch model", async () => {
     const launches = recordLaunches();
-    const catalogs = { "thor-04": ["other-model"], "thor-05": [SHARED] };
+    const catalogs = { "svc-a": ["other-model"], "svc-b": [SHARED] };
     const provider = await configure(catalogs);
     const route = await provider.resolveLaunchGatewayRoute(SHARED);
-    expect(route).toEqual({ serviceId: "thor-05", modelId: SHARED });
+    expect(route).toEqual({ serviceId: "svc-b", modelId: SHARED });
 
-    catalogs["thor-04"].push(SHARED);
+    catalogs["svc-a"].push(SHARED);
     await expect(provider.getAvailableModels()).resolves.toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: `thor-04::${SHARED}` }),
-        expect.objectContaining({ id: `thor-05::${SHARED}` }),
+        expect.objectContaining({ id: `svc-a::${SHARED}` }),
+        expect.objectContaining({ id: `svc-b::${SHARED}` }),
       ]),
     );
     await expect(
@@ -233,14 +229,14 @@ describe("Claude Gateway launch model", () => {
       gatewayRoute: route,
     });
     try {
-      expect(session.gatewayServiceId).toBe("thor-05");
+      expect(session.gatewayServiceId).toBe("svc-b");
       await session.refreshPromptCache!({ sessionId: "native-session" });
       expect(launches).toHaveLength(2);
       for (const { options } of launches) {
         expect(options).toMatchObject({
           model: SHARED,
-          env: { ANTHROPIC_BASE_URL: THOR_05, ANTHROPIC_MODEL: SHARED },
-          settings: { env: { ANTHROPIC_BASE_URL: THOR_05 } },
+          env: { ANTHROPIC_BASE_URL: SERVICE_B_URL, ANTHROPIC_MODEL: SHARED },
+          settings: { env: { ANTHROPIC_BASE_URL: SERVICE_B_URL } },
         });
       }
     } finally {
