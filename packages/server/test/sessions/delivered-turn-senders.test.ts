@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import { toUrlProjectId, type ClaudeSessionEntry } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Principal } from "../../src/auth/principal.js";
 import {
@@ -13,6 +13,8 @@ import type {
   SessionMetadata,
   SessionMetadataService,
 } from "../../src/metadata/SessionMetadataService.js";
+import { convertClaudeMessage } from "../../src/sessions/claude-message-conversion.js";
+import { collectVisibleClaudeEntries } from "../../src/sessions/claude-messages.js";
 import { projectDeliveredTurnSenders } from "../../src/sessions/delivered-turn-senders.js";
 import type { Message } from "../../src/supervisor/types.js";
 import {
@@ -169,4 +171,54 @@ it("withholds senders from limited users and public shares, including live echoe
     expect(JSON.stringify(messages)).not.toContain("alpha");
     expect(messages[0]?.messageMetadata).toEqual({ deliveryIntent: "steer" });
   }
+});
+
+it("attributes a Claude mid-turn queue-operation steer by its removal commandUuid", async () => {
+  const commandUuid = "66b9ecbb-9696-4f2d-a193-8a4eba428f17";
+  await service.recordNonHumanUserTurn("receiver", turn(commandUuid, "alpha"));
+  await service.setTitle("alpha", "Supervisor session");
+
+  const entries: ClaudeSessionEntry[] = [
+    {
+      type: "user",
+      uuid: "u1",
+      parentUuid: null,
+      isSidechain: false,
+      userType: "external",
+      cwd: "/tmp/receiver",
+      version: "2.1.353",
+      sessionId: "receiver",
+      timestamp: "2026-12-22T07:00:00.000Z",
+      message: { role: "user", content: "Initial task" },
+    },
+    {
+      type: "queue-operation",
+      operation: "enqueue",
+      sessionId: "receiver",
+      timestamp: "2026-12-22T07:24:37.660Z",
+      content: "Prioritize finishing the gate now.",
+    },
+    {
+      type: "queue-operation",
+      operation: "remove",
+      sessionId: "receiver",
+      timestamp: "2026-12-22T07:32:09.190Z",
+      content: "Prioritize finishing the gate now.",
+      reason: "absorbed_mid_turn",
+      commandUuid,
+    },
+  ];
+  const { entries: visible, orphanedToolUses } =
+    collectVisibleClaudeEntries(entries);
+  const messages = visible.map((raw, index) =>
+    convertClaudeMessage(raw, index, orphanedToolUses),
+  );
+  read(messages);
+
+  const steered = messages.find((m) => m.deferredSource === "queue-operation");
+  expect(steered?.inputMessageIds).toEqual([commandUuid]);
+  expect(steered?.deliveredBySession).toEqual({
+    sessionId: "alpha",
+    title: "Supervisor session",
+  });
 });
