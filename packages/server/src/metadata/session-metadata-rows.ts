@@ -108,6 +108,8 @@ export const METADATA_QUERIES = {
    AND session_id NOT IN (SELECT value FROM json_each(?))`,
   hasProvider: `SELECT 1 AS found FROM session_metadata WHERE provider = ?
    AND session_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`,
+  filedUnder: `SELECT session_id FROM session_metadata WHERE working_project_id = ? AND is_archived IS NOT 1
+   AND session_id NOT IN (SELECT value FROM json_each(?))`,
 } as const;
 
 const same = (left: readonly Value[], right: readonly Value[]) =>
@@ -130,6 +132,7 @@ export class SessionMetadataRows {
       pending,
       overlayRevision: this.overlayRevision,
       subscribe: this.changes.subscribe,
+      filedUnder: (projectId: string) => this.filedUnder(projectId, pending),
     };
   }
   /** Fixed SQL vocabulary: point, batch and three feature query shapes. */
@@ -277,6 +280,21 @@ export class SessionMetadataRows {
         .filter(([, metadata]) => metadata?.sandboxLevel === "project-write")
         .map(([id]) => id),
     ].sort();
+  }
+
+  /** Sessions with this working project that are not explicitly archived. */
+  private filedUnder(projectId: string, pending: PendingMetadata): string[] {
+    return [
+      ...this.#prepare(METADATA_QUERIES.filedUnder)
+        .all<{ session_id: string }>(projectId, idsOf(pending))
+        .map((row) => row.session_id),
+      ...[...pending]
+        .filter(
+          ([, metadata]) =>
+            metadata?.workingProjectId === projectId && !metadata.isArchived,
+        )
+        .map(([id]) => id),
+    ];
   }
 
   /** Distinct recorded providers. */

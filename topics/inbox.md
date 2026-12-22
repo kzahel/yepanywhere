@@ -156,16 +156,30 @@ With `projectId`, ancestors and counts are limited to that project, like the
 tiers. Without it they may cross projects. Both maps are absent when empty.
 Limited principals receive none of the three fields.
 
-Reads are batched: one creator read per ancestor level and one read of the
-created children, never one per row. The retained query looks only at sessions
-related to its tier rows, and drops archived children before checking creators.
-A failed relationship read omits lineage and leaves the tiers intact.
+A session's project here is its working project when metadata sets one, and an
+unarchived session is one neither archived explicitly nor past the auto-archive
+cutoff. A project-filtered unretained read lists other projects' history only
+when a session filed there is missing from that project's own. Retained and
+unretained reads apply both rules alike, follow the cutoff across UTC midnight
+without an event, and break equal times by session id, so the same children fall
+past a tier's cap.
+
+Reads are batched: one creator read per ancestor level and one read of child
+totals, never one per row. The retained query reads totals its
+[creator index](session-collection-queries.md#creators-and-child-totals) already
+maintains and subtracts the children in tiers, so its cost does not grow with
+how many sessions a creator has made. The unretained path reads the listed
+creators' created sessions, on top of its walk of every session. A failed
+relationship read omits lineage and leaves the tiers intact.
 
 `InboxContext` exposes `parents` and `hiddenChildCounts`, both empty when a
 server omits them. The client keeps parent rows with the Inbox membership they
 came with, not among the shared session records, so loading an idle parent for
-Inbox adds nothing to the sidebar. A complete response replaces the lineage; one
-from an incomplete catalog keeps earlier facts for sessions it does not report.
+Inbox adds nothing to the sidebar. A complete response replaces the lineage. One
+from an incomplete catalog decides everything about the rows and parents it
+reports, including that a creator it names but does not list is gone. Earlier
+parents then remain only as ancestors of tier rows it left out, up to 200, and
+counts remain only for rows and parents still held.
 
 ### Session labels in the client
 

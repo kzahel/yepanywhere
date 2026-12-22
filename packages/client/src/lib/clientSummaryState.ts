@@ -913,7 +913,7 @@ function putInboxSnapshot(
     ...next,
     [slice]: {
       ...current,
-      ...acceptInboxRows(current, stableTiers, rowDetails, snapshot),
+      ...acceptInboxRows(next, current, stableTiers, rowDetails, snapshot),
       catalog: snapshot.catalog,
       requestStartedAt,
       fetchedAt: Date.now(),

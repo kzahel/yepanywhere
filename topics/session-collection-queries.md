@@ -121,6 +121,29 @@ records uses scanner counts immediately. If the count index is unavailable,
 cards use readable saved creation facts until the shared index recovers.
 Native membership is unknown for managed projects during this fallback.
 
+### Creators and child totals
+
+The same owner indexes each session's confirmed same-host creator and, per
+creator and effective project, how many unarchived sessions it created. Triggers
+update a total when a row is written, removed, archived or refiled, and when a
+creator fact changes. Inbox lineage therefore seeks one entry per listed creator
+and project, whatever the number of created sessions, archived or not.
+
+Creator facts are not catalog or metadata changes, so migration 047 records them
+in `session_creator_changes`: one row per created session, renumbered on every
+change to its evidence. Database triggers write it, whichever connection commits
+the fact. Each synchronization applies the rows after its saved position. An
+owner without a saved position first reads every active `created_session` edge in
+bounded chunks; the migration itself copies nothing. Acceptance stays with
+[creator ids](session-relationships.md#creator-ids-on-session-summaries): a
+unique, local, `local-authenticated` creator. A failed update withholds lineage
+until a later read succeeds, and never fails the rows.
+
+The index holds the same facts for every principal. A route passes its principal
+decision before any creator leaves the query. Checkpoint format 7 saves the
+creators and that position; totals are derived on restore, and older formats
+rebuild once.
+
 ## Bounded navigation enrichment
 
 Known queued/selected session IDs drive primary-key seeks through `json_each`,

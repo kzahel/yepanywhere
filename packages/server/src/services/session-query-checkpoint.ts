@@ -3,14 +3,16 @@ import type { SqliteDatabase } from "../storage/sqlite.js";
 import type { SessionCatalogToken } from "./SessionCatalogService.js";
 
 export interface QueryCheckpoint {
-  /** Format 6 includes the v0 pagination projection. */
-  format: 6;
+  /** Format 7 includes the creator index. */
+  format: 7;
   signature: string;
   revision: number;
   token: SessionCatalogToken;
   nextOrdinal: number;
   nextControlOrdinal: number;
   names: [string, string][];
+  /** Creator changes already applied; null before the first complete read. */
+  creatorRevision: number | null;
 }
 const TABLES = {
   rows: "id,project_id,updated_ms,archived,automatic,starred,categorized,unread,attention,active,live,provider,executor,ordinal,native_key,parent_json,name_json,option_visible,search_json,item",
@@ -20,6 +22,7 @@ const TABLES = {
     "key,session_id,project_id,provider,control_provider,control_order,control_updated",
   projects: "project_id,project_path",
   api: "id,project_id,native_key,creator,updated_ms",
+  creators: "id,creator",
 };
 
 /** One replaceable durable checkpoint; TEMP working owners remain isolated.
@@ -55,11 +58,13 @@ export class SessionQueryCheckpoint {
           try {
             const saved = JSON.parse(state.snapshot) as QueryCheckpoint;
             if (
-              saved.format === 6 &&
+              saved.format === 7 &&
               saved.signature === signature &&
               saved.revision === state.revision &&
               Number.isSafeInteger(saved.nextOrdinal) &&
               Number.isSafeInteger(saved.nextControlOrdinal) &&
+              (saved.creatorRevision === null ||
+                Number.isSafeInteger(saved.creatorRevision)) &&
               typeof saved.token?.catalogEpoch === "string" &&
               Number.isSafeInteger(saved.token.catalogGeneration) &&
               Array.isArray(saved.names) &&

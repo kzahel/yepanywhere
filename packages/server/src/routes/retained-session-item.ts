@@ -6,7 +6,7 @@ import {
 } from "../metadata/SessionMetadataService.js";
 import {
   getEffectiveProviderUpdatedAt,
-  latestRecapMessage,
+  recapAwareUpdatedAt,
 } from "../sessions/recap-overlays.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
 import { isSessionAutoArchived } from "./session-list-options.js";
@@ -26,11 +26,10 @@ export function retainedNativeItem(
     row.updatedAt,
     process,
   );
-  const recap = latestRecapMessage(metadata?.recapMessages ?? []);
-  const updatedAt =
-    recap && Date.parse(recap.timestamp) > Date.parse(providerUpdatedAt)
-      ? recap.timestamp
-      : providerUpdatedAt;
+  const updatedAt = recapAwareUpdatedAt(
+    providerUpdatedAt,
+    metadata?.recapMessages,
+  );
   const isArchived =
     metadata?.isArchived ?? isSessionAutoArchived({ updatedAt }, cutoff);
   const runtime = sessionRowRuntimeOverlay(process, {

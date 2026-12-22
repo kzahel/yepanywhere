@@ -12,10 +12,7 @@ import {
 import { realpathSync } from "node:fs";
 import { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { NotificationService } from "../notifications/NotificationService.js";
-import {
-  resolveInboxLineage,
-  type InboxLineageSource,
-} from "./inbox-lineage.js";
+import { resolveInboxLineage } from "./inbox-lineage.js";
 import { SessionQueryCheckpoint } from "./session-query-checkpoint.js";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
 import {
@@ -137,6 +134,8 @@ export class RetainedSessionQuery {
     string,
     { task: Promise<unknown>; relationships: unknown }
   >();
+  /** Whether every committed creator fact is in the index. */
+  private creatorsCurrent = false;
   private disposed = false;
   private readonly unsubscribers: Array<() => void> = [];
   constructor(
@@ -184,6 +183,7 @@ export class RetainedSessionQuery {
           this.nextOrdinal = restored.nextOrdinal;
           this.nextControlOrdinal = restored.nextControlOrdinal;
           this.names = new Map(restored.names);
+          this.sql.creators.revision = restored.creatorRevision ?? undefined;
           this.needsRestoreIndexes = true;
         }
       }
@@ -639,13 +639,15 @@ export class RetainedSessionQuery {
       this.checkpoint?.finishReplacement();
     }
     const expired = await this.sql.expire(cutoff, this.service.querySignal);
+    const creatorsChanged = await this.synchronizeCreators();
     const mutated =
       full ||
       changes.removed.length > 0 ||
       originals.length > 0 ||
       sourceProjects.size > 0 ||
       pendingWrites.length > 0 ||
-      expired;
+      expired ||
+      creatorsChanged;
     this.token = {
       catalogEpoch: changes.catalogEpoch,
       catalogGeneration: changes.catalogGeneration,
@@ -653,13 +655,14 @@ export class RetainedSessionQuery {
     if (this.checkpoint && revision !== undefined)
       this.checkpoint.save(
         {
-          format: 6,
+          format: 7,
           signature: this.checkpointSignature,
           revision,
           token: this.token,
           nextOrdinal: this.nextOrdinal,
           nextControlOrdinal: this.nextControlOrdinal,
           names: [...this.names],
+          creatorRevision: this.sql.creators.revision ?? null,
         },
         !this.overflow &&
           overlayRevision === metadata?.collectionState?.().overlayRevision &&
@@ -669,6 +672,21 @@ export class RetainedSessionQuery {
           !metadata?.collectionState?.().pending.size,
         mutated,
       );
+  }
+  /** A failed creator read withholds lineage and is retried; rows stay usable. */
+  private async synchronizeCreators() {
+    try {
+      const changed = await this.sql.creators.synchronize(
+        this.service.querySignal,
+      );
+      this.creatorsCurrent = true;
+      return changed;
+    } catch (err) {
+      this.service.querySignal.throwIfAborted();
+      this.creatorsCurrent = false;
+      getLogger().warn({ err }, "Session creator index unavailable");
+      return true;
+    }
   }
   projectCards(projectId?: string) {
     return this.run(async () => {
@@ -963,8 +981,8 @@ export class RetainedSessionQuery {
     queueIds: readonly string[];
     now: number;
     includeHidden?: boolean;
-    /** Present only when the caller's principal may read creator relationships. */
-    lineage?: InboxLineageSource;
+    /** The caller's principal decision; the index itself holds every creator. */
+    includeCreators?: boolean;
   }) {
     return this.run(async () => {
       await this.synchronize(options.now);
@@ -1021,12 +1039,16 @@ export class RetainedSessionQuery {
       // These rows are the route's final tiers: selection already applied its
       // clock, visibility and caps.
       const lineage =
-        options.lineage &&
-        resolveInboxLineage(
-          rows.map((row) => row.id),
-          options.lineage,
-          (ids) => this.sql.eligibleIds(ids, query),
-        );
+        options.includeCreators && this.creatorsCurrent
+          ? resolveInboxLineage(
+              rows.map((row) => row.id),
+              {
+                creatorsOf: (ids) => this.sql.creators.creatorsOf(ids),
+                eligible: (ids) => this.sql.eligibleIds(ids, query),
+                childTotals: (ids) => this.sql.creators.childTotals(ids, query),
+              },
+            )
+          : undefined;
       const parents = lineage
         ? this.sql.select({
             ...query,

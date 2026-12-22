@@ -308,11 +308,10 @@ it("answers point queries from indexes and uncommitted sessions from memory", as
       "session_metadata_provider",
       ["codex", pending],
     ],
-    // Step 7's project pages select by working project.
     [
-      "SELECT session_id FROM session_metadata WHERE working_project_id = ?",
+      METADATA_QUERIES.filedUnder,
       "session_metadata_working_project",
-      ["p"],
+      ["p", pending],
     ],
   ] as const)
     expect(

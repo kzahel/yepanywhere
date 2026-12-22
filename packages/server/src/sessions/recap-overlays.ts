@@ -409,6 +409,17 @@ export function latestRecapMessage(
   return latest;
 }
 
+/** When a session was last updated for display, order and archive age. */
+export function recapAwareUpdatedAt(
+  providerUpdatedAt: string,
+  recaps: readonly DurableRecapMessage[] | undefined,
+): string {
+  const recap = latestRecapMessage(recaps ?? []);
+  return recap && Date.parse(recap.timestamp) > Date.parse(providerUpdatedAt)
+    ? recap.timestamp
+    : providerUpdatedAt;
+}
+
 /**
  * Bump summary freshness (updatedAt/lastAgentText) to the latest recap.
  * The bump is display/order freshness only: unread computations must

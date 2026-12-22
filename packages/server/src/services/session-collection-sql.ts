@@ -1,5 +1,6 @@
 import { ProjectCardCounts } from "./project-card-counts.js";
 import { SessionApiCollection } from "./session-api-collection.js";
+import { SessionCreatorIndex } from "./session-creator-index.js";
 import {
   fromUrlProjectId,
   isUrlProjectId,
@@ -61,6 +62,7 @@ let nextOwner = 0;
 export class SessionCollectionSql {
   readonly cards: ProjectCardCounts;
   readonly api: SessionApiCollection;
+  readonly creators: SessionCreatorIndex;
   readonly prefix = `collection_query_${++nextOwner}`;
   constructor(readonly db: SqliteDatabase) {
     const p = this.prefix;
@@ -92,12 +94,14 @@ export class SessionCollectionSql {
       return new ProjectCardCounts(p, db, (sql) => this.prepare(sql));
     });
     this.api = new SessionApiCollection(`${p}_api`, (sql) => this.prepare(sql));
+    this.creators = new SessionCreatorIndex(p, db, (sql) => this.prepare(sql));
   }
   private building = false;
   beginReplacement() {
     this.building = true;
     for (const suffix of ["insert", "delete", "archive"])
       this.db.exec(`DROP TRIGGER IF EXISTS ${this.prefix}_${suffix}`);
+    this.creators.beginReplacement();
     for (const [suffix] of ROW_INDEXES)
       this.db.exec(`DROP INDEX IF EXISTS ${this.prefix}_${suffix}`);
     this.reset();
@@ -143,6 +147,7 @@ export class SessionCollectionSql {
         DELETE FROM ${p}_counts WHERE total=0 AND archived=0 AND starred=0 AND unread=0;
       END;
 `);
+      this.creators.finishReplacement();
     });
     this.building = false;
   }
@@ -646,6 +651,8 @@ export class SessionCollectionSql {
       "projects",
       "options",
       "api",
+      "creators",
+      "child_counts",
     ])
       this.db.exec(`DROP TABLE IF EXISTS ${this.prefix}_${suffix}`);
   }

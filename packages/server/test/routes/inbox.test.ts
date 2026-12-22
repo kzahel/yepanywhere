@@ -529,11 +529,12 @@ describe("Inbox Routes", () => {
       });
 
       expect(result.needsAttention).toHaveLength(0);
+      // Tied times order by session id.
       expect(result.unread8h.map((item) => item.sessionId)).toEqual([
-        "delivered",
         "acknowledged",
+        "delivered",
       ]);
-      expect(result.unread8h[0]).toHaveProperty("nonHumanUserTurn", {
+      expect(result.unread8h[1]).toHaveProperty("nonHumanUserTurn", {
         messageId: "msg1",
         timestamp: expect.any(String),
         sourceSessionId: "sender",

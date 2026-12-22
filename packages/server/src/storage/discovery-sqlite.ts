@@ -1,3 +1,4 @@
+import { SESSION_CREATOR_CHANGES_SCHEMA } from "./migrations/047-session-creator-changes.js";
 import { SCHEDULE_RUN_SCOPE_SCHEMA } from "./migrations/046-schedule-run-scope.js";
 import { SCHEDULES_SCHEMA } from "../schedules/index.js";
 import { PROJECT_RESOLVED_PATH_SCHEMA } from "./migrations/044-project-resolved-path.js";
@@ -113,6 +114,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 44, sql: PROJECT_RESOLVED_PATH_SCHEMA },
   { version: 45, sql: SCHEDULES_SCHEMA },
   { version: 46, sql: SCHEDULE_RUN_SCOPE_SCHEMA },
+  { version: 47, sql: SESSION_CREATOR_CHANGES_SCHEMA },
 ];
 
 /** Construct fixtures with the actual historical schema, never a parallel SQL copy. */

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { InboxItem, InboxResponse } from "../../api/client";
+import { INBOX_TIERS } from "../inboxTiers";
 import {
   applyInboxCollectionSnapshot,
   applySessionCollectionIdRemapped,
@@ -94,6 +95,95 @@ it("keeps earlier lineage only for sessions an incomplete snapshot omits", () =>
   response = selectInboxResponse(state);
   expect(Object.keys(response.parents ?? {})).toEqual(["other-parent"]);
   expect(response).not.toHaveProperty("hiddenChildCounts");
+});
+
+it("drops a parent an incomplete snapshot stops listing for a reported child", () => {
+  // Two children of one parent; the parent is then archived.
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox({
+      active: [
+        item("child", { createdBySessionId: "parent" }),
+        item("unreported", { createdBySessionId: "parent" }),
+      ],
+      parents: {
+        parent: item("parent", { createdBySessionId: "root" }),
+        root: item("root"),
+      },
+      hiddenChildCounts: { parent: 2, root: 1 },
+    }),
+    100,
+  );
+  state = applyInboxCollectionSnapshot(
+    state,
+    inbox({
+      catalog: incomplete,
+      active: [item("child", { createdBySessionId: "parent" })],
+    }),
+    200,
+  );
+  const response = selectInboxResponse(state);
+  expect(response.active.map((row) => row.sessionId)).toEqual([
+    "child",
+    "unreported",
+  ]);
+  // The reported child settles it for the sibling that was not reported too.
+  expect(response).not.toHaveProperty("parents");
+  expect(response).not.toHaveProperty("hiddenChildCounts");
+});
+
+it("caps only the ancestors kept for unreported rows", () => {
+  // 100 rows, each below its own chain of three ancestors.
+  const parentRows: Record<string, InboxItem> = {};
+  const earlier = inbox({ parents: parentRows });
+  INBOX_TIERS.forEach((tier, t) => {
+    earlier[tier] = Array.from({ length: 20 }, (_, i) =>
+      item(`row-${t}-${i}`, { createdBySessionId: `old-${t}-${i}-0` }),
+    );
+    for (let i = 0; i < 20; i++)
+      for (let hop = 0; hop < 3; hop++) {
+        const id = `old-${t}-${i}-${hop}`;
+        parentRows[id] = item(id, {
+          createdBySessionId: `old-${t}-${i}-${hop + 1}`,
+        });
+      }
+  });
+  earlier.hiddenChildCounts = Object.fromEntries(
+    Object.keys(parentRows).map((id) => [id, 1]),
+  );
+  const fresh = Array.from({ length: 250 }, (_, i) => `fresh-${i}`);
+  const state = applyInboxCollectionSnapshot(
+    applyInboxCollectionSnapshot(createEmptyClientSummaryState(), earlier, 100),
+    inbox({
+      catalog: incomplete,
+      parents: Object.fromEntries(fresh.map((id) => [id, item(id)])),
+      hiddenChildCounts: Object.fromEntries(fresh.map((id) => [id, 1])),
+    }),
+    200,
+  );
+  const response = selectInboxResponse(state);
+  const parents = Object.keys(response.parents ?? {});
+  expect(parents.filter((id) => id.startsWith("fresh-"))).toEqual(fresh);
+  expect(parents.filter((id) => id.startsWith("old-"))).toHaveLength(200);
+  expect(Object.keys(response.hiddenChildCounts ?? {}).sort()).toEqual(
+    parents.sort(),
+  );
+});
+
+it("prunes child counts for creators the view does not hold", () => {
+  const state = applyInboxCollectionSnapshot(
+    withLineage(),
+    inbox({
+      catalog: incomplete,
+      active: Array.from({ length: 20 }, (_, i) => item(`new-${i}`)),
+      hiddenChildCounts: { "new-0": 1, absent: 4 },
+    }),
+    200,
+  );
+  // Twenty fresh rows push the earlier child, and so its parent, out.
+  const response = selectInboxResponse(state);
+  expect(response).not.toHaveProperty("parents");
+  expect(response.hiddenChildCounts).toEqual({ "new-0": 1 });
 });
 
 it("follows a parent whose session id is remapped", () => {

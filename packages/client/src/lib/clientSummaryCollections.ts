@@ -287,16 +287,23 @@ export interface InboxCounts {
 
 /** Accept proved rows from an incomplete read without treating omissions as deletion. */
 export function acceptInboxRows(
+  state: ClientSummaryState,
   previous: InboxCollectionState,
   incomingTiers: InboxCollectionState["tiers"],
   incomingDetails: InboxCollectionState["rowDetails"],
   snapshot: InboxCollectionSnapshot,
 ): Pick<InboxCollectionState, "tiers" | "rowDetails" | "lineage"> {
   const incoming = { tiers: incomingTiers, rowDetails: incomingDetails };
+  const lineageBeside = (tiers: InboxCollectionState["tiers"]) =>
+    acceptInboxLineage(previous.lineage, snapshot, {
+      tiers,
+      resolveId: (id) => resolveSessionCollectionId(state, id),
+      creatorOf: (id) => state.sessions.entities.get(id)?.createdBySessionId,
+    });
   if (snapshot.catalog?.complete !== false)
     return {
       ...incoming,
-      lineage: acceptInboxLineage(previous.lineage, snapshot, incomingTiers),
+      lineage: lineageBeside(incomingTiers),
     };
   const observed = new Set(INBOX_TIERS.flatMap((tier) => incoming.tiers[tier]));
   const tiers = { ...incoming.tiers };
@@ -321,7 +328,7 @@ export function acceptInboxRows(
   return {
     tiers,
     rowDetails,
-    lineage: acceptInboxLineage(previous.lineage, snapshot, tiers),
+    lineage: lineageBeside(tiers),
   };
 }
 

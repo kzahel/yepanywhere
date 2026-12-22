@@ -31,7 +31,10 @@ import type {
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { GlobalSessionsDeps } from "./global-sessions.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
-import { resolveInboxLineage } from "../services/inbox-lineage.js";
+import {
+  resolveInboxLineage,
+  walkedLineageReads,
+} from "../services/inbox-lineage.js";
 import { readsCreatedSessionParents } from "../sessions/created-session-parent-read.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import { accessibleProjectIdsForRequest } from "./global-sessions.js";
@@ -51,7 +54,10 @@ import { SessionCollectionGeneration } from "../sessions/sessionCollectionGenera
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
 import type { PiSessionReader } from "../sessions/pi-reader.js";
 import type { ISessionReader, SessionListSummary } from "../sessions/types.js";
-import { getEffectiveProviderUpdatedAt } from "../sessions/recap-overlays.js";
+import {
+  getEffectiveProviderUpdatedAt,
+  recapAwareUpdatedAt,
+} from "../sessions/recap-overlays.js";
 import { sessionProviderPhaseFromProcess } from "../sessions/session-provider-phase.js";
 import {
   inboxModelConfig,
@@ -335,7 +341,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
         : deps.sessionMetadataService?.creations?.generation,
   );
   /**
-   * One walk per (project filter, generation), however many tabs ask for it.
+   * One walk per (project filter, generation, archive cutoff), however many
+   * tabs ask for it. The cutoff moves at UTC midnight without any event.
    *
    * The Inbox is mounted by the app shell, so a herd of tabs reconnecting used
    * to run a herd of independent walks over every project — the same defect
@@ -354,14 +361,27 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     estimateBytes: (value) => value.length * 512,
   });
 
+  /**
+   * Every unarchived session, or those of one project. A filter names the
+   * project a session is filed under, which metadata can make another than the
+   * one it was found in. A filtered walk lists only its own project's history
+   * unless a session filed there is missing from it; then the shared walk of
+   * every project answers.
+   */
   async function walkInbox(
-    filterProjectId: string | undefined,
+    cutoff: number | undefined,
+    filterProjectId?: string,
   ): Promise<EnrichedInboxSession[]> {
     const allProjects = await deps.scanner.listProjects();
-
+    const projectsById = new Map(allProjects.map((p) => [p.id, p]));
     const projects = filterProjectId
       ? allProjects.filter((p) => p.id === filterProjectId)
       : allProjects;
+    const control = creationCollectionRows(
+        deps.sessionMetadataService,
+        deps.signal,
+      ),
+      byId = new Map(control.map((row) => [String(row.sessionId), row]));
 
     const allSessions: EnrichedInboxSession[] = [];
 
@@ -370,10 +390,6 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       codexScanner: deps.codexScanner,
       geminiScanner: deps.geminiScanner,
     });
-    const listOptions = getActiveSessionIndexOptions(
-      deps.sessionAutoArchiveDays,
-    );
-
     const projectSessionResults = await Promise.all(
       projects.map(async (project) => {
         try {
@@ -396,7 +412,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
               piReaderFactory: deps.piReaderFactory,
             },
             providerCatalog,
-            listOptions,
+            // No age limit here: a recap can keep a session whose provider
+            // time alone is past the cutoff.
           );
           return { project, sessions };
         } catch (err) {
@@ -409,22 +426,46 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       }),
     );
 
+    if (filterProjectId) {
+      const found = new Set(
+        projectSessionResults.flatMap(({ sessions }) =>
+          sessions.map((session) => session.id),
+        ),
+      );
+      const filed =
+        deps.sessionMetadataService
+          ?.collectionState?.()
+          .filedUnder(filterProjectId) ?? [];
+      // A creation without native history is in `control`, not in a project.
+      if (
+        filed.some(
+          (id) => !found.has(id) && byId.get(id)?.nativeBound !== false,
+        )
+      )
+        return filedUnder(await readWalk(cutoff), filterProjectId);
+    }
+
     // Enrich each session with process state and notification data
     for (const { project, sessions } of projectSessionResults) {
       for (const session of sessions) {
         const metadata = deps.sessionMetadataService?.getMetadata(session.id);
-        const isArchived = metadata?.isArchived ?? session.isArchived ?? false;
-        if (isArchived) continue;
-
         const process = deps.supervisor?.getProcessForSession(session.id);
         const effectiveUpdatedAt = getEffectiveProviderUpdatedAt(
           session.updatedAt,
           process,
         );
-        const effectiveSession =
-          effectiveUpdatedAt === session.updatedAt
-            ? session
-            : { ...session, updatedAt: effectiveUpdatedAt };
+        // The same archive and project rules as `retainedNativeItem`.
+        const updatedAt = recapAwareUpdatedAt(
+          effectiveUpdatedAt,
+          metadata?.recapMessages,
+        );
+        if (
+          metadata?.isArchived ??
+          session.isArchived ??
+          isSessionAutoArchived({ updatedAt }, cutoff)
+        )
+          continue;
+        const projectId = metadata?.workingProjectId ?? session.projectId;
         // Retained background work reads as "in-turn" here too, so such a
         // session lands in the Active tier rather than Recent Activity.
         const { pendingInputType, activity, hasUnread } =
@@ -436,8 +477,8 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
 
         allSessions.push({
           modelConfig: inboxModelConfig(session.provider, process, metadata),
-          session: effectiveSession,
-          projectName: project.name,
+          session: { ...session, projectId, updatedAt },
+          projectName: (projectsById.get(projectId) ?? project).name,
           pendingInputType,
           activity,
           hasUnread,
@@ -450,11 +491,6 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       }
     }
 
-    const control = creationCollectionRows(
-        deps.sessionMetadataService,
-        deps.signal,
-      ),
-      byId = new Map(control.map((row) => [String(row.sessionId), row]));
     const visible = allSessions.filter((item) => {
       const row = byId.get(item.session.id);
       if (row?.deleted || (row && !row.nativeBound)) return false;
@@ -471,9 +507,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
         );
         if (
           !summary ||
-          (filterProjectId && summary.projectId !== filterProjectId) ||
-          (summary.isArchived ??
-            isSessionAutoArchived(summary, listOptions?.activeAfterMs))
+          (summary.isArchived ?? isSessionAutoArchived(summary, cutoff))
         )
           continue;
         visible.push({
@@ -495,22 +529,26 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
           hasUnread: false,
         });
       }
-    return visible;
+    return filterProjectId ? filedUnder(visible, filterProjectId) : visible;
   }
 
-  async function readInbox(
-    filterProjectId: string | undefined,
+  const filedUnder = (sessions: EnrichedInboxSession[], projectId: string) =>
+    sessions.filter((item) => item.session.projectId === projectId);
+
+  async function readWalk(
+    cutoff: number | undefined,
+    filterProjectId?: string,
   ): Promise<EnrichedInboxSession[]> {
     const result = await inboxWalks.run({
       key: filterProjectId ?? "",
-      sourceVersion: String(collectionGeneration.current),
-      compute: () => walkInbox(filterProjectId),
+      sourceVersion: `${collectionGeneration.current}:${cutoff ?? "none"}`,
+      compute: () => walkInbox(cutoff, filterProjectId),
       isCurrent: () => true,
     });
     if (result.status === "stale") {
       // Unreachable while `isCurrent` is vacuous; walking again is the only
       // answer that cannot be wrong if that ever changes.
-      return walkInbox(filterProjectId);
+      return walkInbox(cutoff, filterProjectId);
     }
     return result.value;
   }
@@ -541,7 +579,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             queueIds: [...activeProjectQueueSessionIds],
             includeHidden,
             now,
-            lineage: relationships,
+            includeCreators: relationships !== undefined,
           })
         : undefined;
     const allSessions: EnrichedInboxSession[] = retained
@@ -552,7 +590,11 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
               (!filterProjectId || item.projectId === filterProjectId),
           )
           .map(enrichedRetainedRow)
-      : await readInbox(filterProjectId);
+      : await readWalk(
+          getActiveSessionIndexOptions(deps.sessionAutoArchiveDays, now)
+            ?.activeAfterMs,
+          filterProjectId,
+        );
 
     const needsAttention: InboxItem[] = [];
     const active: InboxItem[] = [];
@@ -671,8 +713,11 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       }
     }
 
+    // Ties break by session id, as in `SessionCollectionSql.select`, so the
+    // caps keep the same rows on both paths.
     const sortByUpdatedAt = (a: InboxItem, b: InboxItem) =>
-      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
+      a.sessionId.localeCompare(b.sessionId);
 
     needsAttention.sort(sortByUpdatedAt);
     active.sort(sortByUpdatedAt);
@@ -696,8 +741,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       const byId = new Map(allSessions.map((item) => [item.session.id, item]));
       lineage = resolveInboxLineage(
         Object.values(tiers).flatMap((rows) => rows.map((r) => r.sessionId)),
-        relationships,
-        (ids) => new Set(ids.filter((id) => byId.has(id))),
+        walkedLineageReads(relationships, byId),
       );
       ancestors = lineage.ancestorIds.map((id) => byId.get(id)!);
     }

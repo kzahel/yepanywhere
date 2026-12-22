@@ -17,7 +17,7 @@ export const EMPTY_INBOX_LINEAGE: InboxLineage = {
   hiddenChildCounts: {},
 };
 
-/** Most parents kept while an incomplete catalog withholds some of them. */
+/** Most ancestors kept for rows an incomplete response did not report. */
 const MAX_FALLBACK_PARENTS = 200;
 
 /** The lineage fields of a response, or none when it reports none. */
@@ -33,53 +33,72 @@ export function inboxLineageFields(
   };
 }
 
+/** How the stored sessions name each other while a snapshot is accepted. */
+export interface InboxLineageContext {
+  /** Accepted tier membership, including rows kept from earlier snapshots. */
+  tiers: Record<InboxTier, readonly string[]>;
+  /** The current id of a possibly remapped session. */
+  resolveId: (sessionId: string) => string;
+  /** Creator of a stored tier row, by its current id. */
+  creatorOf: (sessionId: string) => string | undefined;
+}
+
 /**
- * The lineage to keep beside `tiers`. A complete response replaces it. An
- * incomplete one keeps earlier facts for sessions it did not report.
+ * The lineage to keep beside the accepted tiers, by current session id.
+ *
+ * The response decides everything about the rows and ancestors it reports,
+ * including that a creator it names but does not list is gone. Earlier facts
+ * survive only for tier rows an incomplete catalog left out, and for those rows'
+ * own ancestors.
  */
 export function acceptInboxLineage(
   previous: InboxLineage | undefined,
-  snapshot: Pick<
-    InboxResponse,
-    "catalog" | "parents" | "hiddenChildCounts" | InboxTier
-  >,
-  tiers: Record<InboxTier, readonly string[]>,
+  snapshot: Pick<InboxResponse, "parents" | "hiddenChildCounts" | InboxTier>,
+  { tiers, resolveId, creatorOf }: InboxLineageContext,
 ): InboxLineage {
-  const incoming: InboxLineage = {
-    ...EMPTY_INBOX_LINEAGE,
-    ...inboxLineageFields(snapshot),
-  };
-  if (snapshot.catalog?.complete !== false || !previous) return incoming;
-  const parents = Object.fromEntries(
-    Object.entries({ ...previous.parents, ...incoming.parents })
-      // Incoming parents first, so the cap drops only fallback rows.
-      .sort(
-        ([a], [b]) =>
-          Number(Object.hasOwn(incoming.parents, b)) -
-          Number(Object.hasOwn(incoming.parents, a)),
-      )
-      .slice(0, MAX_FALLBACK_PARENTS),
-  );
-  const observed = new Set([
-    ...Object.keys(incoming.parents),
-    ...INBOX_TIERS.flatMap((tier) =>
-      snapshot[tier].map((item) => item.sessionId),
+  const byCurrentId = <T>(record: Readonly<Record<string, T>> | undefined) =>
+    new Map(
+      Object.entries(record ?? {}).map(([id, value]) => [resolveId(id), value]),
+    );
+  const incoming = byCurrentId(snapshot.parents);
+  const reported = new Set(incoming.keys());
+  // Creators of reported sessions; those not themselves reported are withheld.
+  const named = new Set<string>();
+  const reportedRows = INBOX_TIERS.flatMap((tier) => snapshot[tier]);
+  for (const row of reportedRows) reported.add(resolveId(row.sessionId));
+  for (const row of [...reportedRows, ...incoming.values()])
+    if (row.createdBySessionId) named.add(resolveId(row.createdBySessionId));
+
+  const earlier = byCurrentId(previous?.parents);
+  const shown = new Set(INBOX_TIERS.flatMap((tier) => tiers[tier]));
+  const kept = new Map<string, InboxItem>();
+  for (const row of shown) {
+    if (reported.has(row)) continue;
+    let creator = creatorOf(row);
+    while (creator && kept.size < MAX_FALLBACK_PARENTS) {
+      const id = resolveId(creator);
+      const parent = earlier.get(id);
+      // A shown or reported ancestor carries its own branch from there up.
+      if (!parent || shown.has(id) || reported.has(id)) break;
+      if (named.has(id) || kept.has(id)) break;
+      kept.set(id, parent);
+      creator = parent.createdBySessionId;
+    }
+  }
+
+  const parents = new Map([...incoming, ...kept]);
+  const counts = new Map(
+    [...byCurrentId(previous?.hiddenChildCounts)].filter(
+      ([id]) => !reported.has(id),
     ),
-  ]);
-  const shown = new Set([
-    ...Object.keys(parents),
-    ...INBOX_TIERS.flatMap((tier) => tiers[tier]),
-  ]);
+  );
+  for (const [id, count] of byCurrentId(snapshot.hiddenChildCounts))
+    counts.set(id, count);
   return {
-    parents,
-    hiddenChildCounts: {
-      ...Object.fromEntries(
-        Object.entries(previous.hiddenChildCounts).filter(
-          ([id]) => shown.has(id) && !observed.has(id),
-        ),
-      ),
-      ...incoming.hiddenChildCounts,
-    },
+    parents: Object.fromEntries(parents),
+    hiddenChildCounts: Object.fromEntries(
+      [...counts].filter(([id]) => shown.has(id) || parents.has(id)),
+    ),
   };
 }
 
