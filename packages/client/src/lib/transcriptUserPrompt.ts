@@ -1,3 +1,4 @@
+import { asRecord } from "@yep-anywhere/shared";
 import type { ContentBlock } from "../types";
 import {
   type UploadedFileInfo,
@@ -98,18 +99,38 @@ function filenameFromUrl(imageUrl: string): string | null {
   }
 }
 
-function extractCodexImageFiles(content: ContentBlock[]): UploadedFileInfo[] {
+function imageDataUrl(block: ContentBlock): string {
+  const source = asRecord(block.source);
+  if (
+    block.type !== "image" ||
+    source?.type !== "base64" ||
+    typeof source.media_type !== "string" ||
+    !/^image\/[a-z0-9.+-]+$/i.test(source.media_type) ||
+    typeof source.data !== "string" ||
+    !source.data
+  )
+    return "";
+  return `data:${source.media_type};base64,${source.data}`;
+}
+
+function extractImageFiles(content: ContentBlock[]): UploadedFileInfo[] {
   const files: UploadedFileInfo[] = [];
   let imageIndex = 0;
 
   for (const block of content) {
-    if (!isInputImageBlock(block)) continue;
+    const inputImage = isInputImageBlock(block);
+    const imageUrl = inputImage
+      ? typeof block.image_url === "string"
+        ? block.image_url.trim()
+        : ""
+      : imageDataUrl(block);
+    if (!inputImage && !imageUrl) continue;
     imageIndex += 1;
 
     const filePath =
-      typeof block.file_path === "string" ? block.file_path.trim() : "";
-    const imageUrl =
-      typeof block.image_url === "string" ? block.image_url.trim() : "";
+      inputImage && typeof block.file_path === "string"
+        ? block.file_path.trim()
+        : "";
     const inlineData = imageUrl ? parseInlineImageData(imageUrl) : {};
 
     const mimeType =
@@ -127,7 +148,7 @@ function extractCodexImageFiles(content: ContentBlock[]): UploadedFileInfo[] {
     const path =
       filePath ||
       (imageUrl && !imageUrl.startsWith("data:") ? imageUrl : "") ||
-      `codex-inline://image/${imageIndex}`;
+      `${inputImage ? "codex-inline" : "inline"}://image/${imageIndex}`;
 
     files.push({
       originalName: fileName,
@@ -164,17 +185,16 @@ export function parseTranscriptUserPrompt(content: string | ContentBlock[]) {
     .filter((block) => block.type === "text" && block.text)
     .map((block) => block.text)
     .join("\n");
-  const codexImageFiles = extractCodexImageFiles(content);
-  const textForParsing =
-    codexImageFiles.length > 0
-      ? stripCodexImageMarkers(textContent)
-      : textContent;
+  const imageFiles = extractImageFiles(content);
+  const textForParsing = content.some(isInputImageBlock)
+    ? stripCodexImageMarkers(textContent)
+    : textContent;
 
   // Parse the combined text content for metadata
   const { text, openedFiles, uploadedFiles } = parseUserPrompt(textForParsing);
   return {
     text,
     openedFiles,
-    uploadedFiles: mergeUploadedFiles(uploadedFiles, codexImageFiles),
+    uploadedFiles: mergeUploadedFiles(uploadedFiles, imageFiles),
   };
 }

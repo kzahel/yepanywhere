@@ -117,6 +117,7 @@ describePi("pi turn refused over its thinking level", () => {
       );
 
       const provider = new PiProvider({
+        piPath: process.env.YEP_PI_CONTRACT_EXECUTABLE,
         sessionsDir: join(agentDir, "sessions"),
       });
       const session = await provider.startSession({

@@ -108,6 +108,24 @@ describe("captured provider transcripts (no provider processes or credentials)",
     );
   });
 
+  it("pi: unwraps the captured failing Bash result on both paths", async () => {
+    const capture = await loadCapture("pi-basic-2026-12-18");
+    for (const replay of [replayLive, replayNative]) {
+      const { renderItems } = await replay(capture);
+      const failed = renderItems.find(
+        (item) =>
+          item.type === "tool_call" &&
+          item.toolName === "Bash" &&
+          item.toolResult?.content?.includes("FIXTURE_FAILURE"),
+      );
+      expect(failed).toMatchObject({
+        toolResult: {
+          structured: { stdout: "FIXTURE_FAILURE\n", stderr: "", exitCode: 7 },
+        },
+      });
+    }
+  });
+
   it("pi: replaces streaming snapshots and the Edit patch re-commit under one uuid", async () => {
     const capture = await loadCapture("pi-basic-2026-12-18");
     const raw = mapPiCaptureEvents(capture);

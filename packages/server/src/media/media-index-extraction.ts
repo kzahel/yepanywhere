@@ -118,7 +118,11 @@ function positive(value: unknown): number | undefined {
 
 function timestamp(value: unknown, fallback: number): number {
   const parsed =
-    typeof value === "number" ? value * 1000 : Date.parse(string(value) ?? "");
+    typeof value === "number"
+      ? Math.abs(value) >= 1e12
+        ? value
+        : value * 1000
+      : Date.parse(string(value) ?? "");
   return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 

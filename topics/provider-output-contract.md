@@ -68,6 +68,15 @@ provider allows ([stream-durable-id-dedup](stream-durable-id-dedup.md)); a
 provider whose ids genuinely cannot align sets the `needsApproxMessageDedup`
 capability and accepts the tight content+timestamp reconcile backstop.
 
+Pi projects an output-limit stop as a visible text block in the associated
+assistant message, even for thinking-only replies. Live and saved views use
+the same notice and saved assistant identity. Pi user image attachments use
+base64 image source blocks in both views, with neighboring prompt text
+preserved. The attachment preview decodes inline image bytes locally.
+A reloaded Pi session reports context usage from the active
+branch's latest usable assistant request.
+[Pi provider contract](pi-provider.md#durable-transcripts--pisessionreader-opencode-db-reader-analogue)
+
 ## Typing stance: rigidly described, loosely enforced
 
 The runtime representation is deliberately dict-like. The hot read path
@@ -430,13 +439,18 @@ rides alongside so renderers need no chunk knowledge), Codex shell text
 envelopes (`Wall time[:] N seconds`, `Process exited with code N`,
 `Exit code[:] N`), Antigravity `run_command` envelopes (`Command exited with
 code N.` / `Command output:\n...` in both persisted logs and live ACP
-`{ output }` wrappers), Grok `Bash` results (`buildBashResult`), Pi `Bash`
-success results (`normalizePiToolResult`), and Claude SDK Bash successes
+`{ output }` wrappers), Grok `Bash` results (`buildBashResult`), Pi `Bash` results including nonzero exits
+(`normalizePiToolResult`), and Claude SDK Bash successes
 (while Claude failures may carry `is_error: true` plus a string beginning
 `Error: Exit code N`, which transcript projection normalizes into combined
 output and `exitCode`; without `is_error: true`, identical text remains
 command output). Remaining provider gaps are tracked in
 [`gaps/provider-shell-result-normalization-audit.md`](../gaps/provider-shell-result-normalization-audit.md).
+
+Pi exposes its combined Bash output as `stdout` and supplies `exitCode` when
+reported in result details or in Pi's trailing exit-status message. The
+status footer is removed from structured output on failure so a line-one
+ACLI declaration can still be read live and on reload.
 
 Display rules (client, `getCommandResultMeta`/`formatCommandDuration` in
 `packages/shared/src/transcript/shellToolOutput.ts`):

@@ -1835,6 +1835,13 @@ export function createApp(options: AppOptions): AppResult {
   );
   const readCatalogRows = async () =>
     (await retainedCollections?.read())?.rows ?? [];
+  const createPiReader = (sessionsDir: string, projectPath: string) =>
+    new PiSessionReader({
+      sessionsDir,
+      projectPath,
+      getContextWindow: (model) =>
+        options.modelInfoService?.getContextWindow(model, "pi"),
+    });
   const readerFactory = (
     project: Project,
     native?: NativeSessionRef,
@@ -1925,11 +1932,7 @@ export function createApp(options: AppOptions): AppResult {
         case "pi":
           return getOrCreateReader(
             `pi-bound::${native.storageScope}::${project.path}`,
-            () =>
-              new PiSessionReader({
-                sessionsDir: native.storageScope,
-                projectPath: project.path,
-              }),
+            () => createPiReader(native.storageScope, project.path),
           );
         case "copilot":
           return new CopilotSessionReader(project.path, native.storageScope);
@@ -2087,13 +2090,8 @@ export function createApp(options: AppOptions): AppResult {
             }),
         );
       case "pi":
-        return getOrCreateReader(
-          `pi::${piSessionsDir}::${project.path}`,
-          () =>
-            new PiSessionReader({
-              sessionsDir: piSessionsDir,
-              projectPath: project.path,
-            }),
+        return getOrCreateReader(`pi::${piSessionsDir}::${project.path}`, () =>
+          createPiReader(piSessionsDir, project.path),
         );
     }
   };
@@ -2130,13 +2128,8 @@ export function createApp(options: AppOptions): AppResult {
         }),
     );
   const piReaderFactory = (projectPath: string): PiSessionReader =>
-    getOrCreateReader(
-      `pi-extra::${piSessionsDir}::${projectPath}`,
-      () =>
-        new PiSessionReader({
-          sessionsDir: piSessionsDir,
-          projectPath,
-        }),
+    getOrCreateReader(`pi-extra::${piSessionsDir}::${projectPath}`, () =>
+      createPiReader(piSessionsDir, projectPath),
     );
   const getSessionSummary = async (
     sessionId: string,

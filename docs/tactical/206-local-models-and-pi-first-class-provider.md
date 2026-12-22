@@ -49,7 +49,7 @@ rollouts on `work-desktop`:
   - [`gaps/pi-v0-conversation-returns-unavailable.md`](../../gaps/pi-v0-conversation-returns-unavailable.md)
   - [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md) (Pi Bash error branch)
   - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID)
-  - [`gaps/pi-executable-leaks-into-hermetic-tests.md`](../../gaps/pi-executable-leaks-into-hermetic-tests.md)
+  - `gaps/pi-executable-leaks-into-hermetic-tests.md`
   - [`gaps/claude-gateway-same-as-main-recap-uses-reported-model.md`](../../gaps/claude-gateway-same-as-main-recap-uses-reported-model.md)
   - [`gaps/auto-stop-loses-a-session-whose-model-id-recollides.md`](../../gaps/auto-stop-loses-a-session-whose-model-id-recollides.md)
   - [`gaps/tool-display-native-provider-coverage.md`](../../gaps/tool-display-native-provider-coverage.md) (non-shell Codex-OSS & Pi coverage)
@@ -188,7 +188,7 @@ match Tier-1 quality.
     when the directory exists (keeping `--pi` / `--claude` / `--codex` filters).
   - Clear `PI_EXECUTABLE` and `PI_PATH` in the server hermetic test environment
     so maintainer shell overrides never leak into fixture tests.
-- **Closes:** [`gaps/pi-executable-leaks-into-hermetic-tests.md`](../../gaps/pi-executable-leaks-into-hermetic-tests.md)
+- **Closes:** `gaps/pi-executable-leaks-into-hermetic-tests.md`
   and the Pi portion of [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md).
 - **Contract update:** [`topics/pi-provider.md`](../../topics/pi-provider.md),
   [`topics/provider-output-contract.md`](../../topics/provider-output-contract.md).

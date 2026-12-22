@@ -34,7 +34,7 @@ interface ProcessExit {
 }
 
 async function findInstalledPi(): Promise<PiLaunchTarget> {
-  const explicitPath = process.env.PI_EXECUTABLE ?? process.env.PI_PATH;
+  const explicitPath = process.env.YEP_PI_CONTRACT_EXECUTABLE;
   if (explicitPath) {
     const target = resolvePiLaunchTarget(explicitPath);
     if (target) return target;

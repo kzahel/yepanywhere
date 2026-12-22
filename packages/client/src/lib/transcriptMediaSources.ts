@@ -85,6 +85,11 @@ export function createAttachmentMediaSource({
         );
       }
       if (previewUrl) {
+        const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(previewUrl);
+        if (inline?.[1]) {
+          signal?.throwIfAborted();
+          return decodeImageBlob(previewUrl.slice(inline[0].length), inline[1]);
+        }
         const response = await fetch(previewUrl, { signal });
         if (!response.ok) throw new Error(unavailable);
         return response.blob();
@@ -107,18 +112,22 @@ export function createAttachmentMediaSource({
   };
 }
 
+function decodeImageBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
 export function readImageMediaSource(
   base64: string,
   mimeType: string,
 ): LocalMediaSource {
   return {
     async fetchBlob() {
-      const binary = atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-      }
-      return new Blob([bytes], { type: mimeType });
+      return decodeImageBlob(base64, mimeType);
     },
   };
 }

@@ -1,4 +1,4 @@
-# Audit and normalize shell `toolUseResult` streams for Gemini, OpenCode, and Pi error results
+# Audit and normalize shell `toolUseResult` streams for Gemini and OpenCode
 
 ## Defect
 
@@ -10,9 +10,10 @@ supply unwrapped `stdout` (and `stderr` when separated) plus `exitCode` in
 (`packages/client/src/lib/toolCommentarySource.ts`) read those fields so
 providers have zero commentary-specific obligations.
 
-Auditing current providers on 2026-12-17:
+Auditing current providers on 2026-12-17, with Pi verified during Tactical 206 Slice 2:
 
-- **Compliant (live + persisted):** Claude, Codex / Codex-OSS, Grok
+- **Compliant (live + persisted):** Claude, Codex / Codex-OSS, Pi
+  (`normalizePiToolResult`), Grok
   (`packages/server/src/sdk/providers/grok-tool-normalization.ts:590`), and
   Antigravity (`antigravity-log-projection.ts` + `antigravity-transcript.ts`,
   fixed alongside this gap).
@@ -26,15 +27,11 @@ Auditing current providers on 2026-12-17:
   - **OpenCode** (`packages/server/src/sdk/providers/opencode-tools.ts:113`):
     maps `bash` → `Bash` on `tool_use`, but `normalizeOpenCodeToolResult`
     only handles `read` image attachments and returns `undefined` for `bash`.
-  - **Pi** (`packages/server/src/sdk/providers/pi-tools.ts:282-292`):
-    normalizes `Bash` to `{ stdout, stderr, ... }` on success, but early-returns
-    raw `text` when `isError === true`, dropping structured `stdout`/`stderr`
-    on nonzero exits (e.g. a tool emitting commentary before exiting nonzero).
 
 ## Cheap fix
 
-For each of Gemini, OpenCode, and Pi (error branch), inspect real captured
-command-tool results (success + nonzero exit), unwrap any provider envelope
+For Gemini and OpenCode, inspect real captured command-tool results
+(success + nonzero exit), unwrap any provider envelope
 into `{ stdout, stderr, exitCode?, interrupted, isImage: false }` on
 `toolUseResult`, and verify `toolDeclaresCommentary()` returns `true` for a
 command emitting `# acli: 1 +commentary` without adding any commentary code

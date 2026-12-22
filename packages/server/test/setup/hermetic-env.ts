@@ -28,6 +28,13 @@ for (const name of CONFIG_ENV_VARS) {
   delete process.env[name];
 }
 delete process.env.YEP_PROVIDER_MEMORY_LIMIT_MIB;
+// Only the opt-in native Pi checks consume the explicitly selected test binary.
+const piContractExecutable = process.env.PI_EXECUTABLE ?? process.env.PI_PATH;
+if (process.env.PI_CONTRACT_TEST === "true" && piContractExecutable) {
+  process.env.YEP_PI_CONTRACT_EXECUTABLE = piContractExecutable;
+}
+delete process.env.PI_EXECUTABLE;
+delete process.env.PI_PATH;
 
 /**
  * Give every test file its own data and scratch directories.

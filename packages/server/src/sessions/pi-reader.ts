@@ -24,7 +24,7 @@
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { UrlProjectId } from "@yep-anywhere/shared";
+import { getModelContextWindow, type UrlProjectId } from "@yep-anywhere/shared";
 import {
   type PiContentBlock,
   type PiMessage,
@@ -40,6 +40,8 @@ import {
 import {
   piCompactionBoundary,
   piToolResultUuid,
+  piTruncationNotice,
+  piUserImageBlock,
 } from "../sdk/providers/pi-event-mapping.js";
 import {
   PI_EFFORT_RETRY_ENTRY_TYPE,
@@ -55,6 +57,7 @@ import {
 } from "../sdk/providers/pi-tools.js";
 import type {
   ContentBlock,
+  ContextUsage,
   Message,
   SessionSummary,
 } from "../supervisor/types.js";
@@ -72,6 +75,7 @@ export interface PiSessionReaderOptions {
   sessionsDir?: string;
   /** Filter to sessions belonging to this exact cwd */
   projectPath?: string;
+  getContextWindow?: (model: string | undefined) => number | undefined;
 }
 
 type PiTranscriptNode = Extract<
@@ -238,6 +242,7 @@ export class PiSessionReader implements ISessionReader {
   private sessionsDir: string;
   private projectPath?: string;
   private projectIdentityKey?: string;
+  private readonly getContextWindow: PiSessionReaderOptions["getContextWindow"];
 
   /**
    * Parsed-transcript cache: one current version per file, LRU-bounded.
@@ -252,6 +257,7 @@ export class PiSessionReader implements ISessionReader {
 
   constructor(options: PiSessionReaderOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? PI_SESSIONS_DIR;
+    this.getContextWindow = options.getContextWindow;
     this.projectPath = options.projectPath
       ? canonicalizeProjectPath(options.projectPath)
       : undefined;
@@ -461,6 +467,29 @@ export class PiSessionReader implements ISessionReader {
     return "";
   }
 
+  private userContent(
+    content: Extract<PiMessage, { role: "user" }>["content"],
+  ): string | ContentBlock[] {
+    if (!Array.isArray(content)) return this.contentText(content);
+    const blocks: ContentBlock[] = [];
+    let hasImage = false;
+    for (const block of content) {
+      if (block?.type === "text" && typeof block.text === "string") {
+        blocks.push({ type: "text", text: block.text });
+      } else if (
+        block?.type === "image" &&
+        typeof block.data === "string" &&
+        block.data &&
+        typeof block.mimeType === "string" &&
+        block.mimeType.startsWith("image/")
+      ) {
+        blocks.push(piUserImageBlock(block.data, block.mimeType));
+        hasImage = true;
+      }
+    }
+    return hasImage ? blocks : this.contentText(content);
+  }
+
   private mapNode(
     node: {
       type?: string;
@@ -513,7 +542,7 @@ export class PiSessionReader implements ISessionReader {
         uuid,
         timestamp,
         role: "user",
-        message: { role: "user", content: this.contentText(m.content) },
+        message: { role: "user", content: this.userContent(m.content) },
       };
     }
 
@@ -538,6 +567,8 @@ export class PiSessionReader implements ISessionReader {
           }
         }
       }
+      const notice = piTruncationNotice(m.stopReason);
+      if (notice) blocks.push(notice);
       // Effort retries leave the refused attempt off the active path and
       // persist their own notice. An active failure needs visible text itself.
       if (
@@ -639,6 +670,52 @@ export class PiSessionReader implements ISessionReader {
     return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine;
   }
 
+  private contextUsage(parsed: PiParsedSession): ContextUsage | undefined {
+    for (let i = parsed.messageNodes.length - 1; i >= 0; i -= 1) {
+      const node = parsed.messageNodes[i];
+      const message = node?.type === "message" ? node.message : undefined;
+      if (
+        message?.role !== "assistant" ||
+        !message.usage ||
+        message.stopReason === "error" ||
+        message.stopReason === "aborted"
+      )
+        continue;
+
+      const {
+        input = 0,
+        output = 0,
+        cacheRead = 0,
+        cacheWrite = 0,
+        totalTokens,
+      } = message.usage;
+      // Pi seeds its live context estimate from the last usable request's total.
+      const inputTokens =
+        totalTokens || input + output + cacheRead + cacheWrite;
+      if (!Number.isFinite(inputTokens) || inputTokens <= 0) continue;
+
+      const model = message.model
+        ? message.provider
+          ? `${message.provider}/${message.model}`
+          : message.model
+        : (parsed.model ?? undefined);
+      const contextWindow =
+        this.getContextWindow?.(model) ?? getModelContextWindow(model, "pi");
+      return {
+        inputTokens,
+        percentage: Math.min(
+          100,
+          Math.round((inputTokens / contextWindow) * 100),
+        ),
+        contextWindow,
+        ...(output > 0 ? { outputTokens: output } : {}),
+        ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+        ...(cacheWrite > 0 ? { cacheCreationTokens: cacheWrite } : {}),
+      };
+    }
+    return undefined;
+  }
+
   private summaryFrom(
     info: PiSessionInfo,
     parsed: PiParsedSession,
@@ -658,6 +735,7 @@ export class PiSessionReader implements ISessionReader {
       messageCount: parsed.messageNodes.length,
       provider: "pi",
       model: parsed.model ?? "default",
+      contextUsage: this.contextUsage(parsed),
       lastAgentText,
     };
   }

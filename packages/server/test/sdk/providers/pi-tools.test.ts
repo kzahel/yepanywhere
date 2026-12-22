@@ -105,6 +105,36 @@ describe("normalizePiTool", () => {
     });
   });
 
+  it.each([
+    [
+      "# acli: 1 +commentary\nbody\n\n\nCommand exited with code 7",
+      {},
+      "# acli: 1 +commentary\nbody\n",
+      7,
+    ],
+    ["Command exited with code 9", {}, "", 9],
+    ["permission denied", {}, "permission denied", undefined],
+    ["failure detail", { exitCode: 23 }, "failure detail", 23],
+  ])(
+    "keeps structured Bash failure output from %j",
+    (text, details, stdout, exitCode) => {
+      expect(
+        normalizePiToolResult(
+          "Bash",
+          { content: [{ type: "text", text }], details },
+          {},
+          true,
+        ),
+      ).toEqual({
+        stdout,
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+        ...(exitCode === undefined ? {} : { exitCode }),
+      });
+    },
+  );
+
   it("normalizes pi read results to YA ReadResult", () => {
     expect(
       normalizePiToolResult(

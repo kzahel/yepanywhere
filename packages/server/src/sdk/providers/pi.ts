@@ -97,6 +97,7 @@ import {
 import {
   createPiStreamState,
   mapPiEvent,
+  piUserImageBlock,
   type PiStreamState,
   resetPiAssistantStream,
   resetPiTurnStream,
@@ -1015,7 +1016,19 @@ export class PiProvider implements AgentProvider {
           type: "user",
           uuid: message.uuid,
           session_id: sessionId,
-          message: { role: "user", content: rawText },
+          message: {
+            role: "user",
+            content: rawImages.length
+              ? [
+                  ...(rawText
+                    ? [{ type: "text" as const, text: rawText }]
+                    : []),
+                  ...rawImages.map(({ data, mimeType }) =>
+                    piUserImageBlock(data, mimeType),
+                  ),
+                ]
+              : rawText,
+          },
         } as SDKMessage;
 
         // `agent_settled` flips this true after retries, compaction, and queued

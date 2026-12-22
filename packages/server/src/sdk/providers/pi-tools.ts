@@ -284,18 +284,36 @@ export function normalizePiToolResult(
   const payload = resultPayload(rawResult);
   const text = stringifyPiToolResult(payload.content);
 
-  if (isError) {
-    return text;
+  if (canonicalName === "Bash") {
+    const details = maybeRecord(payload.details);
+    const detailCode = details?.exitCode ?? details?.exit_code;
+    const reportedCode =
+      typeof detailCode === "number" && Number.isSafeInteger(detailCode)
+        ? detailCode
+        : undefined;
+    // Pi appends this status after two newlines, or alone for empty output.
+    const status = isError
+      ? /(?:^|\n\n)Command exited with code (-?\d+)$/.exec(text)
+      : null;
+    const statusCode = status ? Number(status[1]) : undefined;
+    const hasExitStatus =
+      statusCode !== undefined &&
+      Number.isSafeInteger(statusCode) &&
+      statusCode !== 0 &&
+      (reportedCode === undefined || statusCode === reportedCode);
+    const exitCode = reportedCode ?? (hasExitStatus ? statusCode : undefined);
+    return {
+      stdout: status && hasExitStatus ? text.slice(0, status.index) : text,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      ...(exitCode !== undefined ? { exitCode } : {}),
+    };
   }
 
+  if (isError) return text;
+
   switch (canonicalName) {
-    case "Bash":
-      return {
-        stdout: text,
-        stderr: "",
-        interrupted: false,
-        isImage: false,
-      };
     case "Read": {
       const image = imageFromContent(payload.content);
       if (image) {

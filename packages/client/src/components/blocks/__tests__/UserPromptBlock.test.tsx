@@ -59,39 +59,41 @@ describe("UserPromptBlock", () => {
     expect(screen.queryByText(/data:image\/png;base64/i)).toBeNull();
   });
 
-  it("opens the image viewer for Codex inline input_image attachments", async () => {
-    const fetch = mockImageFetch();
-    const content: ContentBlock[] = [
-      {
-        type: "text",
-        text: "Please review this screenshot.\n<image>\nThanks.",
-      },
-      {
-        type: "input_image",
-        image_url: "data:image/png;base64,AAAA",
-      },
-    ];
+  it.each(["input_image", "image"] as const)(
+    "opens the image viewer for a %s attachment",
+    async (type) => {
+      const fetch = mockImageFetch();
+      const content: ContentBlock[] = [
+        {
+          type: "text",
+          text: "Please review this screenshot.\n<image>\nThanks.",
+        },
+        type === "image"
+          ? {
+              type,
+              source: { type: "base64", media_type: "image/png", data: "AAAA" },
+            }
+          : { type, image_url: "data:image/png;base64,AAAA" },
+      ];
 
-    render(
-      <I18nProvider>
-        <UserPromptBlock content={content} />
-      </I18nProvider>,
-    );
+      render(
+        <I18nProvider>
+          <UserPromptBlock content={content} />
+        </I18nProvider>,
+      );
 
-    const attachmentButton = screen.getByRole("button", {
-      name: /pasted-image-1\.png/i,
-    });
-    fireEvent.click(attachmentButton);
+      const attachmentButton = screen.getByRole("button", {
+        name: /pasted-image-1\.png/i,
+      });
+      fireEvent.click(attachmentButton);
 
-    expect(
-      await screen.findByRole("img", { name: /pasted-image-1\.png/i }),
-    ).toBeDefined();
-    expect(fetch).toHaveBeenCalledWith(
-      "data:image/png;base64,AAAA",
-      expect.anything(),
-    );
-    expect(screen.getByRole("button", { name: "Zoom in" })).toBeTruthy();
-  });
+      expect(
+        await screen.findByRole("img", { name: /pasted-image-1\.png/i }),
+      ).toBeDefined();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Zoom in" })).toBeTruthy();
+    },
+  );
 
   it("uses file_path name for Codex input_image attachments", async () => {
     const content: ContentBlock[] = [

@@ -6,6 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ModelInfoService } from "../../src/services/ModelInfoService.js";
+import {
+  createPiStreamState,
+  mapPiEvent,
+} from "../../src/sdk/providers/pi-event-mapping.js";
 import { PiProvider } from "../../src/sdk/providers/pi.js";
 import { augmentEditToolUses } from "../../src/sessions/persisted-augments.js";
 import { sliceAtCompactBoundaries } from "../../src/sessions/pagination.js";
@@ -61,6 +66,111 @@ describe("PiSessionReader", () => {
 
   afterEach(async () => {
     await rm(testDir, { recursive: true, force: true });
+  });
+
+  it("reloads a thinking-only truncation and image prompt with the active request's context usage", async () => {
+    const model = "Qwen/Qwen4-35B-A3B-FP8";
+    const provider = "ya-thor-04";
+    const fullModel = `${provider}/${model}`;
+    const timestamp = "2026-12-22T10:00:00.000Z";
+    const assistant = {
+      role: "assistant",
+      provider,
+      model,
+      yaMessageId: "truncated",
+      content: [{ type: "thinking", thinking: "Still reasoning" }],
+      stopReason: "length",
+      usage: {
+        input: 1000,
+        output: 1000,
+        cacheRead: 2000,
+        cacheWrite: 1000,
+        totalTokens: 5000,
+      },
+    };
+    const prompt = {
+      role: "user",
+      content: [
+        { type: "text", text: "Inspect" },
+        { type: "image", data: "aGVsbG8=", mimeType: "image/png" },
+        { type: "text", text: "this" },
+      ],
+    };
+    const record = (id: string, parentId: string | null, message: unknown) => ({
+      type: "message",
+      id,
+      parentId,
+      timestamp,
+      message,
+    });
+    await writeFile(
+      join(
+        sessionsDir,
+        "--fixture--",
+        `${timestamp}_${sessionId}.jsonl`.replaceAll(":", "-"),
+      ),
+      [
+        {
+          type: "session",
+          version: 3,
+          id: sessionId,
+          cwd: projectPath,
+          timestamp,
+        },
+        record("u", null, prompt),
+        record("a", "u", assistant),
+        record("abandoned", "u", {
+          ...assistant,
+          usage: { totalTokens: 10000 },
+        }),
+        {
+          type: "model_change",
+          id: "switched",
+          parentId: "a",
+          timestamp,
+          provider: "anthropic",
+          modelId: "claude-opus-5",
+        },
+      ]
+        .map(jsonLine)
+        .join("\n"),
+    );
+    const models = new ModelInfoService();
+    models.recordContextWindow(fullModel, 20_000, "pi");
+    const reader = new PiSessionReader({
+      sessionsDir,
+      getContextWindow: (id) => models.getContextWindow(id, "pi"),
+    });
+    const loaded = await reader.getSession(sessionId, projectId);
+    const [user, saved] = transcriptMessages(loaded, "pi");
+    const [live] = mapPiEvent(
+      { type: "message_end", message: assistant },
+      sessionId,
+      createPiStreamState("agent_settled"),
+      () => Date.parse(timestamp),
+    );
+    expect(saved?.message).toEqual(live?.message);
+    expect(saved?.uuid).toBe(live?.uuid);
+    expect(saved?.message?.content).toEqual([
+      { type: "thinking", thinking: "Still reasoning" },
+      { type: "text", text: "Response truncated at the output token limit." },
+    ]);
+    expect(user?.message?.content).toEqual([
+      prompt.content[0],
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+      },
+      prompt.content[2],
+    ]);
+    expect(loaded?.summary.contextUsage).toEqual({
+      inputTokens: 5000,
+      contextWindow: 20_000,
+      percentage: 25,
+      outputTokens: 1000,
+      cacheReadTokens: 2000,
+      cacheCreationTokens: 1000,
+    });
   });
 
   async function seedRetirementSessions() {

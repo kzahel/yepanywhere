@@ -235,6 +235,22 @@ function commitTimestamp(now: () => number): string {
   return new Date(now()).toISOString();
 }
 
+export function piTruncationNotice(stopReason: unknown) {
+  if (stopReason === "length") {
+    return {
+      type: "text",
+      text: "Response truncated at the output token limit.",
+    } as const;
+  }
+}
+
+export function piUserImageBlock(data: string, mimeType: string) {
+  return {
+    type: "image",
+    source: { type: "base64", media_type: mimeType, data },
+  } as const;
+}
+
 function hasVisibleBlock(content: ContentBlock[]): boolean {
   return content.some((block) =>
     block.type === "thinking"
@@ -414,6 +430,8 @@ function mapMessageEnd(
     committedContentBlocks(message?.content, stream) ??
     streamContentBlocks(stream);
   resetPiAssistantStream(stream);
+  const notice = piTruncationNotice(message?.stopReason);
+  if (notice) content.push(notice);
   if (!hasVisibleBlock(content)) return [];
   // Pi stamps `message.timestamp` at message_start, but writes the JSONL
   // entry's `timestamp` at message_end. Stamp the commit at message_end so

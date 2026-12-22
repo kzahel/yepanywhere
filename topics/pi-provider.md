@@ -515,6 +515,16 @@ externally-(TUI-)owned pi session render without spawning pi, exactly as the
 OpenCode DB reader did for unowned OpenCode sessions
 ([`opencode-backend.md`](opencode-backend.md) § *Direct SQLite reader*).
 
+User prompts containing inline images retain ordered text and base64 image
+blocks on reload, using the same transcript attachment shape as the live
+echo. Prompts without images keep their plain text representation.
+
+The reloaded context meter uses the active branch's latest usable assistant
+request. Pi's usage total covers input, output, and cached tokens, with output
+and cache counts also available separately. Observed or advertised model
+windows are matched by the full `provider/modelId`, including model IDs that
+contain slashes. YA uses its model-based estimate when no window is recorded.
+
 ### Scoped YA identity and native refresh
 
 Pi history/discovery uses the canonical native sessions root and native file
@@ -716,6 +726,12 @@ every effort level YA names, `xhigh` included, passes through unchanged.
 pi reports a failed turn as an ordinary assistant `message_end` (and
 `turn_end`) carrying `stopReason: "error"` and `errorMessage`; it has no error
 event of its own. That message is the YA turn result's `error`.
+
+A reply ending with `stopReason: "length"` shows “Response truncated at the
+output token limit.” after any existing blocks. The same text appears on reload
+under the assistant message's saved `yaMessageId`, including when the entire
+reply was thinking. Truncation is a completed turn. Other errors still use the
+ordinary error and effort-retry paths.
 
 A turn the model server refused over its thinking level is retried lower. The
 refusal usually names the accepted set, and the retry takes the highest of

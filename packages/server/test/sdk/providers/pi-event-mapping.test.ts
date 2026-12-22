@@ -48,6 +48,36 @@ describe("Pi live message identity", () => {
     },
   );
 
+  it("shows an output-limit stop even for an empty commit", () => {
+    const map = mapper();
+    expect(
+      map({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [],
+          stopReason: "length",
+          yaMessageId: "empty-length",
+        },
+      }),
+    ).toMatchObject([
+      {
+        uuid: "empty-length",
+        message: {
+          content: [
+            {
+              type: "text",
+              text: "Response truncated at the output token limit.",
+            },
+          ],
+        },
+      },
+    ]);
+    expect(map({ type: "agent_settled" })).toEqual([
+      { type: "result", session_id: "session" },
+    ]);
+  });
+
   it("uses the final stamp when there was no start event", () => {
     const map = mapper();
     expect(
