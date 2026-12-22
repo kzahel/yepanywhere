@@ -673,6 +673,7 @@ export class PiSessionReader implements ISessionReader {
   private contextUsage(parsed: PiParsedSession): ContextUsage | undefined {
     for (let i = parsed.messageNodes.length - 1; i >= 0; i -= 1) {
       const node = parsed.messageNodes[i];
+      if (node?.type === "compaction") return undefined;
       const message = node?.type === "message" ? node.message : undefined;
       if (
         message?.role !== "assistant" ||

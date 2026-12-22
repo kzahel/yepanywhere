@@ -144,24 +144,35 @@ export function concatUserMessages(
   return combined;
 }
 
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}\u202fb`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
+  return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10}\u202fgb`;
+}
+
 function escapeMarkdownLinkText(text: string): string {
   return text.replaceAll("[", "\\[").replaceAll("]", "\\]");
 }
 
-function formatUploadedFileReference(
-  file: {
-    originalName: string;
-    size: number;
-    mimeType: string;
-    path: string;
-    width?: number;
-    height?: number;
-  },
-  formatSize: (bytes: number) => string,
-): string {
+function formatUploadedFileReference(file: {
+  originalName: string;
+  size: number;
+  mimeType: string;
+  path: string;
+  width?: number;
+  height?: number;
+}): string {
   const dimensions =
     file.width && file.height ? `, ${file.width}x${file.height}` : "";
   return `- [${escapeMarkdownLinkText(file.originalName)}](<${file.path}>) (${formatSize(file.size)}, ${file.mimeType}${dimensions})`;
+}
+
+export function formatUserMessageText(message: UserMessage): string {
+  if (!message.attachments?.length) return message.text;
+  const lines = message.attachments.map(formatUploadedFileReference);
+  return `${message.text}\n\nUser uploaded files:\n${lines.join("\n")}`;
 }
 
 /**
@@ -217,6 +228,26 @@ function detectImageMediaType(base64Data: string): string {
   }
 
   return "image/png";
+}
+
+export function userMessageWithInlineImages(
+  text: string,
+  images: readonly string[],
+) {
+  return [
+    { type: "text", text } as const,
+    ...images.map(
+      (image) =>
+        ({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: detectImageMediaType(image),
+            data: image.replace(/^data:[^;]+;base64,/, ""),
+          },
+        }) as const,
+    ),
+  ];
 }
 
 /**
@@ -387,67 +418,17 @@ export class MessageQueue
   /* Formatting                                                         */
   /* ------------------------------------------------------------------ */
 
-  private formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes}\u202fb`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-    if (bytes < 1024 * 1024 * 1024)
-      return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-    return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10}\u202fgb`;
-  }
-
   private toSDKMessage(msg: UserMessage): QueuedSDKUserMessage {
-    let text = msg.text;
-
-    if (msg.attachments?.length) {
-      const lines = msg.attachments.map((f) =>
-        formatUploadedFileReference(f, this.formatSize.bind(this)),
-      );
-      text += `\n\nUser uploaded files:\n${lines.join("\n")}`;
-    }
-
-    if (msg.images?.length || msg.documents?.length) {
-      const content: Array<
-        | { type: "text"; text: string }
-        | {
-            type: "image";
-            source: { type: "base64"; media_type: string; data: string };
-          }
-      > = [{ type: "text", text }];
-
-      for (const image of msg.images ?? []) {
-        const mediaType = detectImageMediaType(image);
-        const rawBase64 = image.replace(/^data:[^;]+;base64,/, "");
-        content.push({
-          type: "image",
-          source: {
-            type: "base64",
-            media_type: mediaType,
-            data: rawBase64,
-          },
-        });
-      }
-
-      if (msg.documents?.length) {
-        content[0] = {
-          type: "text",
-          text: `${text}\n\nAttached documents: ${msg.documents.join(", ")}`,
-        };
-      }
-
-      return {
-        type: "user",
-        uuid: msg.uuid,
-        ...(msg.metadata?.turnEffort
-          ? { turnEffort: msg.metadata.turnEffort }
-          : {}),
-        ...(msg.mode ? { mode: msg.mode } : {}),
-        ...(msg.priority ? { priority: msg.priority } : {}),
-        message: {
-          role: "user",
-          content,
-        },
-      } as SDKUserMessage;
-    }
+    const text = formatUserMessageText(msg);
+    const content =
+      msg.images?.length || msg.documents?.length
+        ? userMessageWithInlineImages(
+            msg.documents?.length
+              ? `${text}\n\nAttached documents: ${msg.documents.join(", ")}`
+              : text,
+            msg.images ?? [],
+          )
+        : text;
 
     return {
       type: "user",
@@ -459,7 +440,7 @@ export class MessageQueue
       ...(msg.priority ? { priority: msg.priority } : {}),
       message: {
         role: "user",
-        content: text,
+        content,
       },
     } as SDKUserMessage;
   }

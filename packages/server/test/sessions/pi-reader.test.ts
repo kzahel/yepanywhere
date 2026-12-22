@@ -828,6 +828,76 @@ describe("PiSessionReader", () => {
     );
   });
 
+  it.each([false, true])(
+    "projects only post-compaction context usage (post-compaction reply: %s)",
+    async (hasReply) => {
+      const timestamp = "2026-12-22T10:00:00.000Z";
+      const assistant = (
+        id: string,
+        parentId: string | null,
+        input: number,
+      ) => ({
+        type: "message",
+        id,
+        parentId,
+        timestamp,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: id }],
+          usage: { input, output: 20, totalTokens: input + 20 },
+        },
+      });
+      await writeFile(
+        join(sessionsDir, "--fixture--", `fixture_${sessionId}.jsonl`),
+        [
+          {
+            type: "session",
+            version: 3,
+            id: sessionId,
+            cwd: projectPath,
+            timestamp,
+          },
+          assistant("before", null, 19_000),
+          {
+            type: "compaction",
+            id: "compact",
+            parentId: "before",
+            timestamp,
+            summary: "Retained context",
+            firstKeptEntryId: "before",
+            tokensBefore: 19_020,
+          },
+          {
+            type: "message",
+            id: "next",
+            parentId: "compact",
+            timestamp,
+            message: { role: "user", content: "Continue" },
+          },
+          ...(hasReply ? [assistant("reply", "next", 3_980)] : []),
+        ]
+          .map(jsonLine)
+          .join("\n") + "\n",
+      );
+      const reader = new PiSessionReader({
+        sessionsDir,
+        getContextWindow: () => 20_000,
+      });
+      const summary = await reader.getSessionSummary(sessionId, projectId);
+      expect(summary).not.toBeNull();
+      expect(summary?.contextUsage).toEqual(
+        hasReply
+          ? {
+              inputTokens: 4_000,
+              outputTokens: 20,
+              percentage: 20,
+              contextWindow: 20_000,
+            }
+          : undefined,
+      );
+    },
+  );
+
   it("renders and counts compactions on the active path only", async () => {
     const timestamp = "2026-12-18T13:00:01.000Z";
     const rows = [

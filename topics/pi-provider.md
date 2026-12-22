@@ -515,15 +515,18 @@ externally-(TUI-)owned pi session render without spawning pi, exactly as the
 OpenCode DB reader did for unowned OpenCode sessions
 ([`opencode-backend.md`](opencode-backend.md) § *Direct SQLite reader*).
 
-User prompts containing inline images retain ordered text and base64 image
-blocks on reload, using the same transcript attachment shape as the live
-echo. Prompts without images keep their plain text representation.
+YA's initial and queued user echoes carry inline images immediately, under
+the submission's existing UUID and any client temporary ID. Reload preserves
+the same transcript attachment shape for images saved by Pi. Prompts without
+images keep their plain text representation.
 
 The reloaded context meter uses the active branch's latest usable assistant
-request. Pi's usage total covers input, output, and cached tokens, with output
-and cache counts also available separately. Observed or advertised model
-windows are matched by the full `provider/modelId`, including model IDs that
-contain slashes. YA uses its model-based estimate when no window is recorded.
+request after the latest compaction. The meter stays unset after compaction
+until a later assistant reply reports usable counts. Pi's usage total covers
+input, output, and cached tokens. The summary also reports output and cache
+counts separately. Observed or advertised model windows are matched by the
+full `provider/modelId`, including model IDs that contain slashes. YA uses its
+model-based estimate when no window is recorded.
 
 ### Scoped YA identity and native refresh
 

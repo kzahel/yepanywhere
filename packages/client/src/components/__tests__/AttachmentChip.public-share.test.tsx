@@ -23,6 +23,8 @@ afterEach(() => {
 
 describe("public share attachments", () => {
   it("opens an image through the bearer share without a private upload request", async () => {
+    // Keep lazy module loading outside the assertion about the share request.
+    await import("../LocalMediaModal");
     const attachmentPath =
       "/app-data/projects/0123456789abcdef0123456789abcdef/attachments/source-session/12345678-1234-1234-1234-123456789abc_image.png";
     const fetch = vi.fn();

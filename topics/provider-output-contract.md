@@ -72,9 +72,9 @@ Pi projects an output-limit stop as a visible text block in the associated
 assistant message, even for thinking-only replies. Live and saved views use
 the same notice and saved assistant identity. Pi user image attachments use
 base64 image source blocks in both views, with neighboring prompt text
-preserved. The attachment preview decodes inline image bytes locally.
-A reloaded Pi session reports context usage from the active
-branch's latest usable assistant request.
+preserved. The attachment preview decodes inline image bytes locally, including
+in read-only shares. A reloaded Pi session reports context usage from the active
+branch's latest usable assistant request after its most recent compaction.
 [Pi provider contract](pi-provider.md#durable-transcripts--pisessionreader-opencode-db-reader-analogue)
 
 ## Typing stance: rigidly described, loosely enforced

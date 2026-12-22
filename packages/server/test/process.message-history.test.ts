@@ -115,6 +115,83 @@ describe("Process", () => {
       await process.abort();
     });
 
+    it.each(["initial", "queued", "steered"] as const)(
+      "publishes one Pi %s echo with inline images to subscribers and replay",
+      async (kind) => {
+        const controller = createControllableIterator();
+        const queue = new MessageQueue();
+        const steerFn = vi.fn(async () => true);
+        const process = new Process(controller.iterator, {
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "sess-1",
+          provider: "pi",
+          idleTimeoutMs: 60_000,
+          queue,
+          ...(kind === "steered" ? { steerFn } : {}),
+        });
+        const emitted: SDKMessage[] = [];
+        process.subscribe((event) => {
+          if (event.type === "message") emitted.push(event.message);
+        });
+        const prompt = {
+          uuid: "pi-image-input",
+          tempId: "temp-image",
+          text: "Inspect this image",
+          images: ["data:image/webp;base64,YQ=="],
+        };
+        const content = [
+          { type: "text" as const, text: prompt.text },
+          {
+            type: "image" as const,
+            source: { type: "base64", media_type: "image/webp", data: "YQ==" },
+          },
+        ];
+        try {
+          if (kind === "initial") {
+            process.addInitialUserMessage(prompt, prompt.uuid, prompt.tempId);
+            queue.push(prompt);
+          } else {
+            expect(process.queueMessage(prompt).success).toBe(true);
+          }
+          if (kind === "steered") {
+            expect(steerFn).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({
+                text: prompt.text,
+                images: prompt.images,
+              }),
+            );
+          } else {
+            const delivered = await queue[Symbol.asyncIterator]().next();
+            expect(delivered.value?.message?.content).toEqual(content);
+          }
+          controller.push({
+            type: "user",
+            uuid: prompt.uuid,
+            message: { role: "user", content },
+          });
+          controller.push({ type: "result", session_id: process.sessionId });
+          await vi.waitFor(() => expect(emitted.at(-1)?.type).toBe("result"));
+          const expected = {
+            uuid: prompt.uuid,
+            tempId: prompt.tempId,
+            message: { role: "user", content },
+          };
+          expect(
+            emitted.filter((message) => message.type === "user"),
+          ).toMatchObject([expected]);
+          expect(
+            process
+              .getMessageHistory()
+              .filter((message) => message.type === "user"),
+          ).toMatchObject([expected]);
+        } finally {
+          controller.finish();
+          await process.abort();
+        }
+      },
+    );
+
     it("publishes repeated tool-result states and replays only their newest cursor across bucket rotation", async () => {
       vi.useFakeTimers();
       const controller = createControllableIterator();

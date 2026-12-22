@@ -73,6 +73,13 @@ export function createAttachmentMediaSource({
   return {
     buildApiPath: () => remotePath ?? "attachment-preview",
     async fetchBlob(_path, _apiPath, _purpose, signal) {
+      const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(
+        previewUrl ?? "",
+      );
+      if (previewUrl && inline?.[1]) {
+        signal?.throwIfAborted();
+        return decodeImageBlob(previewUrl.slice(inline[0].length), inline[1]);
+      }
       if (share) {
         if (!remotePath) throw new Error(unavailable);
         return (
@@ -85,11 +92,6 @@ export function createAttachmentMediaSource({
         );
       }
       if (previewUrl) {
-        const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(previewUrl);
-        if (inline?.[1]) {
-          signal?.throwIfAborted();
-          return decodeImageBlob(previewUrl.slice(inline[0].length), inline[1]);
-        }
         const response = await fetch(previewUrl, { signal });
         if (!response.ok) throw new Error(unavailable);
         return response.blob();

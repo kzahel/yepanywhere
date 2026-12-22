@@ -71,6 +71,7 @@ import {
 import {
   apiInputIds,
   concatUserMessages,
+  formatUserMessageText,
   INTERRUPT_PREAMBLE,
 } from "../sdk/messageQueue.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
@@ -122,7 +123,7 @@ import {
   getModeBasedToolApproval,
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
-import { providerInput } from "./provider-input.js";
+import { providerInput, providerUserEchoContent } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { PROCESS_REPLAY_BUCKET_MS } from "./replay-window.js";
@@ -3289,7 +3290,14 @@ export class Process {
       uuid,
       tempId,
       messageMetadata: message.metadata,
-      message: { role: "user", content: this.buildUserMessageContent(message) },
+      message: {
+        role: "user",
+        content: providerUserEchoContent(
+          this.provider,
+          formatUserMessageText(message),
+          message.images,
+        ),
+      },
     } as SDKMessage);
 
     this.bufferForReplay(sdkMessage);
@@ -3304,48 +3312,6 @@ export class Process {
       isHiddenInjectedMessage(message),
     );
     if (turn) this.emit({ type: "non-human-user-turn", turn });
-  }
-
-  /**
-   * Format file size for display.
-   */
-  private formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes}\u202fb`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-    if (bytes < 1024 * 1024 * 1024)
-      return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-    return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10}\u202fgb`;
-  }
-
-  private formatUploadedFileReference(file: {
-    originalName: string;
-    size: number;
-    mimeType: string;
-    path: string;
-    width?: number;
-    height?: number;
-  }): string {
-    const dimensions =
-      file.width && file.height ? `, ${file.width}x${file.height}` : "";
-    return `- [${file.originalName.replaceAll("[", "\\[").replaceAll("]", "\\]")}](<${file.path}>) (${this.formatSize(file.size)}, ${file.mimeType}${dimensions})`;
-  }
-
-  /**
-   * Build user message content that matches what MessageQueue sends to the SDK.
-   * This ensures SSE/history messages can be deduplicated against JSONL.
-   */
-  private buildUserMessageContent(message: UserMessage): string {
-    let text = message.text;
-
-    // Append attachment paths (same format as MessageQueue.toSDKMessage)
-    if (message.attachments?.length) {
-      const lines = message.attachments.map((file) =>
-        this.formatUploadedFileReference(file),
-      );
-      text += `\n\nUser uploaded files:\n${lines.join("\n")}`;
-    }
-
-    return text;
   }
 
   /**
@@ -3539,7 +3505,12 @@ export class Process {
 
     // Build content that matches what the SDK will write to JSONL.
     // This ensures SSE/history messages can be deduplicated against JSONL.
-    const content = this.buildUserMessageContent(providerMessage);
+    const text = formatUserMessageText(providerMessage);
+    const content = providerUserEchoContent(
+      this.provider,
+      text,
+      providerMessage.images,
+    );
 
     const sdkMessage = this.withTimestamp({
       type: "user",
@@ -3596,7 +3567,7 @@ export class Process {
       const steerMessage: UserMessage = {
         ...messageWithUuid,
         // Mirror MessageQueue's attachment expansion for steer payloads.
-        text: content,
+        text,
         attachments: undefined,
       };
       void this.steerFn(steerMessage)
