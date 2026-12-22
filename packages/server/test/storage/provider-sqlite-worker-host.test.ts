@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  ProviderSqliteWorkerError,
   ProviderSqliteWorkerHost,
   type ProviderSqliteQueryResult,
 } from "../../src/storage/provider-sqlite-worker-host.js";
@@ -120,7 +119,28 @@ describe("ProviderSqliteWorkerHost", () => {
 
   it("enforces read-only access and recycles the worker after a stall timeout", async () => {
     const dbPath = makeDb();
-    const host = new ProviderSqliteWorkerHost({ stallMs: 250 });
+    const worker = new URL(
+      "../../src/storage/provider-sqlite-worker.mjs",
+      import.meta.url,
+    );
+    // Blocks forever on one marked query, so the stall does not depend on how
+    // long a slow query takes.
+    const script = `
+      import { DatabaseSync } from "node:sqlite";
+      import ${JSON.stringify(worker.href)};
+      const prepare = DatabaseSync.prototype.prepare;
+      DatabaseSync.prototype.prepare = function(sql, ...rest) {
+        if (sql.includes("stall-worker"))
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+        return prepare.call(this, sql, ...rest);
+      };
+    `;
+    // The ceiling also covers starting a replacement worker, which passed
+    // 250ms in CI 50989126969. Allow 4x that observed limit.
+    const host = new ProviderSqliteWorkerHost({
+      stallMs: 1_000,
+      workerUrl: new URL(`data:text/javascript,${encodeURIComponent(script)}`),
+    });
     hosts.push(host);
 
     await expect(
@@ -132,15 +152,15 @@ describe("ProviderSqliteWorkerHost", () => {
       }),
     ).rejects.toThrow(/readonly|read-only/i);
 
-    // Deliberately exceed the 250ms stall ceiling, then verify a fresh worker serves the next query.
+    // Exceed the stall ceiling, then verify a fresh worker serves the next query.
     await expect(
       host.run({
         op: "query",
         path: dbPath,
-        sql: "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt",
+        sql: "SELECT 1 /* stall-worker */",
         mode: "get",
       }),
-    ).rejects.toThrow(ProviderSqliteWorkerError);
+    ).rejects.toThrow("Provider SQLite worker stalled");
     expect(host.getStats().workersFailed).toBe(1);
 
     const recovered = await host.run<

@@ -899,6 +899,8 @@ it("refuses unsupported pairing before peer mutation and cleans up its owner log
   expect(b.sessions.listSessions()).toHaveLength(0);
 });
 
+// Two real SRP pairings: 3.2-3.4s on passing CI runs, and past the default 5s
+// in CI 50864154191. Allow 3x that limit, as the other two-pairing cases do.
 it("retains an explicit fixed choice and preserves a fixed reverse direction when renewing an automatic forward direction", async () => {
   const a = await ownerProfile(),
     b = await ownerProfile(),
@@ -952,7 +954,7 @@ it("retains an explicit fixed choice and preserves a fixed reverse direction whe
   expect(b.manager.store.read().outgoing[0]!.invitation.automaticSignIn).toBe(
     false,
   );
-});
+}, 15_000);
 
 // The release before the inputs API: no createInput, inputs or cancelInput.
 const releasedBeforeInputs = [
