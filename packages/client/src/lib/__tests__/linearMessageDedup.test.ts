@@ -9,7 +9,7 @@ import {
   reconcileLinearMessages,
   reconcileSelfSendUserEchoes,
 } from "../linearMessageDedup";
-import { mergeStreamMessage } from "../mergeMessages";
+import { mergeJSONLMessages, mergeStreamMessage } from "../mergeMessages";
 import { reduceSessionDetailActions } from "../sessionDetail/transcriptReducer";
 
 describe("hasEquivalentJsonlMessage", () => {
@@ -681,6 +681,29 @@ describe("reconcileClaudeQueueOperationEchoes", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?._source).toBe("jsonl");
     expect(result[0]?.id).toBe("queue-operation-217-2026-07-03T20:30:24.635Z");
+  });
+
+  it("keeps same-text SDK echoes that the queue operation did not name", () => {
+    const timestamp = "2026-07-03T20:30:24.635Z";
+    const named = optimisticEcho({
+      timestamp: "2026-07-03T20:30:24.500Z",
+    });
+    const unrelated = optimisticEcho({
+      uuid: "other-input",
+      timestamp,
+    });
+    const row = queueOperationRow({
+      timestamp,
+      inputMessageIds: ["ya-queue-uuid-1"],
+    });
+    const { messages } = mergeJSONLMessages([named, unrelated], [row]);
+    expect(messages).toHaveLength(2);
+    expect(messages.find((message) => message.id === row.id)?.tempId).toBe(
+      named.tempId,
+    );
+    expect(reconcileClaudeQueueOperationEchoes(messages)).toBe(messages);
+    const withoutEcho = [row, unrelated];
+    expect(reconcileClaudeQueueOperationEchoes(withoutEcho)).toBe(withoutEcho);
   });
 
   it("pairs two identical steers one-to-one", () => {

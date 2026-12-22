@@ -24,6 +24,10 @@ import {
   collectHarnessHistory,
   emptyHarnessHistory,
 } from "../../src/sessions/claude-harness-history.js";
+import {
+  messageHasId,
+  type Message as TranscriptMessage,
+} from "@yep-anywhere/shared/transcript/message";
 import type { UrlProjectId, SessionRewindRecord } from "@yep-anywhere/shared";
 let dir: string,
   file: string,
@@ -166,6 +170,56 @@ it("reopens selected SQL windows without constructing historical source metadata
   await parity("missing");
   capture.mockRestore();
 });
+it("pairs persisted pending queues on append and rebuilds format 1 caches", async () => {
+  const commandUuid = "22222222-2222-4222-8222-222222222222";
+  const queue = {
+    type: "queue-operation",
+    timestamp: "2026-11-10T00:00:05.000Z",
+    sessionId: "session",
+  };
+  await writeFile(
+    file,
+    jsonl([
+      user("u", null),
+      answer("a", "u"),
+      { ...queue, operation: "enqueue", content: "first prompt" },
+      { ...queue, operation: "enqueue", content: "steered prompt" },
+    ]),
+  );
+  await parity();
+  await restart();
+  await appendFile(
+    file,
+    jsonl([
+      {
+        ...queue,
+        operation: "remove",
+        content: "steered prompt",
+        commandUuid,
+      },
+    ]),
+  );
+  const appended = await parity();
+  const lookup =
+    "SELECT generation FROM claude_transcript_sources WHERE path=?";
+  const old = db.cached(lookup).get<{ generation: string }>(file)!;
+  db.cached(
+    "UPDATE claude_transcript_sources SET header=json_set(header,'$.format',1) WHERE path=?",
+  ).run(file);
+  await restart();
+  const rebuilt = await parity();
+  expect(db.cached(lookup).get(file)).not.toEqual(old);
+  for (const { projected } of [appended, rebuilt]) {
+    const delivered = projected.messages.filter((message) => message.deferred);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.content).toBe("steered prompt");
+    expect(delivered[0]?.inputMessageIds).toEqual([commandUuid]);
+    expect(messageHasId(delivered[0]! as TranscriptMessage, commandUuid)).toBe(
+      true,
+    );
+  }
+});
+
 it("restores compact SQL facts on append, writes only changed rows, and preserves tasks", async () => {
   await writeFile(
     file,

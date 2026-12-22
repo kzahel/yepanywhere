@@ -29,7 +29,7 @@ import {
 } from "./transcript-ingestion.js";
 
 // Bump when skeleton, selector, converter, summary or task semantics change.
-const FORMAT = 1;
+const FORMAT = 2;
 const BUILD_LEASE_MS = 60_000;
 interface SourceVersion {
   dev: number;

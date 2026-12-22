@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { claudeInputMessageIds } from "../sdk/providers/claude-delivery.js";
 import {
   getMessageContent,
@@ -43,6 +44,64 @@ function normalizeClaudeQueueOperationContent(content: unknown): string {
     .join("\n");
 }
 
+type QueueEntry = Extract<ClaudeSessionEntry, { type: "queue-operation" }>;
+type QueueRemoval = Extract<QueueEntry, { operation: "remove" }>;
+
+export function claudeQueueCommandUuid(raw: ClaudeSessionEntry) {
+  const { commandUuid } = raw as { commandUuid?: unknown };
+  return typeof commandUuid === "string" &&
+    commandUuid.length > 0 &&
+    commandUuid.length <= 128
+    ? commandUuid
+    : undefined;
+}
+
+// Store a fingerprint in the index skeleton so rebuilds can pair queue rows
+// without retaining or rereading the original prompts.
+export function claudeQueueContentKey(raw: ClaudeSessionEntry): string {
+  const { queueContentKey } = raw as { queueContentKey?: string };
+  if (queueContentKey !== undefined) return queueContentKey;
+  if (raw.type !== "queue-operation" || !("content" in raw)) return "";
+  const { content } = raw;
+  const richContent =
+    Array.isArray(content) &&
+    content.some((item) => typeof item === "object" && item?.type !== "text");
+  const text = normalizeClaudeQueueOperationContent(content).trim();
+  if (!text) return "";
+  return createHash("sha256")
+    .update(richContent ? "blocks:" : "text:")
+    .update(richContent ? JSON.stringify(content) : text)
+    .digest("hex");
+}
+
+export function takePendingClaudeQueue<T>(
+  pending: T[],
+  removal: Extract<QueueEntry, { operation: "remove" | "dequeue" }>,
+  entryOf: (item: T) => ClaudeSessionEntry,
+): T | undefined {
+  if (pending.length < 2 || removal.operation === "dequeue")
+    return pending.shift();
+  const key = claudeQueueContentKey(removal);
+  const match = key
+    ? pending.findIndex((item) => claudeQueueContentKey(entryOf(item)) === key)
+    : -1;
+  return match > 0 ? pending.splice(match, 1)[0] : pending.shift();
+}
+
+export function stampClaudeQueueDelivery(
+  enqueue: ClaudeSessionEntry,
+  removal: QueueRemoval,
+): ClaudeSessionEntry {
+  const commandUuid = claudeQueueCommandUuid(removal);
+  return {
+    ...enqueue,
+    ...(typeof removal.timestamp === "string" && {
+      queueDeliveredAt: removal.timestamp,
+    }),
+    ...(commandUuid && { commandUuid }),
+  };
+}
+
 export function convertClaudeMessage(
   raw: ClaudeSessionEntry,
   _index: number,
@@ -50,10 +109,15 @@ export function convertClaudeMessage(
 ): Message {
   if (raw.type === "queue-operation" && raw.operation === "enqueue") {
     const content = normalizeClaudeQueueOperationContent(raw.content).trim();
-    const rawAny = raw as Record<string, unknown>;
+    const { queueContentKey: _queueContentKey, ...rawAny } = raw as Record<
+      string,
+      unknown
+    >;
+    const commandUuid = claudeQueueCommandUuid(raw);
 
     return {
       ...rawAny,
+      inputMessageIds: commandUuid ? [commandUuid] : undefined,
       id: `queue-operation-${_index}-${raw.timestamp}`,
       type: "user",
       role: "user",

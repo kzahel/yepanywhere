@@ -4,6 +4,7 @@ import type { Message } from "../../types";
 import {
   getMessageId,
   getMessageIds,
+  messageHasId,
 } from "@yep-anywhere/shared/transcript/message";
 import {
   findMessageIndexById,
@@ -733,6 +734,23 @@ describe("authoritative grouped input identities", () => {
       mergeStreamMessage(live, { ...alpha, isReplay: true }).messages,
     ).toBe(live);
   });
+  it("keeps a durable queue row addressable by its command UUID without duplicating a live echo", () => {
+    const queueRow: Message = {
+      type: "user",
+      id: "queue-operation-217-2026-07-03T20:30:24.635Z",
+      deferredSource: "queue-operation",
+      inputMessageIds: ["input-a"],
+      message: alpha.message,
+    };
+    for (const echoes of [[], [alpha]]) {
+      const { messages } = mergeJSONLMessages(echoes, [queueRow]);
+      expect(messages.map(getMessageId)).toEqual([queueRow.id]);
+      expect(messageHasId(messages[0]!, "input-a")).toBe(true);
+      expect(findMessageIndexById(messages, "input-a")).toBe(0);
+      expect(mergeStreamMessage(messages, alpha).messages).toBe(messages);
+    }
+  });
+
   it("does not accept aliases from other roles or malformed identities", () => {
     const assistant: Message = { ...grouped, type: "assistant" };
     expect(findMessageIndexById([assistant], "input-a")).toBe(-1);

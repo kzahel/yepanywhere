@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as framing from "../../src/sessions/transcript-ingestion.js";
 import * as fsPromises from "node:fs/promises";
+import {
+  messageHasId,
+  type Message as TranscriptMessage,
+} from "@yep-anywhere/shared/transcript/message";
 import { SessionReader } from "../../src/sessions/reader.js";
 import { claudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
 import { ClaudeProjectionChangedError } from "../../src/sessions/claude-source-index.js";
@@ -394,6 +398,7 @@ it("extends linear rows and newly queued delivery without walking historical met
   index.summaryState.nodeMap.values = () => {
     throw new Error("historical summary walked");
   };
+  const commandUuid = "22222222-2222-4222-8222-222222222222";
   try {
     await appendFile(
       file,
@@ -401,13 +406,30 @@ it("extends linear rows and newly queued delivery without walking historical met
         {
           type: "queue-operation",
           operation: "enqueue",
-          content: "queued",
+          content: "first prompt",
+          timestamp: new Date(
+            Date.UTC(2026, 10, 10, 0, 0, seq++),
+          ).toISOString(),
+        },
+        {
+          type: "queue-operation",
+          operation: "enqueue",
+          content: "steered prompt",
           timestamp: new Date(
             Date.UTC(2026, 10, 10, 0, 0, seq++),
           ).toISOString(),
         },
         user("u3", "c2"),
         answer("a3", "u3"),
+        {
+          type: "queue-operation",
+          operation: "remove",
+          content: [{ type: "text", text: "steered prompt" }],
+          commandUuid,
+          timestamp: new Date(
+            Date.UTC(2026, 10, 10, 0, 0, seq++),
+          ).toISOString(),
+        },
         {
           type: "queue-operation",
           operation: "remove",
@@ -427,7 +449,18 @@ it("extends linear rows and newly queued delivery without walking historical met
       maxBytes: cache.budgetBytes(),
       fence: updated!.appendFence,
     });
-    expect(projected!.messages.some((m) => m.deferred)).toBe(true);
+    const queued = projected!.messages.filter((m) => m.deferred);
+    expect(queued.map((m) => m.content)).toEqual([
+      "first prompt",
+      "steered prompt",
+    ]);
+    expect(queued.map((m) => m.inputMessageIds)).toEqual([
+      undefined,
+      [commandUuid],
+    ]);
+    expect(messageHasId(queued[1]! as TranscriptMessage, commandUuid)).toBe(
+      true,
+    );
   } finally {
     index.rows[Symbol.iterator] = rowsIterator;
     index.summaryState.nodeMap.values = values;

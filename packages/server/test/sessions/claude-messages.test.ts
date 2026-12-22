@@ -1,3 +1,8 @@
+import {
+  messageHasId,
+  type Message as TranscriptMessage,
+} from "@yep-anywhere/shared/transcript/message";
+import { convertClaudeMessage } from "../../src/sessions/claude-message-conversion.js";
 import type { SessionRewindRecord } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import { collectVisibleClaudeEntries } from "../../src/sessions/claude-messages.js";
@@ -67,6 +72,76 @@ describe("collectVisibleClaudeEntries", () => {
       "reply",
     ]);
   });
+});
+
+describe("Claude queue delivery identity", () => {
+  it("pairs by normalized content before falling back to FIFO", () => {
+    const timestamp = "2026-12-22T09:00:00.000Z";
+    const queue = { type: "queue-operation", timestamp, sessionId: "session" };
+    const commandUuid = "22222222-2222-4222-8222-222222222222";
+    const attachmentUuid = "33333333-3333-4333-8333-333333333333";
+    const { entries } = collectVisibleClaudeEntries([
+      { ...queue, operation: "enqueue", content: "first prompt" },
+      { ...queue, operation: "enqueue", content: "  steered prompt " },
+      { ...queue, operation: "enqueue", content: "steered prompt" },
+      {
+        type: "attachment",
+        uuid: attachmentUuid,
+        attachment: {
+          type: "queued_command",
+          source_uuid: commandUuid,
+          prompt: "steered prompt",
+        },
+      },
+      {
+        ...queue,
+        operation: "remove",
+        content: [{ type: "text", text: "steered prompt" }],
+        commandUuid,
+        reason: "absorbed_mid_turn",
+        deliveryId: "delivery",
+      },
+      { ...queue, operation: "remove", content: "unmatched prompt" },
+    ] as RawSessionMessage[]);
+    const messages = entries
+      .filter((entry) => entry.type === "queue-operation")
+      .map((entry, index) => convertClaudeMessage(entry, index, new Set()));
+    expect(messages.map((message) => message.content)).toEqual([
+      "first prompt",
+      "steered prompt",
+    ]);
+    expect(messages.map((message) => message.inputMessageIds)).toEqual([
+      undefined,
+      [commandUuid],
+    ]);
+    const delivered = messages[1]!;
+    expect(delivered.id).toBe(`queue-operation-1-${timestamp}`);
+    expect(delivered.queueDeliveredAt).toBe(timestamp);
+    expect(messageHasId(delivered as TranscriptMessage, commandUuid)).toBe(
+      true,
+    );
+    expect(messageHasId(delivered as TranscriptMessage, attachmentUuid)).toBe(
+      false,
+    );
+  });
+
+  it.each(["", "x".repeat(129), 123])(
+    "keeps invalid command UUID %s out of input identities",
+    (commandUuid) => {
+      const queue = {
+        type: "queue-operation",
+        timestamp: "2026-12-22T09:00:00.000Z",
+        sessionId: "session",
+      };
+      const { entries } = collectVisibleClaudeEntries([
+        { ...queue, operation: "enqueue", content: "queued prompt" },
+        { ...queue, operation: "remove", commandUuid },
+      ] as RawSessionMessage[]);
+      expect(entries).toHaveLength(1);
+      const delivered = convertClaudeMessage(entries[0]!, 0, new Set());
+      expect(delivered.inputMessageIds).toBeUndefined();
+    },
+  );
 });
 
 describe("collectVisibleClaudeEntries with rewind records", () => {

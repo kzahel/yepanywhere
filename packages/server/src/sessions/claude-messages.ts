@@ -8,6 +8,10 @@ import {
   isCompactBoundary,
 } from "@yep-anywhere/shared";
 import {
+  stampClaudeQueueDelivery,
+  takePendingClaudeQueue,
+} from "./claude-message-conversion.js";
+import {
   buildDag,
   collectAllToolResultIds,
   findOrphanedToolUses,
@@ -191,22 +195,14 @@ function hasQueueOperationContent(raw: ClaudeSessionEntry): boolean {
   return Array.isArray(raw.content) && raw.content.length > 0;
 }
 
-/**
- * A queue-operation entry with the YA-computed delivery stamp that
- * normalization spreads onto the served Message (Message.queueDeliveredAt).
- */
-type StampedClaudeSessionEntry = ClaudeSessionEntry & {
-  queueDeliveredAt?: string;
-};
-
 function collectHistoricalQueueEntries(
   rawMessages: ClaudeSessionEntry[],
-): Array<{ lineIndex: number; raw: StampedClaudeSessionEntry }> {
+): Array<{ lineIndex: number; raw: ClaudeSessionEntry }> {
   const pendingEnqueues: Array<{ lineIndex: number; raw: ClaudeSessionEntry }> =
     [];
   const historicalEntries: Array<{
     lineIndex: number;
-    raw: StampedClaudeSessionEntry;
+    raw: ClaudeSessionEntry;
   }> = [];
 
   for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
@@ -224,23 +220,21 @@ function collectHistoricalQueueEntries(
       (raw.operation === "dequeue" || raw.operation === "remove") &&
       pendingEnqueues.length > 0
     ) {
-      const nextEntry = pendingEnqueues.shift();
+      const nextEntry = takePendingClaudeQueue(
+        pendingEnqueues,
+        raw,
+        (entry) => entry.raw,
+      );
       if (raw.operation === "remove" && nextEntry) {
         // Stamp when the queued message was delivered into the turn (the
         // remove op's timestamp). The entry only becomes visible at delivery
         // while keeping its enqueue-position lineIndex, so incremental
         // afterMessageId slicing needs this to know the entry is newer than
         // a mid-turn anchor (see pagination.ts).
-        const deliveredAt =
-          typeof raw.timestamp === "string" ? raw.timestamp : undefined;
-        historicalEntries.push(
-          deliveredAt
-            ? {
-                lineIndex: nextEntry.lineIndex,
-                raw: { ...nextEntry.raw, queueDeliveredAt: deliveredAt },
-              }
-            : nextEntry,
-        );
+        historicalEntries.push({
+          lineIndex: nextEntry.lineIndex,
+          raw: stampClaudeQueueDelivery(nextEntry.raw, raw),
+        });
       }
     }
   }

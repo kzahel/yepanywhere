@@ -6,22 +6,22 @@ import { ToolResultContentSchema } from "../content/ToolResultContentSchema.js";
 
 const QueueOperationContentSchema = z.union([
   z.string(),
-  TextContentSchema,
-  ToolResultContentSchema,
-  ImageContentSchema,
-  DocumentContentSchema,
+  z.array(
+    z.union([
+      z.string(),
+      TextContentSchema,
+      ToolResultContentSchema,
+      ImageContentSchema,
+      DocumentContentSchema,
+    ]),
+  ),
 ]);
 
 export const QueueOperationEntrySchema = z.union([
   z.object({
     type: z.literal("queue-operation"),
     operation: z.literal("enqueue"),
-    content: z
-      .union([
-        z.string(),
-        z.array(z.union([z.string(), QueueOperationContentSchema])),
-      ])
-      .optional(),
+    content: QueueOperationContentSchema.optional(),
     sessionId: z.string(),
     timestamp: z.string().datetime(),
   }),
@@ -34,18 +34,17 @@ export const QueueOperationEntrySchema = z.union([
   z.object({
     type: z.literal("queue-operation"),
     operation: z.literal("remove"),
+    commandUuid: z.string().optional(),
+    deliveryId: z.string().optional(),
+    reason: z.string().optional(),
+    content: QueueOperationContentSchema.optional(),
     sessionId: z.string(),
     timestamp: z.string().datetime(),
   }),
   z.object({
     type: z.literal("queue-operation"),
     operation: z.literal("popAll"),
-    content: z
-      .union([
-        z.string(),
-        z.array(z.union([z.string(), QueueOperationContentSchema])),
-      ])
-      .optional(),
+    content: QueueOperationContentSchema.optional(),
     sessionId: z.string(),
     timestamp: z.string().datetime(),
   }),

@@ -354,14 +354,12 @@ export function getMessageTimestampMs(message: Message): number | null {
 // A Claude busy-send (steer or queued delivery) is persisted by the CLI as a
 // queue-operation enqueue row — no uuid, no tempId — which the server reader
 // normalizes into a user message with a positional `queue-operation-…` id and
-// `deferredSource: "queue-operation"`. YA's optimistic live echo carries the
-// YA queue uuid, so by-id dedup can never match the pair and the general
-// approx backstop is off for Claude. This pairing is the scoped remedy: only
-// queue-operation rows participate, only against sdk-source plain user turns,
-// matched one-to-one by identical visible text and nearest timestamp. Both
-// sides are stamped at enqueue time on the same machine (typically <1s
-// apart); the wide window absorbs CLI stdin lag and stays safe because of the
-// structural scoping. See topics/stream-durable-id-dedup.md.
+// `deferredSource: "queue-operation"`. Older remove rows lack the command UUID
+// needed to match YA's optimistic live echo by ID. Those queue-operation rows
+// can pair with SDK-source plain user turns one-to-one by identical visible
+// text and nearest timestamp. Both sides are stamped at enqueue time on the
+// same machine, typically less than a second apart. The wide window absorbs
+// CLI stdin lag. See topics/stream-durable-id-dedup.md.
 
 const QUEUE_OPERATION_ECHO_WINDOW_MS = 60_000;
 
@@ -370,6 +368,7 @@ function isClaudeQueueOperationRow(message: Message): boolean {
     (message._source ?? "sdk") === "jsonl" &&
     (message as { deferredSource?: unknown }).deferredSource ===
       "queue-operation" &&
+    (!message.inputMessageIds?.length || getMessageIds(message).length <= 1) &&
     isPlainUserTurn(message)
   );
 }

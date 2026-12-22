@@ -4,7 +4,10 @@ import {
   type ClaudeSessionEntry,
 } from "@yep-anywhere/shared";
 import { createTaskListAugmenter } from "../augments/task-list-augments.js";
-import { convertClaudeMessage } from "./claude-message-conversion.js";
+import {
+  convertClaudeMessage,
+  stampClaudeQueueDelivery,
+} from "./claude-message-conversion.js";
 import { condenseClaudeSummary } from "./claude-index-summary.js";
 import {
   ClaudeSourceIndex,
@@ -218,6 +221,13 @@ export function extendClaudeLinear(
       queueCursor = pending.record.offset;
       dequeued.push(pending.record.offset);
       if (raw.operation === "dequeue") continue;
+      // Multiple pending enqueues need content-based pairing and may need
+      // their saved insertion positions shifted by the full projection.
+      if (
+        (persistent && facts.firstQueue(queueCursor)) ||
+        queued.some((q) => !dequeued.includes(q.record.offset))
+      )
+        return null;
       if (
         pending.position === undefined ||
         next.visibleCount - pending.position > 256
@@ -242,10 +252,7 @@ export function extendClaudeLinear(
         }
         visible.set(ref.position, ref);
       }
-      const delivered = {
-        ...pending.record.raw,
-        queueDeliveredAt: stamp(raw),
-      } as unknown as ClaudeSessionEntry;
+      const delivered = stampClaudeQueueDelivery(pending.record.raw, raw);
       const ref: ClaudeVisibleRef = {
         raw: delivered,
         record: pending.record,
@@ -262,16 +269,6 @@ export function extendClaudeLinear(
       visible.set(position, ref);
       next.visibleCount++;
       replaceFrom = Math.min(replaceFrom ?? position, position);
-      for (const pending of queued)
-        if (pending.position !== undefined && pending.position >= position)
-          pending.position++;
-      // More than one already-persisted pending delivery may require shifting its
-      // saved insertion position. Rebuild rather than infer that position.
-      if (
-        (persistent && facts.firstQueue(queueCursor)) ||
-        queued.some((q) => !dequeued.includes(q.record.offset))
-      )
-        return null;
       continue;
     }
     continuation.tip = id;

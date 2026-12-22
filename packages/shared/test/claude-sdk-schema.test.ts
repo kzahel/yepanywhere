@@ -56,6 +56,24 @@ describe("Claude SDK schema", () => {
     }
   });
 
+  it("preserves Claude queue removal delivery metadata", () => {
+    const remove = {
+      type: "queue-operation",
+      operation: "remove",
+      timestamp: "2026-12-22T09:00:00.000Z",
+      sessionId: "11111111-1111-4111-8111-111111111111",
+    };
+    expect(ClaudeSessionEntrySchema.parse(remove)).toEqual(remove);
+    const delivered = {
+      ...remove,
+      commandUuid: "22222222-2222-4222-8222-222222222222",
+      deliveryId: "33333333-3333-4333-8333-333333333333",
+      reason: "absorbed_mid_turn",
+      content: "steered prompt",
+    };
+    expect(ClaudeSessionEntrySchema.parse(delivered)).toEqual(delivered);
+  });
+
   it("parses session_state_changed system entries", () => {
     const result = ClaudeSessionEntrySchema.safeParse({
       type: "system",

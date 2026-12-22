@@ -2,6 +2,10 @@ import { mkdtemp, writeFile, appendFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  messageHasId,
+  type Message as TranscriptMessage,
+} from "@yep-anywhere/shared/transcript/message";
 import type { UrlProjectId, SessionRewindRecord } from "@yep-anywhere/shared";
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 import {
@@ -320,17 +324,38 @@ it("delivers a recently persisted queue with global cursor positions across rest
   await parity();
   await restart();
   const first = await parity();
-  const trap = guard(first.indexed.sourceIndex as DurableClaudeSourceIndex);
-  const removal = JSON.stringify({
+  const source = first.indexed.sourceIndex as DurableClaudeSourceIndex;
+  const trap = guard(source);
+  const commandUuid = "22222222-2222-4222-8222-222222222222";
+  const removal = {
     type: "queue-operation",
     operation: "remove",
     timestamp: new Date(Date.UTC(2026, 10, 10, 0, 0, seq++)).toISOString(),
-  });
-  await appendFile(file, removal);
+    content: "queued prompt",
+    commandUuid,
+    reason: "absorbed_mid_turn",
+    deliveryId: "delivery",
+  };
+  await appendFile(file, JSON.stringify(removal));
   await parity("answer");
   await appendFile(file, "\n");
-  await parity("answer");
+  const committed = await parity("answer");
   expect(trap).not.toHaveBeenCalled();
+  await restart();
+  const reopened = await parity("answer");
+  for (const { indexed, selected } of [committed, reopened]) {
+    expect(indexed.sourceIndex).toBeInstanceOf(DurableClaudeSourceIndex);
+    const durable = indexed.sourceIndex as DurableClaudeSourceIndex;
+    expect(durable.accepted.generation).toBe(source.accepted.generation);
+    expect(durable.accepted.revision).toBeGreaterThan(source.accepted.revision);
+    const delivered = selected.messages.find((message) => message.deferred)!;
+    expect(delivered.content).toBe("queued prompt");
+    expect(delivered.queueDeliveredAt).toBe(removal.timestamp);
+    expect(delivered.inputMessageIds).toEqual([commandUuid]);
+    expect(messageHasId(delivered as TranscriptMessage, commandUuid)).toBe(
+      true,
+    );
+  }
 });
 
 it("closes deferred rewind bounds before resuming incremental SQL state", async () => {
