@@ -2,7 +2,9 @@ import { planThumbnail } from "@yep-anywhere/shared";
 import { getPersistedAttachmentUploadUrl } from "../lib/attachmentUploadUrl";
 export { getPersistedAttachmentUploadUrl } from "../lib/attachmentUploadUrl";
 import {
+  lazy,
   type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,15 +26,23 @@ import {
   readAttachmentMediaCache,
 } from "../lib/transcriptMediaSources";
 import { transcriptAttachmentId } from "../lib/sessionTranscriptMedia";
-import { useSessionMediaGallery } from "../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 export { getAttachmentIdFromPersistedPath } from "../lib/transcriptMediaSources";
 import {
   type AttachmentHoverBox,
   placeAttachmentHoverPreview,
 } from "../lib/attachmentHoverPreview";
 import { ButtonBase, IconButton } from "./ui/Button";
-import { LocalMediaModal, type LocalMediaSource } from "./LocalMediaModal";
+import type { LocalMediaSource } from "./LocalMediaModal";
 import styles from "./AttachmentChip.module.css";
+
+// The viewer carries the file and math renderers, which New Session must not
+// load to show a composer that may never open an attachment.
+const LocalMediaModal = lazy(() =>
+  import("./LocalMediaModal").then(({ LocalMediaModal }) => ({
+    default: LocalMediaModal,
+  })),
+);
 
 // Brief linger before a hover surfaces the full-size preview, so passing the
 // cursor over a chip on the way elsewhere does not flash the overlay.
@@ -501,13 +511,15 @@ function ImageAttachmentChip({
           document.body,
         )}
       {showModal && (
-        <LocalMediaModal
-          path={originalName}
-          filePath={path ?? null}
-          mediaType="image"
-          mediaSource={mediaSource}
-          onClose={() => setShowModal(false)}
-        />
+        <Suspense fallback={null}>
+          <LocalMediaModal
+            path={originalName}
+            filePath={path ?? null}
+            mediaType="image"
+            mediaSource={mediaSource}
+            onClose={() => setShowModal(false)}
+          />
+        </Suspense>
       )}
     </>
   );

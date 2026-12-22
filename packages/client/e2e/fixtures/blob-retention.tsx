@@ -42,9 +42,9 @@ declare global {
 const BLOB_BYTES = 1024 * 1024;
 let fetchedBytes = 0;
 
-// The fixture's Blobs are zero-filled placeholders that no browser can decode.
-// A surface that hears the decode error replaces its media element with a
-// fallback, which on a slow runner happens before the test counts the element
+// The fixture's video Blobs are zero-filled placeholders that no browser can
+// decode. A surface that hears the decode error replaces its media element with
+// a fallback, which on a slow runner happens before the test counts the element
 // (observed in CI: the file viewer showing "cannot be displayed inline"). Blob
 // lifetime is the subject here, so the error stops at the window during
 // capture, before any element listener sees it.
@@ -61,9 +61,20 @@ window.addEventListener(
   true,
 );
 
+// The media modal decodes an image before showing it, so image Blobs are a real
+// 1x1 PNG. Decoders stop at its end marker and ignore the padding after it.
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  ),
+  (char) => char.charCodeAt(0),
+);
+
 function fetchedBlob(type: string): Promise<Blob> {
   fetchedBytes += BLOB_BYTES;
-  return Promise.resolve(new Blob([new Uint8Array(BLOB_BYTES)], { type }));
+  const bytes = new Uint8Array(BLOB_BYTES);
+  if (type === "image/png") bytes.set(PNG);
+  return Promise.resolve(new Blob([bytes], { type }));
 }
 
 const mediaSource: LocalMediaSource = {

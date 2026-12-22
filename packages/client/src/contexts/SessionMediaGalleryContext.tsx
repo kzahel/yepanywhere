@@ -1,18 +1,13 @@
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import {
-  createContext,
   type ReactNode,
   useCallback,
-  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import {
-  LocalMediaModal,
-  type LocalMediaSource,
-} from "../components/LocalMediaModal";
+import { LocalMediaModal } from "../components/LocalMediaModal";
 import { useI18n } from "../i18n";
 import { findTranscriptMarkdownImage } from "../lib/turnInlineMedia";
 import { programmaticFocus } from "../lib/programmaticFocus";
@@ -28,6 +23,11 @@ import {
 } from "./RememberedDisclosureStateContext";
 import { useOptionalSessionMetadata } from "./SessionMetadataContext";
 import { useCurrentSourceRuntime } from "./SourceRuntimeContext";
+import {
+  type OpenSessionMedia,
+  type OpenSessionMediaOptions,
+  SessionMediaGalleryContext,
+} from "./sessionMediaGallery";
 
 type ScrollToRenderId = (
   id: string,
@@ -38,26 +38,11 @@ type ScrollToRenderId = (
   onResolved?: (found: boolean) => void,
 ) => void;
 
-interface OpenOptions {
-  mediaSource?: LocalMediaSource;
-  trigger?: HTMLElement | null;
-  onClose?: (selectedId: string, jumped: boolean) => void;
-  /** A rendered streaming link can precede its committed Markdown augment. */
-  pathEntry?: Extract<SessionTranscriptMedia, { source: "path" }>;
-}
-
-type OpenMedia = (id: string | undefined, options?: OpenOptions) => boolean;
 interface SelectedGallery {
   openSeq: number;
   entries: readonly SessionTranscriptMedia[];
   initialId: string;
-  options: OpenOptions;
-}
-
-const SessionMediaGalleryContext = createContext<OpenMedia | null>(null);
-
-export function useSessionMediaGallery() {
-  return useContext(SessionMediaGalleryContext);
+  options: OpenSessionMediaOptions;
 }
 
 export function SessionMediaGalleryProvider({
@@ -83,7 +68,7 @@ export function SessionMediaGalleryProvider({
 
   const [selected, setSelected] = useState<SelectedGallery | null>(null);
   const openSeqRef = useRef(0);
-  const open = useCallback<OpenMedia>((id, options = {}) => {
+  const open = useCallback<OpenSessionMedia>((id, options = {}) => {
     if (!id) return false;
     const currentItems = itemsRef.current;
     catalogRef.current ??= {

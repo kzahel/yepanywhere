@@ -53,7 +53,7 @@ import {
   InlineMediaRef,
   toolResultMediaRejectionKeys,
 } from "../../InlineMediaRef";
-import { useSessionMediaGallery } from "../../../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../../../contexts/sessionMediaGallery";
 import {
   transcriptStoredMediaId,
   transcriptToolImageId,

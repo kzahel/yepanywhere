@@ -1,10 +1,8 @@
 import type { PublicShareContextValue } from "../contexts/PublicShareContext";
-import {
-  fetchMediaBlob,
-  type LocalMediaSource,
-} from "../components/LocalMediaModal";
+import type { LocalMediaSource } from "../components/LocalMediaModal";
 import { loadCachedAttachmentPreview } from "./attachmentPreviewCache";
 import { getPersistedAttachmentUploadUrl } from "./attachmentUploadUrl";
+import { fetchMediaBlob } from "./fetchMediaBlob";
 import { buildPublicShareRawFileApiPath } from "./publicShareFiles";
 import { fetchPublicShareBlobViaRelay } from "./publicShareRelay";
 import { sessionImageSource } from "./sessionImageSource";

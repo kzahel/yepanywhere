@@ -17,7 +17,7 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useI18n } from "../i18n";
 import { publicTranscriptMediaSource } from "../lib/transcriptMediaSources";
-import { useSessionMediaGallery } from "../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 import {
   collectTurnInlineImages,
   findTurnInlineImageAnchor,

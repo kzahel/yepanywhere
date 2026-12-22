@@ -33,7 +33,7 @@ import {
   InlineMediaRef,
   toolResultMediaRejectionKeys,
 } from "../InlineMediaRef";
-import { useSessionMediaGallery } from "../../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
 import { transcriptStoredMediaId } from "../../lib/sessionTranscriptMedia";
 import { publicTranscriptMediaSource } from "../../lib/transcriptMediaSources";
 import { getProjectRelativePath } from "../../lib/text";

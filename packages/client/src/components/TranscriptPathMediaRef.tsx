@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
-import { useSessionMediaGallery } from "../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useRemoteImage } from "../hooks/useRemoteImage";

@@ -50,6 +50,7 @@ import {
   requireRenderedHtmlClipboardPayload,
 } from "../lib/renderedFileClipboard";
 import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import { fetchMediaBlob } from "../lib/fetchMediaBlob";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import {
   clearSessionViewer,
@@ -297,24 +298,6 @@ function isLocalMediaType(
   value: string | null,
 ): value is LocalResourceMediaType {
   return value === "image" || value === "video" || value === "audio";
-}
-
-export async function fetchMediaBlob(
-  apiPath: string,
-  transport = getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  const transportPath = toSourceTransportApiPath(apiPath);
-  if (
-    signal &&
-    transport.capabilities.streamedResponses &&
-    transport.fetchStream
-  ) {
-    return (await transport.fetchStream(transportPath, { signal })).blob();
-  }
-  return signal
-    ? transport.fetchBlob(transportPath, signal)
-    : transport.fetchBlob(transportPath);
 }
 
 function buildMediaApiPath(

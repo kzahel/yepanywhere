@@ -42,7 +42,7 @@ import {
 import { IconButton, Button } from "../ui/Button";
 import { renderFixedFontMath } from "../ui/FixedFontMathToggle";
 import { RenderModeGlyph } from "../ui/RenderModeGlyph";
-import { useSessionMediaGallery } from "../../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
 import { useTurnImageGalleryNavigation } from "../TurnImageGallery";
 import { ParagraphQuoteRail } from "../ParagraphQuoteRail";
 import styles from "./TextBlock.module.css";

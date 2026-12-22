@@ -18,7 +18,7 @@ import {
   useLocalFileScope,
 } from "../LocalMediaModal";
 import { InlineMediaToggle } from "../InlineMediaRef";
-import { useSessionMediaGallery } from "../../contexts/SessionMediaGalleryContext";
+import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
 import {
   getTranscriptReadImage,
   transcriptStoredMediaId,

@@ -105,13 +105,13 @@ import {
   ReviewCommentSplitLayout,
 } from "../pages/ReviewCommentSplitLayout";
 import {
-  fetchMediaBlob,
   LocalFileModal,
   LocalMediaModal,
   type LocalMediaSource,
   useLocalMediaInlinePreviews,
   useLocalResourceClick,
 } from "./LocalMediaModal";
+import { fetchMediaBlob } from "../lib/fetchMediaBlob";
 import {
   buildProjectFileViewUrl,
   FileDiffViewLinks,
