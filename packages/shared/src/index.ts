@@ -1000,6 +1000,7 @@ export {
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
   INBOX_HIERARCHY_CAPABILITY,
+  RELAY_REQUEST_CANCEL_CAPABILITY,
   SIDEBAR_SESSION_CATEGORIES_CAPABILITY,
   SESSION_SCOPED_LOCAL_FILES_CAPABILITY,
   AGENT_SERVER_ACCESS_CAPABILITY,
@@ -1495,10 +1496,10 @@ export type {
   RTCIceCandidateInit,
 } from "./devices.js";
 
-// Relay protocol types (for remote access via WebSocket)
 export type {
   RelayHttpMethod,
   RelayRequest,
+  RelayRequestCancel,
   RelayResponse,
   RelayResponseStreamStart,
   RelayResponseStreamEnd,
@@ -1522,7 +1523,6 @@ export type {
   RelayMessage,
   // Connection metadata types
   OriginMetadata,
-  // SRP authentication types (re-exported from relay.ts)
   SrpClientHello,
   SrpServerChallenge,
   SrpClientProof,

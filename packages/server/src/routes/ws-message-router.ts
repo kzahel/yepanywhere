@@ -1,6 +1,7 @@
 import type {
   ClientCapabilities,
   RemoteClientMessage,
+  RelayRequestCancel,
 } from "@yep-anywhere/shared";
 import {
   BinaryEnvelopeError,
@@ -20,6 +21,7 @@ import type {
   SendFn,
   WSAdapter,
 } from "./ws-relay-handlers.js";
+import { isRelayRequestCancelId } from "./ws-relay-request-cancel.js";
 import { hasEstablishedSrpTransport } from "./ws-transport-auth.js";
 import {
   isBinaryEncryptedEnvelope,
@@ -304,6 +306,7 @@ interface MessageRouteHandlers {
     msg: RemoteClientMessage & { type: "upload_end" },
   ) => Promise<void>;
   onPing: (msg: RemoteClientMessage & { type: "ping" }) => Promise<void> | void;
+  onRequestCancel?: (msg: RelayRequestCancel) => void;
   onResponseStreamAck?: (
     msg: RemoteClientMessage & { type: "response_stream_ack" },
   ) => void;
@@ -378,6 +381,9 @@ export async function routeClientMessageSafely(
         break;
       case "ping":
         await handlers.onPing(msg);
+        break;
+      case "request_cancel":
+        if (isRelayRequestCancelId(msg.id)) handlers.onRequestCancel?.(msg);
         break;
       case "response_stream_ack":
         handlers.onResponseStreamAck?.(msg);

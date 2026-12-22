@@ -8,6 +8,7 @@ import { getLogger } from "../logging/logger.js";
 import type { ConnectionState, WSAdapter } from "./ws-relay-handlers.js";
 import {
   hasEstablishedSrpTransport,
+  shouldMarkInternalWsAuthenticated,
   tryLockWsConnectionMode,
 } from "./ws-transport-auth.js";
 
@@ -220,5 +221,11 @@ export function parseApplicationClientMessage(
     return null;
   }
 
+  if (
+    (parsed as { type?: unknown } | null)?.type === "request_cancel" &&
+    !shouldMarkInternalWsAuthenticated(connState)
+  ) {
+    return null;
+  }
   return parsed as RemoteClientMessage;
 }

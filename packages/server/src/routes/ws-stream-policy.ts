@@ -75,7 +75,9 @@ export async function dispatchRelay(
   pending.add(controller);
   try {
     const response = await app.fetch(
-      new Request(fetchRequest, { signal: controller.signal }),
+      new Request(fetchRequest, {
+        signal: AbortSignal.any([fetchRequest.signal, controller.signal]),
+      }),
       env,
     );
     if (controller.signal.aborted || connection.cleanupStarted) {

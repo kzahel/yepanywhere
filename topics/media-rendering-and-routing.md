@@ -96,10 +96,20 @@ limit.
   single request deadline. It bounds a gap without progress, not the whole
   transfer. A server whose client stops consuming ends the stream with an
   error; a client that hears nothing fails the body and cancels.
-- **Cancellation.** A reader that cancels, or a request abandoned before its
-  stream starts, sends `response_stream_cancel`, and the server stops reading
-  the file. For browser streams the server also drops body chunks still
-  queued for that request. Closing the connection releases every stream.
+- **Cancellation.** An authenticated WebSocket client sends `request_cancel`
+  when its request signal aborts, including before response headers. Support
+  comes from the connected server's `/api/version` response. Until support is
+  established, the client releases its pending request locally and discards
+  any late reply. The server aborts the matching request signal on that
+  logical connection and stops reading its body. Unknown and repeated cancels
+  have no effect. The same rule covers read-only POSTs. Accepted mutations
+  and provider turns have a server-owned lifetime.
+- A reader can still send `response_stream_cancel` after a stream starts,
+  including when a start arrives after the client gave up. Browser streams
+  drop queued body chunks when cancelled. Closing the logical connection
+  aborts its active request signals and releases all its response readers.
+  Each authenticated connection admits up to 256 active tunneled requests.
+  Requests above the limit receive HTTP 503 through the tunnel.
 - **Failure after the start.** The status has already been delivered, so a
   read failure arrives as `response_stream_end` with `error`, and the
   client's body read rejects with it.

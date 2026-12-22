@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  relayRequestCancel: {
+    id: 173,
+    direction: "server",
+    name: "relay-request-cancel",
+    introducedIn: "0.15.2",
+  },
   inboxHierarchy: {
     id: 172,
     direction: "server",

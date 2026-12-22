@@ -58,6 +58,12 @@ export interface RelayRequest {
   stream?: boolean | "connection";
 }
 
+/** Client -> Server: abandon a request on this authenticated connection. */
+export interface RelayRequestCancel {
+  type: "request_cancel";
+  id: string;
+}
+
 /** Bytes of body carried by one streamed response chunk, at most. */
 export const RELAY_RESPONSE_STREAM_CHUNK_BYTES = 128 * 1024;
 
@@ -370,6 +376,7 @@ export interface RelayUploadError {
 /** All messages from phone/browser -> yepanywhere server */
 export type RemoteClientMessage =
   | RelayRequest
+  | RelayRequestCancel
   | RelaySubscribe
   | RelayUnsubscribe
   | RelayUploadStart

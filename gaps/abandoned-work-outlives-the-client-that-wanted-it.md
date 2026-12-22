@@ -9,7 +9,8 @@ care only where a particular fix crosses those boundaries.
 
 ## Verified evidence
 
-Code checked 2026-09-16; paths below are relative to `packages/`.
+Route evidence checked 2026-09-16. Transport status updated 2026-12-22. Paths
+below are relative to `packages/`.
 
 - `client/src/lib/connection/RelayProtocol.ts` now releases a request's pending
   slot on `init.signal` abort. This fixes transport support, not every caller:
@@ -34,12 +35,11 @@ Code checked 2026-09-16; paths below are relative to `packages/`.
   **no completed batches** (`shouldRetain: () => false`); an abandoned request
   occupies admission capacity until it finishes. The shared utility has no
   waiter-interest tracking.
-- Ordinary requests replayed through `server/src/routes/ws-relay-handlers.ts`
-  receive no abort signal. Only preauth public-share requests have a controller
-  wired to `cleanupConnectionState`. The installed Node HTTP adapter does abort
-  a materialized request's signal on premature response-connection close;
-  handlers must observe and propagate it. Its lazy controller is materialized
-  by several Request properties, not exclusively `.signal`.
+- Authenticated WebSocket tunnels now pass a per-request signal to Hono.
+  A supported client's explicit cancel or logical connection teardown aborts
+  that signal. Preauth public shares retain their separate teardown controller.
+  The installed Node HTTP adapter also aborts a materialized request's signal
+  on premature connection close. Routes own propagation to the work they start.
 
 The cases above establish missing cancellation; their actual savings still
 need measurement.
@@ -67,8 +67,9 @@ not HTTP method.
 
 ## Concrete implementation plan
 
-Each item can land separately. Items 1–2 do not depend on shared-work changes
-or a new relay frame. All items remain open; this revision changes the plan only.
+Items 1–3 remain open. Items 4–5 are implemented for tunneled HTTP requests,
+including the media thumbnail route. The remaining route and shared-work
+propagation is covered by items 1–3.
 
 1. **Cancel dismissed review previews.** Add an optional signal to
    `reviewApi.previewReview`, pass it through the existing `fetchJSON`, and
@@ -94,22 +95,18 @@ or a new relay frame. All items remain open; this revision changes the plan only
    timeout, and a fresh arrival during cancellation. Preserve source-version
    fencing and bound live compute independently of detached request slots, so
    early slot release cannot admit unlimited still-stopping reads.
-4. **Release requests on connection teardown.** Extend the existing WebSocket
-   connection cleanup to detach that connection's read waiters and abort its
-   unshared view-only work. Trace direct WS, secure, relay, and multiplexed
-   logical-client teardown; do not tie unrelated clients to one physical socket.
-   Test closing one client while another keeps shared work alive. This can use
-   existing disconnect events without a new cancellation frame; it cannot
-   detect navigation over a connection that remains open.
-5. **Cancel individual requests over live connections.** Add a capability-gated
-   request-ID cancellation message for multiplexed transports, after the
-   [compatibility review](../DEVELOPMENT.md#clientserver-compatibility-review).
-   Scope IDs to the authenticated logical connection, make late/duplicate
-   cancellation harmless, and retain client-only abort with older servers.
-   Test a superseded search without closing the socket, alongside old/new peer
-   combinations. Coordinate with the existing
-   [search ownership gap](all-sessions-search-index.md); do not create a second
-   competing viewer-generation protocol.
+4. **Implemented for WS and relay teardown.** Closing an authenticated
+   logical connection aborts its tunneled request signals and releases its
+   buffered and streamed response readers. Requests on other logical
+   connections keep their own signals, including when the transport is
+   multiplexed.
+5. **Implemented for individual relay requests.** Clients send
+   `request_cancel` only after the same connection establishes support via
+   `/api/version`. Cancellation affects the matching active request and leaves
+   the socket usable. Late and repeated cancels are harmless. Older servers
+   retain client-only abort before response headers. A relayed gallery test
+   confirms cancellation removes a queued thumbnail before reading its original
+   or starting a render.
 
 For each item, report work avoided (anchors, subprocesses, batches, or client
 derivations), not just absence of stale UI. Cancellation tests must fail when

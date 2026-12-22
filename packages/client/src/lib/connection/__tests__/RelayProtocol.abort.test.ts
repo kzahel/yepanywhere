@@ -1,6 +1,12 @@
 // @vitest-environment node
-import type { RelayRequest, RemoteClientMessage } from "@yep-anywhere/shared";
-import { describe, expect, it, vi } from "vitest";
+import {
+  type RelayRequest,
+  type RemoteClientMessage,
+  type ServerCapabilitySource,
+  CAPABILITY_ID_ALLOCATIONS,
+  encodeCapabilityIds,
+} from "@yep-anywhere/shared";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { RelayProtocol, type RelayTransport } from "../RelayProtocol";
 
 function harness() {
@@ -12,8 +18,26 @@ function harness() {
     sendUploadChunk: vi.fn(async () => undefined),
     ensureConnected: vi.fn(async () => undefined),
     isConnected: vi.fn(() => true),
+    supportsStreamedResponses: true,
   };
-  return { sent, transport, protocol: new RelayProtocol(transport) };
+  const protocol = new RelayProtocol(transport);
+  onTestFinished(() => protocol.close());
+  const reply = (body: unknown) => {
+    protocol.routeMessage({
+      type: "response",
+      id: requestIds(sent).at(-1)!,
+      status: 200,
+      body,
+    });
+  };
+  const version = async (body: ServerCapabilitySource) => {
+    const count = sent.length;
+    const pending = protocol.fetch("/version?fresh=1");
+    await flushUntil(() => sent.length > count);
+    reply(body);
+    await pending;
+  };
+  return { sent, transport, protocol, reply, version };
 }
 
 function requestIds(sent: RemoteClientMessage[]): string[] {
@@ -66,8 +90,8 @@ describe("RelayProtocol request cancellation", () => {
     controller.abort();
     await expect(pending).rejects.toThrow();
 
-    // The relay has no cancel frame, so the server answers anyway. That reply
-    // is expected, not the unknown-request anomaly the warning exists for.
+    // Older servers may answer an abandoned request.
+    expect(sent.map((message) => message.type)).toEqual(["request"]);
     protocol.routeMessage({
       type: "response",
       id,
@@ -129,4 +153,88 @@ describe("RelayProtocol request cancellation", () => {
     expect(added).toHaveBeenCalledTimes(3);
     expect(removed).toHaveBeenCalledTimes(3);
   });
+});
+
+const cancelBits = encodeCapabilityIds([
+  CAPABILITY_ID_ALLOCATIONS.relayRequestCancel.id,
+]);
+
+describe.each(["fetch", "fetchStream"] as const)(
+  "%s relay request cancellation",
+  (method) => {
+    it.each([
+      {
+        label: "a released server",
+        body: { current: "0.15.2" },
+        enabled: true,
+      },
+      {
+        label: "a source build",
+        body: { current: "0.15.1", capabilityBits: cancelBits },
+        enabled: true,
+      },
+      { label: "an older server", body: { current: "0.15.1" }, enabled: false },
+      {
+        label: "a server denying support",
+        body: { current: "0.15.2", deniedCapabilityBits: cancelBits },
+        enabled: false,
+      },
+    ])(
+      "handles abort before headers from $label",
+      async ({ body, enabled }) => {
+        const { sent, protocol, version, reply } = harness();
+        await version(body);
+        const controller = new AbortController();
+        const pending = protocol[method]("/media/item/thumb", {
+          signal: controller.signal,
+        });
+        await flushUntil(() => requestIds(sent).length === 2);
+        const id = requestIds(sent)[1]!;
+        controller.abort();
+
+        expect(sent.slice(2)).toEqual(
+          enabled ? [{ type: "request_cancel", id }] : [],
+        );
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+        expect(protocol.pendingRequests.size).toBe(0);
+        reply({ late: true });
+      },
+    );
+  },
+);
+
+it("cancels both the route and its response stream when the signal aborts after headers", async () => {
+  const { protocol, sent, version } = harness();
+  await version({ current: "0.15.2" });
+  const controller = new AbortController();
+  const pending = protocol.fetchStream("/media/item/thumb", {
+    signal: controller.signal,
+  });
+  await flushUntil(() => requestIds(sent).length === 2);
+  const id = requestIds(sent)[1]!;
+  protocol.routeMessage({ type: "response_stream_start", id, status: 200 });
+  const response = await pending;
+  const read = response.body!.getReader().read();
+  controller.abort();
+
+  await expect(read).rejects.toMatchObject({ name: "AbortError" });
+  expect(sent.slice(2)).toEqual([
+    { type: "request_cancel", id },
+    { type: "response_stream_cancel", id },
+  ]);
+});
+
+it("rediscovers cancellation support on the replacement socket", async () => {
+  const { protocol, sent, version } = harness();
+  await version({ current: "0.15.2" });
+  protocol.rejectAllPending(new Error("Connection closed"));
+
+  const controller = new AbortController();
+  const pending = protocol.fetch("/media/item/thumb", {
+    signal: controller.signal,
+  });
+  await flushUntil(() => requestIds(sent).length === 2);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(sent.map((message) => message.type)).toEqual(["request", "request"]);
 });

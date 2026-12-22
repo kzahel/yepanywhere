@@ -106,6 +106,13 @@ import {
   routeClientMessageSafely,
 } from "./ws-message-router.js";
 import {
+  abortRelayRequests,
+  cancelRelayRequest,
+  finishRelayRequest,
+  trackRelayRequest,
+} from "./ws-relay-request-cancel.js";
+import { readResponseBody } from "./ws-relay-response-body.js";
+import {
   cleanupSrpConnectionState,
   createInitialSrpLimiterState,
   handleSrpHello,
@@ -529,6 +536,7 @@ export function cleanupConnectionState(connState: ConnectionState): void {
   if (connState.cleanupStarted) return;
   connState.cleanupStarted = true;
   connState.outbound?.close();
+  abortRelayRequests(connState);
   responsePolicy.abortCollections(connState);
   const activeRequest = connState.preauthPublicShareRequest;
   connState.preauthPublicShareRequest = null;
@@ -821,98 +829,6 @@ function isLegacyPublicShareSessionRequest(request: RelayRequest): boolean {
   } catch {
     return false;
   }
-}
-
-class RelayResponseProducerInvariantError extends Error {
-  constructor() {
-    super("Relay response producer emitted an unbounded chunk");
-    this.name = "RelayResponseProducerInvariantError";
-  }
-}
-
-function responseReadAbortError(): Error {
-  const error = new Error("Relay response read aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-async function readResponseBody(
-  response: Response,
-  options: {
-    maxBytes?: number;
-    maxProducerChunkBytes?: number;
-    signal?: AbortSignal;
-  } = {},
-): Promise<{ bytes: Uint8Array; overflow: boolean; observedBytes: number }> {
-  if (options.signal?.aborted) throw responseReadAbortError();
-  if (!response.body) {
-    return {
-      bytes: new Uint8Array(),
-      overflow: false,
-      observedBytes: 0,
-    };
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let retainedBytes = 0;
-  let observedBytes = 0;
-  let overflow = false;
-  let cancelPromise: Promise<void> | null = null;
-  const cancelReader = (reason: string): Promise<void> => {
-    cancelPromise ??= reader.cancel(reason).catch(() => undefined);
-    return cancelPromise;
-  };
-  const onAbort = () => {
-    void cancelReader("Relay connection closed");
-  };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (options.signal?.aborted) throw responseReadAbortError();
-      if (done) break;
-      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-      observedBytes += bytes.byteLength;
-
-      if (
-        options.maxProducerChunkBytes !== undefined &&
-        bytes.byteLength > options.maxProducerChunkBytes
-      ) {
-        await cancelReader("Relay response producer chunk exceeded limit");
-        throw new RelayResponseProducerInvariantError();
-      }
-      if (
-        options.maxBytes !== undefined &&
-        retainedBytes + bytes.byteLength > options.maxBytes
-      ) {
-        overflow = true;
-        await cancelReader("Relay response exceeded limit");
-        break;
-      }
-
-      if (bytes.byteLength > 0) {
-        chunks.push(bytes);
-        retainedBytes += bytes.byteLength;
-      }
-    }
-  } finally {
-    options.signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-
-  if (overflow) {
-    return { bytes: new Uint8Array(), overflow, observedBytes };
-  }
-
-  const bytes = new Uint8Array(retainedBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { bytes, overflow, observedBytes };
 }
 
 /** Media types relayed as base64 bytes rather than decoded as text. */
@@ -1241,6 +1157,23 @@ export async function handleRequest(
     return;
   }
 
+  const trackedRequest =
+    isPreauthPublicShareRequest || connState.cleanupStarted
+      ? undefined
+      : trackRelayRequest(connState, request.id);
+  if (trackedRequest === "duplicate") return;
+  if (trackedRequest === "busy") {
+    send(
+      {
+        type: "response",
+        id: request.id,
+        status: 503,
+        body: { error: "Too many active relay requests" },
+      },
+      responseFrameMode,
+    );
+    return;
+  }
   let preauthController: AbortController | null = null;
   if (isPreauthPublicShareRequest) {
     if (connState.cleanupStarted || connState.preauthPublicShareRequest) {
@@ -1254,6 +1187,25 @@ export async function handleRequest(
       controller: preauthController,
     };
   }
+
+  if (connState.cleanupStarted) return;
+  const signal = (preauthController ?? trackedRequest)?.signal;
+  let closeAfterResponse = false;
+  const afterResponseTasks: Array<() => Promise<void> | void> = [];
+  const runAfterResponseTasks = async (): Promise<void> => {
+    if (closeAfterResponse || afterResponseTasks.length)
+      await connState.outbound?.waitForControl();
+    for (const task of afterResponseTasks) {
+      try {
+        await task();
+      } catch (error) {
+        console.error("[WS Relay] After-response task failed:", error);
+      }
+    }
+    if (closeAfterResponse) {
+      ws.close(4004, "Security client revoked");
+    }
+  };
 
   try {
     const url = new URL(request.path, baseUrl);
@@ -1271,7 +1223,7 @@ export async function handleRequest(
     const fetchInit: RequestInit = {
       method: request.method,
       headers: requestHeaders,
-      ...(preauthController ? { signal: preauthController.signal } : {}),
+      signal,
     };
 
     if (
@@ -1285,8 +1237,6 @@ export async function handleRequest(
     const fetchRequest = new Request(url.toString(), fetchInit);
     // Mark requests from authenticated websocket transport as internal auth so
     // cookie middleware does not re-challenge routed API requests.
-    let closeAfterResponse = false;
-    const afterResponseTasks: Array<() => Promise<void> | void> = [];
     const ownerSessionId = connState.sessionId;
     const srpTransport =
       hasEstablishedSrpTransport(connState) &&
@@ -1330,20 +1280,10 @@ export async function handleRequest(
       connState,
       responseFrameMode.kind === "srp_encrypted" && !!send.sendResponseChunk,
     );
-    const runAfterResponseTasks = async (): Promise<void> => {
-      if (closeAfterResponse || afterResponseTasks.length)
-        await connState.outbound?.waitForControl();
-      for (const task of afterResponseTasks) {
-        try {
-          await task();
-        } catch (error) {
-          console.error("[WS Relay] After-response task failed:", error);
-        }
-      }
-      if (closeAfterResponse) {
-        ws.close(4004, "Security client revoked");
-      }
-    };
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      return;
+    }
 
     let responseStatus = response.status;
     let body: unknown;
@@ -1383,7 +1323,6 @@ export async function handleRequest(
         request.stream === "connection",
         ws,
       );
-      await runAfterResponseTasks();
       return;
     }
     const maxBytes = isPreauthPublicShareRequest
@@ -1411,9 +1350,10 @@ export async function handleRequest(
                   LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
               }
             : {}),
-          signal: preauthController?.signal,
+          signal,
         });
 
+    if (signal?.aborted) return;
     if (responseBody.overflow) {
       responseStatus = 413;
       const kind = !isPreauthPublicShareRequest
@@ -1510,9 +1450,8 @@ export async function handleRequest(
         responseFrameMode,
       );
     }
-    await runAfterResponseTasks();
   } catch (err) {
-    if (preauthController?.signal.aborted) return;
+    if (signal?.aborted) return;
     if (publicShareRequest) {
       getLogger().error(
         `[WS Relay] Public share request failed: method=${request.method}`,
@@ -1530,12 +1469,14 @@ export async function handleRequest(
       responseFrameMode,
     );
   } finally {
+    if (trackedRequest) finishRelayRequest(connState, request.id);
     if (
       preauthController &&
       connState.preauthPublicShareRequest?.controller === preauthController
     ) {
       connState.preauthPublicShareRequest = null;
     }
+    await runAfterResponseTasks();
   }
 }
 
@@ -2827,7 +2768,7 @@ export async function handleMessage(
       },
       onRequest: async (requestMsg) => {
         // Tunneled HTTP requests are independent: each carries its own id and
-        // handleRequest always answers (it never throws). Do not await here —
+        // handleRequest owns the response. Do not await here —
         // the per-connection message queue must keep decrypt/auth/route order,
         // but a slow request (e.g. a session index revalidation behind
         // /api/sessions) must not head-of-line block later tunneled requests
@@ -2841,6 +2782,10 @@ export async function handleMessage(
           connState,
           remoteSessionService,
         );
+      },
+      onRequestCancel: ({ id }) => {
+        if (cancelRelayRequest(connState, id))
+          handleResponseStreamCancel(connState, id);
       },
       onResponseStreamAck: (ackMsg) =>
         handleResponseStreamAck(connState, ackMsg.id, ackMsg.bytes),

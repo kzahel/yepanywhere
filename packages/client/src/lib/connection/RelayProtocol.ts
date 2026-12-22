@@ -1,3 +1,7 @@
+import {
+  RelayRequestCancellation,
+  relayAbortError,
+} from "./RelayRequestCancellation";
 import { armResponseBodyIdle, markLiveResponseBody } from "./responseBodyIdle";
 import {
   CONVERSATION_API_REVISION,
@@ -56,7 +60,7 @@ export interface RelayTransport {
   ): void | Promise<void>;
   ensureConnected(): Promise<void>;
   isConnected(): boolean;
-  /** Release an abandoned native request; ordinary relay has no cancel frame. */
+  /** Release an abandoned request through the native bridge. */
   cancelRequest?(id: string): void;
   /** A local native bridge can retire intent even while its server socket is down. */
   cancelSubscription?(id: string): void;
@@ -79,6 +83,7 @@ interface ResponseStreamState {
   receivedBytes: number;
   ackedBytes: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  releaseAbort?: () => void;
 }
 
 export type EmulatorMessageHandler = (msg: DeviceServerMessage) => void;
@@ -226,34 +231,6 @@ function getRedirectedRequestInit(
 /** Default chunk size for file uploads (64KB) */
 const DEFAULT_CHUNK_SIZE = 64 * 1024;
 
-/**
- * The rejection an aborted relay request produces, matching what `fetch` gives
- * a caller whose signal fired.
- *
- * Callers distinguish abandonment from failure by the error, not by re-reading
- * their signal: `isRequestDeadlineError` keys on the `TimeoutError` name that
- * `AbortSignal.timeout` supplies as its reason. Passing the reason through
- * unchanged is what lets a caller tell "I navigated away" from "the server
- * never answered" over the relay as well as over direct fetch.
- */
-function relayAbortError(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) return reason;
-  if (reason !== undefined && reason !== null) {
-    // A DOMException is not reliably `instanceof Error` across our runtimes,
-    // so preserve its name rather than stringifying it into an anonymous one.
-    const error = new Error(
-      String((reason as { message?: unknown }).message ?? reason),
-    );
-    const name = (reason as { name?: unknown }).name;
-    if (typeof name === "string") error.name = name;
-    return error;
-  }
-  const error = new Error("Relay request aborted");
-  error.name = "AbortError";
-  return error;
-}
-
 interface PendingRequest {
   resolve: (response: RelayResponse) => void;
   reject: (error: Error) => void;
@@ -302,17 +279,7 @@ export class RelayProtocol {
   >();
   /** Recently-closed subscription IDs — suppresses warnings for in-flight events */
   private recentlyClosed = new Set<string>();
-  /**
-   * Request IDs whose caller aborted — suppresses warnings for the reply that
-   * is still coming.
-   *
-   * The relay protocol has no cancel frame, so the server finishes an
-   * abandoned request and answers normally. That reply is expected and
-   * discardable, not the unknown-request anomaly the warning is for; without
-   * this a content search that supersedes its query logs one warning per
-   * abandoned batch.
-   */
-  private abandonedRequests = new Set<string>();
+  private readonly requestCancellation = new RelayRequestCancellation();
   /** Streamed requests awaiting their start, by request id. */
   private pendingStreamStarts = new Map<
     string,
@@ -608,7 +575,7 @@ export class RelayProtocol {
 
     const pending = this.pendingRequests.get(response.id);
     if (!pending) {
-      if (!this.abandonedRequests.delete(response.id)) {
+      if (!this.requestCancellation.consume(response.id)) {
         console.warn(
           `${this.logPrefix} Received response for unknown request:`,
           response.id,
@@ -629,6 +596,8 @@ export class RelayProtocol {
       );
     }
 
+    if (pending.method === "GET" && pending.path)
+      this.requestCancellation.observeResponse(pending.path, response);
     pending.resolve(response);
   }
 
@@ -681,7 +650,7 @@ export class RelayProtocol {
       return;
     }
     // Its caller gave up before the body began; stop the server sending it.
-    this.abandonedRequests.delete(start.id);
+    this.requestCancellation.consume(start.id);
     this.sendResponseStreamCancel(start.id);
   }
 
@@ -714,6 +683,7 @@ export class RelayProtocol {
    */
   private openResponseStream(
     request: RelayRequest,
+    signal?: AbortSignal,
   ): ReadableStream<Uint8Array> {
     const id = request.id;
     let stream: ResponseStreamState | undefined;
@@ -728,6 +698,17 @@ export class RelayProtocol {
             idleTimer: null,
           };
           this.responseStreams.set(id, stream);
+          if (signal)
+            stream.releaseAbort = this.requestCancellation.watchStream(
+              this.transport,
+              id,
+              signal,
+              (error) => {
+                if (stream) this.releaseResponseStream(id, stream);
+                this.sendResponseStreamCancel(id);
+                controller.error(error);
+              },
+            );
           this.armResponseStreamIdle(id, stream);
         },
         pull: () => {
@@ -782,6 +763,7 @@ export class RelayProtocol {
   private releaseResponseStream(id: string, stream: ResponseStreamState): void {
     if (stream.idleTimer) clearTimeout(stream.idleTimer);
     stream.idleTimer = null;
+    stream.releaseAbort?.();
     this.responseStreams.delete(id);
   }
 
@@ -946,7 +928,7 @@ export class RelayProtocol {
           headers.set("content-length", String(start.length));
         }
         resolve(
-          new Response(this.openResponseStream(request), {
+          new Response(this.openResponseStream(request, signal), {
             status: start.status,
             headers,
           }),
@@ -956,12 +938,7 @@ export class RelayProtocol {
       if (signal) {
         onAbort = () => {
           settle();
-          // A start that still arrives is answered with a cancel.
-          this.abandonedRequests.add(id);
-          setTimeout(
-            () => this.abandonedRequests.delete(id),
-            API_REQUEST_DEADLINE_MS,
-          );
+          this.requestCancellation.abandon(this.transport, id);
           reject(relayAbortError(signal));
         };
         signal.addEventListener("abort", onAbort, { once: true });
@@ -1034,10 +1011,6 @@ export class RelayProtocol {
     }
 
     return new Promise<RelayResponse>((resolveRequest, rejectRequest) => {
-      // An abandoned request must free its pending slot rather than wait out
-      // the deadline: the caller is gone, and the reply it would deliver has
-      // nowhere to go. There is no cancel frame in the relay protocol, so the
-      // server still finishes the work; this releases the client half only.
       const signal = init?.signal ?? undefined;
       if (signal?.aborted) {
         rejectRequest(relayAbortError(signal));
@@ -1076,6 +1049,7 @@ export class RelayProtocol {
       this.pendingRequests.set(id, {
         resolve: (response: RelayResponse) => {
           if (RELAY_REDIRECT_STATUSES.has(response.status)) {
+            releaseAbort();
             if (redirectCount >= MAX_RELAY_REDIRECTS) {
               reject(
                 new Error(
@@ -1126,14 +1100,7 @@ export class RelayProtocol {
         onAbort = () => {
           clearTimeout(timeout);
           this.pendingRequests.delete(id);
-          this.transport.cancelRequest?.(id);
-          // Expect the reply anyway, and stop expecting it once the client
-          // would have given up waiting regardless.
-          this.abandonedRequests.add(id);
-          setTimeout(
-            () => this.abandonedRequests.delete(id),
-            API_REQUEST_DEADLINE_MS,
-          );
+          this.requestCancellation.abandon(this.transport, id);
           rejectRequest(relayAbortError(signal));
         };
         signal.addEventListener("abort", onAbort, { once: true });
@@ -1564,6 +1531,7 @@ export class RelayProtocol {
     }
 
     this.failResponseStreams(error);
+    this.requestCancellation.reset();
   }
 
   /**
@@ -1614,7 +1582,6 @@ export class RelayProtocol {
     }
     this.pendingUploads.clear();
     this.failResponseStreams(closeError);
-    // No reply can arrive on a closed connection, so nothing is left to excuse.
-    this.abandonedRequests.clear();
+    this.requestCancellation.reset();
   }
 }

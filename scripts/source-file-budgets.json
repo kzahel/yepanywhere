@@ -43,7 +43,7 @@
       "maxLines": 1888
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
-      "maxLines": 1620
+      "maxLines": 1587
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
       "maxLines": 2081
@@ -88,7 +88,7 @@
       "maxLines": 5180
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 3066
+      "maxLines": 3011
     },
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2393

@@ -6,6 +6,23 @@ import {
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
+  relayRequestCancel: {
+    id: CAPABILITY_ID_ALLOCATIONS.relayRequestCancel.id,
+    name: "relay-request-cancel",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Authenticated WebSocket tunnels accept request_cancel for in-flight HTTP requests.",
+    clientFallback:
+      "Release the local request and ignore late replies without sending request_cancel.",
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Hosted clients must suppress the new frame on older WebSocket servers.",
+    },
+  },
   peerAuthenticationRefresh: {
     id: CAPABILITY_ID_ALLOCATIONS.peerAuthenticationRefresh.id,
     name: "peer-authentication-refresh",
