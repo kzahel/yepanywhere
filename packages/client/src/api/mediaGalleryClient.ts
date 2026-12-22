@@ -4,7 +4,11 @@ import type {
   MediaGalleryQuery,
   MediaGalleryStatus,
 } from "@yep-anywhere/shared/media-gallery";
-import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
+import {
+  fetchThumbnailResponse,
+  readThumbnailImage,
+  type ThumbnailImage,
+} from "../lib/inlineThumbLoader";
 import type { SourceTransport } from "../lib/transport";
 
 export function fetchMediaGalleryPage(
@@ -46,24 +50,19 @@ export function mediaContentApiPath(id: string): string {
   return `/api/media/${encodeURIComponent(id)}/content`;
 }
 
-export interface MediaThumbnailImage {
-  blob: Blob;
-  /** False for an original the server sent in place of a thumbnail. */
-  isThumbnail: boolean;
+function clientErrorAsNone(error: unknown): null {
+  if (
+    error instanceof Error &&
+    "status" in error &&
+    typeof error.status === "number" &&
+    error.status >= 400 &&
+    error.status < 500
+  )
+    return null;
+  throw error;
 }
 
-// Servers before X-Yep-Thumbnail do not mark their thumbnails, but give them a
-// strong ETag. Every version gives a fallback original a weak one.
-function isThumbnailResponse(headers: Headers): boolean {
-  if (headers.get("x-yep-thumbnail") === "1") return true;
-  const etag = headers.get("etag");
-  return !!etag && !etag.startsWith("W/");
-}
-
-function isClientErrorStatus(status: unknown): boolean {
-  return typeof status === "number" && status >= 400 && status < 500;
-}
-
+/** Null when this item has no thumbnail; rejects when a retry could help. */
 export async function fetchMediaThumbnail(
   id: string,
   width: number,
@@ -72,32 +71,12 @@ export async function fetchMediaThumbnail(
     "capabilities" | "fetchResponse" | "fetchStream"
   >,
   signal: AbortSignal,
-): Promise<MediaThumbnailImage | null> {
-  const path = toSourceTransportApiPath(mediaThumbApiPath(id, width));
-  const response = await (transport.capabilities.streamedResponses &&
-  transport.fetchStream
-    ? transport.fetchStream(path, { signal })
-    : transport.fetchResponse(path, { signal })
-  ).catch((error: unknown) => {
-    if (
-      error instanceof Error &&
-      "status" in error &&
-      isClientErrorStatus(error.status)
-    )
-      return null;
-    throw error;
-  });
+): Promise<ThumbnailImage | null> {
+  const response = await fetchThumbnailResponse(
+    mediaThumbApiPath(id, width),
+    transport,
+    signal,
+  ).catch(clientErrorAsNone);
   if (!response || response.status === 204) return null;
-  if (
-    response.ok &&
-    response.headers.get("content-type")?.startsWith("image/")
-  ) {
-    return {
-      blob: await response.blob(),
-      isThumbnail: isThumbnailResponse(response.headers),
-    };
-  }
-  await response.body?.cancel();
-  if (isClientErrorStatus(response.status)) return null;
-  throw new Error(`Could not load media thumbnail (HTTP ${response.status})`);
+  return readThumbnailImage(response).catch(clientErrorAsNone);
 }

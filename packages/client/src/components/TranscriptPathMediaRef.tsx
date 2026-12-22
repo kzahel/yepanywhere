@@ -1,10 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useRemoteImage } from "../hooks/useRemoteImage";
 import { useI18n } from "../i18n";
+import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../lib/localMediaSource";
 import { getPathBasename, getProjectRelativePath } from "../lib/text";
 import { publicTranscriptMediaSource } from "../lib/transcriptMediaSources";
 import { InlineMediaRef } from "./InlineMediaRef";
@@ -59,10 +61,15 @@ export function TranscriptPathMediaRef({
     onOpen: openViewer,
     projectPath,
   });
-  const preview = useRemoteImage(path, expanded, loadBlob);
+  const frameRef = useRef<HTMLSpanElement>(null);
+  const preview = useRemoteImage(path, expanded, loadBlob, {
+    apiPath: thumbnailApiPath(path, mediaSource, fileScope, mediaType),
+    width: THUMB_WIDTH.inline,
+    frameRef,
+  });
 
   return (
-    <span className={styles.media}>
+    <span ref={frameRef} className={styles.media}>
       <InlineMediaRef
         label={label}
         galleryId={galleryId}

@@ -12,6 +12,8 @@ export interface LocalMediaSource {
     purpose: "inline" | "modal",
     signal?: AbortSignal,
   ) => Promise<Blob>;
+  /** `mediaThumbCache` id, for a source whose thumbnails have their own route. */
+  thumbnailId?: string;
 }
 
 export function localFileDoor(
@@ -23,7 +25,10 @@ export function localFileDoor(
     : `/api/${kind}`;
 }
 
-export function localMediaApiPath(path: string, scope?: LocalFileScope): string {
+export function localMediaApiPath(
+  path: string,
+  scope?: LocalFileScope,
+): string {
   return `${localFileDoor("local-image", scope)}?path=${encodeURIComponent(path)}`;
 }
 
@@ -39,6 +44,33 @@ export function buildMediaApiPath(
   scope?: LocalFileScope,
 ): string | null {
   return mediaSource?.buildApiPath?.(path) ?? localMediaApiPath(path, scope);
+}
+
+/**
+ * The route whose `?w=` thumbnail can stand in for an inline preview. Null for
+ * players, and when a media source supplies the bytes itself.
+ */
+export function thumbnailApiPath(
+  path: string,
+  mediaSource: LocalMediaSource | undefined,
+  scope: LocalFileScope | undefined,
+  mediaType: LocalResourceMediaType = "image",
+): string | null {
+  return mediaType !== "image" || mediaSource?.fetchBlob
+    ? null
+    : buildMediaApiPath(path, mediaSource, scope);
+}
+
+/** The id a viewer looks up to show a cached thumbnail while it loads. */
+export function cachedThumbnailId(
+  path: string,
+  mediaSource: LocalMediaSource | undefined,
+  scope: LocalFileScope | undefined,
+): string | null {
+  if (mediaSource?.thumbnailId) return mediaSource.thumbnailId;
+  // Without its own route, a source's bytes need not match those at `path`.
+  if (mediaSource?.fetchBlob && !mediaSource.buildApiPath) return null;
+  return buildMediaApiPath(path, mediaSource, scope);
 }
 
 /**

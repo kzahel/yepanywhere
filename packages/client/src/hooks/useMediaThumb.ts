@@ -1,91 +1,9 @@
 import type { MediaGalleryItem } from "@yep-anywhere/shared/media-gallery";
 import { useEffect, useRef, useState } from "react";
-import {
-  fetchMediaThumbnail,
-  type MediaThumbnailImage,
-} from "../api/mediaGalleryClient";
+import { fetchMediaThumbnail } from "../api/mediaGalleryClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { enqueueThumbnail, observeThumbnail } from "../lib/inlineThumbLoader";
 import { mediaThumbCache, mediaThumbCacheKey } from "../lib/mediaThumbCache";
-
-const FETCHES_PER_SOURCE = 4;
-
-interface QueuedRead {
-  start: () => void;
-}
-interface SourceQueue {
-  active: number;
-  waiting: Set<QueuedRead>;
-}
-const queues = new Map<string, SourceQueue>();
-
-function enqueueThumbnail(
-  sourceKey: string,
-  signal: AbortSignal,
-  fetch: () => Promise<MediaThumbnailImage | null>,
-): Promise<MediaThumbnailImage | null> {
-  if (signal.aborted) return Promise.resolve(null);
-  const queue = queues.get(sourceKey) ?? {
-    active: 0,
-    waiting: new Set<QueuedRead>(),
-  };
-  queues.set(sourceKey, queue);
-  return new Promise((resolve, reject) => {
-    const abortWaiting = () => {
-      queue.waiting.delete(read);
-      resolve(null);
-    };
-    const read: QueuedRead = {
-      start: () => {
-        queue.waiting.delete(read);
-        signal.removeEventListener("abort", abortWaiting);
-        queue.active++;
-        void fetch()
-          .then(resolve, reject)
-          .finally(() => {
-            queue.active--;
-            const next = queue.waiting.values().next().value;
-            if (next) next.start();
-            else if (queue.active === 0) queues.delete(sourceKey);
-          });
-      },
-    };
-    if (queue.active < FETCHES_PER_SOURCE) read.start();
-    else {
-      queue.waiting.add(read);
-      signal.addEventListener("abort", abortWaiting, { once: true });
-    }
-  });
-}
-
-const visibilityListeners = new Map<Element, (visible: boolean) => void>();
-let observer: IntersectionObserver | undefined;
-
-function observeThumbnail(
-  element: Element,
-  onVisibility: (visible: boolean) => void,
-) {
-  if (typeof IntersectionObserver === "undefined") {
-    onVisibility(true);
-    return;
-  }
-  observer ??= new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries)
-        visibilityListeners.get(entry.target)?.(entry.isIntersecting);
-    },
-    { rootMargin: "160px" },
-  );
-  visibilityListeners.set(element, onVisibility);
-  observer.observe(element);
-  return () => {
-    observer?.unobserve(element);
-    visibilityListeners.delete(element);
-    if (!visibilityListeners.size) {
-      observer?.disconnect();
-      observer = undefined;
-    }
-  };
-}
 
 export function useMediaThumb(
   { id, mediaKind }: Pick<MediaGalleryItem, "id" | "mediaKind">,

@@ -33,6 +33,8 @@ import {
   type MediaSlideTarget,
   useLocalFileScope,
 } from "./LocalMediaModal";
+import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../lib/localMediaSource";
 import { LocalImageThumbnail } from "./LocalImageThumbnail";
 import { Button } from "./ui/Button";
 import styles from "./TurnImageGallery.module.css";
@@ -132,6 +134,8 @@ function GalleryThumbnail({
         }}
         onOpen={() => onOpen(candidate)}
         placeholderClassName={styles.placeholder}
+        thumbnailPath={thumbnailApiPath(candidate.path, mediaSource, fileScope)}
+        thumbnailWidth={THUMB_WIDTH.inline}
       />
     </div>
   );

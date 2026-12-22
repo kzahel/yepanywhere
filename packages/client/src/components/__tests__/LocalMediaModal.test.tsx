@@ -7,15 +7,21 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { toUrlProjectId } from "@yep-anywhere/shared";
+import { IDBFactory } from "fake-indexeddb";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import { I18nProvider } from "../../i18n";
+import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
+import { mediaThumbCache, mediaThumbCacheKey } from "../../lib/mediaThumbCache";
 import {
   clearCurrentSessionViewer,
   presentSessionViewer,
   useSessionViewerController,
 } from "../../lib/sessionViewerController";
+import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
+import { FakeSourceTransport } from "../../lib/transport";
 import { ImageViewer } from "../ImageViewer";
 import imageViewerStyles from "../ImageViewer.module.css";
 import {
@@ -79,7 +85,7 @@ function InlineMediaPreviewHarness({
   source,
 }: {
   html: string;
-  source: LocalMediaSource;
+  source?: LocalMediaSource;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useLocalMediaInlinePreviews(rootRef, "stable-file-version", source);
@@ -90,6 +96,37 @@ function InlineMediaPreviewHarness({
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
+}
+
+function relayRuntime(
+  sourceKey: string,
+  transport: FakeSourceTransport,
+): YaSourceRuntime {
+  return {
+    sourceKey: asClientSummarySourceKey(sourceKey),
+    transport,
+    api: {} as YaSourceRuntime["api"],
+    summary: {} as YaSourceRuntime["summary"],
+    sessionDetails: {} as YaSourceRuntime["sessionDetails"],
+  };
+}
+
+function trackObjectUrls() {
+  const live = new Map<string, Blob>();
+  let created = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: (blob: Blob) => {
+      const url = `blob:${++created}`;
+      live.set(url, blob);
+      return url;
+    },
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: (url: string) => live.delete(url),
+  });
+  return live;
 }
 
 describe("LocalMediaModal loading transitions", () => {
@@ -194,6 +231,121 @@ describe("LocalMediaModal loading transitions", () => {
     expect(
       Array.from(container.querySelectorAll("img"), (image) => image.src),
     ).toEqual(["blob:shared-plot", "blob:shared-plot"]);
+  });
+
+  it("shows a cached thumbnail until the original loads", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const live = trackObjectUrls();
+    const original = deferred<Blob>();
+    const fetchBlob = vi.fn(() => original.promise);
+    await mediaThumbCache.store(
+      mediaThumbCacheKey(
+        "relay:modal",
+        "/api/local-image?path=%2Ftmp%2Fplot.png",
+        720,
+      ),
+      new Blob(["thumbnail"], { type: "image/webp" }),
+    );
+    const { unmount } = render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:modal",
+          new FakeSourceTransport({ kind: "secure", fetchBlob }),
+        )}
+      >
+        <I18nProvider>
+          <LocalMediaModal
+            path="/tmp/plot.png"
+            mediaType="image"
+            onClose={() => {}}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+
+    const placeholder = await waitFor(() => {
+      const image = screen.getByRole("dialog").querySelector("img");
+      if (!image) throw new Error("placeholder not rendered");
+      return image;
+    });
+    expect(live.has(placeholder.src)).toBe(true);
+    // Zoom and download act on the original, so they wait for it.
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+      "/local-image?path=%2Ftmp%2Fplot.png",
+    );
+
+    const blob = new Blob(["original image"], { type: "image/png" });
+    original.resolve(blob);
+    const image = await screen.findByRole("img", { name: "plot.png" });
+    expect(live.get((image as HTMLImageElement).src)).toBe(blob);
+    expect(screen.getByRole("dialog").querySelectorAll("img")).toHaveLength(1);
+    await waitFor(() => expect(live.size).toBe(1));
+    unmount();
+    expect(live.size).toBe(0);
+  });
+
+  it("loads relayed Markdown images as thumbnails near the viewport", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const observed: Element[] = [];
+    let visibility!: IntersectionObserverCallback;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          visibility = callback;
+        }
+        observe(element: Element) {
+          observed.push(element);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const live = trackObjectUrls();
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", {
+          headers: { "Content-Type": "image/webp", "X-Yep-Thumbnail": "1" },
+        }),
+    );
+    const { container, unmount } = render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:markdown",
+          new FakeSourceTransport({ kind: "secure", fetchResponse }),
+        )}
+      >
+        <I18nProvider>
+          <InlineMediaPreviewHarness
+            html={["near", "far"]
+              .map(
+                (name) =>
+                  `<span class="local-media-inline-preview" data-media-path="/tmp/${name}.png" data-media-type="image" data-expanded="true"></span>`,
+              )
+              .join("")}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+    expect(observed).toHaveLength(2);
+    act(() =>
+      visibility(
+        observed.map(
+          (target, index) => ({ target, isIntersecting: index === 0 }) as never,
+        ),
+        {} as IntersectionObserver,
+      ),
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("img")).toHaveLength(1),
+    );
+    expect(fetchResponse.mock.calls.map(([path]) => path)).toEqual([
+      "/local-image?path=%2Ftmp%2Fnear.png&w=720",
+    ]);
+    expect(live.size).toBe(1);
+    unmount();
+    expect(live.size).toBe(0);
   });
 
   it("keeps the decoded image visible until its replacement is ready", async () => {

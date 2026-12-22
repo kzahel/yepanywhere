@@ -86,11 +86,16 @@ describe("ViewImageRenderer", () => {
     const fetchBlob = vi.fn(
       async () => new Blob(["png"], { type: "image/png" }),
     );
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", { headers: { "Content-Type": "image/webp" } }),
+    );
     const runtime = createRuntime(
       new FakeSourceTransport({
         kind: "secure",
         capabilities: { sameOriginUrls: false },
         fetchBlob,
+        fetchResponse,
       }),
     );
 
@@ -112,6 +117,10 @@ describe("ViewImageRenderer", () => {
     expect(toggle.textContent).toBe("+");
     fireEvent.click(toggle);
     expect(await screen.findByRole("img", { name: "plot.png" })).toBeTruthy();
+    expect(fetchResponse.mock.lastCall?.[0]).toBe(
+      "/local-image?path=%2Ftmp%2Fplot.png&w=720",
+    );
+    expect(fetchBlob).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Collapse image preview" }),

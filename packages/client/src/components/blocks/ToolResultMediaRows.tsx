@@ -9,8 +9,8 @@ import type {
 import {
   type CSSProperties,
   useCallback,
-  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { usePublicShareContext } from "../../contexts/PublicShareContext";
@@ -21,8 +21,11 @@ import {
 } from "../../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../../hooks/useInlineMedia";
+import { useRemoteImage } from "../../hooks/useRemoteImage";
 import { useI18n } from "../../i18n";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { THUMB_WIDTH } from "../../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../../lib/localMediaSource";
 import { useImageResourceActions } from "../ImageResourceActions";
 import {
   fetchLocalMediaBlob,
@@ -47,12 +50,6 @@ interface ToolResultMediaRowsProps {
   sourcePath?: string;
   status: ToolCallItem["status"];
 }
-
-type PreviewState =
-  | { state: "idle" }
-  | { state: "loading" }
-  | { state: "loaded"; objectUrl: string }
-  | { state: "error" };
 
 type MediaPreviewStyle = CSSProperties & {
   "--tool-result-media-aspect-ratio": string;
@@ -169,7 +166,6 @@ function StoredToolResultMediaRow({
     `media-preview:${media.id}`,
     initialExpanded,
   );
-  const [preview, setPreview] = useState<PreviewState>({ state: "idle" });
   const [modalOpen, setModalOpen] = useState(false);
   const apiPath = `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(media.id)}`;
   const mediaSource = useMemo<LocalMediaSource>(
@@ -195,35 +191,18 @@ function StoredToolResultMediaRow({
     onOpen: openViewer,
   });
 
-  useEffect(() => {
-    if (!expanded) {
-      setPreview({ state: "idle" });
-      return;
-    }
-
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    setPreview({ state: "loading" });
-    void loadBlob()
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob);
-        if (cancelled) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        setPreview({ state: "loaded", objectUrl });
-      })
-      .catch(() => {
-        if (!cancelled) setPreview({ state: "error" });
-      });
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [expanded, loadBlob]);
-
   const isVideo = media.mimeType.startsWith("video/");
+  const frameRef = useRef<HTMLDivElement>(null);
+  const preview = useRemoteImage(apiPath, expanded, loadBlob, {
+    apiPath: thumbnailApiPath(
+      filename,
+      mediaSource,
+      undefined,
+      isVideo ? "video" : "image",
+    ),
+    width: THUMB_WIDTH.inline,
+    frameRef,
+  });
   const dimensions =
     media.width && media.height ? `${media.width}×${media.height}` : null;
   const previewStyle: MediaPreviewStyle = {
@@ -238,6 +217,7 @@ function StoredToolResultMediaRow({
 
   return (
     <div
+      ref={frameRef}
       className={`${rowsStyles.toolRow} ${timelineStyles.timelineItem} ${toolRowStatusClasses[status] ?? ""} ${styles.row}`}
       data-tool-row
       data-timeline-item
@@ -264,22 +244,22 @@ function StoredToolResultMediaRow({
 
       {expanded && (
         <div className={styles.preview} style={previewStyle}>
-          {preview.state === "loading" && (
+          {!preview.url && !preview.error && (
             <span className={styles.loading}>
               {t("toolResultMediaLoading")}
             </span>
           )}
-          {preview.state === "error" && (
+          {preview.error && (
             <Banner tone="error" compact className={styles.error}>
               {t("toolResultMediaLoadFailed")}
             </Banner>
           )}
-          {preview.state === "loaded" &&
+          {preview.url &&
             (isVideo ? (
               // biome-ignore lint/a11y/useMediaCaption: generated tool output has no captions
               <video
                 className={styles.imageButton}
-                src={preview.objectUrl}
+                src={preview.url}
                 controls
                 playsInline
                 preload="metadata"
@@ -293,7 +273,7 @@ function StoredToolResultMediaRow({
                 aria-label={t("toolResultMediaOpen", { filename })}
               >
                 <img
-                  src={preview.objectUrl}
+                  src={preview.url}
                   alt={t("toolResultMediaAlt", { filename })}
                   width={media.width}
                   height={media.height}

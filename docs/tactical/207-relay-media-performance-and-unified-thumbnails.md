@@ -4,6 +4,7 @@ Topic: media-rendering-and-routing
 
 Status: in progress (2026-12-22). Steps 1–4 authorized for implementation; Step
 5 (Service Worker virtual media URLs) deferred for review after Steps 1–4 land.
+Step 2 implemented 2026-12-22.
 
 Parent contracts and related records:
 - [`topics/media-rendering-and-routing.md`](../../topics/media-rendering-and-routing.md)

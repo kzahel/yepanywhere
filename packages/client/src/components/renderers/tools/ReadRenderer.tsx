@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ZodError } from "zod";
@@ -23,6 +24,8 @@ import { useInlineMedia } from "../../../hooks/useInlineMedia";
 import { useQuoteableTextSource } from "../../../hooks/useQuoteableTextSource";
 import { useRemoteImage } from "../../../hooks/useRemoteImage";
 import { useTextTooltipAttributes } from "../../../hooks/useTooltipAppearance";
+import { THUMB_WIDTH } from "../../../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../../../lib/localMediaSource";
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { useScrollPreservingToggle } from "../../../lib/scrollAnchor";
 import { fetchPublicShareRawFileBlob } from "../../../lib/publicShareFiles";
@@ -564,6 +567,7 @@ function useReadImageViewer(
     fileName,
     inlineBase64,
     loadBlob,
+    thumbnailPath: thumbnailApiPath(path, mediaSource, fileScope),
     openViewer,
     onContextMenu: imageActions.handleContextMenu,
     viewer: (
@@ -622,6 +626,7 @@ function ImageFileResult({
     fileName,
     inlineBase64,
     loadBlob,
+    thumbnailPath,
     openViewer,
     onContextMenu,
     viewer,
@@ -629,15 +634,21 @@ function ImageFileResult({
   const inlineDataUrl = inlineBase64
     ? `data:${file.type};base64,${inlineBase64}`
     : null;
+  const frameRef = useRef<HTMLDivElement>(null);
   const { url: fetchedPreviewUrl, error: previewError } = useRemoteImage(
     filePath ?? fileName,
     expanded && !inlineBase64,
     loadBlob,
+    { apiPath: thumbnailPath, width: THUMB_WIDTH.inline, frameRef },
   );
   const previewUrl = inlineDataUrl ?? fetchedPreviewUrl;
 
   return (
-    <div className={styles.readImageResult} data-read-image-result>
+    <div
+      ref={frameRef}
+      className={styles.readImageResult}
+      data-read-image-result
+    >
       <InlineMediaRef
         galleryId={galleryId}
         ariaLabel={displayPath ?? fileName}

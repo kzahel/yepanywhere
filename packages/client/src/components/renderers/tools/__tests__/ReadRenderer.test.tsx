@@ -535,11 +535,16 @@ describe("ReadRenderer", () => {
       const fetchBlob = vi.fn(
         async () => new Blob(["png"], { type: "image/png" }),
       );
+      const fetchResponse = vi.fn(
+        async (_path: string) =>
+          new Response("webp", { headers: { "Content-Type": "image/webp" } }),
+      );
       const runtime = createRuntime(
         new FakeSourceTransport({
           kind: "secure",
           capabilities: { sameOriginUrls: false },
           fetchBlob,
+          fetchResponse,
         }),
       );
       const { file, ...rest } = imageResult;
@@ -562,8 +567,8 @@ describe("ReadRenderer", () => {
 
       expect(container.textContent).not.toContain("Rich preview unavailable");
       await waitFor(() => {
-        expect(fetchBlob).toHaveBeenCalledWith(
-          "/local-image?path=%2Ftmp%2Fscreenshot.png",
+        expect(fetchResponse.mock.lastCall?.[0]).toBe(
+          "/local-image?path=%2Ftmp%2Fscreenshot.png&w=720",
         );
       });
       const image = await waitFor(() => {
@@ -583,6 +588,9 @@ describe("ReadRenderer", () => {
       expect(
         await screen.findByRole("img", { name: "screenshot.png" }),
       ).toBeTruthy();
+      expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+        "/local-image?path=%2Ftmp%2Fscreenshot.png",
+      );
       expect(
         screen.getByRole("dialog").hasAttribute("data-modal-image-viewer"),
       ).toBe(true);

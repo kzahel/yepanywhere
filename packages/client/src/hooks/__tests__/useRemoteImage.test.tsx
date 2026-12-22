@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
+import { type ReactNode, useRef } from "react";
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import type { YaSourceRuntime } from "../../lib/sourceRuntime";
@@ -148,5 +155,86 @@ describe("useRemoteImage", () => {
     expect(fetchBlob).toHaveBeenCalledWith(
       "/local-image?path=%2Ftmp%2Fplot.png",
     );
+  });
+});
+
+describe("useRemoteImage thumbnails", () => {
+  const imagePath = "/api/projects/p/sessions/s/upload/image.png";
+
+  function Preview() {
+    const frameRef = useRef<HTMLSpanElement>(null);
+    const { url } = useRemoteImage(imagePath, true, undefined, {
+      apiPath: imagePath,
+      width: 360,
+      frameRef,
+    });
+    return <span ref={frameRef}>{url}</span>;
+  }
+
+  it("loads a cached or resized image near the viewport and revokes it on unmount", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    let visibility!: IntersectionObserverCallback;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          visibility = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const createObjectURL = vi.fn(() => "blob:thumbnail");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    const fetchBlob = vi.fn();
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", {
+          headers: { "Content-Type": "image/webp", "X-Yep-Thumbnail": "1" },
+        }),
+    );
+    const runtime = createRuntime(
+      new FakeSourceTransport({ kind: "secure", fetchBlob, fetchResponse }),
+    );
+    for (const mount of [1, 2]) {
+      const { container, unmount } = render(<Preview />, {
+        wrapper: createWrapper(runtime),
+      });
+      const frame = container.firstElementChild as Element;
+      const show = (isIntersecting: boolean) =>
+        act(() =>
+          visibility(
+            [{ target: frame, isIntersecting } as IntersectionObserverEntry],
+            {} as IntersectionObserver,
+          ),
+        );
+      show(false);
+      expect(createObjectURL).toHaveBeenCalledTimes(mount - 1);
+      show(true);
+      await waitFor(() => expect(frame.textContent).toBe("blob:thumbnail"));
+      unmount();
+      expect(revokeObjectURL).toHaveBeenCalledTimes(mount);
+    }
+    expect(fetchResponse).toHaveBeenCalledExactlyOnceWith(
+      "/projects/p/sessions/s/upload/image.png?w=360",
+      expect.anything(),
+    );
+    expect(fetchBlob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original URL where the browser can use it", () => {
+    const { container } = render(<Preview />, {
+      wrapper: createWrapper(createRuntime(new FakeSourceTransport())),
+    });
+    expect(container.textContent).toBe(imagePath);
   });
 });

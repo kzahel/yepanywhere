@@ -27,6 +27,7 @@ const SURFACES = [
   { surface: "modal-image", selector: 'img[src^="blob:"]', count: 1 },
   { surface: "modal-video", selector: 'video[src^="blob:"]', count: 1 },
   { surface: "inline-images", selector: 'img[src^="blob:"]', count: 3 },
+  { surface: "inline-thumbnails", selector: 'img[src^="blob:"]', count: 3 },
   { surface: "viewer-image", selector: 'img[src^="blob:"]', count: 1 },
   { surface: "viewer-video", selector: 'video[src^="blob:"]', count: 1 },
 ] as const;

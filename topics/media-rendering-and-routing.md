@@ -64,7 +64,8 @@ whose media source supplies its own bytes. Helpers:
   `transport.fetchBlob`, which returns the whole body as a `Blob` on every
   transport; a direct fetch reads it with `response.blob()`.
 - `useFetchedImage` / `useRemoteImage` (`hooks/useRemoteImage.ts`) — the hook
-  form, returns an object URL.
+  form, returns an object URL. Given a thumbnail request, `useRemoteImage`
+  loads a [resized preview](#relayed-previews) over the relay.
 - `RelayProtocol.fetchBlob` normalizes the `/api` prefix, so callers can pass
   either `/api/...` or `/...`.
 
@@ -231,7 +232,8 @@ Rendered `/api/local-file` Markdown documents are `private, no-store` rather
 than stat-validated because their HTML also depends on the running renderer,
 not only on source-file metadata. Relay fetches continue to request the source
 server on every access; the relay protocol does not maintain a browser HTTP
-cache. Opaque transient session-media handles remain `no-store`, while
+cache. A cached [relayed preview](#relayed-previews) of a path is displayed
+only after the server confirms its `ETag`. Opaque transient session-media handles remain `no-store`, while
 content-addressed preserved media may remain explicitly immutable. An open
 slideshow reuses the loaded bytes while it retains a slide. Closing the modal
 releases that cache, so reopening a mutable path revalidates it.
@@ -278,9 +280,9 @@ and the route it pulls from.
   by path.
 - **Embedded media inside rendered Markdown/HTML** — an `![](...)` image or
   video that appears inline within an assistant/user message body.
-  `useLocalMediaInlinePreviews` (`components/LocalMediaModal.tsx`) hydrates the
-  `local-media-inline-preview` placeholders emitted by the server Markdown
-  augment; it's wired from `blocks/TextBlock.tsx` and
+  `useLocalMediaInlinePreviews` (`components/localMediaInlinePreviews.ts`)
+  hydrates the `local-media-inline-preview` placeholders emitted by the server
+  Markdown augment; it's wired from `blocks/TextBlock.tsx` and
   `renderers/blocks/TextRenderer.tsx`. Route: `/api/local-image`. Relay-safe.
   Within one mounted renderer and file version, repeated placeholders for the
   same path and media type share one in-flight or loaded blob and object URL.
@@ -653,7 +655,9 @@ with Markdown image references without flattening those two roles.
   apart from the blob-free records it touches and evicts by, because
   Chromium writes a new file for every Blob in a put. Remote fallback is
   `useRemoteImage` →
-  `/api/projects/:id/sessions/:sid/upload/:filename`. The project coordinate
+  `/api/projects/:id/sessions/:sid/upload/:filename`. Over the relay the chip
+  itself shows a [thumbnail](#relayed-previews) once it nears the viewport,
+  and hovering or opening it loads the original. The project coordinate
   comes from logical session metadata because app-data project keys are
   intentionally irreversible. The session coordinate comes from the
   attachment path's physical directory, which remains stable when a
@@ -748,7 +752,11 @@ including while a slide is still loading. The bottom status shows that
 position and the incoming filename while the outgoing image remains visible.
 Image actions still apply to the displayed image. A failed slide leaves the
 previous image and its actions available, identifies the failed filename,
-and keeps navigation usable. **Jump to source** closes the viewer and scrolls
+and keeps navigation usable. While the first image of a viewer loads, the
+viewer shows the thumbnail its preview left in the
+[browser cache](#relayed-previews), if any, without sending a request for one.
+Zoom, download, copy and the context menu wait for the original. If the
+original fails, the thumbnail stays beside the error. **Jump to source** closes the viewer and scrolls
 to the selected image's transcript row. Ordinary close returns focus to the
 opening control. When a turn-gallery thumbnail opened the viewer, close
 returns to a thumbnail in that gallery.
@@ -1063,6 +1071,45 @@ the LRU after a restart, at most once an hour. Clearing the cache also keeps
 renders admitted earlier, including queued ones, from being cached; their
 requests still receive the thumbnail.
 
+### Relayed previews
+
+Over a transport without same-origin URLs, inline image previews request a
+thumbnail instead of the original. Full-size views do not: the media modal,
+the file viewer, Download, Copy image and the attachment hover preview always
+load the original. Direct connections and public shares load previews as
+before.
+
+| Preview | `w` |
+|---------|-----|
+| Attachment chip, media gallery card | 360 |
+| Explored image strip | 480 |
+| Markdown image, tool-result image, `Read` image, path-backed image, turn gallery | 720 |
+
+`lib/inlineThumbLoader.ts` owns the requests, for the media gallery as well:
+
+- **Timing.** A preview loads once it comes within a screen of the viewport.
+  It then stays loaded until it unmounts, because dropping it would move the
+  text around it. Gallery cards have fixed frames and unload offscreen.
+- **Concurrency.** Each source has at most four thumbnail reads in progress.
+  A preview that unmounts aborts its read or leaves the queue.
+- **Browser cache.** `lib/mediaThumbCache.ts` keeps thumbnails for up to one
+  day in one 64 MiB IndexedDB LRU, keyed by source, image and width.
+  Access-time changes touch only metadata. Unavailable storage or quota
+  failures fall back to the transport. Entries stored under an older key
+  version are not displayed.
+- **Originals are not cached.** A response counts as a thumbnail when it
+  carries `X-Yep-Thumbnail: 1` or, from servers that predate that header, a
+  strong `ETag`; fallback originals have a weak one or none. A fallback
+  original, such as an SVG, is displayed with its ordinary sizing.
+- **Freshness.** A cached tool-result or upload thumbnail is shown without a
+  request, since those URLs name one stored image. A cached thumbnail of a
+  path is revalidated with `If-None-Match` on every load, so a changed file
+  shows its new content and a file the server now refuses shows an error.
+
+A 720 pixel thumbnail covers the widest inline preview frame. An image the
+layout sizes by its natural dimensions, as the turn gallery does, is therefore
+at most 720 pixels wide over the relay.
+
 ## Indexed media gallery
 
 The `media-gallery` server capability covers three authenticated routes.
@@ -1166,24 +1213,16 @@ and the session gallery omits the jump. The viewer steps through loaded
 filtered results and prefetches adjacent images using its slideshow cache.
 Video playback loads on demand.
 
-Image thumbnails load near the viewport through the source transport, with
-at most four concurrent remote thumbnail reads per source. The gallery
-revokes thumbnail object URLs when their cards leave the load window or
-unmount. Video cards show a play badge without issuing thumbnail requests.
+Image thumbnails load near the viewport through the source transport and share
+the [relayed preview](#relayed-previews) queue and browser cache on every
+transport. The gallery revokes thumbnail object URLs when their cards leave
+the load window or unmount. Video cards show a play badge without issuing thumbnail requests.
 An empty response (204) or a client error (4xx) leaves a placeholder for
 the life of that card. A server error (5xx) can retry when the card re-enters
 the load window.
 
-The browser reuses thumbnail blobs for up to one day in a 64 MiB IndexedDB
-LRU, keyed by source, item and width. Access-time changes touch only
-metadata. Unavailable storage or quota failures fall back to fetching via
-the transport. The browser cache holds thumbnails only: an original served in
-place of a thumbnail is displayed but not stored. A response counts as a
-thumbnail when it carries `X-Yep-Thumbnail: 1` or, from servers that predate
-that header, a strong ETag; fallback originals always have a weak one. Cache
-keys are versioned, so entries stored under an older rule are not displayed.
-The cache is never consulted until an item appears in the authorized gallery
-feed, and writes nothing in the project directory.
+The browser cache is not consulted for a gallery item until that item appears
+in the authorized gallery feed.
 
 ## Which route serves the file (the "doors")
 
@@ -1311,9 +1350,10 @@ project/file-access allow-set without fallback lookup or filesystem guessing.
   That page shows only the default browser context, so the check drives its
   own persistent profile.
 - **Repeated client fetches** — an expanded preview, later modal, download, or
-  copy action can independently fetch the same media. The full viewer reuses
-  its already-loaded blob for its own actions, but cross-surface blob sharing
-  is not yet a bounded client cache. Add one only with explicit lifetime,
+  copy action can independently fetch the same original. The full viewer reuses
+  its already-loaded blob for its own actions, and relayed previews share a
+  bounded [thumbnail cache](#relayed-previews), but originals have no
+  cross-surface cache. Add one only with explicit lifetime,
   byte-budget, object-URL revocation, and source-runtime scoping.
 
 ## Interactive artifact relay verification

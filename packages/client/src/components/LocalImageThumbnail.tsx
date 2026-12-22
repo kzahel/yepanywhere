@@ -1,4 +1,4 @@
-import type { SyntheticEvent } from "react";
+import { type SyntheticEvent, useRef } from "react";
 import { useRemoteImage } from "../hooks/useRemoteImage";
 import { useI18n } from "../i18n";
 import { useImageResourceActions } from "./ImageResourceActions";
@@ -13,11 +13,14 @@ interface LocalImageThumbnailProps {
   /** Name offered by the context menu's download and copy actions. */
   fileName: string;
   filePath: string;
-  /** Reads the image bytes; also used by the context menu's actions. */
+  /** Reads the original; also used by the context menu's actions. */
   loadBlob: () => Promise<Blob>;
   onImageLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
   onOpen: () => void;
   placeholderClassName: string | undefined;
+  /** Where a relayed preview gets a resized image; null loads the original. */
+  thumbnailPath: string | null;
+  thumbnailWidth: number;
   title?: string;
 }
 
@@ -37,10 +40,17 @@ export function LocalImageThumbnail({
   onImageLoad,
   onOpen,
   placeholderClassName,
+  thumbnailPath,
+  thumbnailWidth,
   title,
 }: LocalImageThumbnailProps) {
   const { t } = useI18n();
-  const { url, error } = useRemoteImage(filePath, true, loadBlob);
+  const frameRef = useRef<HTMLButtonElement>(null);
+  const { url, error } = useRemoteImage(filePath, true, loadBlob, {
+    apiPath: thumbnailPath,
+    width: thumbnailWidth,
+    frameRef,
+  });
   const imageActions = useImageResourceActions({
     fileName,
     filePath,
@@ -51,6 +61,7 @@ export function LocalImageThumbnail({
   return (
     <>
       <ButtonBase
+        ref={frameRef}
         className={buttonClassName}
         aria-label={ariaLabel}
         title={title}

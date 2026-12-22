@@ -4,10 +4,16 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useLocalFileScope } from "../hooks/useLocalFileScope";
 import {
+  loadInlineThumbnail,
+  THUMB_WIDTH,
+  whenNearViewport,
+} from "../lib/inlineThumbLoader";
+import {
   directLocalPlayerUrl,
   fetchLocalMediaBlob,
   isLocalMediaType,
   type LocalMediaSource,
+  thumbnailApiPath,
 } from "../lib/localMediaSource";
 import { getPathBasename } from "../lib/text";
 import {
@@ -87,7 +93,7 @@ export function useLocalMediaInlinePreviews(
   options: { suppressAutomaticImages?: boolean } = {},
 ) {
   const { inlineMediaExpandedByDefault } = useInlineMedia();
-  const transport = useCurrentSourceRuntime().transport;
+  const { sourceKey, transport } = useCurrentSourceRuntime();
   const fileScope = useLocalFileScope();
 
   useEffect(() => {
@@ -100,7 +106,18 @@ export function useLocalMediaInlinePreviews(
       string,
       Promise<{ url: string; sizing: ImageSizing }>
     >();
+    /** Cancels the viewport wait of each preview that has not started loading. */
+    const waiting = new Map<HTMLElement, () => void>();
+    const controller = new AbortController();
     let disposed = false;
+
+    const relayedThumbnailPath = (
+      path: string,
+      mediaType: LocalResourceMediaType,
+    ) =>
+      transport.capabilities.sameOriginUrls
+        ? null
+        : thumbnailApiPath(path, mediaSource, fileScope, mediaType);
 
     const getInlineMediaType = (element: HTMLElement) => {
       const mediaType = element.getAttribute("data-media-type");
@@ -185,12 +202,23 @@ export function useLocalMediaInlinePreviews(
         return Promise.resolve(media);
       }
 
-      const request = fetchLocalMediaBlob(
-        path,
-        mediaSource,
-        "inline",
-        transport,
-        fileScope,
+      const thumbnailPath = relayedThumbnailPath(path, mediaType);
+      const request = (
+        thumbnailPath
+          ? loadInlineThumbnail({
+              apiPath: thumbnailPath,
+              width: THUMB_WIDTH.inline,
+              sourceKey,
+              transport,
+              signal: controller.signal,
+            })
+          : fetchLocalMediaBlob(
+              path,
+              mediaSource,
+              "inline",
+              transport,
+              fileScope,
+            )
       )
         .then(async (blob) => {
           const objectUrl = URL.createObjectURL(blob);
@@ -212,6 +240,11 @@ export function useLocalMediaInlinePreviews(
 
     const refresh = () => {
       syncDefaultExpansion();
+      for (const [element, stop] of waiting) {
+        if (root.contains(element)) continue;
+        stop();
+        waiting.delete(element);
+      }
       const elements = Array.from(
         root.querySelectorAll<HTMLElement>(".local-media-inline-preview"),
       );
@@ -242,19 +275,25 @@ export function useLocalMediaInlinePreviews(
         loading.textContent = "Loading...";
         element.append(loading);
 
-        loadMedia(path, mediaType)
-          .then(({ url, sizing }) => {
-            if (disposed || !element.isConnected) return;
-            renderInlinePreview(element, path, mediaType, url, sizing);
-          })
-          .catch((err) => {
-            if (disposed || !element.isConnected) return;
-            const error = document.createElement("span");
-            error.className = inlinePreviewClass.error;
-            error.textContent =
-              err instanceof Error ? err.message : "Failed to load media";
-            element.replaceChildren(error);
-          });
+        const load = () => {
+          waiting.delete(element);
+          loadMedia(path, mediaType)
+            .then(({ url, sizing }) => {
+              if (disposed || !element.isConnected) return;
+              renderInlinePreview(element, path, mediaType, url, sizing);
+            })
+            .catch((err) => {
+              if (disposed || !element.isConnected) return;
+              const error = document.createElement("span");
+              error.className = inlinePreviewClass.error;
+              error.textContent =
+                err instanceof Error ? err.message : "Failed to load media";
+              element.replaceChildren(error);
+            });
+        };
+        if (relayedThumbnailPath(path, mediaType))
+          waiting.set(element, whenNearViewport(element, load));
+        else load();
       }
     };
 
@@ -268,7 +307,9 @@ export function useLocalMediaInlinePreviews(
     });
     return () => {
       disposed = true;
+      controller.abort();
       observer.disconnect();
+      for (const stop of waiting.values()) stop();
       for (const url of objectUrls) {
         URL.revokeObjectURL(url);
       }
@@ -279,6 +320,7 @@ export function useLocalMediaInlinePreviews(
     refreshKey,
     mediaSource,
     options.suppressAutomaticImages,
+    sourceKey,
     transport,
     fileScope,
   ]);

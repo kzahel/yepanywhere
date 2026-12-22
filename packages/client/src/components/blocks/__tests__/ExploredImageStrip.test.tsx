@@ -156,14 +156,15 @@ describe("ExploredImageStrip", () => {
       configurable: true,
       value: vi.fn(),
     });
-    const fetchBlob = vi.fn(
-      async () => new Blob(["png"], { type: "image/png" }),
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", { headers: { "Content-Type": "image/webp" } }),
     );
     const runtime = createRuntime(
       new FakeSourceTransport({
         kind: "secure",
         capabilities: { sameOriginUrls: false },
-        fetchBlob,
+        fetchResponse,
       }),
     );
 
@@ -174,12 +175,12 @@ describe("ExploredImageStrip", () => {
       runtime,
     );
 
-    expect(fetchBlob).not.toHaveBeenCalled();
+    expect(fetchResponse).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "1 image" }));
 
     await waitFor(() => {
-      expect(fetchBlob).toHaveBeenCalledWith(
-        "/local-image?path=%2Ftmp%2Fphone.png",
+      expect(fetchResponse.mock.lastCall?.[0]).toBe(
+        "/local-image?path=%2Ftmp%2Fphone.png&w=480",
       );
     });
     const thumbnail = await screen.findByRole("img", { name: "phone.png" });
@@ -195,14 +196,15 @@ describe("ExploredImageStrip", () => {
       configurable: true,
       value: vi.fn(),
     });
-    const fetchBlob = vi.fn(
-      async () => new Blob(["png"], { type: "image/png" }),
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", { headers: { "Content-Type": "image/webp" } }),
     );
     const runtime = createRuntime(
       new FakeSourceTransport({
         kind: "secure",
         capabilities: { sameOriginUrls: false },
-        fetchBlob,
+        fetchResponse,
       }),
     );
 
@@ -224,12 +226,10 @@ describe("ExploredImageStrip", () => {
     fireEvent.click(screen.getByRole("button", { name: "1 image" }));
 
     await waitFor(() => {
-      expect(fetchBlob).toHaveBeenCalledWith(
-        "/projects/project-1/sessions/session-1/media/media-1",
+      expect(fetchResponse.mock.lastCall?.[0]).toBe(
+        "/projects/project-1/sessions/session-1/media/media-1?w=480",
       );
     });
-    expect(fetchBlob).not.toHaveBeenCalledWith(
-      expect.stringContaining("/local-image"),
-    );
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
   });
 });

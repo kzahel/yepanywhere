@@ -13,6 +13,13 @@ interface ThumbnailMetadata {
   bytes: number;
   storedAt: number;
   lastAccessedAt: number;
+  /** Revalidates a thumbnail whose original can change. */
+  etag?: string;
+}
+
+export interface CachedThumbnail {
+  blob: Blob;
+  etag?: string;
 }
 
 /** v2 skips entries from clients that also stored fallback originals. */
@@ -41,16 +48,20 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
     db.createObjectStore(BUDGET);
   });
 
-  return {
+  const cache = {
     async load(key: string): Promise<Blob | null> {
+      return (await cache.loadEntry(key))?.blob ?? null;
+    },
+
+    async loadEntry(key: string): Promise<CachedThumbnail | null> {
       return database
         .run(
           (db) =>
-            new Promise<Blob | null>((resolve, reject) => {
+            new Promise<CachedThumbnail | null>((resolve, reject) => {
               const tx = db.transaction([METADATA, BLOBS], "readwrite");
               const metadata = tx.objectStore(METADATA);
-              let blob: Blob | null = null;
-              tx.oncomplete = () => resolve(blob);
+              let found: CachedThumbnail | null = null;
+              tx.oncomplete = () => resolve(found);
               tx.onabort = () => reject(tx.error);
               const record = metadata.get(key);
               record.onsuccess = () => {
@@ -60,7 +71,7 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
                 const read = tx.objectStore(BLOBS).get(key);
                 read.onsuccess = () => {
                   if (!read.result) return;
-                  blob = read.result;
+                  found = { blob: read.result, etag: entry.etag };
                   // Chromium copies Blob files on put. A cache hit only touches metadata.
                   metadata.put({ ...entry, lastAccessedAt: now }, key);
                 };
@@ -70,7 +81,7 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
         .catch(() => null);
     },
 
-    async store(key: string, blob: Blob): Promise<void> {
+    async store(key: string, blob: Blob, etag?: string): Promise<void> {
       if (blob.size === 0 || blob.size > maxBytes) return;
       await database
         .run(
@@ -93,7 +104,12 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
                 const write = () => {
                   const now = Date.now();
                   metadata.put(
-                    { bytes: blob.size, storedAt: now, lastAccessedAt: now },
+                    {
+                      bytes: blob.size,
+                      storedAt: now,
+                      lastAccessedAt: now,
+                      ...(etag ? { etag } : {}),
+                    },
                     key,
                   );
                   blobs.put(blob, key);
@@ -162,6 +178,7 @@ export function createMediaThumbCache(maxBytes = MAX_CACHE_BYTES) {
         .catch(() => {});
     },
   };
+  return cache;
 }
 
 export const mediaThumbCache = createMediaThumbCache();

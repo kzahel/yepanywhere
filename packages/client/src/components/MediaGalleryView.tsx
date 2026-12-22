@@ -24,6 +24,7 @@ import { useProjects } from "../hooks/useProjects";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { type MessageKey, useI18n } from "../i18n";
+import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
 import { createLocalStorageValue } from "../lib/localStorageValue";
 import {
   formatAbsoluteTimestamp,
@@ -49,7 +50,6 @@ interface MediaGalleryViewProps {
   compact?: boolean;
 }
 
-const THUMB_WIDTH = 360;
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_MAX_LENGTH = 512;
 const viewMode = createLocalStorageValue<"grid" | "list">(
@@ -271,7 +271,10 @@ function ProjectFilter({
 function slideTarget(item: MediaGalleryItem): MediaSlideTarget {
   return {
     path: item.filePath ?? item.label,
-    mediaSource: { buildApiPath: () => mediaContentApiPath(item.id) },
+    mediaSource: {
+      buildApiPath: () => mediaContentApiPath(item.id),
+      thumbnailId: item.id,
+    },
   };
 }
 
@@ -437,7 +440,11 @@ const GalleryCard = memo(function GalleryCard({
   onNavigateToSession?: MediaGalleryViewProps["onNavigateToSession"];
 }) {
   const { t } = useI18n();
-  const { frameRef, url } = useMediaThumb(item, THUMB_WIDTH, videoThumbnails);
+  const { frameRef, url } = useMediaThumb(
+    item,
+    THUMB_WIDTH.chip,
+    videoThumbnails,
+  );
   const [failedUrl, setFailedUrl] = useState<string>();
   const path = `${basePath}/projects/${encodeURIComponent(item.projectId)}/sessions/${encodeURIComponent(item.sessionId)}`;
   const href = item.messageId

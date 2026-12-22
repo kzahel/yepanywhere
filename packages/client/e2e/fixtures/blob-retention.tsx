@@ -26,6 +26,7 @@ type BlobSurface =
   | "modal-image"
   | "modal-video"
   | "inline-images"
+  | "inline-thumbnails"
   | "viewer-image"
   | "viewer-video";
 
@@ -98,15 +99,29 @@ const runtime: YaSourceRuntime = {
   transport: new FakeSourceTransport({
     kind: "secure",
     capabilities: { sameOriginUrls: false },
+    fetchResponse: async () =>
+      new Response(await fetchedBlob("image/png"), {
+        headers: {
+          "Content-Type": "image/png",
+          "X-Yep-Thumbnail": "1",
+          ETag: '"fixture"',
+        },
+      }),
   }),
   api: {} as YaSourceRuntime["api"],
   summary: {} as YaSourceRuntime["summary"],
   sessionDetails: {} as YaSourceRuntime["sessionDetails"],
 };
 
-function InlineImages({ generation }: { generation: number }) {
+function InlineImages({
+  generation,
+  source,
+}: {
+  generation: number;
+  source?: LocalMediaSource;
+}) {
   const rootRef = useRef<HTMLDivElement>(null);
-  useLocalMediaInlinePreviews(rootRef, `generation-${generation}`, mediaSource);
+  useLocalMediaInlinePreviews(rootRef, `generation-${generation}`, source);
   const html = ["a", "b", "c"]
     .map(
       (name) =>
@@ -143,6 +158,9 @@ function Surface({
       );
     }
     case "inline-images":
+      return <InlineImages generation={generation} source={mediaSource} />;
+    case "inline-thumbnails":
+      // Without its own bytes, a source goes through the thumbnail cache.
       return <InlineImages generation={generation} />;
     case "viewer-image":
     case "viewer-video": {

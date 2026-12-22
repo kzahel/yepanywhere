@@ -17,7 +17,9 @@ import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n } from "../i18n";
+import { useNearViewport } from "../hooks/useNearViewport";
 import { useRemoteImage } from "../hooks/useRemoteImage";
+import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
 import { buildPublicShareRawFileApiPath } from "../lib/publicShareFiles";
 import { fetchPublicShareBlobViaRelay } from "../lib/publicShareRelay";
 import {
@@ -106,35 +108,11 @@ export function formatAttachmentName(name: string): string {
   return `${trimmed.slice(0, ATTACHMENT_NAME_SOFT_LIMIT).replace(/[ -_]+$/u, "")}...`;
 }
 
-/** Latches true once the element comes within a screen of the viewport. */
-function useNearViewport(
-  ref: RefObject<HTMLElement | null>,
-  enabled: boolean,
-): boolean {
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!enabled || near || !element) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
-      { rootMargin: "100% 0px" },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [enabled, near, ref]);
-  return near;
-}
-
 function useCachedAttachmentImage(
   attachmentId: string,
   path: string | undefined,
-  remotePreviewEnabled: boolean,
+  frameRef: RefObject<HTMLElement | null>,
+  hovering: boolean,
   previewUrl?: string,
   projectId?: string,
 ): {
@@ -167,6 +145,13 @@ function useCachedAttachmentImage(
           : null
         : getPersistedAttachmentUploadUrl(path, projectId),
     [path, projectId, publicShare],
+  );
+  const relayed = !publicShare && !transport.capabilities.sameOriginUrls;
+  // External uploads and public viewers have no uploader-cached thumbnail.
+  const nearViewport = useNearViewport(
+    frameRef,
+    !relayed &&
+      Boolean(publicShare || remotePath?.startsWith("/api/local-image?")),
   );
   const fetchSharedBlob = useMemo(
     () =>
@@ -227,13 +212,19 @@ function useCachedAttachmentImage(
     };
   }, [attachmentId, path, previewUrl, publicShare, readCached]);
 
-  const remote = useRemoteImage(
+  const original = useRemoteImage(
     remotePath,
-    remotePreviewEnabled && remoteEnabled && !previewUrl,
+    (hovering || nearViewport) && remoteEnabled && !previewUrl,
     fetchSharedBlob,
   );
-  const loadedRemote = useRef(remote.blob);
-  loadedRemote.current = remote.blob;
+  const relayedThumbnail = useRemoteImage(
+    relayed ? remotePath : null,
+    remoteEnabled && !previewUrl,
+    undefined,
+    { apiPath: remotePath, width: THUMB_WIDTH.chip, frameRef },
+  );
+  const loadedOriginal = useRef(original.blob);
+  loadedOriginal.current = original.blob;
   const unavailable = t("inlineImageUnavailable");
   const mediaSource = useMemo(
     () =>
@@ -242,7 +233,7 @@ function useCachedAttachmentImage(
         previewUrl,
         remotePath,
         readCached,
-        loadedBlob: () => loadedRemote.current,
+        loadedBlob: () => loadedOriginal.current,
         share: publicShare,
         transport,
         unavailable,
@@ -259,8 +250,9 @@ function useCachedAttachmentImage(
   );
 
   return {
-    previewUrl: previewUrl ?? cachePreviewUrl ?? remote.url,
-    fullUrl: previewUrl ?? cacheFullUrl ?? remote.url,
+    previewUrl:
+      previewUrl ?? cachePreviewUrl ?? relayedThumbnail.url ?? original.url,
+    fullUrl: previewUrl ?? cacheFullUrl ?? original.url,
     previewWidth: cachePreviewWidth,
     previewHeight: cachePreviewHeight,
     mediaSource,
@@ -327,16 +319,6 @@ function ImageAttachmentChip({
   const hoverImageRef = useRef<HTMLImageElement>(null);
   const derivedAttachmentId = getAttachmentIdFromPersistedPath(path);
   const cacheKey = attachmentId ?? derivedAttachmentId ?? path ?? originalName;
-  // External uploads and public viewers have no uploader-cached thumbnail.
-  const publicShare = usePublicShareContext();
-  const externalAttachment = getPersistedAttachmentUploadUrl(
-    path,
-    routeProjectId,
-  )?.startsWith("/api/local-image?");
-  const nearViewport = useNearViewport(
-    chipButtonRef,
-    Boolean(publicShare || externalAttachment),
-  );
   const {
     previewUrl: imagePreviewUrl,
     fullUrl,
@@ -346,7 +328,8 @@ function ImageAttachmentChip({
   } = useCachedAttachmentImage(
     cacheKey,
     path,
-    showHoverPreview || nearViewport,
+    chipButtonRef,
+    showHoverPreview,
     previewUrl,
     routeProjectId,
   );

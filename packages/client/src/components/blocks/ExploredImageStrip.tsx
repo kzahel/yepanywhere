@@ -10,6 +10,8 @@ import {
   sessionImageSource,
 } from "../../lib/sessionImageSource";
 import { getPathBasename } from "../../lib/text";
+import { THUMB_WIDTH } from "../../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../../lib/localMediaSource";
 import { LocalImageThumbnail } from "../LocalImageThumbnail";
 import {
   fetchLocalMediaBlob,
@@ -141,6 +143,8 @@ function ExploredImageThumbnail({
         loadBlob={loadBlob}
         onOpen={onOpen}
         placeholderClassName={styles.placeholder}
+        thumbnailPath={thumbnailApiPath(image.path, source, fileScope)}
+        thumbnailWidth={THUMB_WIDTH.strip}
         title={image.name}
       />
       <span className={styles.caption}>{image.name}</span>

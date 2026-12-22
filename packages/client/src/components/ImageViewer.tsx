@@ -94,6 +94,7 @@ export function ImageViewer({
   onContextMenu,
   onJumpToSource,
   onNavigationInput,
+  placeholderUrl,
   toolbarHost,
   url,
   vector = false,
@@ -106,6 +107,8 @@ export function ImageViewer({
   onContextMenu?: (event: ReactMouseEvent<Element>) => void;
   onJumpToSource?: () => void;
   onNavigationInput?: (input: ImageViewerNavigationInput) => void;
+  /** Shown until `url` is known; the viewer's controls ignore it. */
+  placeholderUrl?: string;
   toolbarHost?: HTMLElement | null;
   url?: string;
   /**
@@ -606,6 +609,13 @@ export function ImageViewer({
                       width: event.currentTarget.naturalWidth,
                     });
                   }}
+                />
+              ) : placeholderUrl ? (
+                <img
+                  className={styles.image}
+                  src={placeholderUrl}
+                  alt=""
+                  draggable={false}
                 />
               ) : null}
             </div>

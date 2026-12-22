@@ -25,6 +25,7 @@ import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
+import { useCachedThumbnail } from "../hooks/useCachedThumbnail";
 import { useMediaSlideLoader } from "../hooks/useMediaSlideLoader";
 import { mediaSlideKey, type MediaSlideRequest } from "../lib/mediaSlideCache";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
@@ -49,6 +50,7 @@ import {
 } from "../lib/renderedFileClipboard";
 import {
   buildMediaApiPath,
+  cachedThumbnailId,
   directLocalPlayerUrl,
   fetchLocalMediaBlob,
   isLocalMediaType,
@@ -465,6 +467,11 @@ function LocalMediaModalView({
     semanticFilePath,
     prefetchRequests,
   );
+  const placeholderUrl = useCachedThumbnail(
+    mediaType === "image" && !displayedMedia
+      ? cachedThumbnailId(path, mediaSource, fileScope)
+      : null,
+  );
   const [keyboardNavigationSequence, setKeyboardNavigationSequence] =
     useState(0);
   const displayedMediaRef = useRef(displayedMedia);
@@ -583,6 +590,7 @@ function LocalMediaModalView({
               onNavigationInput={(input) => {
                 imageNavigationInputRef.current = input;
               }}
+              placeholderUrl={placeholderUrl}
               toolbarHost={imageToolbarHost}
               onJumpToSource={jumpToSource && (() => close(jumpToSource))}
               url={displayedImage?.url}

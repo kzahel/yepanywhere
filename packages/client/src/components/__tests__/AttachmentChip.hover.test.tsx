@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,12 +17,14 @@ import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../lib/transport";
 import { AttachmentChip, HOVER_PREVIEW_LINGER_MS } from "../AttachmentChip";
 
-function createRuntime(): YaSourceRuntime {
+function createRuntime(
+  transport = new FakeSourceTransport({
+    capabilities: { sameOriginUrls: true },
+  }),
+): YaSourceRuntime {
   return {
     sourceKey: asClientSummarySourceKey("test:attachment-chip"),
-    transport: new FakeSourceTransport({
-      capabilities: { sameOriginUrls: true },
-    }),
+    transport,
     api: {} as YaSourceRuntime["api"],
     summary: {} as YaSourceRuntime["summary"],
     sessionDetails: {} as YaSourceRuntime["sessionDetails"],
@@ -72,6 +75,69 @@ describe("AttachmentChip hover preview", () => {
     const preview = screen.getByTestId("attachment-hover-preview");
     expect(preview.querySelector("img")?.getAttribute("src")).toBe(
       "blob:local-preview",
+    );
+  });
+});
+
+describe("relayed AttachmentChip", () => {
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(URL, "createObjectURL");
+    Reflect.deleteProperty(URL, "revokeObjectURL");
+  });
+
+  it("shows a thumbnail and loads the original only for the hover preview", async () => {
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => `blob:${blob.type}`,
+      revokeObjectURL: () => {},
+    });
+    const fetchBlob = vi.fn(
+      async () => new Blob(["original"], { type: "image/png" }),
+    );
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", {
+          headers: { "Content-Type": "image/webp", "X-Yep-Thumbnail": "1" },
+        }),
+    );
+    const runtime = createRuntime(
+      new FakeSourceTransport({ kind: "secure", fetchBlob, fetchResponse }),
+    );
+    render(
+      <SourceRuntimeProvider runtime={runtime}>
+        <I18nProvider>
+          <AttachmentChip
+            originalName="image.png"
+            path="/tmp/outside/image.png"
+            mimeType="image/png"
+            sizeLabel="5 mb"
+            imageWidth={2000}
+            imageHeight={1000}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+    const chip = screen.getByRole("button", { name: "Open image.png" });
+    await waitFor(() =>
+      expect(chip.querySelector("img")?.getAttribute("src")).toBe(
+        "blob:image/webp",
+      ),
+    );
+    expect(fetchResponse.mock.calls.map(([path]) => path)).toEqual([
+      "/local-image?path=%2Ftmp%2Foutside%2Fimage.png&w=360",
+    ]);
+    expect(fetchBlob).not.toHaveBeenCalled();
+
+    fireEvent.mouseEnter(chip);
+    const preview = await screen.findByTestId("attachment-hover-preview");
+    expect(preview.querySelector("img")?.getAttribute("src")).toBe(
+      "blob:image/png",
+    );
+    expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+      "/local-image?path=%2Ftmp%2Foutside%2Fimage.png",
+    );
+    expect(chip.querySelector("img")?.getAttribute("src")).toBe(
+      "blob:image/webp",
     );
   });
 });
