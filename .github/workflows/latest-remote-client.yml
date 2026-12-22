@@ -401,6 +401,26 @@ jobs:
           (async () => {
             const origin = process.env.PREVIOUS_DEPLOYMENT_ORIGIN;
             const targetSha = process.env.TARGET_SHA.toLowerCase();
+            // Cloudflare can serve the previous version for a while after the
+            // deploy returns. Wait for this one, then check its behavior.
+            const deadline = Date.now() + 120_000;
+            for (;;) {
+              let seen;
+              try {
+                const res = await fetch(new URL("asset-generation.json", origin), {
+                  cache: "no-store",
+                  signal: AbortSignal.timeout(30_000),
+                });
+                seen = res.status === 200 ? ((await res.json()).commitSha || "none").toLowerCase() : `status ${res.status}`;
+              } catch (err) {
+                seen = err instanceof Error ? err.message : String(err);
+              }
+              if (seen === targetSha) break;
+              if (Date.now() >= deadline) {
+                throw new Error(`Live manifest commitSha mismatch: expected ${targetSha}, got ${seen}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
             for (const method of ["GET", "HEAD"]) {
               const missing = await fetch(new URL(`assets/deploy-smoke-${Date.now()}-${method}.js`, origin), {
                 method,
@@ -416,17 +436,6 @@ jobs:
                   `Smoke check ${method} missing asset failed: status=${missing.status} cache-control=${missing.headers.get("cache-control") || "none"}`,
                 );
               }
-            }
-            const manifestRes = await fetch(new URL("asset-generation.json", origin), {
-              cache: "no-store",
-              signal: AbortSignal.timeout(30_000),
-            });
-            if (manifestRes.status !== 200) {
-              throw new Error(`Smoke check manifest failed: ${manifestRes.status}`);
-            }
-            const manifest = await manifestRes.json();
-            if ((manifest.commitSha || "").toLowerCase() !== targetSha) {
-              throw new Error(`Live manifest commitSha mismatch: expected ${targetSha}, got ${manifest.commitSha}`);
             }
             console.log(`Live custom-domain smoke check passed for ${targetSha}.`);
           })().catch((err) => {
