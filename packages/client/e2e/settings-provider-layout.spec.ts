@@ -176,7 +176,12 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
         releaseEndpointSave();
       }
       await page.keyboard.press(character);
-      if (index === 7) await (await endpointAnswer).finished();
+      if (index === 7) {
+        await (await endpointAnswer).finished();
+        await expect(
+          page.locator("#provider-gateway-services [aria-live='polite']"),
+        ).toHaveText("Saves when you leave the field");
+      }
     }
     await expect(id).toHaveValue(renamed);
     await expect(id).toBeFocused();

@@ -91,15 +91,15 @@ function sameEndpoint(left: GatewayService, right: GatewayService): boolean {
  * A saved list as draft entries, each keeping the key it is known by.
  *
  * An id that `base` lacks may still be a known entry:
- * - one the draft already holds under that id and URL, when a save reached the
- *   server but its answer did not reach here;
+ * - one actually sent in an unconfirmed save (`sent`) under that id and URL,
+ *   when a save reached the server but its answer did not reach here;
  * - one another client renamed, recognized by its URL. A URL that several
  *   entries share cannot tell them apart, so it identifies none of them.
  */
 export function keySavedServices(
   saved: SavedServices,
   base?: ServicesDraft,
-  draft?: ServicesDraft,
+  sent?: readonly DraftEntry[],
 ): ServicesDraft {
   const known = base?.entries ?? [];
   const claimed = new Set<string>();
@@ -120,7 +120,7 @@ export function keySavedServices(
   };
   claim(known, (candidate, service) => candidate.id === service.id);
   claim(
-    draft?.entries ?? [],
+    sent ?? [],
     (candidate, service) =>
       candidate.id === service.id && sameEndpoint(candidate, service),
   );
@@ -182,8 +182,9 @@ export function mergeSavedServices(
   draft: ServicesDraft,
   base: ServicesDraft,
   saved: SavedServices,
+  sent?: readonly DraftEntry[],
 ): { draft: ServicesDraft; base: ServicesDraft } {
-  const next = keySavedServices(saved, base, draft);
+  const next = keySavedServices(saved, base, sent);
   const byKey = ({ entries }: ServicesDraft) =>
     new Map(entries.map((entry) => [entry.key, entry]));
   const draftByKey = byKey(draft);

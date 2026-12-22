@@ -815,5 +815,98 @@ describe("GatewayServicesSettings saving", () => {
         detect.mockRestore();
       }
     });
+
+    it("does not delete an externally saved service matching an unpublished local addition", async () => {
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "providersGatewayServiceAdd" }),
+      );
+      const urlInputs = screen.getAllByLabelText(
+        "providersGatewayServiceUrlLabel",
+      ) as HTMLInputElement[];
+      const addedUrl = urlInputs[2]!;
+      const addedId = idFields()[2]!;
+      fireEvent.change(addedId, { target: { value: "shared-id" } });
+      fireEvent.change(addedUrl, {
+        target: { value: "http://127.0.0.1:7777" },
+      });
+
+      const externalService = {
+        ...vllm,
+        id: "shared-id",
+        url: "http://127.0.0.1:7777",
+      };
+      act(() => {
+        publish({
+          ...store.settings,
+          gatewayServices: [other, vllm, externalService],
+        });
+      });
+
+      fireEvent.change(addedUrl, { target: { value: "" } });
+      act(() => addedUrl.blur());
+      expect(store.pending).toEqual([]);
+      expect(store.settings.gatewayServices).toEqual([
+        other,
+        vllm,
+        externalService,
+      ]);
+    });
+
+    it("ignores a stale older effort probe failure after a newer probe succeeded", async () => {
+      type Detection = Awaited<
+        ReturnType<typeof api.detectGatewayServiceEffort>
+      >;
+      const resolvers: Array<(detection: Detection) => void> = [];
+      const detect = vi
+        .spyOn(api, "detectGatewayServiceEffort")
+        .mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolvers.push(resolve);
+            }),
+        );
+      try {
+        render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+        const statedRadio = screen.getAllByRole("radio", {
+          name: "providersGatewayServiceEffortModeStated",
+        })[1]!;
+        fireEvent.click(statedRadio);
+        fireEvent.click(statedRadio);
+        expect(resolvers).toHaveLength(2);
+
+        await act(async () => {
+          resolvers[1]!({
+            detected: true,
+            levels: ["high"],
+            modelId: "qwen",
+            noThinking: false,
+          });
+        });
+        expect(store.pending).toHaveLength(1);
+        expect(store.pending[0]!.updates.gatewayServices?.[1]).toMatchObject({
+          id: "vllm",
+          effortLevels: ["high"],
+        });
+        await answerNextSave();
+
+        await act(async () => {
+          resolvers[0]!({
+            detected: false,
+            reason: "unreachable",
+          });
+        });
+        expect(store.pending).toEqual([]);
+        expect(
+          screen.getByText("providersGatewayServiceEffortDetected"),
+        ).toBeTruthy();
+        expect(store.settings.gatewayServices?.[1]).toMatchObject({
+          id: "vllm",
+          effortLevels: ["high"],
+        });
+      } finally {
+        detect.mockRestore();
+      }
+    });
   });
 });

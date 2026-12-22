@@ -222,6 +222,14 @@ export function GatewayServicesSettings({
   /** A saved list that changed after a save's own answer, for when it ends. */
   const savedWhileSaving = useRef<SavedServices | null>(null);
   /**
+   * Entries actually sent in a save whose response did not return (network drop
+   * or error), eligible for lost-response key matching on the next saved list.
+   */
+  const unconfirmedSent = useRef<readonly DraftEntry[]>([]);
+  /** Latest effort-detection request sequence per entry key. */
+  const detectionRequestSeq = useRef(0);
+  const detectionRequestIds = useRef(new Map<string, number>());
+  /**
    * Added entries whose endpoint has not been entered yet, each mapped to
    * whether its id is still the suggested one.
    *
@@ -265,7 +273,12 @@ export function GatewayServicesSettings({
   /** Take a saved list into the draft without replacing anything typed. */
   const reconcileDraft = useCallback((next: SavedServices) => {
     saved.current = next;
-    const merged = mergeSavedServices(draft.current, base.current, next);
+    const merged = mergeSavedServices(
+      draft.current,
+      base.current,
+      next,
+      unconfirmedSent.current,
+    );
     base.current = merged.base;
     draft.current = merged.draft;
     setDraft(merged.draft);
@@ -332,11 +345,14 @@ export function GatewayServicesSettings({
               draftDefaultId(sent) ?? sent.entries[0]?.service.id,
           });
         } catch {
-          // Error handled by useServerSettings. Nothing was saved, so the
-          // draft still differs from the saved list where it did before.
+          // Error handled by useServerSettings. Nothing was confirmed saved, so
+          // the draft still differs from the saved list where it did before,
+          // while sent entries remain eligible for lost-response matching.
           base.current = unsentBase;
+          unconfirmedSent.current = sent.entries;
           continue;
         }
+        unconfirmedSent.current = [];
         savedWhileSaving.current = null;
         reconcileDraft({
           services: accepted.gatewayServices ?? [],
@@ -501,12 +517,18 @@ export function GatewayServicesSettings({
       };
       const asked = currentRequest();
       if (!asked) return true;
+      const requestId = ++detectionRequestSeq.current;
+      detectionRequestIds.current.set(key, requestId);
+      const isCurrentRequest = () =>
+        detectionRequestIds.current.get(key) === requestId;
       const asking: EffortDetection = { state: "asking" };
       setDetections((current) => ({ ...current, [key]: asking }));
       // A later question about the same entry owns the message by then.
       const settle = (detection: EffortDetection | undefined) =>
         setDetections((current) =>
-          current[key] === asking ? { ...current, [key]: detection } : current,
+          current[key] === asking && isCurrentRequest()
+            ? { ...current, [key]: detection }
+            : current,
         );
       let answer: Awaited<ReturnType<typeof api.detectGatewayServiceEffort>>;
       try {
@@ -517,6 +539,7 @@ export function GatewayServicesSettings({
       } catch {
         answer = { detected: false, reason: "unreachable" };
       }
+      if (!isCurrentRequest()) return true;
       const now = currentRequest();
       if (!now || now.url !== asked.url || now.apiKey !== asked.apiKey) {
         settle(undefined);
@@ -561,6 +584,10 @@ export function GatewayServicesSettings({
    */
   const chooseAskedEffort = useCallback(
     async (key: string) => {
+      detectionRequestIds.current.delete(key);
+      setDetections((current) =>
+        current[key] ? { ...current, [key]: undefined } : current,
+      );
       updateService(
         key,
         { effortLevels: undefined, defaultEffortLevel: undefined },
