@@ -177,7 +177,8 @@ server omits them. The client keeps parent rows with the Inbox membership they
 came with, not among the shared session records, so loading an idle parent for
 Inbox adds nothing to the sidebar. A complete response replaces the lineage. One
 from an incomplete catalog decides everything about the rows and parents it
-reports, including that a creator it names but does not list is gone. Earlier
+reports, including that a creator it names but does not list is gone. Neither
+that creator nor a listed parent keeps a tier from an earlier response. Earlier
 parents then remain only as ancestors of tier rows it left out, up to 200, and
 counts remain only for rows and parents still held.
 

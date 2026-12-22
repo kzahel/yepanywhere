@@ -126,15 +126,18 @@ Native membership is unknown for managed projects during this fallback.
 The same owner indexes each session's confirmed same-host creator and, per
 creator and effective project, how many unarchived sessions it created. Triggers
 update a total when a row is written, removed, archived or refiled, and when a
-creator fact changes. Inbox lineage therefore seeks one entry per listed creator
-and project, whatever the number of created sessions, archived or not.
+creator fact changes. They also keep each creator's total across projects, and
+drop a project's entry when it empties. Unfiltered Inbox lineage therefore seeks
+one entry per listed creator, and a project filter one entry per creator and
+project, whatever the number of created sessions or past projects.
 
 Creator facts are not catalog or metadata changes, so migration 047 records them
 in `session_creator_changes`: one row per created session, renumbered on every
 change to its evidence. Database triggers write it, whichever connection commits
 the fact. Each synchronization applies the rows after its saved position. An
 owner without a saved position first reads every active `created_session` edge in
-bounded chunks; the migration itself copies nothing. Acceptance stays with
+bounded chunks, through a partial index that holds no other edge type; the
+migration itself copies nothing. Acceptance stays with
 [creator ids](session-relationships.md#creator-ids-on-session-summaries): a
 unique, local, `local-authenticated` creator. A failed update withholds lineage
 until a later read succeeds, and never fails the rows.

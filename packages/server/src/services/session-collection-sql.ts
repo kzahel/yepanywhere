@@ -653,6 +653,7 @@ export class SessionCollectionSql {
       "api",
       "creators",
       "child_counts",
+      "child_totals",
     ])
       this.db.exec(`DROP TABLE IF EXISTS ${this.prefix}_${suffix}`);
   }

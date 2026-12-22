@@ -132,6 +132,107 @@ it("drops a parent an incomplete snapshot stops listing for a reported child", (
   expect(response).not.toHaveProperty("hiddenChildCounts");
 });
 
+/** An active creator, its active child and an unrelated active row. */
+const withActiveParent = () =>
+  applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox({
+      active: [
+        item("parent"),
+        item("child", { createdBySessionId: "parent" }),
+        item("unreported"),
+      ],
+      hiddenChildCounts: { parent: 2 },
+    }),
+    100,
+  );
+
+it("moves a creator out of its tier when an incomplete snapshot lists it as idle", () => {
+  const response = selectInboxResponse(
+    applyInboxCollectionSnapshot(
+      withActiveParent(),
+      inbox({
+        catalog: incomplete,
+        active: [item("child", { createdBySessionId: "parent" })],
+        parents: { parent: item("parent", { sessionTitle: "Idle now" }) },
+        hiddenChildCounts: { parent: 1 },
+      }),
+      200,
+    ),
+  );
+  expect(response.active.map((row) => row.sessionId)).toEqual([
+    "child",
+    "unreported",
+  ]);
+  expect(response.parents?.parent?.sessionTitle).toBe("Idle now");
+  expect(response.hiddenChildCounts).toEqual({ parent: 1 });
+});
+
+it("drops a creator from its tier when an incomplete snapshot withholds it", () => {
+  const response = selectInboxResponse(
+    applyInboxCollectionSnapshot(
+      withActiveParent(),
+      // The archived creator is named by its child and listed nowhere.
+      inbox({
+        catalog: incomplete,
+        active: [item("child", { createdBySessionId: "parent" })],
+      }),
+      200,
+    ),
+  );
+  expect(response.active.map((row) => row.sessionId)).toEqual([
+    "child",
+    "unreported",
+  ]);
+  expect(response).not.toHaveProperty("parents");
+  expect(response).not.toHaveProperty("hiddenChildCounts");
+});
+
+it("drops an archived creator that only a listed ancestor names", () => {
+  const response = selectInboxResponse(
+    applyInboxCollectionSnapshot(
+      withActiveParent(),
+      inbox({
+        catalog: incomplete,
+        active: [item("leaf", { createdBySessionId: "child" })],
+        parents: { child: item("child", { createdBySessionId: "parent" }) },
+      }),
+      200,
+    ),
+  );
+  expect(response.active.map((row) => row.sessionId)).toEqual([
+    "leaf",
+    "unreported",
+  ]);
+  expect(Object.keys(response.parents ?? {})).toEqual(["child"]);
+});
+
+it("settles a remapped creator under its current id", () => {
+  const remapped = applySessionCollectionIdRemapped(withActiveParent(), {
+    type: "session-id-remapped",
+    oldSessionId: "parent",
+    newSessionId: "parent-new",
+    projectId: "project-1" as never,
+    processId: "process-1",
+    provider: "claude",
+    timestamp: "2026-12-01T00:00:00.000Z",
+  });
+  const response = selectInboxResponse(
+    applyInboxCollectionSnapshot(
+      remapped,
+      inbox({
+        catalog: incomplete,
+        active: [item("child", { createdBySessionId: "parent" })],
+      }),
+      200,
+    ),
+  );
+  expect(response.active.map((row) => row.sessionId)).toEqual([
+    "child",
+    "unreported",
+  ]);
+});
+
 it("caps only the ancestors kept for unreported rows", () => {
   // 100 rows, each below its own chain of three ancestors.
   const parentRows: Record<string, InboxItem> = {};

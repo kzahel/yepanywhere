@@ -21,7 +21,11 @@ import type {
   InboxResponse,
 } from "../api/client";
 import type { Project, SessionStatus } from "../types";
-import { acceptInboxLineage, type InboxLineage } from "./inboxLineage";
+import {
+  acceptInboxLineage,
+  inboxSessionsSettledBy,
+  type InboxLineage,
+} from "./inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
 
 export type SessionCollectionObservationKind =
@@ -294,10 +298,11 @@ export function acceptInboxRows(
   snapshot: InboxCollectionSnapshot,
 ): Pick<InboxCollectionState, "tiers" | "rowDetails" | "lineage"> {
   const incoming = { tiers: incomingTiers, rowDetails: incomingDetails };
+  const resolveId = (id: string) => resolveSessionCollectionId(state, id);
   const lineageBeside = (tiers: InboxCollectionState["tiers"]) =>
     acceptInboxLineage(previous.lineage, snapshot, {
       tiers,
-      resolveId: (id) => resolveSessionCollectionId(state, id),
+      resolveId,
       creatorOf: (id) => state.sessions.entities.get(id)?.createdBySessionId,
     });
   if (snapshot.catalog?.complete !== false)
@@ -305,12 +310,12 @@ export function acceptInboxRows(
       ...incoming,
       lineage: lineageBeside(incomingTiers),
     };
-  const observed = new Set(INBOX_TIERS.flatMap((tier) => incoming.tiers[tier]));
+  const settled = inboxSessionsSettledBy(snapshot, resolveId);
   const tiers = { ...incoming.tiers };
   for (const tier of INBOX_TIERS)
     tiers[tier] = [
       ...incoming.tiers[tier],
-      ...previous.tiers[tier].filter((id) => !observed.has(id)),
+      ...previous.tiers[tier].filter((id) => !settled.has(resolveId(id))),
     ].slice(0, 20); // Match the server's bounded tier window; fresh rows win.
   const rowDetails = new Map<string, InboxRowDetails>();
   for (const id of INBOX_TIERS.flatMap((tier) => tiers[tier])) {

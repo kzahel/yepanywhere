@@ -649,12 +649,112 @@ it("reads retained lineage with the same work however many children exist", asyn
   const lineage = new Set(
     large.warm
       .map(({ sql }) => sql)
-      .filter((sql) => /_creators|_child_counts|creator_changes/.test(sql)),
+      .filter((sql) => /_creators|_child_|creator_changes/.test(sql)),
   );
   expect(lineage.size).toBe(3);
   for (const sql of lineage)
     for (const step of large.plan(sql))
       expect(step).not.toMatch(/^SCAN (?!.*VIRTUAL TABLE|selected)/);
+});
+
+it("reads unscoped child totals with the same work however many projects held children", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const midnight = Date.UTC(2026, 11, 20);
+  const measure = async (projects: number) => {
+    vi.setSystemTime(midnight - 60_000);
+    const { read, retainedCollections } = await fixture(
+      [
+        { id: "parent", active: true, ageMs: 1 },
+        { id: "kept", creator: "parent", ageMs: 12 * HOUR },
+        ...Array.from({ length: projects }, (_, i) => ({
+          id: `past-${i}`,
+          path: `/fixture/past-${i}`,
+          creator: "parent",
+          ageMs: 36 * HOUR,
+        })),
+      ],
+      "unmanaged",
+      1,
+    );
+    const database = retainedCollections.queryDatabase;
+    const work = recordWork(database);
+    /** One warm read's child-total statements, and the entries they cover. */
+    const totals = async (expected: number) => {
+      const inbox = () => read("summaryMode=retained");
+      await inbox();
+      const { result, executed } = await work.during(inbox);
+      expect(result.hiddenChildCounts).toEqual({ parent: expected });
+      const reads = executed.filter(({ sql }) => /_child_/.test(sql));
+      for (const { sql } of reads)
+        for (const step of work.plan(sql))
+          expect(step).not.toMatch(/^SCAN (?!.*VIRTUAL TABLE|selected)/);
+      const prefix = /collection_query_\d+/.exec(reads[0]!.sql)![0];
+      const entries = (table: string) =>
+        database
+          .cached(`SELECT COUNT(*) AS total FROM ${prefix}_${table}`)
+          .get<{ total: number }>()!.total;
+      return {
+        reads: reads.map(({ sql, ...rest }) => ({
+          sql: sql.replace(prefix, "query"),
+          ...rest,
+        })),
+        creators: entries("child_totals"),
+        projects: entries("child_counts"),
+      };
+    };
+    const populated = await totals(projects + 1);
+    // Midnight archives every past child, which empties its project.
+    vi.setSystemTime(midnight + 60_000);
+    const emptied = await totals(1);
+    // An emptied project counts again once it holds an unarchived child.
+    vi.setSystemTime(midnight - 60_000);
+    expect(await totals(projects + 1)).toEqual(populated);
+    return { populated, emptied };
+  };
+  const small = await measure(10);
+  const large = await measure(500);
+  expect(large.emptied).toEqual(small.emptied);
+  expect(large.emptied).toMatchObject({ creators: 1, projects: 1 });
+  // Project entries grow with populated projects; the unscoped read is one
+  // seek into the creator's own entry either way.
+  expect(large.populated).toEqual({ ...small.populated, projects: 501 });
+  expect(large.populated.creators).toBe(1);
+  expect(large.populated.reads).toEqual([
+    { sql: expect.stringContaining("query_child_totals"), rows: 1, inputs: 1 },
+  ]);
+});
+
+it("starts the creator index without visiting unrelated relationship edges", async () => {
+  const { database, read, retainedCollections } = await fixture([
+    { id: "alone", active: true },
+  ]);
+  database.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+    INSERT INTO session_relationship_edges(id,type,source,target,active)
+    SELECT 'unrelated-'||i,CASE i%2 WHEN 0 THEN 'provider_child' ELSE 'forked_from' END,
+      'source-'||i,'target-'||i,1 FROM n`);
+  const work = recordWork(retainedCollections.queryDatabase);
+  const { result, executed } = await work.during(() =>
+    read("summaryMode=retained"),
+  );
+  expect(result.active).toHaveLength(1);
+  const edgeReads = executed.filter(({ sql }) =>
+    sql.includes("session_relationship_edges"),
+  );
+  expect(edgeReads).toMatchObject([{ rows: 0 }]);
+  // No row returned could still hide a walk of every edge. This index holds
+  // only what the read selects, so seeking it visits none of them.
+  expect(work.plan(edgeReads[0]!.sql)).toEqual([
+    expect.stringMatching(
+      /^SEARCH .* USING COVERING INDEX session_relationship_created \(target>\?\)$/,
+    ),
+  ]);
+  const index = retainedCollections.queryDatabase
+    .cached(
+      "SELECT sql FROM sqlite_master WHERE name='session_relationship_created'",
+    )
+    .get<{ sql: string }>()!.sql;
+  const where = (sql: string) => sql.slice(sql.indexOf("WHERE "));
+  expect(where(edgeReads[0]!.sql)).toContain(where(index));
 });
 
 it("follows creator facts from other connections and across a restart", async () => {

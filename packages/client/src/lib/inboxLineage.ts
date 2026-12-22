@@ -43,6 +43,40 @@ export interface InboxLineageContext {
   creatorOf: (sessionId: string) => string | undefined;
 }
 
+/** Which sessions a response settles, by current id. */
+function inboxSnapshotCoverage(
+  snapshot: Pick<InboxResponse, "parents" | InboxTier>,
+  resolveId: (sessionId: string) => string,
+) {
+  // Sessions it lists, in a tier or as an ancestor.
+  const reported = new Set<string>();
+  // Creators of listed sessions; those not themselves listed are withheld.
+  const named = new Set<string>();
+  for (const [id, row] of [
+    ...INBOX_TIERS.flatMap((tier) =>
+      snapshot[tier].map((item) => [item.sessionId, item] as const),
+    ),
+    ...Object.entries(snapshot.parents ?? {}),
+  ]) {
+    reported.add(resolveId(id));
+    if (row.createdBySessionId) named.add(resolveId(row.createdBySessionId));
+  }
+  return { reported, named };
+}
+
+/**
+ * Sessions whose tier an incomplete response still decides. A listed ancestor
+ * is in no tier now, and a creator it names without listing is archived or gone,
+ * so neither may keep a tier from an earlier response.
+ */
+export function inboxSessionsSettledBy(
+  snapshot: Pick<InboxResponse, "parents" | InboxTier>,
+  resolveId: (sessionId: string) => string,
+): ReadonlySet<string> {
+  const { reported, named } = inboxSnapshotCoverage(snapshot, resolveId);
+  return new Set([...reported, ...named]);
+}
+
 /**
  * The lineage to keep beside the accepted tiers, by current session id.
  *
@@ -61,13 +95,7 @@ export function acceptInboxLineage(
       Object.entries(record ?? {}).map(([id, value]) => [resolveId(id), value]),
     );
   const incoming = byCurrentId(snapshot.parents);
-  const reported = new Set(incoming.keys());
-  // Creators of reported sessions; those not themselves reported are withheld.
-  const named = new Set<string>();
-  const reportedRows = INBOX_TIERS.flatMap((tier) => snapshot[tier]);
-  for (const row of reportedRows) reported.add(resolveId(row.sessionId));
-  for (const row of [...reportedRows, ...incoming.values()])
-    if (row.createdBySessionId) named.add(resolveId(row.createdBySessionId));
+  const { reported, named } = inboxSnapshotCoverage(snapshot, resolveId);
 
   const earlier = byCurrentId(previous?.parents);
   const shown = new Set(INBOX_TIERS.flatMap((tier) => tiers[tier]));
