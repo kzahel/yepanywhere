@@ -125,7 +125,7 @@
       "claudeAgentSdkVersion": "0.3.354"
     },
     "piCli": {
-      "compatibleThroughVersion": "1.10.0"
+      "compatibleThroughVersion": "1.11.0"
     },
     "grokCli": {
       "compatibleThroughVersion": "1.0.106"

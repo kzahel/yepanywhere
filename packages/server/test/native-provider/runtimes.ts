@@ -31,7 +31,7 @@ const pinnedVersions: Record<NativeProvider, string> = {
   codex: codexVersion,
   "codex-oss": codexVersion,
   antigravity: "1.6.1",
-  pi: "1.10.0",
+  pi: "1.11.0",
   opencode: "1.19.6",
   grok: "1.0.106",
 };

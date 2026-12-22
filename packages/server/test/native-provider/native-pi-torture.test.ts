@@ -29,7 +29,7 @@ const isoTimestamp = z.iso.datetime({ offset: true });
 
 async function startPi(options?: Parameters<typeof nativeFixture>[2]) {
   fixture = await nativeFixture("pi", "gentle", options);
-  expect(fixture.version).toBe("1.10.0");
+  expect(fixture.version).toBe("1.11.0");
   return fixture;
 }
 
@@ -139,7 +139,7 @@ async function stopAndCheckPid(f: Fixture) {
   );
 }
 
-describe.skipIf(!providers.includes("pi"))("native Pi 1.10.0 torture", () => {
+describe.skipIf(!providers.includes("pi"))("native Pi 1.11.0 torture", () => {
   it("delivers reasoning, text and Bash previews only to the live subscriber", {
     // The four-worker Linux native run took 2.96s with a gated Bash child.
     timeout: 10_000,
