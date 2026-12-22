@@ -55,15 +55,13 @@ import {
 } from "./RelayClientSocket";
 import { RelayProtocol } from "./RelayProtocol";
 import type { SecureConnectionSocket } from "./SecureConnectionSocket";
+import { CryptoWorkerClient } from "./cryptoWorkerClient";
 import {
   decodeJsonEnvelopePayload,
   decrypt,
-  decryptBinaryEnvelopeRaw,
   deriveSecretboxKey,
   deriveTransportKey,
   encrypt,
-  encryptBytesToBinaryEnvelope,
-  encryptToBinaryEnvelope,
   generateNonce,
 } from "./nacl-wrapper";
 import { SrpClientSession } from "./srp-client";
@@ -194,7 +192,13 @@ export class SecureConnection implements Connection {
 
   private ws: SecureConnectionSocket | null = null;
   private srpSession: SrpClientSession | null = null;
-  private sessionKey: Uint8Array | null = null;
+  private readonly crypto = new CryptoWorkerClient();
+  private get sessionKey(): Uint8Array | null {
+    return this.crypto.key;
+  }
+  private set sessionKey(key: Uint8Array | null) {
+    this.crypto.setKey(key);
+  }
   private sessionId: string | null = null;
   private connectionState: ConnectionState = "disconnected";
   private connectionPromise: Promise<void> | null = null;
@@ -273,19 +277,15 @@ export class SecureConnection implements Connection {
         sendMessage: (msg) => this.send(msg),
         sendUploadChunk: async (id, offset, chunk) => {
           const payload = encodeUploadChunkPayload(id, offset, chunk);
-          if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
+          const ws = this.ws;
+          if (!ws || ws.readyState !== WEBSOCKET_OPEN_STATE) {
             throw new Error("WebSocket not connected");
           }
-          if (!this.sessionKey) {
-            throw new Error("Not authenticated");
-          }
-          const envelope = encryptBytesToBinaryEnvelope(
-            payload,
-            BinaryFormat.BINARY_UPLOAD,
-            this.sessionKey,
-          );
-          this.ws.send(envelope);
-          await this.waitForUploadBackpressure();
+          await this.crypto.send(ws, {
+            data: payload,
+            format: BinaryFormat.BINARY_UPLOAD,
+          });
+          await this.waitForUploadBackpressure(ws);
         },
         ensureConnected: () => this.ensureConnected(),
         isConnected: () =>
@@ -1478,16 +1478,21 @@ export class SecureConnection implements Connection {
   }
 
   private enqueueInboundMessage(data: unknown): void {
-    const handled = this.inboundQueue.then(() => this.handleMessage(data));
-    // A failure still surfaces as an unhandled rejection; the queue moves on.
-    this.inboundQueue = handled.catch(() => undefined);
+    // An earlier decrypt can finish after a reconnect replaces the queue.
+    const key = this.sessionKey;
+    this.inboundQueue = this.inboundQueue
+      .then(() => {
+        if (key === this.sessionKey) return this.handleMessage(data);
+      })
+      .catch(() => undefined);
   }
 
   /**
    * Handle incoming WebSocket messages (after authentication).
    */
   private async handleMessage(data: unknown): Promise<void> {
-    if (!this.sessionKey) {
+    const key = this.sessionKey;
+    if (!key) {
       console.warn("[SecureConnection] No session key for decryption");
       return;
     }
@@ -1498,10 +1503,8 @@ export class SecureConnection implements Connection {
       try {
         const completeMessage = this.inboundChunks.acceptFrame(data);
         if (!completeMessage) return;
-        const envelope = decryptBinaryEnvelopeRaw(
-          completeMessage,
-          this.sessionKey,
-        );
+        const envelope = await this.crypto.decrypt(completeMessage);
+        if (key !== this.sessionKey) return;
         if (!envelope) {
           console.warn("[SecureConnection] Failed to decrypt binary envelope");
           return;
@@ -1517,6 +1520,7 @@ export class SecureConnection implements Connection {
           envelope.payload,
         );
       } catch (err) {
+        if (key !== this.sessionKey) return;
         console.warn("[SecureConnection] Binary envelope error:", err);
         if (err instanceof TransportChunkError) {
           this.ws?.close(4005, "Invalid transport chunk sequence");
@@ -1534,6 +1538,7 @@ export class SecureConnection implements Connection {
       return;
     }
 
+    if (key !== this.sessionKey) return;
     let msg: YepMessage;
     try {
       const payload = JSON.parse(decrypted);
@@ -1580,14 +1585,10 @@ export class SecureConnection implements Connection {
     if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
       throw new Error("WebSocket not connected");
     }
-    if (!this.sessionKey) {
-      throw new Error("Not authenticated");
-    }
-
+    if (!this.sessionKey) throw new Error("Not authenticated");
     const plaintext = JSON.stringify({ seq: this.nextOutboundSeq, msg });
     this.nextOutboundSeq += 1;
-    const envelope = encryptToBinaryEnvelope(plaintext, this.sessionKey);
-    this.ws.send(envelope);
+    this.crypto.send(this.ws, plaintext);
   }
 
   async openSpeechSocket(): Promise<ConnectionSpeechSocket> {
@@ -1624,16 +1625,10 @@ export class SecureConnection implements Connection {
     if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
       throw new Error("WebSocket not connected");
     }
-    if (!this.sessionKey) {
-      throw new Error("Not authenticated");
-    }
-
-    const envelope = encryptBytesToBinaryEnvelope(
-      toUint8ArrayView(data),
-      BinaryFormat.SPEECH_AUDIO,
-      this.sessionKey,
-    );
-    this.ws.send(envelope);
+    this.crypto.send(this.ws, {
+      data: Uint8Array.from(toUint8ArrayView(data)),
+      format: BinaryFormat.SPEECH_AUDIO,
+    });
   }
 
   onSpeechEvent(
@@ -1647,13 +1642,14 @@ export class SecureConnection implements Connection {
   }
 
   getSpeechSocketBufferedAmount(): number {
-    return this.ws?.bufferedAmount ?? 0;
+    return (this.ws?.bufferedAmount ?? 0) + this.crypto.bufferedBytes;
   }
 
   private resetSequenceState(): void {
     this.nextOutboundSeq = 0;
     this.lastInboundSeq = null;
     this.inboundChunks.reset();
+    this.inboundQueue = Promise.resolve();
   }
 
   /**
@@ -1810,9 +1806,12 @@ export class SecureConnection implements Connection {
     return this.protocol.onDeviceMessage(handler);
   }
 
-  private async waitForUploadBackpressure(): Promise<void> {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WEBSOCKET_OPEN_STATE) return;
+  private async waitForUploadBackpressure(
+    ws: SecureConnectionSocket,
+  ): Promise<void> {
+    if (ws !== this.ws || ws.readyState !== WEBSOCKET_OPEN_STATE) {
+      throw new Error("WebSocket not connected");
+    }
     if (ws.bufferedAmount <= UPLOAD_BUFFER_HIGH_WATER_BYTES) return;
 
     while (
@@ -1890,6 +1889,7 @@ export class SecureConnection implements Connection {
       this.ws.close();
       this.ws = null;
     }
+    this.sessionKey = null;
     this.resetSequenceState();
 
     const reconnectError = new ConnectionReconnectingError();

@@ -106,6 +106,17 @@ limit.
   direct WebSocket connections, and unauthenticated public-share reads keep
   the single `response` message.
 
+The server lets interactive messages and JSON responses pass queued media
+chunks. It sequences encrypted frames in send order and sends each stream's
+end marker after that stream's last chunk. When the WebSocket has buffered
+256 KiB or more, queued frames wait for capacity. Connection teardown
+discards any frames that are still queued.
+
+Browser clients process authenticated envelopes in a dedicated Web Worker
+when available and fall back to the same synchronous crypto when worker
+startup or delivery fails. Decrypted frames are applied in arrival order,
+and queued sends are scoped to the authenticated socket that accepted them.
+
 Native beta peers select `stream: "connection"` instead of `true`. This is a
 coordinated native/server update without an echo negotiation or old-beta mode.
 All such responses on one authenticated connection share a single 1 MiB body

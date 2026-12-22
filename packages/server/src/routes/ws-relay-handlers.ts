@@ -1,3 +1,4 @@
+import { RelayOutboundScheduler } from "./ws-relay-priority-queue.js";
 import * as responsePolicy from "./ws-stream-policy.js";
 import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
 import { subscribeConversationRelay } from "../experimental/conversation-relay.js";
@@ -221,7 +222,6 @@ export interface ConnectionState extends WsTransportAuthState {
   nextOutboundSeq: number;
   /** Next identifier for a complete binary message split across transport chunks. */
   nextOutboundChunkMessageId: number;
-  /** Last accepted inbound encrypted sequence from the peer */
   lastInboundSeq: number | null;
   /** One browser-tab registration shared by this socket's activity streams. */
   browserTabConnection: {
@@ -234,8 +234,8 @@ export interface ConnectionState extends WsTransportAuthState {
     requestId: string;
     controller: AbortController;
   } | null;
-  /** Whether connection teardown has already released owned resources. */
   cleanupStarted: boolean;
+  outbound?: RelayOutboundScheduler;
   /** Streamed response bodies in flight, by request id. */
   responseStreams: Map<string, RelayResponseStreamState>;
   /** Unacknowledged bytes across native connection-window streams, including tails. */
@@ -286,8 +286,8 @@ export interface RelayUploadState {
  * Note: Hono's WSContext.send uses Uint8Array<ArrayBuffer> (not ArrayBufferLike)
  */
 export interface WSAdapter {
-  /** Live transport state for owner-authorized work spanning async requests. */
   isOpen?(): boolean;
+  bufferedAmount?(): number;
   send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
 }
@@ -317,9 +317,9 @@ export interface SendFn {
     frameMode?: RequestResponseFrameMode,
   ) => void;
   /**
-   * Sends raw bytes of a streamed response body, encrypted and sequenced like
-   * any other message. Returns false when the bytes could not be sent; the
-   * socket is then closing. Available only on an encrypted connection.
+   * Accepts raw body bytes for scheduled encryption and send. Returns false
+   * if the socket is closed or an immediate send fails.
+   * Available only on an encrypted connection.
    */
   sendResponseChunk?: (requestId: string, bytes: Uint8Array) => boolean;
 }
@@ -528,6 +528,7 @@ export function createConnectionState(options?: {
 export function cleanupConnectionState(connState: ConnectionState): void {
   if (connState.cleanupStarted) return;
   connState.cleanupStarted = true;
+  connState.outbound?.close();
   responsePolicy.abortCollections(connState);
   const activeRequest = connState.preauthPublicShareRequest;
   connState.preauthPublicShareRequest = null;
@@ -675,21 +676,19 @@ function reportSendFailure(ws: WSAdapter, error: unknown): void {
   }
 }
 
-/**
- * Create an encryption-aware send function for a connection.
- * Automatically encrypts messages when the connection is authenticated with a session key.
- * Uses binary frames when the client has sent binary frames (Phase 0/1 binary protocol).
- * Compresses large payloads when client supports format 0x03 (Phase 3).
- * Splits large binary messages when client supports format 0x05 (Phase 4).
- */
 export function createSendFn(
   ws: WSAdapter,
   connState: ConnectionState,
 ): SendFn {
-  const send: SendFn = (
-    msg: YepMessage,
-    frameMode?: RequestResponseFrameMode,
-  ) => {
+  connState.outbound ??= new RelayOutboundScheduler(ws, (error) =>
+    reportSendFailure(ws, error),
+  );
+  const outbound = connState.outbound;
+  const send: SendFn = (msg, frameMode) => {
+    if (!connState.cleanupStarted)
+      outbound.enqueueControl(() => emit(msg, frameMode));
+  };
+  const emit: SendFn = (msg, frameMode) => {
     try {
       const encryptResponse =
         frameMode?.kind === "srp_encrypted" ||
@@ -720,27 +719,29 @@ export function createSendFn(
           ? frameMode.useBinaryFrames
           : connState.useBinaryFrames;
       if (useBinaryFrames) {
-        // Client sent binary frames, respond with binary
         sendBinaryMessage(ws, connState, encodeJsonFrame(msg));
       } else {
-        // Text frame fallback (backwards compat)
         ws.send(JSON.stringify(msg));
       }
     } catch (err) {
       // An undeliverable response fails its own request; closing the socket
       // would also drop every other request and subscription on it.
       if (msg.type === "response" && isTransportMessageTooLarge(err)) {
-        send(responseTooLarge(msg.id), frameMode);
+        emit(responseTooLarge(msg.id), frameMode);
         return;
       }
-      reportSendFailure(ws, err);
+      throw err;
     }
   };
 
-  send.sendValidatedJsonResponse = (
-    response: ValidatedJsonRelayResponse,
-    frameMode?: RequestResponseFrameMode,
-  ): void => {
+  send.sendValidatedJsonResponse = (response, frameMode) => {
+    if (!connState.cleanupStarted)
+      outbound.enqueueControl(() => emitValidatedJson(response, frameMode));
+  };
+  const emitValidatedJson: NonNullable<SendFn["sendValidatedJsonResponse"]> = (
+    response,
+    frameMode,
+  ) => {
     try {
       const encryptResponse =
         frameMode?.kind === "srp_encrypted" ||
@@ -787,29 +788,26 @@ export function createSendFn(
     } catch (error) {
       relayResponseSerializationStats.rawSendFailures += 1;
       if (isTransportMessageTooLarge(error)) {
-        send(responseTooLarge(response.id), frameMode);
+        emit(responseTooLarge(response.id), frameMode);
         return;
       }
-      reportSendFailure(ws, error);
+      throw error;
     }
   };
 
-  send.sendResponseChunk = (requestId: string, bytes: Uint8Array): boolean => {
-    if (!hasEstablishedSrpTransport(connState)) return false;
-    try {
-      const seq = connState.nextOutboundSeq;
-      connState.nextOutboundSeq += 1;
+  send.sendResponseChunk = (requestId, bytes) => {
+    if (connState.cleanupStarted || !hasEstablishedSrpTransport(connState))
+      return false;
+    const key = connState.sessionKey;
+    return outbound.enqueueChunk(requestId, () => {
+      const seq = connState.nextOutboundSeq++;
       const envelope = encryptBytesToBinaryEnvelope(
         encodeResponseChunkPayload(seq, requestId, bytes),
         BinaryFormat.RESPONSE_CHUNK,
-        connState.sessionKey,
+        key,
       );
       sendBinaryMessage(ws, connState, envelope);
-      return true;
-    } catch (error) {
-      reportSendFailure(ws, error);
-      return false;
-    }
+    });
   };
 
   return send;
@@ -1199,6 +1197,8 @@ async function streamRelayResponse(
     reader.releaseLock();
   }
 
+  if (!stream.cancelled || connectionWindow)
+    await connState.outbound?.waitForChunks(id);
   if (!connState.cleanupStarted && (!stream.cancelled || connectionWindow)) {
     send(
       { type: "response_stream_end", id, ...(error ? { error } : {}) },

@@ -511,8 +511,9 @@ describe("streamed relay responses", () => {
     const { state, received, request } = setup(body);
 
     const done = request();
-    await settle();
-    expect(chunkBytes(received)).toBe(RELAY_RESPONSE_STREAM_WINDOW_BYTES);
+    await vi.waitFor(() =>
+      expect(chunkBytes(received)).toBe(RELAY_RESPONSE_STREAM_WINDOW_BYTES),
+    );
     handleResponseStreamCancel(state, REQUEST_ID);
     await done;
     const pullsAtCancel = pulls;

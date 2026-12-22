@@ -141,15 +141,8 @@ function createWSAdapter(
 ): WSAdapter {
   return {
     isOpen: () => ws.readyState === ws.OPEN,
-    send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void {
-      try {
-        if (ws.readyState === ws.OPEN) {
-          ws.send(data);
-        }
-      } catch {
-        // Socket closed between readyState check and send
-      }
-    },
+    bufferedAmount: () => ws.bufferedAmount,
+    send: (data) => ws.send(data),
     close(code?: number, reason?: string): void {
       cleanupConnectionState(connState);
       try {
@@ -316,13 +309,9 @@ export function createWsRelayRoutes(
         console.log("[WS Relay] Client connected");
         wsAdapter = {
           isOpen: () => ws.readyState === 1,
-          send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void {
-            try {
-              ws.send(data);
-            } catch {
-              // Socket closed or closing — handled by onClose
-            }
-          },
+          bufferedAmount: () =>
+            (ws.raw as RawWebSocket | undefined)?.bufferedAmount ?? 0,
+          send: (data) => ws.send(data),
           close(code?: number, reason?: string): void {
             cleanupConnectionState(connState);
             try {

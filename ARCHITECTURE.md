@@ -42,9 +42,9 @@ alternatives rather than selecting a new runtime contract.
 ```
 
 - **Server** is a Hono app plus a per-session `Process` supervisor and a
-  global `EventBus`. Fan-out is synchronous in-process pub/sub. There is no
-  central message queue and no per-client outbound buffer; the wire is the
-  buffer.
+  global `EventBus`. Fan-out is synchronous in-process pub/sub. Encrypted
+  relay sockets schedule outgoing frames per connection so interactive traffic
+  can pass queued [response chunks](topics/media-rendering-and-routing.md#relay-transfer-size).
 - **Client** is a React app with one `ConnectionManager` singleton coordinating
   reconnect across multiple subscriptions. Distributed hook-and-context state
   (no Redux/Zustand). Streaming text and markdown go through ref-based DOM
