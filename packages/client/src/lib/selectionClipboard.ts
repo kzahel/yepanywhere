@@ -1,4 +1,5 @@
 import type { MarkdownSelectionSnippet } from "./markdownSelectionCopy";
+import { restoreFormulaSources } from "./mathSelectionSource";
 
 const BLOCK_ELEMENTS = new Set([
   "BLOCKQUOTE",
@@ -15,7 +16,7 @@ const BLOCK_ELEMENTS = new Set([
   "TR",
 ]);
 
-/** Copy the visible selection without reconstructing Markdown syntax. */
+/** Copy the visible selection, with formulas as TeX, without reconstructing Markdown syntax. */
 export function getSelectionPlainText(
   snippets: readonly MarkdownSelectionSnippet[],
 ): string {
@@ -30,8 +31,12 @@ export function getSelectionPlainText(
 
 /** Read a cloned selection, retaining structural line breaks and excluding UI. */
 export function getVisibleSelectionText(fragment: ParentNode & Node): string {
+  restoreFormulaSources(fragment);
+  // Without a recorded source, keep the glyphs unless MathML repeats them.
+  for (const visual of fragment.querySelectorAll(".katex-html"))
+    if (visual.previousElementSibling) visual.remove();
   for (const ignored of fragment.querySelectorAll(
-    '[data-markdown-copy-ignore="true"], .katex-html, annotation, script, style',
+    '[data-markdown-copy-ignore="true"], annotation, script, style',
   ))
     ignored.remove();
   const text = (node: Node): { content: string; boundary: number } => {

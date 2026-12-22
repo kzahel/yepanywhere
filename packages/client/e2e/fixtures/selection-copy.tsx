@@ -1,4 +1,6 @@
 import markdownStyles from "../../src/components/MarkdownPreview.module.css";
+import { attachTexSource } from "@yep-anywhere/shared/tex-source";
+import katex from "katex";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "../../src/i18n";
@@ -37,6 +39,10 @@ applyVersionSnapshot(
   },
 );
 
+const formulaMarkup = {
+  __html: `<p>Let ${attachTexSource(katex.renderToString("w_1", { output: "html" }), "\\(", "w_1")} satisfy</p>${attachTexSource(`<p class='katex-block'>${katex.renderToString("\\frac{a_1}{b_1} = c", { displayMode: true, output: "html" })}</p>`, "\\[", "\\frac{a_1}{b_1} = c")}`,
+};
+
 function HistoryBlock({ index }: { index: number }) {
   const ref = useQuoteableTextSource<HTMLParagraphElement>(
     `Earlier response ${index}.`,
@@ -62,6 +68,9 @@ Plain assistant text.`,
   );
   const publicSource = useQuoteableTextSource<HTMLParagraphElement>(
     `Read [the report](${viewerHref}) and \`~/other/private.md\`.`,
+  );
+  const formulaSource = useQuoteableTextSource<HTMLDivElement>(
+    "Let \\(w_1\\) satisfy\n\n\\[\n\\frac{a_1}{b_1} = c\n\\]",
   );
   const [value, setValue] = useState("");
   const [tick, setTick] = useState(0);
@@ -119,6 +128,12 @@ Plain assistant text.`,
             content={[{ type: "text", text: "Use `long_command` literally." }]}
           />
         </div>
+        <div
+          ref={formulaSource}
+          data-testid="formula-selection"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: fixture constant
+          dangerouslySetInnerHTML={formulaMarkup}
+        />
         <pre ref={rawSource} data-testid="raw-selection">
           {"**literal_source**"}
         </pre>

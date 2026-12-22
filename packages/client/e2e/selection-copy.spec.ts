@@ -196,6 +196,35 @@ for (const mobile of [false, true]) {
           word,
         );
       }
+      // Starts and ends on glyphs inside the two formulas.
+      await page.getByTestId("formula-selection").evaluate((element) => {
+        const glyphs = element.querySelectorAll(".mathnormal");
+        document
+          .getSelection()!
+          .setBaseAndExtent(
+            glyphs[0]!.firstChild!,
+            0,
+            glyphs[glyphs.length - 1]!.firstChild!,
+            1,
+          );
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      await expect(copy).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+c");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        "\\(w_1\\) satisfy\n\n\\[\\frac{a_1}{b_1} = c\\]",
+      );
+      const quoteReply = page.getByRole("button", {
+        name: "Quote reply",
+        exact: true,
+      });
+      if (mobile) await quoteReply.tap();
+      else await quoteReply.click();
+      const composer = page.getByRole("textbox", { name: "Message" });
+      await expect
+        .poll(async () => (await composer.inputValue()).trim())
+        .toBe("> \\(w_1\\) satisfy\n> \n> \\[\n> \\frac{a_1}{b_1} = c\n> \\]");
+      await composer.fill("");
       await page.getByTestId("public-copy-source").evaluate((element) => {
         const range = document.createRange();
         range.selectNodeContents(element);

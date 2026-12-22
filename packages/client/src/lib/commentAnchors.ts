@@ -1,4 +1,9 @@
 import type { MarkdownSelectionSnippet } from "./markdownSelectionCopy";
+import {
+  closestFormula,
+  getTexSource,
+  TYPESET_PROSE_MATH_SELECTOR,
+} from "./mathSelectionSource";
 import { createRangeFromSourceOffsets } from "./sourceOffsetDom";
 import { generateUUID } from "./uuid";
 
@@ -251,9 +256,24 @@ function buildTextIndex(element: HTMLElement): TextIndex | null {
   });
   let text = "";
   const positions: TextPosition[] = [];
+  let formula: Element | null = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const textNode = node as Text;
     const value = textNode.textContent ?? "";
+    if (textNode.parentElement?.closest(TYPESET_PROSE_MATH_SELECTOR)) continue;
+    const enclosingFormula = closestFormula(textNode);
+    if (enclosingFormula) {
+      if (enclosingFormula !== formula) {
+        const tex = getTexSource(enclosingFormula) ?? "";
+        for (let offset = 0; offset < tex.length; offset += 1) {
+          positions[text.length + offset] = { node: textNode, offset: 0 };
+        }
+        text += tex;
+      }
+      formula = enclosingFormula;
+      positions[text.length] = { node: textNode, offset: value.length };
+      continue;
+    }
     for (let offset = 0; offset <= value.length; offset += 1) {
       positions[text.length + offset] = { node: textNode, offset };
     }

@@ -11,6 +11,7 @@ import {
   type ProjectPathLinkTarget,
   splitUrlSegments,
 } from "@yep-anywhere/shared";
+import { attachTexSource } from "@yep-anywhere/shared/tex-source";
 import katex from "katex";
 import {
   type ClipboardEventHandler,
@@ -336,9 +337,13 @@ function renderConfirmedFileLink(
   return `<a class="fixed-font-file-link" href="${escapeHtmlAttribute(fileUrl)}" data-fixed-font-file-path="${escapeHtmlAttribute(filePath)}"${positionAttributes} data-tooltip="${escapeHtmlAttribute(titlePath)}">${escapeHtml(label)}</a>`;
 }
 
-function renderKatexHtml(tex: string, displayMode: boolean): string {
+function renderKatexHtml(
+  tex: string,
+  displayMode: boolean,
+  opening: string,
+): string {
   try {
-    return katex.renderToString(normalizeTexForKatex(tex), {
+    const html = katex.renderToString(normalizeTexForKatex(tex), {
       throwOnError: false,
       displayMode,
       macros: paperKatexMacros(),
@@ -346,6 +351,7 @@ function renderKatexHtml(tex: string, displayMode: boolean): string {
       strict: "ignore",
       trust: false,
     });
+    return attachTexSource(html, opening, tex);
   } catch {
     const wrapped = displayMode ? `$$${tex}$$` : `$${tex}$`;
     return `<span>${escapeHtml(wrapped)}</span>`;
@@ -407,7 +413,7 @@ function tryMatchBlockMath(
 
   return {
     end: end + delimiters.close.length,
-    html: renderKatexHtml(tex, true),
+    html: renderKatexHtml(tex, true, delimiters.open),
   };
 }
 
@@ -429,7 +435,7 @@ function tryMatchInlineMath(
     }
     return {
       end: end + 2,
-      html: renderKatexHtml(tex, false),
+      html: renderKatexHtml(tex, false, "\\("),
     };
   }
 
@@ -481,7 +487,7 @@ function tryMatchInlineMath(
 
   return {
     end: end + 1,
-    html: renderKatexHtml(tex, false),
+    html: renderKatexHtml(tex, false, "$"),
   };
 }
 
@@ -936,7 +942,7 @@ function renderStandaloneDisplayMath(
     .trim();
   if (!tex) return null;
 
-  const mathHtml = renderKatexHtml(tex, true);
+  const mathHtml = renderKatexHtml(tex, true, opening ?? "$$");
   if (diffAware) {
     const blockLines = lines.slice(start, end + 1);
     const prefix = blockLines[0]?.prefix ?? "";

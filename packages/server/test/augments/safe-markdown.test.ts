@@ -55,6 +55,11 @@ function installedVersion(name: string): string {
   return serverRequire(`${name}/package.json`).version as string;
 }
 
+/** Rendered markup without the attribute that carries authored TeX. */
+function withoutTexSource(html: string): string {
+  return html.replace(/ data-tex-source="[^"]*"/g, "");
+}
+
 describe("Markdown plugin dependency resolution", () => {
   it("admits an in-range refresh and rejects one outside the spec", () => {
     expect(satisfiesDependencySpec("0.18.7", "^0.18.6")).toBe(true);
@@ -92,7 +97,7 @@ describe("renderSafeMarkdown — paper math", () => {
       String.raw`\(\textsc{Rollout}(M)\) \(1\mbox{ step}\) \(\mathbbm{1}_x\) \(H\textsubscript{2}O\) \(\nicefrac{1}{2}\) \({\color[rgb]{0.7,0,0}\times}\)`,
     );
     expect(html).not.toContain("katex-error");
-    expect(html).not.toContain("\\textsc");
+    expect(withoutTexSource(html)).not.toContain("\\textsc");
     expect(html).toContain("#b30000");
   });
 
@@ -148,8 +153,25 @@ e_t(y)=(Wh_t+b)_y
     expect(html.match(/class="katex"/g)).toHaveLength(2);
     expect(html).toContain('class="katex-display"');
     expect(html).toContain('class="msupsub"');
-    expect(html).not.toContain("\\(t\\)");
-    expect(html).not.toContain("\\[");
+    expect(withoutTexSource(html)).not.toContain("\\(t\\)");
+    expect(withoutTexSource(html)).not.toContain("\\[");
+  });
+
+  it("carries each formula's authored TeX with its delimiters", () => {
+    const html = renderSafeMarkdown(
+      '$x<y$, \\(b"\\), and\n\n> \\[\n> p\n> + q\n> \\]\n\n$$z$$',
+    );
+    expect(
+      Array.from(
+        html.matchAll(/data-tex-source="([^"]*)"/g),
+        (match) => match[1],
+      ),
+    ).toEqual([
+      "$x&lt;y$",
+      "\\(b&quot;\\)",
+      "\\[&#10;p&#10;+ q&#10;\\]",
+      "$$z$$",
+    ]);
   });
 
   it("keeps escaped, empty, and unclosed bracket delimiters literal", () => {
@@ -351,7 +373,7 @@ x \\] + y
     const html = renderSafeMarkdown("row: $x^2$");
     expect(html).toContain('class="katex"');
     expect(html).not.toContain("&lt;span class=&quot;katex&quot;");
-    expect(html).not.toContain("$x^2$");
+    expect(withoutTexSource(html)).not.toContain("$x^2$");
   });
 });
 
@@ -364,7 +386,7 @@ describe("renderSafeMarkdown — pipes inside table math", () => {
     );
     expect(cells(html)).toBe(2);
     expect(html.match(/class="katex"/g)).toHaveLength(2);
-    expect(html).not.toContain("\\(");
+    expect(withoutTexSource(html)).not.toContain("\\(");
   });
 
   it("rewrites only bracket math on table rows", () => {

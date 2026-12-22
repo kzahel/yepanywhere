@@ -2,11 +2,15 @@ import {
   getRangeSourceOffsets,
   type SourceOffsetRange,
 } from "./sourceOffsetDom";
+import {
+  collectFormulaSources,
+  expandRangeOverFormulas,
+  maskFormulas,
+} from "./mathSelectionSource";
 import { getVisibleSelectionText } from "./selectionClipboard";
 import { QUOTE_SELECTION_ROOT_ATTR } from "./quoteSelectionRootAttribute";
 
 const MARKDOWN_COPY_SOURCE_ATTR = "data-markdown-copy-source";
-const MARKDOWN_COPY_IGNORE_SELECTOR = '[data-markdown-copy-ignore="true"]';
 
 interface SourceLine {
   text: string;
@@ -30,7 +34,6 @@ interface NormalizedTextMap {
 
 interface RangeTextWithinElement {
   selectedText: string;
-  sourceSelectedText: string;
   textBefore: string;
   preferExactSource: boolean;
   range: Range;
@@ -191,16 +194,11 @@ export function extractMarkdownSnippetsFromSelection(
         exactSourceSelection ??
         (isLiteral
           ? rangeText.selectedText
-          : getMarkdownForVisibleSelection(
-              source,
-              rangeText.sourceSelectedText,
-              {
-                textBefore: rangeText.textBefore,
-                preferExactSource: rangeText.preferExactSource,
-                preferRenderedSource:
-                  rangeText.sourceSelectedText !== rangeText.selectedText,
-              },
-            )) ??
+          : getMarkdownForVisibleSelection(source, rangeText.selectedText, {
+              textBefore: rangeText.textBefore,
+              preferExactSource: rangeText.preferExactSource,
+              formulas: collectFormulaSources(element),
+            })) ??
         rangeText.selectedText;
       const normalized = trimBoundaryNewlines(markdown);
       if (normalized.trim()) {
@@ -269,23 +267,25 @@ export function getMarkdownSnippetForSubElement(
   if (!source?.trim()) {
     return null;
   }
-  const selectedText = blockElement.innerText || blockElement.textContent || "";
+  const range = expandRangeOverFormulas(createTextContentRange(blockElement));
+  const selectedText = getRangeTextWithoutIgnoredContent(range);
   if (!selectedText.trim()) {
     return null;
   }
   const doc = blockElement.ownerDocument;
-  const range = createTextContentRange(blockElement);
 
   const beforeRange = doc.createRange();
   beforeRange.selectNodeContents(sourceElement);
   beforeRange.setEnd(range.startContainer, range.startOffset);
-  const textBefore = beforeRange.toString();
+  const textBefore = getRangeTextWithoutIgnoredContent(beforeRange);
 
   const markdown =
     (registeredSource?.mode === "literal"
       ? selectedText
-      : getMarkdownForVisibleSelection(source, selectedText, { textBefore })) ??
-    selectedText;
+      : getMarkdownForVisibleSelection(source, selectedText, {
+          textBefore,
+          formulas: collectFormulaSources(sourceElement),
+        })) ?? selectedText;
   const normalized = trimBoundaryNewlines(markdown);
   if (!normalized.trim()) {
     return null;
@@ -408,8 +408,26 @@ export function getMarkdownForVisibleSelection(
   options: {
     textBefore?: string;
     preferExactSource?: boolean;
-    preferRenderedSource?: boolean;
+    /** Delimited TeX of each formula rendered from `source`. */
+    formulas?: readonly string[];
   } = {},
+): string | null {
+  const {
+    source: maskedSource,
+    mask,
+    unmask,
+  } = maskFormulas(normalizeLineEndings(source), options.formulas ?? []);
+  const markdown = matchVisibleSelection(maskedSource, mask(selectedText), {
+    textBefore: options.textBefore && mask(options.textBefore),
+    preferExactSource: options.preferExactSource,
+  });
+  return markdown === null ? null : unmask(markdown);
+}
+
+function matchVisibleSelection(
+  source: string,
+  selectedText: string,
+  options: { textBefore?: string; preferExactSource?: boolean },
 ): string | null {
   const normalizedSource = normalizeLineEndings(source);
   const normalizedSelection = normalizeLineEndings(selectedText);
@@ -427,15 +445,6 @@ export function getMarkdownForVisibleSelection(
   );
   if (quartoIncludeSelection) {
     return quartoIncludeSelection;
-  }
-  if (options.preferRenderedSource) {
-    const mathSelection = findDelimitedMathSourceSelection(
-      normalizedSource,
-      normalizedSelection,
-    );
-    if (mathSelection) {
-      return mathSelection;
-    }
   }
   if (
     exactSelection !== null &&
@@ -585,30 +594,6 @@ function findQuartoIncludeSourceSelection(
   return null;
 }
 
-function findDelimitedMathSourceSelection(
-  source: string,
-  renderedSource: string,
-): string | null {
-  const expression = trimBoundaryNewlines(renderedSource).trim();
-  if (!expression) return null;
-  const candidates = [
-    `$$${expression}$$`,
-    `$${expression}$`,
-    `\\(${expression}\\)`,
-    `\\[${expression}\\]`,
-  ];
-  let match: string | null = null;
-  for (const candidate of candidates) {
-    const first = source.indexOf(candidate);
-    if (first < 0) continue;
-    if (source.indexOf(candidate, first + candidate.length) >= 0 || match) {
-      return null;
-    }
-    match = candidate;
-  }
-  return match;
-}
-
 function normalizeLineEndings(value: string): string {
   return value.replace(/\r\n?/g, "\n");
 }
@@ -626,9 +611,10 @@ function rangeIntersectsNode(range: Range, node: Node): boolean {
 }
 
 function getRangeTextWithinElement(
-  range: Range,
+  selectedRange: Range,
   element: HTMLElement,
 ): RangeTextWithinElement | null {
+  const range = expandRangeOverFormulas(selectedRange);
   const elementRange = element.ownerDocument.createRange();
   elementRange.selectNodeContents(element);
   if (!rangeIntersectsNode(range, element)) {
@@ -657,8 +643,6 @@ function getRangeTextWithinElement(
 
   return {
     selectedText,
-    sourceSelectedText:
-      getRenderedSourceSelectionText(clippedRange) ?? selectedText,
     textBefore: getRangeTextWithoutIgnoredContent(beforeRange),
     preferExactSource: sourceModeElements.some((sourceElement) =>
       rangeIntersectsNode(clippedRange, sourceElement),
@@ -670,45 +654,6 @@ function getRangeTextWithinElement(
 
 function getRangeTextWithoutIgnoredContent(range: Range): string {
   return getVisibleSelectionText(range.cloneContents());
-}
-
-function getRenderedSourceSelectionText(range: Range): string | null {
-  const startMath = closestKatexElement(range.startContainer);
-  const endMath = closestKatexElement(range.endContainer);
-  if (startMath && startMath === endMath) {
-    return getKatexSource(startMath);
-  }
-  const doc = range.startContainer.ownerDocument ?? document;
-  const wrapper = doc.createElement("div");
-  wrapper.append(range.cloneContents());
-  for (const ignored of wrapper.querySelectorAll(
-    MARKDOWN_COPY_IGNORE_SELECTOR,
-  )) {
-    ignored.remove();
-  }
-  const mathElements = Array.from(
-    wrapper.querySelectorAll<HTMLElement>(".katex"),
-  );
-  if (mathElements.length === 0) return null;
-  for (const math of mathElements) {
-    const source = getKatexSource(math);
-    if (source === null) return null;
-    math.replaceWith(math.ownerDocument.createTextNode(source));
-  }
-  return getVisibleSelectionText(wrapper);
-}
-
-function closestKatexElement(node: Node): HTMLElement | null {
-  const element =
-    node instanceof HTMLElement ? node : (node.parentElement ?? null);
-  return element?.closest<HTMLElement>(".katex") ?? null;
-}
-
-function getKatexSource(element: HTMLElement): string | null {
-  const annotation = element.querySelector(
-    'annotation[encoding="application/x-tex"]',
-  );
-  return annotation?.textContent ?? null;
 }
 
 function splitSourceLines(source: string): SourceLine[] {

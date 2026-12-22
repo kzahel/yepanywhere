@@ -9,6 +9,13 @@ import {
   renderFixedFontRichContent,
 } from "../FixedFontMathToggle";
 
+function visibleText(html: string): string {
+  const element = document.createElement("div");
+  element.innerHTML = html;
+  for (const source of element.querySelectorAll("annotation")) source.remove();
+  return element.textContent ?? "";
+}
+
 describe("FixedFontMathToggle", () => {
   it.each([true, false])(
     "copies fixed-font headings and nested lists (diff %s)",
@@ -150,8 +157,8 @@ describe("fixed-font LaTeX delimiters", () => {
     expect(rendered.changed).toBe(true);
     expect(rendered.html).toContain('class="katex"');
     expect(rendered.html).toContain('class="katex-display"');
-    expect(rendered.html).not.toContain("\\(R=");
-    expect(rendered.html).not.toContain("\\[");
+    expect(visibleText(rendered.html)).not.toContain("\\(R=");
+    expect(visibleText(rendered.html)).not.toContain("\\[");
   });
 
   it("renders multiline bracketed display math in rich mode", () => {
@@ -159,8 +166,8 @@ describe("fixed-font LaTeX delimiters", () => {
 
     expect(rendered.changed).toBe(true);
     expect(rendered.html).toContain('class="katex-display"');
-    expect(rendered.html).not.toContain("\\[");
-    expect(rendered.html).not.toContain("\\]");
+    expect(visibleText(rendered.html)).not.toContain("\\[");
+    expect(visibleText(rendered.html)).not.toContain("\\]");
   });
 
   it("renders bracketed display math within one diff lane", () => {

@@ -301,9 +301,10 @@ complete context menu.
 **Source means pre-render input, not Markdown specifically.** A registered
 renderer supplies the authored representation it transformed. For prose this
 is usually Markdown; for rendered math it includes the original delimiters and
-TeX expression; for fixed-font and tool content it may be plain source text.
+TeX expression; a formula is quoted whole even when partly selected; for fixed-font and tool content it may be plain source text.
 When YA cannot align a transformed sub-range confidently, copy/quote falls back
-to selected visible text and never invents source syntax.
+to selected visible text, with formulas still as delimited TeX, and otherwise
+never invents source syntax.
 
 **New-session transfer.** Transcript selections prefill the same-project
 composer with the selected text as a `>` blockquote. A file-viewer selection

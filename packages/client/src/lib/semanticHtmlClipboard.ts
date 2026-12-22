@@ -1,3 +1,8 @@
+import {
+  expandRangeOverFormulas,
+  getTexSource,
+  TYPESET_PROSE_MATH_SELECTOR,
+} from "./mathSelectionSource";
 import { getVisibleSelectionText } from "./selectionClipboard";
 
 const SEMANTIC_ELEMENTS = new Set([
@@ -89,8 +94,7 @@ const SEMANTIC_ATTRIBUTES = new Map([
   ["TH", new Set(["colspan", "rowspan", "scope"])],
   ["TIME", new Set(["datetime"])],
 ]);
-const OMITTED =
-  'applet,audio,canvas,embed,iframe,object,script,style,svg,template,video,.katex-html,[data-markdown-copy-ignore="true"],[data-rich-copy-ignore]';
+const OMITTED = `applet,audio,canvas,embed,iframe,object,script,style,svg,template,video,.katex-html,${TYPESET_PROSE_MATH_SELECTOR},[data-markdown-copy-ignore="true"],[data-rich-copy-ignore]`;
 
 function rangeIsWithin(root: HTMLElement, range: Range): boolean {
   return (
@@ -306,6 +310,11 @@ function cloneSelection(root: HTMLElement, range: Range): DocumentFragment {
     if (node.nodeType !== Node.ELEMENT_NODE) return children;
     const element = node as Element;
     if (element.matches(OMITTED)) return children;
+    const tex = getTexSource(element);
+    if (tex !== null) {
+      children.append(tex);
+      return wrap(element, children);
+    }
     const first =
       node === range.startContainer
         ? node.childNodes[range.startOffset]
@@ -351,7 +360,8 @@ export function getSemanticHtmlClipboardPayload(
   const htmlParts: string[] = [];
   const textParts: string[] = [];
 
-  for (const range of ranges) {
+  for (const selectedRange of ranges) {
+    const range = expandRangeOverFormulas(selectedRange);
     if (!rangeIsWithin(root, range)) {
       return null;
     }

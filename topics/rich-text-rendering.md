@@ -311,9 +311,8 @@ toggle there and the prose stays as written.
 - **Display:** the KaTeX half is hidden unless the root carries
   `data-unicode-math="on"`, which the setting sets. Toggling changes only
   that attribute; no message is re-rendered. The hidden half takes no
-  layout and is excluded from selection. With the setting off, ordinary
-  copy yields exactly the authored text; with it on, it yields KaTeX's
-  visible text, which drops spaces.
+  layout and is excluded from selection. Copy and quote yield the authored
+  text whether the setting is on or off.
 - **Cost:** the recognizer runs on the server for every client, whatever
   the setting. Inference is limited to prose text tokens of at most 16,384
   UTF-16 units, and inferred regions longer than 2,048 units are not passed
@@ -418,10 +417,14 @@ Only allowlisted elements and attributes enter the HTML. Forms, controls
 and unknown wrappers contribute their safe descendants. Scripts, embedded
 content, images, event handlers and stylesheets are excluded.
 
-KaTeX display output contains both an accessible MathML branch and its styled
-visual HTML branch. Semantic clipboard HTML keeps only the MathML branch before
-removing presentation attributes, so pasted math remains portable without an
-unstyled duplicate visual tree.
+Formulas are copied and quoted as TeX. Both KaTeX renderers record the authored
+expression, delimiters included, in `data-tex-source` on the formula's
+outermost element (`packages/shared/src/tex-source.ts`). Ordinary copy, rich
+copy and quote reply all use it, in the plain-text and HTML clipboard flavors.
+A selection that starts or ends inside a formula takes the whole formula. HTML
+from an older server has no attribute: plain text then falls back to the
+formula's visible glyphs, and clipboard HTML keeps only a MathML branch if the
+markup has one. MathML written directly in a document is copied as MathML.
 
 ### Edit preview expansion and truncation
 

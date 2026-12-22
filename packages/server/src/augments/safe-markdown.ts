@@ -10,6 +10,7 @@ import {
   paperKatexMacros,
   parseLineColumn,
 } from "@yep-anywhere/shared";
+import { attachTexSource } from "@yep-anywhere/shared/tex-source";
 import MarkdownIt, {
   type Env,
   type Renderer,
@@ -1625,7 +1626,20 @@ function preserveEmptyMath(
       const original = token.content;
       token.content = normalizeTexForKatex(original);
       try {
-        return rendererRule(tokens, index, options, environment, renderer);
+        const html = rendererRule(
+          tokens,
+          index,
+          options,
+          environment,
+          renderer,
+        );
+        const last = katexBuffer.length - 1;
+        katexBuffer[last] = attachTexSource(
+          katexBuffer[last] ?? "",
+          token.markup,
+          original,
+        );
+        return html;
       } finally {
         token.content = original;
       }

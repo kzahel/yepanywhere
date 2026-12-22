@@ -44,17 +44,6 @@ describe("visible selection clipboard", () => {
     ).toBe("if (x > 2) {\n\n\n  run();\n}");
   });
 
-  it("excludes duplicate math presentation and source annotations", () => {
-    expect(
-      getSelectionPlainText(
-        select(
-          '<p>Value <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>x</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span><span class="katex-html">x2</span></span>.</p>',
-          "Value $x^2$.",
-        ),
-      ),
-    ).toBe("Value x2.");
-  });
-
   it("copies raw source syntax literally", () => {
     expect(
       getSelectionPlainText(
