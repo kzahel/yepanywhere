@@ -120,13 +120,13 @@ project stay separate.
 
 YA passes the verified rollout path and UUID to `thread/resume` and checks
 that the response names that same thread. Codex retains the rollout's provider
-key. With no model selected, YA can use that key to identify the gateway and a
-bounded read of the latest `turn_context` to recover the model. A gateway
-switch configures the saved key for the newly selected endpoint in the
-replacement process. Process, API events and returned history retain YA's public
-session id. The original saved input is not
-replayed. A successful `turn/start` response confirms native input acceptance,
-and Codex persists client UUIDs for turns and steers.
+key. YA can recover the last model from a bounded read of the latest
+`turn_context`. For gateway resumes, a unique live catalog match takes
+precedence over the saved key. A gateway switch configures the saved key
+for the newly selected endpoint in the replacement process. Process, API
+events and returned history retain YA's public session id. The original saved
+input is not replayed. A successful `turn/start` response confirms native
+input acceptance, and Codex persists client UUIDs for turns and steers.
 
 An app-server transport failure ends the live session. Teardown closes the
 native child before releasing the installation lease. Abort also settles

@@ -336,21 +336,23 @@ See [Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
   verified scoped continuation source before YA stops the owner. Auto-stop
   counts the actual launch service regardless of the native key or subsequent
   catalog changes.
-- A bare model must resolve to an enabled service. If two catalogs offer it,
-  choose a service-qualified model. A resume can use the saved provider key
-  when it identifies a single enabled service. With no selected model, the
-  resume also uses the last model recorded in the rollout when available.
+- A gateway resume checks the live catalogs for the requested model or the
+  last model recorded in the rollout. A unique catalog match wins. The saved
+  provider key can break a tie or recover the last model's route when that
+  service's catalog is unreachable. Qualify the model to select a service
+  explicitly.
 - Selected effort snaps to the model's advertised or configured levels.
   Disabling thinking sends `none` where supported and the minimum level
   otherwise. Auto and a switch to a model without effort levels clear the
-  prior effort on the next turn. The endpoint determines how to apply the
-  request.
+  prior effort on the next turn when app-server negotiates experimental API
+  support. The endpoint determines how to apply the request.
 - A new services-editor entry enables Codex OSS by default when saved with an
   endpoint. Existing saved choices and legacy single-gateway defaults still
   apply.
 - With no service enabled for Codex OSS, new threads select the built-in
-  Ollama or LM Studio provider through `-c model_provider=…`. An implicit
-  resume of a built-in thread can stay local after services are added.
+  Ollama or LM Studio provider through `-c model_provider=…`. A local thread
+  can resume its saved model after services are added. A service-qualified
+  selection switches it to that gateway.
   Built-in local threads consume no gateway usage lease. An OpenAI login is
   optional for both gateway and built-in launches.
 

@@ -356,6 +356,7 @@ function applyCodexEffortReset(
   runtimeState: CodexTurnRuntimeState,
 ): void {
   if (
+    !runtimeState.experimentalApiEnabled ||
     params.effort ||
     (runtimeState.turnEffortOverride !== null &&
       !runtimeState.clearGatewayEffort)

@@ -2361,6 +2361,46 @@ describe("CodexProvider app-server lifecycle", () => {
     }
   });
 
+  it("omits the effort-reset collaboration mode on a non-experimental connection", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "codex-effort-fallback-"));
+    const logPath = join(tempDir, "fake-codex-requests.jsonl");
+    const codexPath = createFakeCodexCommand(
+      tempDir,
+      "fake-codex-no-experimental",
+      buildFakeCodexPermissionAppServer(logPath).replace(
+        'case "initialize":',
+        `case "initialize":
+          if (message.params?.capabilities?.experimentalApi) {
+            write({ id: message.id, error: { code: -32602, message: "experimental API unavailable" } });
+            break;
+          }`,
+      ),
+    );
+    const provider = new CodexProvider({ codexPath });
+    const session = await provider.startSession({
+      cwd: tempDir,
+      initialMessage: { text: "First turn" },
+      effort: "high",
+    });
+    try {
+      await consumeCodexTurn(session.iterator);
+      await session.setEffort!(undefined);
+      session.queue.push({ text: "Use Auto" });
+      await consumeCodexTurn(session.iterator);
+
+      const requests = readFakeCodexRequests(logPath);
+      expect(
+        requests.filter(({ method }) => method === "initialize"),
+      ).toHaveLength(2);
+      const turns = requests.filter(({ method }) => method === "turn/start");
+      expect(turns).toHaveLength(2);
+      expect(turns[1]?.params).not.toHaveProperty("collaborationMode");
+    } finally {
+      await session.abort();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("changes the service tier for later turns without restarting app-server", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "codex-provider-tier-"));
     const logPath = join(tempDir, "fake-codex-requests.jsonl");

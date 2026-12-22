@@ -57,6 +57,7 @@ export interface CodexTurnRuntimeState {
   turnEffortOverride: EffortLevel | null | undefined;
   activeTurnHasEffortOverride?: boolean;
   clearGatewayEffort?: boolean;
+  experimentalApiEnabled?: boolean;
   collaborationMode?: CollaborationMode | null;
   /** Launch tier, or the live selection; null is an explicit Standard. */
   serviceTier: string | null | undefined;

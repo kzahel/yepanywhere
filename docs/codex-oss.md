@@ -90,9 +90,10 @@ inline images, native steering, and Codex slash commands such as `/compact`.
 Model-side capabilities such as image input and compaction depend on the model
 and its endpoint. A model switch within a gateway keeps the running session.
 Switching endpoints restarts the app-server on the same native thread. On a
-cold resume without a model selection, YA uses the saved gateway service and
-the last recorded model when it can recover both. The built-in local provider
-uses `gpt-oss:20b` by default on both new threads and resumes.
+cold gateway resume without a model selection, YA looks up the last recorded
+model in the enabled gateway catalogs. Local sessions can resume their saved
+model after gateway services are enabled. The built-in local provider uses
+`gpt-oss:20b` by default on both new threads and resumes.
 
 See [scoped Codex OSS continuation](../topics/codex-sessions.md#scoped-codex-oss-continuation)
 for the native UUID and rollout checks.

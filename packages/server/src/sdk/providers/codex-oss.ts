@@ -253,7 +253,10 @@ export class CodexOSSProvider implements AgentProvider {
    * launch and a Claude Gateway launch name their source the same way.
    */
   async getAvailableModels(): Promise<ModelInfo[]> {
-    const services = this.codexServices();
+    return (await this.refreshModelCatalogs(this.codexServices())).models;
+  }
+
+  private async refreshModelCatalogs(services: readonly GatewayService[]) {
     const perSource = await Promise.all([
       ...services.map(async (service) => ({
         serviceId: service.id,
@@ -294,7 +297,7 @@ export class CodexOSSProvider implements AgentProvider {
       }
     }
     this.modelRoutes = routes;
-    return models;
+    return { models, routes, refreshed };
   }
 
   /**
@@ -418,55 +421,74 @@ export class CodexOSSProvider implements AgentProvider {
   ): Promise<ModelCatalogRoute | null> {
     const services = this.codexServices();
     const requested = model === "default" ? undefined : model;
-    const savedKey = resume?.modelProvider;
-    const saved = services.filter(
-      (service) => codexProviderKey(service) === savedKey,
-    );
-    if (!requested && savedKey && isBuiltinLocalProvider(savedKey)) return null;
-    if (services.length === 0 && !savedKey?.startsWith("ya_")) return null;
-
     const qualified = requested ? this.qualifiedModelRoute(requested) : null;
     if (qualified) return qualified;
-    if (
-      saved.length === 1 &&
-      resume?.model &&
-      (!requested || requested === resume.model)
-    )
-      return { serviceId: saved[0]!.id, modelId: resume.model };
 
-    if (requested) {
-      const matches = () => {
+    const savedKey = resume?.modelProvider;
+    const gatewayResume = savedKey?.startsWith("ya_");
+    if (
+      savedKey &&
+      (isBuiltinLocalProvider(savedKey) || savedKey === "local") &&
+      (!requested || requested === resume?.model)
+    )
+      return null;
+    if (services.length === 0 && !gatewayResume) return null;
+
+    const modelId = requested ?? resume?.model;
+    if (modelId) {
+      const matches = (
+        routes: Iterable<CodexModelRoute>,
+        refreshed?: ReadonlySet<string | undefined>,
+      ) => {
         const advertised = new Set(
-          [...this.modelRoutes.values()]
-            .filter((route) => route.modelId === requested)
+          [...routes]
+            .filter(
+              (route) =>
+                route.modelId === modelId &&
+                (!refreshed || refreshed.has(route.serviceId)),
+            )
             .map((route) => route.serviceId),
         );
         return services.filter((service) => advertised.has(service.id));
       };
-      let candidates = matches();
-      if (candidates.length === 0 && services.length > 0) {
-        await this.getAvailableModels();
-        candidates = matches();
+      let candidates = matches(this.modelRoutes.values());
+      let refreshed: ReadonlySet<string | undefined> | undefined;
+      if (services.length > 0 && (gatewayResume || candidates.length === 0)) {
+        const catalog = await this.refreshModelCatalogs(services);
+        // Codex keeps the original key after switching endpoints. Resolve a
+        // resume from live catalogs before consulting that key or old routes.
+        if (gatewayResume) refreshed = catalog.refreshed;
+        candidates = matches(catalog.routes.values(), refreshed);
       }
       if (candidates.length === 1)
-        return { serviceId: candidates[0]!.id, modelId: requested };
+        return { serviceId: candidates[0]!.id, modelId };
+
+      const saved = services.filter(
+        (service) => codexProviderKey(service) === savedKey,
+      );
+      const savedService = saved.length === 1 ? saved[0] : undefined;
       if (
-        saved.length === 1 &&
-        candidates.some((service) => service.id === saved[0]!.id)
+        savedService &&
+        (candidates.includes(savedService) ||
+          (candidates.length === 0 &&
+            modelId === resume?.model &&
+            refreshed &&
+            !refreshed.has(savedService.id)))
       )
-        return { serviceId: saved[0]!.id, modelId: requested };
+        return { serviceId: savedService.id, modelId };
+
       if (candidates.length > 1) {
         const choices = candidates.map((service) =>
-          qualifiedGatewayModelId(service.id, requested),
+          qualifiedGatewayModelId(service.id, modelId),
         );
         throw new ProviderStartupUnavailable(
-          `Model ${JSON.stringify(requested)} is served by more than one Codex OSS gateway service; name one of: ${choices.join(", ")}`,
+          `Model ${JSON.stringify(modelId)} is served by more than one Codex OSS gateway service; name one of: ${choices.join(", ")}`,
         );
       }
     }
     throw new ProviderStartupUnavailable(
-      requested
-        ? `No Codex OSS gateway service resolves model ${JSON.stringify(requested)}`
+      modelId
+        ? `No Codex OSS gateway service resolves model ${JSON.stringify(modelId)}`
         : "No Codex OSS gateway service and model could be resolved; select a gateway model",
     );
   }
@@ -714,7 +736,7 @@ export class CodexOSSProvider implements AgentProvider {
       );
     }
     const model =
-      modelProvider.startsWith("ya_") &&
+      !options.gatewayRoute &&
       (!options.model || !this.qualifiedModelRoute(options.model))
         ? (await readCodexLatestLaunchSettings(file, id))?.requestedModel
         : undefined;
@@ -752,10 +774,7 @@ export class CodexOSSProvider implements AgentProvider {
     const modelProvider = resume?.modelProvider ?? selectedProvider;
     const serviceBaseUrl = service ? `${service.url}/v1` : undefined;
     const builtin = isBuiltinLocalProvider(modelProvider);
-    const builtinBaseUrl =
-      builtin && modelProvider !== selectedProvider
-        ? (serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider))
-        : undefined;
+    const builtinBaseUrl = builtin ? serviceBaseUrl : undefined;
     const providerArgs = builtin
       ? []
       : modelProviderArguments(

@@ -18,6 +18,7 @@ it.runIf(providers.includes("codex-oss"))(
   { timeout: 15_000 },
   async () => {
     const model = "deepseek-v4-fixture";
+    const liveModel = "deepseek-v4-fixture-live";
     const nextModel = "deepseek-v4-fixture-next";
     const followUpId = "22222222-2222-4222-8222-222222222222";
     const steerId = "33333333-3333-4333-8333-333333333333";
@@ -84,14 +85,14 @@ it.runIf(providers.includes("codex-oss"))(
       first.finish("FIRST_LOCAL_REPLY");
       await f.idle();
 
-      await f.session.setModel!(`owned::${nextModel}`);
+      await f.session.setModel!(`owned::${liveModel}`);
       await f.session.setEffort!("medium");
       expect(
         f.proc.queueMessage({ text: "FOLLOW_UP", uuid: followUpId }).success,
       ).toBe(true);
       const followUp = await f.model.next();
       expect(followUp.body).toMatchObject({
-        model: nextModel,
+        model: liveModel,
         reasoning: { effort: "low" },
       });
       expect(JSON.stringify(followUp.body.input)).toContain(
@@ -207,18 +208,21 @@ it.runIf(providers.includes("codex-oss"))(
       expect(validation.stdout).toMatch(/(\d+)\/\1 lines valid across 1 files/);
       expect(validation.stdout).not.toContain("Errors (");
       await expect(access(authPath)).rejects.toMatchObject({ code: "ENOENT" });
-      await f.restart({
-        resumeSessionId: nativeId,
-        nativeResumeSource: await f.source(),
-        model: undefined,
-        initialMessage: { text: "USE_SAVED_GATEWAY_AND_MODEL" },
-      });
-      const saved = await f.model.next(5_000);
-      expect(f.session.gatewayServiceId).toBe("owned");
-      expect(saved.model).toBe(nextModel);
-      expect(f.nativeId()).toBe(nativeId);
-      saved.finish("SAVED_GATEWAY_REPLY");
-      await f.idle();
+      for (const selection of [nextModel, undefined]) {
+        await f.restart({
+          resumeSessionId: nativeId,
+          nativeResumeSource: await f.source(),
+          model: selection,
+          initialMessage: { text: "RESUME_ON_MODEL_GATEWAY" },
+        });
+        expect(f.session.gatewayServiceId).toBe("resume");
+        const continued = await resumeEndpoint.next(5_000);
+        expect(continued.model).toBe(nextModel);
+        expect(f.nativeId()).toBe(nativeId);
+        continued.finish("CONTINUED_GATEWAY_REPLY");
+        await f.idle();
+        await f.stop();
+      }
 
       expect(f.errors).toEqual([]);
       expect(f.model.failures).toEqual([]);

@@ -1,5 +1,13 @@
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GatewayService } from "@yep-anywhere/shared";
+import {
+  type GatewayService,
+  nativeSessionRef,
+  parseNativeSessionId,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
 import { gatewayEffortProbeCache } from "../../../src/services/GatewayEffortProbe.js";
 import type {
@@ -84,6 +92,51 @@ function vllmCatalog(ids: string[], maxModelLen = 252_000) {
     }),
     { status: 200 },
   );
+}
+
+async function withRollout(
+  modelProvider: string,
+  model: string,
+  run: (options: StartSessionOptions) => Promise<void>,
+) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "ya-oss-route-")));
+  const scope = join(home, "sessions");
+  const id = parseNativeSessionId("11111111-1111-4111-8111-111111111111");
+  const filePath = join(scope, `rollout-2026-11-14T00-00-00-${id}.jsonl`);
+  const timestamp = "2026-11-14T00:00:00.000Z";
+  try {
+    await mkdir(scope);
+    await writeFile(
+      filePath,
+      [
+        {
+          type: "session_meta",
+          timestamp,
+          payload: { id, cwd: home, timestamp, model_provider: modelProvider },
+        },
+        {
+          type: "turn_context",
+          timestamp,
+          payload: { cwd: home, model, approval_policy: "on-request" },
+        },
+      ]
+        .map((row) => `${JSON.stringify(row)}\n`)
+        .join(""),
+    );
+    vi.stubEnv("CODEX_HOME", home);
+    await run({
+      cwd: home,
+      resumeSessionId: id,
+      nativeResumeSource: {
+        native: nativeSessionRef("codex", scope, id),
+        projectId: toUrlProjectId(home),
+        filePath,
+      },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 describe("CodexOSS gateway services", () => {
@@ -483,6 +536,85 @@ describe("CodexOSS gateway services", () => {
       provider.launch("unavailable-model", { gatewayRoute: null }),
     ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
   });
+
+  it.each([
+    { catalog: "only-on-a", secondary: "only-on-b", expected: "second" },
+    { catalog: "only-on-b", secondary: "only-on-b", expected: "vllm" },
+    { catalog: null, secondary: "only-on-b", expected: "second" },
+    { catalog: null, secondary: "only-on-a", expected: "vllm" },
+    { catalog: "only-on-a", secondary: "only-on-a", expected: null },
+  ])(
+    "resolves the saved model from catalogs $catalog / $secondary to $expected",
+    async ({ catalog, secondary, expected }) => {
+      let switched = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url.startsWith("http://127.0.0.1:8002")
+            ? vllmCatalog([switched ? secondary : "only-on-a"])
+            : !switched
+              ? vllmCatalog(["only-on-b"])
+              : catalog === null
+                ? new Response("", { status: 503 })
+                : vllmCatalog([catalog]),
+        ),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([
+        service({ effortLevels: ["low"] }),
+        service({
+          id: "second",
+          url: "http://127.0.0.1:8002",
+          effortLevels: ["low"],
+        }),
+      ]);
+      await provider.getAvailableModels();
+      switched = true;
+      await withRollout("ya_vllm", "only-on-b", async (options) => {
+        for (const model of ["only-on-b", undefined]) {
+          const route = provider.resolveLaunchGatewayRoute(model, {
+            ...options,
+            model,
+          });
+          if (expected) {
+            await expect
+              .soft(route)
+              .resolves.toEqual({ serviceId: expected, modelId: "only-on-b" });
+          } else {
+            await expect
+              .soft(route)
+              .rejects.toThrow(/No Codex OSS gateway service/);
+          }
+        }
+      });
+    },
+  );
+
+  it.each([
+    ["ollama", "gateway-model"],
+    ["lmstudio", "llama3"],
+    ["local", "gateway-model"],
+  ])(
+    "keeps a saved %s model local when the gateway advertises %s",
+    async (modelProvider, advertised) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => vllmCatalog([advertised])),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([service({ effortLevels: ["low"] })]);
+      await withRollout(modelProvider, "llama3", async (options) => {
+        const local = await provider.launch("llama3", options);
+        expect(local.serviceId).toBeUndefined();
+        expect(local.resume).toMatchObject({ modelProvider, model: "llama3" });
+        const gateway = await provider.launch("vllm::llama3", options);
+        expect(gateway.serviceId).toBe("vllm");
+        await expect(
+          provider.launch("unavailable-model", options),
+        ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
+      });
+    },
+  );
 
   it("launches a collision-qualified model under its plain name", async () => {
     vi.stubGlobal(

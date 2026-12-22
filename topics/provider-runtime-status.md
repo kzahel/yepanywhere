@@ -75,10 +75,11 @@ not retroactive replacement. If the turn ends first and answers
 model or effort override also takes effect at the next turn. For Auto and
 Codex OSS switches to a model without effort levels, YA uses
 `turn/start.collaborationMode.settings.reasoning_effort: null` to clear the
-retained effort. Codex treats a top-level `effort: null` as inheritance.
-Manual stop remains
-independently available; treating a configuration choice as a stop can discard
-nearly completed, already-paid-for reasoning on a high-cost turn.
+retained effort when the connection negotiated experimental API support.
+Fallback connections omit that field and Codex can retain the prior effort.
+Manual stop remains independently available. Treating a configuration choice
+as a stop can discard nearly completed, already-paid-for reasoning on a
+high-cost turn.
 
 If Codex refuses a live effort update with JSON-RPC `-32600` (invalid
 request), YA accepts and retains the effort for the next turn. This includes

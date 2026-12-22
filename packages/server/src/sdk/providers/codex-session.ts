@@ -482,6 +482,7 @@ export class CodexSession {
       options.clientName,
       runtimeState.mcpAppViews,
     );
+    runtimeState.experimentalApiEnabled = experimentalApiEnabled;
     appServer.notify("initialized");
     await this.host.refreshCodexSkills(
       appServer,
