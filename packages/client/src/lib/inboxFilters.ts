@@ -5,6 +5,7 @@
  */
 import { normalizeSessionLabel } from "@yep-anywhere/shared";
 import type { InboxItem } from "../api/inbox";
+import { liveSectionOf } from "./inboxHierarchy";
 
 export type InboxCreationFilter = "all" | "ui" | "api" | "unspecified";
 
@@ -83,19 +84,23 @@ export function filterInboxItems<T extends FilterableInboxItem>(
 }
 
 /**
- * Whether Inbox visibility lets an ancestor that is in no tier head a tree. It
- * does so only above live work, in a section `active-only` allows too, so only
- * `attention-only` can keep it out.
+ * Whether Inbox visibility lets an ancestor that is in no tier head a tree. Its
+ * own state decides, as it does for a listed row; its children's does not.
  */
 export function inboxAncestorVisible(
-  item: Pick<InboxItem, "inboxVisibility" | "pendingInputType">,
+  item: Pick<InboxItem, "inboxVisibility"> &
+    Parameters<typeof liveSectionOf>[0],
   includeHidden: boolean,
 ): boolean {
-  return (
-    includeHidden ||
-    item.inboxVisibility !== "attention-only" ||
-    !!item.pendingInputType
-  );
+  if (includeHidden) return true;
+  switch (item.inboxVisibility) {
+    case "attention-only":
+      return liveSectionOf(item) === "needsAttention";
+    case "active-only":
+      return liveSectionOf(item) !== null;
+    default:
+      return true;
+  }
 }
 
 /** Whether a filter beyond project scoping can hide sessions. */

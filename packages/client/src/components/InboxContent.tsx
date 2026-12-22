@@ -152,6 +152,8 @@ function formatProjectQueueAge(timestamp: string, t: Translate): string {
 interface InboxSectionProps {
   config: TierConfig;
   groups: InboxTreeGroup<InboxItem>[];
+  /** A card shown only while it is renamed; it takes no bulk action. */
+  withdrawnId: string | null;
   isTreeExpanded: (rootId: string) => boolean;
   onToggleTree: (rootId: string) => void;
   projectQueueItems?: PendingNewSessionProjectQueueItem[];
@@ -242,6 +244,7 @@ function InboxProjectQueueItem({
 function InboxSection({
   config,
   groups,
+  withdrawnId,
   isTreeExpanded,
   onToggleTree,
   projectQueueItems = [],
@@ -262,7 +265,9 @@ function InboxSection({
   labelEditor,
 }: InboxSectionProps) {
   const { t } = useI18n();
-  const tierKeys = groups.map((group) => group.root.sessionId);
+  const tierKeys = groups
+    .map((group) => group.root.sessionId)
+    .filter((sessionId) => sessionId !== withdrawnId);
   return (
     <InboxTierSection
       config={config}
@@ -303,9 +308,13 @@ function InboxSection({
           publicShareCreationReady={publicShareCreationReady}
           publicShareManagementAvailable={publicShareManagementAvailable}
           isSelected={selectedKeys.has(group.root.sessionId)}
-          isSelectionMode={selectionMode}
+          isSelectionMode={
+            selectionMode && group.root.sessionId !== withdrawnId
+          }
           onSelect={onSelect}
-          onStartSelect={onStartSelect}
+          onStartSelect={
+            group.root.sessionId === withdrawnId ? undefined : onStartSelect
+          }
           onRenamingChange={onRenamingChange}
           labelEditor={labelEditor}
         />
@@ -445,7 +454,7 @@ export function InboxContent({
   const publicShareCreationReady = publicShareStatus?.canCreate ?? false;
   const {
     needsAttention: allNeedsAttention,
-    defaultNeedsAttention,
+    settledNeedsAttention,
     active: allActive,
     recentActivity: allRecentActivity,
     unread8h: allUnread8h,
@@ -587,6 +596,7 @@ export function InboxContent({
   const {
     sections: treeSections,
     holding: renameHeld,
+    withdrawnId,
     onRenamingChange,
   } = useInboxRenameHold(
     liveSections,
@@ -597,11 +607,7 @@ export function InboxContent({
       viewFilters,
     ]),
   );
-  const attention = useMemo(
-    () => [...allNeedsAttention, ...defaultNeedsAttention],
-    [allNeedsAttention, defaultNeedsAttention],
-  );
-  const trees = useInboxTreeExpansion(treeSections, attention);
+  const trees = useInboxTreeExpansion(treeSections, settledNeedsAttention);
   const focusRetention = useInboxFocusRetention<HTMLDivElement>(treeSections);
 
   // Only top-level cards are selectable, so a session nested under its creator
@@ -612,6 +618,7 @@ export function InboxContent({
     const rows: Array<SelectableInboxRow & { sessionId: string }> = [];
     for (const config of TIER_CONFIGS) {
       for (const { root, rootState } of treeSections[config.key]) {
+        if (root.sessionId === withdrawnId) continue;
         rows.push({
           key: root.sessionId,
           sessionId: root.sessionId,
@@ -622,7 +629,7 @@ export function InboxContent({
       }
     }
     return rows;
-  }, [treeSections]);
+  }, [treeSections, withdrawnId]);
 
   const setInboxRowUnread = useCallback(
     async (
@@ -1020,6 +1027,7 @@ export function InboxContent({
                 key={config.key}
                 config={config}
                 groups={treeSections[config.key]}
+                withdrawnId={withdrawnId}
                 isTreeExpanded={trees.isExpanded}
                 onToggleTree={trees.toggle}
                 projectQueueItems={

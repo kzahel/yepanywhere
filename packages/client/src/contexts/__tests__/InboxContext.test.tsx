@@ -27,6 +27,9 @@ import {
   resetVersionQueryForTests,
   VERSION_QUERY_KEY,
 } from "../../lib/versionQuery";
+import { useInboxTreeExpansion } from "../../hooks/useInboxTreeExpansion";
+import { groupInboxSections } from "../../lib/inboxHierarchy";
+import { splitInboxSections } from "../../lib/inboxSections";
 import {
   InboxProvider,
   type InboxResponse,
@@ -985,6 +988,80 @@ describe("InboxProvider", () => {
       expect(
         getClientSummarySnapshotForSource(sourceKey).hiddenInbox,
       ).toBeUndefined();
+    });
+
+    it("settles dismissed attention by the shown view, and by the default one only until it loads", async () => {
+      const asking = emptyInbox({
+        needsAttention: [
+          {
+            ...item("child", "Child"),
+            createdBySessionId: "boss",
+            pendingInputType: "tool-approval",
+          },
+        ],
+        parents: { boss: item("boss", "Boss") },
+      });
+      let hiddenAnswer = Promise.resolve(emptyInbox());
+      let defaultAnswer = emptyInbox();
+      answerByMode((includeHidden) =>
+        includeHidden ? hiddenAnswer : Promise.resolve(defaultAnswer),
+      );
+      setIncludeHidden(true);
+      let current!: ReturnType<typeof useInboxContext>;
+      let trees!: ReturnType<typeof useInboxTreeExpansion>;
+      const Probe = () => {
+        current = useInboxContext();
+        const { inbox, parents, hiddenChildCounts } = current;
+        trees = useInboxTreeExpansion(
+          groupInboxSections({
+            sections: splitInboxSections(inbox),
+            parents,
+            hiddenChildCounts,
+          }),
+          current.settledNeedsAttention,
+        );
+        return null;
+      };
+      render(
+        <InboxProvider>
+          <Probe />
+        </InboxProvider>,
+      );
+      await waitFor(() =>
+        expect(
+          getClientSummarySnapshotForSource(sourceKey).hiddenInbox,
+        ).toBeDefined(),
+      );
+      await act(async () => setIncludeHidden(false));
+      // From here on the default view lists the request, answered or not.
+      defaultAnswer = asking;
+      await act(() => current.refetch());
+      expect(trees.isExpanded("boss")).toBe(true);
+      act(() => trees.toggle("boss"));
+      expect(trees.isExpanded("boss")).toBe(false);
+
+      // Show hidden still has its old rows, which do not answer the request.
+      let settleHidden!: (inbox: InboxResponse) => void;
+      hiddenAnswer = new Promise((resolve) => {
+        settleHidden = resolve;
+      });
+      await act(async () => setIncludeHidden(true));
+      expect(current.includeHidden).toBe(true);
+      expect(current.needsAttention).toEqual([]);
+      await act(async () => settleHidden(asking));
+      await waitFor(() => expect(current.needsAttention).toHaveLength(1));
+      expect(trees.isExpanded("boss")).toBe(false);
+
+      hiddenAnswer = Promise.resolve(emptyInbox());
+      await act(() => current.refetch());
+      expect(current.needsAttention).toEqual([]);
+      expect(
+        ids(selectInboxResponse(getClientSummarySnapshotForSource(sourceKey))),
+      ).toEqual(["child"]);
+      hiddenAnswer = Promise.resolve(asking);
+      await act(() => current.refetch());
+      expect(current.needsAttention).toHaveLength(1);
+      expect(trees.isExpanded("boss")).toBe(true);
     });
 
     it("keeps the default Inbox refreshing while Show hidden is on", async () => {

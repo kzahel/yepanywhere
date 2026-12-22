@@ -135,10 +135,11 @@ them:
 View filters apply to parents as to any row. A parent that does not match is
 not shown, its matching children become top-level, and an idle parent is never
 shown without a listed child. [Inbox visibility](#session-labels-and-inbox-visibility)
-applies too: unless **Show hidden** is on, an `attention-only` parent from
-`parents` is treated the same way while it has no pending input. An
-`active-only` one may head a tree, because it does so only above live work, in
-the sections that visibility allows.
+applies too, by the parent's own state rather than its children's. Unless **Show
+hidden** is on, a parent from `parents` is treated the same way when it is
+`attention-only` without pending input, or `active-only` and idle. An
+`active-only` parent that is itself running, past its tier's cap, still heads
+its tree.
 
 A card with children is the ordinary session card, with its menu, shortcuts
 and selection, plus a strip that counts the children by state and previews an
@@ -151,7 +152,9 @@ opens again when another child asks, when the same child asks for the other type
 (an approval followed by a question), or when it asks again after Inbox showed it
 no longer waiting. Rows carry no request id, so a second approval that directly
 follows the first does not reopen it. A dismissal lasts while the request is
-unresolved, whatever filters or layout hide the child meanwhile. Open trees and
+unresolved, whatever filters or layout hide the child meanwhile. The rows of the
+view on screen decide whether it is; the default view's stand in only until a
+**Show hidden** that was just turned on has loaded. Open trees and
 dismissals last only while Inbox stays open: after a reload or a return to the
 page, an unresolved request opens its tree again.
 
@@ -167,7 +170,10 @@ it there. Two things survive that:
 
 - While a title is being edited in place, its card stays where it is, and moves
   when the rename ends. The rest of Inbox, and the card's own state, keep
-  updating. Changing filters, layout or host ends the hold.
+  updating. Changing filters, layout or host ends the hold. If the session
+  leaves Inbox or becomes a nested child meanwhile, only the title being edited
+  stays: the card cannot be selected, and its outline drops children no longer
+  listed under it.
 - Keyboard focus returns to the same control on the moved card, so **r** and
   **u** still act on that session. If the session is now nested under its
   creator, focus goes to its outline row, or to the strip of a closed tree. The

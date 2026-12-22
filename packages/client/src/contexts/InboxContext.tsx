@@ -206,10 +206,12 @@ interface InboxContextValue {
   /** Sessions requiring immediate user input (tool approval or question) */
   needsAttention: InboxItem[];
   /**
-   * The default view's `needsAttention`. Inbox visibility never hides these, and
-   * it stays loaded while the Show hidden view is still being read.
+   * The rows that tell whether a request is still waiting: `needsAttention`
+   * once the shown view has accepted a snapshot. Until then Show hidden shows
+   * the rows it had when last on, so the default view's stand in; they list the
+   * same requests, since visibility never hides those.
    */
-  defaultNeedsAttention: InboxItem[];
+  settledNeedsAttention: InboxItem[];
   /** Sessions with running processes (no pending input) */
   active: InboxItem[];
   /** Sessions updated in the last 30 minutes */
@@ -534,7 +536,10 @@ export function InboxProvider({
     <InboxContext.Provider
       value={{
         needsAttention: inbox.needsAttention,
-        defaultNeedsAttention: defaultInbox.needsAttention,
+        settledNeedsAttention:
+          includeHidden && !loadedViews.includeHidden
+            ? defaultInbox.needsAttention
+            : inbox.needsAttention,
         active: inbox.active,
         recentActivity: inbox.recentActivity,
         unread8h: inbox.unread8h,

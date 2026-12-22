@@ -26,6 +26,7 @@ const { inbox, api } = vi.hoisted(() => ({
     unread8h: [] as unknown[],
     unread24h: [] as unknown[],
     parents: {} as Record<string, unknown>,
+    hiddenChildCounts: {} as Record<string, number>,
   },
   api: {
     updateSessionMetadata: vi.fn(async (..._args: unknown[]) => ({})),
@@ -35,11 +36,11 @@ const { inbox, api } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/client", () => ({ api }));
+vi.mock("../ui/ConfirmDialog", () => ({ confirmDialog: async () => true }));
 vi.mock("../../contexts/InboxContext", () => ({
   useInboxContext: () => ({
     ...inbox,
-    defaultNeedsAttention: inbox.needsAttention,
-    hiddenChildCounts: {},
+    settledNeedsAttention: inbox.needsAttention,
     loading: false,
     error: null,
     warning: null,
@@ -123,6 +124,7 @@ describe("InboxContent live moves", () => {
     ];
     inbox.recentActivity = [];
     inbox.parents = {};
+    inbox.hiddenChildCounts = {};
   });
 
   afterEach(cleanup);
@@ -176,6 +178,48 @@ describe("InboxContent live moves", () => {
     expect(input.isConnected).toBe(false);
     expect(sectionOf("boss")).toMatch(/^Needs Attention/);
     expect(document.activeElement).toBe(link("boss"));
+  });
+
+  it("keeps a withdrawn session's rename, but not its bulk actions or children", async () => {
+    inbox.hiddenChildCounts = { boss: 4 };
+    const view = render(ui());
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const selected = () =>
+      screen
+        .getAllByRole<HTMLInputElement>("checkbox")
+        .filter((box) => box.checked)
+        .map((box) => box.getAttribute("aria-label"));
+    fireEvent.click(screen.getByRole("button", { name: "Select tier" }));
+    expect(selected()).toEqual(["Select Title other", "Select Title boss"]);
+    const input = startRename("boss");
+    fireEvent.change(input, { target: { value: "Half a ti" } });
+
+    const childRow = () =>
+      document.querySelector('[data-inbox-tree-child="child"]');
+    expect(childRow()).toBeTruthy();
+    // Its child goes first, then the session itself.
+    inbox.active = inbox.active.slice(0, 2);
+    view.rerender(ui());
+    expect(childRow()).toBeNull();
+    expect(screen.queryByText(/not shown in Inbox/)).toBeNull();
+    expect(selected()).toHaveLength(2);
+    inbox.active = inbox.active.slice(0, 1);
+    view.rerender(ui());
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Half a ti");
+    expect(selected()).toEqual(["Select Title other"]);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+
+    // The tier's toggle counts the other card alone, and marks only it.
+    fireEvent.click(screen.getByRole("button", { name: "Deselect tier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select tier" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    });
+    expect(api.updateSessionMetadata.mock.calls).toEqual([
+      ["other", { archived: true }],
+    ]);
   });
 
   it("does not hold a card for another view, or after its rename is cancelled", () => {

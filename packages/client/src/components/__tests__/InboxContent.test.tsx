@@ -78,8 +78,8 @@ const {
   },
   inboxState: {
     needsAttention: [] as Array<Record<string, unknown>>,
-    /** The default view's, when it differs from the shown one. */
-    defaultNeedsAttention: null as Array<Record<string, unknown>> | null,
+    /** What settles dismissals, when it is not the shown view yet. */
+    settledNeedsAttention: null as Array<Record<string, unknown>> | null,
     active: [] as Array<Record<string, unknown>>,
     recentActivity: [] as Array<Record<string, unknown>>,
     unread8h: [] as Array<Record<string, unknown>>,
@@ -125,8 +125,8 @@ vi.mock("../ui/ConfirmDialog", () => ({
 vi.mock("../../contexts/InboxContext", () => ({
   useInboxContext: () => ({
     ...inboxState,
-    defaultNeedsAttention:
-      inboxState.defaultNeedsAttention ?? inboxState.needsAttention,
+    settledNeedsAttention:
+      inboxState.settledNeedsAttention ?? inboxState.needsAttention,
     inbox: {
       needsAttention: inboxState.needsAttention,
       active: inboxState.active,
@@ -355,7 +355,7 @@ describe("InboxContent", () => {
     invalidateLocalStorageValues();
     setCurrentClientSummarySourceKey(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
     inboxState.needsAttention = [];
-    inboxState.defaultNeedsAttention = null;
+    inboxState.settledNeedsAttention = null;
     inboxState.active = [];
     inboxState.recentActivity = [];
     inboxState.unread8h = [];
@@ -1134,9 +1134,9 @@ describe("InboxContent", () => {
       fireEvent.click(radio("inboxLayoutGrouped"));
       expect(children()).toEqual([]);
 
-      // Show hidden starts from an empty view of its own.
+      // Show hidden starts from the rows it had when last on.
       const asking = inboxState.needsAttention;
-      inboxState.defaultNeedsAttention = asking;
+      inboxState.settledNeedsAttention = asking;
       inboxState.needsAttention = [];
       inboxState.includeHidden = true;
       rerenderInbox(view);
@@ -1145,7 +1145,7 @@ describe("InboxContent", () => {
       expect(children()).toEqual([]);
 
       // An approval that turns straight into a question is a new request.
-      inboxState.defaultNeedsAttention = null;
+      inboxState.settledNeedsAttention = null;
       inboxState.needsAttention = [
         row("one", "boss", { pendingInputType: "user-question" }),
       ];
@@ -1215,15 +1215,25 @@ describe("InboxContent", () => {
       rerenderInbox(view);
       expect(topLevel()).toEqual(["session-boss"]);
 
-      // Active only covers the sections live work puts a tree in, not others.
+      // Hide when done: a running child does not bring an idle creator back.
       inboxState.includeHidden = false;
-      parent({ inboxVisibility: "active-only" });
-      rerenderInbox(view);
-      expect(topLevel()).toEqual(["session-boss"]);
-      inboxState.active = [];
-      inboxState.recentActivity = [row("child", "boss")];
+      parent({ inboxVisibility: "active-only", activity: "idle" });
       rerenderInbox(view);
       expect(topLevel()).toEqual(["session-child"]);
+      inboxState.includeHidden = true;
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-boss"]);
+      // One still working, but past its tier's cap, is not done.
+      inboxState.includeHidden = false;
+      for (const own of [
+        inTurn,
+        { ...inTurn, providerPhase: { phase: "background" } },
+        approval,
+      ]) {
+        parent({ inboxVisibility: "active-only", ...own });
+        rerenderInbox(view);
+        expect(topLevel()).toEqual(["session-boss"]);
+      }
     });
 
     it("filters parents like any row and shows none without its children", () => {

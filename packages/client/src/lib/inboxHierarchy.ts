@@ -70,6 +70,8 @@ export interface InboxTreeGroup<T> {
   childCounts: Readonly<Record<InboxChildStatus, number>>;
   /** Created children anywhere in the tree that Inbox does not list. */
   hiddenChildCount: number;
+  /** Draw the tree card even without children; see `useInboxRenameHold`. */
+  keepTreeCard?: boolean;
 }
 
 export type InboxTreeSections<T> = Record<InboxSection, InboxTreeGroup<T>[]>;
@@ -84,7 +86,9 @@ export function isLiveInboxSection(section: InboxSection | null): boolean {
 }
 
 /** The live section a session's own fields put it in, whatever tier lists it. */
-function liveSectionOf(item: InboxHierarchyItem): InboxSection | null {
+export function liveSectionOf(
+  item: Omit<InboxHierarchyItem, "sessionId" | "createdBySessionId">,
+): InboxSection | null {
   if (item.pendingInputType) return "needsAttention";
   if (item.providerPhase)
     return item.providerPhase.phase === "background" ? "background" : "active";
@@ -121,6 +125,26 @@ type MutableGroup<T> = InboxTreeGroup<T> & {
   childCounts: Record<InboxChildStatus, number>;
 };
 
+const noChildren = () => ({
+  children: [],
+  childCounts: {
+    attention: 0,
+    generating: 0,
+    waiting: 0,
+    queued: 0,
+    background: 0,
+    recent: 0,
+    unread: 0,
+  },
+  hiddenChildCount: 0,
+});
+
+export function withoutChildren<T>(
+  group: InboxTreeGroup<T>,
+): InboxTreeGroup<T> {
+  return { ...group, ...noChildren() };
+}
+
 function createGroup<T extends InboxHierarchyItem>(
   root: T,
   rootSection: InboxSection | null,
@@ -133,17 +157,7 @@ function createGroup<T extends InboxHierarchyItem>(
       ? rootSection
       : (liveSectionOf(root) ?? rootSection),
     section,
-    children: [],
-    childCounts: {
-      attention: 0,
-      generating: 0,
-      waiting: 0,
-      queued: 0,
-      background: 0,
-      recent: 0,
-      unread: 0,
-    },
-    hiddenChildCount: 0,
+    ...noChildren(),
   };
 }
 

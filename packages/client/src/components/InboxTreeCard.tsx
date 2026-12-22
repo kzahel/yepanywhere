@@ -252,7 +252,7 @@ export function InboxTreeCard({
   const drawerId = useId();
   const { root, rootSection, rootState, children, hiddenChildCount } = group;
   const rowAttributes = { "data-session-id": root.sessionId };
-  if (children.length === 0) {
+  if (children.length === 0 && !group.keepTreeCard) {
     return (
       <InboxSessionRow
         {...row}
@@ -283,33 +283,35 @@ export function InboxTreeCard({
           titleContent={<RootTitle group={group} />}
         />
       </ul>
-      <div className={styles.strip}>
-        <ButtonBase
-          className={styles.toggle}
-          data-inbox-tree-toggle={root.sessionId}
-          aria-expanded={expanded}
-          aria-controls={expanded ? drawerId : undefined}
-          onClick={() => onToggleExpanded(root.sessionId)}
-        >
-          <svg
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-            className={`${styles.chevron} ${expanded ? styles.chevronExpanded : ""}`}
+      {children.length > 0 && (
+        <div className={styles.strip}>
+          <ButtonBase
+            className={styles.toggle}
+            data-inbox-tree-toggle={root.sessionId}
+            aria-expanded={expanded}
+            aria-controls={expanded ? drawerId : undefined}
+            onClick={() => onToggleExpanded(root.sessionId)}
           >
-            <path d="m4 2 4 4-4 4" />
-          </svg>
-          <span className={styles.srOnly}>
-            {t("inboxChildrenOf", { title: itemTitle(root) })}
-          </span>
-          <ChildrenSummary group={group} />
-          {hiddenChildCount > 0 && (
-            <span className={styles.hiddenCount}>
-              {t("inboxChildrenHidden", { count: hiddenChildCount })}
+            <svg
+              viewBox="0 0 12 12"
+              aria-hidden="true"
+              className={`${styles.chevron} ${expanded ? styles.chevronExpanded : ""}`}
+            >
+              <path d="m4 2 4 4-4 4" />
+            </svg>
+            <span className={styles.srOnly}>
+              {t("inboxChildrenOf", { title: itemTitle(root) })}
             </span>
-          )}
-        </ButtonBase>
-      </div>
-      {expanded && (
+            <ChildrenSummary group={group} />
+            {hiddenChildCount > 0 && (
+              <span className={styles.hiddenCount}>
+                {t("inboxChildrenHidden", { count: hiddenChildCount })}
+              </span>
+            )}
+          </ButtonBase>
+        </div>
+      )}
+      {expanded && children.length > 0 && (
         <div id={drawerId} className={styles.drawer}>
           <ul className={styles.outline}>
             {children.map((child) => (

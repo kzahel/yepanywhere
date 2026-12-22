@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { InboxItem } from "../api/inbox";
-import type { InboxTreeGroup, InboxTreeSections } from "../lib/inboxHierarchy";
+import {
+  type InboxTreeGroup,
+  type InboxTreeSections,
+  withoutChildren,
+} from "../lib/inboxHierarchy";
 import type { InboxSection } from "../lib/inboxSections";
 
 type Group = InboxTreeGroup<InboxItem>;
@@ -24,28 +28,28 @@ function findPlacement(
   return null;
 }
 
+const isTreeCard = (group: Group) =>
+  group.children.length > 0 || !!group.keepTreeCard;
+
 /**
- * `sections` with one card kept where it was. The card must also keep or lack
- * its children as before: gaining the first or losing the last one rebuilds it.
+ * `sections` with one card kept where it was, showing live rows only. It also
+ * stays a tree card, or a plain one, since changing between them rebuilds it.
  */
-function holdPlacement(sections: Sections, held: Placement): Sections {
+function holdPlacement(
+  sections: Sections,
+  held: Placement,
+  current: Placement | null,
+): Sections {
+  const asTree = isTreeCard(held.group);
+  if (current?.section === held.section && isTreeCard(current.group) === asTree)
+    return sections;
+  const group = asTree
+    ? {
+        ...(current?.group ?? withoutChildren(held.group)),
+        keepTreeCard: true,
+      }
+    : withoutChildren(current?.group ?? held.group);
   const sessionId = held.group.root.sessionId;
-  const current = findPlacement(sections, sessionId);
-  const sameShape =
-    current &&
-    current.group.children.length > 0 === held.group.children.length > 0;
-  if (sameShape && current.section === held.section) return sections;
-  let group = held.group;
-  if (current) {
-    group = sameShape
-      ? current.group
-      : {
-          ...current.group,
-          children: held.group.children,
-          childCounts: held.group.childCounts,
-          hiddenChildCount: held.group.hiddenChildCount,
-        };
-  }
   const result = { ...sections };
   if (current)
     result[current.section] = result[current.section].filter(
@@ -62,14 +66,22 @@ function holdPlacement(sections: Sections, held: Placement): Sections {
  * moves a card between sections remounts it, which would drop the typed title
  * and focus, so the move waits until the rename ends. The hold covers live
  * updates only: another `view` (host, layout or filters) shows its own rows.
+ *
+ * `withdrawnId` names the held card when Inbox no longer lists it as one. Only
+ * its rename is kept, so nothing else may act on it.
  */
 export function useInboxRenameHold(sections: Sections, view: string) {
   const [held, setHeld] = useState<(Placement & { view: string }) | null>(null);
   const holding = held?.view === view ? held : null;
-  const shown = useMemo(
-    () => (holding ? holdPlacement(sections, holding) : sections),
-    [sections, holding],
-  );
+  const { shown, withdrawnId } = useMemo(() => {
+    if (!holding) return { shown: sections, withdrawnId: null };
+    const { sessionId } = holding.group.root;
+    const current = findPlacement(sections, sessionId);
+    return {
+      shown: holdPlacement(sections, holding, current),
+      withdrawnId: current ? null : sessionId,
+    };
+  }, [sections, holding]);
   const latest = useRef({ shown, view });
   latest.current = { shown, view };
 
@@ -87,5 +99,10 @@ export function useInboxRenameHold(sections: Sections, view: string) {
     [],
   );
 
-  return { sections: shown, holding: holding !== null, onRenamingChange };
+  return {
+    sections: shown,
+    holding: holding !== null,
+    withdrawnId,
+    onRenamingChange,
+  };
 }
