@@ -31,7 +31,8 @@ afterEach(async () => {
 
 async function fixture(
   compactions: number,
-  shape?: "branch" | "retry" | "crossing-tool" | "route",
+  shape?: "branch" | "retry" | "crossing-tool" | "route" | "summary",
+  firstImageBytes = 0,
 ) {
   root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "pi-history-")));
   const cwd = join(root, "project");
@@ -57,12 +58,31 @@ async function fixture(
     leaf = id;
   };
   const user = (id: string) =>
-    add(id, "message", { message: { role: "user", content: id } });
+    add(id, "message", {
+      message: {
+        role: "user",
+        content:
+          id === "u0" && firstImageBytes > 0
+            ? [
+                { type: "text", text: "Fix this screenshot" },
+                {
+                  type: "image",
+                  data: "a".repeat(firstImageBytes),
+                  mimeType: "image/png",
+                },
+              ]
+            : id,
+      },
+    });
   const assistant = (id: string) =>
     add(id, "message", {
       message: {
         role: "assistant",
         yaMessageId: `ya-${id}`,
+        ...(shape !== "summary" ? { provider: "local", model: "vision" } : {}),
+        ...(shape === "summary" && id === `a${compactions}`
+          ? { usage: { totalTokens: 1_300, output: 80, cacheRead: 300 } }
+          : {}),
         content: [{ type: "text", text: "Visible reply" }],
       },
     });
@@ -97,6 +117,11 @@ async function fixture(
   add("model", "model_change", { provider: "local", modelId: "vision" });
   for (let i = 0; i <= compactions; i++) {
     user(`u${i}`);
+    if (shape === "summary" && i === compactions - 2)
+      add("switched", "model_change", {
+        provider: "local",
+        modelId: "vision-next",
+      });
     if (shape === "route") {
       add(`meta-${i}`, "custom", {
         customType: "fixture-padding",
@@ -136,6 +161,7 @@ async function fixture(
     user("replacement");
     assistant("new");
   }
+  if (shape === "summary") user("pending");
   await fs.writeFile(file, lines.join("\n") + "\n");
   reader = new PiSessionReader({ sessionsDir, projectPath: cwd });
   const projectId = toUrlProjectId(cwd);
@@ -377,4 +403,179 @@ it("answers detail route pagination, turn narrowing and catch-up with Pi IDs", a
   );
   const stale = await route("?beforeMessageId=gone");
   expect(stale.messages).toEqual([]);
+});
+
+function summaryFields(session: LoadedSession | null) {
+  return {
+    model: session?.summary.model,
+    title: session?.summary.title,
+    contextUsage: session?.summary.contextUsage,
+  };
+}
+
+it.each([0, 90 * 1024, 300 * 1024])(
+  "keeps current summary fields on tail, catch-up and older pages with a %s-byte first image",
+  async (firstImageBytes) => {
+    const fx = await fixture(5, "summary", firstImageBytes);
+    const baseline = new PiSessionReader({ sessionsDir: fx.sessionsDir });
+    const full = await baseline.getSession(sessionId, fx.projectId);
+    baseline.close();
+    expect(summaryFields(full)).toMatchObject({
+      model: "local/vision-next",
+      title: firstImageBytes ? "Fix this screenshot" : "u0",
+      contextUsage: {
+        inputTokens: 1300,
+        outputTokens: 80,
+        cacheReadTokens: 300,
+      },
+    });
+    const bounded = firstImageBytes <= 90 * 1024;
+    const tail = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      undefined,
+      { tailTurns: 1 },
+    );
+    expect(messages(tail)).toEqual(messages(full).slice(-1));
+    expect(summaryFields(tail)).toEqual(summaryFields(full));
+    expect(tail?.projectionTotals?.messages === messages(full).length).toBe(
+      !bounded,
+    );
+    const catchUp = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      "pending",
+      { tailCompactions: 2 },
+    );
+    expect(messages(catchUp)).toEqual([]);
+    expect(catchUp?.afterAnchor).toBe("found");
+    expect(summaryFields(catchUp)).toEqual(summaryFields(full));
+    const older = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      undefined,
+      {
+        tailCompactions: 2,
+        beforeMessageId: "pending",
+      },
+    );
+    expect(messages(older)).toEqual(
+      sliceAtCompactBoundaries(messages(full), 2, "pending").messages,
+    );
+    expect(summaryFields(older)).toEqual(summaryFields(full));
+
+    await fs.appendFile(
+      fx.file,
+      [
+        {
+          type: "compaction",
+          id: "reset",
+          parentId: "pending",
+          summary: "Context reset",
+          tokensBefore: 1000,
+          timestamp: at,
+        },
+        {
+          type: "message",
+          id: "post-reset",
+          parentId: "reset",
+          message: { role: "user", content: "New prompt" },
+          timestamp: at,
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
+    );
+    const reset = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      undefined,
+      { tailTurns: 1 },
+    );
+    expect(summaryFields(reset)).toEqual({
+      ...summaryFields(full),
+      contextUsage: undefined,
+    });
+  },
+);
+
+it("uses complete branch evidence when the model lies beyond the bounded record scan", async () => {
+  const fx = await fixture(5, "summary");
+  const lines = (await fs.readFile(fx.file, "utf8")).trimEnd().split("\n");
+  let parentId = "pending";
+  for (let index = 0; index < 8192; index++) {
+    const id = `metadata-${index}`;
+    lines.push(
+      JSON.stringify({
+        type: "custom",
+        id,
+        parentId,
+        customType: "fixture",
+        timestamp: at,
+      }),
+    );
+    parentId = id;
+  }
+  lines.push(
+    JSON.stringify({
+      type: "message",
+      id: "penultimate",
+      parentId,
+      message: { role: "user", content: "One more turn" },
+      timestamp: at,
+    }),
+    JSON.stringify({
+      type: "message",
+      id: "penultimate-reply",
+      parentId: "penultimate",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Answer" }],
+        usage: { totalTokens: 42 },
+      },
+      timestamp: at,
+    }),
+    JSON.stringify({
+      type: "message",
+      id: "late",
+      parentId: "penultimate-reply",
+      message: { role: "user", content: "Late prompt" },
+      timestamp: at,
+    }),
+  );
+  await fs.writeFile(fx.file, lines.join("\n") + "\n");
+  const tail = await fx.reader.getSession(sessionId, fx.projectId, undefined, {
+    tailTurns: 1,
+  });
+  expect(tail?.summary.model).toBe("local/vision-next");
+  expect(tail?.summary.contextUsage?.inputTokens).toBe(42);
+  expect(tail?.projectionTotals?.messages).toBeGreaterThan(1);
+  expect(messages(tail).map((message) => message.uuid)).toEqual(["late"]);
+});
+
+it("uses the newest saved assistant model after an older explicit selection", async () => {
+  const fx = await fixture(5, "summary");
+  await fs.appendFile(
+    fx.file,
+    JSON.stringify({
+      type: "message",
+      id: "served",
+      parentId: "pending",
+      timestamp: at,
+      message: {
+        role: "assistant",
+        provider: "local",
+        model: "served-model",
+        content: [{ type: "text", text: "Completed" }],
+        usage: { totalTokens: 42 },
+      },
+    }) + "\n",
+  );
+  const tail = await fx.reader.getSession(sessionId, fx.projectId, undefined, {
+    tailTurns: 1,
+  });
+  const full = await fx.reader.getSession(sessionId, fx.projectId);
+  expect(tail?.summary.model).toBe("local/served-model");
+  expect(summaryFields(tail)).toEqual(summaryFields(full));
+  expect(messages(tail)).toEqual(messages(full).slice(-2));
 });

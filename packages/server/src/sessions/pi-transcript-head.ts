@@ -1,19 +1,20 @@
 import { open } from "node:fs/promises";
 import type { PiSessionEntry } from "@yep-anywhere/shared/pi-schema";
-import { piEntry, piModelFromPath, piPromptTitle } from "./pi-transcript.js";
+import { piEntry, piPromptTitle } from "./pi-transcript.js";
 
 export const PI_HEAD_BYTES = 64 * 1024;
 
 export async function readPiTranscriptHead(
   filePath: string,
   signal?: AbortSignal,
+  maxBytes = PI_HEAD_BYTES,
 ) {
   signal?.throwIfAborted();
   const file = await open(filePath, "r").catch(() => undefined);
   if (!file) return;
   try {
     const { size } = await file.stat();
-    const buffer = Buffer.alloc(Math.min(size, PI_HEAD_BYTES));
+    const buffer = Buffer.alloc(Math.min(size, maxBytes));
     let filled = 0;
     while (filled < buffer.length) {
       signal?.throwIfAborted();
@@ -35,7 +36,6 @@ export async function readPiTranscriptHead(
       .split("\n");
     let header: Extract<PiSessionEntry, { type: "session" }> | undefined;
     let title: string | null | undefined;
-    const modelEntries: PiSessionEntry[] = [];
     for (const line of lines) {
       let value: unknown;
       try {
@@ -48,11 +48,6 @@ export async function readPiTranscriptHead(
         header ??= candidate;
       const entry = piEntry(value);
       if (!entry) continue;
-      if (
-        entry.type === "model_change" ||
-        (entry.type === "message" && entry.message?.role === "assistant")
-      )
-        modelEntries.push(entry);
       if (
         title === undefined &&
         entry.type === "message" &&
@@ -71,7 +66,6 @@ export async function readPiTranscriptHead(
     return {
       cwd: header.cwd,
       createdAt: header.timestamp,
-      model: piModelFromPath(modelEntries),
       title,
     };
   } finally {

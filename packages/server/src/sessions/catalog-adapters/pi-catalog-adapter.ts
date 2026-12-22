@@ -1,15 +1,20 @@
 import { readdir, realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { PI_SESSIONS_DIR } from "../../projects/paths.js";
 import {
   SESSION_CATALOG_TITLE_MAX_LENGTH,
   type NativeSessionCatalogAdapter,
   type SessionCatalogAdapterScan,
   type SessionCatalogRow,
+  type SessionCatalogRowKey,
   type SessionCatalogScanContext,
 } from "../catalog-types.js";
 import { readPiTranscriptHead } from "../pi-transcript-head.js";
-import { buildCatalogRow, fileSourceVersion, isWithinScanMode } from "./row.js";
+import {
+  buildCatalogRow,
+  catalogFileVersion,
+  isWithinScanMode,
+} from "./row.js";
 
 /** Pi flattens cwd into the directory name, so catalog identity comes from the header. */
 export interface PiCatalogAdapterOptions {
@@ -43,107 +48,144 @@ function createdAtMsFromFilename(filename: string): number | undefined {
 export class PiSessionCatalogAdapter implements NativeSessionCatalogAdapter {
   readonly catalogFamily = "pi" as const;
   readonly storeKey: string;
-  private readonly sessionsDir: string;
+  constructor(
+    options: PiCatalogAdapterOptions = {},
+    private readonly changed?: ReadonlyMap<
+      string,
+      Readonly<SessionCatalogRow> | undefined
+    >,
+  ) {
+    this.storeKey = options.sessionsDir ?? PI_SESSIONS_DIR;
+  }
 
-  constructor(options: PiCatalogAdapterOptions = {}) {
-    this.sessionsDir = options.sessionsDir ?? PI_SESSIONS_DIR;
-    this.storeKey = this.sessionsDir;
+  forChangedPaths(
+    paths: ReadonlySet<string>,
+    previousRows: readonly Readonly<SessionCatalogRow>[] = [],
+  ): PiSessionCatalogAdapter {
+    const previous = new Map<string, Readonly<SessionCatalogRow>>();
+    for (const row of previousRows)
+      if (
+        row.catalogFamily === "pi" &&
+        row.storeKey === this.storeKey &&
+        row.location.kind === "file"
+      )
+        previous.set(row.location.path, row);
+    const changed = new Map<string, Readonly<SessionCatalogRow> | undefined>();
+    for (const path of paths) {
+      const child = relative(this.storeKey, path);
+      if (isAbsolute(child) || child === ".." || child.startsWith(`..${sep}`))
+        continue;
+      const parts = child.split(sep);
+      // The store and its project directories can be renamed or removed as a unit.
+      if (parts.length === 1) return this;
+      if (parts.length === 2 && parts[1]?.endsWith(".jsonl"))
+        changed.set(path, previous.get(path));
+    }
+    return new PiSessionCatalogAdapter({ sessionsDir: this.storeKey }, changed);
   }
 
   async scan(
     context: SessionCatalogScanContext,
   ): Promise<SessionCatalogAdapterScan> {
     const rows: SessionCatalogRow[] = [];
-    let cwdDirsVisited = 0;
-    let transcriptsSeen = 0;
-    let headersRead = 0;
-    let skippedByMode = 0;
-    let newestMs = 0;
-
-    let cwdEntries: string[];
-    try {
-      cwdEntries = await readdir(this.sessionsDir);
-    } catch {
-      return { sourceVersion: "absent", rows: [], metrics: {} };
-    }
-
-    const nativeStorageScope = await realpath(this.sessionsDir);
+    const removed: SessionCatalogRowKey[] = [];
+    const metrics = {
+      cwdDirsVisited: 0,
+      transcriptsSeen: 0,
+      headersRead: 0,
+      skippedByMode: 0,
+      rows: 0,
+    };
+    const scope = await realpath(this.storeKey).catch(() => undefined);
     context.signal.throwIfAborted();
-    for (const encoded of cwdEntries) {
+    if (!scope) return { sourceVersion: "absent", rows, metrics };
+
+    const paths =
+      this.changed?.keys() ?? this.transcriptPaths(context.signal, metrics);
+    for await (const path of paths) {
       context.signal.throwIfAborted();
-      const cwdDir = join(this.sessionsDir, encoded);
-      let files: string[];
-      try {
-        files = await readdir(cwdDir);
-      } catch {
-        continue; // a stray file at the store root
-      }
-      cwdDirsVisited += 1;
-
-      for (const file of files) {
-        context.signal.throwIfAborted();
-        if (!file.endsWith(".jsonl")) continue;
-        const sessionId = sessionIdFromFilename(file);
-        if (!sessionId) continue;
-        transcriptsSeen += 1;
-
-        const filePath = join(cwdDir, file);
-        let mtimeMs: number;
-        let size: number;
-        try {
-          const stats = await stat(filePath);
-          mtimeMs = stats.mtimeMs;
-          size = stats.size;
-        } catch {
-          continue; // vanished between readdir and stat
-        }
-        if (!isWithinScanMode(context.mode, mtimeMs)) {
-          skippedByMode += 1;
-          continue;
-        }
-
-        const head = await readPiTranscriptHead(filePath, context.signal).catch(
-          () => undefined,
-        );
-        context.signal.throwIfAborted();
-        headersRead += 1;
-        if (!head) continue;
-        const created = Date.parse(head.createdAt);
-        newestMs = Math.max(newestMs, mtimeMs);
-
-        rows.push({
-          ...buildCatalogRow({
-            catalogFamily: this.catalogFamily,
+      const filename = basename(path);
+      const sessionId = sessionIdFromFilename(filename);
+      if (!sessionId) continue;
+      metrics.transcriptsSeen++;
+      const previous = this.changed?.get(path);
+      const stats = await stat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" && previous)
+          removed.push({
+            catalogFamily: "pi",
             storeKey: this.storeKey,
             sessionId,
-            projectPath: head.cwd,
-            updatedAtMs: mtimeMs,
-            createdAtMs: Number.isFinite(created)
-              ? created
-              : createdAtMsFromFilename(file),
-            title:
-              head.title?.slice(0, SESSION_CATALOG_TITLE_MAX_LENGTH) ??
-              head.title,
-            fidelity: head.title === undefined ? "identity" : "head",
-            sourceVersion: fileSourceVersion(mtimeMs, size),
-            location: { kind: "file", path: filePath },
-          }),
-          nativeStorageScope,
-          provider: "pi",
-        });
+          });
+        return undefined;
+      });
+      if (!stats?.isFile()) continue;
+      if (!isWithinScanMode(context.mode, stats.mtimeMs)) {
+        metrics.skippedByMode++;
+        continue;
       }
+      const sourceVersion = catalogFileVersion(stats);
+      if (previous?.sourceVersion === sourceVersion) continue;
+      const head = await readPiTranscriptHead(path, context.signal).catch(
+        () => undefined,
+      );
+      context.signal.throwIfAborted();
+      metrics.headersRead++;
+      if (!head) continue;
+      const after = await stat(path).catch(() => undefined);
+      if (!after || sourceVersion !== catalogFileVersion(after)) {
+        // A later watch event will revisit bytes that changed during this read.
+        continue;
+      }
+      const created = Date.parse(head.createdAt);
+      rows.push({
+        ...buildCatalogRow({
+          catalogFamily: this.catalogFamily,
+          storeKey: this.storeKey,
+          sessionId,
+          projectPath: head.cwd,
+          updatedAtMs: stats.mtimeMs,
+          createdAtMs: Number.isFinite(created)
+            ? created
+            : createdAtMsFromFilename(filename),
+          title:
+            head.title?.slice(0, SESSION_CATALOG_TITLE_MAX_LENGTH) ??
+            head.title,
+          fidelity: head.title === undefined ? "identity" : "head",
+          sourceVersion,
+          location: { kind: "file", path },
+        }),
+        nativeStorageScope: scope,
+        provider: "pi",
+      });
     }
-
+    metrics.rows = rows.length;
+    const upserts = new Set(rows.map((row) => row.sessionId));
     return {
-      sourceVersion: `${cwdDirsVisited}:${rows.length}:${Math.trunc(newestMs)}`,
+      sourceVersion: String(context.targetGeneration),
       rows,
-      metrics: {
-        cwdDirsVisited,
-        transcriptsSeen,
-        headersRead,
-        skippedByMode,
-        rows: rows.length,
-      },
+      metrics,
+      ...(this.changed
+        ? {
+            partial: true,
+            removed: removed.filter((row) => !upserts.has(row.sessionId)),
+          }
+        : {}),
     };
+  }
+
+  private async *transcriptPaths(
+    signal: AbortSignal,
+    metrics: { cwdDirsVisited: number },
+  ): AsyncGenerator<string> {
+    const dirs = await readdir(this.storeKey).catch(() => []);
+    for (const encoded of dirs) {
+      signal.throwIfAborted();
+      const cwdDir = join(this.storeKey, encoded);
+      const files = await readdir(cwdDir).catch(() => undefined);
+      if (!files) continue;
+      metrics.cwdDirsVisited++;
+      for (const file of files)
+        if (file.endsWith(".jsonl")) yield join(cwdDir, file);
+    }
   }
 }

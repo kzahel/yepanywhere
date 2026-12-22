@@ -73,19 +73,80 @@ export function piPromptTitle(content: unknown): string | null {
   return piContentText(content).trim().split("\n")[0]?.trim() || null;
 }
 
+export function piModelFromEntry(entry: PiSessionEntry): string | undefined {
+  if (entry.type === "model_change" && entry.modelId)
+    return entry.provider
+      ? `${entry.provider}/${entry.modelId}`
+      : entry.modelId;
+  const message = entry.type === "message" ? entry.message : undefined;
+  if (message?.role === "assistant") return piAssistantModel(message);
+}
+
+function piAssistantModel(message: PiAssistant): string | undefined {
+  if (message.model)
+    return message.provider
+      ? `${message.provider}/${message.model}`
+      : message.model;
+}
+
 export function piModelFromPath(
   path: readonly PiSessionEntry[],
 ): string | null {
-  let latestAssistant: string | null = null;
-  for (let i = path.length - 1; i >= 0; i--) {
-    const node = path[i];
-    if (node?.type === "model_change" && node.modelId)
-      return node.provider ? `${node.provider}/${node.modelId}` : node.modelId;
-    const m = node?.type === "message" ? node.message : undefined;
-    if (!latestAssistant && m?.role === "assistant" && m.model)
-      latestAssistant = m.provider ? `${m.provider}/${m.model}` : m.model;
+  for (let index = path.length - 1; index >= 0; index--) {
+    const model = piModelFromEntry(path[index]!);
+    if (model) return model;
   }
-  return latestAssistant;
+  return null;
+}
+
+export interface PiUsageEvidence {
+  model?: string;
+  inputTokens: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/** Null settles usage at a compaction. Undefined leaves the older search open. */
+export function piUsageFromEntry(
+  entry: PiSessionEntry,
+): PiUsageEvidence | null | undefined {
+  if (entry.type === "compaction") return null;
+  const message = entry.type === "message" ? entry.message : undefined;
+  if (
+    message?.role !== "assistant" ||
+    !message.usage ||
+    message.stopReason === "error" ||
+    message.stopReason === "aborted"
+  )
+    return;
+  const {
+    input = 0,
+    output = 0,
+    cacheRead = 0,
+    cacheWrite = 0,
+    totalTokens,
+  } = message.usage;
+  // Pi seeds its live estimate from the last usable request's total.
+  const inputTokens = totalTokens || input + output + cacheRead + cacheWrite;
+  if (Number.isFinite(inputTokens) && inputTokens > 0)
+    return {
+      model: piAssistantModel(message),
+      inputTokens,
+      output,
+      cacheRead,
+      cacheWrite,
+    };
+}
+
+export function piUsageFromPath(
+  path: readonly PiSessionEntry[],
+): PiUsageEvidence | null {
+  for (let index = path.length - 1; index >= 0; index--) {
+    const usage = piUsageFromEntry(path[index]!);
+    if (usage !== undefined) return usage;
+  }
+  return null;
 }
 
 export function piAssistantExtraText(message: PiAssistant) {

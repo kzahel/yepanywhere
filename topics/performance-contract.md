@@ -80,8 +80,10 @@ Tier-1 guarantees distinguish three acquisition states:
    Pi qualifies bounded tail opens, turn selection, recent-anchor catch-up
    and same-version older pages on verifiable linear stretches. A catch-up
    reads through the anchor's preceding user turn or compaction to reconstruct
-   tool state. Byte cuts preserve an older cursor even when fewer compactions
-   fit. This history qualification uses deterministic work counts.
+   tool state. Model and context usage can extend that walk within its existing
+   budget. Byte cuts preserve an older cursor even when fewer compactions fit.
+   Known Pi file changes publish point catalog updates with zero unrelated
+   header reads. This history qualification uses deterministic work counts.
 2. **Cold index or genuinely unseen history (permitted one-time build):** the
    first read of an unseen Claude file streams once to build its durable index;
    a cold-process open of an unmemoized Codex rollout with fewer than the
@@ -102,7 +104,8 @@ Tier-1 guarantees distinguish three acquisition states:
      Codex rollouts (streamed line-by-line, still `O(history)`).
    - Pi transcripts at or below 256 KiB, stale or unobserved page anchors,
      layouts with branch jumps, effort retries, unresolved tool dependencies
-     or no safe boundary inside the page budget, and rewind projections.
+     or no safe boundary inside the page budget, unresolved model, usage or
+     title evidence within the bounded reads, and rewind projections.
      A Pi preview may return unknown after 4 MiB and has no complete fallback.
 
 Every permitted exceptional or complete read must carry an explicit acquisition

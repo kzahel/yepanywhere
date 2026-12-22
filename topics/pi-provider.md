@@ -101,8 +101,17 @@ header supplies cwd and creation time, and the first saved user prompt
 supplies the title. A title settled within that prefix, including a complete
 session with no prompt, earns head fidelity. A prompt beyond the prefix
 leaves the row at identity fidelity. Sidebar snapshots and v0 session lists
-both use these rows. Bounded detail uses the visible model evidence and the
-head model as a fallback.
+both use these rows. A known transcript append, arrival or removal refreshes
+only the affected file paths. A store or project-directory change can require
+a store scan.
+
+Detail reports the latest saved model change or assistant model on the active
+branch. It can inspect records before the returned page to establish that model
+and the latest usable usage after compaction. Older pages reuse the current
+summary for the same file version. When the catalog prefix cannot settle the
+title, detail tries a prefix of up to 256 KiB so a prompt with an inline image
+can still supply its text. If those reads cannot establish the summary, detail
+uses the complete active branch.
 
 In-session content search is available when the server advertises bounded
 Pi turn search. It walks saved user and assistant prose in resumable native

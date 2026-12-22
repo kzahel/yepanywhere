@@ -88,6 +88,10 @@ export interface NativeSessionCatalogAdapter {
   storeKey: string;
   /** Optional path ownership predicate when a store depends on sibling files (e.g. summaries DB). */
   ownsPath?(path: string): boolean;
+  forChangedPaths?(
+    paths: ReadonlySet<string>,
+    previousRows: readonly Readonly<SessionCatalogRow>[],
+  ): NativeSessionCatalogAdapter;
   scan(context: SessionCatalogScanContext): Promise<SessionCatalogAdapterScan>;
 }
 

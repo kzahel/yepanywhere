@@ -8,6 +8,9 @@ import {
   parsePiLine,
   piAssistantExcerpt,
   piContentText,
+  piModelFromEntry,
+  piUsageFromEntry,
+  type PiUsageEvidence,
 } from "./pi-transcript.js";
 import {
   createTailPointQuery,
@@ -34,11 +37,12 @@ interface WindowRecord {
   offset: number;
 }
 
-interface PiTailWindow {
+export interface PiTailWindow {
   path: PiSessionEntry[];
   /** A record on the certified branch and a safe boundary for the next page. */
   start?: { id: string; offset: number };
   cut?: "compactions" | "turns" | "bytes";
+  latest?: { model: string | null; usage: PiUsageEvidence | null };
 }
 
 /**
@@ -55,6 +59,7 @@ export async function readPiTailWindow(
     tailCompactions?: number;
     tailTurns?: number;
     afterMessageId?: string;
+    needLatestSummary: boolean;
   },
 ): Promise<PiTailWindow | undefined> {
   const newestFirst: WindowRecord[] = [];
@@ -71,6 +76,17 @@ export async function readPiTailWindow(
   let safeCompaction: number | undefined;
   let safeTurn: number | undefined;
   let atStart = false;
+  let page: PiTailWindow | undefined;
+  let model: string | undefined;
+  let usage: PiUsageEvidence | null | undefined;
+  const summarySettled = () =>
+    !options.needLatestSummary || (model !== undefined && usage !== undefined);
+  const finish = (window: PiTailWindow | undefined, reachedRoot = false) => {
+    if (!window || (!reachedRoot && !summarySettled())) return;
+    return options.needLatestSummary
+      ? { ...window, latest: { model: model ?? null, usage: usage ?? null } }
+      : window;
+  };
 
   scan: for await (const batch of readLinesBackward(filePath, {
     endByte,
@@ -88,12 +104,20 @@ export async function readPiTailWindow(
       if (
         !entry.id ||
         seen.has(entry.id) ||
-        isPiRetry(entry) ||
-        (newestFirst.length > 0 && entry.id !== expected)
+        (!page && isPiRetry(entry)) ||
+        (seen.size > 0 && entry.id !== expected)
       )
         return;
       seen.add(entry.id);
       expected = entry.parentId;
+      if (options.needLatestSummary) {
+        model ??= piModelFromEntry(entry);
+        if (usage === undefined) usage = piUsageFromEntry(entry);
+      }
+      if (page) {
+        if (summarySettled()) return finish(page);
+        continue;
+      }
       const index = newestFirst.length;
       newestFirst.push({ entry, offset: batch.offsets![i]! });
 
@@ -106,12 +130,16 @@ export async function readPiTailWindow(
       if (
         target !== undefined &&
         (targetIsCompaction ? visibleId : user || compaction)
-      )
-        return selectedWindow(
+      ) {
+        page = selectedWindow(
           newestFirst,
           target,
           targetIsCompaction ? "compactions" : "turns",
         );
+        if (!page || summarySettled()) return finish(page);
+        // Preserve the page boundary while checking older metadata records.
+        continue;
+      }
 
       if (visibleId && visibleId === options.afterMessageId) foundAfter = true;
       if (user) {
@@ -135,9 +163,12 @@ export async function readPiTailWindow(
   }
 
   if (atStart && expected) return;
-  if (atStart) return selectedWindow(newestFirst, undefined, undefined);
+  if (page) return finish(page, atStart);
+  if (atStart)
+    return finish(selectedWindow(newestFirst, undefined, undefined), true);
   const start = safeCompaction ?? safeTurn;
-  if (start !== undefined) return selectedWindow(newestFirst, start, "bytes");
+  if (start !== undefined)
+    return finish(selectedWindow(newestFirst, start, "bytes"));
 }
 
 function piWindowMessageId(entry: PiSessionEntry): string | undefined {

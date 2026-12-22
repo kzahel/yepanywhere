@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
@@ -15,6 +22,8 @@ import { productionApiSources } from "../../src/core-api/production-sources.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
+import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
+import * as piHead from "../../src/sessions/pi-transcript-head.js";
 import { PiSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/pi-catalog-adapter.js";
 import { PI_HEAD_BYTES } from "../../src/sessions/pi-transcript-head.js";
 import {
@@ -172,4 +181,78 @@ it("publishes a bounded Pi head through the retained catalog, sidebar and v0 ses
     ]),
   );
   expect(deps.readerFactory).not.toHaveBeenCalled();
+});
+
+it("reconciles Pi append, arrival and deletion without opening other headers", async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "pi-catalog-point-")));
+  const sessionsDir = join(root, "sessions");
+  const directory = join(sessionsDir, "--flattened--");
+  await mkdir(directory, { recursive: true });
+  const timestamp = "2026-06-01T16:59:44.155Z";
+  const file = (id: string) => join(directory, `clock_${id}.jsonl`);
+  const prompt =
+    JSON.stringify({
+      type: "message",
+      id: "prompt",
+      parentId: null,
+      timestamp,
+      message: { role: "user", content: "Saved prompt" },
+    }) + "\n";
+  async function seed(id: string) {
+    await writeFile(
+      file(id),
+      JSON.stringify({ type: "session", id, cwd: root, timestamp }) + "\n",
+    );
+  }
+  await seed("changed");
+  await seed("untouched");
+  const dataDir = join(root, "data");
+  const adapters = createCollectionCatalogAdapters({
+    scanner: stubProjectLookups(),
+    readerFactory: () => {
+      throw new Error("Pi catalog must use native heads");
+    },
+    getCatalogFamilies: () => ["pi"],
+    piSessionsDir: sessionsDir,
+  });
+  collection = new RetainedSessionCollections({
+    dataDir,
+    database: openTestDiscoveryDatabase(dataDir),
+    adapters,
+  });
+  await collection.refresh();
+  const readHead = vi.spyOn(piHead, "readPiTranscriptHead");
+  try {
+    await appendFile(file("changed"), prompt);
+    collection.invalidate(file("changed"));
+    await collection.refresh();
+    expect(readHead.mock.calls.map(([path]) => path)).toEqual([
+      file("changed"),
+    ]);
+    expect((await collection.read()).rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: "changed",
+          title: "Saved prompt",
+          fidelity: "head",
+        }),
+        expect.objectContaining({ sessionId: "untouched", title: null }),
+      ]),
+    );
+
+    readHead.mockClear();
+    await seed("arrived");
+    await rm(file("changed"));
+    collection.invalidate(file("arrived"));
+    collection.invalidate(file("changed"));
+    await collection.refresh();
+    expect(readHead.mock.calls.map(([path]) => path)).toEqual([
+      file("arrived"),
+    ]);
+    expect(
+      (await collection.read()).rows.map((row) => row.sessionId).sort(),
+    ).toEqual(["arrived", "untouched"]);
+  } finally {
+    readHead.mockRestore();
+  }
 });

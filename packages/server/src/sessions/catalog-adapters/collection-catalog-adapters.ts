@@ -3,7 +3,6 @@ import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { parseNativeSessionId } from "@yep-anywhere/shared";
 import type { ProjectScanner } from "../../projects/scanner.js";
 import type { Project } from "../../supervisor/types.js";
-import { CopilotSessionCatalogAdapter } from "./copilot-catalog-adapter.js";
 import { createCodexRolloutPathMapper } from "../codex-thread-index.js";
 import {
   newCodexFile,
@@ -399,7 +398,7 @@ export async function collectionCatalogAdapters(
   | import("../../services/SessionCatalogService.js").SessionCatalogReconcilePlan
 > {
   if (changedPaths) {
-    // A path inside a native store rescans that store; the rest are files.
+    // Native stores own their changed paths. File readers reconcile the rest.
     const native = nativeCatalogAdapters(deps.getCatalogFamilies(), deps);
     const contains = (store: NativeSessionCatalogAdapter, path: string) => {
       if (store.ownsPath?.(path)) return true;
@@ -420,8 +419,8 @@ export async function collectionCatalogAdapters(
         [...changedPaths].some((path) => contains(store, path)),
       )
       .map((store) =>
-        store instanceof CopilotSessionCatalogAdapter
-          ? store.forChangedPaths(changedPaths)
+        lookup
+          ? (store.forChangedPaths?.(changedPaths, previousRows) ?? store)
           : store,
       );
     const keys = new Set(
