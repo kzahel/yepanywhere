@@ -110,8 +110,9 @@ editor, so late metadata cannot replace an editor while input is underway.
   in Codex's stderr, refused requests and turn errors before logging them or
   showing them in the session, and withholds it from Claude Code's diagnostics.
   Model output is not altered. Codex saves the endpoint's response as it came in
-  its own session file, so YA also replaces every currently configured key when
-  it reads a turn's error back; the file itself still holds it.
+  its own session file, so YA also replaces every currently configured key and
+  any `Bearer` token when it reads a turn's error or abort reason back; the file
+  itself still holds it.
 - The key belongs to the address it was entered for. When an entry's URL
   changes to another address, the editor withholds the key from saves and effort
   detection while the URL is being typed and removes it when the field is left;
