@@ -384,9 +384,15 @@ retain ordinary settings, skills and transcripts.
 YA persists a random allocation identity and token before sending its hash to
 AAR. Only the hash crosses the control socket. AAR prepares and commits the
 binding durably before YA launches the provider. Retries use the same identity,
-token hash and account. Ordinary session metadata contains only the public
-binding/router/account/provider IDs and optional pool/policy/reason/observation metadata. It survives provisional-to-canonical ID
-remapping, restart and resume; a retained worker must have the same binding.
+token hash and account after a lost reply or on a retained pin. If AAR explicitly
+refuses a fresh pool commit because pool evidence changed, YA records the
+reservation for cancellation and tries once with a new allocation and token
+on the same router, using the same pool and selection. A second refusal ends the
+launch. YA saves the successful allocation as the session's pin. Ordinary
+session metadata contains only the public binding/router/account/provider IDs
+and optional pool/policy/reason/observation metadata. It survives
+provisional-to-canonical ID remapping, restart and resume; a retained worker
+must have the same binding.
 A missing/revoked pin, unavailable account/router, protocol mismatch or changed
 router identity causes an error, never direct-provider or different-account
 fallback. Failed fresh provider starts request cancellation; failed cancellation

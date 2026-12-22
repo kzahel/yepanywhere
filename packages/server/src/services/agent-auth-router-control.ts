@@ -21,6 +21,9 @@ export class RouterUnavailable extends Error {
     super(message);
   }
 }
+/** The router explicitly refused commit because its pool evidence changed. */
+export class RouterPoolEvidenceChanged extends RouterUnavailable {}
+
 /** The new pin is already saved when shutdown fails. */
 export class RouterSwitchShutdownFailed extends RouterUnavailable {}
 
@@ -299,8 +302,15 @@ export async function routerRequest<T>(
               response.statusCode,
               Buffer.concat(chunks),
             );
+            const Refusal =
+              path === "/v1/bindings/commit" &&
+              response.statusCode === 409 &&
+              reason ===
+                "pool evidence changed; refresh and start a new session"
+                ? RouterPoolEvidenceChanged
+                : RouterUnavailable;
             return reject(
-              new RouterUnavailable(
+              new Refusal(
                 response.statusCode ?? 503,
                 response.statusCode === 401
                   ? "Router connection revoked. Finish disconnecting in Settings → Providers, then reconnect for new sessions. Existing sessions cannot adopt a new pairing."

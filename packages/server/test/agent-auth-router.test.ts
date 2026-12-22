@@ -1056,6 +1056,116 @@ it("refuses account-selection fields on continuation instead of ignoring them", 
 });
 
 describe.skipIf(process.platform === "win32")("pool launch recovery", () => {
+  const poolId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const staleEvidence =
+    "pool evidence changed; refresh and start a new session";
+
+  it("cancels a stale Antigravity reservation and durably commits a fresh binding", async () => {
+    const f = await fixture(true);
+    f.antigravityAccount();
+    f.name("Work", "Work Pool");
+    await f.connector.connect(f.socketPath);
+    f.rejectCommit(staleEvidence);
+
+    const launch = await f.connector.launch(
+      "pooled",
+      "antigravity",
+      "fixture-model",
+      undefined,
+      poolId,
+      "round-robin",
+    );
+    assert(launch);
+
+    const requests = f.requests.filter(({ path }) =>
+      [
+        "/v1/overview",
+        "/v1/pools/prepare",
+        "/v1/catalog",
+        "/v1/bindings/commit",
+        "/v1/bindings/cancel",
+      ].includes(path),
+    );
+    expect(requests.map(({ path }) => path)).toEqual([
+      "/v1/overview",
+      "/v1/pools/prepare",
+      "/v1/catalog",
+      "/v1/bindings/commit",
+      "/v1/bindings/cancel",
+      "/v1/pools/prepare",
+      "/v1/catalog",
+      "/v1/bindings/commit",
+    ]);
+    const first = requests[1]?.body;
+    const second = requests[5]?.body;
+    expect(first?.id).not.toBe(launch.bindingId);
+    expect(first?.tokenHash).not.toBe(second?.tokenHash);
+    expect(requests[3]?.body).toEqual({ id: first?.id });
+    expect(requests[4]?.body).toEqual({ id: first?.id });
+    expect(second).toEqual({
+      ...first,
+      id: launch.bindingId,
+      tokenHash: createHash("sha256").update(launch.token).digest("hex"),
+    });
+    expect(requests[7]?.body).toEqual({ id: launch.bindingId });
+
+    const reopened = createTestSessionMetadataService(f.root);
+    await reopened.initialize();
+    expect(reopened.getMetadata("pooled")?.routerBinding).toMatchObject({
+      id: launch.bindingId,
+      accountId: launch.accountId,
+      poolId,
+      poolName: "Work Pool",
+    });
+  });
+
+  it.each([
+    ["two stale conflicts", [staleEvidence, staleEvidence]],
+    [
+      "an ineligible account",
+      ["manual account is not eligible; refresh pool overview"],
+    ],
+  ] as const)(
+    "cancels every refused allocation after %s",
+    async (_case, refusals) => {
+      const f = await fixture(true);
+      await f.connector.connect(f.socketPath);
+      f.rejectCommit(...refusals);
+
+      await expect(
+        f.connector.launch(
+          "pooled",
+          "codex",
+          "fixture-model",
+          undefined,
+          poolId,
+        ),
+      ).rejects.toThrow(refusals[0]);
+
+      const writes = f.requests.filter(({ path }) =>
+        [
+          "/v1/pools/prepare",
+          "/v1/bindings/commit",
+          "/v1/bindings/cancel",
+        ].includes(path),
+      );
+      const attempts = writes.filter(
+        ({ path }) => path === "/v1/pools/prepare",
+      );
+      expect(attempts).toHaveLength(refusals.length);
+      expect(new Set(attempts.map(({ body }) => body.id)).size).toBe(
+        refusals.length,
+      );
+      expect(writes).toMatchObject(
+        attempts.flatMap(({ body: { id } }) => [
+          { path: "/v1/pools/prepare", body: { id } },
+          { path: "/v1/bindings/commit", body: { id } },
+          { path: "/v1/bindings/cancel", body: { id } },
+        ]),
+      );
+    },
+  );
+
   it("persists the selection request and chosen pin before commit, then resumes the same allocation", async () => {
     const f = await fixture(true);
     await f.connector.connect(f.socketPath);
@@ -1143,7 +1253,7 @@ describe.skipIf(process.platform === "win32")("pool launch recovery", () => {
     );
     expect(resumedParent?.token).toBe(parent?.token);
   });
-  it("keeps an inherited binding retryable when the router rejects its first launch", async () => {
+  it("keeps an inherited binding retryable through prepare and commit refusals", async () => {
     const f = await fixture(true);
     await f.connector.connect(f.socketPath);
     await f.connector.launch(
@@ -1168,6 +1278,22 @@ describe.skipIf(process.platform === "win32")("pool launch recovery", () => {
       ),
     ).toBe(false);
     f.acceptPoolPrepare();
+    f.rejectCommit(staleEvidence);
+    const beforeCommitRefusal = f.requests.length;
+    await expect(
+      f.connector.launch("child", "codex", "fixture-model", "account", poolId),
+    ).rejects.toThrow(staleEvidence);
+    expect(
+      f.requests
+        .slice(beforeCommitRefusal)
+        .filter(({ path }) => /\/(prepare|commit|cancel)$/.test(path)),
+    ).toMatchObject([
+      {
+        path: "/v1/pools/prepare",
+        body: { id: childId, accountId: "account" },
+      },
+      { path: "/v1/bindings/commit", body: { id: childId } },
+    ]);
     const retried = await f.connector.launch("child", "codex", "fixture-model");
     expect(retried?.bindingId).toBe(childId);
   });

@@ -6,6 +6,7 @@ import {
 } from "./agent-auth-router-connection.js";
 import {
   RouterUnavailable,
+  RouterPoolEvidenceChanged,
   RouterSwitchShutdownFailed,
   routerLoginRequired,
   routerOffline,
@@ -784,25 +785,22 @@ export class AgentAuthRouter {
         "Update AAR to select a speed tier.",
         "unsupported",
       );
-    await this.servedCatalog(
-      c,
-      binding.accountId,
+    const { models } = await this.connectionCatalog(c, binding.accountId);
+    this.assertServedModel(
+      models,
       model ?? allocation.model,
       routerThinkingOption(settings),
       settings?.serviceTier,
       binding.provider,
     );
   }
-  /** The account's catalog, refusing a model, thinking or tier it cannot serve. */
-  private async servedCatalog(
-    c: Connection,
-    accountId: string,
+  private assertServedModel(
+    models: ModelInfo[],
     model: string,
     thinking: ThinkingOption,
     serviceTier: string | undefined,
     provider: string,
-  ): Promise<ModelInfo[]> {
-    const { models } = await this.connectionCatalog(c, accountId);
+  ): void {
     const row = models.find((m) => m.id === model);
     if (!routerModelSupportsThinking(row, thinking, provider))
       throw new RouterUnavailable(
@@ -814,7 +812,6 @@ export class AgentAuthRouter {
         409,
         "The pinned account does not support the selected speed tier",
       );
-    return models;
   }
   /** The checked transport on a binding response. */
   private bindingTransport(
@@ -869,14 +866,36 @@ export class AgentAuthRouter {
       },
     );
   }
+  private async commitPin(
+    c: Connection,
+    info: Info,
+    allocation: Allocation,
+    selected: PreparedPin,
+  ): Promise<RouterTransport> {
+    // Refuse an unusable transport before the reservation takes a pool turn.
+    this.bindingTransport(
+      info,
+      c,
+      allocation,
+      "prepared-or-committed",
+      selected,
+    );
+    const response = await routerRequest<unknown>(
+      routerEndpoint(c),
+      "/v1/bindings/commit",
+      c.token,
+      { id: allocation.id },
+    );
+    return this.bindingTransport(info, c, allocation, "committed", response);
+  }
   /** The session record of a prepared pool pin. */
-  private async poolBinding(
+  private poolBinding(
     c: Connection,
     info: Info,
     allocation: Allocation & { poolId: string },
     selected: PreparedPin,
     names: { account?: string; pool?: string },
-  ): Promise<RouterBindingRef> {
+  ): RouterBindingRef {
     return {
       id: allocation.id,
       routerId: c.routerId,
@@ -885,7 +904,7 @@ export class AgentAuthRouter {
       accountDisplayName: names.account,
       provider: allocation.provider,
       poolId: allocation.poolId,
-      poolName: names.pool ?? (await this.poolLabel(c, allocation.poolId)),
+      poolName: names.pool,
       policy: selected.policy,
       policyLabel: routerLabel(
         info.policies?.find((p) => p.id === selected.policy)?.label,
@@ -1083,36 +1102,17 @@ export class AgentAuthRouter {
                   409,
                   "Router returned a conflicting account pin",
                 );
-              await this.servedCatalog(
-                c,
-                target.accountId,
+              this.assertServedModel(
+                models,
                 model,
                 thinking,
                 session.serviceTier,
                 session.provider,
               );
-              // A pin that could not launch must not replace one that is running.
-              this.bindingTransport(
-                info,
-                c,
-                allocation,
-                "prepared-or-committed",
-                selected,
-              );
-              this.bindingTransport(
-                info,
-                c,
-                allocation,
-                "committed",
-                await routerRequest<unknown>(
-                  routerEndpoint(c),
-                  "/v1/bindings/commit",
-                  c.token,
-                  { id: allocation.id },
-                ),
-              );
-              next = await this.poolBinding(c, info, allocation, selected, {
+              await this.commitPin(c, info, allocation, selected);
+              next = this.poolBinding(c, info, allocation, selected, {
                 account: accountName,
+                pool: await this.poolLabel(c, target.poolId),
               });
             } catch (error) {
               // No session names this allocation yet, so whatever failed (a
@@ -1275,7 +1275,7 @@ export class AgentAuthRouter {
             "unsupported",
           );
         await this.flushCancellations(c);
-        let allocation = existing
+        const allocation = existing
           ? this.store.allocations[existing.id]
           : undefined;
         if (allocation?.cancelled)
@@ -1326,13 +1326,13 @@ export class AgentAuthRouter {
             },
           });
         const requestedThinking = routerThinkingOption(settings);
-        if (!allocation) {
+        const allocate = async () => {
           if (!model || (!accountId && !poolId))
             throw new RouterUnavailable(
               400,
               "Choose a router account and catalog model",
             );
-          allocation = {
+          const allocation: Allocation = {
             id: randomUUID(),
             connectionId: c.id,
             accountId: accountId ?? "",
@@ -1368,105 +1368,116 @@ export class AgentAuthRouter {
               provider,
             },
           });
-        }
-        let accountModels: ModelInfo[] = [];
-        let transport: RouterTransport;
-        try {
-          const selected = await this.preparePin(c, info, allocation);
-          const pinnedPoolId = allocation.poolId;
-          if (pinnedPoolId) {
-            if (
-              !selected.accountId ||
-              (allocation.accountId &&
-                allocation.accountId !== selected.accountId)
-            )
-              throw new RouterUnavailable(
-                409,
-                "Router returned a conflicting account pin",
-              );
-            allocation = { ...allocation, accountId: selected.accountId };
-            await this.store.saveAllocation(allocation);
-            await metadata.updateMetadata(sessionId, {
-              routerBinding: await this.poolBinding(
-                c,
-                info,
-                { ...allocation, poolId: pinnedPoolId },
-                selected,
-                {
-                  account:
-                    accountName(selected.accountId) ??
-                    existing?.accountDisplayName,
-                  pool: existing?.poolName,
-                },
-              ),
-            });
-          }
-          accountModels = await this.servedCatalog(
-            c,
-            allocation.accountId,
-            model ?? allocation.model,
-            requestedThinking,
-            settings?.serviceTier,
-            provider,
-          );
-          // An unusable transport is refused before commit, while a fresh
-          // reservation has not yet taken its turn in the pool.
-          this.bindingTransport(
-            info,
-            c,
-            allocation,
-            "prepared-or-committed",
-            selected,
-          );
-          transport = this.bindingTransport(
-            info,
-            c,
-            allocation,
-            "committed",
-            await routerRequest<unknown>(
-              routerEndpoint(c),
-              "/v1/bindings/commit",
-              c.token,
-              { id: allocation.id },
-            ),
-          );
-        } catch (error) {
-          // Definitive rejection of a fresh launch must not leave a usable reservation.
-          // Lost replies remain recoverable through the persisted allocation identity.
-          // An inherited binding is an existing pin: a rejection stays retryable.
-          if (
-            !existing &&
-            error instanceof RouterUnavailable &&
-            [400, 404, 409].includes(error.status)
-          )
-            await this.discardRefused(c, allocation);
-          if (error instanceof RouterUnavailable && error.loginRequired)
-            throw routerLoginRequired(
-              accountName(allocation.accountId) ?? existing?.accountDisplayName,
-            );
-          throw error;
-        }
-        // Header mode needs a claude.ai login: without one Claude Code refuses
-        // to start, so such a launch keeps the token-only transport instead.
-        const claudeAiConnectors =
-          allocation.claudeAiConnectors === true &&
-          transport.authMethods.includes("aar-gateway-header") &&
-          (await this.claudeAiLogin?.()) != null;
-        return {
-          models: accountModels,
-          ...(transport.modelCatalogUrl
-            ? { modelCatalogUrl: transport.modelCatalogUrl }
-            : {}),
-          ...(transport.supportsWebsockets ? { supportsWebsockets: true } : {}),
-          ...(claudeAiConnectors ? { claudeAiConnectors } : {}),
-          ...(provider === "antigravity"
-            ? { profileDir: this.antigravityProfileDir }
-            : {}),
-          bindingId: allocation.id,
-          accountId: allocation.accountId,
-          baseUrl: transport.baseUrl,
-          token: allocation.token,
+          return allocation;
         };
+        const initial = allocation ?? (await allocate());
+        const poolName =
+          existing?.poolName ??
+          (initial.poolId
+            ? await this.poolLabel(c, initial.poolId)
+            : undefined);
+        const launchAllocation = async (
+          reservation: Allocation,
+        ): Promise<RouterLaunch> => {
+          let allocation = reservation;
+          let accountModels: ModelInfo[];
+          let transport: RouterTransport;
+          try {
+            const selected = await this.preparePin(c, info, allocation);
+            const pinnedPoolId = allocation.poolId;
+            if (pinnedPoolId) {
+              if (
+                !selected.accountId ||
+                (allocation.accountId &&
+                  allocation.accountId !== selected.accountId)
+              )
+                throw new RouterUnavailable(
+                  409,
+                  "Router returned a conflicting account pin",
+                );
+              allocation = { ...allocation, accountId: selected.accountId };
+              await this.store.saveAllocation(allocation);
+              await metadata.updateMetadata(sessionId, {
+                routerBinding: this.poolBinding(
+                  c,
+                  info,
+                  { ...allocation, poolId: pinnedPoolId },
+                  selected,
+                  {
+                    account:
+                      accountName(selected.accountId) ??
+                      existing?.accountDisplayName,
+                    pool: poolName,
+                  },
+                ),
+              });
+            }
+            // The selected account's catalog also enforces settings on older AARs.
+            ({ models: accountModels } = await this.connectionCatalog(
+              c,
+              allocation.accountId,
+            ));
+            this.assertServedModel(
+              accountModels,
+              model ?? allocation.model,
+              requestedThinking,
+              settings?.serviceTier,
+              provider,
+            );
+            transport = await this.commitPin(c, info, allocation, selected);
+          } catch (error) {
+            // Definitive rejection of a fresh launch must not leave a usable reservation.
+            // Lost replies remain recoverable through the persisted allocation identity.
+            // An inherited binding is an existing pin: a rejection stays retryable.
+            if (
+              !existing &&
+              error instanceof RouterUnavailable &&
+              [400, 404, 409].includes(error.status)
+            )
+              await this.discardRefused(c, allocation);
+            if (error instanceof RouterUnavailable && error.loginRequired)
+              throw routerLoginRequired(
+                accountName(allocation.accountId) ??
+                  existing?.accountDisplayName,
+              );
+            throw error;
+          }
+          // Header mode needs a claude.ai login: without one Claude Code refuses
+          // to start, so such a launch keeps the token-only transport instead.
+          const claudeAiConnectors =
+            allocation.claudeAiConnectors === true &&
+            transport.authMethods.includes("aar-gateway-header") &&
+            (await this.claudeAiLogin?.()) != null;
+          return {
+            models: accountModels,
+            ...(transport.modelCatalogUrl
+              ? { modelCatalogUrl: transport.modelCatalogUrl }
+              : {}),
+            ...(transport.supportsWebsockets
+              ? { supportsWebsockets: true }
+              : {}),
+            ...(claudeAiConnectors ? { claudeAiConnectors } : {}),
+            ...(provider === "antigravity"
+              ? { profileDir: this.antigravityProfileDir }
+              : {}),
+            bindingId: allocation.id,
+            accountId: allocation.accountId,
+            baseUrl: transport.baseUrl,
+            token: allocation.token,
+          };
+        };
+        try {
+          return await launchAllocation(initial);
+        } catch (error) {
+          if (
+            existing ||
+            !poolId ||
+            !(error instanceof RouterPoolEvidenceChanged)
+          )
+            throw error;
+          await this.flushCancellations(c);
+          return launchAllocation(await allocate());
+        }
       });
     });
   }

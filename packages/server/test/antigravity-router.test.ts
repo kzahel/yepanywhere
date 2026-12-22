@@ -534,11 +534,13 @@ describe.skipIf(process.platform === "win32")(
     it("commits and saves a fresh pin before stopping the process, then retires the old pin", async () => {
       const { f, before, launch, stopped, switchTo, writes } =
         await setupAntigravitySwitch();
+      f.name("Work", "Work Pool");
       stopped.mockImplementation(async () => {
         expect(f.metadata.getMetadata("routed")?.routerBinding).toMatchObject({
           provider: "antigravity",
           accountId: "account-b",
           poolId: SWITCH_POOL,
+          poolName: "Work Pool",
         });
         expect(writes().map((request) => request.path)).toEqual([
           "/v1/pools/prepare",
@@ -559,6 +561,23 @@ describe.skipIf(process.platform === "win32")(
         },
       });
       expect(stopped).toHaveBeenCalledExactlyOnceWith("routed");
+      expect(
+        f.requests
+          .map(({ path }) => path)
+          .filter((path) =>
+            [
+              "/v1/catalog",
+              "/v1/pools/prepare",
+              "/v1/bindings/commit",
+              "/v1/overview",
+            ].includes(path),
+          ),
+      ).toEqual([
+        "/v1/catalog",
+        "/v1/pools/prepare",
+        "/v1/bindings/commit",
+        "/v1/overview",
+      ]);
       expect(writes()).toMatchObject([
         {
           path: "/v1/pools/prepare",

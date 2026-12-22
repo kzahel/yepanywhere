@@ -39,6 +39,7 @@ export async function agentAuthRouterFixture(
     refusePairing = false,
     failCancel = false,
     rejectPrepare: string | false = false,
+    commitRefusals: string[] = [],
     enabled = true,
     accountName: string | undefined,
     secondAccountModels: ModelInfo[] | undefined,
@@ -200,6 +201,11 @@ export async function agentAuthRouterFixture(
         state: bound.get(body.id)?.state ?? "prepared",
       });
     if (req.url === "/v1/bindings/commit") {
+      const refusal = commitRefusals.shift();
+      if (refusal !== undefined) {
+        res.statusCode = 409;
+        return res.end(JSON.stringify({ error: refusal }));
+      }
       const known = bound.get(body.id);
       if (known) known.state = "committed";
       if (described?.commit === null) return res.end("null");
@@ -374,6 +380,9 @@ export async function agentAuthRouterFixture(
     },
     loseCommit: () => {
       failCommit = true;
+    },
+    rejectCommit: (...reasons: string[]) => {
+      commitRefusals = reasons;
     },
     cancellationAvailable: (available: boolean) => {
       failCancel = !available;
