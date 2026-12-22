@@ -87,6 +87,10 @@ export const TIER_CONFIGS: readonly TierConfig[] = [
   },
 ];
 
+export function getTierConfig(section: InboxSectionKey): TierConfig {
+  return TIER_CONFIGS.find((config) => config.key === section)!;
+}
+
 /** The single-host Inbox's Review Outcomes section. */
 export const REVIEW_OUTCOMES_TIER: InboxTierAppearance = {
   titleKey: "inboxTierReviewOutcomes",
@@ -254,6 +258,8 @@ export interface InboxSessionRowProps {
   publicShareManagementAvailable?: boolean;
   /** Visual slot left of the title, such as a multi-host host marker. */
   cardLeading?: ReactNode;
+  /** Replaces the title text and the activity mark before it. */
+  titleContent?: ReactNode;
   linkState?: unknown;
   /** Rendered links carry the host as `?host=`; see SessionListItem. */
   hostInLinks?: boolean;
@@ -286,6 +292,7 @@ export function InboxSessionRow({
   publicShareCreationReady,
   publicShareManagementAvailable,
   cardLeading,
+  titleContent,
   linkState,
   hostInLinks,
   source,
@@ -311,6 +318,7 @@ export function InboxSessionRow({
           customTitle: item.customTitle,
           title: item.sessionTitle,
         })}
+        titleContent={titleContent}
         hasCustomTitle={!!item.customTitle}
         projectName={item.projectName}
         updatedAt={item.updatedAt}
@@ -334,7 +342,7 @@ export function InboxSessionRow({
         showTimestamp
         showContextUsage={false}
         showStatusBadge={false}
-        showActivityIndicator={config.activityTier === true}
+        showActivityIndicator={config.activityTier === true && !titleContent}
         customBadge={
           badge ? { ...badge, label: t(badge.label as never) } : null
         }

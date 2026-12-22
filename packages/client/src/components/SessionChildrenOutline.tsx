@@ -13,10 +13,11 @@ import {
   rememberDistinctNativeViewer,
   sessionViewerHref,
 } from "../lib/sessionViewerUrl";
-import type { ProviderChildSessionSummary, ProviderName } from "../types";
+import type { ProviderChildSessionSummary } from "../types";
 import { getSessionDisplayTitle } from "../utils";
 import styles from "./SessionChildrenOutline.module.css";
 import type { SessionNavigationIntent } from "./SessionListItem";
+import { SessionProviderCue } from "./SessionProviderCue";
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import {
   getEffectiveSidebarActivity,
@@ -26,36 +27,6 @@ import {
 } from "./sidebarCreatedSessionNesting";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
-
-const SHORT_PROVIDER_LABELS: Record<ProviderName, string> = {
-  claude: "Claude",
-  "claude-gateway": "Gateway",
-  "claude-ollama": "Ollama",
-  codex: "Codex",
-  "codex-oss": "Codex",
-  gemini: "Gemini",
-  "gemini-acp": "Gemini",
-  antigravity: "Agy",
-  grok: "Grok",
-  opencode: "OpenCode",
-  pi: "pi",
-  copilot: "Copilot",
-};
-
-const PROVIDER_DOT_CLASS: Record<ProviderName, string | undefined> = {
-  claude: styles.providerDotClaude,
-  "claude-gateway": styles.providerDotClaude,
-  "claude-ollama": styles.providerDotClaude,
-  codex: styles.providerDotCodex,
-  "codex-oss": styles.providerDotCodex,
-  gemini: styles.providerDotGemini,
-  "gemini-acp": styles.providerDotGemini,
-  antigravity: styles.providerDotGemini,
-  grok: styles.providerDotGrok,
-  opencode: styles.providerDotOpencode,
-  pi: styles.providerDotPi,
-  copilot: styles.providerDotOpencode,
-};
 
 export interface SessionChildrenSummary {
   hasChildren: boolean;
@@ -351,10 +322,6 @@ export function SessionChildrenOutline({
           child.id,
           nativeViewer,
         );
-        const providerLabel =
-          SHORT_PROVIDER_LABELS[child.provider] ?? child.provider;
-        const providerDotClass =
-          PROVIDER_DOT_CLASS[child.provider] ?? styles.providerDotClaude;
         const attentionLabel =
           child.pendingInputType === "tool-approval"
             ? t("sidebarChildNeedsApproval")
@@ -440,11 +407,7 @@ export function SessionChildrenOutline({
                 </span>
               )}
               <span className={styles.providerCue}>
-                <span
-                  className={`${styles.providerDot} ${providerDotClass}`}
-                  aria-hidden="true"
-                />
-                <span className={styles.providerCueLabel}>{providerLabel}</span>
+                <SessionProviderCue provider={child.provider} />
               </span>
             </Link>
           </li>

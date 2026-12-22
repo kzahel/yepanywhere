@@ -126,46 +126,7 @@
   display: inline-flex;
   max-width: 42%;
   flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-1);
   color: var(--text-muted);
-}
-
-.providerCueLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.providerDot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: var(--radius-full);
-}
-
-.providerDotClaude {
-  background: var(--provider-claude);
-}
-
-.providerDotCodex {
-  background: var(--provider-codex);
-}
-
-.providerDotGemini {
-  background: var(--provider-gemini);
-}
-
-.providerDotGrok {
-  background: var(--provider-grok);
-}
-
-.providerDotOpencode {
-  background: var(--provider-opencode);
-}
-
-.providerDotPi {
-  background: var(--provider-pi);
 }
 
 .outlineTag {

@@ -1,6 +1,7 @@
 import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "./CollectionLayout.module.css";
 import {
+  INBOX_HIERARCHY_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
   type ProjectQueueItemStatus,
@@ -17,12 +18,18 @@ import {
   type InboxCreationFilter,
   useInboxCreationFilter,
 } from "../hooks/useInboxCreationFilter";
+import { useInboxActiveProjects } from "../hooks/useInboxActiveProjects";
+import {
+  type InboxHierarchyMode,
+  useInboxHierarchyMode,
+} from "../hooks/useInboxHierarchyMode";
 import { useInboxIncludeHidden } from "../hooks/useInboxIncludeHidden";
 import { useInboxLabelFilter } from "../hooks/useInboxLabelFilter";
 import {
   type SelectableInboxRow,
   useInboxSelection,
 } from "../hooks/useInboxSelection";
+import { useInboxTreeExpansion } from "../hooks/useInboxTreeExpansion";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
@@ -40,7 +47,14 @@ import {
   filterInboxItems,
   inboxViewFilterActive,
   type InboxViewFilters,
+  matchesInboxFilters,
 } from "../lib/inboxFilters";
+import {
+  flatInboxSections,
+  groupInboxSections,
+  type InboxTreeGroup,
+  isLiveInboxSection,
+} from "../lib/inboxHierarchy";
 import { splitInboxSections } from "../lib/inboxSections";
 import { updateMultiHostSessionMetadata } from "../lib/multiHostInbox";
 import { setSessionUnread } from "../lib/sessionReadActions";
@@ -50,9 +64,9 @@ import { BulkActionBar } from "./BulkActionBar";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import styles from "./InboxContent.module.css";
 import { InboxLabelFilterDropdown } from "./InboxLabelFilterDropdown";
+import { InboxProjectPills } from "./InboxProjectPills";
 import {
   type InboxLabelEditor,
-  InboxSessionRow,
   InboxTierSection,
   InboxTierSelectButton,
   InboxTiers,
@@ -60,10 +74,12 @@ import {
   TIER_CONFIGS,
   type TierConfig,
 } from "./InboxTierSection";
+import { InboxTreeCard } from "./InboxTreeCard";
 import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
 import { Badge } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
+import { SegmentedControl } from "./ui/SegmentedControl";
 
 /**
  * Explicit module classes for the closed Project Queue status union.
@@ -132,7 +148,9 @@ function formatProjectQueueAge(timestamp: string, t: Translate): string {
 
 interface InboxSectionProps {
   config: TierConfig;
-  items: InboxItem[];
+  groups: InboxTreeGroup<InboxItem>[];
+  isTreeExpanded: (rootId: string) => boolean;
+  onToggleTree: (rootId: string) => void;
   projectQueueItems?: PendingNewSessionProjectQueueItem[];
   projectNameById: ReadonlyMap<string, string>;
   /** When true, hides project name (for single-project inbox) */
@@ -219,7 +237,9 @@ function InboxProjectQueueItem({
 
 function InboxSection({
   config,
-  items,
+  groups,
+  isTreeExpanded,
+  onToggleTree,
   projectQueueItems = [],
   projectNameById,
   hideProjectName,
@@ -237,11 +257,11 @@ function InboxSection({
   labelEditor,
 }: InboxSectionProps) {
   const { t } = useI18n();
-  const tierKeys = items.map((item) => item.sessionId);
+  const tierKeys = groups.map((group) => group.root.sessionId);
   return (
     <InboxTierSection
       config={config}
-      count={items.length + projectQueueItems.length}
+      count={groups.length + projectQueueItems.length}
       headerAction={
         selectionMode && tierKeys.length > 0 ? (
           <InboxTierSelectButton
@@ -265,18 +285,19 @@ function InboxSection({
           basePath={basePath}
         />
       ))}
-      {items.map((item) => (
-        <InboxSessionRow
-          key={item.sessionId}
-          item={item}
-          config={config}
+      {groups.map((group) => (
+        <InboxTreeCard
+          key={group.root.sessionId}
+          group={group}
+          expanded={isTreeExpanded(group.root.sessionId)}
+          onToggleExpanded={onToggleTree}
           showProjectName={!hideProjectName}
           basePath={basePath}
-          hasDraft={drafts.has(item.sessionId)}
-          hasProjectQueue={projectQueuedSessionIds.has(item.sessionId)}
+          hasDraft={drafts.has(group.root.sessionId)}
+          hasProjectQueue={projectQueuedSessionIds.has(group.root.sessionId)}
           publicShareCreationReady={publicShareCreationReady}
           publicShareManagementAvailable={publicShareManagementAvailable}
-          isSelected={selectedKeys.has(item.sessionId)}
+          isSelected={selectedKeys.has(group.root.sessionId)}
           isSelectionMode={selectionMode}
           onSelect={onSelect}
           onStartSelect={onStartSelect}
@@ -388,7 +409,13 @@ export function InboxContent({
   );
   const [savedLabels, setSelectedLabels] = useInboxLabelFilter();
   const [, setIncludeHidden] = useInboxIncludeHidden();
-  // Older servers keep the remembered choices but apply neither.
+  const [savedLayout, setLayout] = useInboxHierarchyMode();
+  const hierarchyAvailable = serverHasCapability(
+    version,
+    INBOX_HIERARCHY_CAPABILITY,
+  );
+  const layout: InboxHierarchyMode = hierarchyAvailable ? savedLayout : "flat";
+  // Older servers keep the remembered choices but apply none of them.
   const selectedLabels = sessionLabelsAvailable ? savedLabels : NO_LABELS;
   const viewFilters = useMemo(
     (): InboxViewFilters => ({
@@ -416,6 +443,8 @@ export function InboxContent({
     recentActivity: allRecentActivity,
     unread8h: allUnread8h,
     unread24h: allUnread24h,
+    parents,
+    hiddenChildCounts,
     loading,
     error,
     warning,
@@ -530,27 +559,42 @@ export function InboxContent({
     [needsAttention, active, recentActivity, unread8h, unread24h],
   );
 
+  const treeSections = useMemo(
+    () =>
+      layout === "grouped"
+        ? groupInboxSections({
+            sections: tierData,
+            parents: Object.fromEntries(
+              Object.entries(parents).filter(([, parent]) =>
+                matchesInboxFilters(parent, viewFilters),
+              ),
+            ),
+            hiddenChildCounts,
+          })
+        : flatInboxSections(tierData),
+    [layout, tierData, parents, hiddenChildCounts, viewFilters],
+  );
+  const trees = useInboxTreeExpansion(treeSections);
+
+  // Only top-level cards are selectable, so a session nested under its creator
+  // and also listed in Recent Activity has one selection key.
   const selectableRows = useMemo((): Array<
     SelectableInboxRow & { sessionId: string }
   > => {
     const rows: Array<SelectableInboxRow & { sessionId: string }> = [];
     for (const config of TIER_CONFIGS) {
-      const isActive =
-        config.key === "needsAttention" ||
-        config.key === "active" ||
-        config.key === "background";
-      for (const item of tierData[config.key]) {
+      for (const { root, rootSection } of treeSections[config.key]) {
         rows.push({
-          key: item.sessionId,
-          sessionId: item.sessionId,
-          hasUnread: item.hasUnread,
-          isStarred: item.isStarred,
-          isActive,
+          key: root.sessionId,
+          sessionId: root.sessionId,
+          hasUnread: root.hasUnread,
+          isStarred: root.isStarred,
+          isActive: isLiveInboxSection(rootSection),
         });
       }
     }
     return rows;
-  }, [tierData]);
+  }, [treeSections]);
 
   const setInboxRowUnread = useCallback(
     async (
@@ -700,6 +744,12 @@ export function InboxContent({
 
   const drafts = useDraftSessionIds();
 
+  const activeProjects = useInboxActiveProjects({
+    projects,
+    projectId,
+    grouped: layout === "grouped",
+  });
+
   // Build project options for FilterDropdown
   const projectOptions: FilterOption<string>[] = projects
     ? [
@@ -725,6 +775,25 @@ export function InboxContent({
           className={`${collectionStyles.inboxToolbar} ${styles.toolbar}`}
           data-inbox-toolbar
         >
+          {hierarchyAvailable && (
+            <div className={styles.layoutControls}>
+              <SegmentedControl<InboxHierarchyMode>
+                aria-label={t("inboxLayout")}
+                size="small"
+                value={layout}
+                onChange={setLayout}
+                options={[
+                  { value: "flat", label: t("inboxLayoutFlat") },
+                  { value: "grouped", label: t("inboxLayoutGrouped") },
+                ]}
+              />
+              {trees.hasTrees && (
+                <Button size="small" onClick={trees.toggleAll}>
+                  {t(trees.allExpanded ? "inboxCollapseAll" : "inboxExpandAll")}
+                </Button>
+              )}
+            </div>
+          )}
           <SessionAsyncQuestionsButton
             projectId={projectId}
             basePath={basePath}
@@ -821,6 +890,14 @@ export function InboxContent({
           </Button>
         </div>
 
+        {onProjectChange && activeProjects.length > 0 && (
+          <InboxProjectPills
+            projects={activeProjects}
+            projectId={projectId}
+            onProjectChange={onProjectChange}
+          />
+        )}
+
         {pageLoading && (
           <p className={pageStyles.loading} data-loading>
             {t("inboxLoading")}
@@ -915,7 +992,9 @@ export function InboxContent({
               <InboxSection
                 key={config.key}
                 config={config}
-                items={tierData[config.key]}
+                groups={treeSections[config.key]}
+                isTreeExpanded={trees.isExpanded}
+                onToggleTree={trees.toggle}
                 projectQueueItems={
                   config.key === "active" ? pendingNewSessionQueueItems : []
                 }

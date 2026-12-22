@@ -107,6 +107,44 @@ export function collectInboxLabels(
   return [...labels].sort();
 }
 
+export interface InboxProjectOption {
+  id: string;
+  name: string;
+}
+
+/**
+ * Projects with loaded rows, by name. Over `limit`, the projects with the most
+ * rows are kept. `selected` is always included, so it can be seen and cleared
+ * after its rows leave.
+ */
+export function collectInboxProjects(
+  items: Iterable<Pick<InboxItem, "projectId" | "projectName">>,
+  selected: InboxProjectOption | undefined,
+  limit: number,
+): InboxProjectOption[] {
+  const projects = new Map<string, InboxProjectOption & { rows: number }>();
+  for (const { projectId: id, projectName: name } of items) {
+    if (!id) continue;
+    const project = projects.get(id);
+    if (project) project.rows += 1;
+    else projects.set(id, { id, name: name || id, rows: 1 });
+  }
+  if (selected) {
+    const project = projects.get(selected.id);
+    projects.set(selected.id, {
+      ...(project ?? selected),
+      rows: Number.POSITIVE_INFINITY,
+    });
+  }
+  const byName = (a: InboxProjectOption, b: InboxProjectOption) =>
+    a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  return [...projects.values()]
+    .sort((a, b) => (a.rows === b.rows ? byName(a, b) : b.rows - a.rows))
+    .slice(0, limit)
+    .sort(byName)
+    .map(({ id, name }) => ({ id, name }));
+}
+
 /** Canonical selection: valid labels or the unlabeled value, deduplicated. */
 function canonicalLabelFilter(values: readonly unknown[]): string[] {
   const selected = new Set<string>();

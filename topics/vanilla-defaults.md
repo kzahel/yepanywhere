@@ -78,6 +78,10 @@ sidebar sections unchanged, and opting in nests `created_session` children one
 level beneath their visible creator alongside native provider subagents
 ([session-relationships](session-relationships.md#sidebar-nesting-for-created-sessions)).
 
+Inbox grouping ([inbox](inbox.md#grouped-view)) does too: Inbox ships **Flat**,
+one row per session, and the visible **Flat | Grouped** control opts in per
+server source.
+
 A configurable, visible resource-protection limit may default safer than the
 first-party harness only when invisible nested fan-out can cause unpredictable
 token or quota burn, the provider default remains an explicit choice, and the
@@ -152,6 +156,11 @@ sessions it hides. It is off by default and changes only which rows Inbox
 requests. Label pills and the Labels filter appear only once labels or a
 non-default visibility exist, and the editor is a row-menu item; unlabeled
 default sessions look unchanged.
+
+The Inbox **active project pills** ([inbox](inbox.md#active-project-pills)) are
+always on in the global Inbox, requested by the maintainer on 2026-12-22 after
+approving the mockup. They repeat the existing Project filter as one tap for
+projects with sessions there now, and change nothing until used.
 
 The File Viewer's **clickable path segments**
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

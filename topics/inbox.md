@@ -75,6 +75,70 @@ review outcome cards remain unchanged. This is a frontend view over the
 server's returned, capped tiers; it does not fetch additional matching rows
 beyond those caps.
 
+### Active project pills
+
+The global Inbox shows a pill row below its toolbar: **All**, then each project
+with sessions in the loaded Inbox, by name. The row counts loaded sessions
+before any view filter, so choosing a project keeps the others on offer.
+Grouped also counts the idle parents it shows. The selected project is always
+offered, even with no rows, so it can be seen and cleared. At most eight
+projects appear, keeping those with the most rows; longer names truncate and
+show in full in a tooltip. Pills set the same project filter as the **Project**
+dropdown, which stays and lists every project. A single project's own Inbox has
+no pills. They need no server support. An idle parent's project may have no
+tier rows of its own, and choosing it then says **No matching sessions**.
+
+### Grouped view
+
+A **Flat | Grouped** control in the single-host Inbox toolbar chooses whether
+sessions are nested under the session that created them. **Flat** is the
+default: one row per session, as above. The choice is remembered in
+localStorage per server source. Without the `inbox-hierarchy` capability the
+control is hidden and Inbox is Flat, leaving a remembered choice unchanged.
+Merged Multi-Host Inbox is always Flat.
+
+Grouping rearranges the rows Flat shows; it requests nothing and hides none of
+them:
+
+- A tree sits in the most urgent section any member belongs to, in the order
+  Needs Attention, Active, Background, Recent Activity, Unread (8h), Unread
+  (24h). It takes that member's place there. Sections and children keep Inbox's
+  stable row order, so a child changing phase does not move cards.
+- With live work in the tree (needs attention, active or background), its
+  topmost known ancestor heads it. An idle one, from `parents`, is marked
+  **parent idle**; a background one above a livelier child is marked **parent
+  bg**. The card keeps the parent's own phase, activity and age.
+- All listed descendants sit in one outline, whatever their depth, live ones
+  first. Finished ones show **done · unread**, or **done** once read, and
+  **also keep their own rows** in Recent Activity or Unread, so finished work
+  stays directly reachable.
+- With finished work only, the topmost session that is itself in a tier heads
+  the tree, and nothing is repeated. An idle parent is not pulled in, so its
+  finished children stay top-level rows.
+- Children in no tier are never rows. `hiddenChildCounts`, summed over the tree,
+  appears as **N completed hidden** on the card (not at phone width) and as a
+  note in the open outline. View filters do not change that number. An idle
+  session between the root and a listed descendant has no row and is counted.
+- Creation cycles are cut at one member. A chain more than eight levels below
+  its root continues as another tree.
+
+View filters apply to parents as to any row. A parent that does not match is
+not shown, its matching children become top-level, and an idle parent is never
+shown without a listed child.
+
+A card with children is the ordinary session card, with its menu, shortcuts
+and selection, plus a strip that counts the children by state and previews an
+only child. The strip opens the outline, whose rows link to each child. A tree
+whose child needs attention opens by itself. Collapsing it holds until
+another child needs attention, or the same one does again. **Expand all** /
+**Collapse all** appears while any tree has children. Open trees are not
+remembered across a reload.
+
+Section counts and multi-select cover top-level cards. Outline rows are not
+selectable, so no session has two selection keys, and archiving a selected
+parent does not archive its children. The sidebar badge and browser-tab title
+still count every session that needs attention.
+
 ### Server tiering
 
 `createInboxRoutes` returns session rows, not arbitrary project work. The route
