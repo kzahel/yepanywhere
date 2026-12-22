@@ -245,14 +245,14 @@ describe("PiSessionCatalogAdapter", () => {
     expect(rows[1]?.createdAt).toBe("2026-06-23T01:02:03.456Z");
   });
 
-  it("stays at identity fidelity, since pi has no native summary", async () => {
+  it("settles a null title for a complete header-only transcript", async () => {
     const sessionsDir = await seedPi();
     const { rows } = await collect(
       new PiSessionCatalogAdapter({ sessionsDir }),
     );
 
-    expect(rows.every((row) => row.fidelity === "identity")).toBe(true);
-    expect(rows.every((row) => row.title === undefined)).toBe(true);
+    expect(rows.every((row) => row.fidelity === "head")).toBe(true);
+    expect(rows.every((row) => row.title === null)).toBe(true);
   });
 
   it("skips a stale transcript's header read in recent mode", async () => {

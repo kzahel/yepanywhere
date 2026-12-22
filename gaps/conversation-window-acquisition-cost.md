@@ -39,14 +39,14 @@ Remaining work belongs in this provider-history effort:
   window interface is available. The legacy experimental file acquisition
   implementation still hashes its complete committed prefix after appends;
   production conversation reads now use the incumbent provider readers.
-- Pi conversation reads parse the whole session file, and its inline base64
-  images count toward the 8 MiB window although v0 never returns their bytes.
-  A 10 MiB vision session therefore loses its first prompt to the byte limit.
-- Only Claude/Codex conversation acquisition is qualified. Backing-store
-  metadata already describes file, shared database and provider-managed
-  locations. Extend bounded history through the same interface for other
-  providers, preserving branch/lineage evidence and explicit unsupported
-  coverage. A path alone is not a complete-history guarantee.
+- Pi now acquires eligible conversation pages through the bounded history
+  reader. Inline base64 images still count toward the 8 MiB projection window
+  although v0 never returns their bytes. A 10 MiB vision session can still
+  need an older page to recover its first prompt.
+- Backing-store metadata already describes file, shared database and
+  provider-managed locations. Extend bounded history through the same interface
+  for remaining providers, preserving branch/lineage evidence and explicit
+  unsupported coverage. A path alone is not a complete-history guarantee.
 
 Use [compact-tail pagination](../topics/session-compact-tail-pagination.md),
 the [portable transcript direction](../topics/portable-transcript-compiler.md)

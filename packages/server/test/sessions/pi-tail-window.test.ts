@@ -1,0 +1,380 @@
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { toUrlProjectId } from "@yep-anywhere/shared";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createSessionsRoutes,
+  type SessionsDeps,
+} from "../../src/routes/sessions.js";
+import { stubProjectLookups } from "../routes/route-fixtures.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
+import * as transcript from "../../src/sessions/pi-transcript.js";
+import type { LoadedSession } from "../../src/sessions/types.js";
+import {
+  sliceAtCompactBoundaries,
+  sliceAtUserTurnBoundary,
+} from "../../src/sessions/pagination.js";
+import type { Message, Project } from "../../src/supervisor/types.js";
+
+vi.mock("node:fs/promises", { spy: true });
+
+const at = "2026-12-21T16:59:44.155Z";
+const sessionId = "01a2998b-789b-72f3-9b73-31180bbcdb51";
+let root: string | undefined;
+let reader: PiSessionReader | undefined;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  reader?.close();
+  if (root) await fs.rm(root, { recursive: true, force: true });
+});
+
+async function fixture(
+  compactions: number,
+  shape?: "branch" | "retry" | "crossing-tool" | "route",
+) {
+  root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "pi-history-")));
+  const cwd = join(root, "project");
+  const sessionsDir = join(root, "sessions");
+  const dir = join(sessionsDir, "--project--");
+  const file = join(dir, `session_${sessionId}.jsonl`);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(cwd);
+  const lines = [
+    JSON.stringify({
+      type: "session",
+      id: sessionId,
+      version: 3,
+      cwd,
+      timestamp: at,
+    }),
+  ];
+  let leaf: string | null = null;
+  const add = (id: string, type: string, fields: object) => {
+    lines.push(
+      JSON.stringify({ type, id, parentId: leaf, timestamp: at, ...fields }),
+    );
+    leaf = id;
+  };
+  const user = (id: string) =>
+    add(id, "message", { message: { role: "user", content: id } });
+  const assistant = (id: string) =>
+    add(id, "message", {
+      message: {
+        role: "assistant",
+        yaMessageId: `ya-${id}`,
+        content: [{ type: "text", text: "Visible reply" }],
+      },
+    });
+  const call = (id: string) =>
+    add(`call-${id}`, "message", {
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id,
+            name: "edit",
+            arguments: { path: "file.md", oldText: "before", newText: "after" },
+          },
+        ],
+      },
+    });
+  const result = (id: string, large = false) =>
+    add(`result-${id}`, "message", {
+      message: {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: "edit",
+        content: [
+          { type: "text", text: large ? "x".repeat(58 * 1024) : "edited" },
+        ],
+        details: {
+          patch: "--- a/file.md\n+++ b/file.md\n@@ -1 +1 @@\n-before\n+after",
+        },
+      },
+    });
+  add("model", "model_change", { provider: "local", modelId: "vision" });
+  for (let i = 0; i <= compactions; i++) {
+    user(`u${i}`);
+    if (shape === "route") {
+      add(`meta-${i}`, "custom", {
+        customType: "fixture-padding",
+        data: "x".repeat(64 * 1024),
+      });
+    } else {
+      for (let j = 0; j < 4; j++) {
+        const id = `${i}-${j}`;
+        call(id);
+        result(id, true);
+      }
+    }
+    assistant(`a${i}`);
+    if (i === compactions) break;
+    const cross = shape === "crossing-tool" && i === compactions - 1;
+    if (cross) call("across-compaction");
+    add(`compact-${i}`, "compaction", {
+      summary: `Summary ${i}`,
+      tokensBefore: 200_000,
+    });
+    if (cross) result("across-compaction");
+  }
+  if (shape === "branch" || shape === "retry") {
+    const fork = leaf;
+    user("abandoned");
+    assistant("old");
+    leaf = fork;
+    if (shape === "retry")
+      add("retry", "custom", {
+        customType: "yep-anywhere.effort-retry",
+        data: {
+          refusedLevel: "high",
+          retryLevel: "low",
+          error: "unsupported effort",
+        },
+      });
+    user("replacement");
+    assistant("new");
+  }
+  await fs.writeFile(file, lines.join("\n") + "\n");
+  reader = new PiSessionReader({ sessionsDir, projectPath: cwd });
+  const projectId = toUrlProjectId(cwd);
+  return { reader, projectId, file, cwd, sessionsDir };
+}
+
+function messages(loaded: LoadedSession | null): Message[] {
+  if (loaded?.data.provider !== "pi") throw new Error("Expected Pi history");
+  return loaded.data.session.messages as Message[];
+}
+
+it("keeps tail and chained older pages flat as unrelated Pi history grows", async () => {
+  const counts: Array<{ bytes: number; records: number }> = [];
+  const realFs = await vi.importActual<typeof fs>("node:fs/promises");
+  for (const compactions of [16, 56]) {
+    const fx = await fixture(compactions);
+    const baseline = new PiSessionReader({ sessionsDir: fx.sessionsDir });
+    const full = messages(await baseline.getSession(sessionId, fx.projectId));
+    baseline.close();
+    const size = (await fs.stat(fx.file)).size;
+    let bytes = 0;
+    const open = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await realFs.open(...args);
+      if (args[0] === fx.file) {
+        const read = handle.read.bind(handle);
+        handle.read = (async (...readArgs: Parameters<typeof read>) => {
+          const result = await read(...readArgs);
+          bytes += result.bytesRead;
+          return result;
+        }) as typeof read;
+      }
+      return handle;
+    });
+    const whole = vi
+      .spyOn(fs, "readFile")
+      .mockImplementation((...args: Parameters<typeof fs.readFile>) =>
+        realFs.readFile(...args),
+      );
+    whole.mockClear();
+    const decode = vi.spyOn(transcript, "parsePiLine");
+    try {
+      let before: string | undefined;
+      for (let page = 0; page < 4; page++) {
+        bytes = 0;
+        decode.mockClear();
+        const loaded = await fx.reader.getSession(
+          sessionId,
+          fx.projectId,
+          undefined,
+          {
+            tailCompactions: 2,
+            beforeMessageId: before,
+          },
+        );
+        const actual = messages(loaded);
+        expect(actual).toEqual(
+          sliceAtCompactBoundaries(full, 2, before).messages,
+        );
+        expect(loaded?.readWindow).toMatchObject({
+          kind: "log-page",
+          omittedPrefix: true,
+          before: page > 0,
+        });
+        expect(bytes).toBeGreaterThan(0);
+        expect(bytes).toBeLessThan(Math.min(size / 3, 1_100_000));
+        expect(decode.mock.calls.length).toBeGreaterThan(0);
+        expect(decode.mock.calls.length).toBeLessThan(50);
+        counts.push({ bytes, records: decode.mock.calls.length });
+        before = actual[0]!.uuid;
+        expect(before).toBeDefined();
+      }
+      expect(whole.mock.calls.filter(([path]) => path === fx.file)).toEqual([]);
+      bytes = 0;
+      decode.mockClear();
+      const excerpt = await fx.reader.getLastAgentExcerpt(sessionId);
+      expect(excerpt).toBe("Visible reply");
+      expect(bytes).toBe(64 * 1024);
+      expect(decode.mock.calls.length).toBe(1);
+
+      bytes = 0;
+      const lastUser = `u${compactions}`;
+      const catchUp = await fx.reader.getSession(
+        sessionId,
+        fx.projectId,
+        lastUser,
+        { tailCompactions: 2 },
+      );
+      expect(messages(catchUp)).toEqual(
+        full.slice(full.findIndex((message) => message.uuid === lastUser) + 1),
+      );
+      expect(catchUp?.afterAnchor).toBe("found");
+      expect(bytes).toBeLessThan(600_000);
+      expect(whole.mock.calls.filter(([path]) => path === fx.file)).toEqual([]);
+    } finally {
+      open.mockRestore();
+      whole.mockRestore();
+      decode.mockRestore();
+      fx.reader.close();
+      await fs.rm(root!, { recursive: true, force: true });
+      root = undefined;
+    }
+  }
+  expect(counts.slice(4)).toEqual(counts.slice(0, 4));
+});
+
+it.each(["branch", "retry", "crossing-tool"] as const)(
+  "keeps exact active-branch rows and tool state for a %s",
+  async (shape) => {
+    const fx = await fixture(4, shape);
+    const full = messages(await fx.reader.getSession(sessionId, fx.projectId));
+    const tail = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      undefined,
+      { tailCompactions: 1 },
+    );
+    expect(messages(tail)).toEqual(sliceAtCompactBoundaries(full, 1).messages);
+    expect(tail?.projectionTotals?.messages).toBe(full.length);
+    const older = await fx.reader.getSession(
+      sessionId,
+      fx.projectId,
+      undefined,
+      {
+        tailCompactions: 1,
+        beforeMessageId: messages(tail)[0]!.uuid,
+      },
+    );
+    expect(messages(older)).toEqual(
+      sliceAtCompactBoundaries(full, 1, messages(tail)[0]!.uuid).messages,
+    );
+    expect(full.some((row) => row.uuid === "abandoned")).toBe(false);
+    if (shape === "retry") {
+      const prompt = full.findIndex((row) => row.uuid === "replacement");
+      expect(full[prompt + 1]?.uuid).toBe("retry");
+    }
+  },
+);
+
+it("revalidates a saved older cursor after Pi switches branches", async () => {
+  const fx = await fixture(4);
+  const tail = await fx.reader.getSession(sessionId, fx.projectId, undefined, {
+    tailCompactions: 1,
+  });
+  const beforeMessageId = messages(tail)[0]!.uuid;
+  expect(beforeMessageId).toBe("compact-3");
+  await fs.appendFile(
+    fx.file,
+    JSON.stringify({
+      type: "message",
+      id: "new-leaf",
+      parentId: "a0",
+      timestamp: at,
+      message: { role: "user", content: "Resume before the first compaction" },
+    }) + "\n",
+  );
+  const page = await fx.reader.getSession(sessionId, fx.projectId, undefined, {
+    tailCompactions: 1,
+    beforeMessageId,
+  });
+  expect(messages(page)).toEqual([]);
+  expect(page?.readWindow).toMatchObject({
+    kind: "log-page",
+    before: true,
+    omittedPrefix: false,
+  });
+});
+
+it("does not quote an abandoned or oversized tail as active assistant prose", async () => {
+  const fx = await fixture(4, "branch");
+  await fs.appendFile(
+    fx.file,
+    JSON.stringify({
+      type: "message",
+      id: "giant-tool",
+      parentId: "replacement",
+      timestamp: at,
+      message: { role: "toolResult", content: "x".repeat(5 * 1024 * 1024) },
+    }),
+  );
+  expect(await fx.reader.getLastAgentExcerpt(sessionId)).toBeUndefined();
+});
+
+it("answers detail route pagination, turn narrowing and catch-up with Pi IDs", async () => {
+  const fx = await fixture(4, "route");
+  const project: Project = {
+    id: fx.projectId,
+    path: fx.cwd,
+    name: "project",
+    provider: "pi",
+    sessionDir: fx.sessionsDir,
+    sessionCount: 1,
+    activeOwnedCount: 0,
+    activeExternalCount: 0,
+    lastActivity: at,
+  };
+  const lookup = async () => project;
+  const app = createSessionsRoutes({
+    scanner: stubProjectLookups({
+      getProject: lookup,
+      getOrCreateProject: lookup,
+    }),
+    piSessionsDir: fx.sessionsDir,
+    readerFactory: () => fx.reader,
+    piReaderFactory: () => fx.reader,
+    supervisor: {
+      getProcessForSession: () => undefined,
+      wasEverOwned: () => false,
+    } as unknown as SessionsDeps["supervisor"],
+  });
+  const url = `/projects/${fx.projectId}/sessions/${sessionId}`;
+  async function route(query: string) {
+    const response = await app.request(url + query);
+    expect(response.status).toBe(200);
+    return await response.json();
+  }
+  const ids = (rows: Message[]) => rows.map((row) => row.uuid);
+  const full = await route("?fullHistory=1");
+  const tail = await route("?tailCompactions=2");
+  const cursor = tail.pagination.truncatedBeforeMessageId;
+  expect(cursor).toBe("compact-2");
+  const older = await route(`?tailCompactions=2&beforeMessageId=${cursor}`);
+  expect(older.pagination.truncatedBeforeMessageId).toBe("compact-0");
+  const first = await route("?tailCompactions=2&beforeMessageId=compact-0");
+  expect(first.pagination.hasOlderMessages).toBe(false);
+  expect([
+    ...ids(first.messages),
+    ...ids(older.messages),
+    ...ids(tail.messages),
+  ]).toEqual(ids(full.messages));
+  const turns = await route("?tailCompactions=2&tailTurns=1");
+  expect(ids(turns.messages)).toEqual(
+    ids(sliceAtUserTurnBoundary(full.messages, 1).messages),
+  );
+  expect(turns.pagination.truncatedBeforeMessageId).toBe("u4");
+  expect(turns.pagination.truncatedBy).toBe("user_turn");
+  const after = await route("?afterMessageId=u4");
+  expect(ids(after.messages)).toEqual(
+    ids(full.messages).slice(ids(full.messages).indexOf("u4") + 1),
+  );
+  const stale = await route("?beforeMessageId=gone");
+  expect(stale.messages).toEqual([]);
+});

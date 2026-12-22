@@ -75,6 +75,47 @@ named module and summarized here:
   asserts that the live and cold paths produce the same item ids; see
   [render parity](stream-persisted-render-parity.md#pi-baseline--2026-12-18).
 
+## Bounded native history
+
+Detail and v0 conversation reads can open a recent page by walking backward
+from the saved leaf. The reader verifies parent links and keeps the same
+message IDs and tool results as a complete active-branch read. A page can
+stop at a compaction or a requested recent user turn. When an 8 MiB or
+8,192-record limit cuts the page, its first message is the older-page cursor.
+Older reads reuse the first message's observed offset while the file version
+holds. If the cursor is no longer known to the reader, it resolves the
+message against the complete active branch. A cursor absent from that branch
+returns an empty older page.
+
+Full history, small transcripts (up to 256 KiB), rewinds and windows that
+cannot prove branch continuity or safe tool context use the complete reader.
+An effort-retry notice stays with the prompt it precedes. If a compaction
+arrives before the resend, the pending notice stays on the preceding page.
+Window counts describe the rows available in that read. Absolute turn
+ordinals are supplied when the preceding history was read. A hover excerpt
+follows the saved branch within a 4 MiB tail and is absent when it finds no
+assistant prose there.
+
+The retained catalog reads up to 64 KiB of each eligible native file. The
+header supplies cwd and creation time, and the first saved user prompt
+supplies the title. A title settled within that prefix, including a complete
+session with no prompt, earns head fidelity. A prompt beyond the prefix
+leaves the row at identity fidelity. Sidebar snapshots and v0 session lists
+both use these rows. Bounded detail uses the visible model evidence and the
+head model as a fallback.
+
+In-session content search is available when the server advertises bounded
+Pi turn search. It walks saved user and assistant prose in resumable native
+record batches. Saved turns from abandoned branches can match even though
+detail only shows the active branch. Tool payloads, reasoning and Pi's
+non-message entries are excluded.
+
+The opt-in media gallery indexes physical Pi tool results, including images
+from an abandoned branch and images Pi kept while giving a text-only model a
+placeholder (`details.imageUnsupportedByModel`). A result can contain
+multiple images. After restart, recent backfill associates each image with its
+native record byte offset and verifies its content before rematerializing it.
+
 ## v0 conversation reads
 
 `/v0/.../conversation` and `/conversation/follow` serve Pi sessions through the
@@ -838,7 +879,7 @@ Current server flags: `supportsSteering=true` (gentle only),
 `supportsSteerNow=false`, `supportsThinkingToggle=true`,
 `supportsSlashCommands=true` (wired command inventory),
 `supportsPermissionMode=true` (extension bridge), `supportsInlineImages=true`,
-`supportsNativeResumeSource=true`. `supportsRecaps` and
+`supportsNativeResumeSource=true`, `supportsBoundedTurnSearch=true`. `supportsRecaps` and
 `supportsNativePromptSuggestions` remain absent.
 `forkSession` implemented (real fork): YA writes a new Pi-format JSONL session
 file containing the retained branch. Per CLAUDE.local.md *UI Changes Preserve

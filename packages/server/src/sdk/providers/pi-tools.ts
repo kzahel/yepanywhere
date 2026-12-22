@@ -1,4 +1,5 @@
 import { extractRawPatchFromEditInput } from "../../augments/edit-raw-patch.js";
+import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
 
 /**
  * Normalize pi tool calls to YA's canonical tool renderer contract.
@@ -95,8 +96,8 @@ function textFromContent(content: unknown): string {
   return "";
 }
 
-function imageFromContent(content: unknown): PiImageBlock | undefined {
-  if (!Array.isArray(content)) return undefined;
+function* imagesFromContent(content: unknown): Generator<PiImageBlock> {
+  if (!Array.isArray(content)) return;
   for (const block of content) {
     const record = maybeRecord(block);
     if (
@@ -106,10 +107,23 @@ function imageFromContent(content: unknown): PiImageBlock | undefined {
       typeof record.mimeType === "string" &&
       record.mimeType.startsWith("image/")
     ) {
-      return { data: record.data, mimeType: record.mimeType };
+      yield { data: record.data, mimeType: record.mimeType };
     }
   }
-  return undefined;
+}
+
+export function attachPiToolResultImages(
+  message: object,
+  rawResult: unknown,
+): void {
+  const images = imagesFromContent(resultPayload(rawResult).content);
+  attachToolResultMediaCandidates(
+    message,
+    Array.from(images, ({ data, mimeType }) => ({
+      dataUrl: `data:${mimeType};base64,${data}`,
+      claimedMimeType: mimeType,
+    })),
+  );
 }
 
 export function stringifyPiToolResult(result: unknown): string {
@@ -315,7 +329,7 @@ export function normalizePiToolResult(
 
   switch (canonicalName) {
     case "Read": {
-      const image = imageFromContent(payload.content);
+      const image = imagesFromContent(payload.content).next().value;
       if (image) {
         return {
           type: "image",

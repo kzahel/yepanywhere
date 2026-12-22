@@ -370,6 +370,7 @@ export function withLogPageCursor(
   messages: Message[],
   omittedPrefix: boolean,
   pagination: PaginationInfo | undefined,
+  truncatedBy?: PaginationInfo["truncatedBy"],
 ): PaginationInfo | undefined {
   const firstId = messages[0] ? getMessageId(messages[0]) : undefined;
   if (!omittedPrefix || pagination?.hasOlderMessages || !firstId)
@@ -379,6 +380,7 @@ export function withLogPageCursor(
     returnedMessageCount: messages.length,
     totalCompactions: messages.filter(isCompactBoundary).length,
     ...pagination,
+    ...(truncatedBy ? { truncatedBy } : {}),
     hasOlderMessages: true,
     truncatedBeforeMessageId: firstId,
   };

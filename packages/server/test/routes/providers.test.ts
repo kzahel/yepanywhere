@@ -151,7 +151,7 @@ describe("Providers Routes", () => {
         ["grok", false],
         ["gemini", false],
         ["opencode", false],
-        ["pi", false],
+        ["pi", true],
       ],
     );
   });

@@ -63,8 +63,8 @@ Providers are governed by two explicit tiers:
 
 | Tier | Providers | Binding contract |
 | --- | --- | --- |
-| **Tier 1** | Claude, Codex, Antigravity | **Full bounded contract on eligible ordinary paths:** bounded history windows (`O(window)` for tail/older pages and previews; `O(delta)` for unchanged/append catch-up; zero unrelated transcript-body reads on warm open, unchanged follow, or known-file append), store-scoped discovery and keyed SQL catalog updates (including scoped change reconciliation and bounded live-owner windows), all provider-owned SQLite reads/writes off the main event loop, shared work per request key and source version, explicit named-reason complete reads recorded in [provider history facts](provider-history-facts.md#consumers), and scale-invariant work budgets enforced on every PR. |
-| **Tier 2** | Pi, Copilot, OpenCode, Grok, Gemini (read-only) | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
+| **Tier 1** | Claude, Codex, Antigravity, Pi (eligible history paths) | **Full bounded contract on eligible ordinary paths:** bounded history windows (`O(window)` for tail/older pages and previews; `O(delta)` for unchanged/append catch-up; zero unrelated transcript-body reads on warm open, unchanged follow, or known-file append), store-scoped discovery and keyed SQL catalog updates (including scoped change reconciliation and bounded live-owner windows), all provider-owned SQLite reads/writes off the main event loop, shared work per request key and source version, explicit named-reason complete reads recorded in [provider history facts](provider-history-facts.md#consumers), and scale-invariant work budgets enforced on every PR. |
+| **Tier 2** | Copilot, OpenCode, Grok, Gemini (read-only) | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
 
 ### Eligible ordinary paths versus permitted exceptional reads
 
@@ -77,6 +77,11 @@ Tier-1 guarantees distinguish three acquisition states:
    boundaries and a valid summary hint, or Antigravity brain logs must scale as
    `O(window)` / `O(delta)` with zero unrelated transcript-body reads and zero
    full-catalog materializations.
+   Pi qualifies bounded tail opens, turn selection, recent-anchor catch-up
+   and same-version older pages on verifiable linear stretches. A catch-up
+   reads through the anchor's preceding user turn or compaction to reconstruct
+   tool state. Byte cuts preserve an older cursor even when fewer compactions
+   fit. This history qualification uses deterministic work counts.
 2. **Cold index or genuinely unseen history (permitted one-time build):** the
    first read of an unseen Claude file streams once to build its durable index;
    a cold-process open of an unmemoized Codex rollout with fewer than the
@@ -95,6 +100,10 @@ Tier-1 guarantees distinguish three acquisition states:
      unknown cursors, results needing omitted tool context, oversized final-turn
      launch-settings recovery (beyond the tail byte budget), and compressed
      Codex rollouts (streamed line-by-line, still `O(history)`).
+   - Pi transcripts at or below 256 KiB, stale or unobserved page anchors,
+     layouts with branch jumps, effort retries, unresolved tool dependencies
+     or no safe boundary inside the page budget, and rewind projections.
+     A Pi preview may return unknown after 4 MiB and has no complete fallback.
 
 Every permitted exceptional or complete read must carry an explicit acquisition
 mode and reason at the reader boundary, appear in
@@ -178,7 +187,7 @@ Stop here once the four criteria above hold. Do not block completion on:
   Antigravity v0 conversation window behavior is verified under Plan 204; these
   remaining follow-ups stay deferred
   ([conversation acquisition](../gaps/conversation-window-acquisition-cost.md)).
-- **Whole-file Tier-2 session detail and hover-preview reads:** Pi, Copilot,
+- **Whole-file Tier-2 session detail and hover-preview reads:** Copilot,
   OpenCode, Grok, and read-only Gemini may read whole transcripts on explicit
   user open unless promoted to Tier 1.
 - **Compressed Codex compact-tail windows:** compressed rollouts already stream

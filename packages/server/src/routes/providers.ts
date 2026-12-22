@@ -182,9 +182,9 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
           provider.supportsLaunchCompactPercentOverride,
         promptCacheKeepalive: provider.promptCacheKeepalive,
         supportsForkSession: typeof provider.forkSession === "function",
-        supportsBoundedTurnSearch: providerSupportsBoundedTurnSearch(
-          provider.name,
-        ),
+        supportsBoundedTurnSearch:
+          provider.name === "pi" ||
+          providerSupportsBoundedTurnSearch(provider.name),
       } satisfies ProviderInfo,
     };
   };

@@ -1,29 +1,17 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { PI_SESSIONS_DIR } from "../../projects/paths.js";
 import {
-  PI_SESSIONS_DIR,
-  readCwdFromSessionFile,
-} from "../../projects/paths.js";
-import type {
-  NativeSessionCatalogAdapter,
-  SessionCatalogAdapterScan,
-  SessionCatalogRow,
-  SessionCatalogScanContext,
+  SESSION_CATALOG_TITLE_MAX_LENGTH,
+  type NativeSessionCatalogAdapter,
+  type SessionCatalogAdapterScan,
+  type SessionCatalogRow,
+  type SessionCatalogScanContext,
 } from "../catalog-types.js";
+import { readPiTranscriptHead } from "../pi-transcript-head.js";
 import { buildCatalogRow, fileSourceVersion, isWithinScanMode } from "./row.js";
 
-/**
- * pi's store is `<sessions>/<flattened cwd>/<ISO-ts>_<uuid>.jsonl`. The
- * directory name is lossy, so project membership comes from the `cwd` in each
- * transcript's header — a bounded prefix read, not a parse of the whole file.
- * `PiSessionReader` pays that header read for every file in the store on every
- * project's list; this adapter pays it once per file per generation, and in
- * recent mode skips the read entirely for files whose mtime is outside the
- * window.
- *
- * pi has no native summary file, so rows stay at `identity` fidelity: a title
- * would mean parsing the transcript, which is explicit per-session work.
- */
+/** Pi flattens cwd into the directory name, so catalog identity comes from the header. */
 export interface PiCatalogAdapterOptions {
   sessionsDir?: string;
 }
@@ -114,9 +102,13 @@ export class PiSessionCatalogAdapter implements NativeSessionCatalogAdapter {
           continue;
         }
 
-        const cwd = await readCwdFromSessionFile(filePath);
+        const head = await readPiTranscriptHead(filePath, context.signal).catch(
+          () => undefined,
+        );
+        context.signal.throwIfAborted();
         headersRead += 1;
-        if (!cwd) continue;
+        if (!head) continue;
+        const created = Date.parse(head.createdAt);
         newestMs = Math.max(newestMs, mtimeMs);
 
         rows.push({
@@ -124,14 +116,20 @@ export class PiSessionCatalogAdapter implements NativeSessionCatalogAdapter {
             catalogFamily: this.catalogFamily,
             storeKey: this.storeKey,
             sessionId,
-            projectPath: cwd,
+            projectPath: head.cwd,
             updatedAtMs: mtimeMs,
-            createdAtMs: createdAtMsFromFilename(file),
-            fidelity: "identity",
+            createdAtMs: Number.isFinite(created)
+              ? created
+              : createdAtMsFromFilename(file),
+            title:
+              head.title?.slice(0, SESSION_CATALOG_TITLE_MAX_LENGTH) ??
+              head.title,
+            fidelity: head.title === undefined ? "identity" : "head",
             sourceVersion: fileSourceVersion(mtimeMs, size),
             location: { kind: "file", path: filePath },
           }),
           nativeStorageScope,
+          provider: "pi",
         });
       }
     }

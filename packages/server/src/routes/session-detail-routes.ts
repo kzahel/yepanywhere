@@ -381,6 +381,9 @@ export function registerSessionDetailRoute(
     };
   }> => {
     if (deps.signal?.aborted) return { session: null };
+    const { tailTurns, ...otherOptions } = options ?? {};
+    const readerOptions = (provider: ProviderName) =>
+      tailTurns === undefined || provider === "pi" ? options : otherOptions;
     const identity = selectStoredIdentity(sessionId, lookup, storedIdentityFor);
     if (identity) {
       const resolved = await resolveExistingSessionIdentity({
@@ -412,7 +415,7 @@ export function registerSessionDetailRoute(
               transcriptProject: resolved.transcriptProject,
               projectId,
               afterMessageId,
-              options,
+              options: readerOptions(resolved.provider),
             })
           : null,
       };
@@ -456,13 +459,14 @@ export function registerSessionDetailRoute(
               source.reader,
             )))
           : null;
+      const readOptions = readerOptions(source.provider);
       const loaded = await source.reader.getSession(
         legacy.nativeSessionId,
         projectId,
         isClaudeSdkProviderName(source.provider) && !options?.tailCompactions
           ? undefined
           : afterMessageId,
-        summaryHint ? { ...options, summaryHint } : options,
+        summaryHint ? { ...readOptions, summaryHint } : readOptions,
       );
       if (loaded) {
         return {
@@ -646,6 +650,9 @@ export function registerSessionDetailRoute(
               tailCompactions:
                 effectiveTailCompactions ??
                 DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
+              ...(requestedTailTurns !== undefined && !tailFrom
+                ? { tailTurns: requestedTailTurns }
+                : {}),
               ...(!afterMessageId && beforeMessageId
                 ? { beforeMessageId }
                 : {}),
@@ -704,7 +711,7 @@ export function registerSessionDetailRoute(
         messages: projectTaskListSnapshots(session.messages),
       };
     }
-    let incrementalAnchorFound = false;
+    let incrementalAnchorFound = loadedSession?.afterAnchor === "found";
     // A provider's deliberate miss replaces the window even where it holds
     // the cursor.
     if (session && providerAfterMessageId && !loadedSession?.afterAnchor) {
@@ -1108,6 +1115,7 @@ export function registerSessionDetailRoute(
         session.messages,
         loadedSession.readWindow.omittedPrefix,
         paginationInfo,
+        loadedSession.readWindow.cut === "turns" ? "user_turn" : undefined,
       );
     if (paginationInfo && loadedSession.projectionTotals) {
       const totals = loadedSession.projectionTotals;

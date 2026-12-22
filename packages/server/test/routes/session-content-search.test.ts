@@ -20,6 +20,9 @@ import {
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
+import { PiSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/pi-catalog-adapter.js";
+import { projectForPath, stubProjectLookups } from "./route-fixtures.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
@@ -284,3 +287,125 @@ it("searches cold turns in bounded batches through the mounted route, with role/
   expect(reset.partial).toBe(false);
   expect(reset.resumeCursor).toEqual(expect.any(String));
 });
+
+it.each([4, 260])(
+  "searches Pi visible turns in bounded cursor batches (%s records)",
+  async (count) => {
+    directory = await mkdtemp(join(tmpdir(), "pi-content-search-"));
+    const cwd = join(directory, "project");
+    const sessionsDir = join(directory, "pi");
+    const sessionDir = join(sessionsDir, "--project--");
+    await mkdir(cwd);
+    await mkdir(sessionDir, { recursive: true });
+    const sessionId = "pi-searchable";
+    const timestamp = "2026-12-21T12:00:00.000Z";
+    const nodes = Array.from({ length: count }, (_, index) => ({
+      type: "message",
+      id: `node-${index}`,
+      parentId: index ? `node-${index - 1}` : null,
+      timestamp,
+      message:
+        index % 4 === 0
+          ? {
+              role: "user",
+              content: [{ type: "text", text: "Prompt with needle" }],
+            }
+          : index % 4 === 1
+            ? {
+                role: "assistant",
+                yaMessageId: `assistant-${index}`,
+                content: [
+                  { type: "thinking", thinking: "private needle" },
+                  { type: "text", text: "Reply with needle" },
+                ],
+              }
+            : index % 4 === 2
+              ? {
+                  role: "toolResult",
+                  content: [{ type: "text", text: "tool needle" }],
+                }
+              : {
+                  role: "assistant",
+                  content: [{ type: "thinking", thinking: "private needle" }],
+                },
+    }));
+    const file = join(
+      sessionDir,
+      `2026-12-21T12-00-00-000Z_${sessionId}.jsonl`,
+    );
+    await writeFile(
+      file,
+      [{ type: "session", version: 3, id: sessionId, cwd, timestamp }, ...nodes]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    const dataDir = join(directory, "data");
+    collections = new RetainedSessionCollections({
+      dataDir,
+      database: openTestDiscoveryDatabase(dataDir),
+      adapters: async () => [new PiSessionCatalogAdapter({ sessionsDir })],
+    });
+    await collections.refresh();
+    const reader = new PiSessionReader({ sessionsDir, projectPath: cwd });
+    try {
+      const app = new Hono().route(
+        "/api/sessions",
+        createGlobalSessionsRoutes({
+          retainedCollections: collections,
+          scanner: stubProjectLookups({
+            getProject: async () => ({
+              ...projectForPath(cwd),
+              provider: "pi",
+            }),
+          }),
+          readerFactory: () => reader,
+          piReaderFactory: () => reader,
+          piSessionsDir: sessionsDir,
+        }),
+      );
+      const matches = [];
+      let pages = 0;
+      let cursor: string | undefined;
+      do {
+        const response = await app.request("/api/sessions/content-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            query: "needle",
+            roles: ["user", "assistant"],
+            includeSearchText: true,
+            cursor,
+          }),
+        });
+        expect(response.status).toBe(200);
+        const batch = (await response.json()) as SessionContentSearchBatch;
+        expect(batch.unavailable).toBeUndefined();
+        expect(batch.partial).toBe(false);
+        expect(batch.matches.length).toBeLessThanOrEqual(64);
+        matches.push(...batch.matches);
+        expect(++pages).toBeLessThan(5);
+        if (batch.done) {
+          expect(batch.resumeCursor).toBeTruthy();
+          break;
+        }
+        expect(batch.cursor).toBeTruthy();
+        cursor = batch.cursor;
+      } while (cursor);
+      expect(pages).toBe(count === 4 ? 1 : 3);
+      expect(
+        matches.map(({ id, ordinal, searchText }) => [id, ordinal, searchText]),
+      ).toEqual(
+        nodes
+          .filter((_, index) => index % 4 < 2)
+          .map(({ id, message }, index) =>
+            message.role === "user"
+              ? [id, index + 1, "Prompt with needle"]
+              : [message.yaMessageId, index + 1, "Reply with needle"],
+          ),
+      );
+    } finally {
+      reader.close();
+    }
+  },
+);

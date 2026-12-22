@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelInfoService } from "../../src/services/ModelInfoService.js";
 import {
   createPiStreamState,
@@ -15,6 +15,7 @@ import { PiProvider } from "../../src/sdk/providers/pi.js";
 import { augmentEditToolUses } from "../../src/sessions/persisted-augments.js";
 import { sliceAtCompactBoundaries } from "../../src/sessions/pagination.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
+import * as piTail from "../../src/sessions/pi-tail-window.js";
 import type { Message } from "../../src/supervisor/types.js";
 
 const projectId = "pi-project" as UrlProjectId;
@@ -279,13 +280,25 @@ describe("PiSessionReader", () => {
     async (method) => {
       await seedRetirementSessions();
       const reader = new PiSessionReader({ sessionsDir, projectPath });
+      let restoreExcerpt: (() => void) | undefined;
       try {
         expect(await reader.getSession("first", projectId)).not.toBeNull();
         const hooks = reader as unknown as {
           parseSession(info: unknown): Promise<unknown>;
           findSessionInfo(id: string): Promise<unknown>;
         };
-        if (method === "file" || method === "project") {
+        if (method === "excerpt") {
+          const read = piTail.readPiAgentExcerpt;
+          await reader.getLastAgentExcerpt("first");
+          const excerpt = vi
+            .spyOn(piTail, "readPiAgentExcerpt")
+            .mockImplementation(async (path) => {
+              const result = await read(path);
+              reader.close();
+              return result;
+            });
+          restoreExcerpt = () => excerpt.mockRestore();
+        } else if (method === "file" || method === "project") {
           const find = hooks.findSessionInfo.bind(reader);
           hooks.findSessionInfo = (id) => {
             const result = find(id);
@@ -313,6 +326,7 @@ describe("PiSessionReader", () => {
                   : reader.getSessionProjectPath("first"));
         expect(result).toBe(method === "excerpt" ? undefined : null);
       } finally {
+        restoreExcerpt?.();
         reader.close();
       }
     },

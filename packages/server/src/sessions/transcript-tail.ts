@@ -20,6 +20,8 @@ export interface BackwardLineBatch {
   lines: string[];
   /** Byte offset of the oldest line in `lines`. */
   startByte: number;
+  /** Offsets parallel to lines, when requested. */
+  offsets?: number[];
   /** True when the batch begins at byte zero, so no older line exists. */
   reachedStart: boolean;
   /** Bytes read so far, including any carried partial line. */
@@ -36,7 +38,12 @@ export interface BackwardLineBatch {
  */
 export async function* readLinesBackwardFromHandle(
   handle: FileHandle,
-  options: { endByte: number; maxBytes: number; label?: string },
+  options: {
+    endByte: number;
+    maxBytes: number;
+    label?: string;
+    includeOffsets?: boolean;
+  },
 ): AsyncGenerator<BackwardLineBatch> {
   let position = options.endByte;
   let carried = Buffer.alloc(0);
@@ -79,17 +86,27 @@ export async function* readLinesBackwardFromHandle(
       start > 0
         ? Buffer.from(combined.subarray(0, firstNewline))
         : Buffer.alloc(0);
+    let lineOffset = completeStart;
+    const offsets = options.includeOffsets ? ([] as number[]) : undefined;
     const lines = combined
       .subarray(completeStart)
       .toString("utf8")
       .split("\n")
-      .filter((line) => line.trim().length > 0);
+      .filter((line) => {
+        const keep = line.trim().length > 0;
+        if (offsets) {
+          if (keep) offsets.push(start + lineOffset);
+          lineOffset = combined.indexOf(0x0a, lineOffset) + 1;
+        }
+        return keep;
+      });
     // Match the forward readers, which drop a UTF-8 byte-order mark: left
     // on the first record it hides that record from the JSON parser.
     if (start === 0 && lines[0]?.startsWith("\uFEFF"))
       lines[0] = lines[0].slice(1);
     yield {
       lines,
+      offsets,
       startByte: start + completeStart,
       reachedStart: start === 0,
       bytesRead,
@@ -99,7 +116,7 @@ export async function* readLinesBackwardFromHandle(
 
 export async function* readLinesBackward(
   filePath: string,
-  options: { endByte: number; maxBytes: number },
+  options: { endByte: number; maxBytes: number; includeOffsets?: boolean },
 ): AsyncGenerator<BackwardLineBatch> {
   const handle = await open(filePath, "r");
   try {

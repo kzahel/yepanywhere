@@ -107,6 +107,8 @@ export interface GetSessionOptions {
   rewindRecords?: readonly import("@yep-anywhere/shared").SessionRewindRecord[];
   /** Bound a provider-native detail read to this many recent compactions. */
   tailCompactions?: number;
+  /** Narrow the provider history window to recent user turns. */
+  tailTurns?: number;
   /** Bound an older-page read to source content before this normalized id. */
   beforeMessageId?: string;
   /**
@@ -149,9 +151,9 @@ export interface GetSessionSummaryOptions {
 
 // Return type that includes both the computed summary and the raw provider data
 export interface LoadedSession {
-  /** Private reader projection; already uses the full-source branch and turn ordinals. */
+  /** Reader-owned normalized projection, with absolute turn ordinals when known. */
   projectedMessages?: Message[];
-  /** Exact full-selection totals retained alongside a bounded Claude projection. */
+  /** Totals for the available history, including any indexed prefix counts. */
   projectionTotals?: {
     messages: number;
     compactions: number;
@@ -177,12 +179,12 @@ export interface LoadedSession {
     ctime?: number;
   };
   /**
-   * For an `afterMessageId` read: `missed` makes the route answer with a
-   * replacement window even though the read holds the cursor's row, because
+   * For an `afterMessageId` read, `found` means the reader already sliced.
+   * `missed` asks the route for a replacement even when it holds the cursor row, because
    * the client may hold rows after it under other IDs (an Antigravity owner
    * moved those rows from its memory to the brain log).
    */
-  afterAnchor?: "missed";
+  afterAnchor?: "missed" | "found";
   /** Provider read window used to avoid retaining known-hidden source bytes. */
   readWindow?:
     | {
@@ -199,8 +201,8 @@ export interface LoadedSession {
         kind: "log-page";
         omittedPrefix: boolean;
         before: boolean;
-        /** What ended the page: its compaction scope, or its byte budget. */
-        cut?: "compactions" | "bytes";
+        /** What ended the page: its compact scope, turn selector, or budget. */
+        cut?: "compactions" | "turns" | "bytes";
       }
     | {
         kind: "compact-tail";
