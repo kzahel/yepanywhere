@@ -155,7 +155,7 @@ function mediaPath(raw: string, projectPath: string): string | undefined {
     : resolve(projectPath, expanded);
 }
 
-type LocatedMedia =
+export type LocatedMedia =
   | ValidatedMedia
   | (Omit<ValidatedMedia, "mimeType" | "extension"> & {
       mimeType: "video/webm";

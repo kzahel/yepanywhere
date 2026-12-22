@@ -46,23 +46,18 @@ export function mediaContentApiPath(id: string): string {
   return `/api/media/${encodeURIComponent(id)}/content`;
 }
 
-const MAX_UNMARKED_THUMBNAIL_BYTES = 512 * 1024;
-
 export interface MediaThumbnailImage {
   blob: Blob;
   /** False for an original the server sent in place of a thumbnail. */
   isThumbnail: boolean;
 }
 
-// Servers before X-Yep-Thumbnail do not mark their responses. All thumbnails are
-// WebP, and a larger body than this is an original.
-function isThumbnailResponse(headers: Headers, blob: Blob): boolean {
-  return (
-    headers.get("x-yep-thumbnail") === "1" ||
-    (headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ===
-      "image/webp" &&
-      blob.size <= MAX_UNMARKED_THUMBNAIL_BYTES)
-  );
+// Servers before X-Yep-Thumbnail do not mark their thumbnails, but give them a
+// strong ETag. Every version gives a fallback original a weak one.
+function isThumbnailResponse(headers: Headers): boolean {
+  if (headers.get("x-yep-thumbnail") === "1") return true;
+  const etag = headers.get("etag");
+  return !!etag && !etag.startsWith("W/");
 }
 
 function isClientErrorStatus(status: unknown): boolean {
@@ -97,8 +92,10 @@ export async function fetchMediaThumbnail(
     response.ok &&
     response.headers.get("content-type")?.startsWith("image/")
   ) {
-    const blob = await response.blob();
-    return { blob, isThumbnail: isThumbnailResponse(response.headers, blob) };
+    return {
+      blob: await response.blob(),
+      isThumbnail: isThumbnailResponse(response.headers),
+    };
   }
   await response.body?.cancel();
   if (isClientErrorStatus(response.status)) return null;

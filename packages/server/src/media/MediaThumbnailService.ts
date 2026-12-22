@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
-  readFile,
+  open,
   readdir,
   rename,
   rm,
   stat,
-  utimes,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,11 +49,13 @@ interface RenderCaller {
 interface RenderJob {
   key: string;
   width: number;
+  /** Cache generation at admission; a later clear() keeps it from caching. */
+  generation: number;
   running: boolean;
   callers: Set<RenderCaller>;
 }
 
-function supportsThumbnail(mimeType: string): boolean {
+export function supportsThumbnail(mimeType: string): boolean {
   return mimeType !== "image/svg+xml" && mimeType !== "image/gif";
 }
 
@@ -72,7 +73,7 @@ export class MediaThumbnailService {
   /** Serializes initialization and mutations; cache hits read outside it. */
   private disk: Promise<void> = Promise.resolve();
   private activeRenders = 0;
-  /** Running and queued renders, joined by key. */
+  /** Running and queued renders of the current generation, joined by key. */
   private readonly jobs = new Map<string, RenderJob>();
   private readonly waiting = new Set<RenderJob>();
 
@@ -146,11 +147,14 @@ export class MediaThumbnailService {
 
   async clear(): Promise<{ clearedThumbnails: number; freedBytes: number }> {
     this.generation++;
-    // A running render belongs to the old generation and will not be cached.
-    for (const job of this.jobs.values())
-      if (job.running) this.jobs.delete(job.key);
+    // Older renders still answer their callers, but nothing new joins them.
+    this.jobs.clear();
+    // Lookups from here on wait behind the clear.
+    this.loaded = false;
     return this.onDisk(async () => {
       this.loaded = false;
+      this.entries.clear();
+      this.totalBytes = 0;
       let clearedThumbnails = 0;
       let freedBytes = 0;
       const files = await readdir(this.directory, {
@@ -174,8 +178,6 @@ export class MediaThumbnailService {
           await rm(filePath, { force: true }).catch(() => undefined);
         }
       }
-      this.entries.clear();
-      this.totalBytes = 0;
       return { clearedThumbnails, freedBytes };
     });
   }
@@ -198,7 +200,13 @@ export class MediaThumbnailService {
 
     const canStart = this.activeRenders < MAX_CONCURRENT_RENDERS;
     if (!canStart && this.waiting.size >= MAX_QUEUED_RENDERS) return;
-    const job: RenderJob = { key, width, running: false, callers: new Set() };
+    const job: RenderJob = {
+      key,
+      width,
+      generation: this.generation,
+      running: false,
+      callers: new Set(),
+    };
     this.jobs.set(key, job);
     const result = this.join(job, readOriginal, signal);
     if (canStart) void this.run(job);
@@ -207,6 +215,7 @@ export class MediaThumbnailService {
   }
 
   private async readCached(key: string): Promise<MediaThumbnail | undefined> {
+    const generation = this.generation;
     if (!this.loaded) {
       try {
         await this.onDisk(() => this.initialize());
@@ -216,25 +225,42 @@ export class MediaThumbnailService {
     }
     const entry = this.entries.get(key);
     if (!entry) return;
-    const path = this.path(key);
-    const bytes = await readFile(path).catch(() => undefined);
-    // Eviction, clearing or a rewrite can replace the entry during the read.
-    const current = this.entries.get(key) === entry;
+    const isCurrent = () =>
+      generation === this.generation && this.entries.get(key) === entry;
+    const bytes = await this.readEntry(key, entry, isCurrent).catch(
+      () => undefined,
+    );
+    // Clearing, eviction or a rewrite during the read makes this a miss.
+    if (!isCurrent()) return;
+    this.entries.delete(key);
     if (!bytes) {
-      if (current) this.forget(key);
+      this.totalBytes -= entry.size;
       return;
     }
-    if (current) {
-      this.entries.delete(key);
-      this.entries.set(key, entry);
-      const now = Date.now();
-      if (now - entry.touchedAt > TOUCH_INTERVAL_MS) {
-        entry.touchedAt = now;
-        const time = new Date(now);
-        await utimes(path, time, time).catch(() => undefined);
-      }
-    }
+    this.entries.set(key, entry);
     return { bytes, etag: `"${key}"` };
+  }
+
+  private async readEntry(
+    key: string,
+    entry: CacheEntry,
+    isCurrent: () => boolean,
+  ): Promise<Buffer> {
+    const touchDue = () => Date.now() - entry.touchedAt > TOUCH_INTERVAL_MS;
+    // Windows needs a writable handle to change timestamps.
+    const handle = await open(this.path(key), touchDue() ? "r+" : "r");
+    try {
+      const bytes = await handle.readFile();
+      if (touchDue() && isCurrent()) {
+        const now = new Date();
+        entry.touchedAt = now.getTime();
+        // Through the handle, this cannot touch a file that replaced this one.
+        await handle.utimes(now, now).catch(() => undefined);
+      }
+      return bytes;
+    } finally {
+      await handle.close();
+    }
   }
 
   private join(
@@ -248,7 +274,7 @@ export class MediaThumbnailService {
         job.callers.delete(caller);
         if (!job.callers.size) {
           this.waiting.delete(job);
-          this.jobs.delete(job.key);
+          this.detach(job);
         }
         resolve(undefined);
       };
@@ -265,22 +291,29 @@ export class MediaThumbnailService {
     });
   }
 
+  /** Detaches the job once every caller has aborted, so none can join it. */
+  private abandoned(job: RenderJob): boolean {
+    for (const { signal } of job.callers) if (!signal?.aborted) return false;
+    this.detach(job);
+    return true;
+  }
+
+  private detach(job: RenderJob): void {
+    if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+  }
+
   private async run(job: RenderJob): Promise<void> {
     job.running = true;
     this.activeRenders++;
-    const generation = this.generation;
     let thumbnail: MediaThumbnail | undefined;
     try {
-      const [reader] = job.callers;
-      const original = await reader?.readOriginal();
-      const wanted = [...job.callers].some(({ signal }) => !signal?.aborted);
-      if (original && wanted)
-        thumbnail = await this.render(job, original, generation);
+      const original = await this.readOriginal(job);
+      if (original) thumbnail = await this.render(job, original);
     } catch {
       // Callers fall back to the original.
     } finally {
       this.activeRenders--;
-      if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+      this.detach(job);
       for (const caller of job.callers) caller.settle(thumbnail);
       const next = this.waiting.values().next().value;
       if (next) {
@@ -290,12 +323,22 @@ export class MediaThumbnailService {
     }
   }
 
+  private async readOriginal(job: RenderJob): Promise<Buffer | undefined> {
+    for (const { readOriginal, signal } of job.callers) {
+      if (signal?.aborted) continue;
+      const original = await readOriginal().catch(() => undefined);
+      // An abort can cancel the read. Another caller then reads for itself.
+      if (original || !signal?.aborted) return original;
+    }
+  }
+
   private async render(
-    { key, width }: RenderJob,
+    job: RenderJob,
     original: Buffer,
-    generation: number,
-  ): Promise<MediaThumbnail> {
+  ): Promise<MediaThumbnail | undefined> {
+    const { key, width, generation } = job;
     const { default: sharp } = await import("sharp");
+    if (this.abandoned(job)) return;
     const bytes = await sharp(original, { limitInputPixels: 32_000_000 })
       .rotate()
       .resize({
@@ -306,13 +349,9 @@ export class MediaThumbnailService {
       })
       .webp({ quality: 80 })
       .toBuffer();
-    if (
-      generation === this.generation &&
-      bytes.length <= this.maxBytes &&
-      this.maxBytes > 0
-    ) {
+    if (bytes.length <= this.maxBytes && this.maxBytes > 0) {
       await this.onDisk(async () => {
-        if (generation !== this.generation) return;
+        if (generation !== this.generation || this.abandoned(job)) return;
         await this.initialize();
         const temp = join(this.directory, `${randomUUID()}.part`);
         try {

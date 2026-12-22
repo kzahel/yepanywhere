@@ -1047,9 +1047,12 @@ revalidation. `GET /api/media/:id/content` serves the original representation.
 At most two thumbnails render at once. Up to 16 more wait in arrival order,
 so a cold gallery page receives thumbnails rather than originals. Requests
 for the same thumbnail share one render. A request that aborts while waiting
-leaves the queue immediately, without its original being read for conversion;
-the render continues only if another request still wants it. An abort while the
-original is being read skips the conversion.
+leaves the queue immediately. Media stored inline in a transcript is read and
+decoded only once its render starts, or when it is served as the original. A
+render continues while any request still wants it. Once every request has
+aborted, a conversion that has not started is skipped and a finished one is
+not cached. Clearing the cache also keeps renders admitted earlier, including
+queued ones, from being cached; their requests still receive the thumbnail.
 
 A generated thumbnail, for an image or a video, carries `X-Yep-Thumbnail: 1`,
 which the relay forwards. GIF, SVG, images over 24 MiB, failed conversions and
@@ -1116,10 +1119,12 @@ The browser reuses thumbnail blobs for up to one day in a 64 MiB IndexedDB
 LRU, keyed by source, item and width. Access-time changes touch only
 metadata. Unavailable storage or quota failures fall back to fetching via
 the transport. The browser cache holds thumbnails only: an original served in
-place of a thumbnail is displayed but not stored. Responses from servers that
-predate `X-Yep-Thumbnail` count as thumbnails when they are WebP and at most
-512 KiB. The cache is never consulted until an item appears in the authorized
-gallery feed, and writes nothing in the project directory.
+place of a thumbnail is displayed but not stored. A response counts as a
+thumbnail when it carries `X-Yep-Thumbnail: 1` or, from servers that predate
+that header, a strong ETag; fallback originals always have a weak one. Cache
+keys are versioned, so entries stored under an older rule are not displayed.
+The cache is never consulted until an item appears in the authorized gallery
+feed, and writes nothing in the project directory.
 
 ## Which route serves the file (the "doors")
 

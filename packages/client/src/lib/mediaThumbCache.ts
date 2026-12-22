@@ -15,12 +15,13 @@ interface ThumbnailMetadata {
   lastAccessedAt: number;
 }
 
+/** v2 skips entries from clients that also stored fallback originals. */
 export function mediaThumbCacheKey(
   sourceKey: string,
   itemId: string,
   width: number,
 ): string {
-  return JSON.stringify([sourceKey, itemId, width]);
+  return JSON.stringify([sourceKey, itemId, width, "v2"]);
 }
 
 function keyMatchesSource(key: IDBValidKey, sourceKey: string): boolean {

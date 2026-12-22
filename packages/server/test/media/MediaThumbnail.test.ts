@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import {
   mkdtemp,
+  open,
   readdir,
   rm,
   stat,
@@ -23,7 +24,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
-    utimes: vi.fn(actual.utimes),
+    open: vi.fn(actual.open),
     writeFile: vi.fn(actual.writeFile),
   };
 });
@@ -144,6 +145,117 @@ describe("render queue and cache reads", () => {
     expect(survivorRead).toHaveBeenCalledTimes(1);
   });
 
+  it("does not cache renders queued before a clear", async () => {
+    const { get, thumbnails, dir } = await service();
+    const bytes = await png();
+    const release = await busy(get, bytes);
+    const queued = get("queued", async () => bytes);
+    await vi.waitFor(() => expect(queuedRenders(thumbnails)).toBe(1));
+    await thumbnails.clear();
+    await release();
+    expect(await queued).toBeTruthy();
+    expect(await readdir(join(dir, "cache", "media-thumbs"))).toEqual([]);
+    expect((await thumbnails.stats()).thumbnailCount).toBe(0);
+    expect(await get("queued", async () => bytes)).toBeTruthy();
+    expect((await thumbnails.stats()).thumbnailCount).toBe(1);
+  });
+
+  it("treats a lookup overtaken by a clear as a miss and leaves the new file alone", async () => {
+    const { get, dir } = await service();
+    const thumb = await get("image", png);
+    const name = `${thumb!.etag.slice(1, -1)}.webp`;
+    const path = join(dir, "cache", "media-thumbs", name);
+    // Due for an mtime refresh.
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(path, old, old);
+    const reopened = new MediaThumbnailService(dir);
+    await reopened.stats();
+
+    const read = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await actual.open(...args);
+      const readFile = handle.readFile.bind(handle);
+      handle.readFile = (async () => {
+        const bytes = await readFile();
+        read.resolve();
+        await gate.promise;
+        return bytes;
+      }) as typeof handle.readFile;
+      return handle;
+    });
+    const lookup = reopened.getCached("image", 360, "image/png");
+    await read.promise;
+    await reopened.clear();
+    await reopened.get("image", 360, "image/png", png);
+    await utimes(path, old, old);
+    gate.resolve();
+    expect(await lookup).toBeUndefined();
+    expect((await stat(path)).mtimeMs).toBe(old.getTime());
+    expect((await reopened.stats()).thumbnailCount).toBe(1);
+  });
+
+  it.each([
+    ["finishes and caches a conversion that one caller still wants", 1],
+    ["does not cache a conversion that every caller left", 2],
+  ])("%s", async (_name, leaving) => {
+    const { get, dir } = await service();
+    const { default: actualSharp } =
+      await vi.importActual<typeof import("sharp")>("sharp");
+    const converting = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const bytes = await png();
+    vi.mocked(sharp).mockImplementationOnce(((input: Buffer) => {
+      const pipeline = actualSharp(input);
+      const toBuffer = pipeline.toBuffer.bind(pipeline);
+      pipeline.toBuffer = (async () => {
+        const result = await toBuffer();
+        converting.resolve();
+        await gate.promise;
+        return result;
+      }) as typeof pipeline.toBuffer;
+      return pipeline;
+    }) as typeof sharp);
+    const controllers = [new AbortController(), new AbortController()];
+    const renders = controllers.map(({ signal }) =>
+      get("image", async () => bytes, signal),
+    );
+    await converting.promise;
+    for (const controller of controllers.slice(0, leaving)) controller.abort();
+    gate.resolve();
+    const thumbs = await Promise.all(renders);
+    if (leaving === 1) expect(thumbs[1]).toBeTruthy();
+    expect(await readdir(join(dir, "cache", "media-thumbs"))).toHaveLength(
+      leaving === 1 ? 1 : 0,
+    );
+  });
+
+  it("reads again for a remaining caller when the reader's abort cancels its read", async () => {
+    const { get } = await service();
+    const bytes = await png();
+    const reading = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancelled = get(
+      "image",
+      () =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+          reading.resolve();
+        }),
+      signal,
+    );
+    await reading.promise;
+    const survivor = get("image", async () => bytes);
+    controller.abort();
+    expect(await survivor).toBeTruthy();
+    await cancelled;
+  });
+
   it("skips sharp when the only caller aborts while its original is read", async () => {
     const { get, dir } = await service();
     const source = gatedSource(await png());
@@ -212,18 +324,18 @@ describe("render queue and cache reads", () => {
     );
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     await utimes(path, old, old);
-    vi.mocked(utimes).mockClear();
 
     const reopened = new MediaThumbnailService(dir);
     const lookup = (validator: string, mimeType = "image/png") =>
       reopened.getCached(validator, 360, mimeType);
     expect(await lookup("missing")).toBeUndefined();
     expect(await lookup("image", "image/gif")).toBeUndefined();
-    expect(utimes).not.toHaveBeenCalled();
+    expect((await stat(path)).mtimeMs).toBe(old.getTime());
     expect(await lookup("image")).toEqual(thumb);
-    expect(await lookup("image")).toEqual(thumb);
-    expect(utimes).toHaveBeenCalledTimes(1);
     expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime());
+    await utimes(path, old, old);
+    expect(await lookup("image")).toEqual(thumb);
+    expect((await stat(path)).mtimeMs).toBe(old.getTime());
 
     // A file removed behind the service's back is a miss, then renders again.
     await rm(path);

@@ -3,12 +3,17 @@ import { basename, extname, join, relative, resolve } from "node:path";
 import { fromUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import type { MediaIndexItem } from "../media/MediaIndexStore.js";
-import { readLocatedMedia, sha256 } from "../media/media-index-extraction.js";
+import {
+  type LocatedMedia,
+  readLocatedMedia,
+  sha256,
+} from "../media/media-index-extraction.js";
 import {
   galleryThumbnailWidth,
   MEDIA_THUMB_CACHE_CONTROL,
   type MediaThumbnail,
   type MediaThumbnailService,
+  supportsThumbnail,
 } from "../media/MediaThumbnailService.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
@@ -52,6 +57,8 @@ interface GalleryOriginal {
   bytes?: Buffer;
   file?: MutableFileSnapshot;
   path?: string;
+  /** Reads and decodes transcript media once, when its bytes are needed. */
+  readInline?: () => Promise<LocatedMedia | undefined>;
   validator: string;
 }
 
@@ -182,20 +189,19 @@ async function resolveOriginal(
       if (opened) return { ...opened, validator };
     }
   }
-  if (item.sourceLocator?.inline) {
-    const decoded = await readLocatedMedia(
-      item.sourceLocator,
-      c.req.raw.signal,
-    ).catch(() => undefined);
-    if (decoded)
-      return {
-        bytes: decoded.bytes,
-        mimeType: decoded.mimeType,
-        validator: decoded.contentHash,
-      };
+  const { sourceLocator } = item;
+  if (sourceLocator?.inline) {
+    let decoded: Promise<LocatedMedia | undefined> | undefined;
     // A locator names the bytes the provider saw. Do not substitute a mutable
     // path after a rewrite or disappearance.
-    return;
+    return {
+      mimeType: item.mimeType,
+      validator: sourceLocator.inline.contentHash,
+      readInline: () =>
+        (decoded ??= readLocatedMedia(sourceLocator, c.req.raw.signal).catch(
+          () => undefined,
+        )),
+    };
   }
   if (!item.filePath) return;
   if (item.sourceKind === "attachment") {
@@ -274,7 +280,8 @@ export async function serveMediaGalleryItem(
   }
   const original = await resolveOriginal(c, item, deps);
   if (!original) return c.json({ error: "Media not found" }, 404);
-  const { file, mimeType, path, validator } = original;
+  const { file, path, readInline, validator } = original;
+  let { bytes, mimeType } = original;
   let ownsFile = !!file;
   try {
     const isVideo = item.mediaKind === "video" || mimeType.startsWith("video/");
@@ -295,17 +302,27 @@ export async function serveMediaGalleryItem(
         validator,
         width,
         mimeType,
-        async () =>
-          original.bytes ??
-          (file && file.stats.size <= MAX_THUMB_INPUT_BYTES
-            ? file.handle.readFile()
-            : undefined),
+        async () => {
+          if (readInline) {
+            const decoded = await readInline();
+            return decoded && supportsThumbnail(decoded.mimeType)
+              ? decoded.bytes
+              : undefined;
+          }
+          if (bytes) return bytes;
+          if (file && file.stats.size <= MAX_THUMB_INPUT_BYTES)
+            return file.handle.readFile();
+        },
         signal,
       );
       if (generated) return thumbnailResponse(c, generated);
       if (signal.aborted) return new Response(null, { status: 499 });
     }
-    const { bytes } = original;
+    if (readInline) {
+      const decoded = await readInline();
+      if (!decoded) return c.json({ error: "Media not found" }, 404);
+      ({ bytes, mimeType } = decoded);
+    }
     const metadata =
       file && !thumbnail
         ? createMutableFileCacheMetadata(file.stats)

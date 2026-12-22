@@ -184,17 +184,17 @@ describe("useMediaThumb", () => {
     expect(container.textContent).toBe("");
   });
 
-  const marked = { "x-yep-thumbnail": "1" };
-  const tooLarge = "x".repeat(512 * 1024 + 1);
+  const webp = { "content-type": "image/webp" };
+  const weak = { etag: 'W/"original"' };
   it.each([
-    ["a marked thumbnail", "image/webp", "thumb", marked, true],
-    ["a large marked thumbnail", "image/webp", tooLarge, marked, true],
-    ["an older server's small WebP", "image/webp", "thumb", {}, true],
-    ["an oversized WebP original", "image/webp", tooLarge, {}, false],
-    ["a fallback PNG original", "image/png", "original", {}, false],
+    ["a marked thumbnail", { ...webp, "x-yep-thumbnail": "1" }, true],
+    ["an older server's thumbnail", { ...webp, etag: '"thumb"' }, true],
+    ["a small WebP original", { ...webp, ...weak }, false],
+    ["a PNG original", { "content-type": "image/png", ...weak }, false],
+    ["an unidentified image", webp, false],
   ])(
     "displays %s and caches only thumbnails",
-    async (_name, type, body, extra, cached) => {
+    async (_name, headers, cached) => {
       vi.stubGlobal(
         "URL",
         class extends URL {
@@ -203,7 +203,7 @@ describe("useMediaThumb", () => {
         },
       );
       fetchResponse.mockResolvedValue(
-        new Response(body, { headers: { "content-type": type, ...extra } }),
+        new Response("image", { headers: headers as HeadersInit }),
       );
       const { container } = render(<Thumb id="image" />);
       markVisible([...container.children]);

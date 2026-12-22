@@ -185,6 +185,7 @@ async function fixture() {
   const app = new Hono<{
     Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
   }>();
+  const thumbnails = new MediaThumbnailService(dataDir);
   let videoThumbnails = false;
   let ffmpegAvailable = false;
   let extractVideoFrame: (filePath: string) => Promise<Buffer | undefined> =
@@ -214,7 +215,7 @@ async function fixture() {
         },
       }),
       media,
-      thumbnails: new MediaThumbnailService(dataDir),
+      thumbnails,
       videoThumbnailsEnabled: () => videoThumbnails,
       isFfmpegAvailable: async () => ffmpegAvailable,
       extractVideoFrame: (filePath) => extractVideoFrame(filePath),
@@ -251,6 +252,8 @@ async function fixture() {
     deniedId,
     allowed,
     denied,
+    app,
+    thumbnails,
     request,
     appRequestDelete,
     list,
@@ -570,6 +573,35 @@ describe("media-gallery routes", () => {
     expect(Buffer.from(await original.arrayBuffer())).toEqual(image);
 
     const thumbUrl = `/api/media/${items[0]!.id}/thumb?w=360`;
+    // With both render slots held, a waiting request has not read the transcript.
+    const gate = Promise.withResolvers<void>();
+    const held = ["one", "two"].map((name) => {
+      const started = Promise.withResolvers<void>();
+      const render = fx.thumbnails.get(name, 360, "image/png", async () => {
+        started.resolve();
+        await gate.promise;
+        return image;
+      });
+      return { started: started.promise, render };
+    });
+    await Promise.all(held.map(({ started }) => started));
+    vi.mocked(readLocatedMedia).mockClear();
+    const controller = new AbortController();
+    const waiting = fx.app.request(thumbUrl, {
+      headers: viewer,
+      signal: controller.signal,
+    });
+    const { waiting: queue } = fx.thumbnails as unknown as {
+      waiting: Set<unknown>;
+    };
+    await vi.waitFor(() => expect(queue.size).toBe(1));
+    controller.abort();
+    // It settles while the slots are still held.
+    expect((await waiting).status).toBe(499);
+    gate.resolve();
+    await Promise.all(held.map(({ render }) => render));
+    expect(readLocatedMedia).not.toHaveBeenCalled();
+
     const rendered = await fx.request(thumbUrl, viewer);
     expect(rendered.headers.get("X-Yep-Thumbnail")).toBe("1");
     const thumbnail = await rendered.arrayBuffer();
