@@ -381,7 +381,10 @@ selectable from a plain terminal session.
   editor's **Supports vision** choice beside the output limit sets it: "As the
   endpoint advertises" leaves it unset, while "Yes" and "No" store `true` and
   `false`. Stock vLLM `/v1/models` omits image support, so a service dedicated
-  to a vision model such as Qwen needs "Yes".
+  to a vision model such as Qwen needs "Yes". The choice appears only when the
+  server advertises `gateway-service-supports-vision`: servers before 0.15.2
+  store the services list but drop this field. Until the version is known, or
+  when support is absent, the editor hides the choice and never sets the field.
 - A model with known effort levels is exported with `reasoning: true` and a
   `thinkingLevelMap` naming every Pi level: an accepted level maps to itself and
   any other, including Pi's `minimal`, to `null`. Pi therefore offers `xhigh` and

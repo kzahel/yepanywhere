@@ -503,6 +503,13 @@ describe("GET /version", () => {
         SERVER_CAPABILITIES.claudeGatewayServices.name,
       ),
     ).toBe(true);
+    // Named explicitly, since 0.8.1 predates the release that implies it.
+    expect(
+      serverHasCapability(
+        version,
+        SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
+      ),
+    ).toBe(true);
     expect(
       serverHasCapability(version, SERVER_CAPABILITIES.computerControl.name),
     ).toBe(false);

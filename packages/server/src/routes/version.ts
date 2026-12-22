@@ -817,6 +817,7 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
   }
   capabilities.push(
     SERVER_CAPABILITIES.claudeGatewayServices.name,
+    SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
     SERVER_CAPABILITIES.mediaGallery.name,
   );
   if (options?.getExperimentalConversationAvailable?.())

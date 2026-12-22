@@ -16,9 +16,11 @@ import {
   MAX_GATEWAY_SERVICE_COMMAND_LENGTH,
   MAX_GATEWAY_SERVICE_LABEL_LENGTH,
   MAX_GATEWAY_SERVICE_SHORT_NAME_LENGTH,
+  SERVER_CAPABILITIES,
   gatewayServiceCliInvocations,
   isEffortLevel,
   isLoopbackGatewayUrl,
+  serverHasCapability,
   type EffortLevel,
   type GatewayService,
 } from "@yep-anywhere/shared";
@@ -38,6 +40,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Switch } from "../../components/ui/Switch";
 import { useI18n } from "../../i18n";
 import { useServerSettings } from "../../hooks/useServerSettings";
+import { useVersion } from "../../hooks/useVersion";
 import styles from "./GatewayServicesSettings.module.css";
 import { SettingsDocLink } from "./SettingsDocLink";
 
@@ -199,6 +202,12 @@ export function GatewayServicesSettings({
   const exportHintId = useId();
   const effortDetectionHintId = useId();
   const { settings, updateSetting, updateSettings } = useServerSettings();
+  const { version } = useVersion();
+  // Older servers keep the services list but drop this field from it.
+  const supportsVisionChoice = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.gatewayServiceSupportsVision,
+  );
   const exportEnabled = settings?.gatewayServiceExportEnabled ?? false;
   const exportPaths = settings?.gatewayServiceExportPaths;
   const savedServices = useMemo(
@@ -756,36 +765,38 @@ export function GatewayServicesSettings({
                   onBlur={() => void save()}
                 />
               </Field>
-              <Field
-                label={t("providersGatewayServiceVisionLabel")}
-                hint={t("providersGatewayServiceVisionHint")}
-              >
-                <Select
-                  value={overrideValue(service.supportsVision)}
-                  onChange={(event) =>
-                    updateService(
-                      index,
-                      {
-                        supportsVision:
-                          event.target.value === "inherit"
-                            ? undefined
-                            : event.target.value === "on",
-                      },
-                      { save: true },
-                    )
-                  }
+              {supportsVisionChoice && (
+                <Field
+                  label={t("providersGatewayServiceVisionLabel")}
+                  hint={t("providersGatewayServiceVisionHint")}
                 >
-                  <option value="inherit">
-                    {t("providersGatewayServiceVisionCatalog")}
-                  </option>
-                  <option value="on">
-                    {t("providersGatewayServiceVisionOn")}
-                  </option>
-                  <option value="off">
-                    {t("providersGatewayServiceVisionOff")}
-                  </option>
-                </Select>
-              </Field>
+                  <Select
+                    value={overrideValue(service.supportsVision)}
+                    onChange={(event) =>
+                      updateService(
+                        index,
+                        {
+                          supportsVision:
+                            event.target.value === "inherit"
+                              ? undefined
+                              : event.target.value === "on",
+                        },
+                        { save: true },
+                      )
+                    }
+                  >
+                    <option value="inherit">
+                      {t("providersGatewayServiceVisionCatalog")}
+                    </option>
+                    <option value="on">
+                      {t("providersGatewayServiceVisionOn")}
+                    </option>
+                    <option value="off">
+                      {t("providersGatewayServiceVisionOff")}
+                    </option>
+                  </Select>
+                </Field>
+              )}
               <p className={`${styles.hint} ${styles.wide}`}>
                 {t("providersGatewayServiceSizesHint")}
               </p>

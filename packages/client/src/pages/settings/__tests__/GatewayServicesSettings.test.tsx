@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import type { GatewayService } from "@yep-anywhere/shared";
+import { SERVER_CAPABILITIES, type GatewayService } from "@yep-anywhere/shared";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings, VersionInfo } from "../../../api/client";
 import { GatewayServicesSettings } from "../GatewayServicesSettings";
 
 /**
@@ -13,7 +13,8 @@ import { GatewayServicesSettings } from "../GatewayServicesSettings";
  * Each save waits until the test answers it, so typing can happen while one
  * is in flight.
  */
-const { store } = vi.hoisted(() => ({
+const { store, versionState } = vi.hoisted(() => ({
+  versionState: { version: null as Partial<VersionInfo> | null },
   store: {
     settings: {} as ServerSettings,
     listeners: new Set<() => void>(),
@@ -58,6 +59,10 @@ vi.mock("../../../hooks/useServerSettings", () => ({
   }),
 }));
 
+vi.mock("../../../hooks/useVersion", () => ({
+  useVersion: () => ({ version: versionState.version }),
+}));
+
 vi.mock("../../../i18n", () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }));
@@ -98,6 +103,13 @@ describe("GatewayServicesSettings saving", () => {
   beforeEach(() => {
     store.listeners.clear();
     store.pending = [];
+    versionState.version = {
+      current: "0.15.1",
+      capabilities: [
+        SERVER_CAPABILITIES.claudeGatewayServices.name,
+        SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
+      ],
+    };
     store.settings = {
       serviceWorkerEnabled: true,
       persistRemoteSessionsToDisk: false,
@@ -290,6 +302,51 @@ describe("GatewayServicesSettings saving", () => {
     ).toBeUndefined();
     await answerNextSave();
     expect(vision).toHaveProperty("value", "inherit");
+  });
+
+  it.each([
+    [
+      "a server without the capability",
+      {
+        current: "0.15.1",
+        capabilities: [SERVER_CAPABILITIES.claudeGatewayServices.name],
+      },
+    ],
+    ["a version not loaded yet", null],
+  ])("offers and writes no vision choice for %s", async (_, version) => {
+    versionState.version = version;
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+
+    expect(
+      screen.queryByRole("combobox", {
+        name: "providersGatewayServiceVisionLabel",
+      }),
+    ).toBeNull();
+
+    const output = screen.getByRole("spinbutton", {
+      name: "providersGatewayServiceOutputLabel",
+    });
+    typeSequentially(output, "65536");
+    fireEvent.blur(output);
+    const sent = store.pending[0]!.updates.gatewayServices!;
+    expect(sent).toEqual([{ ...vllm, maxOutputTokens: 65536 }]);
+    expect(sent[0]).not.toHaveProperty("supportsVision");
+    await answerNextSave();
+    expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
+  });
+
+  it("offers the vision choice from the release that introduced it", () => {
+    versionState.version = {
+      current: SERVER_CAPABILITIES.gatewayServiceSupportsVision.introducedIn,
+      capabilities: [],
+    };
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+
+    expect(
+      screen.getByRole("combobox", {
+        name: "providersGatewayServiceVisionLabel",
+      }),
+    ).toBeTruthy();
   });
 
   it("takes a list saved elsewhere when nothing here is unsaved", async () => {

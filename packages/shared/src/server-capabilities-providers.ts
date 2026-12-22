@@ -247,6 +247,28 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
         "Update guidance replaces the services editor on servers without the endpoint list; the optional bit distinguishes them.",
     },
   },
+  gatewayServiceSupportsVision: {
+    id: CAPABILITY_ID_ALLOCATIONS.gatewayServiceSupportsVision.id,
+    name: "gateway-service-supports-vision",
+    kind: "permanent",
+    area: "providers",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Server stores a gateway service's supportsVision override and applies it to the image input Pi's exported models accept.",
+    clientFallback:
+      "Hide the Supports vision choice in the services editor and never set the field.",
+    serverContract: {
+      routes: ["GET /api/settings", "PUT /api/settings"],
+      requestFields: ["settings.gatewayServices[].supportsVision"],
+      responseFields: ["settings.gatewayServices[].supportsVision"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Hosted clients can outpace installed servers, and servers before 0.15.2 store gateway services but silently drop supportsVision.",
+    },
+  },
   claudeGatewayAutostart: {
     id: CAPABILITY_ID_ALLOCATIONS.claudeGatewayAutostart.id,
     name: "claude-gateway-autostart",

@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  gatewayServiceSupportsVision: {
+    id: 171,
+    direction: "server",
+    name: "gateway-service-supports-vision",
+    introducedIn: "0.15.2",
+  },
   mediaGallery: {
     id: 170,
     direction: "server",
