@@ -44,6 +44,17 @@ import { useI18n } from "../../i18n";
 import { useServerSettings } from "../../hooks/useServerSettings";
 import { useVersion } from "../../hooks/useVersion";
 import styles from "./GatewayServicesSettings.module.css";
+import {
+  createDraftEntry,
+  draftDefaultId,
+  draftServices,
+  keySavedServices,
+  mergeSavedServices,
+  sameServices,
+  type DraftEntry,
+  type SavedServices,
+  type ServicesDraft,
+} from "./gatewayServicesDraft";
 import { SettingsDocLink } from "./SettingsDocLink";
 
 const EXAMPLE_URL = "http://127.0.0.1:8001";
@@ -118,51 +129,6 @@ function toggledEffortLevel(
   };
 }
 
-function sameServices(
-  left: readonly GatewayService[],
-  right: readonly GatewayService[],
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-interface ServicesDraft {
-  services: GatewayService[];
-  defaultId: string | undefined;
-}
-
-/**
- * Fold a saved services list into the draft, entry by entry.
- *
- * `base` is what the draft agreed with when it was last in step with the
- * server: the snapshot the latest save sent, or the saved list it last took.
- * An entry untouched since then takes the saved copy; an entry changed since
- * (typed into while its save was in flight) keeps the draft, so a save that
- * did not contain a keystroke can never replace it. A draft with no change
- * at all takes the saved list whole, including entries added or removed
- * elsewhere.
- */
-function mergeSavedServicesDraft(
-  draft: ServicesDraft,
-  base: ServicesDraft,
-  saved: ServicesDraft,
-): ServicesDraft {
-  const defaultId =
-    draft.defaultId === base.defaultId ? saved.defaultId : draft.defaultId;
-  if (sameServices(draft.services, base.services)) {
-    return { services: saved.services, defaultId };
-  }
-  const baseById = new Map(base.services.map((entry) => [entry.id, entry]));
-  const savedById = new Map(saved.services.map((entry) => [entry.id, entry]));
-  return {
-    services: draft.services.map((entry) => {
-      const before = baseById.get(entry.id);
-      const after = savedById.get(entry.id);
-      return before && after && sameServices([entry], [before]) ? after : entry;
-    }),
-    defaultId,
-  };
-}
-
 /** An optional positive integer field, kept as text while being typed. */
 function numberFieldValue(value: number | undefined): string {
   return value === undefined ? "" : String(value);
@@ -221,14 +187,13 @@ export function GatewayServicesSettings({
     [settings?.gatewayServices],
   );
   const savedDefaultId = settings?.defaultGatewayServiceId;
-  const [services, setServices] = useState<GatewayService[]>(savedServices);
-  const [defaultId, setDefaultId] = useState<string | undefined>(
-    savedDefaultId,
+  const [currentDraft, setDraft] = useState<ServicesDraft>(() =>
+    keySavedServices({ services: savedServices, defaultId: savedDefaultId }),
   );
   const [isSaving, setIsSaving] = useState(false);
   const effortDetectionEnabled =
     settings?.gatewayServiceEffortDetection ?? true;
-  /** The last detection answer per service id, shown next to its button. */
+  /** The last detection answer per entry key, shown next to its button. */
   const [detections, setDetections] = useState<
     Record<string, EffortDetection | undefined>
   >({});
@@ -241,20 +206,20 @@ export function GatewayServicesSettings({
    * a render behind inside the same handler that changed it, which would make a
    * toggle save the value it just replaced.
    */
-  const draft = useRef<ServicesDraft>({ services, defaultId });
-  draft.current = { services, defaultId };
+  const draft = useRef<ServicesDraft>(currentDraft);
+  draft.current = currentDraft;
   /** The latest saved list, which a save compares against to skip no-ops. */
-  const saved = useRef<ServicesDraft>({
+  const saved = useRef<SavedServices>({
     services: savedServices,
     defaultId: savedDefaultId,
   });
-  /** What the draft last agreed with; see `mergeSavedServicesDraft`. */
-  const base = useRef<ServicesDraft>(saved.current);
+  /** What the draft last agreed with; see `mergeSavedServices`. */
+  const base = useRef<ServicesDraft>(currentDraft);
   /** The running save loop, which later requests join rather than overlap. */
   const saving = useRef<Promise<void> | null>(null);
   const saveAgain = useRef(false);
   /** A saved list that changed after a save's own answer, for when it ends. */
-  const savedWhileSaving = useRef<ServicesDraft | null>(null);
+  const savedWhileSaving = useRef<SavedServices | null>(null);
   /**
    * Added entries whose endpoint has not been entered yet, each mapped to
    * whether its id is still the suggested one.
@@ -282,25 +247,27 @@ export function GatewayServicesSettings({
       ? undefined
       : service.apiKey?.trim() || undefined;
   }, []);
-  const publishableServices = useCallback(
-    (list: readonly GatewayService[]) =>
+  const publishableEntries = useCallback(
+    (list: readonly DraftEntry[]) =>
       list
-        .filter((service) => !unsavedAdditions.current.has(service))
-        .map((service) => {
+        .filter(({ service }) => !unsavedAdditions.current.has(service))
+        .map((entry): DraftEntry => {
+          const { key, service } = entry;
           const apiKey = sendableApiKey(service);
-          return apiKey === service.apiKey ? service : { ...service, apiKey };
+          return apiKey === service.apiKey
+            ? entry
+            : { key, service: { ...service, apiKey } };
         }),
     [sendableApiKey],
   );
 
   /** Take a saved list into the draft without replacing anything typed. */
-  const reconcileDraft = useCallback((next: ServicesDraft) => {
+  const reconcileDraft = useCallback((next: SavedServices) => {
     saved.current = next;
-    const merged = mergeSavedServicesDraft(draft.current, base.current, next);
-    base.current = next;
-    draft.current = merged;
-    setServices(merged.services);
-    setDefaultId(merged.defaultId);
+    const merged = mergeSavedServices(draft.current, base.current, next);
+    base.current = merged.base;
+    draft.current = merged.draft;
+    setDraft(merged.draft);
   }, []);
 
   useEffect(() => {
@@ -316,7 +283,8 @@ export function GatewayServicesSettings({
   }, [reconcileDraft, savedDefaultId, savedServices]);
 
   const hasChanges =
-    !sameServices(services, savedServices) || defaultId !== savedDefaultId;
+    !sameServices(draftServices(currentDraft), savedServices) ||
+    draftDefaultId(currentDraft) !== savedDefaultId;
 
   /**
    * Write the current draft, on blur or on a toggle.
@@ -332,10 +300,10 @@ export function GatewayServicesSettings({
     const unsentDraft = (): ServicesDraft | undefined => {
       const sent = {
         ...draft.current,
-        services: publishableServices(draft.current.services),
+        entries: publishableEntries(draft.current.entries),
       };
-      return sameServices(sent.services, saved.current.services) &&
-        sent.defaultId === saved.current.defaultId
+      return sameServices(draftServices(sent), saved.current.services) &&
+        draftDefaultId(sent) === saved.current.defaultId
         ? undefined
         : sent;
     };
@@ -358,12 +326,9 @@ export function GatewayServicesSettings({
         let accepted: ServerSettings;
         try {
           accepted = await updateSettings({
-            gatewayServices: sent.services,
-            defaultGatewayServiceId: sent.services.some(
-              (service) => service.id === sent.defaultId,
-            )
-              ? sent.defaultId
-              : sent.services[0]?.id,
+            gatewayServices: draftServices(sent),
+            defaultGatewayServiceId:
+              draftDefaultId(sent) ?? sent.entries[0]?.service.id,
           });
         } catch {
           // Error handled by useServerSettings. Nothing was saved, so the
@@ -392,16 +357,17 @@ export function GatewayServicesSettings({
     });
     saving.current = running;
     return running;
-  }, [publishableServices, reconcileDraft, reloadProviders, updateSettings]);
+  }, [publishableEntries, reconcileDraft, reloadProviders, updateSettings]);
 
   const updateService = useCallback(
     (
-      index: number,
+      key: string,
       changes: Partial<GatewayService>,
       options?: { save?: boolean },
     ) => {
-      const next = draft.current.services.map((service, position) => {
-        if (position !== index) return service;
+      const entries = draft.current.entries.map((entry): DraftEntry => {
+        if (entry.key !== key) return entry;
+        const { service } = entry;
         const changed = { ...service, ...changes };
         const keepsSuggestedId = unsavedAdditions.current.get(service);
         if (keepsSuggestedId !== undefined) {
@@ -416,10 +382,10 @@ export function GatewayServicesSettings({
             ? normalizeGatewayServiceUrl(service.url)
             : apiKeyUrls.current.get(service)!;
         apiKeyUrls.current.set(changed, keyUrl);
-        return changed;
+        return { key, service: changed };
       });
-      draft.current = { ...draft.current, services: next };
-      setServices(next);
+      draft.current = { ...draft.current, entries };
+      setDraft(draft.current);
       if (options?.save) void save();
     },
     [save],
@@ -434,27 +400,29 @@ export function GatewayServicesSettings({
    * this one needs its own.
    */
   const leaveEndpointField = useCallback(
-    (index: number) => {
-      const edited = draft.current.services[index];
+    (key: string) => {
+      const currentService = () =>
+        draft.current.entries.find((entry) => entry.key === key)?.service;
+      const edited = currentService();
       const url = edited && normalizeGatewayServiceUrl(edited.url);
       // An unusable URL cannot be saved; correcting it may bring the key back.
       if (edited?.apiKey && url) {
         const owner = apiKeyUrls.current.get(edited);
         if (owner === null) apiKeyUrls.current.set(edited, url);
         else if (owner !== undefined && owner !== url)
-          updateService(index, { apiKey: undefined });
+          updateService(key, { apiKey: undefined });
       }
-      const service = draft.current.services[index];
+      const service = currentService();
       const keepsSuggestedId = service && unsavedAdditions.current.get(service);
       if (service && keepsSuggestedId !== undefined && service.url.trim()) {
         unsavedAdditions.current.delete(service);
         if (keepsSuggestedId) {
           const taken = new Set(
-            draft.current.services
-              .filter((other) => other !== service)
-              .map((other) => other.id),
+            draft.current.entries
+              .filter((other) => other.key !== key)
+              .map((other) => other.service.id),
           );
-          updateService(index, { id: suggestServiceId(service.url, taken) });
+          updateService(key, { id: suggestServiceId(service.url, taken) });
         }
       }
       void save();
@@ -463,19 +431,19 @@ export function GatewayServicesSettings({
   );
 
   /** Replace the whole list — adding, removing, or reordering — and save it. */
-  const replaceServices = useCallback(
-    (next: GatewayService[]) => {
-      draft.current = { ...draft.current, services: next };
-      setServices(next);
+  const replaceEntries = useCallback(
+    (entries: readonly DraftEntry[]) => {
+      draft.current = { ...draft.current, entries };
+      setDraft(draft.current);
       void save();
     },
     [save],
   );
 
   const chooseDefault = useCallback(
-    (id: string) => {
-      draft.current = { ...draft.current, defaultId: id };
-      setDefaultId(id);
+    (key: string) => {
+      draft.current = { ...draft.current, defaultKey: key };
+      setDraft(draft.current);
       void save();
     },
     [save],
@@ -490,15 +458,15 @@ export function GatewayServicesSettings({
    */
   const moveService = useCallback(
     (index: number, delta: number) => {
-      const current = draft.current.services;
+      const current = draft.current.entries;
       const target = index + delta;
       if (target < 0 || target >= current.length) return;
       const next = [...current];
       const [moved] = next.splice(index, 1);
       next.splice(target, 0, moved!);
-      replaceServices(next);
+      replaceEntries(next);
     },
-    [replaceServices],
+    [replaceEntries],
   );
 
   /**
@@ -513,12 +481,14 @@ export function GatewayServicesSettings({
    * endpoint had nothing to say.
    */
   const detectEffort = useCallback(
-    async (index: number) => {
-      const service = draft.current.services[index];
+    async (key: string) => {
+      const service = draft.current.entries.find(
+        (entry) => entry.key === key,
+      )?.service;
       if (!service) return;
       setDetections((current) => ({
         ...current,
-        [service.id]: { state: "asking" },
+        [key]: { state: "asking" },
       }));
       try {
         const answer = await api.detectGatewayServiceEffort(
@@ -528,20 +498,20 @@ export function GatewayServicesSettings({
         if (!answer.detected) {
           setDetections((current) => ({
             ...current,
-            [service.id]: { state: "silent", reason: answer.reason },
+            [key]: { state: "silent", reason: answer.reason },
           }));
           return;
         }
         setDetections((current) => ({
           ...current,
-          [service.id]: {
+          [key]: {
             state: "answered",
             levels: answer.levels,
             modelId: answer.modelId,
           },
         }));
         updateService(
-          index,
+          key,
           {
             effortLevels: answer.levels.length ? answer.levels : undefined,
             // The endpoint's own default is worth keeping when it named one,
@@ -559,7 +529,7 @@ export function GatewayServicesSettings({
       } catch {
         setDetections((current) => ({
           ...current,
-          [service.id]: { state: "silent", reason: "unreachable" },
+          [key]: { state: "silent", reason: "unreachable" },
         }));
       }
       return false;
@@ -576,9 +546,9 @@ export function GatewayServicesSettings({
    * mean "use the built-in families only", which is not what it says.
    */
   const chooseAskedEffort = useCallback(
-    async (index: number) => {
+    async (key: string) => {
       updateService(
-        index,
+        key,
         { effortLevels: undefined, defaultEffortLevel: undefined },
         { save: true },
       );
@@ -599,10 +569,10 @@ export function GatewayServicesSettings({
    * the radio straight back to asking.
    */
   const chooseStatedEffort = useCallback(
-    async (index: number) => {
-      if (await detectEffort(index)) return;
+    async (key: string) => {
+      if (await detectEffort(key)) return;
       updateService(
-        index,
+        key,
         {
           effortLevels: [...EFFORT_LEVEL_ORDER],
           defaultEffortLevel: undefined,
@@ -612,6 +582,8 @@ export function GatewayServicesSettings({
     },
     [detectEffort, updateService],
   );
+
+  const { entries, defaultKey } = currentDraft;
 
   return (
     <div id="provider-gateway-services" className={rowsStyles.subsection}>
@@ -627,7 +599,7 @@ export function GatewayServicesSettings({
       <p className={rowsStyles.hint}>
         {t("providersGatewayServicesCodexHint")}
       </p>
-      {services.length > 1 && (
+      {entries.length > 1 && (
         <p className={rowsStyles.hint}>
           {t("providersGatewayServiceOrderHint")}
         </p>
@@ -669,10 +641,10 @@ export function GatewayServicesSettings({
           void save();
         }}
       >
-        {services.map((service, index) => {
+        {entries.map(({ key, service }, index) => {
           const loopback = isLoopbackGatewayUrl(service.url);
           const unsaved = unsavedAdditions.current.has(service);
-          const detection = detections[service.id];
+          const detection = detections[key];
           // A stated list is exactly what makes this service's own levels
           // authoritative, so the radio reads off the list rather than out of
           // a separate stored mode that could disagree with it.
@@ -682,7 +654,7 @@ export function GatewayServicesSettings({
               ? gatewayServiceCliInvocations(service, exportPaths)
               : undefined;
           return (
-            <fieldset className={styles.card} key={service.id}>
+            <fieldset className={styles.card} key={key}>
               <legend className={styles.legend}>
                 <TextInput
                   size="small"
@@ -690,7 +662,7 @@ export function GatewayServicesSettings({
                   value={service.id}
                   maxLength={32}
                   onChange={(event) =>
-                    updateService(index, {
+                    updateService(key, {
                       id: event.target.value
                         .toLowerCase()
                         .replace(/[^a-z0-9-]/gu, "-"),
@@ -710,7 +682,7 @@ export function GatewayServicesSettings({
                   </IconButton>
                   <IconButton
                     size="small"
-                    disabled={index === services.length - 1}
+                    disabled={index === entries.length - 1}
                     label={t("providersGatewayServiceMoveDown")}
                     onClick={() => moveService(index, 1)}
                   >
@@ -732,9 +704,9 @@ export function GatewayServicesSettings({
                   value={service.url}
                   placeholder={EXAMPLE_URL}
                   onChange={(event) =>
-                    updateService(index, { url: event.target.value })
+                    updateService(key, { url: event.target.value })
                   }
-                  onBlur={() => leaveEndpointField(index)}
+                  onBlur={() => leaveEndpointField(key)}
                 />
               </Field>
 
@@ -747,7 +719,7 @@ export function GatewayServicesSettings({
                   maxLength={MAX_GATEWAY_SERVICE_SHORT_NAME_LENGTH}
                   placeholder={service.id}
                   onChange={(event) =>
-                    updateService(index, {
+                    updateService(key, {
                       shortName: event.target.value.trim(),
                     })
                   }
@@ -765,21 +737,21 @@ export function GatewayServicesSettings({
                   // Only a saved entry can be the default; a save naming an
                   // unsaved one falls back to the first saved entry.
                   disabled={unsaved}
-                  checked={defaultId === service.id}
-                  onCheckedChange={() => chooseDefault(service.id)}
+                  checked={defaultKey === key}
+                  onCheckedChange={() => chooseDefault(key)}
                 />
                 <Checkbox
                   label={t("providersGatewayServiceEnabled")}
                   checked={service.enabled}
                   onCheckedChange={(enabled) =>
-                    updateService(index, { enabled }, { save: true })
+                    updateService(key, { enabled }, { save: true })
                   }
                 />
                 <Checkbox
                   label={t("providersGatewayServiceCodex")}
                   checked={service.codexEnabled}
                   onCheckedChange={(codexEnabled) =>
-                    updateService(index, { codexEnabled }, { save: true })
+                    updateService(key, { codexEnabled }, { save: true })
                   }
                 />
               </div>
@@ -790,7 +762,7 @@ export function GatewayServicesSettings({
                   min={1}
                   value={numberFieldValue(service.contextWindowTokens)}
                   onChange={(event) =>
-                    updateService(index, {
+                    updateService(key, {
                       contextWindowTokens: parseNumberField(event.target.value),
                     })
                   }
@@ -806,7 +778,7 @@ export function GatewayServicesSettings({
                   min={1}
                   value={numberFieldValue(service.maxOutputTokens)}
                   onChange={(event) =>
-                    updateService(index, {
+                    updateService(key, {
                       maxOutputTokens: parseNumberField(event.target.value),
                     })
                   }
@@ -822,7 +794,7 @@ export function GatewayServicesSettings({
                     value={overrideValue(service.supportsVision)}
                     onChange={(event) =>
                       updateService(
-                        index,
+                        key,
                         {
                           supportsVision:
                             event.target.value === "inherit"
@@ -866,7 +838,7 @@ export function GatewayServicesSettings({
                       value={service.label}
                       maxLength={MAX_GATEWAY_SERVICE_LABEL_LENGTH}
                       onChange={(event) =>
-                        updateService(index, {
+                        updateService(key, {
                           label: event.target.value.trim(),
                         })
                       }
@@ -886,7 +858,7 @@ export function GatewayServicesSettings({
                         value={service.apiKey ?? ""}
                         maxLength={MAX_GATEWAY_SERVICE_API_KEY_LENGTH}
                         onChange={(event) =>
-                          updateService(index, {
+                          updateService(key, {
                             apiKey: event.target.value || undefined,
                           })
                         }
@@ -895,7 +867,7 @@ export function GatewayServicesSettings({
                           // one merely tabbed past would claim it for this URL.
                           const apiKey = service.apiKey?.trim() || undefined;
                           if (apiKey !== service.apiKey)
-                            updateService(index, { apiKey });
+                            updateService(key, { apiKey });
                           void save();
                         }}
                       />
@@ -919,7 +891,7 @@ export function GatewayServicesSettings({
                         "providersGatewayServiceCommandPlaceholder",
                       )}
                       onChange={(event) =>
-                        updateService(index, {
+                        updateService(key, {
                           serviceCommand:
                             event.target.value.trim() || undefined,
                         })
@@ -935,7 +907,7 @@ export function GatewayServicesSettings({
                     checked={service.autoStop}
                     disabled={!loopback || !service.serviceCommand}
                     onCheckedChange={(autoStop) =>
-                      updateService(index, { autoStop }, { save: true })
+                      updateService(key, { autoStop }, { save: true })
                     }
                   />
                   <Field label={t("providersGatewayServiceAutoStopAfter")}>
@@ -946,7 +918,7 @@ export function GatewayServicesSettings({
                       value={service.autoStopAfterSeconds}
                       disabled={!service.autoStop}
                       onChange={(event) =>
-                        updateService(index, {
+                        updateService(key, {
                           autoStopAfterSeconds:
                             parseNumberField(event.target.value) ?? 0,
                         })
@@ -961,7 +933,7 @@ export function GatewayServicesSettings({
                       min={1}
                       value={numberFieldValue(service.maxModels)}
                       onChange={(event) =>
-                        updateService(index, {
+                        updateService(key, {
                           maxModels: parseNumberField(event.target.value),
                         })
                       }
@@ -974,7 +946,7 @@ export function GatewayServicesSettings({
                       value={service.codexWireApi}
                       onChange={(event) =>
                         updateService(
-                          index,
+                          key,
                           {
                             codexWireApi:
                               event.target.value === "responses"
@@ -999,8 +971,8 @@ export function GatewayServicesSettings({
                       value={statesEffortLevels ? "stated" : "ask"}
                       onChange={(mode) =>
                         void (mode === "ask"
-                          ? chooseAskedEffort(index)
-                          : chooseStatedEffort(index))
+                          ? chooseAskedEffort(key)
+                          : chooseStatedEffort(key))
                       }
                       options={[
                         {
@@ -1027,7 +999,7 @@ export function GatewayServicesSettings({
                           }
                           onCheckedChange={(checked) =>
                             updateService(
-                              index,
+                              key,
                               toggledEffortLevel(service, level, { checked }),
                               { save: true },
                             )
@@ -1042,7 +1014,7 @@ export function GatewayServicesSettings({
                       disabled={!service.effortLevels?.length}
                       onChange={(event) =>
                         updateService(
-                          index,
+                          key,
                           {
                             defaultEffortLevel: isEffortLevel(
                               event.target.value,
@@ -1089,7 +1061,7 @@ export function GatewayServicesSettings({
                       value={overrideValue(service.disableAgent)}
                       onChange={(event) =>
                         updateService(
-                          index,
+                          key,
                           {
                             disableAgent:
                               event.target.value === "inherit"
@@ -1119,7 +1091,7 @@ export function GatewayServicesSettings({
                       value={overrideValue(service.disablePlanMode)}
                       onChange={(event) =>
                         updateService(
-                          index,
+                          key,
                           {
                             disablePlanMode:
                               event.target.value === "inherit"
@@ -1145,9 +1117,9 @@ export function GatewayServicesSettings({
                   <Button
                     variant="danger-outline"
                     onClick={() =>
-                      replaceServices(
-                        draft.current.services.filter(
-                          (_, position) => position !== index,
+                      replaceEntries(
+                        draft.current.entries.filter(
+                          (entry) => entry.key !== key,
                         ),
                       )
                     }
@@ -1162,13 +1134,16 @@ export function GatewayServicesSettings({
 
         <div className={styles.actions}>
           <Button
-            disabled={services.length >= MAX_GATEWAY_SERVICES}
+            disabled={entries.length >= MAX_GATEWAY_SERVICES}
             onClick={() => {
               const added = newService(
-                new Set(draft.current.services.map((service) => service.id)),
+                new Set(draftServices(draft.current).map(({ id }) => id)),
               );
               unsavedAdditions.current.set(added, true);
-              replaceServices([...draft.current.services, added]);
+              replaceEntries([
+                ...draft.current.entries,
+                createDraftEntry(added),
+              ]);
             }}
           >
             {t("providersGatewayServiceAdd")}

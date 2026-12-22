@@ -1,4 +1,8 @@
 import { expect, test } from "./fixtures.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block" });
@@ -6,7 +10,7 @@ test.use({ serviceWorkers: "block" });
 test("Gateway drafts wait for metadata and survive concurrent settings updates while typing", async ({
   page,
   baseURL,
-}) => {
+}, testInfo) => {
   let releaseVersion = () => {};
   const versionReady = new Promise<void>((resolve) => {
     releaseVersion = resolve;
@@ -132,6 +136,67 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     expect(Math.max(...samples), JSON.stringify(samples)).toBeLessThanOrEqual(
       100,
     );
+
+    // The id names the entry it is typed into, so the field must outlive every
+    // value it passes through. Leaving the URL also starts a save underneath.
+    const more = page.locator("#provider-gateway-services details");
+    await more.locator("summary").click();
+    await expect(more).toHaveAttribute("open", "");
+    const id = page.getByRole("textbox", { name: "Service id", exact: true });
+    const idField = await id.elementHandle();
+    await id.click();
+    await id.press("ControlOrMeta+A");
+    await id.press("Backspace");
+    const attachTypingDiagnostics = await startTypingDiagnostics(id);
+    // Keys go to the page, not the locator, which would focus a lost field.
+    const renamed = "renamed-gateway";
+    for (const character of renamed) await page.keyboard.press(character);
+    await expect(id).toHaveValue(renamed);
+    await expect(id).toBeFocused();
+    expect(
+      await id.evaluate((element, field) => element === field, idField),
+    ).toBe(true);
+    await expect(more).toHaveAttribute("open", "");
+    type IdSample = {
+      secondFrameMs?: number;
+      secondFrameValue?: string;
+      retained?: boolean;
+    };
+    const readIdSamples = () =>
+      id.evaluate(
+        (element) =>
+          (
+            element as HTMLInputElement & {
+              typingDiagnostics: { keys: IdSample[] };
+            }
+          ).typingDiagnostics.keys,
+      );
+    await expect
+      .poll(
+        async () =>
+          (await readIdSamples()).filter((sample) => sample.retained).length,
+      )
+      .toBe(renamed.length);
+    const idSamples = await readIdSamples();
+    const maxIdMs = Math.max(
+      ...idSamples.map((sample) => sample.secondFrameMs ?? Number.NaN),
+    );
+    await attachTypingDiagnostics(
+      testInfo,
+      "gateway-service-id",
+      idSamples,
+      maxIdMs,
+    );
+    expect(maxIdMs).toBeLessThan(typingAckLimitMs);
+    await id.blur();
+    await expect
+      .poll(() => overrides)
+      .toMatchObject({
+        gatewayServices: [{ id: renamed }],
+        defaultGatewayServiceId: renamed,
+      });
+    await expect(id).toHaveValue(renamed);
+    await expect(more).toHaveAttribute("open", "");
     await expect(
       page.getByText("Server changed", { exact: false }),
     ).toHaveCount(0);

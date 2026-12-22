@@ -523,4 +523,168 @@ describe("GatewayServicesSettings saving", () => {
       }),
     ).toHaveLength(2);
   });
+
+  describe("renaming an entry", () => {
+    const other = { ...vllm, id: "gpu", url: "http://127.0.0.1:9000" };
+    const idFields = () =>
+      screen.getAllByRole("textbox", {
+        name: "providersGatewayServiceIdAria",
+      }) as HTMLInputElement[];
+    const isDefault = () =>
+      screen
+        .getAllByRole("radio", { name: "providersGatewayServiceDefault" })
+        .map((radio) => (radio as HTMLInputElement).checked);
+
+    /** Keys go to whatever holds focus, so losing it loses the rest. */
+    const typeIntoFocused = (field: HTMLInputElement, text: string) => {
+      for (const character of text) {
+        const before = field.value;
+        expect(document.activeElement).toBe(field);
+        fireEvent.change(document.activeElement!, {
+          target: { value: before + character },
+        });
+        expect(field.isConnected).toBe(true);
+        expect(field.value).toBe(before + character);
+      }
+      expect(document.activeElement).toBe(field);
+    };
+
+    beforeEach(() => {
+      store.settings = { ...store.settings, gatewayServices: [other, vllm] };
+    });
+
+    it.each([
+      ["the default entry", "vllm", "gpu-2", [false, true]],
+      ["another entry", "gpu", "gpu", [true, false]],
+    ])(
+      "keeps focus, open settings and the default while typing the id of %s",
+      async (_, savedDefault, sentDefault, defaults) => {
+        store.settings.defaultGatewayServiceId = savedDefault;
+        render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+        const field = idFields()[1]!;
+        const details = field.closest("fieldset")!.querySelector("details")!;
+        details.open = true;
+        field.focus();
+        fireEvent.change(field, { target: { value: "" } });
+
+        // The id reads the same as the other entry's on its way past "gpu".
+        typeIntoFocused(field, "gpu");
+        expect(isDefault()).toEqual(defaults);
+        act(() => {
+          publish({
+            ...store.settings,
+            gatewayServices: [{ ...other, label: "Elsewhere" }, vllm],
+          });
+        });
+        typeIntoFocused(field, "-2");
+        expect(isDefault()).toEqual(defaults);
+        expect(store.pending).toEqual([]);
+
+        act(() => field.blur());
+        expect(store.pending).toHaveLength(1);
+        expect(store.pending[0]!.updates).toEqual({
+          gatewayServices: [
+            { ...other, label: "Elsewhere" },
+            { ...vllm, id: "gpu-2" },
+          ],
+          defaultGatewayServiceId: sentDefault,
+        });
+        await answerNextSave();
+
+        expect(store.pending).toEqual([]);
+        expect(idFields()[1]).toBe(field);
+        expect(field.value).toBe("gpu-2");
+        expect(field.closest("fieldset")!.querySelector("details")).toBe(
+          details,
+        );
+        expect(details.open).toBe(true);
+        expect(isDefault()).toEqual(defaults);
+        expect(
+          screen.getByText("providersGatewayServiceAutoSaved"),
+        ).toBeTruthy();
+      },
+    );
+
+    it("keeps typing the id while a save of its beginning is out", async () => {
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+      const field = idFields()[1]!;
+      field.focus();
+      typeIntoFocused(field, "-a");
+      act(() => field.blur());
+      act(() => field.focus());
+      typeIntoFocused(field, "b");
+      await answerNextSave();
+      typeIntoFocused(field, "c");
+
+      act(() => field.blur());
+      expect(store.pending[0]!.updates).toEqual({
+        gatewayServices: [other, { ...vllm, id: "vllm-abc" }],
+        defaultGatewayServiceId: "vllm-abc",
+      });
+    });
+
+    it("keeps an entry's field when another client renames it", () => {
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+      const field = idFields()[1]!;
+      field.focus();
+      act(() => {
+        publish({
+          ...store.settings,
+          gatewayServices: [{ ...vllm, id: "renamed" }, other],
+          defaultGatewayServiceId: "renamed",
+        });
+      });
+      expect(idFields()[0]).toBe(field);
+      expect(field.value).toBe("renamed");
+      expect(isDefault()).toEqual([true, false]);
+    });
+
+    it("gives detected effort to the entry asked, though renamed and moved", async () => {
+      type Detection = Awaited<
+        ReturnType<typeof api.detectGatewayServiceEffort>
+      >;
+      let answer: (detection: Detection) => void = () => {};
+      const detect = vi
+        .spyOn(api, "detectGatewayServiceEffort")
+        .mockReturnValue(
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+        );
+      try {
+        render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+        fireEvent.click(
+          screen.getAllByRole("radio", {
+            name: "providersGatewayServiceEffortModeStated",
+          })[1]!,
+        );
+        typeSequentially(idFields()[1]!, "-2");
+        fireEvent.click(
+          screen.getAllByRole("button", {
+            name: "providersGatewayServiceMoveUp",
+          })[1]!,
+        );
+        await answerNextSave();
+        await act(async () => {
+          answer({
+            detected: true,
+            levels: ["low"],
+            modelId: "qwen",
+            noThinking: false,
+          });
+        });
+        expect(store.pending[0]!.updates.gatewayServices).toEqual([
+          { ...vllm, id: "vllm-2", effortLevels: ["low"] },
+          other,
+        ]);
+        expect(
+          screen
+            .getByText("providersGatewayServiceEffortDetected")
+            .closest("fieldset"),
+        ).toBe(idFields()[0]!.closest("fieldset"));
+      } finally {
+        detect.mockRestore();
+      }
+    });
+  });
 });

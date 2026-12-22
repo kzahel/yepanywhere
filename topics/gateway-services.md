@@ -84,6 +84,12 @@ editor, so late metadata cannot replace an editor while input is underway.
   was typed, and only entries untouched since then take the saved copy, which
   may differ where the server normalized a value. A list changed elsewhere
   replaces the editor's copy only where nothing here is unsaved.
+- An entry stays the same entry while its id is retyped, even when the id
+  passes through another entry's. The field keeps focus and **More settings**
+  stays open, and the default entry remains the default under its new id. An
+  effort answer goes to the entry that was asked, though it has since been
+  renamed or moved. An entry renamed by another client is recognized by its
+  unchanged URL.
 
 ### API keys
 
