@@ -572,8 +572,8 @@ change; activity alone changes neither evidence nor metadata events.
 Session summaries can carry an optional `createdBySessionId`. It lets the
 sidebar and session page nest or list API-created sessions without one
 relationship request per row. Retained global session pages, sidebar snapshots,
-the non-retained global list fallback, session detail and `/metadata` all
-supply it. It is the canonical YA id of the session's creator. That creator
+the non-retained global list fallback, session detail, `/metadata` and
+[Inbox](inbox.md#creation-lineage) all supply it. It is the canonical YA id of the session's creator. That creator
 must be a session on this same server, joined by an accepted incoming
 `created_session` edge with active `local-authenticated` evidence. A peer's
 session id is never presented in the local namespace. When two or more

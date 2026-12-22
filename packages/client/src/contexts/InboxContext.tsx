@@ -45,6 +45,11 @@ import {
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
 } from "../lib/inboxQuery";
+import {
+  EMPTY_INBOX_LINEAGE,
+  inboxLineageFields,
+  type InboxLineage,
+} from "../lib/inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "./SourceRuntimeContext";
@@ -95,6 +100,7 @@ function mergeWithStableOrder(
 ): InboxResponse {
   const result: InboxResponse = {
     ...(newData.catalog ? { catalog: newData.catalog } : {}),
+    ...inboxLineageFields(newData),
     needsAttention: [],
     active: [],
     recentActivity: [],
@@ -207,6 +213,13 @@ interface InboxContextValue {
   unread8h: InboxItem[];
   /** Unread sessions from the last 24 hours */
   unread24h: InboxItem[];
+  /**
+   * Unarchived ancestors of tier rows that are in no tier, by session id;
+   * empty when none are known or the server predates `inbox-hierarchy`.
+   */
+  parents: InboxLineage["parents"];
+  /** Unarchived created children in no tier, by creator; empty like `parents`. */
+  hiddenChildCounts: InboxLineage["hiddenChildCounts"];
   /** Full inbox response (all tiers) */
   inbox: InboxResponse;
   /** True while loading initial data */
@@ -520,6 +533,9 @@ export function InboxProvider({
         recentActivity: inbox.recentActivity,
         unread8h: inbox.unread8h,
         unread24h: inbox.unread24h,
+        parents: inbox.parents ?? EMPTY_INBOX_LINEAGE.parents,
+        hiddenChildCounts:
+          inbox.hiddenChildCounts ?? EMPTY_INBOX_LINEAGE.hiddenChildCounts,
         inbox,
         loading: loading || (queryEnabled && catalogState.awaitingFirstRows),
         error,

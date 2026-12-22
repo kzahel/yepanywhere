@@ -230,6 +230,52 @@ describe("InboxProvider", () => {
     });
   });
 
+  it("exposes lineage through refetches and defaults it on older servers", async () => {
+    remoteState.connection = { connection: {} };
+    const child = {
+      sessionId: "child",
+      createdBySessionId: "parent",
+      projectId: "project-1",
+      projectName: "Project",
+      sessionTitle: "Child",
+      updatedAt: "2026-06-28T00:00:00.000Z",
+    };
+    const parent = {
+      ...child,
+      sessionId: "parent",
+      createdBySessionId: undefined,
+    };
+    let current!: ReturnType<typeof useInboxContext>;
+    const Probe = () => {
+      current = useInboxContext();
+      return null;
+    };
+    // An older server sends neither field.
+    mockGetInbox.mockResolvedValue(emptyInbox({ active: [child] }));
+    render(
+      <InboxProvider>
+        <Probe />
+      </InboxProvider>,
+    );
+    await waitFor(() => expect(current.active).toHaveLength(1));
+    expect(current.parents).toEqual({});
+    expect(current.hiddenChildCounts).toEqual({});
+
+    mockGetInbox.mockResolvedValue(
+      emptyInbox({
+        active: [child],
+        parents: { parent },
+        hiddenChildCounts: { parent: 3 },
+      }),
+    );
+    // A background refetch keeps stable tier order and must keep lineage too.
+    await act(() => current.refetch());
+    expect(current.active[0]?.createdBySessionId).toBe("parent");
+    expect(current.parents.parent?.sessionId).toBe("parent");
+    expect(current.hiddenChildCounts).toEqual({ parent: 3 });
+    expect(current.totalItems).toBe(1);
+  });
+
   it("resets stable inbox ordering when the summary source changes", async () => {
     const macbook = createClientSummaryHostSourceKey("macbook");
     const winnative = createClientSummaryHostSourceKey("winnative");

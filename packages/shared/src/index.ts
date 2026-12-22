@@ -999,6 +999,7 @@ export {
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
+  INBOX_HIERARCHY_CAPABILITY,
   SIDEBAR_SESSION_CATEGORIES_CAPABILITY,
   SESSION_SCOPED_LOCAL_FILES_CAPABILITY,
   AGENT_SERVER_ACCESS_CAPABILITY,
@@ -1315,12 +1316,10 @@ export {
   SESSION_VIEW_LIMITS,
   isSessionClientView,
   parseSessionViewPublication,
-} from "./session-view.js";
-export type {
-  SessionClientView,
-  SessionViewKind,
-  SessionViewPublication,
-  SessionViewViewer,
+  type SessionClientView,
+  type SessionViewKind,
+  type SessionViewPublication,
+  type SessionViewViewer,
 } from "./session-view.js";
 export {
   findHtmlRootAssetReferences,

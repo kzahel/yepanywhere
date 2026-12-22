@@ -133,6 +133,40 @@ On servers without capability 167, use the existing Inbox query and omit both
 fields from writes. Session rows from those servers use the same defaults as
 older records on servers that support the capability.
 
+### Creation lineage
+
+The `inbox-hierarchy` capability (introduced in 0.15.2) adds three optional
+fields to retained and unretained `GET /api/inbox` responses, and so to
+retained Inbox subscriptions. They describe same-host sessions created through
+v0 and never change tier membership, order or caps:
+
+- `createdBySessionId` on a row is its creator, under the
+  [creator id contract](session-relationships.md#creator-ids-on-session-summaries).
+- `parents` maps session id to an ordinary Inbox row for each unarchived
+  ancestor of a tier row that is in no tier itself. It covers up to eight
+  creator hops. An archived or out-of-scope ancestor ends its chain, so nothing
+  above it is listed. Cycles terminate, with each session listed once.
+- `hiddenChildCounts` maps the id of a tier row or `parents` entry to its number
+  of unarchived created children in no tier. That covers children that are
+  finished and read, too old, hidden by Inbox visibility, or past a tier's
+  20-item cap. A child listed in `parents` is in no tier, so it counts too; a
+  client that shows it subtracts it.
+
+With `projectId`, ancestors and counts are limited to that project, like the
+tiers. Without it they may cross projects. Both maps are absent when empty.
+Limited principals receive none of the three fields.
+
+Reads are batched: one creator read per ancestor level and one read of the
+created children, never one per row. The retained query looks only at sessions
+related to its tier rows, and drops archived children before checking creators.
+A failed relationship read omits lineage and leaves the tiers intact.
+
+`InboxContext` exposes `parents` and `hiddenChildCounts`, both empty when a
+server omits them. The client keeps parent rows with the Inbox membership they
+came with, not among the shared session records, so loading an idle parent for
+Inbox adds nothing to the sidebar. A complete response replaces the lineage; one
+from an incomplete catalog keeps earlier facts for sessions it does not report.
+
 ### Session labels in the client
 
 Card rows on single-host and merged Multi-Host Inbox show labels as subdued

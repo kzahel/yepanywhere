@@ -11,10 +11,6 @@ import {
   PRINCIPAL_VARIABLE,
   type Principal,
 } from "../../src/auth/principal.js";
-import type {
-  ApiCreator,
-  ApiReceipt,
-} from "../../src/core-api/command-contracts.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
 import {
   createGlobalSessionsRoutes,
@@ -34,6 +30,10 @@ import {
   openSqliteOrThrow,
   type SqliteDatabase,
 } from "../../src/storage/sqlite.js";
+import {
+  localCreator,
+  recordCreation,
+} from "../utils/created-session-facts.js";
 import { openTestCatalog } from "../utils/session-catalog.js";
 import {
   closeTestDiscoveryDatabases,
@@ -58,40 +58,6 @@ async function tempRoot() {
   const root = await mkdtemp(join(tmpdir(), "ya-created-session-parents-"));
   roots.push(root);
   return root;
-}
-
-/** Commits a creator fact exactly as the v0 receipt owner does. */
-function recordCreation(
-  database: SqliteDatabase,
-  id: string,
-  childId: string,
-  creator: ApiCreator,
-) {
-  const writer = profileSessionRelationships(database);
-  const receipt: ApiReceipt = {
-    id,
-    requestId: `request-${id}`,
-    kind: "createSession",
-    state: "accepted",
-    projectId: "project",
-    sessionId: childId,
-    creator,
-    destinationServerId: writer.serverId,
-    createdAt: "2026-12-18T00:00:00.000Z",
-    updatedAt: "2026-12-18T00:00:00.000Z",
-    delivery: "consumed",
-    completion: "unknown",
-  };
-  database.transaction(() => writer.receiptWithinTransaction(receipt));
-}
-
-function localCreator(database: SqliteDatabase, sessionId: string) {
-  return {
-    serverId: profileSessionRelationships(database).serverId,
-    sessionId,
-    launchId: `launch-${sessionId}`,
-    principal: { kind: "superuser" },
-  } satisfies ApiCreator;
 }
 
 it("batches unique local creators, excludes peer namespaces and ambiguity, and survives reopen", async () => {

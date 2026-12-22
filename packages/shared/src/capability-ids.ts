@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  inboxHierarchy: {
+    id: 172,
+    direction: "server",
+    name: "inbox-hierarchy",
+    introducedIn: "0.15.2",
+  },
   gatewayServiceSupportsVision: {
     id: 171,
     direction: "server",

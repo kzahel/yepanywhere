@@ -479,6 +479,29 @@ export class SessionCollectionSql {
     }
     return oldest;
   }
+  /** The given ids that are unarchived and in scope; primary-key seeks, no row JSON. */
+  eligibleIds(
+    ids: readonly string[],
+    scope: Pick<
+      CollectionPageQuery,
+      "accessibleProjectIds" | "filterProjectId"
+    >,
+  ): Set<string> {
+    const { accessibleProjectIds, filterProjectId } = scope;
+    return new Set(
+      this.prepare(
+        `SELECT id FROM (SELECT DISTINCT value AS selected_id FROM json_each(?)) AS selected CROSS JOIN ${this.prefix}_rows ON id=selected_id WHERE archived=0${filterProjectId === undefined ? "" : " AND project_id=?"}${accessibleProjectIds ? " AND project_id IN (SELECT value FROM json_each(?))" : ""}`,
+      )
+        .all<{ id: string }>(
+          JSON.stringify(ids),
+          ...(filterProjectId === undefined ? [] : [filterProjectId]),
+          ...(accessibleProjectIds
+            ? [JSON.stringify(accessibleProjectIds)]
+            : []),
+        )
+        .map((row) => row.id),
+    );
+  }
   itemProjects() {
     return this.prepare(
       `SELECT project_id,name_json FROM ${this.prefix}_options`,

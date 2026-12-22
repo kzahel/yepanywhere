@@ -24,6 +24,7 @@ import {
   presentSessionLabelFields,
   resolveSessionCollectionId,
 } from "./clientSummaryCollections";
+import { resolveInboxLineage } from "./inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
 
 const ACTIVE_INBOX_TIERS: readonly InboxTier[] = ["needsAttention", "active"];
@@ -249,6 +250,7 @@ function sessionRecordToInboxItem(
     projectName: record.projectName ?? "",
     sessionTitle: record.title ?? null,
     creationProvenance: record.creationProvenance,
+    createdBySessionId: record.createdBySessionId,
     ...presentSessionLabelFields(record),
     updatedAt: record.updatedAt,
     customTitle: record.customTitle,
@@ -292,7 +294,7 @@ export function selectInboxResponse(
   state: ClientSummaryState,
   view: InboxSnapshotView = "default",
 ): InboxResponse {
-  const { catalog } = inboxCollectionForView(state, view);
+  const { catalog, lineage, tiers } = inboxCollectionForView(state, view);
   return {
     ...(catalog ? { catalog } : {}),
     needsAttention: selectInboxTierItems(state, "needsAttention", view),
@@ -300,6 +302,9 @@ export function selectInboxResponse(
     recentActivity: selectInboxTierItems(state, "recentActivity", view),
     unread8h: selectInboxTierItems(state, "unread8h", view),
     unread24h: selectInboxTierItems(state, "unread24h", view),
+    ...resolveInboxLineage(lineage, tiers, (sessionId) =>
+      resolveSessionCollectionId(state, sessionId),
+    ),
   };
 }
 

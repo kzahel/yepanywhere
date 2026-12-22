@@ -119,3 +119,40 @@ export function readCreatedSessionParents(
   }
   return result;
 }
+
+/**
+ * Local sessions that active `created_session` edges name as created by each
+ * local YA session, in one read. These are candidates only: evidence trust and
+ * creator uniqueness are unchecked, so confirm each with
+ * readCreatedSessionParents before presenting it.
+ */
+export function readCreatedSessionCandidates(
+  store: SessionRelationshipStore,
+  serverId: string,
+  creatorIds: readonly string[],
+): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  const sources = [
+    ...new Set(creatorIds.filter((id) => isYaSessionId(id))),
+  ].map(
+    (sessionId): RelationshipResource => ({
+      kind: "session",
+      serverId,
+      sessionId,
+    }),
+  );
+  for (const { source, target } of store
+    .batch()
+    .targets(sources, "created_session")) {
+    if (
+      source.kind !== "session" ||
+      target.kind !== "session" ||
+      target.serverId !== serverId
+    )
+      continue;
+    const children = result.get(source.sessionId) ?? [];
+    children.push(target.sessionId);
+    result.set(source.sessionId, children);
+  }
+  return result;
+}

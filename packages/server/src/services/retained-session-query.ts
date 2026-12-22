@@ -12,6 +12,10 @@ import {
 import { realpathSync } from "node:fs";
 import { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { NotificationService } from "../notifications/NotificationService.js";
+import {
+  resolveInboxLineage,
+  type InboxLineageSource,
+} from "./inbox-lineage.js";
 import { SessionQueryCheckpoint } from "./session-query-checkpoint.js";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
 import {
@@ -959,6 +963,8 @@ export class RetainedSessionQuery {
     queueIds: readonly string[];
     now: number;
     includeHidden?: boolean;
+    /** Present only when the caller's principal may read creator relationships. */
+    lineage?: InboxLineageSource;
   }) {
     return this.run(async () => {
       await this.synchronize(options.now);
@@ -1012,8 +1018,26 @@ export class RetainedSessionQuery {
           ],
         ),
       ];
+      // These rows are the route's final tiers: selection already applied its
+      // clock, visibility and caps.
+      const lineage =
+        options.lineage &&
+        resolveInboxLineage(
+          rows.map((row) => row.id),
+          options.lineage,
+          (ids) => this.sql.eligibleIds(ids, query),
+        );
+      const parents = lineage
+        ? this.sql.select({
+            ...query,
+            sessionIds: lineage.ancestorIds,
+            limit: lineage.ancestorIds.length,
+          })
+        : [];
       return {
         sessions: this.hydrateRows(rows, undefined, true),
+        parents: this.hydrateRows(parents, undefined, true),
+        lineage,
         catalog: this.catalog(),
         nextTransitionAt: (() => {
           const projects = this.deadlineProjects({

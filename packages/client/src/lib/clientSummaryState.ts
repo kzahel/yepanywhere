@@ -52,7 +52,7 @@ import {
   type SessionCollectionQueryDescriptor,
   type SessionCollectionRecord,
   isNamedSidebarRecord,
-  remapInboxTiers,
+  remapInboxCollection,
   resolveSessionCollectionId,
   sessionCollectionEntities,
 } from "./clientSummaryCollections";
@@ -843,6 +843,7 @@ function upsertInboxItemRecord(
     {
       customTitle: item.customTitle,
       creationProvenance: item.creationProvenance,
+      createdBySessionId: item.createdBySessionId,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
       ...wholeRowSessionLabelFields(item),
@@ -912,7 +913,7 @@ function putInboxSnapshot(
     ...next,
     [slice]: {
       ...current,
-      ...acceptInboxRows(current, stableTiers, rowDetails, snapshot.catalog),
+      ...acceptInboxRows(current, stableTiers, rowDetails, snapshot),
       catalog: snapshot.catalog,
       requestStartedAt,
       fetchedAt: Date.now(),
@@ -1615,14 +1616,9 @@ export function applySessionCollectionIdRemapped(
       globalItems,
       recoveredSessionQueues,
     },
-    inbox: { ...next.inbox, tiers: remapInboxTiers(next, next.inbox.tiers) },
+    inbox: remapInboxCollection(next, next.inbox),
     ...(next.hiddenInbox
-      ? {
-          hiddenInbox: {
-            ...next.hiddenInbox,
-            tiers: remapInboxTiers(next, next.hiddenInbox.tiers),
-          },
-        }
+      ? { hiddenInbox: remapInboxCollection(next, next.hiddenInbox) }
       : {}),
     localDecorations: {
       ...next.localDecorations,

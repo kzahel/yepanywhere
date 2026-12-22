@@ -30,6 +30,9 @@ import type {
 } from "@yep-anywhere/shared";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { GlobalSessionsDeps } from "./global-sessions.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { resolveInboxLineage } from "../services/inbox-lineage.js";
+import { readsCreatedSessionParents } from "../sessions/created-session-parent-read.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import { accessibleProjectIdsForRequest } from "./global-sessions.js";
 import { sessionListTiming } from "./session-list-timing.js";
@@ -99,6 +102,8 @@ export interface InboxDeps {
    * sidebar feeds reads it; the same tracker lets them share one walk.
    */
   externalTracker?: GlobalSessionsDeps["externalTracker"];
+  /** Creator relationships; read only for principals allowed to see them. */
+  providerChildRelationships?: GlobalSessionsDeps["providerChildRelationships"];
 }
 
 type RetryingProviderRuntimeStatus = Extract<
@@ -149,6 +154,8 @@ export interface InboxItem {
   nonHumanUserTurn?: import("@yep-anywhere/shared").NonHumanUserTurn | null;
   asyncQuestions?: SessionListSummary["asyncQuestions"];
   sessionId: string;
+  /** Same-host creator (`inbox-hierarchy`); absent means none or unknown. */
+  createdBySessionId?: string;
   projectId: string;
   projectName: string;
   sessionTitle?: string;
@@ -172,6 +179,17 @@ export interface InboxResponse {
   recentActivity: InboxItem[];
   unread8h: InboxItem[];
   unread24h: InboxItem[];
+  /**
+   * Unarchived ancestors of tier rows that are in no tier, by session id.
+   * Limited to `projectId` when the request names one. Absent when empty.
+   */
+  parents?: Record<string, InboxItem>;
+  /**
+   * Unarchived created children in no tier, by the id of a tier row or
+   * `parents` entry. A listed intermediate parent still counts, since it is in
+   * no tier. Same project scope as `parents`. Absent when empty.
+   */
+  hiddenChildCounts?: Record<string, number>;
 }
 
 /** Maximum items per tier to keep response size manageable */
@@ -273,6 +291,36 @@ function getActiveProjectQueueSessionIds(
   }
 
   return sessionIds;
+}
+
+type RetainedInboxRow = Awaited<
+  ReturnType<ReturnType<typeof retainedSessionQuery>["inbox"]>
+>["sessions"][number];
+
+function enrichedRetainedRow(item: RetainedInboxRow): EnrichedInboxSession {
+  return {
+    modelConfig: item.modelConfig,
+    session: {
+      id: item.id,
+      projectId: item.projectId as Project["id"],
+      title: item.title ?? null,
+      fullTitle: item.fullTitle ?? null,
+      updatedAt: item.updatedAt,
+      provider: item.provider,
+      ...(item.asyncQuestions ? { asyncQuestions: item.asyncQuestions } : {}),
+    },
+    projectName: item.projectName,
+    pendingInputType: item.pendingInputType,
+    activity: item.activity,
+    hasUnread: item.hasUnread,
+    customTitle: item.customTitle,
+    creationProvenance: item.creationProvenance,
+    labels: item.labels,
+    inboxVisibility: item.inboxVisibility,
+    creation: item.creation,
+    nonHumanUserTurn: item.nonHumanUserTurn,
+    isStarred: item.isStarred,
+  };
 }
 
 export function createInboxRoutes(deps: InboxDeps): Hono {
@@ -482,6 +530,9 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     const activeProjectQueueSessionIds = getActiveProjectQueueSessionIds(
       deps.projectQueueService,
     );
+    const relationships = readsCreatedSessionParents(principalFor(c))
+      ? deps.providerChildRelationships
+      : undefined;
     const retained =
       c.req.query("summaryMode") === "retained" && deps.retainedCollections
         ? await retainedSessionQuery(deps.retainedCollections, deps).inbox({
@@ -490,6 +541,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             queueIds: [...activeProjectQueueSessionIds],
             includeHidden,
             now,
+            lineage: relationships,
           })
         : undefined;
     const allSessions: EnrichedInboxSession[] = retained
@@ -499,31 +551,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
               !item.isArchived &&
               (!filterProjectId || item.projectId === filterProjectId),
           )
-          .map((item) => ({
-            modelConfig: item.modelConfig,
-            session: {
-              id: item.id,
-              projectId: item.projectId as Project["id"],
-              title: item.title ?? null,
-              fullTitle: item.fullTitle ?? null,
-              updatedAt: item.updatedAt,
-              provider: item.provider,
-              ...(item.asyncQuestions
-                ? { asyncQuestions: item.asyncQuestions }
-                : {}),
-            },
-            projectName: item.projectName,
-            pendingInputType: item.pendingInputType,
-            activity: item.activity,
-            hasUnread: item.hasUnread,
-            customTitle: item.customTitle,
-            creationProvenance: item.creationProvenance,
-            labels: item.labels,
-            inboxVisibility: item.inboxVisibility,
-            creation: item.creation,
-            nonHumanUserTurn: item.nonHumanUserTurn,
-            isStarred: item.isStarred,
-          }))
+          .map(enrichedRetainedRow)
       : await readInbox(filterProjectId);
 
     const needsAttention: InboxItem[] = [];
@@ -652,16 +680,48 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     unread8h.sort(sortByUpdatedAt);
     unread24h.sort(sortByUpdatedAt);
 
-    const response: InboxResponse = {
-      ...(retained?.nextTransitionAt !== undefined
-        ? { nextTransitionAt: retained.nextTransitionAt }
-        : {}),
-      ...(retained ? { catalog: retained.catalog } : {}),
+    const tiers = {
       needsAttention: needsAttention.slice(0, MAX_ITEMS_PER_TIER),
       active: active.slice(0, MAX_ITEMS_PER_TIER),
       recentActivity: recentActivity.slice(0, MAX_ITEMS_PER_TIER),
       unread8h: unread8h.slice(0, MAX_ITEMS_PER_TIER),
       unread24h: unread24h.slice(0, MAX_ITEMS_PER_TIER),
+    };
+
+    // The retained query resolves lineage itself, against the same synchronized
+    // rows. The compatibility walk holds every unarchived session in scope.
+    let lineage = retained?.lineage;
+    let ancestors = retained?.parents.map(enrichedRetainedRow) ?? [];
+    if (!retained && relationships) {
+      const byId = new Map(allSessions.map((item) => [item.session.id, item]));
+      lineage = resolveInboxLineage(
+        Object.values(tiers).flatMap((rows) => rows.map((r) => r.sessionId)),
+        relationships,
+        (ids) => new Set(ids.filter((id) => byId.has(id))),
+      );
+      ancestors = lineage.ancestorIds.map((id) => byId.get(id)!);
+    }
+    const parents = ancestors.map((item) => toInboxItem(item));
+    if (lineage?.creators.size)
+      for (const row of [...Object.values(tiers).flat(), ...parents])
+        row.createdBySessionId = lineage.creators.get(row.sessionId);
+
+    const response: InboxResponse = {
+      ...(retained?.nextTransitionAt !== undefined
+        ? { nextTransitionAt: retained.nextTransitionAt }
+        : {}),
+      ...(retained ? { catalog: retained.catalog } : {}),
+      ...tiers,
+      ...(parents.length
+        ? {
+            parents: Object.fromEntries(
+              parents.map((row) => [row.sessionId, row]),
+            ),
+          }
+        : {}),
+      ...(lineage && Object.keys(lineage.hiddenChildCounts).length
+        ? { hiddenChildCounts: lineage.hiddenChildCounts }
+        : {}),
     };
 
     return c.json(response);

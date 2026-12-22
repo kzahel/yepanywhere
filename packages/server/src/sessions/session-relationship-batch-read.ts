@@ -8,7 +8,7 @@ import type {
   StoredRelationship,
 } from "./SessionRelationshipStore.js";
 
-/** Four lazy statements owned by the relationship store; all row maps are request-local. */
+/** Lazy statements owned by the relationship store; all row maps are request-local. */
 export class RelationshipBatchReader {
   private disposed = false;
   private readonly statements = new Map<string, SqliteStatement>();
@@ -74,6 +74,27 @@ export class RelationshipBatchReader {
       });
     }
     return result;
+  }
+  /** Active targets of one predicate, without evidence; one index seek per source. */
+  targets(
+    sources: readonly RelationshipResource[],
+    type: SessionRelationshipType,
+  ) {
+    if (!sources.length) return [];
+    return this.statement(
+      "targets",
+      `SELECT edge.source,edge.target FROM json_each(?) AS input
+       CROSS JOIN session_relationship_edges AS edge
+       WHERE edge.active=1 AND edge.source=input.value AND edge.type=?`,
+    )
+      .all<{ source: string; target: string }>(
+        JSON.stringify(sources.map(this.key)),
+        type,
+      )
+      .map((row) => ({
+        source: this.decode(row.source),
+        target: this.decode(row.target),
+      }));
   }
   evidence(ids: readonly string[]) {
     const result = new Map<string, RelationshipEvidence[]>();

@@ -13,7 +13,10 @@ import {
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import { projectRelationshipBatch } from "./session-relationship-query.js";
-import { readCreatedSessionParents } from "./created-session-parent-read.js";
+import {
+  readCreatedSessionCandidates,
+  readCreatedSessionParents,
+} from "./created-session-parent-read.js";
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
@@ -165,6 +168,23 @@ export class ProviderChildRelationshipService {
     if (this.retired || !sessionIds.length) return new Map();
     try {
       return readCreatedSessionParents(this.index, this.serverId, sessionIds);
+    } catch (error) {
+      this.onError(error);
+      return new Map();
+    }
+  }
+
+  /** Unverified `created_session` targets; same gating and failure rule. */
+  createdSessionCandidates(
+    creatorIds: readonly string[],
+  ): Map<string, string[]> {
+    if (this.retired || !creatorIds.length) return new Map();
+    try {
+      return readCreatedSessionCandidates(
+        this.index,
+        this.serverId,
+        creatorIds,
+      );
     } catch (error) {
       this.onError(error);
       return new Map();
