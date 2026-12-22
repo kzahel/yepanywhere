@@ -77,7 +77,7 @@ function fixture(
       BinaryFormat.TRANSPORT_CHUNK,
     ]),
   });
-  let requests = 0;
+  let collectionRequests = 0;
   let frames = 0;
   const pending: Promise<void>[] = [];
   const reassembler = new TransportChunkReassembler();
@@ -115,7 +115,8 @@ function fixture(
     sendUploadChunk: () => {},
     sendMessage(message) {
       if (message.type === "request") {
-        requests++;
+        if (message.path.split("?", 1)[0] === `/api${endpoint}`)
+          collectionRequests++;
         pending.push(
           handleRequest(message, send, ws, app, "http://fixture", state),
         );
@@ -177,7 +178,7 @@ function fixture(
     retain,
     protocol,
     metrics: () => ({
-      requests,
+      collectionRequests,
       frames,
       ...owner.getStats(),
       responseStreams: state.responseStreams.size,
@@ -280,9 +281,9 @@ it("preserves source backoff through fallback REST pause/resume and recovers whe
     await vi.waitFor(() => expect(fallbacks).toBeGreaterThan(0), {
       interval: 5,
     });
-    const start = f.metrics().requests;
+    const start = f.metrics().collectionRequests;
     await delay(500);
-    expect(f.metrics().requests - start).toBeLessThanOrEqual(3);
+    expect(f.metrics().collectionRequests - start).toBeLessThanOrEqual(3);
     expect(f.owner.getStats().views).toBe(64);
     expect(errors).not.toHaveBeenCalled();
     for (const release of reservations) release();
@@ -307,7 +308,7 @@ it.each(["/activity/collections", "/activity/%63ollections"])(
       await vi.advanceTimersByTimeAsync(1);
       expect(published()).toBe(1);
       await vi.advanceTimersByTimeAsync(360_500);
-      expect(f.metrics().requests).toBe(1);
+      expect(f.metrics().collectionRequests).toBe(1);
       expect(published()).toBe(1);
       expect(f.owner.getStats().views).toBe(1);
       cleanupConnectionState(f.state);

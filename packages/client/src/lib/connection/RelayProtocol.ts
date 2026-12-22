@@ -1,4 +1,5 @@
 import {
+  type PendingRequest,
   RelayRequestCancellation,
   relayAbortError,
 } from "./RelayRequestCancellation";
@@ -230,15 +231,6 @@ function getRedirectedRequestInit(
 
 /** Default chunk size for file uploads (64KB) */
 const DEFAULT_CHUNK_SIZE = 64 * 1024;
-
-interface PendingRequest {
-  resolve: (response: RelayResponse) => void;
-  reject: (error: Error) => void;
-  timeout: ReturnType<typeof setTimeout>;
-  startTime?: number;
-  method?: string;
-  path?: string;
-}
 
 interface PendingUpload {
   uploadKind: "session" | "draft-staging";
@@ -894,6 +886,7 @@ export class RelayProtocol {
       };
       const timeout = setTimeout(() => {
         settle();
+        this.requestCancellation.abandon(this.transport, id);
         reject(new Error("Request timeout"));
       }, API_REQUEST_DEADLINE_MS);
 
@@ -946,6 +939,11 @@ export class RelayProtocol {
 
       try {
         this.transport.sendMessage(request);
+        if (signal)
+          this.requestCancellation.probeIfUnknown(
+            this.transport,
+            this.pendingRequests,
+          );
       } catch (err) {
         settle();
         reject(err instanceof Error ? err : new Error(String(err)));
@@ -1025,10 +1023,6 @@ export class RelayProtocol {
       // A signal outlives any one request on it — a scan reuses its controller
       // across every batch — so each request drops its listener when it
       // settles instead of accumulating one per call on the same signal.
-      const resolve = (response: RelayResponse) => {
-        releaseAbort();
-        resolveRequest(response);
-      };
       const reject = (error: Error) => {
         releaseAbort();
         rejectRequest(error);
@@ -1042,14 +1036,14 @@ export class RelayProtocol {
           );
         }
         this.pendingRequests.delete(id);
-        this.transport.cancelRequest?.(id);
+        this.requestCancellation.abandon(this.transport, id);
         reject(new Error("Request timeout"));
       }, API_REQUEST_DEADLINE_MS);
 
       this.pendingRequests.set(id, {
         resolve: (response: RelayResponse) => {
+          releaseAbort();
           if (RELAY_REDIRECT_STATUSES.has(response.status)) {
-            releaseAbort();
             if (redirectCount >= MAX_RELAY_REDIRECTS) {
               reject(
                 new Error(
@@ -1071,7 +1065,7 @@ export class RelayProtocol {
                 redirectPath,
                 redirectInit,
                 redirectCount + 1,
-              ).then(resolve, reject);
+              ).then(resolveRequest, reject);
             } catch (error) {
               reject(error instanceof Error ? error : new Error(String(error)));
             }
@@ -1086,7 +1080,7 @@ export class RelayProtocol {
               ),
             );
           } else {
-            resolve(response);
+            resolveRequest(response);
           }
         },
         reject,
@@ -1108,6 +1102,11 @@ export class RelayProtocol {
 
       try {
         this.transport.sendMessage(request);
+        if (signal)
+          this.requestCancellation.probeIfUnknown(
+            this.transport,
+            this.pendingRequests,
+          );
       } catch (err) {
         clearTimeout(timeout);
         this.pendingRequests.delete(id);
@@ -1162,6 +1161,7 @@ export class RelayProtocol {
           );
         }
         this.pendingRequests.delete(id);
+        this.requestCancellation.abandon(this.transport, id);
         reject(new Error("Request timeout"));
       }, API_REQUEST_DEADLINE_MS);
 

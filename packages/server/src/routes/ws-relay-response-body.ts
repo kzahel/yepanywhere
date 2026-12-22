@@ -89,3 +89,11 @@ export async function readResponseBody(
   }
   return { bytes, overflow, observedBytes };
 }
+
+export async function cancelOversizedResponseBody(
+  response: Response,
+): Promise<void> {
+  await response.body
+    ?.cancel("Relay response exceeded declared limit")
+    .catch(() => undefined);
+}

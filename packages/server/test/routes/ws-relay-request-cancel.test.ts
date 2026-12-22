@@ -364,3 +364,126 @@ it("aborts only the active requests owned by the closed logical connection", asy
     finish.resolve();
   }
 });
+
+it("reuses a slot only after one of 256 active requests settles", async () => {
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  const first = Promise.withResolvers<void>();
+  const others = Promise.withResolvers<void>();
+  const read = vi.fn();
+  app.get("/api/read/:slot", async (c) => {
+    const slot = c.req.param("slot");
+    read(slot);
+    if (slot === "first") await first.promise;
+    else if (slot === "held") await others.promise;
+    return c.json({ slot });
+  });
+  const connection = connect(app, "direct");
+  try {
+    await connection.request("first", "/api/read/first");
+    for (let i = 1; i < 256; i++)
+      await connection.request(`held-${i}`, "/api/read/held");
+    expect(read).toHaveBeenCalledTimes(256);
+
+    // This route keeps its slot until it settles even when its signal aborts.
+    await connection.cancel("first");
+    await connection.request("overflow", "/api/read/overflow");
+    expect(connection.frames).toEqual([
+      expect.objectContaining({
+        type: "response",
+        id: "overflow",
+        status: 503,
+      }),
+    ]);
+    expect(read).toHaveBeenCalledTimes(256);
+
+    first.resolve();
+    await setImmediate();
+    await connection.request("replacement", "/api/read/replacement");
+    await vi.waitFor(() =>
+      expect(connection.frames).toEqual([
+        expect.objectContaining({
+          type: "response",
+          id: "overflow",
+          status: 503,
+        }),
+        expect.objectContaining({
+          type: "response",
+          id: "replacement",
+          status: 200,
+        }),
+      ]),
+    );
+    expect(read).toHaveBeenCalledTimes(257);
+  } finally {
+    connection.cleanup();
+    first.resolve();
+    others.resolve();
+    await setImmediate();
+  }
+});
+
+it("keeps the original owner when a second active request uses the same ID", async () => {
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  const finish = Promise.withResolvers<void>();
+  const read = vi.fn();
+  app.get("/api/read/:value", async (c) => {
+    const value = c.req.param("value");
+    read(value);
+    await finish.promise;
+    return c.json({ value });
+  });
+  const connection = connect(app);
+  try {
+    await connection.request("same-id", "/api/read/first");
+    await connection.request("same-id", "/api/read/duplicate");
+    expect(read.mock.calls).toEqual([["first"]]);
+    expect(connection.frames).toEqual([]);
+
+    finish.resolve();
+    await vi.waitFor(() =>
+      expect(connection.frames).toEqual([
+        expect.objectContaining({
+          type: "response",
+          id: "same-id",
+          status: 200,
+          body: { value: "first" },
+        }),
+      ]),
+    );
+    expect(connection.close).not.toHaveBeenCalled();
+  } finally {
+    connection.cleanup();
+    finish.resolve();
+  }
+});
+
+it("returns a 500 for a route error without cancellation", async () => {
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  const failure = new Error("fixture route failed");
+  app.get("/api/fail", () => {
+    throw failure;
+  });
+  app.onError((error) => {
+    throw error;
+  });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const connection = connect(app);
+  try {
+    await connection.request("failed", "/api/fail");
+    await vi.waitFor(() =>
+      expect(connection.frames).toEqual([
+        expect.objectContaining({
+          type: "response",
+          id: "failed",
+          status: 500,
+          body: { error: "Internal server error" },
+        }),
+      ]),
+    );
+    expect(logged).toHaveBeenCalledWith("[WS Relay] Request error:", failure);
+    expect(connection.close).not.toHaveBeenCalled();
+  } finally {
+    connection.cleanup();
+    logged.mockRestore();
+  }
+});

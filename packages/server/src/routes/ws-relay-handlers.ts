@@ -111,7 +111,10 @@ import {
   finishRelayRequest,
   trackRelayRequest,
 } from "./ws-relay-request-cancel.js";
-import { readResponseBody } from "./ws-relay-response-body.js";
+import {
+  cancelOversizedResponseBody,
+  readResponseBody,
+} from "./ws-relay-response-body.js";
 import {
   cleanupSrpConnectionState,
   createInitialSrpLimiterState,
@@ -1093,9 +1096,10 @@ async function streamRelayResponse(
       err instanceof ResponseStreamStalledError
         ? err.message
         : "The file could not be read completely";
-    getLogger().warn(
-      `[WS Relay] Streamed response stopped: bytes=${sentBytes}, reason=${err instanceof Error ? err.message : String(err)}`,
-    );
+    if (!stream.cancelled)
+      getLogger().warn(
+        `[WS Relay] Streamed response stopped: bytes=${sentBytes}, reason=${err instanceof Error ? err.message : String(err)}`,
+      );
   } finally {
     stream.ended = true;
     if (connectionWindow) {
@@ -1119,12 +1123,6 @@ async function streamRelayResponse(
       frameMode,
     );
   }
-}
-
-async function cancelOversizedResponseBody(response: Response): Promise<void> {
-  await response.body
-    ?.cancel("Relay response exceeded declared limit")
-    .catch(() => undefined);
 }
 
 /**

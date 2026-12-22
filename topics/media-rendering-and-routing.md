@@ -97,15 +97,19 @@ limit.
   transfer. A server whose client stops consuming ends the stream with an
   error; a client that hears nothing fails the body and cancels.
 - **Cancellation.** An authenticated WebSocket client sends `request_cancel`
-  when its request signal aborts, including before response headers. Support
-  comes from the connected server's `/api/version` response. Until support is
+  when its request signal aborts or its request deadline expires, including
+  before response headers. Support comes from that socket's `/api/version`
+  response. If support is unknown and the app has no version read in flight,
+  the first request with a signal starts one background version probe for the
+  socket. The caller can proceed while that probe is pending. Until support is
   established, the client releases its pending request locally and discards
   any late reply. The server aborts the matching request signal on that
   logical connection and stops reading its body. Unknown and repeated cancels
   have no effect. The same rule covers read-only POSTs. Accepted mutations
   and provider turns have a server-owned lifetime.
-- A reader can still send `response_stream_cancel` after a stream starts,
-  including when a start arrives after the client gave up. Browser streams
+- After headers, an aborted signal or a cancelled body reader sends
+  `response_stream_cancel` on any server that started the stream. A start
+  arriving after the client gave up also gets a stream cancel. Browser streams
   drop queued body chunks when cancelled. Closing the logical connection
   aborts its active request signals and releases all its response readers.
   Each authenticated connection admits up to 256 active tunneled requests.

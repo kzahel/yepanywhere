@@ -467,12 +467,15 @@ describe("RelayProtocol hooks", () => {
     const pending = protocol.fetch("/projects/p/git/status", {
       signal: controller.signal,
     });
-    await flushUntil(() => sent.length === 1);
+    await flushUntil(() => sent.length === 2);
     protocol.rejectAllPending(new ConnectionReconnectingError());
     controller.abort();
 
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([
+      expect.objectContaining({ path: "/api/projects/p/git/status" }),
+      expect.objectContaining({ path: "/api/version" }),
+    ]);
   });
 
   it("does not replay a mutation across a transport reconnect", async () => {

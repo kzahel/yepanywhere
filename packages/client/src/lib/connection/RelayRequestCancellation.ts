@@ -5,6 +5,7 @@ import {
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { API_REQUEST_DEADLINE_MS } from "../../api/requestDeadline";
+import { generateUUID } from "../uuid";
 import type { RelayTransport } from "./RelayProtocol";
 
 /** Preserve the caller's abort reason, including deadline errors. */
@@ -26,9 +27,25 @@ export function relayAbortError(signal: AbortSignal): Error {
   return error;
 }
 
+export interface PendingRequest {
+  resolve: (response: RelayResponse) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+  startTime?: number;
+  method?: string;
+  path?: string;
+}
+
+const VERSION_PATH = "/api/version";
+
+function isVersionPath(path: string | undefined): boolean {
+  return path === VERSION_PATH || path?.startsWith(`${VERSION_PATH}?`) === true;
+}
+
 /** Request cancellation and late replies belong to one logical socket. */
 export class RelayRequestCancellation {
-  private supportsRequestCancel = false;
+  private supportsRequestCancel: boolean | null = null;
+  private probeSent = false;
   private readonly abandonedRequests = new Map<
     string,
     ReturnType<typeof setTimeout>
@@ -36,7 +53,7 @@ export class RelayRequestCancellation {
 
   observeResponse(path: string, response: RelayResponse): void {
     if (
-      !/^\/api\/version(?:\?|$)/.test(path) ||
+      !isVersionPath(path) ||
       response.status !== 200 ||
       !response.body ||
       typeof response.body !== "object"
@@ -57,6 +74,48 @@ export class RelayRequestCancellation {
       },
       RELAY_REQUEST_CANCEL_CAPABILITY,
     );
+  }
+
+  probeIfUnknown(
+    transport: RelayTransport,
+    pendingRequests: Map<string, PendingRequest>,
+  ): void {
+    if (
+      this.supportsRequestCancel !== null ||
+      this.probeSent ||
+      transport.cancelRequest ||
+      !transport.isConnected()
+    )
+      return;
+    // A version request owned by the app can supply the same socket-scoped fact.
+    for (const pending of pendingRequests.values())
+      if (pending.method === "GET" && isVersionPath(pending.path)) return;
+
+    this.probeSent = true;
+    const id = generateUUID();
+    const timeout = setTimeout(() => {
+      pendingRequests.delete(id);
+      this.abandon(transport, id);
+    }, API_REQUEST_DEADLINE_MS);
+    pendingRequests.set(id, {
+      timeout,
+      method: "GET",
+      path: VERSION_PATH,
+      resolve: () => {},
+      reject: () => {},
+    });
+    try {
+      transport.sendMessage({
+        type: "request",
+        id,
+        method: "GET",
+        path: VERSION_PATH,
+        headers: { "X-Yep-Anywhere": "true" },
+      });
+    } catch {
+      clearTimeout(timeout);
+      pendingRequests.delete(id);
+    }
   }
 
   abandon(transport: RelayTransport, id: string): void {
@@ -80,21 +139,20 @@ export class RelayRequestCancellation {
     onCancel: (error: Error) => void,
   ): () => void {
     const onAbort = () => {
-      if (this.sendRequestCancel(transport, id))
-        onCancel(relayAbortError(signal));
+      this.sendRequestCancel(transport, id);
+      onCancel(relayAbortError(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
     return () => signal.removeEventListener("abort", onAbort);
   }
 
-  private sendRequestCancel(transport: RelayTransport, id: string): boolean {
-    if (!this.supportsRequestCancel || !transport.isConnected()) return false;
+  private sendRequestCancel(transport: RelayTransport, id: string): void {
+    if (!this.supportsRequestCancel || !transport.isConnected()) return;
     try {
       transport.sendMessage({ type: "request_cancel", id });
     } catch {
       // Connection teardown releases the server request.
     }
-    return true;
   }
 
   consume(id: string): boolean {
@@ -107,6 +165,7 @@ export class RelayRequestCancellation {
   reset(): void {
     for (const timer of this.abandonedRequests.values()) clearTimeout(timer);
     this.abandonedRequests.clear();
-    this.supportsRequestCancel = false;
+    this.supportsRequestCancel = null;
+    this.probeSent = false;
   }
 }
