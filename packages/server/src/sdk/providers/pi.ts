@@ -45,6 +45,7 @@ import {
   modelCatalogError,
 } from "./model-catalog-status.js";
 import { whichCommand } from "../which-command.js";
+import { inputTakenNotice } from "../input-taken.js";
 import { MessageQueue } from "../messageQueue.js";
 import { forkPiSessionFile } from "../../sessions/pi-fork.js";
 import { PiSessionReader } from "../../sessions/pi-reader.js";
@@ -929,10 +930,20 @@ export class PiProvider implements AgentProvider {
         runtime.turnActive = false;
       } else if (event.type === "message_start") {
         const started = event.message as
-          | { role?: unknown; yaMessageId?: string }
+          | {
+              role?: unknown;
+              yaMessageId?: string;
+              yaInputMessageIds?: string[];
+            }
           | undefined;
-        if (started?.role === "user")
-          hooks.markSteersDelivered?.("user_message", started.yaMessageId);
+        if (started?.role === "user") {
+          const { yaMessageId, yaInputMessageIds } = started;
+          hooks.markSteersDelivered?.("user_message", yaMessageId);
+          if (yaMessageId)
+            events.push(
+              inputTakenNotice(sessionId, yaInputMessageIds ?? [yaMessageId]),
+            );
+        }
       }
       if (
         event.type === "thinking_level_changed" &&

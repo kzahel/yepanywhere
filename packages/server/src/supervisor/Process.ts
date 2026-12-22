@@ -4,6 +4,8 @@ import {
   buildNonHumanUserTurn,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
+import { InputOrder, type InputPlacement } from "./input-order.js";
+import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
 import {
   buildAntigravityTerminalStatus,
   buildClaudeApiRetryStatus,
@@ -700,12 +702,8 @@ export class Process {
   private readonly replaySeqs = new WeakMap<SDKMessage, number>();
   private lastReplaySeq = 0;
 
-  /**
-   * User echoes accepted for in-turn steering remain replayable through the
-   * provider turn. A steer can wait behind a long-running tool for longer than
-   * the ordinary replay buckets, while its durable row does not exist yet.
-   */
-  private activeSteerEchoes: Map<string, SDKMessage> = new Map();
+  /** Retained steer echoes, and where the provider took each input. */
+  private readonly inputOrder = new InputOrder();
 
   /** Accumulated streaming text for catch-up when clients connect mid-stream */
   private _streamingText = "";
@@ -2781,19 +2779,24 @@ export class Process {
    */
   getMessageHistory(): SDKMessage[] {
     const buffered = [...this.previousBucket, ...this.currentBucket];
-    if (this.activeSteerEchoes.size === 0) {
-      return buffered;
-    }
+    return [...this.inputOrder.expiredSteerEchoes(buffered), ...buffered];
+  }
 
-    const bufferedUuids = new Set(
-      buffered
-        .map((message) => message.uuid)
-        .filter((uuid): uuid is string => typeof uuid === "string"),
+  /** `getMessageHistory()` with each input where the provider took it. */
+  getInputOrderedHistory(): SDKMessage[] {
+    return this.inputOrder.arrange(
+      this.getMessageHistory(),
+      (message) => this.getReplaySeq(message) ?? 0,
     );
-    const expiredSteerEchoes = [...this.activeSteerEchoes.entries()]
-      .filter(([uuid]) => !bufferedUuids.has(uuid))
-      .map(([, message]) => message);
-    return [...expiredSteerEchoes, ...buffered];
+  }
+
+  /** Where an input's echo belongs; undefined leaves it where it was sent. */
+  getInputPlacement(id: string): InputPlacement | undefined {
+    return this.inputOrder.placement(id);
+  }
+
+  private publishInputPlacement(ids: string[]): void {
+    if (ids.length > 0) this.emit({ type: "inputs-placed", ids });
   }
 
   /** Growing snapshots replace older states and get a fresh replay cursor. */
@@ -3520,6 +3523,12 @@ export class Process {
     // YA-injected control messages (e.g. the `/compact` we queue for
     // compaction) carry no user echo — native auto-compaction shows none.
     const hidden = isHiddenInjectedMessage(providerMessage);
+    // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
+    const steerFn =
+      this._state.type === "in-turn" && options?.allowSteer !== false
+        ? this.steerFn
+        : null;
+    if (steerFn && !hidden) this.inputOrder.steerSent(uuid);
     // Add to history for SSE replay to late-joining clients.
     // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
     // any duplicates when JSONL is later fetched. This is especially important
@@ -3547,14 +3556,9 @@ export class Process {
       });
     }
 
-    // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
-    if (
-      this._state.type === "in-turn" &&
-      this.steerFn &&
-      options?.allowSteer !== false
-    ) {
+    if (steerFn) {
       if (!hidden && shouldEmitMessage(sdkMessage)) {
-        this.activeSteerEchoes.set(uuid, sdkMessage);
+        this.inputOrder.steerEchoes.set(uuid, sdkMessage);
       }
       const steerMessage: UserMessage = {
         ...messageWithUuid,
@@ -3562,7 +3566,7 @@ export class Process {
         text,
         attachments: undefined,
       };
-      void this.steerFn(steerMessage)
+      void steerFn(steerMessage)
         .then((steered) => {
           if (!steered) {
             this.messageQueue.push(messageWithUuid);
@@ -4106,25 +4110,17 @@ export class Process {
     this.previousBucket = this.previousBucket.filter(
       (message) => !this.sdkMessageMatchesTempId(message, tempId),
     );
-    for (const [uuid, message] of this.activeSteerEchoes) {
-      if (this.sdkMessageMatchesTempId(message, tempId)) {
-        this.activeSteerEchoes.delete(uuid);
-      }
-    }
+    for (const [uuid, message] of this.inputOrder.steerEchoes)
+      if (this.sdkMessageMatchesTempId(message, tempId))
+        this.inputOrder.forget(uuid);
   }
 
   private releaseActiveSteerEchoes(): void {
-    const bufferedUuids = new Set(
-      [...this.previousBucket, ...this.currentBucket]
-        .map((message) => message.uuid)
-        .filter((uuid): uuid is string => typeof uuid === "string"),
-    );
-    for (const [uuid, message] of this.activeSteerEchoes) {
-      if (!bufferedUuids.has(uuid)) {
-        this.bufferForReplay(message);
-      }
-    }
-    this.activeSteerEchoes.clear();
+    const buffered = [...this.previousBucket, ...this.currentBucket];
+    for (const message of this.inputOrder.expiredSteerEchoes(buffered))
+      this.bufferForReplay(message);
+    this.inputOrder.steerEchoes.clear();
+    this.publishInputPlacement(this.inputOrder.turnEnded(this.lastReplaySeq));
   }
 
   /**
@@ -4988,6 +4984,11 @@ export class Process {
             message.slash_command_inventory as SlashCommand[];
         }
 
+        this.publishInputPlacement(
+          this.inputOrder.taken(takenInputIds(message), this.lastReplaySeq),
+        );
+        if (isInputTakenNotice(message)) continue;
+
         // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
         const isProviderUserTurn =
           message.type === "user" && !isProviderToolResult(message);
@@ -4995,7 +4996,7 @@ export class Process {
           ? observeProviderUserTurn(
               message,
               [this.currentBucket, this.previousBucket],
-              this.activeSteerEchoes,
+              this.inputOrder.steerEchoes,
             )
           : undefined;
         if (userTurnObservation?.resolvedTurnId) {

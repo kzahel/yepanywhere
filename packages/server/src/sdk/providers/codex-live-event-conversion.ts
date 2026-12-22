@@ -22,6 +22,7 @@ import {
   type LiveToolOutput,
   renderLiveToolOutput,
 } from "./live-tool-output.js";
+import { inputTakenNotice } from "../input-taken.js";
 import type { SDKMessage } from "../types.js";
 import { interruptedTurnId } from "../../codex/turn-interruption.js";
 import type { RawResponseItemCompletedNotification } from "./codex-protocol/index.js";
@@ -479,6 +480,12 @@ export function convertNotificationToSDKMessages(
           ? asCodexItemStartedNotification(notification.params)
           : asCodexItemCompletedNotification(notification.params);
       if (!params) return [];
+      // Codex reports an input as an item once the turn takes it, not when
+      // `turn/steer` accepts it.
+      if (params.item.type === "userMessage")
+        return notification.method === "item/completed" && params.item.clientId
+          ? [inputTakenNotice(sessionId, [params.item.clientId])]
+          : [];
 
       const normalized = normalizeThreadItem(params.item);
       if (!normalized) {

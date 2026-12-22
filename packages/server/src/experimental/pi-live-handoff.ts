@@ -6,6 +6,14 @@ import {
 } from "@yep-anywhere/shared/transcript/message";
 import { isUserPromptMessage } from "@yep-anywhere/shared/transcript/messageProjection";
 import { isUnsavedPiEffortRetryNotice } from "../sdk/providers/pi-effort-retry.js";
+import {
+  followingBoundary,
+  liveRowTime,
+  predatesWindow,
+  rowTime,
+  type LiveRow,
+  type SavedWindow,
+} from "./live-rows.js";
 
 /**
  * Joining a Pi owner's live rows to its session file.
@@ -16,12 +24,6 @@ import { isUnsavedPiEffortRetryNotice } from "../sdk/providers/pi-effort-retry.j
  * found by time and text instead. topics/pi-provider.md § v0 conversation reads
  * owns the pairing rules below.
  */
-
-/** A saved window, and whether the file holds rows from before it. */
-export interface PiSavedWindow {
-  messages: readonly Message[];
-  prefixOmitted: boolean;
-}
 
 interface SavedPrompt {
   time: number;
@@ -36,8 +38,6 @@ interface SavedPrompt {
   /** When the latest echo it stands for was sent. */
   echoed: number;
 }
-
-const rowTime = (message: Message) => Date.parse(String(message.timestamp));
 
 function promptContent(message: Message): { text: string; images: string[] } {
   const content = message.message?.content ?? message.content;
@@ -146,12 +146,6 @@ function pairEchoes(saved: readonly Message[], live: readonly Message[]) {
   return { paired, prompts };
 }
 
-const predatesWindow = (saved: PiSavedWindow) => {
-  const first = saved.messages[0];
-  const start = saved.prefixOmitted && first ? rowTime(first) : Number.NaN;
-  return (message: Message) => rowTime(message) < start;
-};
-
 /**
  * Saved rows with the live rows the file does not hold, each once. The file may
  * have been read mid-turn: a steer Pi has not taken yet stays, after everything
@@ -159,28 +153,27 @@ const predatesWindow = (saved: PiSavedWindow) => {
  * left out with the saved rows around it.
  */
 export function mergePiLiveRows(
-  saved: PiSavedWindow,
-  live: ReadonlyMap<string, Message>,
+  saved: SavedWindow,
+  live: ReadonlyMap<string, LiveRow>,
 ): Message[] {
   const predates = predatesWindow(saved);
   const known = new Set(saved.messages.flatMap(getMessageIds));
   const unsaved = [...live]
-    .filter(([id, message]) => !known.has(id) && !predates(message))
-    .map(([, message]) => message);
-  const { paired } = pairEchoes(saved.messages, unsaved);
-  const times = saved.messages.map(rowTime);
-  const boundaries = saved.messages.flatMap((message, index) =>
-    message.type === "system" && message.subtype === "compact_boundary"
-      ? [index]
-      : [],
+    .filter(([id, row]) => !known.has(id) && !predates(row))
+    .map(([, row]) => row);
+  const { paired } = pairEchoes(
+    saved.messages,
+    unsaved.map(({ message }) => message),
   );
+  const times = saved.messages.map(rowTime);
+  const boundaryAfter = followingBoundary(saved.messages);
   const before = new Map<number, Message[]>();
-  for (const message of unsaved) {
+  for (const row of unsaved) {
+    const { message } = row;
     if (paired.has(getMessageId(message))) continue;
-    const time = rowTime(message);
+    const time = liveRowTime(row);
     let at = times.length;
-    if (isUserPromptMessage(message))
-      at = boundaries.find((index) => times[index]! > time) ?? at;
+    if (isUserPromptMessage(message)) at = boundaryAfter(row) ?? at;
     else while (at > 0 && times[at - 1]! > time) at--;
     const rows = before.get(at);
     if (rows) rows.push(message);
@@ -192,7 +185,7 @@ export function mergePiLiveRows(
       // Pi saves a prompt as it sent it: expanded, or with interrupted steers.
       isUserPromptMessage(message)
         ? message
-        : (live.get(getMessageId(message)) ?? message),
+        : (live.get(getMessageId(message))?.message ?? message),
     ]),
     ...(before.get(times.length) ?? []),
   ];
@@ -206,12 +199,14 @@ export function mergePiLiveRows(
  * and a retry notice Pi could not record, are never in the file.
  */
 export function replacedBySettledPiFile(
-  saved: PiSavedWindow,
-  live: ReadonlyMap<string, Message>,
+  saved: SavedWindow,
+  live: ReadonlyMap<string, LiveRow>,
 ): string[] {
   const predates = predatesWindow(saved);
   const known = new Set(saved.messages.map(getMessageId));
-  const current = [...live.values()].filter((message) => !predates(message));
+  const current = [...live.values()]
+    .filter((row) => !predates(row))
+    .map(({ message }) => message);
   const { paired, prompts } = pairEchoes(saved.messages, current);
   const waiting = (message: Message) => {
     const time = rowTime(message);
@@ -232,8 +227,9 @@ export function replacedBySettledPiFile(
       : [],
   );
   return [...live]
-    .filter(([id, message]) => {
-      if (predates(message)) return true;
+    .filter(([id, row]) => {
+      if (predates(row)) return true;
+      const { message } = row;
       if (isUserPromptMessage(message)) return !keptEchoes.has(message);
       if (known.has(id)) return true;
       return (

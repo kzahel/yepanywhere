@@ -331,6 +331,8 @@ export type ProcessEvent =
       durableMessageId: string;
     }
   | { type: "message"; message: SDKMessage }
+  /** These inputs' echoes belong after everything published so far. */
+  | { type: "inputs-placed"; ids: string[] }
   | { type: "user-turn-accepted"; startedAtMs: number }
   | {
       type: "provider-turn-started";

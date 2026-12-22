@@ -796,6 +796,11 @@ natively combine the two inputs and records both through normalized
 text turns, while its native node-ID mapping gap remains open. A shared queue
 change must run the all-provider suite as well as these distinct launch shapes.
 
+`native-steer-order.test.ts` steers Claude, Codex and Pi while a reply is being
+written, and reads the session through v0 working, settled and stopped. It fails
+if an executable stops reporting when a turn took a steer
+([contract](http-api-v0.md#compact-conversation-reads)).
+
 The added `native-input-identity.spec.ts` runs in the separate full-app browser
 configuration and stays out of the ordinary mock browser matrix. It uses the
 real server setting for gentle steering, actual composer submissions and native

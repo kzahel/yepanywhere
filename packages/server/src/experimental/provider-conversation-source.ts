@@ -19,6 +19,7 @@ import {
   createConversationSource,
   type ConversationSourceDependencies,
 } from "./conversation-source.js";
+import { placeQueuedInputsAtDelivery } from "./live-rows.js";
 
 /** Reuse the app's native readers; never create a second parser or index owner. */
 export function createProviderConversationSource(
@@ -116,7 +117,9 @@ export function createProviderConversationSource(
       signal.throwIfAborted();
       if (!loaded) throw new Error("Conversation native source unavailable");
       const window = selectConversationWindow(
-        normalizeSession(loaded, { rewindRecords }).messages as Message[],
+        placeQueuedInputsAtDelivery(
+          normalizeSession(loaded, { rewindRecords }).messages as Message[],
+        ),
         {
           tailCompactions: compactions,
           maxBytes: MAX_PROJECTION_INPUT_BYTES,

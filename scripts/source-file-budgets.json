@@ -82,13 +82,13 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5180
+      "maxLines": 5179
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 3009
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2393
+      "maxLines": 2392
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
@@ -115,13 +115,13 @@
       "maxLines": 3713
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2269
+      "maxLines": 2248
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6139
+      "maxLines": 6136
     },
     "packages/server/src/supervisor/Supervisor.ts": {
       "maxLines": 6671

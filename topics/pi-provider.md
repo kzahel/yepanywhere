@@ -215,9 +215,9 @@ message appears once:
 
 Without a YA identity one pairing stays a guess: if a prompt's echo has left the
 replay window, its saved copy can hide a later identical prompt sent before Pi
-saved the first. While a turn runs, a reply that was already on its way when a steer arrived
-[shows under the steer](../gaps/v0-live-rows-keep-arrival-order.md), as with
-every provider, until the turn settles.
+saved the first. Pi reports a steer it took as a user `message_start`; a steer
+with a YA identity shows [there](http-api-v0.md#compact-conversation-reads),
+after a reply that was already on its way.
 
 A change to the session file by another program wakes a follow like any other
 visible change.

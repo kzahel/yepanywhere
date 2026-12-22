@@ -324,10 +324,24 @@ Production acquisition reuses the app's native Claude, Codex, Antigravity and Pi
 readers, normalizes branch/lineage evidence, then selects a byte/record-bounded
 normalized window.
 Each message appears once whether a live owner, the native file or both hold
-it. Pi saves a prompt under its own node id, so a prompt's id, and the
-`agent:<prompt id>` of its reply, can change once when Pi saves it; the
-[Pi contract](pi-provider.md#v0-conversation-reads) states the pairing. An
+it. Pi saves a prompt under its own node id, and Claude saves a prompt sent into
+a running turn under its queue record's id. Such a prompt's id, and the
+`agent:<prompt id>` of its reply, can change once when it is saved; the
+[Pi contract](pi-provider.md#v0-conversation-reads) states Pi's pairing. An
 anchor taken before that change can return `404 anchor_unavailable`.
+
+Rows are in conversation order, live and saved:
+
+- A steer shows where the provider took it, not where it was sent. Until then it
+  stays last, and a reply already on its way belongs to the prompt before it. A
+  steer still waiting when its turn ends precedes the next turn. Claude, Codex
+  and Pi report taking an input; until a provider has reported one, steers keep
+  the place where they were sent. Antigravity
+  [never does](../gaps/v0-live-rows-keep-arrival-order.md).
+- A live row from before the requested compaction window is left out with the
+  saved rows around it. A row whose time equals the window's start or cannot be
+  read is kept, as is a steer still waiting.
+
 This fixes the experimental reader's retained-input refusal for long sessions;
 it does not promise bounded disk I/O for every history. Reader fallbacks, SQL
 index consolidation and cancellation propagation are deferred in the

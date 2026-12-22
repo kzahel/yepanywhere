@@ -296,6 +296,12 @@ wheel, touch, keyboard, or scrollbar gesture cancels it; confirming the
 optimistic row must not make the accepted turn appear to vanish above the
 viewport.
 
+The echo is published, and replayed to the web client, where the steer was sent.
+When a provider reports in its output that a turn took an input, `Process` emits
+`inputs-placed` and `getInputOrderedHistory()` puts the echo there; the adapter's
+notice itself is never published. v0 conversation reads
+[use that order](http-api-v0.md#compact-conversation-reads).
+
 `sent` is server acceptance, not proof that the provider consumed the message.
 If Codex rejects a steer because YA's cached active-turn ID is stale, the
 adapter adopts Codex's reported actual ID and retries once. Only a successful
