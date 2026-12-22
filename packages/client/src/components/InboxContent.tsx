@@ -23,8 +23,10 @@ import {
   type InboxHierarchyMode,
   useInboxHierarchyMode,
 } from "../hooks/useInboxHierarchyMode";
+import { useInboxFocusRetention } from "../hooks/useInboxFocusRetention";
 import { useInboxIncludeHidden } from "../hooks/useInboxIncludeHidden";
 import { useInboxLabelFilter } from "../hooks/useInboxLabelFilter";
+import { useInboxRenameHold } from "../hooks/useInboxRenameHold";
 import {
   type SelectableInboxRow,
   useInboxSelection,
@@ -45,6 +47,7 @@ import { activityBus } from "../lib/activityBus";
 import {
   collectInboxLabels,
   filterInboxItems,
+  inboxAncestorVisible,
   inboxViewFilterActive,
   type InboxViewFilters,
   matchesInboxFilters,
@@ -170,6 +173,7 @@ interface InboxSectionProps {
   selectionPending: boolean;
   onSelect: (sessionId: string, selected: boolean, shiftKey?: boolean) => void;
   onStartSelect: (sessionId: string) => void;
+  onRenamingChange: (sessionId: string, renaming: boolean) => void;
   onToggleTier: (keys: readonly string[]) => void;
   labelEditor?: InboxLabelEditor;
 }
@@ -253,6 +257,7 @@ function InboxSection({
   selectionPending,
   onSelect,
   onStartSelect,
+  onRenamingChange,
   onToggleTier,
   labelEditor,
 }: InboxSectionProps) {
@@ -301,6 +306,7 @@ function InboxSection({
           isSelectionMode={selectionMode}
           onSelect={onSelect}
           onStartSelect={onStartSelect}
+          onRenamingChange={onRenamingChange}
           labelEditor={labelEditor}
         />
       ))}
@@ -439,6 +445,7 @@ export function InboxContent({
   const publicShareCreationReady = publicShareStatus?.canCreate ?? false;
   const {
     needsAttention: allNeedsAttention,
+    defaultNeedsAttention,
     active: allActive,
     recentActivity: allRecentActivity,
     unread8h: allUnread8h,
@@ -559,22 +566,43 @@ export function InboxContent({
     [needsAttention, active, recentActivity, unread8h, unread24h],
   );
 
-  const treeSections = useMemo(
+  const liveSections = useMemo(
     () =>
       layout === "grouped"
         ? groupInboxSections({
             sections: tierData,
             parents: Object.fromEntries(
-              Object.entries(parents).filter(([, parent]) =>
-                matchesInboxFilters(parent, viewFilters),
+              Object.entries(parents).filter(
+                ([, parent]) =>
+                  matchesInboxFilters(parent, viewFilters) &&
+                  inboxAncestorVisible(parent, includeHidden),
               ),
             ),
             hiddenChildCounts,
           })
         : flatInboxSections(tierData),
-    [layout, tierData, parents, hiddenChildCounts, viewFilters],
+    [layout, tierData, parents, hiddenChildCounts, viewFilters, includeHidden],
   );
-  const trees = useInboxTreeExpansion(treeSections);
+  const sourceRuntime = useCurrentSourceRuntime();
+  const {
+    sections: treeSections,
+    holding: renameHeld,
+    onRenamingChange,
+  } = useInboxRenameHold(
+    liveSections,
+    JSON.stringify([
+      sourceRuntime.sourceKey,
+      layout,
+      includeHidden,
+      viewFilters,
+    ]),
+  );
+  const attention = useMemo(
+    () => [...allNeedsAttention, ...defaultNeedsAttention],
+    [allNeedsAttention, defaultNeedsAttention],
+  );
+  const trees = useInboxTreeExpansion(treeSections, attention);
+  const focusRetention = useInboxFocusRetention<HTMLDivElement>(treeSections);
 
   // Only top-level cards are selectable, so a session nested under its creator
   // and also listed in Recent Activity has one selection key.
@@ -583,13 +611,13 @@ export function InboxContent({
   > => {
     const rows: Array<SelectableInboxRow & { sessionId: string }> = [];
     for (const config of TIER_CONFIGS) {
-      for (const { root, rootSection } of treeSections[config.key]) {
+      for (const { root, rootState } of treeSections[config.key]) {
         rows.push({
           key: root.sessionId,
           sessionId: root.sessionId,
           hasUnread: root.hasUnread,
           isStarred: root.isStarred,
-          isActive: isLiveInboxSection(rootSection),
+          isActive: isLiveInboxSection(rootState),
         });
       }
     }
@@ -626,7 +654,6 @@ export function InboxContent({
     await refetch();
   }, [refetch]);
 
-  const sourceRuntime = useCurrentSourceRuntime();
   const sourceRuntimeRef = useRef(sourceRuntime);
   sourceRuntimeRef.current = sourceRuntime;
   const labelEditor = useMemo((): InboxLabelEditor | undefined => {
@@ -740,14 +767,13 @@ export function InboxContent({
     (totalSessionItems === 0 &&
       pendingNewSessionQueueItems.length === 0 &&
       projectQueues.loading);
-  const isEmpty = totalItems === 0 && !pageLoading;
+  const isEmpty = totalItems === 0 && !renameHeld && !pageLoading;
 
   const drafts = useDraftSessionIds();
 
   const activeProjects = useInboxActiveProjects({
     projects,
     projectId,
-    grouped: layout === "grouped",
   });
 
   // Build project options for FilterDropdown
@@ -770,6 +796,7 @@ export function InboxContent({
           selection.selectedItems.length > 0 ? styles.withBulkBar : ""
         }`}
         data-page-content-inner
+        {...focusRetention}
       >
         <div
           className={`${collectionStyles.inboxToolbar} ${styles.toolbar}`}
@@ -1010,6 +1037,7 @@ export function InboxContent({
                 selectionPending={selection.pending}
                 onSelect={selection.toggleItem}
                 onStartSelect={selection.enterSelectionWith}
+                onRenamingChange={onRenamingChange}
                 onToggleTier={selection.toggleTier}
                 labelEditor={labelEditor}
               />

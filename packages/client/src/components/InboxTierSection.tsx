@@ -276,6 +276,8 @@ export interface InboxSessionRowProps {
   onSelect?: (sessionId: string, selected: boolean, shiftKey?: boolean) => void;
   onStartSelect?: (sessionId: string) => void;
   onNavigate?: () => void;
+  /** Reports an inline rename starting and ending. Must be a stable function. */
+  onRenamingChange?: (sessionId: string, renaming: boolean) => void;
   rowAttributes?: Readonly<Record<`data-${string}`, string | undefined>>;
   /** Omit where the row's host lacks `session-labels`. */
   labelEditor?: InboxLabelEditor;
@@ -303,6 +305,7 @@ export function InboxSessionRow({
   onSelect,
   onStartSelect,
   onNavigate,
+  onRenamingChange,
   rowAttributes,
   labelEditor,
 }: InboxSessionRowProps) {
@@ -357,6 +360,7 @@ export function InboxSessionRow({
         onSelect={isSelectionMode ? onSelect : undefined}
         onStartSelect={onStartSelect}
         onNavigate={onNavigate}
+        onRenamingChange={onRenamingChange}
         rowAttributes={rowAttributes}
         hasDraft={hasDraft}
         hasProjectQueue={hasProjectQueue}

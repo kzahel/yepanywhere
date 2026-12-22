@@ -30,6 +30,8 @@ export type InboxHierarchyItem = Pick<
   InboxItem,
   | "sessionId"
   | "createdBySessionId"
+  | "pendingInputType"
+  | "activity"
   | "providerPhase"
   | "activityInferredFromInboxTier"
 >;
@@ -54,12 +56,15 @@ export interface InboxTreeChild<T> {
 
 export interface InboxTreeGroup<T> {
   root: T;
-  /** The root's own section, or null for an idle root that is in no tier. */
+  /** The root's own section, or null for a root that is in no tier. */
   rootSection: InboxSection | null;
+  /**
+   * What the root itself is doing. A root in no tier can still be running: its
+   * own row may have fallen past the tier's cap. Null means idle.
+   */
+  rootState: InboxSection | null;
   /** Where the tree is shown: the first section any member belongs to. */
   section: InboxSection;
-  rootPromotedFromIdle: boolean;
-  rootPromotedFromLowerTier: boolean;
   /** Every listed descendant, by section and then input order. */
   children: InboxTreeChild<T>[];
   childCounts: Readonly<Record<InboxChildStatus, number>>;
@@ -76,6 +81,18 @@ export function isLiveInboxSection(section: InboxSection | null): boolean {
     section === "active" ||
     section === "background"
   );
+}
+
+/** The live section a session's own fields put it in, whatever tier lists it. */
+function liveSectionOf(item: InboxHierarchyItem): InboxSection | null {
+  if (item.pendingInputType) return "needsAttention";
+  if (item.providerPhase)
+    return item.providerPhase.phase === "background" ? "background" : "active";
+  // Project Queue work marks a session in turn before it runs.
+  if (item.activityInferredFromInboxTier) return null;
+  return item.activity === "in-turn" || item.activity === "waiting-input"
+    ? "active"
+    : null;
 }
 
 function childStatus(
@@ -104,7 +121,7 @@ type MutableGroup<T> = InboxTreeGroup<T> & {
   childCounts: Record<InboxChildStatus, number>;
 };
 
-function createGroup<T>(
+function createGroup<T extends InboxHierarchyItem>(
   root: T,
   rootSection: InboxSection | null,
   section: InboxSection,
@@ -112,9 +129,10 @@ function createGroup<T>(
   return {
     root,
     rootSection,
+    rootState: isLiveInboxSection(rootSection)
+      ? rootSection
+      : (liveSectionOf(root) ?? rootSection),
     section,
-    rootPromotedFromIdle: rootSection === null,
-    rootPromotedFromLowerTier: rootSection !== null && rootSection !== section,
     children: [],
     childCounts: {
       attention: 0,
@@ -141,7 +159,7 @@ function createSections<T>(): InboxTreeSections<T> {
 }
 
 /** The Flat view: every row is its own childless group. */
-export function flatInboxSections<T>(
+export function flatInboxSections<T extends InboxHierarchyItem>(
   sections: Readonly<Record<InboxSection, readonly T[]>>,
 ): InboxTreeSections<T> {
   const result = createSections<T>();
@@ -223,8 +241,9 @@ function treeRoot<T>(node: Node<T>): Node<T> | null {
  * - A tree of finished work only is headed by its topmost listed session. An
  *   idle ancestor is not pulled in, so finished sessions stay directly visible.
  *
- * `sections` and `parents` must already be narrowed by the active filters. No
- * session heads two groups, so group roots are unique selection keys.
+ * `sections` and `parents` must already be narrowed by the active filters, and
+ * `parents` by Inbox visibility (`inboxAncestorVisible`). No session heads two
+ * groups, so group roots are unique selection keys.
  */
 export function groupInboxSections<T extends InboxHierarchyItem>({
   sections,

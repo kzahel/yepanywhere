@@ -1,7 +1,14 @@
 import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import type { RemoteClientMessage } from "@yep-anywhere/shared";
+import { decodeJsonFrame } from "@yep-anywhere/shared";
 import type { InboxItem, InboxResponse } from "../src/api/inbox.js";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { readCollectionsOverRest } from "./support/managed-routes.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block" });
@@ -11,6 +18,86 @@ const projectId = (name: string) =>
 
 const DESKTOP = { width: 1000, height: 600 };
 const PHONE = { width: 375, height: 812 };
+/** A seeded session, so following its link loads a real page. */
+const WORKER = "mock-session-001";
+
+/** Lowest contrast of the text matching `selector`, over what is behind it. */
+async function lowestTextContrast(root: Locator, selector: string) {
+  return root.evaluate((node, selector) => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    const luminance = () => {
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data]
+        .slice(0, 3)
+        .map((value) => value / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const paint = (color: string) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    };
+    // A mark's own element has a background but no text.
+    const texts = [...node.querySelectorAll(selector)].filter((element) =>
+      [...element.childNodes].some(
+        (child) => child.nodeType === Node.TEXT_NODE && child.nodeValue?.trim(),
+      ),
+    );
+    if (texts.length === 0) throw new Error("no text to measure");
+    const ratios = texts.map((element) => {
+      const behind: Element[] = [];
+      for (let e: Element | null = element; e; e = e.parentElement)
+        behind.unshift(e);
+      for (const e of behind) paint(getComputedStyle(e).backgroundColor);
+      const background = luminance();
+      paint(getComputedStyle(element).color);
+      const text = luminance();
+      return (
+        (Math.max(text, background) + 0.05) /
+        (Math.min(text, background) + 0.05)
+      );
+    });
+    return Math.min(...ratios);
+  }, selector);
+}
+
+/** Answers the page's activity subscriptions with an event of its own. */
+async function routeActivity(page: Page) {
+  const emitters: Array<() => void> = [];
+  await page.routeWebSocket("**/api/ws", (socket) => {
+    const upstream = socket.connectToServer();
+    socket.onMessage((message) => {
+      const data =
+        typeof message === "string"
+          ? (JSON.parse(message) as RemoteClientMessage)
+          : decodeJsonFrame<RemoteClientMessage>(message);
+      if (data.type === "subscribe" && data.channel === "activity") {
+        emitters.push(() =>
+          socket.send(
+            JSON.stringify({
+              type: "event",
+              subscriptionId: data.subscriptionId,
+              eventType: "session-provider-phase-changed",
+              eventId: `inbox-${Date.now()}-${Math.random()}`,
+              data: {
+                type: "session-provider-phase-changed",
+                sessionId: "worker",
+                projectId: projectId("mockproject"),
+                providerPhase: null,
+                timestamp: new Date().toISOString(),
+              },
+            }),
+          ),
+        );
+      }
+      upstream.send(message);
+    });
+  });
+  return () => {
+    for (const emit of emitters) emit();
+  };
+}
 
 test("Inbox groups children under an idle parent, remembers it, and filters by active project", async ({
   page,
@@ -46,7 +133,7 @@ test("Inbox groups children under an idle parent, remembers it, and filters by a
   const inbox: InboxResponse = {
     needsAttention: [],
     active: [
-      item("worker", 1, {
+      item(WORKER, 1, {
         createdBySessionId: "supervisor",
         activity: "in-turn",
         providerPhase: { phase: "generating" },
@@ -127,7 +214,30 @@ test("Inbox groups children under an idle parent, remembers it, and filters by a
   await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await expect(nested).toHaveCount(3);
   await expect(nested.nth(2)).toContainText("done · unread");
-  await expect(tree).toContainText("12 older completed children hidden");
+  await expect(tree).toContainText("12 other children not shown in Inbox");
+
+  // Text stays readable in every theme; the status hues are on the marks.
+  const theme = await page.evaluate(
+    () => document.documentElement.dataset.theme,
+  );
+  for (const next of ["light", "dark", "verydark"]) {
+    await page.evaluate((next) => {
+      document.documentElement.dataset.theme = next;
+    }, next);
+    for (const pointer of [disclosure, nested.first(), layout]) {
+      await pointer.hover();
+      expect(
+        await lowestTextContrast(
+          tree,
+          "[data-inbox-tree-toggle] span, [data-inbox-tree-child] > span, p",
+        ),
+        next,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  await page.evaluate((theme) => {
+    document.documentElement.dataset.theme = theme;
+  }, theme);
 
   for (const viewport of [DESKTOP, PHONE]) {
     await page.setViewportSize(viewport);
@@ -180,6 +290,147 @@ test("Inbox groups children under an idle parent, remembers it, and filters by a
   await page.getByRole("button", { name: "Done", exact: true }).click();
 
   await nested.first().click();
-  await expect(page).toHaveURL(/\/sessions\/worker$/);
+  await expect(page).toHaveURL(new RegExp(`/sessions/${WORKER}$`));
+  await expect(page.locator("textarea[data-composer-input]")).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("Inbox keeps a rename and keyboard focus while live updates move the card", async ({
+  page,
+}, testInfo) => {
+  const updatedAt = new Date(Date.now() - 60_000).toISOString();
+  const item = (
+    sessionId: string,
+    extra: Partial<InboxItem> = {},
+  ): InboxItem => ({
+    sessionId,
+    projectId: projectId("mockproject"),
+    projectName: "mockproject",
+    sessionTitle: `Title of ${sessionId}`,
+    updatedAt,
+    hasUnread: true,
+    ...extra,
+  });
+  const running = { activity: "in-turn" } as const;
+  const filler = (tier: string, count: number, extra = {}) =>
+    Array.from({ length: count }, (_, i) => item(`${tier}-${i}`, extra));
+  let asking = false;
+  let reads = 0;
+  const emit = await routeActivity(page);
+  await readCollectionsOverRest(page);
+  await page.route(/\/api\/inbox(?:\?|$)/, (route) => {
+    reads++;
+    const worker = { createdBySessionId: "supervisor" };
+    return route.fulfill({
+      json: {
+        needsAttention: [
+          ...filler("attention", 19, { pendingInputType: "user-question" }),
+          ...(asking
+            ? [item("worker", { ...worker, pendingInputType: "tool-approval" })]
+            : []),
+        ],
+        active: [
+          item("supervisor", running),
+          ...filler("active", 18, running),
+          ...(asking ? [] : [item("worker", { ...worker, ...running })]),
+        ],
+        recentActivity: filler("recent", 20),
+        unread8h: filler("eight", 20),
+        unread24h: filler("day", 20),
+      } satisfies InboxResponse,
+    });
+  });
+  const writes: string[] = [];
+  await page.route("**/api/sessions/supervisor/**", (route) => {
+    writes.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { updated: true, marked: true } });
+  });
+  await page.setViewportSize(DESKTOP);
+  await page.goto("/inbox");
+  await page.getByRole("radio", { name: "Grouped" }).click();
+
+  const section = (name: string) =>
+    page
+      .getByRole("main")
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name }) });
+  const cardIn = (name: string) =>
+    section(name).locator('[data-session-id="supervisor"]');
+  const update = async (next: boolean) => {
+    const before = reads;
+    asking = next;
+    emit();
+    await expect.poll(() => reads).toBeGreaterThan(before);
+  };
+  const tree = page.locator('[data-inbox-tree="supervisor"]');
+
+  await cardIn("Active")
+    .getByRole("button", { name: "Session options" })
+    .click();
+  await page.getByRole("menuitem", { name: /Rename/ }).click();
+  const input = page.getByRole("textbox", { name: "Session title" });
+  await expect(input).toBeFocused();
+  await input.evaluate((node) => Object.assign(window, { renameInput: node }));
+  const attachTyping = await startTypingDiagnostics(input);
+  const text = "Release supervisor for the week";
+  const typingReads = reads;
+  // Inbox debounces events by 500 ms; leave each update room to land.
+  const timer = setInterval(() => {
+    asking = !asking;
+    emit();
+  }, 650);
+  try {
+    // A later key must not overwrite the value sampled for this one.
+    await page.keyboard.type(text, { delay: 110 });
+  } finally {
+    clearInterval(timer);
+  }
+  expect(reads).toBeGreaterThan(typingReads + 1);
+  await update(true);
+  await expect(tree).toContainText("1 needs input");
+  await expect(input).toHaveValue(text);
+  await expect(input).toBeFocused();
+  await expect(cardIn("Active")).toHaveCount(1);
+  const typed = await input.evaluate((node) => ({
+    same: node === (window as unknown as { renameInput: Element }).renameInput,
+    keys: (
+      node as unknown as {
+        typingDiagnostics: {
+          keys: Array<{
+            secondFrameMs: number;
+            secondFrameValue: string;
+            retained: boolean;
+          }>;
+        };
+      }
+    ).typingDiagnostics.keys,
+  }));
+  const maxMs = Math.max(...typed.keys.map((key) => key.secondFrameMs));
+  await attachTyping(testInfo, "inbox-rename", typed.keys, maxMs);
+  expect(typed.same).toBe(true);
+  expect(typed.keys.map((key) => key.secondFrameValue)).toEqual(
+    [...text].map((_, index) => text.slice(0, index + 1)),
+  );
+  expect(typed.keys.every((key) => key.retained)).toBe(true);
+  expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+
+  await page.keyboard.press("Enter");
+  await expect(cardIn("Needs Attention")).toHaveCount(1);
+  const link = page.locator(
+    '[data-session-id="supervisor"] [data-session-list-item__link]',
+  );
+  await expect(link).toBeFocused();
+  await update(false);
+  await expect(cardIn("Active")).toHaveCount(1);
+  await expect(link).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.press("u");
+  await expect.poll(() => writes).toHaveLength(3);
+  expect(writes[0]).toMatch(/\/metadata$/);
+
+  const disclosure = tree.getByRole("button", { name: /^Child sessions of/ });
+  await disclosure.focus();
+  await update(true);
+  await expect(cardIn("Needs Attention")).toHaveCount(1);
+  await expect(disclosure).toBeFocused();
 });

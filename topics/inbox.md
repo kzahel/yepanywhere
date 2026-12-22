@@ -78,15 +78,19 @@ beyond those caps.
 ### Active project pills
 
 The global Inbox shows a pill row below its toolbar: **All**, then each project
-with sessions in the loaded Inbox, by name. The row counts loaded sessions
-before any view filter, so choosing a project keeps the others on offer.
-Grouped also counts the idle parents it shows. The selected project is always
+with rows in the loaded tiers, by name. The row counts them before any view
+filter, so choosing a project keeps the others on offer. It is the same in Flat
+and Grouped: a project whose only session here is a parent from `parents` gets
+no pill, because choosing it would show nothing. The selected project is always
 offered, even with no rows, so it can be seen and cleared. At most eight
 projects appear, keeping those with the most rows; longer names truncate and
 show in full in a tooltip. Pills set the same project filter as the **Project**
 dropdown, which stays and lists every project. A single project's own Inbox has
-no pills. They need no server support. An idle parent's project may have no
-tier rows of its own, and choosing it then says **No matching sessions**.
+no pills. They need no server support.
+
+A selected project without rows says **All caught up!** and that no sessions
+need attention in this project. With a Started via or Labels filter as well, the
+empty Inbox says **No matching sessions**.
 
 ### Grouped view
 
@@ -105,9 +109,13 @@ them:
   (24h). It takes that member's place there. Sections and children keep Inbox's
   stable row order, so a child changing phase does not move cards.
 - With live work in the tree (needs attention, active or background), its
-  topmost known ancestor heads it. An idle one, from `parents`, is marked
-  **parent idle**; a background one above a livelier child is marked **parent
-  bg**. The card keeps the parent's own phase, activity and age.
+  topmost known ancestor heads it. An idle one is marked **parent idle**; a
+  background one above a livelier child is marked **parent bg**. The card keeps
+  the parent's own phase, activity and age.
+- A parent from `parents` is in no tier, but may still be running or asking for
+  input when its own row fell past a tier's cap. Its pending input, activity and
+  provider phase decide how it is marked, and whether bulk Archive asks for
+  confirmation. Only listed rows decide the tree's section.
 - All listed descendants sit in one outline, whatever their depth, live ones
   first. Finished ones show **done · unread**, or **done** once read, and
   **also keep their own rows** in Recent Activity or Unread, so finished work
@@ -116,28 +124,54 @@ them:
   the tree, and nothing is repeated. An idle parent is not pulled in, so its
   finished children stay top-level rows.
 - Children in no tier are never rows. `hiddenChildCounts`, summed over the tree,
-  appears as **N completed hidden** on the card (not at phone width) and as a
-  note in the open outline. View filters do not change that number. An idle
-  session between the root and a listed descendant has no row and is counted.
+  appears as **N hidden** on the card (not at phone width) and as **N other
+  children not shown in Inbox** in the open outline. They may be finished, hidden
+  by Inbox visibility, or live but past a tier's cap. View filters do not change
+  that number. An idle session between the root and a listed descendant has no
+  row and is counted.
 - Creation cycles are cut at one member. A chain more than eight levels below
   its root continues as another tree.
 
 View filters apply to parents as to any row. A parent that does not match is
 not shown, its matching children become top-level, and an idle parent is never
-shown without a listed child.
+shown without a listed child. [Inbox visibility](#session-labels-and-inbox-visibility)
+applies too: unless **Show hidden** is on, an `attention-only` parent from
+`parents` is treated the same way while it has no pending input. An
+`active-only` one may head a tree, because it does so only above live work, in
+the sections that visibility allows.
 
 A card with children is the ordinary session card, with its menu, shortcuts
 and selection, plus a strip that counts the children by state and previews an
-only child. The strip opens the outline, whose rows link to each child. A tree
-whose child needs attention opens by itself. Collapsing it holds until
-another child needs attention, or the same one does again. **Expand all** /
-**Collapse all** appears while any tree has children. Open trees are not
-remembered across a reload.
+only child. The strip opens the outline, whose rows link to each child.
+**Expand all** / **Collapse all** appears while any tree has children.
+
+A tree whose child needs attention opens by itself. Collapsing it dismisses what
+its children ask for now, keyed by session and pending input type. The tree
+opens again when another child asks, when the same child asks for the other type
+(an approval followed by a question), or when it asks again after Inbox showed it
+no longer waiting. Rows carry no request id, so a second approval that directly
+follows the first does not reopen it. A dismissal lasts while the request is
+unresolved, whatever filters or layout hide the child meanwhile. Open trees and
+dismissals last only while Inbox stays open: after a reload or a return to the
+page, an unresolved request opens its tree again.
 
 Section counts and multi-select cover top-level cards. Outline rows are not
 selectable, so no session has two selection keys, and archiving a selected
 parent does not archive its children. The sidebar badge and browser-tab title
 still count every session that needs attention.
+
+### Live moves
+
+A live update that moves a card to another section, in either layout, rebuilds
+it there. Two things survive that:
+
+- While a title is being edited in place, its card stays where it is, and moves
+  when the rename ends. The rest of Inbox, and the card's own state, keep
+  updating. Changing filters, layout or host ends the hold.
+- Keyboard focus returns to the same control on the moved card, so **r** and
+  **u** still act on that session. If the session is now nested under its
+  creator, focus goes to its outline row, or to the strip of a closed tree. The
+  page does not scroll. Focus also returns to the card after a rename.
 
 ### Server tiering
 

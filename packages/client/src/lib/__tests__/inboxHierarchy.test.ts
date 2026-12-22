@@ -72,8 +72,7 @@ describe("groupInboxSections", () => {
     expect(result.needsAttention[1]).toMatchObject({
       section: "needsAttention",
       rootSection: "background",
-      rootPromotedFromIdle: false,
-      rootPromotedFromLowerTier: true,
+      rootState: "background",
     });
   });
 
@@ -86,8 +85,31 @@ describe("groupInboxSections", () => {
       expect(shape(result)).toEqual({ [section]: ["boss[child]"] });
       expect(result[section][0]).toMatchObject({
         rootSection: null,
-        rootPromotedFromIdle: true,
-        rootPromotedFromLowerTier: false,
+        rootState: null,
+      });
+    },
+  );
+
+  it.each([
+    ["needsAttention", { pendingInputType: "user-question" }],
+    ["active", { activity: "in-turn" }],
+    ["active", { activity: "in-turn", providerPhase: { phase: "waiting" } }],
+    [
+      "background",
+      { activity: "in-turn", providerPhase: { phase: "background" } },
+    ],
+    [null, { activity: "in-turn", activityInferredFromInboxTier: true }],
+    [null, { activity: "idle" }],
+  ] satisfies Array<[InboxSection | null, Partial<InboxHierarchyItem>]>)(
+    "reads %s from an unlisted root's own fields %o, without moving its tree",
+    (rootState, extra) => {
+      const result = group({ background: [row("child", "boss")] }, [
+        row("boss", undefined, extra),
+      ]);
+      expect(shape(result)).toEqual({ background: ["boss[child]"] });
+      expect(result.background[0]).toMatchObject({
+        rootSection: null,
+        rootState,
       });
     },
   );
@@ -100,8 +122,10 @@ describe("groupInboxSections", () => {
         [section]: [row("boss")],
       });
       expect(shape(result)).toEqual({ active: ["boss[child]"] });
-      expect(result.active[0]?.rootSection).toBe(section);
-      expect(result.active[0]?.rootPromotedFromLowerTier).toBe(true);
+      expect(result.active[0]).toMatchObject({
+        rootSection: section,
+        rootState: section,
+      });
     },
   );
 

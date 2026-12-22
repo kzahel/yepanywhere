@@ -9,6 +9,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -194,6 +195,11 @@ export interface SessionListItemProps {
   onToggleArchive?: () => void;
   onToggleRead?: () => void;
   onRename?: () => void;
+  /**
+   * Reports the inline rename field appearing and going away, including by
+   * unmount. Must be a stable function.
+   */
+  onRenamingChange?: (sessionId: string, renaming: boolean) => void;
   /** Opens the surface's label editor; omit where `session-labels` is absent. */
   onEditLabels?: () => void;
   // Selection (for All Sessions and Inbox pages)
@@ -323,6 +329,7 @@ function SessionListItemRow({
   onToggleArchive,
   onToggleRead,
   onRename,
+  onRenamingChange,
   onEditLabels,
   // Selection
   isCurrent = false,
@@ -425,6 +432,12 @@ function SessionListItemRow({
     input.focus();
     input.select();
   }, []);
+
+  useLayoutEffect(() => {
+    if (!isEditing || !onRenamingChange) return;
+    onRenamingChange(sessionId, true);
+    return () => onRenamingChange(sessionId, false);
+  }, [isEditing, onRenamingChange, sessionId]);
 
   const hasUnread = hasUnreadProp;
   const canWriteMetadata = !!onUpdateMetadata || !source;

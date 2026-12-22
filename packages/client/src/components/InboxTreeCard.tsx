@@ -34,30 +34,30 @@ const itemTitle = (item: InboxItem) =>
     title: item.sessionTitle,
   });
 
-/** An idle root's config: no activity, no pending-input badge. */
-const FINISHED_CONFIG = getTierConfig("recentActivity");
+/** An idle root's section: no activity, no pending-input badge. */
+const IDLE_SECTION = "recentActivity";
 
-/** Finished work and an idle or background root under a livelier section. */
+/** An idle root above live work. */
 function rootIsIdle(group: Group): boolean {
   return (
-    isLiveInboxSection(group.section) && !isLiveInboxSection(group.rootSection)
+    isLiveInboxSection(group.section) && !isLiveInboxSection(group.rootState)
   );
 }
 
 function RootTitle({ group }: { group: Group }) {
   const { t } = useI18n();
-  const { root, rootSection } = group;
+  const { root, rootState } = group;
   const idle = rootIsIdle(group);
-  const background = rootSection === "background";
+  const background = rootState === "background";
   let mark = null;
-  if (rootSection === "needsAttention") {
+  if (rootState === "needsAttention") {
     mark = <span className={styles.attentionDot} aria-hidden="true" />;
   } else if (idle) {
     mark = <span className={styles.idleMark} aria-hidden="true" />;
   } else if (background) {
     mark = <SessionProviderPhaseMark phase="background" />;
   } else if (
-    rootSection === "active" &&
+    rootState === "active" &&
     getInboxRowActivity(root, getTierConfig("active")) === "in-turn"
   ) {
     mark = <SessionProviderPhaseMark phase={root.providerPhase?.phase} />;
@@ -75,7 +75,7 @@ function RootTitle({ group }: { group: Group }) {
           {t("inboxParentIdle")}
         </Badge>
       )}
-      {background && group.rootPromotedFromLowerTier && (
+      {background && group.section !== "background" && (
         <Badge
           size="small"
           className={styles.rootState}
@@ -105,15 +105,15 @@ function StatusMark({ status }: { status: InboxChildStatus }) {
   }
 }
 
-/** Counts in the order they matter, with each status's look. */
+/** Counts in the order they matter; those the user may act on stand out. */
 const ROLLUP = [
-  ["attention", "inboxChildrenAttentionMany", styles.rollupAttention],
-  ["generating", "inboxChildrenGenerating", styles.rollupGenerating],
-  ["waiting", "inboxChildrenWaiting", styles.rollupWaiting],
+  ["attention", "inboxChildrenAttentionMany", styles.rollupStrong],
+  ["generating", "inboxChildrenGenerating", styles.rollupStrong],
+  ["waiting", "inboxChildrenWaiting", ""],
   ["queued", "inboxChildrenQueued", ""],
   ["background", "inboxChildrenBackground", ""],
-  ["recent", "inboxChildrenRecent", styles.rollupDone],
-  ["unread", "inboxChildrenUnread", styles.rollupDone],
+  ["recent", "inboxChildrenRecent", ""],
+  ["unread", "inboxChildrenUnread", ""],
 ] as const;
 
 function ChildrenSummary({ group }: { group: Group }) {
@@ -136,7 +136,7 @@ function ChildrenSummary({ group }: { group: Group }) {
       })}
       {only && (
         <span className={styles.preview}>
-          <span className={styles.previewTitle}>{itemTitle(only)}</span>
+          {itemTitle(only)}
           {work ? ` · ${work}` : ""}
         </span>
       )}
@@ -229,7 +229,10 @@ function ChildRow({
 }
 
 export interface InboxTreeCardProps
-  extends Omit<InboxSessionRowProps, "item" | "config" | "titleContent"> {
+  extends Omit<
+    InboxSessionRowProps,
+    "item" | "config" | "titleContent" | "rowAttributes"
+  > {
   group: Group;
   expanded: boolean;
   onToggleExpanded: (rootId: string) => void;
@@ -247,16 +250,24 @@ export function InboxTreeCard({
 }: InboxTreeCardProps) {
   const { t } = useI18n();
   const drawerId = useId();
-  const { root, rootSection, children, hiddenChildCount } = group;
-  // The root shows its own state, not that of the section a child put it in.
-  const config = rootSection ? getTierConfig(rootSection) : FINISHED_CONFIG;
+  const { root, rootSection, rootState, children, hiddenChildCount } = group;
+  const rowAttributes = { "data-session-id": root.sessionId };
   if (children.length === 0) {
-    return <InboxSessionRow {...row} item={root} config={config} />;
+    return (
+      <InboxSessionRow
+        {...row}
+        item={root}
+        config={getTierConfig(rootSection ?? rootState ?? IDLE_SECTION)}
+        rowAttributes={rowAttributes}
+      />
+    );
   }
   return (
     <li
       className={`${styles.card} ${
-        group.section === "needsAttention" ? styles.cardAttention : ""
+        group.section === "needsAttention" || rootState === "needsAttention"
+          ? styles.cardAttention
+          : ""
       }`}
       data-inbox-tree={root.sessionId}
     >
@@ -266,13 +277,16 @@ export function InboxTreeCard({
         <InboxSessionRow
           {...row}
           item={root}
-          config={config}
+          // Its own state, not that of the section a child put it in.
+          config={getTierConfig(rootState ?? IDLE_SECTION)}
+          rowAttributes={rowAttributes}
           titleContent={<RootTitle group={group} />}
         />
       </ul>
       <div className={styles.strip}>
         <ButtonBase
           className={styles.toggle}
+          data-inbox-tree-toggle={root.sessionId}
           aria-expanded={expanded}
           aria-controls={expanded ? drawerId : undefined}
           onClick={() => onToggleExpanded(root.sessionId)}

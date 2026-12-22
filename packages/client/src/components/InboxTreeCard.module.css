@@ -153,40 +153,22 @@
   font-weight: 500;
 }
 
-.rollupAttention {
-  color: var(--attention-color);
-  font-weight: 600;
-}
-
-.rollupGenerating {
-  color: var(--thinking-color);
-  font-weight: 600;
-}
-
-.rollupWaiting {
+/* Status hues stay on the marks: as text this small, some fall below 4.5:1. */
+.rollupStrong {
   color: var(--text-primary);
-}
-
-.rollupDone {
-  color: var(--success-color);
+  font-weight: 600;
 }
 
 .preview {
   overflow: hidden;
   min-width: 0;
   flex: 1;
-  color: var(--text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.previewTitle {
-  color: var(--text-secondary);
-}
-
 .hiddenCount {
   flex-shrink: 0;
-  color: var(--text-dimmed);
   font-variant-numeric: tabular-nums;
 }
 
@@ -218,7 +200,7 @@
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
   text-decoration: none;
 }
@@ -296,14 +278,13 @@
 
 .childAge {
   flex-shrink: 0;
-  color: var(--text-dimmed);
   font-variant-numeric: tabular-nums;
 }
 
 .footnote {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-3);
-  color: var(--text-dimmed);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
 }
 

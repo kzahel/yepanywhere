@@ -2,21 +2,30 @@ import { useEffect, useMemo, useState } from "react";
 import type { InboxItem } from "../api/inbox";
 import type { InboxTreeGroup, InboxTreeSections } from "../lib/inboxHierarchy";
 
-/** A tree's children that need attention, which open it. */
-function attentionChildren(group: InboxTreeGroup<InboxItem>): string[] {
+/** One thing a session is asking for. Inbox rows carry no request id. */
+const attentionKey = (item: InboxItem) =>
+  `${item.sessionId}:${item.pendingInputType ?? ""}`;
+
+/** What a tree's children are asking for, which opens it. */
+function attentionInTree(group: InboxTreeGroup<InboxItem>): string[] {
   return group.children
     .filter((child) => child.status === "attention")
-    .map((child) => child.item.sessionId);
+    .map((child) => attentionKey(child.item));
 }
 
 /**
  * Which Grouped Inbox trees are open. A tree whose child needs attention opens
- * by itself. Collapsing it holds until another child needs attention, or one
- * of these does again.
+ * by itself. Collapsing it holds until a child asks for something else.
+ *
+ * `attention` is every session needing attention before view filters, so hiding
+ * a child, or showing Inbox Flat, does not pass for its request being answered.
  */
-export function useInboxTreeExpansion(sections: InboxTreeSections<InboxItem>) {
+export function useInboxTreeExpansion(
+  sections: InboxTreeSections<InboxItem>,
+  attention: readonly InboxItem[],
+) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-  /** Children needing attention whose tree was collapsed anyway. */
+  /** Requests whose tree was collapsed anyway. */
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -27,23 +36,23 @@ export function useInboxTreeExpansion(sections: InboxTreeSections<InboxItem>) {
         Object.values(sections)
           .flat()
           .filter((group) => group.children.length > 0)
-          .map((group) => [group.root.sessionId, attentionChildren(group)]),
+          .map((group) => [group.root.sessionId, attentionInTree(group)]),
       ),
     [sections],
   );
   const rootIds = [...attentionByRoot.keys()];
 
   useEffect(() => {
-    const waiting = new Set([...attentionByRoot.values()].flat());
+    const waiting = new Set(attention.map(attentionKey));
     setDismissed((current) => {
-      const kept = [...current].filter((id) => waiting.has(id));
+      const kept = [...current].filter((key) => waiting.has(key));
       return kept.length === current.size ? current : new Set(kept);
     });
-  }, [attentionByRoot]);
+  }, [attention]);
 
   const isExpanded = (rootId: string) =>
     opened.has(rootId) ||
-    (attentionByRoot.get(rootId) ?? []).some((id) => !dismissed.has(id));
+    (attentionByRoot.get(rootId) ?? []).some((key) => !dismissed.has(key));
 
   const setExpanded = (roots: readonly string[], expanded: boolean) => {
     const update = (ids: readonly string[], add: boolean) => {

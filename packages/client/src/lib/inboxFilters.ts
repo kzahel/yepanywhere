@@ -82,6 +82,22 @@ export function filterInboxItems<T extends FilterableInboxItem>(
   return items.filter((item) => matchesInboxFilters(item, filters));
 }
 
+/**
+ * Whether Inbox visibility lets an ancestor that is in no tier head a tree. It
+ * does so only above live work, in a section `active-only` allows too, so only
+ * `attention-only` can keep it out.
+ */
+export function inboxAncestorVisible(
+  item: Pick<InboxItem, "inboxVisibility" | "pendingInputType">,
+  includeHidden: boolean,
+): boolean {
+  return (
+    includeHidden ||
+    item.inboxVisibility !== "attention-only" ||
+    !!item.pendingInputType
+  );
+}
+
 /** Whether a filter beyond project scoping can hide sessions. */
 export function inboxViewFilterActive(
   filters: Pick<InboxViewFilters, "createdVia" | "labels">,
