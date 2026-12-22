@@ -350,9 +350,9 @@ corrections and removals.
 The maintainer approved this optional contract on 2026-09-14 after review of
 v0.8.0 (2026-08-31) and v0.8.1 (2026-09-05). Permanent capability
 `session-content-search`, ID 73, is version-implied from 0.8.2 and explicitly
-advertised by source builds. Those two older releases keep title-only search,
-disable Ass./User with upgrade guidance, and receive no requests to the new
-route. No existing capability changes meaning.
+advertised by source builds. Current clients offer Ass./User search without
+checking it. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+No existing capability changes meaning.
 
 `POST /api/sessions/content-search` takes one catalog session ID, query,
 selected user/assistant roles, optional inclusive absolute timestamp bounds

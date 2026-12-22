@@ -35,7 +35,7 @@ import {
   catalogLoadState,
   type InboxSnapshotView,
 } from "../lib/clientSummaryCollections";
-import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
+import { collectionRequestMode } from "../lib/collectionRequestMode";
 import { selectInboxResponse } from "../lib/clientSummaryQueries";
 import { useClientSummaryState } from "../lib/clientSummaryStore";
 import {
@@ -401,12 +401,10 @@ export function InboxProvider({
   );
 
   const fetchInbox = (hidden: boolean) => async () => {
-    const mode = await resolveCollectionRequestMode(sourceKey, {
+    collectionRequestMode(sourceKey, {
       currentSourceKey: () => sourceKeyRef.current,
     });
-    return mode === "retained"
-      ? api.getInbox(undefined, "retained", hidden)
-      : api.getInbox(undefined, undefined, hidden);
+    return api.getInbox(undefined, "retained", hidden);
   };
 
   const defaultQuery = useRetainedClientQuery<InboxResponse>({

@@ -782,32 +782,8 @@ test("async questions preserve context, drafts, scroll and ordinary delivery", a
       ).toBeVisible();
     }
 
-    // A populated additive field alone cannot enable a new capability.
-    await routeWithDrain(page, "**/api/version*", async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({
-        json: {
-          ...(await response.json()),
-          current: "0.8.1",
-          capabilities: [],
-          capabilityBits: [],
-        },
-      });
-    });
-    await page.goto(`${origin}/inbox`);
-    await expect(
-      page.getByText("Alpha questions", { exact: true }).first(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /^\d+ questions?/ }),
-    ).toHaveCount(0);
     await page.goto(`${origin}/projects/${projectId}/sessions/${sessionId}`);
     await expect(composer).toBeVisible({ timeout: 30_000 });
-    await test.step("Older server keeps structured replies without the capability", async () => {
-      await expect(page.locator("[data-async-question-reply]")).not.toHaveCount(
-        0,
-      );
-    });
 
     await test.step("Sent quote replies recover answered cards after storage loss", async () => {
       messages.push({
@@ -849,11 +825,11 @@ test("async questions preserve context, drafts, scroll and ordinary delivery", a
       }
     });
 
-    // Plain Markdown from an older server never acquires guessed controls.
+    // Plain Markdown never acquires guessed controls.
     structured = false;
     await page.goto(`${origin}/projects/${projectId}/sessions/${sessionId}`);
     await expect(composer).toBeVisible();
-    await test.step("Older server leaves plain Markdown without reply controls", async () => {
+    await test.step("Plain Markdown has no reply controls", async () => {
       await expect(page.locator("[data-async-question-reply]")).toHaveCount(0);
       await expect(
         toolbar.getByRole("button", { name: /question/i }),

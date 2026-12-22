@@ -747,11 +747,11 @@ selected projects. Closing or dismissing the menu cancels client polling;
 already requested server scans remain bounded. Server disposal aborts and reaps
 enumeration children and releases completion's passive event subscriptions.
 
-`GET /api/projects/:projectId/file-completion` is gated by permanent capability
-`project-file-completion` (ID 56, version-implied from 0.8.2, advertised explicitly
-by earlier source builds). Stable 0.8.0 and 0.8.1 lack it. Older servers retain
-literal `@` text and receive no completion requests: their transcript-only paths
-cannot establish the required ignore eligibility. Existing capability meanings
+`GET /api/projects/:projectId/file-completion` is advertised as permanent
+capability `project-file-completion` (ID 56, version-implied from 0.8.2). Current
+clients request completions without checking it.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+Existing capability meanings
 and file-link behavior are unchanged.
 
 ## Replacement evidence

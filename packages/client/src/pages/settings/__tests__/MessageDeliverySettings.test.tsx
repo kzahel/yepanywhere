@@ -218,20 +218,7 @@ describe("MessageDeliverySettings", () => {
     });
   });
 
-  it("hides the readiness setting on older Project Queue servers", () => {
-    render(<MessageDeliverySettings />);
-    expect(
-      screen.queryByLabelText("projectQueueReadinessSettingTitle"),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "projectQueueReadinessSave" }),
-    ).toBeNull();
-  });
-
-  it("includes the saved readiness command in header Undo on capable servers", async () => {
-    versionState.version = {
-      capabilities: [PROJECT_QUEUE_CAPABILITY, "project-queue-readiness-check"],
-    };
+  it("includes the saved readiness command in header Undo", async () => {
     const holder: { registration: SettingsUndoRegistration | null } = {
       registration: null,
     };
@@ -265,10 +252,7 @@ describe("MessageDeliverySettings", () => {
     );
   });
 
-  it("saves the external readiness executable explicitly on capable servers", async () => {
-    versionState.version = {
-      capabilities: [PROJECT_QUEUE_CAPABILITY, "project-queue-readiness-check"],
-    };
+  it("saves the external readiness executable explicitly", async () => {
     render(<MessageDeliverySettings />);
     fireEvent.click(screen.getByLabelText("projectQueueReadinessSettingTitle"));
     fireEvent.change(screen.getByLabelText("projectQueueReadinessExecutable"), {
@@ -338,6 +322,8 @@ describe("MessageDeliverySettings", () => {
     expect(mockUpdateSettings).toHaveBeenLastCalledWith({
       deferredJoinWindowSeconds: 20,
       projectQueueQuietSeconds: DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
+      projectQueueReadinessCheck: null,
+      clearloopInactivitySeconds: 60,
       composeAnchorsEnabled: true,
       turnTimestamps: "off",
       clientDefaults: {

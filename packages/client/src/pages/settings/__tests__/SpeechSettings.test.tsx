@@ -222,17 +222,10 @@ describe("SpeechSettings", () => {
     }
   });
 
-  it("shows Whisper presets only on a capable server", () => {
+  it("shows Whisper presets for the Whisper backend", () => {
     modelSettings.speechMethod = "ya-whisper";
     versionState.voiceBackends = ["ya-whisper"];
-    const view = render(<SpeechSettings />);
-    expect(
-      screen.queryByRole("combobox", {
-        name: "speechSettingsWhisperModelTitle",
-      }),
-    ).toBeNull();
-    versionState.capabilities.push("local-speech-model-selection");
-    view.rerender(<SpeechSettings />);
+    render(<SpeechSettings />);
     expect(
       screen.getByRole("combobox", { name: "speechSettingsWhisperModelTitle" }),
     ).toBeTruthy();
@@ -431,7 +424,6 @@ describe("SpeechSettings", () => {
   });
 
   it("normalizes an incompatible preset when selecting a local STT backend globally", () => {
-    versionState.capabilities = ["local-speech-model-selection"];
     modelSettings.speechMethod = "ya-grok";
     modelSettings.parakeetSpeechModel = "nvidia/parakeet-rnnt-1.1b";
     render(<SpeechSettings />);

@@ -11,11 +11,9 @@ import {
   MAX_PROJECT_QUEUE_QUIET_SECONDS,
   MIN_CLEARLOOP_INACTIVITY_SECONDS,
   PATIENT_TOPIC_SHIFT_CAPABILITY,
-  PROJECT_QUEUE_READINESS_CHECK_CAPABILITY,
   type ProjectQueueReadinessCommand,
   RENDEZ_PROJECT_STATUS_CAPABILITY,
   RENDEZ_UPLOADS_CAPABILITY,
-  SESSION_REWIND_CAPABILITY,
   clampClearloopInactivitySeconds,
   clampProjectQueueQuietSeconds,
   formatDurationSeconds,
@@ -269,11 +267,6 @@ export function MessageDeliverySettings() {
   const supportsSteerNowProviderDefaults =
     useSupportsSteerNowProviderDefaults();
 
-  const supportsReadinessCheck = serverHasCapability(
-    version,
-    PROJECT_QUEUE_READINESS_CHECK_CAPABILITY,
-  );
-
   const supportsRendez = serverHasCapability(
     version,
     RENDEZ_UPLOADS_CAPABILITY,
@@ -285,10 +278,6 @@ export function MessageDeliverySettings() {
   const supportsTopicShift = serverHasCapability(
     version,
     PATIENT_TOPIC_SHIFT_CAPABILITY,
-  );
-  const supportsClearloop = serverHasCapability(
-    version,
-    SESSION_REWIND_CAPABILITY,
   );
   const {
     keepMobileKeyboardOpenAfterDelivery,
@@ -469,7 +458,7 @@ export function MessageDeliverySettings() {
   }, [draftProjectQueueQuiet, serverProjectQueueQuietSeconds, updateSettings]);
 
   useEffect(() => {
-    if (!supportsClearloop || draftClearloopInactivity === null) return;
+    if (draftClearloopInactivity === null) return;
     const parsed = parseClearloopInactivityText(draftClearloopInactivity);
     if (parsed === null || parsed === serverClearloopInactivitySeconds) return;
     const timer = setTimeout(() => {
@@ -481,7 +470,6 @@ export function MessageDeliverySettings() {
   }, [
     draftClearloopInactivity,
     serverClearloopInactivitySeconds,
-    supportsClearloop,
     updateSettings,
   ]);
 
@@ -568,14 +556,12 @@ export function MessageDeliverySettings() {
     !!baseline &&
     (shownJoinWindowSeconds !== baseline.joinWindowSeconds ||
       shownProjectQueueQuietSeconds !== baseline.projectQueueQuietSeconds ||
-      (supportsClearloop &&
-        shownClearloopInactivitySeconds !== null &&
+      (shownClearloopInactivitySeconds !== null &&
         shownClearloopInactivitySeconds !==
           baseline.clearloopInactivitySeconds) ||
       shownAnchors !== baseline.composeAnchorsEnabled ||
-      (supportsReadinessCheck &&
-        JSON.stringify(serverReadinessCheck) !==
-          JSON.stringify(baseline.projectQueueReadinessCheck)) ||
+      JSON.stringify(serverReadinessCheck) !==
+        JSON.stringify(baseline.projectQueueReadinessCheck) ||
       shownTurnTimestamps !== baseline.turnTimestamps ||
       shownBangCommands !== baseline.bangCommandsEnabled ||
       shownBusyDefaultAction !== baseline.busyComposerDefaultAction ||
@@ -639,13 +625,9 @@ export function MessageDeliverySettings() {
         : {}),
       deferredJoinWindowSeconds: snapshot.joinWindowSeconds,
       ...{ projectQueueQuietSeconds: snapshot.projectQueueQuietSeconds },
-      ...(supportsClearloop
-        ? { clearloopInactivitySeconds: snapshot.clearloopInactivitySeconds }
-        : {}),
+      clearloopInactivitySeconds: snapshot.clearloopInactivitySeconds,
       composeAnchorsEnabled: snapshot.composeAnchorsEnabled,
-      ...(supportsReadinessCheck
-        ? { projectQueueReadinessCheck: snapshot.projectQueueReadinessCheck }
-        : {}),
+      projectQueueReadinessCheck: snapshot.projectQueueReadinessCheck,
       turnTimestamps: snapshot.turnTimestamps,
       clientDefaults: {
         ...{ bangCommandsEnabled: snapshot.bangCommandsEnabled },
@@ -674,8 +656,6 @@ export function MessageDeliverySettings() {
     setKeepMobileKeyboardOpenAfterDelivery,
     setQuestionAsidesEnabled,
     setBackgroundSessionCreation,
-    supportsClearloop,
-    supportsReadinessCheck,
     supportsProviderSteering,
     supportsSteerNowProviderDefaults,
     supportsRendez,
@@ -786,56 +766,54 @@ export function MessageDeliverySettings() {
           </span>
         </SettingsItem>
 
-        {supportsClearloop && (
-          <SettingsItem
-            label={t("messageDeliveryClearloopTitle")}
-            description={t("messageDeliveryClearloopDescription")}
-            doc="topics/session-rewind.md#clearloop"
-            valueText={
-              shownClearloopInactivitySeconds === null
-                ? shownClearloopInactivityText
-                : formatDurationSeconds(shownClearloopInactivitySeconds)
-            }
-            className={rowLayoutStyles.modelItem}
+        <SettingsItem
+          label={t("messageDeliveryClearloopTitle")}
+          description={t("messageDeliveryClearloopDescription")}
+          doc="topics/session-rewind.md#clearloop"
+          valueText={
+            shownClearloopInactivitySeconds === null
+              ? shownClearloopInactivityText
+              : formatDurationSeconds(shownClearloopInactivitySeconds)
+          }
+          className={rowLayoutStyles.modelItem}
+        >
+          <span
+            className={rowsStyles.outputAppearanceSliderRow}
+            data-range-number
           >
-            <span
-              className={rowsStyles.outputAppearanceSliderRow}
-              data-range-number
-            >
-              <CommittedRangeInput
-                id="message-delivery-clearloop-inactivity"
-                min={MIN_CLEARLOOP_INACTIVITY_SECONDS}
-                max={MAX_CLEARLOOP_INACTIVITY_SECONDS}
-                step={10}
-                value={
-                  shownClearloopInactivitySeconds ??
-                  serverClearloopInactivitySeconds
-                }
-                aria-label={t("messageDeliveryClearloopTitle")}
-                onCommit={(value) =>
-                  setDraftClearloopInactivity(formatDurationSeconds(value))
-                }
-              />
-              <TextInput
-                inputMode="text"
-                className={styles.duration}
-                value={shownClearloopInactivityText}
-                onChange={(e) => setDraftClearloopInactivity(e.target.value)}
-                aria-label={t("messageDeliveryClearloopTitle")}
-                invalid={shownClearloopInactivitySeconds === null}
-              />
-            </span>
-            <span className={rowsStyles.hint}>
-              {shownClearloopInactivitySeconds === null
-                ? t("messageDeliveryClearloopInvalid")
-                : t("messageDeliveryClearloopHint", {
-                    duration: formatDurationSeconds(
-                      shownClearloopInactivitySeconds,
-                    ),
-                  })}
-            </span>
-          </SettingsItem>
-        )}
+            <CommittedRangeInput
+              id="message-delivery-clearloop-inactivity"
+              min={MIN_CLEARLOOP_INACTIVITY_SECONDS}
+              max={MAX_CLEARLOOP_INACTIVITY_SECONDS}
+              step={10}
+              value={
+                shownClearloopInactivitySeconds ??
+                serverClearloopInactivitySeconds
+              }
+              aria-label={t("messageDeliveryClearloopTitle")}
+              onCommit={(value) =>
+                setDraftClearloopInactivity(formatDurationSeconds(value))
+              }
+            />
+            <TextInput
+              inputMode="text"
+              className={styles.duration}
+              value={shownClearloopInactivityText}
+              onChange={(e) => setDraftClearloopInactivity(e.target.value)}
+              aria-label={t("messageDeliveryClearloopTitle")}
+              invalid={shownClearloopInactivitySeconds === null}
+            />
+          </span>
+          <span className={rowsStyles.hint}>
+            {shownClearloopInactivitySeconds === null
+              ? t("messageDeliveryClearloopInvalid")
+              : t("messageDeliveryClearloopHint", {
+                  duration: formatDurationSeconds(
+                    shownClearloopInactivitySeconds,
+                  ),
+                })}
+          </span>
+        </SettingsItem>
 
         {
           <SettingsSection
@@ -879,14 +857,12 @@ export function MessageDeliverySettings() {
                     })}
               </span>
             </SettingsItem>
-            {supportsReadinessCheck && (
-              <ProjectQueueReadinessSettings
-                command={serverReadinessCheck}
-                onSave={async (command) => {
-                  await updateSettings({ projectQueueReadinessCheck: command });
-                }}
-              />
-            )}
+            <ProjectQueueReadinessSettings
+              command={serverReadinessCheck}
+              onSave={async (command) => {
+                await updateSettings({ projectQueueReadinessCheck: command });
+              }}
+            />
           </SettingsSection>
         }
 

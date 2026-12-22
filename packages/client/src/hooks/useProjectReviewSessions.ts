@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GlobalSessionItem } from "../api/client";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
 import { loadProjectSessions } from "../lib/reviewSessions";
 
 export interface ProjectReviewSessions {
@@ -14,8 +13,8 @@ export interface ProjectReviewSessions {
 /**
  * The project sessions a source-review comment can be sent to. The complete
  * walk can take seconds on a busy host, which left "New review session" as
- * the only destination meanwhile; when the server keeps a retained catalog,
- * its rows answer first so the most recent session is offered immediately,
+ * the only destination meanwhile; the server's retained catalog
+ * rows answer first so the most recent session is offered immediately,
  * and the complete rows replace them (adding titles and models) on arrival.
  */
 export function useProjectReviewSessions(
@@ -27,6 +26,7 @@ export function useProjectReviewSessions(
     error: null,
   });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Both reads go to the current source, so a source change restarts them.
   useEffect(() => {
     let cancelled = false;
     let completeArrived = false;
@@ -45,14 +45,9 @@ export function useProjectReviewSessions(
         }));
       });
 
-    resolveCollectionRequestMode(sourceKey, {
-      currentSourceKey: () => sourceKey,
-    })
-      .then((mode) =>
-        mode === "retained" ? loadProjectSessions(projectId, mode) : null,
-      )
+    loadProjectSessions(projectId, "retained")
       .then((sessions) => {
-        if (cancelled || completeArrived || !sessions) return;
+        if (cancelled || completeArrived) return;
         setState((current) =>
           current.sessions === null ? { ...current, sessions } : current,
         );

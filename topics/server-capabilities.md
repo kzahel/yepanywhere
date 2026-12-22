@@ -264,6 +264,26 @@ Servers retain IDs 53–55 for older clients. v0.8.0 and earlier require an
 update to use these features with a current client. Operators staying on those
 releases should use the client bundled with their server.
 
+Seventeen more gates reached their deadline on 2026-12-21. All first shipped
+in v0.9.0 and are present in every later stable release: project file
+completion, Project Queue readiness checks, the Codex cyber access program,
+Users settings, All Sessions content search, tool commentary rendering,
+delivery flags, session rewind and clearloop, session question counts,
+retained session and Inbox reads, native conversation context, one-turn
+effort modifiers, template sources, project captions, project names, speech
+backend setup, and local speech model selection. Source editing first shipped
+in v0.9.1 and expires on 2026-12-23; it is retired in the same change.
+The single Claude Gateway URL form reached its sunset on 2026-12-21 and is
+removed. `claude-gateway-services` stays an optional bit: without it the
+settings pane asks for a server update in place of the services editor.
+
+Current clients therefore assume a **v0.9.1 server baseline**, and the hosted
+update notice recommends it. Browser and server opt-ins, permissions,
+provider support, catalog state and installed speech backends still decide
+what a session offers. Servers keep every ID, route and advertisement for
+older clients. Operators on v0.9.0 or earlier should update or use the client
+bundled with that release.
+
 ## Capability lifecycle classes
 
 Lifecycle is independent of version implication. A permanent capability can
@@ -465,8 +485,9 @@ Explicit refresh asks for rows. Without support, keep complete enumeration.
 For the latter two existing GET endpoints only, an unknown server version may
 receive `summaryMode=retained` as a read preference: reviewed old handlers ignore
 it, and absent `catalog` selects the complete-response interpretation. Once the
-version is known, absent/denied support omits the parameter. This does not
-authorize writes or relax the sessions/Inbox gate. See
+version is known, absent/denied support omits the parameter. Current clients send it for
+sessions and Inbox without a check, and ask for complete rows only when
+searching. See
 [session catalog observation](session-catalog-observation.md).
 
 ### Other contract owners

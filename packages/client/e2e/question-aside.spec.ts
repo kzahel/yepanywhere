@@ -26,7 +26,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
   let followupPrompt = "";
   let childResumes = 0;
   let childParentId: string | undefined;
-  let native = true;
+  let desktop = true;
   let busy = true;
   let forks = 0;
   let nativeSaves = 0;
@@ -46,22 +46,6 @@ test("question cards use existing forks, keep main typing, and save on empty", a
 
   await page.addInitScript(() =>
     localStorage.setItem("yep-anywhere-question-asides", "true"),
-  );
-  await page.route(
-    (url) => url.pathname === "/api/version",
-    async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      await route.fulfill({
-        response,
-        json: {
-          ...body,
-          ...(native
-            ? {}
-            : { current: "0.8.1", deniedCapabilityBits: [[1, 2 ** 25]] }),
-        },
-      });
-    },
   );
   await page.route(
     (url) => url.pathname.startsWith(parentPath),
@@ -271,10 +255,10 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       { name: "desktop", width: 1000, height: 600 },
       { name: "phone", width: 375, height: 812 },
     ]) {
-      native = viewport.name === "desktop";
+      desktop = viewport.name === "desktop";
       busy = true;
       await device.send("Emulation.setTouchEmulationEnabled", {
-        enabled: !native,
+        enabled: !desktop,
       });
       await page.setViewportSize(viewport);
       await page.goto(
@@ -290,7 +274,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       ).toBeVisible({ timeout: 30000 });
       await composer.fill("Why is this still running?");
       const hint = page.getByText(
-        `${native ? "Enter" : "Send"}: quick answer · Space: keep typing`,
+        `${desktop ? "Enter" : "Send"}: quick answer · Space: keep typing`,
       );
       await expect(hint).toBeVisible();
       await recordUiCapture(page, `aside-${viewport.name}-hint`);
@@ -304,7 +288,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       await expect(
         page.getByText("Then summarize the results.", { exact: true }),
       ).toBeInViewport();
-      if (native) await composer.press("Enter");
+      if (desktop) await composer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -354,7 +338,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       await card
         .getByRole("button", { name: "Quick answer", exact: true })
         .click();
-      if (native) await composer.press("Enter");
+      if (desktop) await composer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -364,7 +348,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       failStartup = true;
       const question = "  Why did the question fail?";
       await composer.fill(question);
-      if (native) await composer.press("Enter");
+      if (desktop) await composer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -389,7 +373,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       await composer.fill("");
       failStartup = false;
       await composer.fill("Why is this still running?");
-      if (native) await composer.press("Enter");
+      if (desktop) await composer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -425,7 +409,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       const followup = "Can I ask another question?";
       await asideComposer.pressSequentially(followup);
       await expect(asideComposer).toHaveValue(followup);
-      if (native) await asideComposer.press("Enter");
+      if (desktop) await asideComposer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -451,7 +435,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       const resumesBeforeClose = childResumes;
       const promptBeforeClose = followupPrompt;
       await composer.fill("/done summary");
-      if (native) await composer.press("Enter");
+      if (desktop) await composer.press("Enter");
       else
         await page
           .locator("[data-message-input-wrapper]")
@@ -469,8 +453,8 @@ test("question cards use existing forks, keep main typing, and save on empty", a
     }
     expect(forks).toBe(6);
     expect(steers).toHaveLength(2);
-    expect(nativeSaves).toBe(1);
-    expect(ordinarySaves).toBe(1);
+    expect(nativeSaves).toBe(2);
+    expect(ordinarySaves).toBe(0);
     busy = false;
     publishState?.();
     await page.locator("[data-composer-input]").fill("Idle question?");

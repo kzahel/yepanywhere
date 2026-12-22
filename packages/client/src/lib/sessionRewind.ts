@@ -1,8 +1,3 @@
-import {
-  SESSION_REWIND_CAPABILITY,
-  type ServerCapabilitySource,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { isRealUserTurn } from "@yep-anywhere/shared/transcript/messageProjection";
 import type { DraftControls } from "../hooks/useDraftPersistence";
@@ -19,20 +14,6 @@ export function providerSupportsSessionRewind(
   provider: string | null | undefined,
 ): boolean {
   return Boolean(provider && REWIND_PROVIDERS.has(provider));
-}
-
-/**
- * Same-session rewind is optional: an older server has no rewind route, so
- * the client must show no Clear entries and send no request.
- */
-export function supportsSessionRewind(
-  version: ServerCapabilitySource | null | undefined,
-  provider: string | null | undefined,
-): boolean {
-  return (
-    providerSupportsSessionRewind(provider) &&
-    serverHasCapability(version, SESSION_REWIND_CAPABILITY)
-  );
 }
 
 export interface SessionTurnIndex {

@@ -64,9 +64,9 @@ or process replacement. The question-card client prevents duplicate Save and
 does not automatically retry uncertain failures.
 
 The permanent, version-implied `session-conversation-context` capability
-(ID 57, introducing release 0.8.2) gates only this route. Without it, clients
-can format the same attributed envelope and submit it as an ordinary user
-turn using existing routes. Existing fork support remains independently usable.
+(ID 57, introducing release 0.8.2) names only this route. Current clients call
+it without a check. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+Existing fork support remains independently usable.
 The optional-feature review on 2026-09-06 inspected stable v0.8.0 and v0.8.1,
 the latest two and all stable releases in the preceding 14 days; neither
 provides this route. Their capability meanings and delivery paths are unchanged.

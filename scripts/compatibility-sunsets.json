@@ -1,18 +1,5 @@
 [
   {
-    "name": "single-gateway-settings-editor",
-    "capabilities": ["claude-gateway-services"],
-    "supportedSince": "2026-09-22",
-    "evidence": "v0.9.0: first stable server with Gateway services",
-    "removal": "Remove the old single-Gateway client editor; show update guidance without legacy writes. Preserve persisted-setting import and separately required older-client server behavior.",
-    "locations": [
-      {
-        "path": "packages/client/src/pages/settings/ProvidersSettings.tsx",
-        "marker": "function ClaudeGatewaySettings("
-      }
-    ]
-  },
-  {
     "name": "providers-before-descriptors",
     "capabilities": ["provider-descriptors"],
     "supportedSince": "2026-10-20",

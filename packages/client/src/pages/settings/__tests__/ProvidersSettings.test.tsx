@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import {
   CLAUDE_ADDITIONAL_MODELS_CAPABILITY,
-  CLAUDE_GATEWAY_AUTOSTART_CAPABILITY,
   CLAUDE_GATEWAY_CAPABILITY,
   CLAUDE_GATEWAY_DISABLE_AGENT_CAPABILITY,
   CLAUDE_GATEWAY_SERVICES_CAPABILITY,
@@ -302,12 +301,6 @@ describe("ProvidersSettings additional models", () => {
         null,
       );
     });
-  });
-
-  it("hides the Codex cyber access setting from older servers", () => {
-    render(<ProvidersSettings />);
-
-    expect(screen.queryByText("providersCodexCyberAccessTitle")).toBeNull();
   });
 
   it("inherits the Codex cyber access fallback and saves exact overrides", async () => {
@@ -656,72 +649,19 @@ describe("ProvidersSettings additional models", () => {
     ).toBeTruthy();
   });
 
-  it("saves isolated Claude Gateway configuration and reloads providers", async () => {
+  it("asks for a server update where the Gateway services list is missing", () => {
     versionState.capabilities = [CLAUDE_GATEWAY_CAPABILITY];
     render(<ProvidersSettings />);
 
     const gatewayCard = document.querySelector<HTMLElement>(
       '[data-settings-item="provider-claude-gateway"]',
     );
-    expect(gatewayCard).not.toBeNull();
     expect(
-      within(gatewayCard as HTMLElement).getByText(
-        "providersClaudeGatewayTitle",
-      ),
+      within(gatewayCard!).getByText("providersClaudeGatewayUpdateServer"),
     ).toBeTruthy();
-
-    fireEvent.change(
-      screen.getByRole("textbox", {
-        name: "providersClaudeGatewayUrlAria",
-      }),
-      { target: { value: "http://localhost:4141" } },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "providersSave" }));
-
-    await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith({
-        claudeGatewayUrl: "http://localhost:4141",
-        claudeGatewayStartCommand: undefined,
-      });
-      expect(mockReloadProviders).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("submits Claude Gateway edits through its form", async () => {
-    versionState.capabilities = [CLAUDE_GATEWAY_CAPABILITY];
-    render(<ProvidersSettings />);
-
-    const input = screen.getByRole("textbox", {
-      name: "providersClaudeGatewayUrlAria",
-    });
-    fireEvent.change(input, {
-      target: { value: "http://localhost:4242" },
-    });
-    const form = input.closest("form");
-    expect(form).not.toBeNull();
-    fireEvent.submit(form as HTMLFormElement);
-
-    await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith({
-        claudeGatewayUrl: "http://localhost:4242",
-        claudeGatewayStartCommand: undefined,
-      });
-    });
-  });
-
-  it("materializes the Claude Gateway example URL on focus", () => {
-    versionState.capabilities = [CLAUDE_GATEWAY_CAPABILITY];
-    render(<ProvidersSettings />);
-
-    const input = screen.getByRole("textbox", {
-      name: "providersClaudeGatewayUrlAria",
-    });
-    expect(input).toHaveProperty("value", "");
-
-    fireEvent.focus(input);
-
-    expect(input).toHaveProperty("value", "http://localhost:4141");
-    expect(mockUpdateSetting).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "providersGatewayServiceAdd" }),
+    ).toBeNull();
   });
 
   it("edits and saves the services list when the server supports it", async () => {
@@ -748,13 +688,6 @@ describe("ProvidersSettings additional models", () => {
       defaultGatewayServiceId: "vllm",
     };
     render(<ProvidersSettings />);
-
-    // The single-URL form belongs to older servers only.
-    expect(
-      screen.queryByRole("textbox", {
-        name: "providersClaudeGatewayUrlAria",
-      }),
-    ).toBeNull();
 
     // There is no Save button here: a typed field writes itself when it loses
     // focus and a checkbox writes itself as it is clicked.
@@ -994,42 +927,6 @@ describe("ProvidersSettings additional models", () => {
       "claudeGatewayDisablePlanMode",
       false,
     );
-  });
-
-  it("saves a Gateway start command with the URL", async () => {
-    versionState.capabilities = [
-      CLAUDE_GATEWAY_CAPABILITY,
-      CLAUDE_GATEWAY_AUTOSTART_CAPABILITY,
-    ];
-    render(<ProvidersSettings />);
-
-    fireEvent.change(
-      screen.getByRole("textbox", {
-        name: "providersClaudeGatewayUrlAria",
-      }),
-      { target: { value: "http://localhost:4041" } },
-    );
-    fireEvent.change(
-      screen.getByRole("textbox", {
-        name: "providersClaudeGatewayStartCommandAria",
-      }),
-      {
-        target: {
-          value:
-            "cd /srv/copilot-api && HOST=localhost bun run ./src/main.ts start --port 4041",
-        },
-      },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "providersSave" }));
-
-    await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith({
-        claudeGatewayUrl: "http://localhost:4041",
-        claudeGatewayStartCommand:
-          "cd /srv/copilot-api && HOST=localhost bun run ./src/main.ts start --port 4041",
-      });
-      expect(mockReloadProviders).toHaveBeenCalledTimes(1);
-    });
   });
 
   it("hides legacy ClaudeOllama when the server has no configuration or use", () => {

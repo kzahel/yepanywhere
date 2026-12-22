@@ -73,7 +73,7 @@ async function openSpeechMenu() {
 }
 
 describe("SpeechControlMenu", () => {
-  it("gates recent model choices and prewarms the chosen Whisper model", async () => {
+  it("offers Whisper models and prewarms the chosen Whisper model", async () => {
     installMediaDevices([]);
     const props = {
       trigger: <button type="button">voice</button>,
@@ -82,18 +82,9 @@ describe("SpeechControlMenu", () => {
       selectedMethod: "ya-whisper" as const,
       onMethodChange: vi.fn(),
     };
-    const view = renderSpeechControlMenu(props);
+    renderSpeechControlMenu(props);
     await openSpeechMenu();
-    expect(
-      screen.queryByRole("combobox", { name: "Whisper model" }),
-    ).toBeNull();
     expect(prewarmYaServerSpeechBackend).not.toHaveBeenCalled();
-    versionState.capabilities = ["local-speech-model-selection"];
-    view.rerender(
-      <I18nProvider>
-        <SpeechControlMenu {...props} />
-      </I18nProvider>,
-    );
     await act(async () =>
       fireEvent.change(
         screen.getByRole("combobox", { name: "Whisper model" }),
@@ -109,7 +100,7 @@ describe("SpeechControlMenu", () => {
     );
   });
 
-  it("offers unified English only on capable NeMo servers and preserves server defaults", async () => {
+  it("offers unified English for NeMo and preserves server defaults", async () => {
     installMediaDevices([]);
     modelSettings.parakeetSpeechModel = "";
     const props = {
@@ -119,17 +110,8 @@ describe("SpeechControlMenu", () => {
       selectedMethod: "ya-nemo" as const,
       onMethodChange: vi.fn(),
     };
-    const view = renderSpeechControlMenu(props);
+    renderSpeechControlMenu(props);
     await openSpeechMenu();
-    expect(
-      screen.queryByRole("option", { name: /Unified 0.6B English/ }),
-    ).toBeNull();
-    versionState.capabilities = ["local-speech-model-selection"];
-    view.rerender(
-      <I18nProvider>
-        <SpeechControlMenu {...props} />
-      </I18nProvider>,
-    );
     expect(
       (
         screen.getByRole("combobox", {
@@ -162,7 +144,6 @@ describe("SpeechControlMenu", () => {
     modelSettings.parakeetSpeechModel = "nvidia/parakeet-tdt-0.6b-v3";
     modelSettings.setParakeetSpeechModel.mockClear();
     prewarmYaServerSpeechBackend.mockClear();
-    versionState.capabilities = [];
     modelSettings.setWhisperSpeechModel.mockClear();
   });
 
@@ -488,7 +469,6 @@ describe("SpeechControlMenu", () => {
   });
 
   it("normalizes an incompatible preset when switching to a Parakeet backend", async () => {
-    versionState.capabilities = ["local-speech-model-selection"];
     installMediaDevices([]);
     modelSettings.parakeetSpeechModel = "nvidia/parakeet-rnnt-1.1b";
     const onMethodChange = vi.fn();

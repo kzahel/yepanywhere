@@ -577,11 +577,9 @@ for, so nothing about limited users appears anywhere else until one exists.
   answer, the category's unsupported-server message
   ([settings placement](settings-ui-placement.md#categories-what-each-is-for)).
 - **An older server** without the `limited-users` capability (before
-  v0.9.0) loses the category from the Settings list; a typed URL says the
-  server lacks limited users, and the Users pane does not mount. The client
-  then sends that server no users request and no `limitedUsersEnabled` write,
-  which it would drop silently. No other client behavior depends on the
-  capability. See [server capabilities](server-capabilities.md).
+  v0.9.0) is outside the current client baseline and should be updated; the
+  Users category no longer checks the capability. See
+  [server capabilities](server-capabilities.md#december-2026-fixed-version-retirement).
 
 Nav entries a limited user cannot use are hidden, and the sidebar session
 list shows only sessions in their accessible projects plus sessions they

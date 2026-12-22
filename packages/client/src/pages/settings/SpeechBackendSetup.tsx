@@ -1,11 +1,9 @@
 import rowLayoutStyles from "./SettingsRows.module.css";
 import rowsStyles from "./SettingsRows.module.css";
-import {
-  SPEECH_BACKEND_SETUP_CAPABILITY,
-  serverHasCapability,
-  type LocalSpeechBackendId,
-  type SpeechBackendSetupRow,
-  type SpeechBackendSetupStatus,
+import type {
+  LocalSpeechBackendId,
+  SpeechBackendSetupRow,
+  SpeechBackendSetupStatus,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Banner } from "../../components/ui/Banner";
@@ -34,7 +32,7 @@ const BACKEND_LABEL_KEYS = {
 
 export function SpeechBackendSetup() {
   const { t } = useI18n();
-  const { version, refetch: refreshVersion } = useVersion();
+  const { refetch: refreshVersion } = useVersion();
   const { transport } = useCurrentSourceRuntime();
   const { settings, updateSettings } = useServerSettings();
   const [status, setStatus] = useState<SpeechBackendSetupStatus>();
@@ -47,10 +45,6 @@ export function SpeechBackendSetup() {
     enabled: boolean;
   }>();
   const [modelPage, setModelPage] = useState<string>();
-  const supported = serverHasCapability(
-    version,
-    SPEECH_BACKEND_SETUP_CAPABILITY,
-  );
   const running = status?.install.running === true;
   const scope = useRef(transport);
   scope.current = transport;
@@ -72,21 +66,20 @@ export function SpeechBackendSetup() {
     setError(undefined);
     setSaving(false);
     setPendingWhisperGpu(undefined);
-    if (supported) void refresh();
-  }, [refresh, supported]);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     if (
-      !supported ||
-      (!status?.install.running &&
-        !status?.catalog.some((row) => row.validationStatus === "pending"))
+      !status?.install.running &&
+      !status?.catalog.some((row) => row.validationStatus === "pending")
     )
       return;
     const timer = setTimeout(() => {
       void refresh();
     }, INSTALL_POLL_MS);
     return () => clearTimeout(timer);
-  }, [refresh, supported, status]);
+  }, [refresh, status]);
 
   const catalogKey = status?.catalog
     .map((row) => `${row.id}:${row.advertised}:${row.validationStatus}`)
@@ -94,10 +87,6 @@ export function SpeechBackendSetup() {
   useEffect(() => {
     if (catalogKey) void refreshVersion();
   }, [catalogKey, refreshVersion]);
-
-  if (!supported) {
-    return null;
-  }
 
   const toggle = async (row: SpeechBackendSetupRow, enabled: boolean) => {
     if (row.enabledByEnv || saving) return;

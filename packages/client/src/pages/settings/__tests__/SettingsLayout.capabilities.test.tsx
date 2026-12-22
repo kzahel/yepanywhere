@@ -60,10 +60,6 @@ vi.mock("../EmulatorSettings", () => ({
   EmulatorSettings: () => <p>emulator pane</p>,
 }));
 
-vi.mock("../ProjectTemplatesSettings", () => ({
-  ProjectTemplatesSettings: () => <p>project templates pane</p>,
-}));
-
 const gatedCategories = getSettingsCategories((key) => key).filter(
   (category) => category.requires,
 );
@@ -93,9 +89,7 @@ describe("SettingsLayout capability gating", () => {
       "emulator",
       "issues",
       "machine-control",
-      "project-templates",
       "server-connections",
-      "users",
     ]);
   });
 
@@ -119,11 +113,6 @@ describe("SettingsLayout capability gating", () => {
     renderAt("/settings/emulator");
     await act(async () => {});
     expect(screen.queryByText("emulator pane")).toBeNull();
-    cleanup();
-
-    renderAt("/settings/project-templates");
-    await act(async () => {});
-    expect(screen.queryByText("project templates pane")).toBeNull();
   });
 
   it("mounts the pane once the server has the capability", async () => {

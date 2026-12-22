@@ -26,9 +26,6 @@ const limited: LaunchLock = {
   model: "gpt-6",
   effort: "medium",
 };
-const current = {
-  capabilities: ["turn-effort-modifiers", "attachment-only-session-messages"],
-};
 
 type StartInput = Parameters<typeof planNewSessionStart>[0];
 const start = (input: Partial<StartInput> = {}) =>
@@ -52,7 +49,6 @@ const start = (input: Partial<StartInput> = {}) =>
     projectPending: false,
     serverCapabilitiesPending: false,
     selectedProvider: "claude",
-    version: current,
     ...input,
   });
 
@@ -134,7 +130,6 @@ describe("planNewSessionStart", () => {
       metadata: { deliveryIntent: "direct", turnEffort: "slow" },
     });
     for (const unsupported of [
-      { version: { capabilities: [] } },
       { hasLaunch: true },
       { selectedProvider: "gemini" as const },
     ]) {

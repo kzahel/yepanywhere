@@ -198,8 +198,9 @@ overwritten except by that Save. Automatic chooser-triggered checks are only a
 [sketch](../gaps/sketches/project-template-automatic-updates.md).
 
 **Compatibility:** capability `project-template-sources` owns only retrieval,
-source configuration and inventory. Older servers show no source controls and
-receive no source requests. This does not advertise the still-unimplemented
+source configuration and inventory. Current clients show the source controls
+without checking it. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+This does not advertise the still-unimplemented
 creation/workspace or identity contracts. Approved optional corpus:
 v0.8.0/v0.8.1, both without these routes.
 

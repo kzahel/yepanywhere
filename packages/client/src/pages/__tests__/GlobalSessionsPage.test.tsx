@@ -10,7 +10,6 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   type ProviderInfo,
 } from "@yep-anywhere/shared";
@@ -535,39 +534,7 @@ describe("GlobalSessionsPage", () => {
     }
   }, 15_000);
 
-  for (const release of ["0.8.0", "0.8.1"]) {
-    it(`keeps ${release} title-only without content-search requests`, async () => {
-      versionState.version = { current: release };
-      sessionCollectionState.records = [makeSessionRecord("one")];
-      renderPage("/sessions");
-      const title = screen.getByRole("checkbox", { name: "Title" });
-      expect((title as HTMLInputElement).checked).toBe(true);
-      expect(
-        (screen.getByRole("checkbox", { name: /^Ass\./ }) as HTMLInputElement)
-          .disabled,
-      ).toBe(true);
-      expect(
-        (screen.getByRole("checkbox", { name: /^User/ }) as HTMLInputElement)
-          .disabled,
-      ).toBe(true);
-      await act(async () => {
-        fireEvent.change(screen.getByRole("searchbox"), {
-          target: { value: "Session one" },
-        });
-      });
-      expect(screen.getByTestId("session-one")).toBeDefined();
-      await act(async () => {
-        fireEvent.keyDown(document, { key: "s", ctrlKey: true });
-      });
-      expect((title as HTMLInputElement).checked).toBe(true);
-      expect(runtime.transport.fetch).not.toHaveBeenCalled();
-    });
-  }
-
   it("skips unsupported native readers and quotes diagnostics after results", async () => {
-    versionState.version = {
-      capabilities: [SESSION_CONTENT_SEARCH_CAPABILITY],
-    };
     sessionCollectionState.records = [
       makeSessionRecord("supported"),
       makeSessionRecord("unsupported", { provider: "grok" }),
@@ -814,9 +781,6 @@ describe("GlobalSessionsPage", () => {
   });
 
   it("manages a selected session whose provider has no turn search", async () => {
-    versionState.version = {
-      capabilities: [SESSION_CONTENT_SEARCH_CAPABILITY],
-    };
     sessionCollectionState.records = [
       makeSessionRecord("supported"),
       makeSessionRecord("unsupported", { provider: "grok" }),

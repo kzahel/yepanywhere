@@ -284,9 +284,10 @@ credentials are removed from the child environment.
 
 Compatibility approved 2026-09-07: optional capability
 `project-queue-readiness-check` covers the setting on existing settings GET/PUT
-routes. Stable v0.8.0 and v0.8.1 lack it. Clients hide the control and omit the
-field when the capability is absent; existing capability meanings and queue
-routes stay unchanged. The capability is version-implied from v0.8.2.
+routes. Stable v0.8.0 and v0.8.1 lack it. Existing capability meanings and
+queue routes stay unchanged. The capability is version-implied from v0.8.2.
+Current clients always show the control.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)
 
 Per-project replacement/None choices and a future blocking-until-clear check
 are deferred in [the readiness override gap](../gaps/sketches/project-queue-readiness-overrides.md).

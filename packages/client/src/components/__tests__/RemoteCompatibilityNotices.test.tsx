@@ -35,8 +35,8 @@ const t: TranslationFn = (key, vars) =>
 
 function version(overrides: Partial<VersionInfo> = {}): VersionInfo {
   return {
-    current: "0.8.0",
-    latest: "0.8.0",
+    current: "0.9.1",
+    latest: "0.9.1",
     updateAvailable: false,
     resumeProtocolVersion: 3,
     remoteCompatibilityLevel: 10,
@@ -267,7 +267,7 @@ describe("RemoteCompatibilityNotices", () => {
       <RemoteCompatibilityNotices
         relayUsername="dev-box"
         versionInfo={version({
-          current: "0.8.0",
+          current: "0.9.1",
           latest: "0.8.1",
           resumeProtocolVersion: 2,
         })}
@@ -316,7 +316,7 @@ describe("RemoteCompatibilityNotices", () => {
     );
 
     expect(
-      screen.getByText("Server v0.4.28; recommended v0.8.0+"),
+      screen.getByText("Server v0.4.28; recommended v0.9.1+"),
     ).toBeTruthy();
     expect(
       (screen.getByLabelText("Copy npm command text") as HTMLInputElement)

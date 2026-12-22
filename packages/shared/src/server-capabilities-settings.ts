@@ -286,7 +286,7 @@ export const SETTINGS_SERVER_CAPABILITIES = {
     description:
       "Configure ordered GitHub and local template sources, retrieve pinned content, and inspect combined inventory without running setup.",
     clientFallback:
-      "Hide Project templates settings and send no template-source requests.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/project-template-source",
@@ -917,7 +917,7 @@ export const SETTINGS_SERVER_CAPABILITIES = {
     description:
       "Server derives a short project caption from README or manifest text, accepts a per-project override in app data, and reports the caption with its source on project responses.",
     clientFallback:
-      "Show no caption on project cards or the session breadcrumb tooltip, hide caption editing, and make no caption request.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/projects",
@@ -949,7 +949,7 @@ export const SETTINGS_SERVER_CAPABILITIES = {
     description:
       "Server accepts a chosen project name and code name when a project is added, stores a name override in app data, applies it wherever the project is named, and announces project list changes.",
     clientFallback:
-      "Add projects by path alone, show the path's last component as the name, and make no name request.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/projects",

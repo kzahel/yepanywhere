@@ -1,10 +1,8 @@
-import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useArtifactGrant } from "../hooks/useArtifactGrant";
-import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import {
   type ArtifactEditPreview,
@@ -120,7 +118,7 @@ interface Props {
   onSaved?: () => void;
 }
 
-/** Capability-gated edit entry shared by file and artifact viewers. */
+/** Edit entry shared by file and artifact viewers. */
 export function SourceEditAction({
   source,
   line,
@@ -131,14 +129,9 @@ export function SourceEditAction({
 }: Omit<Props, "onClose"> & { initiallyOpen?: boolean }) {
   const { t } = useI18n();
   const share = usePublicShareContext();
-  const { version } = useVersion();
   const [open, setOpen] = useState(initiallyOpen);
   const saved = useRef(false);
-  if (
-    share !== null ||
-    !serverHasCapability(version, SERVER_CAPABILITIES.fileSourceEditing.name)
-  )
-    return null;
+  if (share !== null) return null;
   return (
     <>
       <ViewerModeToggle

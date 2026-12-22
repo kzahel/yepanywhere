@@ -264,8 +264,8 @@ describe("remoteCompatibilityNotices", () => {
 
   it("emits a strong warning when the server omits the remote compatibility level", () => {
     const notices = getRemoteCompatibilityNotices({
-      currentVersion: "0.8.0",
-      latestVersion: "0.8.0",
+      currentVersion: "0.9.1",
+      latestVersion: "0.9.1",
       updateAvailable: false,
       resumeProtocolVersion: 3,
       relayUsername: "dev-box",
@@ -285,8 +285,8 @@ describe("remoteCompatibilityNotices", () => {
 
   it("does not warn when the server reports the recommended remote compatibility level", () => {
     const notices = getRemoteCompatibilityNotices({
-      currentVersion: "0.8.0",
-      latestVersion: "0.8.0",
+      currentVersion: "0.9.1",
+      latestVersion: "0.9.1",
       updateAvailable: false,
       resumeProtocolVersion: 3,
       remoteCompatibilityLevel: 10,
@@ -298,7 +298,7 @@ describe("remoteCompatibilityNotices", () => {
 
   it("uses the compatibility-level warning instead of the generic update notice", () => {
     const notices = getRemoteCompatibilityNotices({
-      currentVersion: "0.8.0",
+      currentVersion: "0.9.1",
       latestVersion: "0.8.1",
       updateAvailable: true,
       resumeProtocolVersion: 3,
@@ -325,7 +325,7 @@ describe("remoteCompatibilityNotices", () => {
 
     expect(notices.map((notice) => notice.id)).toEqual([
       "remote-compat-level-10",
-      "backend-api-compat-0.8.0",
+      "backend-api-compat-0.9.1",
     ]);
   });
 });

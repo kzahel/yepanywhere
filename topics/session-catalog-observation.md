@@ -27,7 +27,7 @@ See also:
 
 ## Retained Global Sessions and Inbox
 
-Servers advertising `retained-session-collections` accept `summaryMode=retained`
+Servers from v0.9.0 (`retained-session-collections`) accept `summaryMode=retained`
 on `/api/sessions` and `/api/inbox`. Both read one durable compact generation
 from YA app-data, without waiting for provider discovery, full summaries, or
 question previews. Global filters, pagination, and statistics and Inbox's

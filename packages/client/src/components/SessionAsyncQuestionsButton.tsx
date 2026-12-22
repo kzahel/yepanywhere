@@ -1,11 +1,6 @@
-import {
-  SESSION_ASYNC_QUESTIONS_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuestionReminderTurns } from "../hooks/useQuestionReminderTurns";
-import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import type { AsyncQuestion } from "../lib/asyncQuestions";
 import { parseTimestampMs } from "../lib/messageAge";
@@ -76,9 +71,6 @@ function SourceSessionQuestions(
 }
 
 function CurrentSourceQuestions(props: QuestionButtonProps) {
-  const { version } = useVersion();
-  if (!serverHasCapability(version, SESSION_ASYNC_QUESTIONS_CAPABILITY))
-    return null;
   return props.sessionId ? (
     <SingleSessionQuestions {...props} sessionId={props.sessionId} />
   ) : (

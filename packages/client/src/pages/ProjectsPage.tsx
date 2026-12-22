@@ -2,8 +2,6 @@ import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "../components/CollectionLayout.module.css";
 import {
   projectDisplayName,
-  PROJECT_CAPTIONS_CAPABILITY,
-  PROJECT_NAMES_CAPABILITY,
   type ProjectQueueMessage,
   serverHasCapability,
   SERVER_CAPABILITIES,
@@ -59,14 +57,6 @@ export function ProjectsPage() {
     serverHasCapability(version, SERVER_CAPABILITIES.projectService) ||
     serverHasCapability(version, SERVER_CAPABILITIES.projectAccessSharing);
 
-  const supportsProjectCaptions = serverHasCapability(
-    version,
-    PROJECT_CAPTIONS_CAPABILITY,
-  );
-  const supportsProjectNames = serverHasCapability(
-    version,
-    PROJECT_NAMES_CAPABILITY,
-  );
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
   const { principal } = useActingPrincipal();
   const personalRemoval =
@@ -444,10 +434,8 @@ export function ProjectsPage() {
                   <AddProjectForm
                     projects={projects}
                     pathBase={newProjectBase}
-                    chooseName={supportsProjectNames}
-                    chooseCodeName={
-                      supportsProjectNames && projectCodeNamesEnabled
-                    }
+                    chooseName
+                    chooseCodeName={projectCodeNamesEnabled}
                     adding={adding || templateProjectBusy}
                     error={addError}
                     onSubmit={(request) => void handleAddProject(request)}
@@ -582,11 +570,7 @@ export function ProjectsPage() {
                       ? handleUpdateProjectCodeName
                       : undefined
                   }
-                  onUpdateCaption={
-                    supportsProjectCaptions
-                      ? handleUpdateProjectCaption
-                      : undefined
-                  }
+                  onUpdateCaption={handleUpdateProjectCaption}
                   isDeleting={deletingProjectId === project.id}
                 />
               ))}

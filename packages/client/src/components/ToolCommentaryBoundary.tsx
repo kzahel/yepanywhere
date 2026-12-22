@@ -1,9 +1,7 @@
 import {
-  ACLI_COMMENTARY_RENDERING_CAPABILITY,
   asRecord,
   initialAcliFormat,
   decodeCodeModeOutput,
-  serverHasCapability,
 } from "@yep-anywhere/shared";
 import {
   type ReactNode,
@@ -18,7 +16,6 @@ import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useAcliCommentarySetting } from "../hooks/useAcliCommentarySetting";
-import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import {
   AcliToolOutput,
@@ -67,7 +64,6 @@ interface Output {
 type InvocationProps = Props & {
   projectId: string;
   runtime: YaSourceRuntime;
-  supported: boolean | null;
 };
 
 interface CodeModePart {
@@ -175,7 +171,7 @@ function CodeModeBoundary(props: InvocationProps) {
   );
   const input = asRecord(props.toolInput);
   const leafInput = useMemo(() => ({ cmd: input?.source }), [input?.source]);
-  if (!decoded || props.supported === false)
+  if (!decoded)
     return props.children(props.toolInput, props.toolResult, props.workflow);
   const blocks = [...decoded.blocks];
   for (const part of decoded.parts)
@@ -264,7 +260,6 @@ export function ToolCommentaryBoundary(props: Props) {
   const metadata = useOptionalSessionMetadata();
   const publicShare = usePublicShareContext();
   const runtime = useCurrentSourceRuntime();
-  const version = useRetainedVersionInfo(runtime.sourceKey);
   if (!acliCommentaryEnabled || !metadata || publicShare)
     return props.children(props.toolInput, props.toolResult, props.workflow);
   const Boundary =
@@ -275,11 +270,6 @@ export function ToolCommentaryBoundary(props: Props) {
       {...props}
       projectId={metadata.projectId}
       runtime={runtime}
-      supported={
-        version
-          ? serverHasCapability(version, ACLI_COMMENTARY_RENDERING_CAPABILITY)
-          : null
-      }
     />
   );
 }
@@ -300,12 +290,8 @@ function InvocationBoundary(props: InvocationProps) {
     firstLineDeclaresCommentary(text, props.status === "pending"),
   );
   if (mode === null) {
-    if (props.supported === false) setMode("raw");
-    else if (declared && props.supported) setMode("commentary");
-    else if (
-      !declared &&
-      (props.status !== "pending" || output.stdout.includes("\n"))
-    )
+    if (declared) setMode("commentary");
+    else if (props.status !== "pending" || output.stdout.includes("\n"))
       setMode("raw");
   }
   if (mode === "commentary")

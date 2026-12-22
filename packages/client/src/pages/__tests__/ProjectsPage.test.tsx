@@ -6,7 +6,6 @@ import type {
 } from "@yep-anywhere/shared";
 import { SERVER_CAPABILITIES } from "@yep-anywhere/shared";
 import { PROJECT_CODE_NAMES_CAPABILITY } from "@yep-anywhere/shared";
-import { PROJECT_NAMES_CAPABILITY } from "@yep-anywhere/shared";
 import {
   act,
   cleanup,
@@ -347,8 +346,6 @@ describe("ProjectsPage", () => {
     });
     renderProjectsPage();
     fireEvent.click(screen.getByRole("button", { name: "Add Project" }));
-    // Without the server capability the form is path-only.
-    expect(screen.queryByRole("textbox", { name: "Name" })).toBe(null);
     fireEvent.change(screen.getByRole("textbox", { name: "Project path" }), {
       target: { value: "/tmp/beta-repo" },
     });
@@ -367,11 +364,7 @@ describe("ProjectsPage", () => {
 
   it("lets the user choose a name and code that follow the path until edited", async () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");
@@ -418,11 +411,7 @@ describe("ProjectsPage", () => {
 
   it("lets the user erase a default name and type a replacement key by key", async () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");
@@ -464,7 +453,7 @@ describe("ProjectsPage", () => {
 
   it("submits an emptied name as the path's default", async () => {
     state.version = {
-      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_NAMES_CAPABILITY],
+      capabilities: [PROJECT_QUEUE_CAPABILITY],
     };
     state.addProject.mockResolvedValue({
       project: { id: "project-2", name: "beta-repo", path: "/tmp/beta-repo" },
@@ -489,11 +478,7 @@ describe("ProjectsPage", () => {
 
   it("rejects an invalid code before sending anything", () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");

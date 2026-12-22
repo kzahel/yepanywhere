@@ -49,14 +49,16 @@ purposes. Do not infer a hard cutoff from absence alone.
 
 ## Current client baseline
 
-Since the maintainer-approved 2026-10-28 retirement, current clients support
-servers from v0.8.0 and the existing backend/API update notice recommends
-that version. Older servers should update or use their co-deployed client.
+Current clients support servers from v0.9.1, and the existing backend/API
+update notice recommends that version. The maintainer-approved 2026-10-28
+retirement set the baseline at v0.8.0; the standing 90-day rule moved it in
+December 2026. Older servers should update or use their co-deployed client.
 This deliberately retires fixed-feature and Codex identity fallbacks outside
 the current stable support corpus. It does not raise the coarse level, change
 SRP/resume negotiation, or block the transport connection. The exact retired
 contracts and release evidence are in
-[server capabilities](server-capabilities.md#october-2026-compatibility-retirement).
+[server capabilities](server-capabilities.md#october-2026-compatibility-retirement)
+and its [December section](server-capabilities.md#december-2026-fixed-version-retirement).
 
 ## Client URL compatibility
 

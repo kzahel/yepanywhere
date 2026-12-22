@@ -1,8 +1,3 @@
-import {
-  RETAINED_SESSION_COLLECTIONS_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
-import { ensureVersionInfo } from "../hooks/useVersion";
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
 
 /**
@@ -17,28 +12,23 @@ export interface CollectionRequestModeOptions {
    * a search always reads the complete path.
    */
   searchQuery?: string;
-  /** The source this caller is on now, read after the version request. */
+  /** The source this caller is on now, read when the request is built. */
   currentSourceKey: () => ClientSummarySourceKey;
 }
 
 /**
- * Decides how one session-collection request reads, resolving the source's
- * version info first so the capability answer is the connected server's.
+ * Decides how one session-collection request reads.
  *
- * Throws `Session source changed` when the source moved while that version
- * request was in flight: the mode would describe a server this caller is no
- * longer reading from, and every caller abandons the request on that error.
+ * Throws `Session source changed` when the source moved before a queued
+ * request started: it would read a server this caller has left, and every
+ * caller abandons the request on that error.
  */
-export async function resolveCollectionRequestMode(
+export function collectionRequestMode(
   sourceKey: ClientSummarySourceKey,
   options: CollectionRequestModeOptions,
-): Promise<CollectionRequestMode> {
-  const version = await ensureVersionInfo(sourceKey);
+): CollectionRequestMode {
   if (options.currentSourceKey() !== sourceKey) {
     throw new Error("Session source changed");
   }
-  if (options.searchQuery) return "complete";
-  return serverHasCapability(version, RETAINED_SESSION_COLLECTIONS_CAPABILITY)
-    ? "retained"
-    : "complete";
+  return options.searchQuery ? "complete" : "retained";
 }

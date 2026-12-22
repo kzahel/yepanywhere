@@ -38,18 +38,9 @@ import {
 import { setBrowserXaiSttApiKey } from "../speechProviders/xaiCredentials";
 import { requestedParakeetModel } from "../speechProviders/parakeetModels";
 
-it("preserves legacy Parakeet requests while gating new saved presets", () => {
-  expect(requestedParakeetModel("", false)).toBe("nvidia/parakeet-tdt-0.6b-v3");
-  expect(requestedParakeetModel("", true)).toBeUndefined();
-  expect(requestedParakeetModel("nvidia/parakeet-unified-en-0.6b", false)).toBe(
-    "nvidia/parakeet-tdt-0.6b-v3",
-  );
-  expect(requestedParakeetModel("nvidia/parakeet-unified-en-0.6b", true)).toBe(
-    "nvidia/parakeet-unified-en-0.6b",
-  );
-  expect(requestedParakeetModel("my-custom-model", false)).toBe(
-    "my-custom-model",
-  );
+it("requests the saved Parakeet model, or the server default without one", () => {
+  expect(requestedParakeetModel("")).toBeUndefined();
+  expect(requestedParakeetModel("my-custom-model")).toBe("my-custom-model");
 });
 
 function deferred<T>(): {

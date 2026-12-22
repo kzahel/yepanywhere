@@ -42,7 +42,7 @@ import {
   catalogLoadState,
   type SessionCollectionQueryDescriptor,
 } from "../lib/clientSummaryCollections";
-import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
+import { collectionRequestMode } from "../lib/collectionRequestMode";
 import { createGlobalSessionsCollectionQueryDescriptor } from "../lib/clientSummaryQueries";
 import {
   type ProcessStateEvent,
@@ -451,10 +451,10 @@ export function useGlobalSessionsFeed(
           force: fetchOptions.force,
           fetcher: async () => {
             const retained =
-              (await resolveCollectionRequestMode(requestSourceKey, {
+              collectionRequestMode(requestSourceKey, {
                 searchQuery,
                 currentSourceKey: () => sourceKeyRef.current,
-              })) === "retained";
+              }) === "retained";
             const request: GlobalSessionsRequest = {
               ...(retained ? { summaryMode: "retained" as const } : {}),
               project: projectId ?? undefined,
@@ -541,32 +541,23 @@ export function useGlobalSessionsFeed(
             }
           },
         });
-        // Retained rows carry their own stats, so only a complete read needs
-        // the separate stats request. Its mode is chained, not awaited here:
-        // a source change rejects both reads, and awaiting this one first
-        // would leave the sessions read's rejection unobserved.
+        // Retained rows carry their own stats, so only a complete read, which
+        // a search always is, needs the separate stats request.
         const statsPromise =
-          includeStats && !projectId
-            ? resolveCollectionRequestMode(requestSourceKey, {
-                searchQuery,
-                currentSourceKey: () => sourceKeyRef.current,
-              }).then((statsMode) =>
-                statsMode === "complete"
-                  ? ensureClientQuery<{ stats: GlobalSessionStats }>({
-                      sourceKey: requestSourceKey,
-                      key: GLOBAL_SESSION_STATS_QUERY_KEY,
-                      coverage: { includeStats: true },
-                      staleTimeMs: GLOBAL_SESSION_STATS_STALE_TIME_MS,
-                      force: fetchOptions.force,
-                      fetcher: () => api.getGlobalSessionStats(),
-                      applySnapshot: (data, context) => {
-                        updateGlobalSessionsAuxiliary(context.sourceKey, {
-                          stats: data.stats,
-                        });
-                      },
-                    })
-                  : undefined,
-              )
+          includeStats && !projectId && searchQuery
+            ? ensureClientQuery<{ stats: GlobalSessionStats }>({
+                sourceKey: requestSourceKey,
+                key: GLOBAL_SESSION_STATS_QUERY_KEY,
+                coverage: { includeStats: true },
+                staleTimeMs: GLOBAL_SESSION_STATS_STALE_TIME_MS,
+                force: fetchOptions.force,
+                fetcher: () => api.getGlobalSessionStats(),
+                applySnapshot: (data, context) => {
+                  updateGlobalSessionsAuxiliary(context.sourceKey, {
+                    stats: data.stats,
+                  });
+                },
+              })
             : Promise.resolve();
 
         await Promise.all([sessionsPromise, statsPromise]);
@@ -634,7 +625,7 @@ export function useGlobalSessionsFeed(
     try {
       setError(null);
       const requestStartedAt = Date.now();
-      const mode = await resolveCollectionRequestMode(requestSourceKey, {
+      const mode = collectionRequestMode(requestSourceKey, {
         searchQuery,
         currentSourceKey: () => sourceKeyRef.current,
       });

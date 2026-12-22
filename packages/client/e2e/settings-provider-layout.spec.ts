@@ -13,21 +13,8 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
   });
   await page.route("**/api/version*", async (route) => {
     const response = await route.fetch();
-    const version = await response.json();
     await versionReady;
-    await route.fulfill({
-      response,
-      json: {
-        ...version,
-        // CI uses an opaque source SHA. Model the stable single-Gateway editor,
-        // while leaving the newer services editor outside this fixture.
-        current: "0.8.0",
-        capabilities: ["claude-gateway"],
-        capabilityEncoding: undefined,
-        capabilityBits: undefined,
-        deniedCapabilityBits: undefined,
-      },
-    });
+    await route.fulfill({ response });
   });
 
   let releaseSettings = () => {};
@@ -36,6 +23,23 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
   });
   // Keep the mutation browser-owned: exercise the real settings response and
   // retained store without changing the shared fixture's server settings.
+  let overrides: Record<string, unknown> = {
+    claudeGatewayDisablePlanMode: false,
+    gatewayServices: [
+      {
+        id: "local",
+        label: "",
+        shortName: "",
+        url: "http://localhost:4141",
+        enabled: true,
+        autoStop: false,
+        autoStopAfterSeconds: 300,
+        codexEnabled: false,
+        codexWireApi: "responses",
+      },
+    ],
+    defaultGatewayServiceId: "local",
+  };
   await page.route("**/api/settings", async (route) => {
     if (route.request().method() === "GET") {
       const response = await route.fetch();
@@ -44,7 +48,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
         response,
         json: {
           ...body,
-          settings: { ...body.settings, claudeGatewayDisablePlanMode: false },
+          settings: { ...body.settings, ...overrides },
         },
       });
       return;
@@ -53,12 +57,10 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     const response = await page.request.get(route.request().url());
     const body = await response.json();
     await settingsReady;
+    overrides = { ...overrides, ...route.request().postDataJSON() };
     await route.fulfill({
       response,
-      json: {
-        ...body,
-        settings: { ...body.settings, ...route.request().postDataJSON() },
-      },
+      json: { ...body, settings: { ...body.settings, ...overrides } },
     });
   });
 
@@ -74,17 +76,12 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
       page.getByRole("switch", { name: "Disable plan mode", exact: true }),
     ).not.toBeChecked();
     const url = page.getByRole("textbox", {
-      name: "Claude gateway endpoint URL",
+      name: "Endpoint",
       exact: true,
     });
     await expect(url).toHaveCount(0);
     releaseVersion();
     await expect(url).toBeVisible();
-    const command = page.getByRole("textbox", {
-      name: "Claude gateway start command",
-      exact: true,
-    });
-    await expect(command).toBeVisible();
     await url.click();
     await url.press("ControlOrMeta+A");
     await url.press("Backspace");

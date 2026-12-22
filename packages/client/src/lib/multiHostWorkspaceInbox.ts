@@ -11,7 +11,6 @@
  * place of) its default Inbox.
  */
 import {
-  RETAINED_SESSION_COLLECTIONS_CAPABILITY,
   SERVER_CAPABILITIES,
   SESSION_LABELS_CAPABILITY,
   serverHasCapability,
@@ -49,8 +48,7 @@ interface InboxViewQuery {
   view: InboxSnapshotView;
   /** Collection-updates key, shared with the route's `InboxContext`. */
   key: string;
-  legacyPath: string;
-  retainedPath: string;
+  path: string;
   /**
    * The route's revalidation owner applies its stable tier ordering;
    * background refetches use their own owner so neither displaces the
@@ -62,8 +60,7 @@ interface InboxViewQuery {
 const DEFAULT_INBOX_VIEW: InboxViewQuery = {
   view: "default",
   key: INBOX_QUERY_KEY,
-  legacyPath: "/inbox",
-  retainedPath: INBOX_COLLECTION_UPDATES_PATH,
+  path: INBOX_COLLECTION_UPDATES_PATH,
   revalidationKey: {
     endpoint: "inbox",
     owner: "multi-host-workspace-background",
@@ -75,8 +72,7 @@ const DEFAULT_INBOX_VIEW: InboxViewQuery = {
 const HIDDEN_INBOX_VIEW: InboxViewQuery = {
   view: "includeHidden",
   key: INBOX_HIDDEN_QUERY_KEY,
-  legacyPath: "/inbox?includeHidden=1",
-  retainedPath: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
+  path: INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
   revalidationKey: {
     endpoint: "inbox",
     includeHidden: true,
@@ -256,15 +252,9 @@ function keepInboxViewLive(
       runtime.summary.getSnapshot(),
       query.view,
     );
-    const retained = serverHasCapability(
-      await readVersion(),
-      RETAINED_SESSION_COLLECTIONS_CAPABILITY,
-    );
-    if (stopped) return;
-    const inbox = await runtime.transport.fetch<InboxResponse>(
-      retained ? query.retainedPath : query.legacyPath,
-      { signal: abort.signal },
-    );
+    const inbox = await runtime.transport.fetch<InboxResponse>(query.path, {
+      signal: abort.signal,
+    });
     // A read still in flight when this retention ends is discarded.
     if (stopped || !isInboxResponse(inbox)) return;
     // Allow this read if no newer snapshot landed since it started, or if the
@@ -328,7 +318,7 @@ function keepInboxViewLive(
       return;
     }
     releaseUpdates = retainCollectionUpdates(runtime, query.key, {
-      path: query.retainedPath,
+      path: query.path,
       rows: 0,
       metadataFields: serverHasCapability(
         version,

@@ -1,8 +1,6 @@
-import {
-  serverHasCapability,
-  PROJECT_FILE_COMPLETION_CAPABILITY,
-  type ProjectFileCompletionEntry,
-  type ProjectFileCompletionResult,
+import type {
+  ProjectFileCompletionEntry,
+  ProjectFileCompletionResult,
 } from "@yep-anywhere/shared";
 import {
   useEffect,
@@ -17,7 +15,6 @@ import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { replaceTextareaRangeUndoably } from "../lib/composerTextarea";
 import { recentProjectFileMentions } from "../lib/recentProjectPathLinks";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
-import { useVersion } from "./useVersion";
 
 const EMPTY_ITEMS: RenderItem[] = [];
 const enabledProjects = new Set<string>();
@@ -43,7 +40,6 @@ export function useProjectFileCompletion(options: {
 }) {
   const sourceKey = useClientSummarySourceKey();
   const runtime = useCurrentSourceRuntime();
-  const { version } = useVersion();
   const key = JSON.stringify([sourceKey, options.projectId]);
   const storageKey = `ya:file-completion:${key}`;
   const [cursor, setCursor] = useState(options.text.length);
@@ -68,7 +64,6 @@ export function useProjectFileCompletion(options: {
     !!options.projectId &&
     !options.disabled &&
     focused &&
-    serverHasCapability(version, PROJECT_FILE_COMPLETION_CAPABILITY) &&
     token !== null &&
     (sticky || token.query.length >= 2);
   const queryKey = active

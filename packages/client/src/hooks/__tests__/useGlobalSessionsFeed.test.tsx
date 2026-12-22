@@ -307,53 +307,6 @@ describe("useGlobalSessionsFeed", () => {
     expect(result.current.feed.requestError).toBeNull();
   });
 
-  it("keeps the complete request on an older server", async () => {
-    mocks.versionInfo.mockReturnValue({ current: "0.8.1" });
-    mocks.getGlobalSessions.mockResolvedValue(globalSessionsResponse(["old"]));
-    const { result } = renderHook(() => useFeedWithRecords());
-    await waitFor(() => expect(result.current.records).toHaveLength(1));
-    expect(mocks.getGlobalSessions.mock.calls[0]?.[0]).not.toHaveProperty(
-      "summaryMode",
-    );
-  });
-
-  it("observes both abandoned reads when the source changes during the version read", async () => {
-    // The client tsconfig has no Node types; vitest runs it under Node.
-    type RejectionListener = (reason: unknown) => void;
-    const nodeProcess = (
-      globalThis as unknown as {
-        process: {
-          on(event: "unhandledRejection", listener: RejectionListener): void;
-          off(event: "unhandledRejection", listener: RejectionListener): void;
-        };
-      }
-    ).process;
-    const unhandled: unknown[] = [];
-    const recordUnhandled: RejectionListener = (reason) =>
-      unhandled.push(reason);
-    nodeProcess.on("unhandledRejection", recordUnhandled);
-    try {
-      mocks.ensureVersionInfo.mockRejectedValue(
-        new Error("Session source changed"),
-      );
-      const { result } = renderHook(() =>
-        useFeedWithRecords({ includeStats: true }),
-      );
-      await waitFor(() =>
-        expect(result.current.feed.error?.message).toBe(
-          "Session source changed",
-        ),
-      );
-      // Unhandled rejections are reported after a macrotask turn.
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(unhandled).toEqual([]);
-      expect(mocks.getGlobalSessions).not.toHaveBeenCalled();
-      expect(mocks.getGlobalSessionStats).not.toHaveBeenCalled();
-    } finally {
-      nodeProcess.off("unhandledRejection", recordUnhandled);
-    }
-  });
-
   it("releases query and activity work while disabled", () => {
     const { result } = renderHook(() =>
       useGlobalSessionsFeed({ enabled: false, limit: 50 }),
@@ -444,18 +397,18 @@ describe("useGlobalSessionsFeed", () => {
     ]);
   });
 
-  it("fetches stats separately from coalesced row coverage", async () => {
+  it("fetches search stats separately from coalesced row coverage", async () => {
     const rowsRequest = deferred<GlobalSessionsResponse>();
     const statsRequest = deferred<{ stats: GlobalSessionStats }>();
     mocks.getGlobalSessions.mockReturnValue(rowsRequest.promise);
     mocks.getGlobalSessionStats.mockReturnValue(statsRequest.promise);
 
     const full = renderHook(() =>
-      useFeedWithRecords({
-        includeStats: true,
-      }),
+      useFeedWithRecords({ includeStats: true, searchQuery: "session" }),
     );
-    const sidebar = renderHook(() => useFeedWithRecords({ limit: 50 }));
+    const sidebar = renderHook(() =>
+      useFeedWithRecords({ limit: 50, searchQuery: "session" }),
+    );
 
     await waitFor(() =>
       expect(mocks.getGlobalSessions).toHaveBeenCalledTimes(1),
@@ -590,9 +543,6 @@ describe("useGlobalSessionsFeed", () => {
   });
 
   it("revalidates cached rows when the feed becomes active again", async () => {
-    mocks.versionInfo.mockReturnValue({
-      capabilities: [PROGRESSIVE_SESSION_CATALOG_CAPABILITY],
-    });
     mocks.getGlobalSessions
       .mockResolvedValueOnce(
         globalSessionsResponse(["session-a"], { generation: 7 }),
@@ -617,9 +567,6 @@ describe("useGlobalSessionsFeed", () => {
       ]),
     );
     expect(mocks.getGlobalSessions).toHaveBeenCalledTimes(2);
-    expect(mocks.getGlobalSessions.mock.calls[1]?.[0]).toMatchObject({
-      knownGeneration: 7,
-    });
   });
 
   it("revalidates cached rows when a backgrounded client becomes visible", async () => {
@@ -650,9 +597,12 @@ describe("useGlobalSessionsFeed", () => {
 /**
  * Tactical 031 step 12's client half. The token is a claim that this client
  * still holds the rows of a generation, so every test here is really about when
- * that claim stops being true.
+ * that claim stops being true. Only a search reads complete rows; a retained
+ * read is cheap enough to send without a token.
  */
 describe("useGlobalSessionsFeed conditional reads", () => {
+  const SEARCH = { searchQuery: "session" };
+
   function withProgressiveCatalog(): void {
     mocks.versionInfo.mockReturnValue({
       capabilities: [PROGRESSIVE_SESSION_CATALOG_CAPABILITY],
@@ -681,7 +631,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
       )
       .mockResolvedValueOnce({ unchanged: true, generation: 7 });
 
-    const feed = renderHook(() => useFeedWithRecords());
+    const feed = renderHook(() => useFeedWithRecords(SEARCH));
     await waitFor(() => expect(feed.result.current.feed.loading).toBe(false));
     expect(lastRequest()).not.toHaveProperty("knownGeneration");
 
@@ -707,7 +657,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
       )
       .mockResolvedValueOnce({ unchanged: true, generation: 8 });
 
-    const feed = renderHook(() => useFeedWithRecords());
+    const feed = renderHook(() => useFeedWithRecords(SEARCH));
     await waitFor(() => expect(feed.result.current.feed.loading).toBe(false));
 
     await reconnect();
@@ -725,7 +675,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
       globalSessionsResponse(["session-a"]),
     );
 
-    const feed = renderHook(() => useFeedWithRecords());
+    const feed = renderHook(() => useFeedWithRecords(SEARCH));
     await waitFor(() => expect(feed.result.current.feed.loading).toBe(false));
 
     await reconnect();
@@ -743,7 +693,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
       .mockResolvedValueOnce(globalSessionsResponse(["session-a"]))
       .mockResolvedValueOnce(globalSessionsResponse(["session-a"]));
 
-    const feed = renderHook(() => useFeedWithRecords());
+    const feed = renderHook(() => useFeedWithRecords(SEARCH));
     await waitFor(() => expect(feed.result.current.feed.loading).toBe(false));
 
     await reconnect();
@@ -768,14 +718,18 @@ describe("useGlobalSessionsFeed conditional reads", () => {
         }),
       );
 
-    const dropdown = renderHook(() => useFeedWithRecords({ limit: 1 }));
+    const dropdown = renderHook(() =>
+      useFeedWithRecords({ ...SEARCH, limit: 1 }),
+    );
     await waitFor(() =>
       expect(dropdown.result.current.feed.loading).toBe(false),
     );
 
     // A wider window is a coverage need, and no-change would answer it
     // truthfully while leaving this consumer short of rows forever.
-    const sidebar = renderHook(() => useFeedWithRecords({ limit: 50 }));
+    const sidebar = renderHook(() =>
+      useFeedWithRecords({ ...SEARCH, limit: 50 }),
+    );
     await waitFor(() =>
       expect(sidebar.result.current.feed.loading).toBe(false),
     );
@@ -798,7 +752,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
         globalSessionsResponse(["session-a"], { generation: 7 }),
       );
 
-    const feed = renderHook(() => useFeedWithRecords());
+    const feed = renderHook(() => useFeedWithRecords(SEARCH));
     await waitFor(() => expect(feed.result.current.feed.loading).toBe(false));
 
     await act(async () => {

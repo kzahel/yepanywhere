@@ -1,6 +1,5 @@
 import { useInertPreview } from "./InertPreviewContext";
 import speechStyles from "./SpeechControlMenu.module.css";
-import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -17,7 +16,6 @@ import {
 import type { FilterOption } from "./FilterDropdown";
 import { SpeechMessagePrefixControls } from "./SpeechMessagePrefixControls";
 import { WhisperModelControls } from "./WhisperModelControls";
-import { useVersion } from "../hooks/useVersion";
 import { SpeechSmartTurnControls } from "./SpeechSmartTurnControls";
 import { IconButton } from "./ui/Button";
 import { useModelSettings } from "../hooks/useModelSettings";
@@ -110,11 +108,6 @@ function InteractiveSpeechControlMenu({
     whisperSpeechModel,
     setWhisperSpeechModel,
   } = useModelSettings();
-  const { version } = useVersion();
-  const recentModels = serverHasCapability(
-    version,
-    SERVER_CAPABILITIES.localSpeechModelSelection.name,
-  );
   const [open, setOpen] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [micDeviceError, setMicDeviceError] = useState<string | null>(null);
@@ -174,25 +167,23 @@ function InteractiveSpeechControlMenu({
   const parakeetPresetOptions = useMemo(
     () =>
       selectedMethod !== null && isParakeetModelBackend(selectedMethod)
-        ? PARAKEET_SPEECH_MODEL_PRESETS.filter(
-            (preset) =>
-              preset.supportedBackends.includes(selectedMethod) &&
-              (recentModels || !preset.requiresRecentModels),
+        ? PARAKEET_SPEECH_MODEL_PRESETS.filter((preset) =>
+            preset.supportedBackends.includes(selectedMethod),
           )
         : [],
-    [selectedMethod, recentModels],
+    [selectedMethod],
   );
+  const requestedModel = requestedParakeetModel(parakeetSpeechModel);
   const storedParakeetPreset = getParakeetSpeechPresetValue(
-    requestedParakeetModel(parakeetSpeechModel, recentModels) ?? "",
+    requestedModel ?? "",
   );
-  const selectedParakeetPreset =
-    recentModels && !parakeetSpeechModel.trim()
-      ? "default"
-      : parakeetPresetOptions.some(
-            (preset) => preset.value === storedParakeetPreset,
-          )
-        ? storedParakeetPreset
-        : "";
+  const selectedParakeetPreset = !requestedModel
+    ? "default"
+    : parakeetPresetOptions.some(
+          (preset) => preset.value === storedParakeetPreset,
+        )
+      ? storedParakeetPreset
+      : "";
   const selectedMicDeviceUnavailable =
     !!micDeviceId &&
     !micDevices.some((device) => device.deviceId === micDeviceId);
@@ -203,7 +194,7 @@ function InteractiveSpeechControlMenu({
       if (targetBackend === null || !isParakeetModelBackend(targetBackend)) {
         return;
       }
-      const model = requestedParakeetModel(modelValue, recentModels);
+      const model = requestedParakeetModel(modelValue);
       void prewarmYaServerSpeechBackend(targetBackend, model).catch(
         (err: unknown) => {
           console.warn(
@@ -213,7 +204,7 @@ function InteractiveSpeechControlMenu({
         },
       );
     },
-    [selectedMethod, recentModels],
+    [selectedMethod],
   );
 
   const handleParakeetModelKeyDown = useCallback(
@@ -479,11 +470,9 @@ function InteractiveSpeechControlMenu({
                 }}
                 aria-label={t("speechSettingsParakeetModelPresetLabel")}
               >
-                {recentModels && (
-                  <option value="default">
-                    {t("speechSettingsModelServerDefault")}
-                  </option>
-                )}
+                <option value="default">
+                  {t("speechSettingsModelServerDefault")}
+                </option>
                 <option value="">
                   {t("speechSettingsParakeetCustomModel")}
                 </option>
@@ -497,11 +486,7 @@ function InteractiveSpeechControlMenu({
                 id={parakeetModelInputId}
                 className={speechStyles.speechParakeetModelInput}
                 value={parakeetSpeechModel}
-                placeholder={t(
-                  recentModels
-                    ? "speechSettingsModelServerDefault"
-                    : "speechSettingsParakeetModelPlaceholder",
-                )}
+                placeholder={t("speechSettingsModelServerDefault")}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) => {
@@ -516,7 +501,7 @@ function InteractiveSpeechControlMenu({
               />
             </section>
           )}
-          {selectedMethod === "ya-whisper" && recentModels && (
+          {selectedMethod === "ya-whisper" && (
             <section className={speechStyles.speechOptionsSection}>
               <div className={speechStyles.speechOptionsSectionTitle}>
                 {t("speechSettingsWhisperModelTitle")}

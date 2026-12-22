@@ -49,9 +49,8 @@ editor, so late metadata cannot replace an editor while input is underway.
   explicit choice is passed through rather than silently upgraded.
 - The list and the older single-gateway settings (`claudeGatewayUrl`,
   `claudeGatewayStartCommand`) are two views of one configuration. The default
-  entry mirrors those keys in both directions, so a client without the
-  `claude-gateway-services` capability keeps editing the gateway actually in
-  use. An installation that has never seen the list gets its configured gateway
+  entry mirrors those keys in both directions, so an older client that knows
+  only those keys keeps editing the gateway actually in use. An installation that has never seen the list gets its configured gateway
   migrated into a `default` entry. The older keys describe an endpoint and how
   to start it and nothing else, so every remaining field of that entry takes
   the same default a list entry gets for stating none — auto-stop off, at the
@@ -337,9 +336,10 @@ later turns; native UUID addressing and lifecycle behavior follow
 ## Compatibility
 
 The `claude-gateway-services` capability gates the client's services editor.
-Without it, the client shows the single Claude Gateway URL and start-command
-form and writes only the older `claudeGateway*` settings, which the server keeps
-mirrored to the default entry.
+Without it, the client asks for a server update and makes no gateway endpoint
+write. The single URL and start-command form was removed on 2026-12-22 at its
+90-day sunset. The server keeps the older `claudeGateway*` settings mirrored to
+the default entry for clients that still write them.
 
 ## Launches never edit the user's provider config
 

@@ -105,7 +105,11 @@ vi.mock("../../contexts/SourceRuntimeContext", async (importOriginal) => ({
 }));
 
 vi.mock("../../lib/activityBus", () => ({
-  activityBus: { on: () => () => {}, emitLocal: vi.fn() },
+  activityBus: {
+    on: () => () => {},
+    onSource: () => () => {},
+    emitLocal: vi.fn(),
+  },
 }));
 
 vi.mock("../ui/ConfirmDialog", () => ({

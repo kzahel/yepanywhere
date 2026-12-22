@@ -1,5 +1,4 @@
 import {
-  SERVER_CAPABILITIES,
   VOICE_INPUT_CAPABILITY,
   hasServerCapabilityAdvertisement,
   serverHasCapability,
@@ -50,10 +49,6 @@ export function useAudioMemoTranscriptionPlan(
     settings.parakeetSpeechModel,
     version?.voiceBackends ?? [],
   );
-  const recentModels = serverHasCapability(
-    version,
-    SERVER_CAPABILITIES.localSpeechModelSelection.name,
-  );
   return {
     method,
     basePath,
@@ -65,13 +60,8 @@ export function useAudioMemoTranscriptionPlan(
     options: {
       getTranscriptionContext: () => context,
       openRelayedSpeechSocket: runtime.openRelayedSpeechSocket,
-      parakeetModel: requestedParakeetModel(
-        settings.parakeetSpeechModel,
-        recentModels,
-      ),
-      whisperModel: recentModels
-        ? settings.whisperSpeechModel?.trim() || undefined
-        : undefined,
+      parakeetModel: requestedParakeetModel(settings.parakeetSpeechModel),
+      whisperModel: settings.whisperSpeechModel?.trim() || undefined,
     },
   };
 }

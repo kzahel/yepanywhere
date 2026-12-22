@@ -198,19 +198,11 @@ export function getSettingsCategories(
       id: "users",
       label: t("settingsUsersTitle"),
       description: t("settingsUsersDescription"),
-      requires: {
-        anyCapability: [SERVER_CAPABILITIES.limitedUsers.name],
-        unsupportedMessage: t("usersUnsupportedServer"),
-      },
     },
     {
       id: "project-templates",
       label: t("settingsProjectTemplatesTitle"),
       description: t("settingsProjectTemplatesDescription"),
-      requires: {
-        anyCapability: [SERVER_CAPABILITIES.projectTemplateSources.name],
-        unsupportedMessage: t("projectTemplatesUnsupportedServer"),
-      },
     },
     {
       id: "apps",

@@ -72,7 +72,7 @@ export const PROJECT_QUEUE_SERVER_CAPABILITIES = {
     description:
       "Server persists an optional global executable that gates Project Queue readiness, with bounded polling and Force start bypass.",
     clientFallback:
-      "Hide the readiness executable setting and omit its field from settings updates.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["GET /api/settings", "PUT /api/settings"],
       requestFields: ["settings.projectQueueReadinessCheck"],

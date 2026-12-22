@@ -528,8 +528,7 @@ dropdown satisfies this contract before dirty-file provenance lands.
 The dropdown must offer existing sessions promptly. The complete session walk
 can take many seconds on a busy host (15.8 s observed on 2026-11-06), during
 which "New review session" was the only choice. `useProjectReviewSessions`
-therefore reads the server's retained catalog first when the
-`retained-session-collections` capability is present. Its rows may lack titles
+therefore reads the server's retained catalog first. Its rows may lack titles
 and models, so the complete rows replace them on arrival, and a late retained
 answer never overwrites a complete one.
 

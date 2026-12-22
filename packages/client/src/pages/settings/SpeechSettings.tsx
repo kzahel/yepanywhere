@@ -2,9 +2,8 @@ import rowLayoutStyles from "./SettingsRows.module.css";
 import rowsStyles from "./SettingsRows.module.css";
 import speechStyles from "./SpeechSettings.module.css";
 import {
-  VOICE_INPUT_CAPABILITY,
-  SPEECH_BACKEND_SETUP_CAPABILITY,
   SERVER_CAPABILITIES,
+  VOICE_INPUT_CAPABILITY,
   hasServerCapabilityAdvertisement,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -114,10 +113,6 @@ export function SpeechSettings() {
   // Backend setup and the learned vocabulary are host administration; a
   // limited user dictates through the backends without seeing either.
   const canAdministerHost = useCanAdministerHost();
-  const recentModels = serverHasCapability(
-    versionInfo,
-    SERVER_CAPABILITIES.localSpeechModelSelection.name,
-  );
   const undoState = useMemo(
     () => ({
       voiceInputEnabled,
@@ -239,12 +234,10 @@ export function SpeechSettings() {
     selectedBackend !== null && isServerRoutedSpeechMethod(selectedBackend);
   const showParakeetModelControls =
     selectedBackend !== null && isParakeetModelBackend(selectedBackend);
-  const selectedParakeetPreset =
-    recentModels && !parakeetSpeechModel.trim()
-      ? "default"
-      : getParakeetSpeechPresetValue(
-          requestedParakeetModel(parakeetSpeechModel, recentModels) ?? "",
-        );
+  const requestedModel = requestedParakeetModel(parakeetSpeechModel);
+  const selectedParakeetPreset = requestedModel
+    ? getParakeetSpeechPresetValue(requestedModel)
+    : "default";
   const enabledParakeetBackends = useMemo(() => {
     const backends: ParakeetModelBackendId[] = [];
     const addBackend = (backendId: string) => {
@@ -282,10 +275,10 @@ export function SpeechSettings() {
       if (targetBackend === null || !isParakeetModelBackend(targetBackend)) {
         return;
       }
-      const model = requestedParakeetModel(modelValue, recentModels);
+      const model = requestedParakeetModel(modelValue);
       prewarmSpeechModel(targetBackend, model);
     },
-    [selectedBackend, recentModels],
+    [selectedBackend],
   );
   const handleParakeetModelKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -418,17 +411,13 @@ export function SpeechSettings() {
                 }}
                 aria-label={t("speechSettingsParakeetModelPresetLabel")}
               >
-                {recentModels && (
-                  <option value="default">
-                    {t("speechSettingsModelServerDefault")}
-                  </option>
-                )}
+                <option value="default">
+                  {t("speechSettingsModelServerDefault")}
+                </option>
                 <option value="">
                   {t("speechSettingsParakeetCustomModel")}
                 </option>
-                {PARAKEET_SPEECH_MODEL_PRESETS.filter(
-                  (preset) => recentModels || !preset.requiresRecentModels,
-                ).map((preset) => {
+                {PARAKEET_SPEECH_MODEL_PRESETS.map((preset) => {
                   const backendId = resolveParakeetModelBackend(
                     preset.value,
                     selectedBackend,
@@ -456,11 +445,7 @@ export function SpeechSettings() {
               <TextInput
                 id={parakeetModelInputId}
                 value={parakeetSpeechModel}
-                placeholder={t(
-                  recentModels
-                    ? "speechSettingsModelServerDefault"
-                    : "speechSettingsParakeetModelPlaceholder",
-                )}
+                placeholder={t("speechSettingsModelServerDefault")}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) =>
@@ -479,7 +464,7 @@ export function SpeechSettings() {
           </SettingsItem>
         )}
 
-        {selectedBackend === "ya-whisper" && recentModels && (
+        {selectedBackend === "ya-whisper" && (
           <SettingsItem
             label={t("speechSettingsWhisperModelTitle")}
             description={t("speechSettingsWhisperModelDescription")}
@@ -637,10 +622,7 @@ export function SpeechSettings() {
           <SpeechMessagePrefixControls showDescription={false} />
         </SettingsItem>
 
-        {canAdministerHost &&
-          serverHasCapability(versionInfo, SPEECH_BACKEND_SETUP_CAPABILITY) && (
-            <SpeechBackendSetup />
-          )}
+        {canAdministerHost && <SpeechBackendSetup />}
       </div>
     </SettingsSection>
   );

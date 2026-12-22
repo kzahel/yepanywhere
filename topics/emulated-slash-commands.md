@@ -109,17 +109,14 @@ badge. The badge follows model and normal-setting changes; unknown defaults
 have no guessed badge. Modified items do not offer the Steer action.
 
 These semantics are supported by the Codex and Claude SDK adapters. Specialized
-new-session launch flows without per-message metadata reject modifiers. The
-new client requires permanent capability ID **58**, `turn-effort-modifiers`,
-version-implied from **0.8.2** (explicit numeric advertisement for source-ahead
-builds). The optional-feature compatibility review covered **v0.8.0** and
-**v0.8.1**, the latest two stable releases and all stable releases in the
-preceding 14 days. Both lack `messageMetadata.turnEffort`; without the capability
-the client hides the commands and rejects typed modifiers while retaining the
-draft. It does not use the old `/fast` path that changed normal thinking.
+new-session launch flows without per-message metadata reject modifiers.
+Servers advertise permanent capability ID **58**, `turn-effort-modifiers`,
+version-implied from **0.8.2**. Current clients offer the modifiers without
+checking it, on providers that support them.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+The client does not use the old `/fast` path that changed normal thinking.
 Existing submission routes and queue metadata carry the optional enum
 `fast | slow | fastest | slowest`; no old capability meaning is expanded.
-The maintainer approved this gate and fallback on 2026-09-07.
 
 Codex restores future thread effort after starting the modified turn; its
 active turn retains the requested override. Claude restores controls before

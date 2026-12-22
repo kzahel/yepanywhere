@@ -204,6 +204,11 @@ forks, plus its session summary/detail projections. Hosted clients omit the
 request field and hide creation-source filtering without it. See
 [session creation provenance](session-creation-provenance.md).
 
+Client fallbacks recorded in this file for IDs 56, 57, 58, 60, 61, 62, 63, 64,
+67, 72, 73, 74, 78, 79, 80, 81, 82 and 83 are historical. Current clients
+stopped checking those capabilities in the
+[December 2026 retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+
 `file-source-editing` (permanent ID 82, version-implied from 0.9.1) owns
 authenticated GET/PUT `/api/file-edit`, source revisions and conditional saves,
 and artifact source-target resolution. The maintainer approved this additive

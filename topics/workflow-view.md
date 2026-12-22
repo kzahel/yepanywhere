@@ -111,13 +111,12 @@ renderer; `matching-lines` continues to show only declared matching lines.
   by `matching-lines` before the script switches to inline `spans`.
 - Highlighted assistant blocks keep progress messages visible with tag/title
   boundaries even while original output is collapsed. Completed assistant
-  stage prose renders as Markdown through the existing capability-gated batch
+  stage prose renders as Markdown through the existing batch
   renderer, including clickable file and web links, math, and formatting.
   Each stage's prose is a Markdown fragment. Expanding original output never
   changes the preview's link behavior. Streaming, pending or failed rendering,
-  public shares, and servers without `acli-commentary-rendering` retain the
-  ordinary rich assistant message in place; they never hide it behind a
-  plain-text replacement. Unsupported servers receive no rendering request.
+  and public shares retain the ordinary rich assistant message in place; they
+  never hide it behind a plain-text replacement.
   Rendering requests wait for message completion, remain bound to the source,
   project and session, and are cancelled when that context leaves the view.
   Tool commentary's separate setting does not disable assistant Markdown.

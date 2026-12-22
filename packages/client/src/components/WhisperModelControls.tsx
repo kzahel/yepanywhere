@@ -12,7 +12,6 @@ const PRESETS = [
   ["distil-large-v3", "Distil large v3 English"],
 ] as const;
 
-/** Render only after local-speech-model-selection is known present. */
 export function WhisperModelControls({
   model = "",
   onChange,

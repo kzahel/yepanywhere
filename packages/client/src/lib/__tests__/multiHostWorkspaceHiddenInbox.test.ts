@@ -33,11 +33,10 @@ const LABELS = {
   current: "0.15.2",
   capabilities: [SESSION_LABELS_CAPABILITY],
 } as unknown as VersionInfo;
-/** A labels server whose retained collections are withdrawn. */
-const LEGACY_LABELS = {
+/** A labels server without live collection updates, which is polled. */
+const POLLED_LABELS = {
   ...LABELS,
   deniedCapabilityBits: encodeCapabilityIds([
-    SERVER_CAPABILITIES.retainedSessionCollections.id,
     SERVER_CAPABILITIES.collectionQueryUpdates.id,
   ]),
 } as unknown as VersionInfo;
@@ -160,19 +159,19 @@ function fixture(
   };
 }
 
-it("reads the legacy hidden Inbox into its own membership, leaving the default Inbox alone", async () => {
-  const { runtime, fetch } = fixture("legacy", async () =>
+it("reads the hidden Inbox into its own membership, leaving the default Inbox alone", async () => {
+  const { runtime, fetch } = fixture("polled", async () =>
     inbox({ unread8h: [hiddenRow] }),
   );
   runtime.summary.reportInboxCollectionSnapshot(inbox(), 1);
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS);
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS);
   await vi.waitFor(() =>
     expect(runtime.summary.getSnapshot().hiddenInbox?.tiers.unread8h).toEqual([
       "hidden-done",
     ]),
   );
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    "/inbox?includeHidden=1",
+    INBOX_INCLUDE_HIDDEN_COLLECTION_UPDATES_PATH,
   ]);
   expect(runtime.summary.getSnapshot().inbox.tiers.unread8h).toEqual([]);
   release();
@@ -197,7 +196,7 @@ it("discards a hidden read still in flight when the retention is released", asyn
         answer = resolve;
       }),
   );
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS);
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   release();
   answer?.(inbox({ unread8h: [hiddenRow] }));
@@ -338,7 +337,7 @@ it("does not start on a transport that is not ready", async () => {
     inbox(),
   );
   transport.setState("reconnecting");
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS);
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS);
   transport.setState("ready");
   await tick();
   expect(fetch).not.toHaveBeenCalled();
@@ -388,7 +387,7 @@ it("reports fresh only once its own read lands, never for a same-millisecond cac
     "includeHidden",
   );
   const onFresh = vi.fn();
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS, {
     onFresh,
   });
   await vi.waitFor(() => expect(reads).toHaveLength(1));
@@ -450,14 +449,14 @@ it("does not start for a connection generation the transport has left", async ()
   // A bounce between the confirming render and this effect.
   transport.setState("reconnecting");
   transport.setState("ready");
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS, {
     connectionGeneration: confirmed,
   });
   await tick();
   expect(fetch).not.toHaveBeenCalled();
   release();
 
-  const current = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+  const current = retainMultiHostHiddenInbox(runtime, POLLED_LABELS, {
     connectionGeneration: transportConnectionGeneration(transport),
   });
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
@@ -595,7 +594,7 @@ it("still applies the first hidden read when default Inbox updates while it is p
   const { reads, fetch } = controllableRead();
   const { runtime } = fixture("default-during-first-hidden", fetch);
   const onFresh = vi.fn();
-  const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS, {
+  const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS, {
     onFresh,
   });
   await vi.waitFor(() => expect(reads).toHaveLength(1));
@@ -629,7 +628,7 @@ it("lets a newer overlapping REST read supersede an earlier one without letting 
       runtime.sourceKey,
       transport,
     );
-    const release = retainMultiHostHiddenInbox(runtime, LEGACY_LABELS);
+    const release = retainMultiHostHiddenInbox(runtime, POLLED_LABELS);
     await vi.waitFor(() => expect(reads).toHaveLength(1));
 
     const emitUpdate = (sessionId: string) =>

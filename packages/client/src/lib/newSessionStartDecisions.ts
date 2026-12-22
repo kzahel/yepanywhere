@@ -3,7 +3,6 @@ import {
   type ProviderInfo,
   type ProviderName,
   type RecapMode,
-  SERVER_CAPABILITIES,
   type SessionSandboxLevel,
   type ShowThinking,
   type ThinkingMode,
@@ -11,7 +10,6 @@ import {
   type EffortLevel,
   type TurnEffort,
   isTurnEffort,
-  serverHasCapability,
 } from "@yep-anywhere/shared";
 import type { SessionOptions } from "../api/client";
 import type { MessageKey } from "../i18n";
@@ -28,7 +26,6 @@ import { parseComposerSlashCommand } from "./slashCommands";
 import { prependSpeechMessagePrefix } from "./speechMessagePrefix";
 import type { PermissionMode } from "../types";
 
-type ServerVersion = Parameters<typeof serverHasCapability>[0];
 type Translate = (
   key: MessageKey,
   vars?: Record<string, string | number>,
@@ -90,7 +87,6 @@ export function planNewSessionStart(input: {
   projectPending: boolean;
   serverCapabilitiesPending: boolean;
   selectedProvider: ProviderName | null;
-  version: ServerVersion;
 }): NewSessionStartPlan {
   if (
     input.routedSourceKey !== null &&
@@ -127,11 +123,7 @@ export function planNewSessionStart(input: {
     command && isTurnEffort(command.kind) ? command.kind : undefined;
   if (
     turnEffort &&
-    (!serverHasCapability(
-      input.version,
-      SERVER_CAPABILITIES.turnEffortModifiers.name,
-    ) ||
-      input.hasLaunch ||
+    (input.hasLaunch ||
       !TURN_EFFORT_PROVIDERS.includes(input.selectedProvider ?? ""))
   ) {
     return { kind: "refuse", toastKey: "turnEffortUnavailable" };

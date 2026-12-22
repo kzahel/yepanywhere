@@ -323,8 +323,9 @@ the flag standing; a request that names none omits the field, as does a server
 predating it. There is no permanent quiet flag after acknowledgement and no
 separate entry for every delivery.
 
-Without the capability, clients show no delivery flag and send no delivery
-acknowledgement field. The server must be updated for delivery tracking;
+Current clients assume this contract
+([capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)).
+The server must be updated for delivery tracking;
 surviving provider workers retain their original adapter code until replaced.
 Exact links also depend on stable live-to-saved user-message identity. Claude
 UUIDs, Codex `clientUserMessageId`, and Antigravity's verified `USER_INPUT`

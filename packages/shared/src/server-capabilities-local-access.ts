@@ -133,7 +133,7 @@ export const LOCAL_ACCESS_SERVER_CAPABILITIES = {
     description:
       "Read bounded original sources, save explicit revision-checked edits, including artifact source references, and run an artifact's approved rebuild hook.",
     clientFallback:
-      "Hide Edit and make no file-edit requests; retain read and comment views.",
+      "Current clients assume this v0.9.1 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/file-edit",
@@ -157,7 +157,7 @@ export const LOCAL_ACCESS_SERVER_CAPABILITIES = {
     description:
       "Requested project path completion with progressive, ignore-filtered inventory and mention ordering.",
     clientFallback:
-      "Leave @ text literal and make no completion request when the server cannot verify path eligibility.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["GET /api/projects/:projectId/file-completion"],
       routeModules: ["packages/server/src/routes/project-file-completion.ts"],

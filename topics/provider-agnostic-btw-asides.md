@@ -128,10 +128,9 @@ owns delivery: native insertion where supported, otherwise an attributed
 normal user message that may receive a reply. The card's `?` help discloses that
 fallback before Save and reports which delivery occurred afterward.
 
-Only native-history delivery requires the new `session-conversation-context`
-server capability. Older capable servers still answer cards through their
-existing clone/resume/read routes, and Save uses their ordinary resume route.
-No new endpoint is called when the capability is absent.
+Save uses the `session-conversation-context` route that v0.9.0 introduced;
+current clients assume it.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)
 
 Codex and Codex OSS `/clone` requests use the provider's native `thread/fork`
 adapter, including while the parent is working. YA reads bounded source

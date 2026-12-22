@@ -132,11 +132,10 @@ owns the `name` and `codeName` request fields on `POST /api/projects`,
 `PATCH /api/projects/:projectId/name` (a string sets, empty or `null` clears;
 the id must name a listed project, else 404 and nothing is stored), and the
 `projects-changed` event. A limited user may rename only a project they own
-([limited users](limited-users.md) § Authorization). The reviewed older server corpus is v0.8.0
-and v0.8.1; without the capability the add form is path-only, the client sends
-neither field, and the project takes its path name as before. An older server
-that received the fields would ignore them and add the project under its path
-name, which is why the fields are gated rather than sent optimistically.
+([limited users](limited-users.md) § Authorization). Current clients offer the
+name and code fields without checking the capability. A server before v0.9.0
+ignores them and adds the project under its path name.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)
 
 ## Related contracts
 

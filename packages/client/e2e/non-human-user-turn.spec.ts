@@ -113,41 +113,6 @@ for (const viewport of [
         }
       });
       await page.setViewportSize(viewport);
-      if (viewport.width === 1000) {
-        await page.route("**/api/version", (route) =>
-          route.fulfill({
-            json: {
-              current: "0.8.1",
-              latest: "0.8.1",
-              updateAvailable: false,
-              capabilities: [],
-            },
-          }),
-        );
-        const unsupportedAcknowledgements: string[] = [];
-        const observe = (request: import("@playwright/test").Request) => {
-          if (
-            request.url().endsWith("/mark-seen") &&
-            request.postDataJSON()?.nonHumanUserTurnMessageId
-          )
-            unsupportedAcknowledgements.push(request.url());
-        };
-        page.on("request", observe);
-        await page.goto(
-          `${backend.baseUrl}/projects/${projectId}/sessions/${sessionId}?nonHumanTurn=${messageId}`,
-        );
-        await expect(
-          page.getByText(
-            "Progress 65: the checks are complete and the next step is ready.",
-          ),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("link", { name: "Open message from another session" }),
-        ).toHaveCount(0);
-        expect(unsupportedAcknowledgements).toEqual([]);
-        page.off("request", observe);
-        await page.unroute("**/api/version");
-      }
       await page.goto(`${backend.baseUrl}/inbox`);
       const flag = page
         .getByRole("link", { name: "Open message from another session" })

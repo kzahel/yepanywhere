@@ -76,7 +76,7 @@ describe("advisory runtime notices", () => {
     });
     expect(result.map((notice) => notice.id)).toEqual([
       "server-runtime-node22",
-      "backend-api-compat-0.8.0",
+      "backend-api-compat-0.9.1",
     ]);
   });
   it("preserves security priority and existing update commands", () => {

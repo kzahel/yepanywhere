@@ -4,19 +4,10 @@ import rowsStyles from "./SettingsRows.module.css";
 import { AgentAuthRouterSettings } from "../../components/AgentAuthRouterControls";
 import { Link } from "react-router-dom";
 import { useRemoteBasePath } from "../../hooks/useRemoteBasePath";
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, useCallback, useId, useMemo, useRef, useState } from "react";
 import {
   SERVER_CAPABILITIES,
   CLAUDE_GATEWAY_SERVICES_CAPABILITY,
-  CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
   CODEX_REASONING_SUMMARIES,
   DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_IDLE_REAP_HOURS,
@@ -51,7 +42,7 @@ import { Banner } from "../../components/ui/Banner";
 import { Button, buttonClassName } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { CommittedRangeNumberInput } from "../../components/ui/CommittedRangeNumberInput";
-import { Field, Select, TextInput } from "../../components/ui/Field";
+import { Select, TextInput } from "../../components/ui/Field";
 import { Dialog } from "../../components/ui/Dialog";
 import type { ModalAnchorRect } from "../../components/ui/Modal";
 import { Switch } from "../../components/ui/Switch";
@@ -67,7 +58,6 @@ import {
   ClaudeAutoCompactPercentOverrideControl,
   YaCompactContextEarlyControl,
 } from "./compactSettingsControls";
-import { SettingsDocLink } from "./SettingsDocLink";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsSearchText } from "./SettingsSearchContext";
 import { InstructionRestorationControl } from "./InstructionRestorationControl";
@@ -287,102 +277,6 @@ function CodexCyberAccessProgramSetting({
         ))}
       </Select>
     </SettingsItem>
-  );
-}
-
-function ClaudeGatewaySettings({
-  reloadProviders,
-}: {
-  reloadProviders: () => Promise<void>;
-}) {
-  const exampleUrl = "http://localhost:4141";
-  const { t } = useI18n();
-  const { settings, updateSettings } = useServerSettings();
-  const [url, setUrl] = useState("");
-  const [startCommand, setStartCommand] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
-  const serverValue = settings?.claudeGatewayUrl ?? "";
-  const serverStartCommand = settings?.claudeGatewayStartCommand ?? "";
-  const hasChanges =
-    url.trim() !== serverValue || startCommand.trim() !== serverStartCommand;
-
-  useEffect(() => {
-    setUrl(settings?.claudeGatewayUrl ?? "");
-  }, [settings?.claudeGatewayUrl]);
-
-  useEffect(() => {
-    setStartCommand(settings?.claudeGatewayStartCommand ?? "");
-  }, [settings?.claudeGatewayStartCommand]);
-
-  const handleSave = useCallback(async () => {
-    setIsSaving(true);
-    try {
-      await updateSettings({
-        claudeGatewayUrl: url.trim() || undefined,
-        claudeGatewayStartCommand: startCommand.trim() || undefined,
-      });
-      await reloadProviders();
-    } catch {
-      // Error handled by useServerSettings.
-    } finally {
-      setIsSaving(false);
-    }
-  }, [reloadProviders, startCommand, updateSettings, url]);
-  const canSave = hasChanges && !isSaving;
-  return (
-    <div
-      id="provider-claude-gateway-configuration"
-      className={rowsStyles.subsection}
-    >
-      <h3>{t("providersClaudeGatewayTitle")}</h3>
-      <p className={rowsStyles.hint}>
-        {t("providersClaudeGatewayDescription")}{" "}
-        <SettingsDocLink doc="topics/gateway-services.md" />
-      </p>
-      <form
-        className={styles.claudeGatewaySettingsControl}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) void handleSave();
-        }}
-      >
-        <div className={styles.claudeGatewaySettingsRow}>
-          <TextInput
-            type="url"
-            className={styles.gatewayUrl}
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            onFocus={() => {
-              if (!url.trim()) setUrl(exampleUrl);
-            }}
-            placeholder={exampleUrl}
-            aria-label={t("providersClaudeGatewayUrlAria")}
-          />
-          <Button variant="primary" type="submit" disabled={!canSave}>
-            {isSaving ? t("providersSaving") : t("providersSave")}
-          </Button>
-        </div>
-
-        <Field
-          className={styles.gatewayStartCommand}
-          label={t("providersClaudeGatewayStartCommandLabel")}
-          hint={t("providersClaudeGatewayStartCommandHint")}
-        >
-          <TextInput
-            mono
-            value={startCommand}
-            maxLength={10_000}
-            onChange={(event) => setStartCommand(event.target.value)}
-            placeholder={t("providersClaudeGatewayStartCommandPlaceholder")}
-            aria-label={t("providersClaudeGatewayStartCommandAria")}
-          />
-        </Field>
-
-        <p className={rowsStyles.hint}>
-          {t("providersClaudeGatewayIsolationHint")}
-        </p>
-      </form>
-    </div>
   );
 }
 
@@ -836,10 +730,6 @@ export function ProvidersSettings() {
   const { settings, updateSetting } = useServerSettings();
   const { version } = useVersion();
 
-  const supportsCodexCyberAccessProgram = serverHasCapability(
-    version,
-    CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
-  );
   const supportsCodexCyberAccessDaybreakAuto = serverHasCapability(
     version,
     SERVER_CAPABILITIES.codexCyberAccessDaybreakAuto,
@@ -1214,10 +1104,10 @@ export function ProvidersSettings() {
                   {provider.id === "grok" && <GrokBuildApiKeySettings />}
                   {provider.id === "claude-gateway" && (
                     <>
-                      {settings && version && !supportsGatewayServices && (
-                        <ClaudeGatewaySettings
-                          reloadProviders={reloadProviders}
-                        />
+                      {version && !supportsGatewayServices && (
+                        <p className={rowsStyles.hint}>
+                          {t("providersClaudeGatewayUpdateServer")}
+                        </p>
                       )}
                       <ClaudeGatewayToggleSetting
                         id="provider-claude-gateway-disable-agent"
@@ -1287,7 +1177,7 @@ export function ProvidersSettings() {
                 updateSetting={updateSetting}
               />
             )}
-            {provider.id === "codex" && supportsCodexCyberAccessProgram && (
+            {provider.id === "codex" && (
               <CodexCyberAccessProgramSetting
                 value={settings?.codexCyberAccessProgram ?? undefined}
                 supportsDaybreakAuto={supportsCodexCyberAccessDaybreakAuto}

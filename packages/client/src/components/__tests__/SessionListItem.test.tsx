@@ -146,7 +146,8 @@ describe("SessionListItem links", () => {
       expect(first).not.toHaveBeenCalled();
     } finally {
       observe.mockRestore();
-      resetClientSummaryStoreForTests();
+      // The row is still mounted and subscribed.
+      act(() => resetClientSummaryStoreForTests());
     }
   });
 

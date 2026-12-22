@@ -86,8 +86,8 @@ Capability `project-captions` (permanent ID 79, version-implied from
   the client uses to revalidate project lists and the selected project.
 
 The reviewed stable corpus is v0.8.0 (2026-08-31) and v0.8.1 (2026-09-05);
-both lack the field, route, and event. Without the capability the client
-shows no caption anywhere, hides the editor, and sends no caption request.
+both lack the field, route, and event. Current clients assume the contract.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
 No existing capability changes meaning.
 
 ## Approved project-local identity extension (not implemented)

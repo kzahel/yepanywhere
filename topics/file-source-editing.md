@@ -55,8 +55,8 @@ real link. These gestures leave the original pane and draft unchanged.
 Mode links use authenticated `/file-view` (beneath the current relay prefix
 when applicable), carrying the original file or artifact reference and mode.
 They do not grant permission. Artifact URLs must match the current source's
-configured isolated origins before embedding. New edit tabs retain the
-`file-source-editing` gate; interactive tabs use the existing artifact gate.
+configured isolated origins before embedding. Interactive tabs use the existing
+artifact gate.
 
 Text and Markdown viewers expose **Edit**, using the supplied file/line location.
 The editor saves only on explicit Save or Save and close. Leaving a dirty editor
@@ -105,10 +105,11 @@ future work.
 
 ## Authority, compatibility, and conditional saves
 
-The `file-source-editing` capability gates all Edit controls and requests.
-Stable 0.8.1 and 0.9.0 lack it. Without it, clients retain viewing/commenting,
-hide Edit, and make no `/api/file-edit` requests. Existing capabilities keep
-their meanings. This additive contract was approved by the maintainer.
+Servers advertise `file-source-editing` from 0.9.1; stable 0.8.1 and 0.9.0 lack
+it. Current clients offer Edit without checking it, and operators on older
+servers should update. Existing capabilities keep their meanings. This additive
+contract was approved by the maintainer.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)
 
 Authenticated GET `/api/file-edit` accepts a local/project path, a source path
 relative to an allowed HTML file, or a currently valid configured artifact grant
@@ -230,7 +231,7 @@ hashes and older build completions instead of guessing a source location.
 - [Further text editing and optional session notice](../gaps/sketches/direct-text-edit-in-viewer.md).
 
 Browser integration tests cover mapped selection, sequential typing with a
-3,000-line source, disk saving, conflict preservation, direct HTML editing, and
-older-server gating. Filesystem tests cover bounds, UTF-8, allow-set escapes,
+3,000-line source, disk saving, conflict preservation, and direct HTML editing.
+Filesystem tests cover bounds, UTF-8, allow-set escapes,
 pending writers, and mode preservation. Cross-platform validation is still
 needed beyond Linux; WebKit is not installed on the validation host.

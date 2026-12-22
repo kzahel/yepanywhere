@@ -91,7 +91,9 @@ describe("background Recent feed", () => {
       options,
     );
     await vi.waitFor(() => expect(host.recentIds()).toEqual(["read-earlier"]));
-    expect(host.sessionReads).toEqual(["/sessions?limit=30"]);
+    expect(host.sessionReads).toEqual([
+      "/sessions?limit=30&summaryMode=retained",
+    ]);
 
     host.setPage([session("read-later", 0), session("read-earlier", 30)]);
     // A catalog change carries no row; the feed's own read brings it in.

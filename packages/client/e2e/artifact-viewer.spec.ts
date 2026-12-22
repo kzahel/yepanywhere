@@ -901,9 +901,7 @@ test("artifact Edit links open an authenticated editor tab and preserve the orig
   }
 });
 
-test("edits ordinary HTML without source maps and hides Edit on older servers", async ({
-  page,
-}) => {
+test("edits ordinary HTML without source maps", async ({ page }) => {
   const htmlPath = join(directory, "bundle", "plain.html");
   await writeFile(htmlPath, "<!doctype html><p>Plain HTML</p>");
   const url = `${base}/e2e/fixtures/artifact-viewer.html?editor&path=${encodeURIComponent(htmlPath)}`;
@@ -919,23 +917,6 @@ test("edits ordinary HTML without source maps and hides Edit on older servers", 
     .poll(() => readFile(htmlPath, "utf8"))
     .toContain("<!-- saved -->");
   await dialog.getByRole("button", { name: "Exit edit mode" }).click();
-  await page.route("**/api/version*", (route) =>
-    route.fulfill({
-      json: { current: "0.9.0", capabilityEncoding: 1, capabilityBits: [] },
-    }),
-  );
-  let newRequests = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/file-edit") newRequests++;
-  });
-  await page.goto(url);
-  await expect(
-    page.frameLocator('iframe[title="plain.html"]').getByText("Plain HTML"),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit mode", exact: true }),
-  ).toHaveCount(0);
-  expect(newRequests).toBe(0);
 });
 
 test("loads the bundle through the same port, preserves scripts, and denies YA access", async ({

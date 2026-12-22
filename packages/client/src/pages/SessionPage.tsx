@@ -44,7 +44,6 @@ import type {
   UserQuestionAnswers,
 } from "@yep-anywhere/shared";
 import {
-  SESSION_CONVERSATION_CONTEXT_CAPABILITY,
   type FileViewLineTarget,
   type FileViewSearchResult,
   getCanonicalInvocationToken,
@@ -235,7 +234,7 @@ import { getSessionActivityUiState } from "../lib/sessionActivityUi";
 import { parseSessionNavigationState } from "../lib/sessionNavigationState";
 import { getPublicShareInitialPrompt } from "../lib/sessionPublicSharePrompt";
 import { SessionRewindProvider } from "../contexts/SessionRewindContext";
-import { supportsSessionRewind } from "../lib/sessionRewind";
+import { providerSupportsSessionRewind } from "../lib/sessionRewind";
 import { useSessionRewindControls } from "../hooks/useSessionRewindControls";
 import { isBtwAsideSession } from "../lib/btwAsideSessions";
 import { resolveSessionPageTitle } from "../lib/sessionTitleHelpers";
@@ -985,10 +984,6 @@ function SessionPageContent({
     provider: effectiveProvider,
     model: effectiveModelConfig?.model ?? session?.model,
     executor: session?.executor,
-    nativeContextRoute: serverHasCapability(
-      versionInfo,
-      SESSION_CONVERSATION_CONTEXT_CAPABILITY,
-    ),
     showToast,
     onSaved: () => {
       void fetchNewMessages();
@@ -1104,15 +1099,11 @@ function SessionPageContent({
   // Inject custom client-side commands alongside SDK-discovered ones.
   // Keep /model last so it stays nearest the slash button in the upward menu.
   const supportsTurnEffort =
-    serverHasCapability(
-      versionInfo,
-      SERVER_CAPABILITIES.turnEffortModifiers.name,
-    ) &&
-    (effectiveProvider === "codex" || isClaudeProviderName(effectiveProvider));
+    effectiveProvider === "codex" || isClaudeProviderName(effectiveProvider);
   // Same-session rewind commands work on an idle or stopped session as well
-  // as a live one, so they are offered whenever the server and provider
-  // support rewind (topics/session-rewind.md), not only for a live process.
-  const supportsRewind = supportsSessionRewind(versionInfo, effectiveProvider);
+  // as a live one, so they are offered whenever the provider supports rewind
+  // (topics/session-rewind.md), not only for a live process.
+  const supportsRewind = providerSupportsSessionRewind(effectiveProvider);
   // `/v` opens a file without a turn, so it needs no live process; a
   // provider command or skill named `v` or `view` keeps its name
   // (topics/view-command.md).

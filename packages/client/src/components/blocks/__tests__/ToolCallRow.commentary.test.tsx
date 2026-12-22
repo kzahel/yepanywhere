@@ -205,7 +205,6 @@ describe("ToolCallRow commentary integration", () => {
   );
 
   beforeEach(() => {
-    version.value = { current: "0.8.2" };
     localStorage.removeItem(UI_KEYS.acliCommentary);
   });
   afterEach(() => {
@@ -289,14 +288,12 @@ describe("ToolCallRow commentary integration", () => {
   it.each(["stderr", "combined"])(
     "keeps %s line commentary unsequenced",
     async (channel) => {
-      const fetch = vi
-        .spyOn(
-          getSourceRuntimeRegistry().getOrCreateSourceRuntime(
-            LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
-          ).transport,
-          "fetch",
-        )
-        .mockResolvedValue({ html: ["<p>Unsequenced note</p>"] });
+      vi.spyOn(
+        getSourceRuntimeRegistry().getOrCreateSourceRuntime(
+          LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+        ).transport,
+        "fetch",
+      ).mockResolvedValue({ html: ["<p>Unsequenced note</p>"] });
       const lines =
         "# acli-capabilities: commentary-lines/1\ndiagnostic\n# _acli.commentary: Unsequenced note\n";
       const result =
@@ -320,7 +317,7 @@ describe("ToolCallRow commentary integration", () => {
               ]),
               isError: false,
             };
-      const view = render(
+      render(
         row("", false, {
           toolName: channel === "stderr" ? "Bash" : "Exec",
           toolResult: result,
@@ -337,40 +334,18 @@ describe("ToolCallRow commentary integration", () => {
       });
       await screen.findByText("Original output");
       expect(screen.getAllByText(/diagnostic/).length).toBeGreaterThan(0);
-      await act(async () => view.unmount());
-      version.value = { current: "0.8.1" };
-      render(
-        row("", false, {
-          toolName: channel === "stderr" ? "Bash" : "Exec",
-          toolResult: result,
-        }),
-      );
-      expect(
-        screen.queryByText("Unsequenced note", { exact: true }),
-      ).toBeNull();
-      expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
 
-  it("keeps old servers and the disabled setting on raw output without requests", () => {
+  it("keeps the disabled setting on raw output without requests", () => {
     const fetch = vi.spyOn(
       getSourceRuntimeRegistry().getOrCreateSourceRuntime(
         LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
       ).transport,
       "fetch",
     );
-    version.value = { current: "0.8.1" };
-    const view = render(row(note("Unrendered")));
-    expect(
-      screen.queryByRole("button", { name: "Open tool output" }),
-    ).toBeNull();
-    expect(view.container.textContent).toContain(
-      "acli: 1 complete +commentary",
-    );
-    expect(fetch).not.toHaveBeenCalled();
-    version.value = { current: "0.8.2" };
     localStorage.setItem(UI_KEYS.acliCommentary, "false");
-    view.rerender(row(note("Disabled")));
+    const view = render(row(note("Disabled")));
     expect(view.container.textContent).toContain(
       "acli: 1 complete +commentary",
     );
@@ -548,13 +523,8 @@ describe("ToolCallRow commentary integration", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
     view.unmount();
-    const replay = render(row("", false, overrides));
-    await screen.findByText("Second root");
-    expect(fetch).toHaveBeenCalledTimes(2);
-    replay.unmount();
-    version.value = { current: "0.8.1" };
     render(row("", false, overrides));
-    expect(screen.queryByText("First root", { exact: true })).toBeNull();
+    await screen.findByText("Second root");
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

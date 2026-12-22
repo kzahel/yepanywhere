@@ -1,12 +1,7 @@
-import {
-  ACLI_COMMENTARY_RENDERING_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { renderCommentary } from "../lib/renderCommentary";
 import {
   type WorkflowAnnotation,
@@ -30,13 +25,8 @@ export function WorkflowAssistantOutput({
   const runtime = useCurrentSourceRuntime();
   const metadata = useOptionalSessionMetadata();
   const publicShare = usePublicShareContext();
-  const version = useRetainedVersionInfo(runtime.sourceKey);
   const projectId = metadata?.projectId;
-  const supported =
-    !publicShare &&
-    !!projectId &&
-    !!version &&
-    serverHasCapability(version, ACLI_COMMENTARY_RENDERING_CAPABILITY);
+  const supported = !publicShare && !!projectId;
   const segments = workflowCommentarySegments(text, workflow);
   const textsKey = JSON.stringify(
     segments.map((segment) => segment.text).filter((part) => part.trim()),

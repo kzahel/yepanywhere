@@ -983,23 +983,6 @@ describe("MessageInput", () => {
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
   });
 
-  it("makes no completion request to a server without the capability", async () => {
-    const fetch = vi.spyOn(
-      getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
-      "fetch",
-    );
-    const textarea = renderMessageInput(undefined, {
-      projectId: "completion-old-server",
-    });
-    fireEvent.focus(textarea);
-    fireEvent.change(textarea, { target: { value: "@writing" } });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    });
-    expect(fetch).not.toHaveBeenCalled();
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
   it("grows the expanded composer until the draft reaches half the viewport", () => {
     const restoreInnerHeight = installWindowNumberProperty("innerHeight", 400);
     const textarea = renderMessageInput() as HTMLTextAreaElement;

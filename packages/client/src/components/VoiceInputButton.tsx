@@ -1,6 +1,5 @@
 import {
   VOICE_INPUT_CAPABILITY,
-  SERVER_CAPABILITIES,
   hasServerCapabilityAdvertisement,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -184,10 +183,6 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
     whisperSpeechModel,
   } = useModelSettings();
   const { version: versionInfo, loading: versionLoading } = useVersion();
-  const recentModels = serverHasCapability(
-    versionInfo,
-    SERVER_CAPABILITIES.localSpeechModelSelection.name,
-  );
   const { hasBrowserXaiSttApiKey } = useBrowserXaiSttApiKey();
   const basePath = useRemoteBasePath();
   const {
@@ -326,10 +321,10 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
     onAudioSamples: showWaveform ? publishSpeechWaveformSamples : undefined,
     parakeetModel:
       speechMethod !== null && isParakeetModelBackend(speechMethod)
-        ? requestedParakeetModel(parakeetSpeechModel, recentModels)
+        ? requestedParakeetModel(parakeetSpeechModel)
         : undefined,
     whisperModel:
-      speechMethod === "ya-whisper" && recentModels
+      speechMethod === "ya-whisper"
         ? whisperSpeechModel?.trim() || undefined
         : undefined,
     openRelayedSpeechSocket,

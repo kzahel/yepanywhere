@@ -1,7 +1,6 @@
-import {
-  formatConversationContextTurn,
-  type ConversationContextTurn,
-  type ProviderName,
+import type {
+  ConversationContextTurn,
+  ProviderName,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionApi } from "../api/sessionClient";
@@ -49,7 +48,6 @@ export function useQuestionAside(options: {
   provider: ProviderName | undefined;
   model: string | undefined;
   executor: string | undefined;
-  nativeContextRoute: boolean;
   showToast: (text: string, kind?: "success" | "error" | "info") => void;
   onSaved: () => void;
   sendToMain: (question: string) => Promise<boolean>;
@@ -246,28 +244,15 @@ export function useQuestionAside(options: {
       ...value.answers.map((text) => ({ role: "assistant" as const, text })),
     ];
     try {
-      let delivery: "native-history" | "user-turn" = "user-turn";
-      if (context.nativeContextRoute) {
-        await value.sourceApi.reactivateSession(
-          context.projectId,
-          context.sessionId,
-        );
-        const receipt = await value.sourceApi.sendConversationContext(
-          context.projectId,
-          context.sessionId,
-          { requestId: value.id, turns },
-        );
-        delivery = receipt.delivery;
-      } else {
-        await value.sourceApi.resumeSession(
-          context.projectId,
-          context.sessionId,
-          formatConversationContextTurn(turns),
-          undefined,
-          undefined,
-          value.id,
-        );
-      }
+      await value.sourceApi.reactivateSession(
+        context.projectId,
+        context.sessionId,
+      );
+      const { delivery } = await value.sourceApi.sendConversationContext(
+        context.projectId,
+        context.sessionId,
+        { requestId: value.id, turns },
+      );
       if (current.current?.id !== value.id) return;
       update(null);
       context.showToast(

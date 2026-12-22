@@ -412,7 +412,6 @@ export async function startNewSession(
     projectPending,
     serverCapabilitiesPending,
     selectedProvider,
-    version: versionInfo,
   });
   if (plan.kind === "refuse") {
     showToast(t(plan.toastKey), "error");

@@ -12,11 +12,7 @@
  * timer polling. Retention is reference counted per source, so the desktop
  * rail and mobile overlay share one feed.
  */
-import {
-  RETAINED_SESSION_COLLECTIONS_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
-import type { GlobalSessionsResponse, VersionInfo } from "../api/client";
+import type { GlobalSessionsResponse } from "../api/client";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
 import { createGlobalSessionsCollectionQueryDescriptor } from "./clientSummaryQueries";
@@ -67,28 +63,13 @@ function isGlobalSessionsResponse(
 function keepRecentLive(runtime: YaSourceRuntime): () => void {
   const { sourceKey } = runtime;
   let stopped = false;
-  let version: Promise<VersionInfo | null> | null = null;
-  const readVersion = () => {
-    version ??= runtime.transport
-      .fetch<VersionInfo>("/version")
-      .catch(() => null);
-    return version;
-  };
 
   const refresh = async (): Promise<void> => {
     const requestStartedAt = Date.now();
     const params = new URLSearchParams({
       limit: String(MULTI_HOST_RECENT_FEED_LIMIT),
+      summaryMode: "retained",
     });
-    if (
-      serverHasCapability(
-        await readVersion(),
-        RETAINED_SESSION_COLLECTIONS_CAPABILITY,
-      )
-    ) {
-      params.set("summaryMode", "retained");
-    }
-    if (stopped) return;
     const response = await runtime.transport.fetch<unknown>(
       `/sessions?${params.toString()}`,
     );

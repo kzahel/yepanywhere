@@ -6047,21 +6047,6 @@ describe("NewSessionForm", () => {
       expect(mockStartSession).not.toHaveBeenCalled();
     });
 
-    it("refuses a one-turn modifier the server cannot carry", async () => {
-      renderForm();
-      typeDraft("/slow careful review");
-      fireEvent.click(startButton());
-
-      await waitFor(() =>
-        expect(mockShowToast).toHaveBeenCalledWith(
-          "turnEffortUnavailable",
-          "error",
-        ),
-      );
-      expect(mockStartSession).not.toHaveBeenCalled();
-      expect(composer().value).toBe("/slow careful review");
-    });
-
     it("refuses a one-turn modifier with no message", async () => {
       versionState.version = {
         capabilities: [PROJECT_QUEUE_CAPABILITY, "turn-effort-modifiers"],
@@ -6384,7 +6369,7 @@ describe("NewSessionForm", () => {
         mockConnectionFetch.mock.calls
           .filter(([, init]) => init?.method === "DELETE")
           .map(([path]) => path);
-      typeDraft("/slow review");
+      typeDraft("/slow");
       openMemo();
       await screen.findByTestId("audio-memo");
       await act(async () => {
@@ -6393,7 +6378,7 @@ describe("NewSessionForm", () => {
         ).rejects.toThrow("composerMemoCannotStart");
       });
       expect(mockShowToast).toHaveBeenCalledWith(
-        "turnEffortUnavailable",
+        "turnEffortNeedsMessage",
         "error",
       );
       // The refused start keeps the uploaded memo, saved in the draft.

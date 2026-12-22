@@ -716,7 +716,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     advertisement: { kind: "version-implied" },
     description: "Bounded, progressive search of visible session turn text.",
     clientFallback:
-      "Keep title-only search; disable turn fields with upgrade guidance and send no content-search requests.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["POST /api/sessions/content-search"],
       routeModules: ["packages/server/src/routes/session-content-search.ts"],
@@ -947,7 +947,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Bounded tool commentary rendering through the assistant Markdown path.",
     clientFallback:
-      "Keep ordinary raw tool output and make no commentary rendering request.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["POST /api/projects/:projectId/tool-commentary/render"],
       routeModules: ["packages/server/src/routes/tool-commentary.ts"],
@@ -969,7 +969,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Durable cross-session user-turn attention and exact-turn acknowledgement.",
     clientFallback:
-      "Hide delivery flags and make no delivery acknowledgement request.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       requestFields: [
         "messageMetadata.sourceSessionId",
@@ -996,7 +996,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Same-session rewind (/clear N), turn-menu Clear entries, rewound-group history, /clearloop with its patience controls, and queued /clear and /clearloop Project Queue items.",
     clientFallback:
-      "Hide the Clear menu entries, mark /clear N, /fork N, and /clearloop unavailable, make no rewind or clearloop request, and queue no YA-command Project Queue item.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "POST /api/projects/:projectId/sessions/:sessionId/rewind",
@@ -1027,7 +1027,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Bounded recent async question previews on session collections and activity updates.",
     clientFallback:
-      "Keep transcript question controls; omit cross-session counts and menus and make no new request.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       responseFields: ["session.asyncQuestions", "inboxItem.asyncQuestions"],
       events: ["session-updated"],
@@ -1074,7 +1074,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Session collections serve durable compact rows while catalog and optional badges refresh independently.",
     clientFallback:
-      "Omit summaryMode and use the existing complete-request collection paths.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["GET /api/sessions", "GET /api/inbox"],
       requestFields: ["summaryMode"],
@@ -1294,7 +1294,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Deliver ordered user/assistant text turns through native history insertion or an attributed user message.",
     clientFallback:
-      "Use existing fork/send/read routes for question cards and send imported context as a normal user message; never call the missing context route.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "POST /api/projects/:projectId/sessions/:sessionId/conversation-context",
@@ -1322,7 +1322,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     description:
       "Apply model-aware effort modifiers to one turn without changing normal session settings.",
     clientFallback:
-      "Hide modifier commands and reject typed modifiers with update guidance; send no turnEffort metadata.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       requestFields: ["messageMetadata.turnEffort"],
       responseFields: ["deferredMessages.metadata.turnEffort"],

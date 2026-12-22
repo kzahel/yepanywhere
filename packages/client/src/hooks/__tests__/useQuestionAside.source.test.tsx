@@ -97,7 +97,6 @@ it.each(
             provider: "codex",
             model: undefined,
             executor: undefined,
-            nativeContextRoute: true,
             showToast: vi.fn(),
             onSaved,
             sendToMain: vi.fn(),

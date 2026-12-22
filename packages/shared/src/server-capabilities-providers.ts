@@ -107,7 +107,7 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
     description:
       "Server persists the Codex cyber access program requested on each app-server turn.",
     clientFallback:
-      "Hide the Codex cyber access program control and make no unsupported settings write.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: ["GET /api/settings", "PUT /api/settings"],
       requestFields: ["settings.codexCyberAccessProgram"],
@@ -219,7 +219,7 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
   claudeGatewayServices: {
     id: CAPABILITY_ID_ALLOCATIONS.claudeGatewayServices.id,
     name: "claude-gateway-services",
-    kind: "transitional",
+    kind: "permanent",
     area: "providers",
     introducedIn: "0.8.2",
     advertisement: {
@@ -229,7 +229,7 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
     description:
       "Server stores a list of model-serving endpoints with per-entry lifecycle commands, declared context and output sizes, harness-narrowing overrides, and CodexOSS opt-in, and mirrors its default entry through the older single-gateway settings.",
     clientFallback:
-      "Show the single Claude Gateway URL and start-command form, writing only the older claudeGateway* settings.",
+      "Show update guidance in place of the services editor and make no gatewayServices write.",
     serverContract: {
       routes: ["GET /api/settings", "PUT /api/settings", "GET /api/providers"],
       requestFields: [
@@ -242,7 +242,9 @@ export const PROVIDERS_SERVER_CAPABILITIES = {
       ],
     },
     lifecycle: {
-      kind: "transitional",
+      kind: "permanent",
+      reason:
+        "Update guidance replaces the services editor on servers without the endpoint list; the optional bit distinguishes them.",
     },
   },
   claudeGatewayAutostart: {

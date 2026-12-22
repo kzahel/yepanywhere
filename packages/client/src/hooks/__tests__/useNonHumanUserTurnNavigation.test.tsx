@@ -11,17 +11,6 @@ const { markSessionSeen } = vi.hoisted(() => ({
 
 vi.mock("../../api/client", () => ({ api: { markSessionSeen } }));
 
-vi.mock("../useVersion", async () => {
-  const { NON_HUMAN_USER_TURN_CAPABILITY } = await import(
-    "@yep-anywhere/shared"
-  );
-  return {
-    useVersion: () => ({
-      version: { capabilities: [NON_HUMAN_USER_TURN_CAPABILITY] },
-    }),
-  };
-});
-
 function Harness({
   onError,
   messages = [{ uuid: "turn-1" }],

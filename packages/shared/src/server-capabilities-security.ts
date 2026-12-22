@@ -46,7 +46,7 @@ export const SECURITY_SERVER_CAPABILITIES = {
     description:
       "Enable limited users with the limitedUsersEnabled setting and manage their accounts, grants, logins, and usage.",
     clientFallback:
-      "Hide Users settings and send no users request or limitedUsersEnabled write.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/users/me",

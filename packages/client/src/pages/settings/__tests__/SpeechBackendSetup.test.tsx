@@ -4,7 +4,7 @@ import { SpeechBackendSetup } from "../SpeechBackendSetup";
 import { I18nProvider } from "../../../i18n";
 
 const transport = vi.hoisted(() => ({ fetch: vi.fn() }));
-const versionState = vi.hoisted(() => ({ current: "0.8.2", refetch: vi.fn() }));
+const versionState = vi.hoisted(() => ({ refetch: vi.fn() }));
 const settingsState = vi.hoisted(() => ({
   speechVoiceBackends: [] as string[],
   updateSettings: vi.fn(async (updates: { speechVoiceBackends?: string[] }) => {
@@ -17,8 +17,6 @@ vi.mock("../../../contexts/SourceRuntimeContext", () => ({
 }));
 vi.mock("../../../hooks/useVersion", () => ({
   useVersion: () => ({
-    version: { current: versionState.current },
-    loading: false,
     refetch: versionState.refetch,
   }),
 }));
@@ -32,7 +30,6 @@ vi.mock("../../../hooks/useServerSettings", () => ({
 afterEach(() => {
   vi.clearAllMocks();
   settingsState.speechVoiceBackends = [];
-  versionState.current = "0.8.2";
 });
 
 describe("SpeechBackendSetup", () => {
@@ -116,16 +113,6 @@ describe("SpeechBackendSetup", () => {
     );
     await screen.findByRole("switch", { name: "Enable Whisper STT" });
     expect(screen.queryByRole("switch", { name: "GPU" })).toBeNull();
-  });
-  it("does not request setup routes on older servers", async () => {
-    versionState.current = "0.8.1";
-    render(
-      <I18nProvider>
-        <SpeechBackendSetup />
-      </I18nProvider>,
-    );
-    expect(transport.fetch).not.toHaveBeenCalled();
-    expect(screen.queryByText("Install and enable local backends")).toBeNull();
   });
   it.each([false, true])(
     "enables and installs with cached model files: %s",

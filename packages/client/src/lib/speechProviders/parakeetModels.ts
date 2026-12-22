@@ -2,7 +2,6 @@ import { englishModelWer } from "./englishModelWer";
 
 export const DEFAULT_PARAKEET_SPEECH_MODEL =
   "ai-and-i-project/parakeet-tdt-0.6b-v2-hf";
-const LEGACY_PARAKEET_SPEECH_MODEL = "nvidia/parakeet-tdt-0.6b-v3";
 export const UNIFIED_PARAKEET_SPEECH_MODEL = "nvidia/parakeet-unified-en-0.6b";
 
 export type ParakeetModelBackendId = "ya-parakeet" | "ya-nemo";
@@ -11,7 +10,6 @@ export interface ParakeetSpeechModelPreset {
   value: string;
   label: string;
   supportedBackends: readonly ParakeetModelBackendId[];
-  requiresRecentModels?: boolean;
 }
 
 export const PARAKEET_SPEECH_MODEL_PRESETS: ParakeetSpeechModelPreset[] = [
@@ -19,13 +17,11 @@ export const PARAKEET_SPEECH_MODEL_PRESETS: ParakeetSpeechModelPreset[] = [
     value: UNIFIED_PARAKEET_SPEECH_MODEL,
     label: "Unified 0.6B English",
     supportedBackends: ["ya-nemo"],
-    requiresRecentModels: true,
   },
   {
     value: DEFAULT_PARAKEET_SPEECH_MODEL,
     label: "TDT 0.6B v2 English (HF conversion)",
     supportedBackends: ["ya-parakeet"],
-    requiresRecentModels: true,
   },
   {
     value: "nvidia/parakeet-tdt-0.6b-v3",
@@ -41,7 +37,6 @@ export const PARAKEET_SPEECH_MODEL_PRESETS: ParakeetSpeechModelPreset[] = [
     value: "nvidia/parakeet-tdt-0.6b-v2",
     label: "TDT 0.6B v2 English",
     supportedBackends: ["ya-nemo"],
-    requiresRecentModels: true,
   },
   {
     value: "nvidia/parakeet-rnnt-1.1b",
@@ -82,17 +77,9 @@ export function cleanParakeetSpeechModel(
   return trimmed || DEFAULT_PARAKEET_SPEECH_MODEL;
 }
 
-/** Resolve the request without overwriting a saved preference on an old server. */
-export function requestedParakeetModel(
-  value: string,
-  recentModels: boolean,
-): string | undefined {
-  const model = value?.trim();
-  if (!model) return recentModels ? undefined : LEGACY_PARAKEET_SPEECH_MODEL;
-  if (!recentModels && getParakeetSpeechPreset(model)?.requiresRecentModels) {
-    return LEGACY_PARAKEET_SPEECH_MODEL;
-  }
-  return model;
+/** An empty preference sends no model, which selects the server default. */
+export function requestedParakeetModel(value: string): string | undefined {
+  return value?.trim() || undefined;
 }
 
 export function isParakeetModelBackend(

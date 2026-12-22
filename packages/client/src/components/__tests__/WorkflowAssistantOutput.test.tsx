@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import { I18nProvider } from "../../i18n";
@@ -13,11 +13,6 @@ import { getSourceRuntimeRegistry } from "../../lib/sourceRuntime";
 import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../lib/clientSummaryStore";
 import { WorkflowAssistantOutput } from "../WorkflowAssistantOutput";
 import { TextBlock } from "../blocks/TextBlock";
-
-const version = vi.hoisted(() => ({ value: { current: "0.8.2" } }));
-vi.mock("../../hooks/useVersion", () => ({
-  useRetainedVersionInfo: () => version.value,
-}));
 
 const transport = getSourceRuntimeRegistry().getOrCreateSourceRuntime(
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
@@ -61,9 +56,6 @@ function row(streaming = false, sessionId = "session") {
   );
 }
 
-beforeEach(() => {
-  version.value = { current: "0.8.2" };
-});
 afterEach(() => vi.restoreAllMocks());
 
 it("keeps Markdown links usable before and after original-output disclosure", async () => {
@@ -92,19 +84,6 @@ it("keeps Markdown links usable before and after original-output disclosure", as
     texts: [" Read [the report](https://example.com/report)."],
   });
 });
-
-it.each(["0.8.0", "0.8.1"])(
-  "retains ordinary rich messages on server %s without a request",
-  (current) => {
-    version.value = { current };
-    const fetch = vi.spyOn(transport, "fetch");
-    render(row());
-    expect(
-      screen.getByRole("link", { name: "Original message" }),
-    ).toBeDefined();
-    expect(fetch).not.toHaveBeenCalled();
-  },
-);
 
 it("waits for message completion and retains rich output after rendering failure", async () => {
   const fetch = vi

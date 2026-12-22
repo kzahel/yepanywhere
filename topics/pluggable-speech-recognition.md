@@ -447,15 +447,14 @@ NeMo adds unified English and TDT v2 alongside the existing compatible models.
 The microphone menu lists only models supported by its selected backend.
 Its popup stays inside the viewport horizontally when opened or resized,
 including phone widths where the microphone sits away from the left edge.
-An unset browser preference or "Server default" omits the model override on
-capable servers, preserving the server configuration. Explicit saved browser
+An unset browser preference or "Server default" omits the model override,
+preserving the server configuration. Explicit saved browser
 choices persist and take effect immediately across mounted composers.
 
-The `local-speech-model-selection` capability gates the new choices. Without
-it, Whisper sends no model override; Parakeet uses its existing v3 fallback
-when unset or when a saved new preset is unsupported. Saved preferences are
-preserved, not rewritten when connecting to an older server. Existing custom
-Parakeet IDs remain available. Whisper loads, prewarms, and transcriptions share
+Current clients offer these choices without checking the
+`local-speech-model-selection` capability, which v0.9.0 and later advertise.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+Existing custom Parakeet IDs remain available. Whisper loads, prewarms, and transcriptions share
 one queue: a model switch waits for the preceding transcription and the old
 worker's exit. A failed load returns an error and permits a later retry.
 
@@ -1471,8 +1470,8 @@ The registry retains existing workers
 rather than replacing running workers on every settings change. This preserves
 in-flight transcription and existing model instances. The additive
 `liveEnablement` receipt selects the new explanation; earlier setup-capable
-servers retain their restart-based explanation and routes. Servers lacking
-`speech-backend-setup` receive no setup request.
+servers retain their restart-based explanation and routes. Current clients
+request setup status without checking `speech-backend-setup`.
 
 | Backend | Enable | Install | Notes |
 | --- | --- | --- | --- |

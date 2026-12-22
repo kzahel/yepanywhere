@@ -324,7 +324,7 @@ recovered answers locally.
 
 #### Discovery from Inbox and session navigation
 
-With `session-async-questions`, Inbox rows and sidebar session rows show the
+Inbox rows and sidebar session rows show the
 same local unanswered count as the transcript reminder. Inbox's toolbar and
 sidebar navigation entry also expose aggregate counts. These controls are
 default-on and share the existing reminder slider; zero hides them. Ordinary
@@ -371,9 +371,10 @@ source question is not replaced by guessed text or an unrelated question.
 This optional contract uses permanent capability ID 60, version-implied from
 0.8.2 and explicitly advertised by source builds before that release. The
 maintainer approved the plan on 2026-09-07 against v0.8.0 and v0.8.1, both of
-which lack this projection. Without the capability, omit collection counts and
-menus, retain existing transcript controls when structured fields are present,
-and issue no new request. No reply route or older capability meaning changes.
+which lack this projection. Current clients show collection counts wherever the
+field is present, without checking the capability.
+[Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+No reply route or older capability meaning changes.
 
 ### Standalone tool output
 

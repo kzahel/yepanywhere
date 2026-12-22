@@ -247,8 +247,7 @@ shell-startup and test-hermeticity rules for the local `BASH_ENV` bridge.
   port-listener fallback, the union catalog and collision-qualified model ids,
   declared context and output sizes, observed backend identity, and per-service
   Agent and plan-mode overrides. The older single-gateway settings remain the
-  wire form for clients without the `claude-gateway-services` capability, and
-  the default entry mirrors them.
+  wire form for older clients, and the default entry mirrors them.
 - Claude Gateway retains the Claude harness, transcript, tools, permissions,
   compaction, and resume contracts. Per-model gateway catalog metadata controls
   whether YA advertises adaptive thinking and which effort levels it offers;

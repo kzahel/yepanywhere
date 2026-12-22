@@ -13,7 +13,7 @@ export const SPEECH_SERVER_CAPABILITIES = {
     description:
       "Persist local STT backends in server settings, install pixi runtimes and model weights, and request a safe YA restart.",
     clientFallback:
-      "Hide the Speech backends enable/install table and make no setup, install, or speech-restart requests.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       routes: [
         "GET /api/settings",
@@ -94,7 +94,7 @@ export const SPEECH_SERVER_CAPABILITIES = {
     description:
       "Per-request Whisper model selection and unified English Parakeet on NeMo.",
     clientFallback:
-      "Hide Whisper and recent Parakeet choices; retain older Parakeet requests without modifying saved preferences.",
+      "Current clients assume this v0.9.0 baseline contract; older servers should update or use their bundled client. User preferences and runtime availability still apply.",
     serverContract: {
       requestFields: ["model"],
     },

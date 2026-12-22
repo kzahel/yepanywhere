@@ -31,10 +31,10 @@ the provider transcript or invents an assistant message.
 default at graehl's explicit direction on 2026-09-07. Turning it off restores
 ordinary tool output and makes no commentary-rendering requests.
 
-The client requires `acli-commentary-rendering`, permanent capability ID 62,
-version-implied from 0.8.2. Source-ahead servers advertise it explicitly.
-Stable 0.8.0 and 0.8.1 lack it: they retain ordinary raw output and receive no
-new requests. Graehl approved this compatibility plan on 2026-09-07. Public
+Servers advertise `acli-commentary-rendering`, permanent capability ID 62,
+version-implied from 0.8.2. Current clients render commentary without checking
+it. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
+Public
 shares also retain ordinary output; the authenticated render endpoint is not
 part of the public-share contract.
 

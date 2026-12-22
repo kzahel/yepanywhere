@@ -87,8 +87,7 @@ is one server-wide value).
 All three are YA-routed commands resolved by the composer's typed command
 resolver before provider ingress (`parseComposerSlashCommand`,
 `handleCustomCommand`). Their argument text is parsed by their handler, not
-the generic layer. They exist only when the server advertises the
-`session-rewind` capability and the session's provider supports rewind.
+the generic layer. They exist only when the session's provider supports rewind.
 Otherwise YA neither offers them in the command menu nor intercepts them: a
 typed `/clear`, `/fork`, or `/clearloop` is ordinary provider text, so it
 reaches the provider's own command when it has one, directly or through
@@ -522,10 +521,10 @@ error (an interruption, a retry) shows the error expanded without a click.
   reached a stable release, so they extend ID 78 rather than allocating a new
   one. The optional-feature horizon on 2026-09-18 is v0.8.0 and
   v0.8.1 (the latest two stable releases and all releases from the
-  preceding 14 days); neither has any of these. Without the capability the
-  client hides the menu entries, leaves the command names to the provider
-  (§ Commands), makes no rewind or clearloop request, and ignores unknown
-  queue kinds and metadata fields. No existing capability meaning changes; existing fork behavior is
+  preceding 14 days); neither has any of these. Current clients assume the
+  capability
+  ([retirement](server-capabilities.md#december-2026-fixed-version-retirement))
+  and ignore unknown queue kinds and metadata fields. No existing capability meaning changes; existing fork behavior is
   unchanged. The originating request approved this gate.
 - Providers: Claude, Claude Gateway, and Claude Ollama sessions. Others
   report rewind unsupported; the route returns `409` and the client hides
@@ -684,8 +683,8 @@ Durable pointers by symbol and module; grep for the symbol.
   ordered last.
 - The inactivity setting rejects values outside 10–3600 seconds and parses
   `s`/`m`/`h` suffixes.
-- Without `session-rewind`, the client shows no Clear menu entries and sends
-  no rewind request for a typed `/clear N`.
+- Without provider rewind support, the client shows no Clear menu entries and
+  sends no rewind request for a typed `/clear N`.
 - A pending rewind is applied by every Claude launch path, and it wins over
   a caller-supplied `resumeSessionAt`; a non-Claude provider or a new
   session gets no truncation (`resumeTruncation.test.ts`). The real-SDK
