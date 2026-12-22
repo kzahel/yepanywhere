@@ -21,6 +21,28 @@ export class HttpError extends Error {
   }
 }
 
+function redactRequestPath(path: string): string {
+  return path.replace(/(\/public-api\/shares\/)[^/]+/g, "$1[redacted]");
+}
+
+/** Logs a launch refused for memory and answers it, on every route alike. */
+export function memoryRefusalResponse(
+  error: ProviderMemoryCapacityError,
+  c: Context,
+): Response {
+  getLogger().warn(
+    {
+      event: "provider_memory_capacity_refused",
+      method: c.req.method,
+      path: redactRequestPath(c.req.path),
+      code: error.outcome,
+      error: error.message,
+    },
+    "Provider launch refused for memory capacity",
+  );
+  return c.json({ error: error.message, code: error.outcome }, 503);
+}
+
 /**
  * App-wide Hono error handler: an unhandled throw in any route returns
  * structured JSON `{ error, statusCode? }` instead of an opaque empty 500
@@ -29,24 +51,9 @@ export class HttpError extends Error {
  * app covers every route group; a sub-app exercised by direct-request tests
  * installs the same handler itself.
  */
-function redactRequestPath(path: string): string {
-  return path.replace(/(\/public-api\/shares\/)[^/]+/g, "$1[redacted]");
-}
-
 export function structuredErrorHandler(error: Error, c: Context): Response {
-  if (error instanceof ProviderMemoryCapacityError) {
-    getLogger().warn(
-      {
-        event: "provider_memory_capacity_refused",
-        method: c.req.method,
-        path: redactRequestPath(c.req.path),
-        code: error.outcome,
-        error: error.message,
-      },
-      "Provider launch refused for memory capacity",
-    );
-    return c.json({ error: error.message, code: error.outcome }, 503);
-  }
+  if (error instanceof ProviderMemoryCapacityError)
+    return memoryRefusalResponse(error, c);
   // A router refusal is recoverable session feedback, not a YA login failure
   // or an unexpected server fault. Messages are generated locally, never
   // copied from provider responses or socket/filesystem errors; at most they

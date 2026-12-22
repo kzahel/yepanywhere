@@ -1,9 +1,16 @@
 import type { DurableLocalCommandMessage } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { whilePreparingInput } from "./input-preparation.js";
 import type { Process } from "./Process.js";
 
 /** Native controls share acknowledgement and persistence across send paths. */
-export async function dispatchProviderCommand(
+export function dispatchProviderCommand(
+  ...args: Parameters<typeof runCommand>
+) {
+  return whilePreparingInput(args[0], () => runCommand(...args));
+}
+
+async function runCommand(
   process: Process,
   command: { name: string; argument: string },
   tempId: string | undefined,

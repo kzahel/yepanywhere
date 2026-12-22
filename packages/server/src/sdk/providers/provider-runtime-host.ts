@@ -49,6 +49,7 @@ import {
   assertHostBootSupport,
   PROVIDER_HOST_FEATURE,
   providerHostHasFeature,
+  warnOfHostWithoutAdmissionTiers,
 } from "./provider-host-features.js";
 import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
@@ -570,6 +571,7 @@ export async function initializeProviderRuntimeHost(): Promise<boolean> {
           response.ok &&
           response.result?.protocolVersion === HOST_PROTOCOL_VERSION;
         if (!registered) socket.destroy();
+        else void warnOfHostWithoutAdmissionTiers(getProviderHostStatus);
         finish(registered);
       } catch {
         socket.destroy();
@@ -1053,6 +1055,8 @@ class HostedAgentSession {
   private failure: Error | null = null;
   private detaching = false;
   private providerAlive = true;
+  /** The worker's socket can close while its provider group survives. */
+  private stopUnconfirmed = false;
   private activeProviderTurn = false;
   private providerActivity: ProviderActivitySnapshot;
   private providerRetention: ProviderRetentionSnapshot;
@@ -1247,32 +1251,23 @@ class HostedAgentSession {
         if (!attached) {
           clearTimeout(timeout);
           reject(error);
-        } else {
-          this.providerAlive = false;
-          forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
-          if (!this.detaching) this.nativeOwner.end("exited");
-          this.fail(
-            new Error(
-              `Provider worker process exited or connection failed: ${error.message}`,
-            ),
-          );
-        }
+        } else this.workerLost(`connection failed: ${error.message}`);
       });
       this.socket.on("close", () => {
         clearTimeout(timeout);
         if (!attached)
           reject(new Error("Provider worker closed during attach"));
-        if (!this.done && !this.detaching) {
-          this.providerAlive = false;
-          forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
-          this.nativeOwner.end("exited");
-          this.fail(
-            new Error("Provider worker process exited or connection closed"),
-          );
-        }
+        if (!this.done && !this.detaching) this.workerLost("connection closed");
         this.finishIterator();
       });
     });
+  }
+
+  private workerLost(detail: string): void {
+    this.providerAlive = false;
+    forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
+    if (!this.detaching) this.nativeOwner.end("exited");
+    this.fail(new Error(`Provider worker process exited or ${detail}`));
   }
 
   private applyAttachedState(message: Record<string, unknown>): void {
@@ -1625,10 +1620,12 @@ class HostedAgentSession {
   }
 
   private async abort(): Promise<void> {
+    this.stopUnconfirmed = true;
     try {
       // The host owns the bounded cooperative/TERM/KILL ladder. Going through
       // it directly prevents a hung provider abort RPC from delaying cleanup.
       await requestHost("terminate", { runtimeId: this.runtime.runtimeId });
+      this.stopUnconfirmed = false;
     } finally {
       forgetRuntime(this.runtime.runtimeId);
       this.nativeOwner.end("exited");
@@ -1674,7 +1671,7 @@ class HostedAgentSession {
       abort: () => this.abort(),
       detachForServerReload: () => this.detach(),
       activateCallbacks: () => this.activateCallbacks(),
-      isProcessAlive: () => this.providerAlive,
+      isProcessAlive: () => this.providerAlive || this.stopUnconfirmed,
       pid: this.runtime.pid,
       sessionId: this.runtime.worker.sessionId,
       ...(this.runtime.reattach.gatewayServiceId

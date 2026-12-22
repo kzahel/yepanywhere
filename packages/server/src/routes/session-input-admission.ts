@@ -1,4 +1,5 @@
 import type { PermissionMode, UserMessage } from "../sdk/types.js";
+import { whilePreparingInput } from "../supervisor/input-preparation.js";
 import type { Process } from "../supervisor/Process.js";
 import { isClaudeSdkProviderName } from "./session-provider-resolution.js";
 
@@ -67,7 +68,9 @@ export async function prepareQueuedCompaction(
       code: "invalid_request",
       message: "Queue compaction separately from attachments",
     };
-  const commands = await process.supportedCommands();
+  const commands = await whilePreparingInput(process, () =>
+    process.supportedCommands(),
+  );
   if (
     !commands?.some((command) => command.name.replace(/^\//, "") === "compact")
   )
@@ -98,14 +101,16 @@ export async function deferSessionInput(
   } = {},
 ): Promise<ReturnType<Process["deferMessage"]>> {
   if (options.mode) process.setPermissionMode(options.mode);
-  await process.primeSupportedCommandsForMessage(message);
-  if (options.beforeDefer?.() === false)
-    return {
-      success: false,
-      deferred: false,
-      error: "Admission was withdrawn",
-    };
-  const result = process.deferMessage(message, { promoteIfReady: true });
+  const result = await whilePreparingInput(process, async () => {
+    await process.primeSupportedCommandsForMessage(message);
+    if (options.beforeDefer?.() === false)
+      return {
+        success: false,
+        deferred: false,
+        error: "Admission was withdrawn",
+      };
+    return process.deferMessage(message, { promoteIfReady: true });
+  });
   if (result.success) await process.waitForPatientQueuePersistenceIdle();
   return result;
 }

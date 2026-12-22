@@ -105,7 +105,7 @@ export function reserveLocalMemory(
   processes: ReadonlyMap<string, Process>,
   provider: AgentProvider,
   admissionTier: AdmissionTier,
-): Promise<() => void> | undefined {
+): Promise<(started?: boolean) => void> | undefined {
   if (provider.runtimeOwner === "host") return;
   let budget = budgets.get(processes);
   if (!budget) {

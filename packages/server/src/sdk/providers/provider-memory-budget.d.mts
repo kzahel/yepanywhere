@@ -2,6 +2,8 @@ interface MemoryRoot {
   provider?: string;
   pid?: number;
   processGroupIds?: Iterable<number>;
+  /** Its reservation is still held, so only growth past it is charged. */
+  startupReserved?: boolean;
 }
 
 interface ProcessMemory {
@@ -48,10 +50,17 @@ export class ProviderMemoryBudget {
     readProcesses?: () => Promise<ProcessMemory[]>;
     /** Shared-page-aware size of one process; undefined falls back to RSS. */
     readProportionalBytes?: (pid: number) => Promise<number | undefined>;
+    /** Monotonic milliseconds. */
+    now?: () => number;
   });
+  /**
+   * Resolves to an idempotent release. Hold it until the provider starts, then
+   * the estimate still counts briefly against headroom that was read earlier.
+   * Pass `false` when nothing started, which frees it at once.
+   */
   reserve(
     provider: string,
     readRoots: () => MemoryRoot[],
     options?: { admissionTier?: AdmissionTier },
-  ): Promise<() => void>;
+  ): Promise<(started?: boolean) => void>;
 }

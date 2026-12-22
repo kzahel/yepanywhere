@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import {
@@ -9,8 +11,8 @@ import type {
   StartSessionOptions,
 } from "../../src/sdk/providers/types.js";
 import {
+  IdleWorkerReclaimer,
   MAX_RECLAIMS_PER_LAUNCH,
-  memoryReclaimingAdmission,
 } from "../../src/supervisor/idle-worker-reclaim.js";
 import type { Process } from "../../src/supervisor/Process.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
@@ -175,12 +177,11 @@ describe("reclaiming idle workers for a refused launch", () => {
     const step = vi.fn(async () => {
       throw new ProviderMemoryCapacityError("still full");
     });
-    const admit = memoryReclaimingAdmission({
+    const admit = new IdleWorkerReclaimer({
       processes,
-      admissionTier: "automated",
       minIdleMs: 0,
       retryDelaysMs: [0],
-    });
+    }).admission({ admissionTier: "automated" });
     await expect(admit(step)).rejects.toThrow("still full");
     expect([...f.live]).toEqual(["idle-4", "idle-5"]);
     // The bound is per launch, not per admission step.
@@ -193,18 +194,22 @@ describe("reclaiming idle workers for a refused launch", () => {
     const process = await f.idle("recent");
     const options = {
       processes: new Map([[process.id, process]]),
-      admissionTier: "interactive" as const,
       retryDelaysMs: [0],
     };
+    const launch = { admissionTier: "interactive" as const };
     await expect(
-      memoryReclaimingAdmission({ ...options, minIdleMs: 60_000 })(async () => {
+      new IdleWorkerReclaimer({ ...options, minIdleMs: 60_000 }).admission(
+        launch,
+      )(async () => {
         throw new ProviderMemoryCapacityError();
       }),
     ).rejects.toBeInstanceOf(ProviderMemoryCapacityError);
     await expect(
-      memoryReclaimingAdmission({ ...options, minIdleMs: 0 })(async () => {
-        throw new Error("unrelated");
-      }),
+      new IdleWorkerReclaimer({ ...options, minIdleMs: 0 }).admission(launch)(
+        async () => {
+          throw new Error("unrelated");
+        },
+      ),
     ).rejects.toThrow("unrelated");
     expect(f.live.has("recent")).toBe(true);
   });
@@ -236,5 +241,148 @@ describe("reclaiming idle workers for a refused launch", () => {
     stopping.resolve();
     await launch;
     expect([...f.live]).toEqual(["wanted"]);
+  });
+
+  it.each(["queueMessageToSession", "resumeSession"] as const)(
+    "leaves a worker alone while %s prepares its input",
+    async (send) => {
+      const commands = Promise.withResolvers<[]>();
+      const f = fixture(1, () => ({
+        supportedCommands: vi
+          .fn(async () => [])
+          .mockImplementation(() => commands.promise),
+      }));
+      const process = await f.idle("preparing");
+      const message = { text: "/review the change" };
+      const sent =
+        send === "resumeSession"
+          ? f.supervisor.resumeSession("preparing", "/tmp/test", message)
+          : f.supervisor.queueMessageToSession(
+              "preparing",
+              "/tmp/test",
+              message,
+            );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      // Nothing but the preparation itself shows that input is on its way.
+      expect(process.state.type).toBe("idle");
+      expect(process.queueDepth).toBe(0);
+
+      await expect(f.open("wanted")).rejects.toBeInstanceOf(
+        ProviderMemoryCapacityError,
+      );
+      expect(process.viewerLifecycle.reapNow()).toBe(false);
+      expect([...f.live]).toEqual(["preparing"]);
+
+      commands.resolve([]);
+      await sent;
+      expect(process.isTerminated).toBe(false);
+      expect(process.state.type).toBe("in-turn");
+    },
+  );
+
+  it("shares one stop between launches refused together", async () => {
+    const stopping = Promise.withResolvers<void>();
+    const aborted: string[] = [];
+    const f = fixture(2, (id) => ({
+      abort: async () => {
+        aborted.push(id);
+        await stopping.promise;
+        f.live.delete(id);
+        // This one stop frees enough for both launches.
+        f.state.capacity = 3;
+      },
+      isProcessAlive: () => f.live.has(id),
+    }));
+    await f.idle("oldest");
+    await f.idle("newer");
+
+    const launches = Promise.all([f.open("first"), f.open("second")]);
+    await vi.waitFor(() => expect(f.startSession).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(aborted).toEqual(["oldest"]);
+    // One that arrives during the stop waits for it too.
+    stopping.resolve();
+    await launches;
+    expect(aborted).toEqual(["oldest"]);
+    expect([...f.live].sort()).toEqual(["first", "newer", "second"]);
+  });
+
+  it("tries again before stopping a worker when one stopped since the refusal", async () => {
+    const f = fixture(10);
+    const processes = new Map<string, Process>();
+    for (const id of ["oldest", "newer"]) {
+      const process = await f.idle(id);
+      processes.set(process.id, process);
+    }
+    const reclaimer = new IdleWorkerReclaimer({
+      processes,
+      minIdleMs: 0,
+      retryDelaysMs: [0],
+    });
+    const launch = { admissionTier: "automated" as const };
+    const sampled = Promise.withResolvers<void>();
+    let samples = 0;
+    // Samples memory before the other launch's stop and reports after it.
+    const late = reclaimer.admission(launch)(async () => {
+      if (samples++) return "admitted";
+      await sampled.promise;
+      throw new ProviderMemoryCapacityError();
+    });
+    let refused = false;
+    await reclaimer.admission(launch)(() => {
+      if (refused) return;
+      refused = true;
+      throw new ProviderMemoryCapacityError();
+    });
+    expect([...f.live]).toEqual(["newer"]);
+    sampled.resolve();
+    expect(await late).toBe("admitted");
+    expect([...f.live]).toEqual(["newer"]);
+  });
+
+  it("does not count a worker whose provider group survived as stopped", async () => {
+    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    await once(child, "exit");
+    const f = fixture(1, (id) =>
+      id === "stuck"
+        ? {
+            // The wrapper is gone, but the host reports a surviving group.
+            pid: child.pid,
+            isProcessAlive: () => true,
+            abort: async () => {
+              throw new Error("1 provider runtime process group(s) survived");
+            },
+          }
+        : {},
+    );
+    const stuck = await f.idle("stuck");
+    await expect(f.open("wanted")).rejects.toBeInstanceOf(
+      ProviderMemoryCapacityError,
+    );
+    // Refused once and never retried, since nothing was freed.
+    expect(f.startSession).toHaveBeenCalledTimes(2);
+    expect(stuck.hasUnverifiedProviderOwnership).toBe(true);
+    expect(f.supervisor.getProcessForSession("stuck")).toBe(stuck);
+    await expect(f.open("stuck")).rejects.toThrow(/teardown/);
+  });
+
+  it("rechecks the caller before every retry", async () => {
+    const f = fixture(10);
+    const process = await f.idle("idle");
+    const step = vi.fn(async () => {
+      throw new ProviderMemoryCapacityError();
+    });
+    await expect(
+      new IdleWorkerReclaimer({
+        processes: new Map([[process.id, process]]),
+        minIdleMs: 0,
+      }).admission({
+        admissionTier: "automated",
+        beforeRetry: async () => {
+          throw new Error("authority ended");
+        },
+      })(step),
+    ).rejects.toThrow("authority ended");
+    expect(step).toHaveBeenCalledOnce();
   });
 });

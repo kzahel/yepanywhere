@@ -4,6 +4,7 @@ import type {
   SessionQueuePersistenceService,
 } from "../services/SessionQueuePersistenceService.js";
 import type { UserMessage } from "../sdk/types.js";
+import { whilePreparingInput } from "../supervisor/input-preparation.js";
 import type { Process } from "../supervisor/Process.js";
 import type { ModelSettings, Supervisor } from "../supervisor/Supervisor.js";
 import { persistLaunchMetadata } from "../sessions/session-launch-metadata.js";
@@ -101,11 +102,13 @@ export async function resumeRecoveredGroup(
   let lastMessage: UserMessage | undefined;
   for (const item of group) {
     const userMessage = recoveredPatientUserMessage(item);
-    await process.primeSupportedCommandsForMessage(userMessage);
-    const result = process.deferMessage(userMessage, {
-      promoteIfReady: options.promoteIfReady,
-      persistedQueueId: item.id,
-      timestamp: item.queuedAt,
+    const result = await whilePreparingInput(process, async () => {
+      await process.primeSupportedCommandsForMessage(userMessage);
+      return process.deferMessage(userMessage, {
+        promoteIfReady: options.promoteIfReady,
+        persistedQueueId: item.id,
+        timestamp: item.queuedAt,
+      });
     });
     if (!result.success) {
       return {

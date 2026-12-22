@@ -817,7 +817,7 @@ armed in bounded chunks, so a long legacy `IDLE_TIMEOUT` cannot overflow into
 near-immediate teardown.
 
 An idle process that is temporarily ineligible because another owner retains
-it is rechecked periodically. An explicit retention-release signal starts a
+it, or because input for it is being prepared, is rechecked periodically. An explicit retention-release signal starts a
 fresh full grace; the periodic check is the backstop for retention sources
 without such a signal. Rechecks use a nonzero interval even when the configured
 grace is zero, avoiding a busy timer loop.

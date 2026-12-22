@@ -4,9 +4,10 @@ import {
   type AdmissionTier,
   ProviderMemoryCapacityError,
 } from "../sdk/providers/provider-memory-budget.mjs";
+import { isPreparingInput } from "./input-preparation.js";
 import type { Process } from "./Process.js";
 
-/** Most idle workers one refused launch may stop. */
+/** Most idle workers one refused launch may stop or wait for. */
 export const MAX_RECLAIMS_PER_LAUNCH = 4;
 /**
  * Waits before each retry after a stop. A host can charge a worker briefly
@@ -15,7 +16,7 @@ export const MAX_RECLAIMS_PER_LAUNCH = 4;
  */
 const RETRY_DELAYS_MS = [0, 300, 900];
 
-/** The worker idle longest, at least `minIdleMs`; never one awaiting input. */
+/** The worker idle longest, at least `minIdleMs`; never one with input. */
 export function longestIdleWorker(
   processes: Iterable<Process>,
   minIdleMs: number,
@@ -26,7 +27,7 @@ export function longestIdleWorker(
 
   for (const process of processes) {
     // Only preempt idle processes, not waiting-input
-    if (process.state.type !== "idle") continue;
+    if (process.state.type !== "idle" || isPreparingInput(process)) continue;
 
     const idleMs = now - process.state.since.getTime();
     if (idleMs >= minIdleMs && idleMs > oldestIdleTime) {
@@ -61,7 +62,7 @@ async function reclaim(process: Process, admissionTier: AdmissionTier) {
     provider: process.provider,
     admissionTier,
   };
-  if (!process.viewerLifecycle.reapNow()) return false;
+  if (!process.viewerLifecycle.reapNow()) return;
   try {
     // Joins the reap's own abort, which settles only on verified shutdown.
     await process.abort();
@@ -74,7 +75,7 @@ async function reclaim(process: Process, admissionTier: AdmissionTier) {
       },
       "An idle worker stopped for memory could not be verified as gone",
     );
-    return false;
+    return;
   }
   getLogger().info(
     { event: "idle_worker_reclaimed", ...context },
@@ -84,50 +85,92 @@ async function reclaim(process: Process, admissionTier: AdmissionTier) {
 }
 
 /**
- * Runs one launch's admission steps, stopping idle workers when a step is
- * refused for memory. The bound covers the whole launch, however many steps
- * it has. An auxiliary launch never stops a session.
- *
- * `step` must refuse before any effect, since it is retried unchanged.
+ * Stops idle workers for launches refused for memory, one at a time for the
+ * whole supervisor. Launches refused together share a stop and try again
+ * before another worker is chosen, so one stop can serve them all.
  */
-export function memoryReclaimingAdmission(options: {
-  processes: ReadonlyMap<string, Process>;
-  admissionTier: AdmissionTier;
-  minIdleMs: number;
-  retryDelaysMs?: readonly number[];
-}): <T>(step: () => T | Promise<T>) => Promise<T> {
-  const { processes, admissionTier, minIdleMs } = options;
-  const retryDelaysMs = options.retryDelaysMs ?? RETRY_DELAYS_MS;
-  let remaining = admissionTier === "auxiliary" ? 0 : MAX_RECLAIMS_PER_LAUNCH;
+export class IdleWorkerReclaimer {
+  private inFlight: Promise<void> | undefined;
+  /** Verified stops so far. */
+  private reclaimed = 0;
 
-  return async (step) => {
-    let refusal: ProviderMemoryCapacityError;
-    try {
-      return await step();
-    } catch (error) {
-      if (!(error instanceof ProviderMemoryCapacityError)) throw error;
-      refusal = error;
-    }
-    while (remaining > 0) {
-      const candidate = longestIdleWorker(
-        [...processes.values()].filter((process) =>
-          isReclaimable(process, minIdleMs),
-        ),
-        minIdleMs,
-      );
-      if (!candidate) break;
-      remaining--;
-      if (!(await reclaim(candidate, admissionTier))) continue;
-      for (const delayMs of retryDelaysMs) {
-        if (delayMs) await delay(delayMs);
-        try {
-          return await step();
-        } catch (error) {
-          if (!(error instanceof ProviderMemoryCapacityError)) throw error;
-          refusal = error;
+  constructor(
+    private readonly options: {
+      processes: ReadonlyMap<string, Process>;
+      minIdleMs: number;
+      retryDelaysMs?: readonly number[];
+    },
+  ) {}
+
+  /**
+   * Runs one launch's admission steps, retrying a step that is refused for
+   * memory. The bound covers the whole launch, however many steps it has. An
+   * auxiliary launch never stops a session or waits for one to stop.
+   *
+   * `step` must refuse before any effect, since it is retried unchanged.
+   * `beforeRetry` runs before each retry, because the caller's authority may
+   * have ended while the launch waited.
+   */
+  admission(launch: {
+    admissionTier: AdmissionTier;
+    beforeRetry?: () => void | Promise<void>;
+  }): <T>(step: () => T | Promise<T>) => Promise<T> {
+    const { admissionTier, beforeRetry } = launch;
+    let remaining = admissionTier === "auxiliary" ? 0 : MAX_RECLAIMS_PER_LAUNCH;
+
+    return async (step) => {
+      let reclaimedBefore = this.reclaimed;
+      let refusal: ProviderMemoryCapacityError;
+      try {
+        return await step();
+      } catch (error) {
+        if (!(error instanceof ProviderMemoryCapacityError)) throw error;
+        refusal = error;
+      }
+      while (remaining > 0) {
+        // Memory freed since the refused step began may already be enough.
+        if (this.inFlight || this.reclaimed === reclaimedBefore) {
+          const stop = this.inFlight ?? this.stopLongestIdle(admissionTier);
+          if (!stop) break;
+          await stop;
+        }
+        remaining--;
+        if (this.reclaimed === reclaimedBefore) continue;
+        for (const delayMs of this.options.retryDelaysMs ?? RETRY_DELAYS_MS) {
+          if (delayMs) await delay(delayMs);
+          await beforeRetry?.();
+          reclaimedBefore = this.reclaimed;
+          try {
+            return await step();
+          } catch (error) {
+            if (!(error instanceof ProviderMemoryCapacityError)) throw error;
+            refusal = error;
+          }
         }
       }
-    }
-    throw refusal;
-  };
+      throw refusal;
+    };
+  }
+
+  private stopLongestIdle(
+    admissionTier: AdmissionTier,
+  ): Promise<void> | undefined {
+    const { processes, minIdleMs } = this.options;
+    const candidate = longestIdleWorker(
+      [...processes.values()].filter((process) =>
+        isReclaimable(process, minIdleMs),
+      ),
+      minIdleMs,
+    );
+    if (!candidate) return undefined;
+    // Settles after the assignment below even if the stop ends at once.
+    this.inFlight = reclaim(candidate, admissionTier)
+      .then((verified) => {
+        if (verified) this.reclaimed++;
+      })
+      .finally(() => {
+        this.inFlight = undefined;
+      });
+    return this.inFlight;
+  }
 }

@@ -1,5 +1,6 @@
 import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs";
 import type { UserMessage } from "../sdk/types.js";
+import { creationProvenanceForHeaders } from "../sessions/creation-provenance.js";
 import type { CreationContext } from "../sessions/SessionCreationStore.js";
 import type { ModelSettings } from "./SessionActivationCoordinator.js";
 
@@ -12,6 +13,19 @@ export function creationAdmissionTier({
 }: CreationContext): AdmissionTier | undefined {
   if (source.kind === "internal") return "auxiliary";
   return source.kind === "request" && source.provenance.surface === "api"
+    ? "automated"
+    : undefined;
+}
+
+/**
+ * Tier of an ordinary route's cold start, decided as for a creation: a request
+ * without a YA client identity came from an agent or script. A client's own
+ * requests leave it to the message.
+ */
+export function requestAdmissionTier(
+  headers: Headers,
+): AdmissionTier | undefined {
+  return creationProvenanceForHeaders(headers).surface === "api"
     ? "automated"
     : undefined;
 }

@@ -29,6 +29,8 @@ type StartWorker = (
   modelSettings?: ModelSettings,
   retryProviderStartupFailure?: boolean,
   requireProviderSessionId?: boolean,
+  /** Rechecked before spawning, however long memory admission waited. */
+  authorizeResume?: () => void | Promise<void>,
 ) => Promise<Process>;
 
 export class RetryableSessionLaunchError extends Error {
@@ -39,6 +41,21 @@ export class RetryableSessionLaunchError extends Error {
     super(`Provider session startup did not settle: ${detail}`);
     this.name = "RetryableSessionLaunchError";
     this.cause = cause;
+  }
+}
+
+/** Marks a failed required start as retryable; a memory refusal keeps its type. */
+export async function settleProviderStart<T>(
+  start: Promise<T>,
+  required: boolean,
+): Promise<T> {
+  try {
+    return await start;
+  } catch (error) {
+    if (required && !(error instanceof ProviderMemoryCapacityError)) {
+      throw new RetryableSessionLaunchError(error);
+    }
+    throw error;
   }
 }
 
@@ -112,6 +129,8 @@ async function startResumeWorker(
     request.permissionMode,
     request.modelSettings,
     request.retryProviderStartupFailure,
+    undefined,
+    authorizeResume,
   );
   if (request.requireProviderSessionId)
     await deps.settleProviderSessionId(process, sessionId);

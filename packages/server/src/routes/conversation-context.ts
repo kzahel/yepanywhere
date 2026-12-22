@@ -5,6 +5,7 @@ import {
   type ConversationContextReceipt,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
+import { whilePreparingInput } from "../supervisor/input-preparation.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 
 function isRequest(value: unknown): value is ConversationContextRequest {
@@ -95,7 +96,11 @@ export function createConversationContextRoutes(deps: {
         entry = {
           payload,
           result: (async (): Promise<ConversationContextReceipt> => {
-            if (await process.appendConversationContext(request.turns)) {
+            if (
+              await whilePreparingInput(process, () =>
+                process.appendConversationContext(request.turns),
+              )
+            ) {
               return { delivery: "native-history" };
             }
             const result = process.queueMessage({

@@ -1,3 +1,4 @@
+import { getLogger } from "../../logging/logger.js";
 import { BOUND_RUNTIME_FEATURE } from "./bound-runtime-identity.mjs";
 
 /**
@@ -17,6 +18,7 @@ export const PROVIDER_HOST_FEATURE = {
   agentApiManagement: "agent-api-management",
   agentApiPeers: "agent-api-peers",
   bootInstructions: "session-boot-instructions-v1",
+  admissionTiers: "admission-tier-v1",
 } as const;
 
 /** Whether a host `status` reply advertises `feature`. */
@@ -43,4 +45,33 @@ export async function assertHostBootSupport(
     throw new Error(
       "Restart the provider host before starting a session with boot instructions",
     );
+}
+
+/**
+ * A provider host outlives server reloads and applies its own memory
+ * admission. One that predates tiers ignores `admissionTier` and refuses by a
+ * fixed share of RAM, which only restarting it changes, so tell the operator.
+ */
+export async function warnOfHostWithoutAdmissionTiers(
+  getStatus: () => Promise<Record<string, unknown>>,
+): Promise<void> {
+  try {
+    if (
+      providerHostHasFeature(
+        await getStatus(),
+        PROVIDER_HOST_FEATURE.admissionTiers,
+      )
+    )
+      return;
+  } catch {
+    // The host went away before answering; the next attach asks again.
+    return;
+  }
+  getLogger().warn(
+    {
+      event: "provider_host_lacks_admission_tiers",
+      feature: PROVIDER_HOST_FEATURE.admissionTiers,
+    },
+    "The running provider host predates tiered memory admission and still caps providers at half of memory. Restart the provider host to apply the new limits",
+  );
 }

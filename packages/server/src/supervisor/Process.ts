@@ -117,6 +117,7 @@ import {
   type LivenessProbeResult,
   type LivenessProcessState,
 } from "./liveness.js";
+import { isPreparingInput } from "./input-preparation.js";
 import { type LocalNotice, buildLocalNoticeMessage } from "./local-notice.js";
 import {
   buildAskUserQuestionPrompt,
@@ -1059,6 +1060,7 @@ export class Process {
       getLiveDeltaSubscriberCount: () => this.liveDeltaSubscriberCount,
       getRuntimeUnviewedSince: options.getRuntimeUnviewedSinceFn,
       setRuntimeViewerPresence: options.setRuntimeViewerPresenceFn,
+      isPreparingInput: () => isPreparingInput(this),
       onIdleReap: () => this.handleIdleReap(),
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
@@ -4780,14 +4782,12 @@ export class Process {
       // A provider may own descendants in the same process group after its
       // leader exits. When it exposes stronger liveness, let its shutdown
       // promise finish and require that group-level check to agree.
-      const providerAliveAfterPidExit = this._isProcessAlive?.();
-      if (
-        providerAliveAfterPidExit !== undefined &&
-        providerAliveAfterPidExit
-      ) {
+      // Only then does the group's own TERM/KILL ladder start, so it gets the
+      // whole budget again.
+      if (this._isProcessAlive?.()) {
         const abortOutcome = await waitUntilAbortDeadline(
           providerAbortOutcome,
-          deadline,
+          Date.now() + PROCESS_ABORT_TIMEOUT_MS,
           `Timed out waiting for provider process group ${pid} to stop`,
         );
         if (!abortOutcome.ok) throw abortOutcome.error;

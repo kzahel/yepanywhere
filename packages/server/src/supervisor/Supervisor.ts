@@ -3,6 +3,7 @@ import {
   processWorkerLaunchQueue,
   RetryableSessionLaunchError,
   resumeColdWorker,
+  settleProviderStart,
 } from "./session-worker-launches.js";
 import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
@@ -27,11 +28,12 @@ import {
   RouterRefusedBeforeProvider,
   RouterUnavailable,
 } from "../services/AgentAuthRouter.js";
-import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import {
+  IdleWorkerReclaimer,
   longestIdleWorker,
-  memoryReclaimingAdmission,
 } from "./idle-worker-reclaim.js";
+import { whilePreparingInput } from "./input-preparation.js";
+import { queueProcessMessage } from "./queue-process-message.js";
 import {
   creationAdmissionTier,
   launchAdmissionTier,
@@ -156,11 +158,7 @@ import type {
   RecoveredSessionLaunchSettings,
 } from "../sessions/types.js";
 import type { ResumeExemptionResult } from "../sessions/resume-exemption.js";
-import {
-  normalizeSlashCommandName,
-  parseSlashCommandSubmission,
-} from "../sdk/slashCommandEmulation.js";
-import { dispatchProviderCommand } from "./provider-command.js";
+import { normalizeSlashCommandName } from "../sdk/slashCommandEmulation.js";
 import type { PermissionMode, SDKMessage, UserMessage } from "../sdk/types.js";
 import type {
   EventBus,
@@ -722,6 +720,7 @@ export class Supervisor {
   private eventBus?: EventBus;
   private maxWorkers: number;
   private idlePreemptThresholdMs: number;
+  private readonly idleReclaimer: IdleWorkerReclaimer;
   private workerQueue: WorkerQueue;
   private pendingCreationStarts = 0;
   private onProcessInventoryChanged?: () => void;
@@ -833,6 +832,10 @@ export class Supervisor {
     this.maxWorkers = options.maxWorkers ?? 0; // 0 = unlimited
     this.idlePreemptThresholdMs =
       options.idlePreemptThresholdMs ?? DEFAULT_IDLE_PREEMPT_THRESHOLD_MS;
+    this.idleReclaimer = new IdleWorkerReclaimer({
+      processes: this.processes,
+      minIdleMs: this.idlePreemptThresholdMs,
+    });
     this.workerQueue = new WorkerQueue({
       eventBus: options.eventBus,
       maxQueueSize: options.maxQueueSize,
@@ -1892,20 +1895,6 @@ export class Supervisor {
     return { objective: goal.goalObjective, status: "paused" };
   }
 
-  private async settleProviderStart<T>(
-    start: Promise<T>,
-    required: boolean,
-  ): Promise<T> {
-    try {
-      return await start;
-    } catch (error) {
-      if (required && !(error instanceof ProviderMemoryCapacityError)) {
-        throw new RetryableSessionLaunchError(error);
-      }
-      throw error;
-    }
-  }
-
   private async settleProviderSessionId(
     process: Process,
     expectedPublicSessionId?: string,
@@ -1949,36 +1938,6 @@ export class Supervisor {
     }
   }
 
-  private async queueProcessMessage(
-    process: Process,
-    message: UserMessage,
-    options?: { allowSteer?: boolean },
-  ): Promise<ReturnType<Process["queueMessage"]>> {
-    // Record delivery intent before slash-command discovery or any other
-    // awaited preparation. Speculative idle work must yield as soon as input
-    // arrives, even while the process still reports `idle`.
-    process.noteInputIntent();
-    if (message.queuedCompact || process.queuedCompactionBlocksInput)
-      return process.deferMessage(message);
-    await process.primeSupportedCommandsForMessage(message);
-    const command = parseSlashCommandSubmission(message.text);
-    if (command) {
-      const result = await dispatchProviderCommand(
-        process,
-        command,
-        message.tempId,
-        this.sessionMetadataService,
-      );
-      if (result.handled)
-        return result.error
-          ? { success: false, error: result.error }
-          : { success: true };
-    }
-    return process.queueMessage(message, {
-      allowSteer: options?.allowSteer,
-    });
-  }
-
   private async queueInitialProcessMessage(
     process: Process,
     message: UserMessage,
@@ -1990,9 +1949,12 @@ export class Supervisor {
       const result =
         admittedInitialInput || message.metadata?.apiSubmissionId
           ? process.queueMessage(message, { allowSteer: false })
-          : await this.queueProcessMessage(process, message, {
-              allowSteer: false,
-            });
+          : await queueProcessMessage(
+              process,
+              message,
+              this.sessionMetadataService,
+              { allowSteer: false },
+            );
       if (!result.success) {
         throw new SessionMessageRejectedError(
           result.error ?? "Failed to queue initial message",
@@ -2489,9 +2451,12 @@ export class Supervisor {
     try {
       const message = this.postCompactAction(process);
       if (!message) return;
-      const queued = await this.queueProcessMessage(process, message, {
-        allowSteer: false,
-      });
+      const queued = await queueProcessMessage(
+        process,
+        message,
+        this.sessionMetadataService,
+        { allowSteer: false },
+      );
       if (!queued.success) {
         getLogger().info(
           {
@@ -2535,12 +2500,11 @@ export class Supervisor {
       });
     }
 
-    const queued = await this.queueProcessMessage(
+    const queued = await queueProcessMessage(
       params.process,
       params.message,
-      {
-        allowSteer: false,
-      },
+      this.sessionMetadataService,
+      { allowSteer: false },
     );
     if (!queued.success) {
       throw new Error(queued.error ?? "Failed to queue message after compact");
@@ -2694,6 +2658,7 @@ export class Supervisor {
     requireProviderSessionId = false,
     managedLaunch?: ManagedProviderLaunch,
     retainedRuntimeOnly = false,
+    authorizeResume?: () => void | Promise<void>,
   ): Promise<Process> {
     if (
       !resumeSessionId &&
@@ -2829,13 +2794,16 @@ export class Supervisor {
           : error;
       });
     let startedProviderAbort: (() => void | Promise<void>) | undefined;
-    let releaseMemory: (() => void) | undefined;
+    let releaseMemory: ((started?: boolean) => void) | undefined;
     try {
       const admissionTier = launchAdmissionTier(modelSettings, message);
-      const admit = memoryReclaimingAdmission({
-        processes: this.processes,
+      const authorize = async () => {
+        await managedLaunch?.authorize();
+        await authorizeResume?.();
+      };
+      const admit = this.idleReclaimer.admission({
         admissionTier,
-        minIdleMs: this.idlePreemptThresholdMs,
+        beforeRetry: authorize,
       });
       releaseMemory = await admit(() =>
         reserveLocalMemory(this.processes, activeProvider, admissionTier),
@@ -2853,7 +2821,7 @@ export class Supervisor {
         managedIdentity?.sessionId,
         retainedOnly,
       );
-      await managedLaunch?.authorize();
+      await authorize();
       resume?.identity?.assertInputAdmission();
       if (message) managedIdentity?.assertInputAdmission();
       const startOptions: StartSessionOptions = {
@@ -2937,7 +2905,7 @@ export class Supervisor {
           );
         },
       };
-      const result = await this.settleProviderStart(
+      const result = await settleProviderStart(
         admit(() => activeProvider.startSession(startOptions)),
         retryProviderStartupFailure || requireProviderSessionId,
       );
@@ -3115,11 +3083,20 @@ export class Supervisor {
       }
       throw error;
     } finally {
-      releaseMemory?.();
+      releaseMemory?.(startedProviderAbort !== undefined);
     }
   }
 
-  async resumeSession(
+  /** A live process is held from idle teardown until this input reaches it. */
+  resumeSession(
+    ...args: Parameters<Supervisor["resumeOrDeliver"]>
+  ): Promise<Process | QueuedResponse | QueueFullResponse> {
+    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
+      this.resumeOrDeliver(...args),
+    );
+  }
+
+  private async resumeOrDeliver(
     sessionId: string,
     requestedProjectPath: string,
     message: UserMessage,
@@ -3305,9 +3282,10 @@ export class Supervisor {
               return existingProcess;
             }
 
-            const result = await this.queueProcessMessage(
+            const result = await queueProcessMessage(
               existingProcess,
               message,
+              this.sessionMetadataService,
             );
             if (result.success) {
               if (launchOptions?.requireProviderSessionId) {
@@ -4542,7 +4520,15 @@ export class Supervisor {
    *
    * @returns The process (possibly new), or an error object
    */
-  async queueMessageToSession(
+  queueMessageToSession(
+    ...args: Parameters<Supervisor["configureAndQueue"]>
+  ): ReturnType<Supervisor["configureAndQueue"]> {
+    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
+      this.configureAndQueue(...args),
+    );
+  }
+
+  private async configureAndQueue(
     sessionId: string,
     projectPath: string,
     message: UserMessage,
@@ -4774,7 +4760,11 @@ export class Supervisor {
         requestedCompactSettings.forceYaOrchestratedCompaction,
     });
 
-    const result = await this.queueProcessMessage(process, message);
+    const result = await queueProcessMessage(
+      process,
+      message,
+      this.sessionMetadataService,
+    );
     if (result.success) {
       return { success: true, process, restarted: false };
     }
@@ -5463,8 +5453,10 @@ export class Supervisor {
       if (message.mode) {
         result.setPermissionMode(message.mode);
       }
-      await result.primeSupportedCommandsForMessage(message);
-      const queued = result.deferMessage(message, { promoteIfReady: false });
+      const queued = await whilePreparingInput(result, async () => {
+        await result.primeSupportedCommandsForMessage(message);
+        return result.deferMessage(message, { promoteIfReady: false });
+      });
       if (!queued.success) {
         log.warn(
           {
@@ -6555,6 +6547,7 @@ export class Supervisor {
     modelSettings?: ModelSettings,
     retryProviderStartupFailure = false,
     requireProviderSessionId = false,
+    authorizeResume?: () => void | Promise<void>,
   ): Promise<Process> {
     const resolved = resumeSessionId
       ? await this.activationCoordinator.resolveColdLaunchSettings(
@@ -6601,6 +6594,8 @@ export class Supervisor {
       retryProviderStartupFailure,
       requireProviderSessionId,
       managed,
+      undefined,
+      authorizeResume,
     );
   }
 

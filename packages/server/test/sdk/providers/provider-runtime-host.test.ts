@@ -68,6 +68,9 @@ import {
 } from "../../../src/sdk/providers/provider-runtime-host.js";
 import { isProviderHostDegraded } from "../../../src/sdk/providers/provider-host-status.js";
 import { CoreApi, CoreApiError } from "../../../src/core-api/service.js";
+import { getLogger } from "../../../src/logging/logger.js";
+import { ProviderMemoryBudget } from "../../../src/sdk/providers/provider-memory-budget.mjs";
+import { controlledProvider } from "../../support/scripted-provider.js";
 
 const temporaryPaths: string[] = [];
 const fixtureWorker = join(
@@ -86,6 +89,7 @@ const expectedProviderHostIdentity = createProviderHostSourceIdentity({
   workerPath: fixtureWorker,
 });
 
+const GiB = 2 ** 30;
 const nativeHostSupported =
   process.platform === "linux" || process.platform === "darwin";
 const runtimeTmpDir = process.platform === "darwin" ? "/tmp" : tmpdir();
@@ -575,7 +579,189 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       { admissionTier: "auxiliary" },
       { admissionTier: undefined },
     ]);
+
+    // The new host then treats such a launch as a person's.
+    host.memoryBudget = new ProviderMemoryBudget({
+      limit: "",
+      readHost: () => ({ total: 96 * GiB, available: GiB }),
+    });
+    await expect(
+      host.launch({
+        generation: "server",
+        providerName: "claude",
+        projectPath: runtimeRoot,
+      }),
+    ).rejects.toMatchObject({
+      outcome: "capacity_unavailable",
+      message: expect.stringContaining("interactive launches keep 1024 MiB"),
+    });
   });
+
+  it("holds a launch's reservation until its provider starts or its startup ends", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-reserve-"));
+    temporaryPaths.push(runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_ROOT", runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_MODE", "hold-ready");
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: join(runtimeRoot, "host.sock"),
+      token: "test",
+      workerPath: join(
+        dirname(fixtureWorker),
+        "negotiating-provider-runtime-worker.mjs",
+      ),
+    });
+    let now = 0;
+    host.memoryBudget = new ProviderMemoryBudget({
+      limit: "",
+      // Stale throughout: room above the helper floor for one start, not two.
+      readHost: () => ({ total: 96 * GiB, available: 6.9 * GiB }),
+      now: () => now,
+    });
+    await host.start();
+    const launch = () =>
+      host.launch({
+        auxiliaryOwned: true,
+        providerName: "claude",
+        projectPath: runtimeRoot,
+      });
+    const refused = { outcome: "capacity_unavailable" };
+    try {
+      const failing = expect(launch()).rejects.toThrow("exited before ready");
+      await waitUntil(() => existsSync(join(runtimeRoot, "effects")));
+      // The worker runs and has its input, but its provider has not started.
+      await expect(launch()).rejects.toMatchObject(refused);
+      const [entry] = host.runtimes.values();
+      await host.terminateRuntime(entry.runtimeId, "startup cancelled");
+      await failing;
+
+      await rm(join(runtimeRoot, "effects"));
+      const starting = launch();
+      await waitUntil(() => existsSync(join(runtimeRoot, "effects")));
+      await expect(launch()).rejects.toMatchObject(refused);
+      await writeFile(join(runtimeRoot, "ready"), "");
+      await starting;
+      // Started, but no reading taken by now can show what it allocates.
+      await expect(launch()).rejects.toMatchObject(refused);
+      now += 2_000;
+      await launch();
+    } finally {
+      await host.shutdown("reservation test complete");
+    }
+  });
+
+  it("does not verify a stop while the host reports a surviving provider group", async () => {
+    const root = await mkdtemp(join(runtimeTmpDir, "ya-survivor-"));
+    temporaryPaths.push(root);
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let survives = true;
+    const host = new ProviderRuntimeHost({
+      runtimeDir: root,
+      controlSocketPath: join(root, "host.sock"),
+      token: "survivor",
+      workerPath: fixtureWorker,
+      terminateGroup: async () => {
+        // Report only after the worker's socket has had time to close.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (survives) throw new Error("group survived");
+      },
+    });
+    await host.start();
+    process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+    process.env.YEP_PROVIDER_RUNTIME_TOKEN = "survivor";
+    process.env.YEP_SERVER_GENERATION = "survivor";
+    const supervisor = new Supervisor({
+      provider: Object.assign(
+        controlledProvider({
+          startSession: (options) =>
+            startHostedProviderSession("claude", options, {}),
+        }),
+        { runtimeOwner: "host" as const },
+      ),
+    });
+    try {
+      expect(await initializeProviderRuntimeHost()).toBe(true);
+      const session = await supervisor.reactivateSession(root, "survivor");
+      await expect(
+        session.terminateAndWait("idle worker reclaimed"),
+      ).rejects.toThrow("survived cleanup");
+      expect(processGroupAlive(session.pid!)).toBe(false);
+      expect(session.isProcessAlive).toBe(true);
+      expect(session.hasUnverifiedProviderOwnership).toBe(true);
+      expect(host.runtimes.size).toBe(1);
+      await expect(
+        supervisor.reactivateSession(root, "survivor"),
+      ).rejects.toThrow(/teardown/);
+
+      // Only the host's own confirmation verifies the stop.
+      survives = false;
+      expect(await session.abort()).toMatchObject({ verifiedStopped: true });
+      expect(session.hasUnverifiedProviderOwnership).toBe(false);
+      expect(host.runtimes.size).toBe(0);
+    } finally {
+      survives = false;
+      await supervisor.stopBackgroundTasks();
+      await host.shutdown("survivor test complete");
+    }
+  });
+
+  it.each(["old", "new"])(
+    "attaches to an %s host and warns only when it lacks admission tiers",
+    async (age) => {
+      const root = await mkdtemp(join(runtimeTmpDir, "ya-tier-host-"));
+      temporaryPaths.push(root);
+      const warn = vi
+        .spyOn(getLogger(), "warn")
+        .mockImplementation(() => undefined);
+      const host = new ProviderRuntimeHost({
+        runtimeDir: root,
+        controlSocketPath: join(root, "host.sock"),
+        token: "tier-host",
+        workerPath: fixtureWorker,
+      });
+      const handle = host.handleRequest.bind(host);
+      const operations: unknown[] = [];
+      vi.spyOn(host, "handleRequest").mockImplementation(
+        async (request: Record<string, unknown>, owner: unknown) => {
+          const result = await handle(request, owner);
+          operations.push(request.op);
+          return age === "old" && request.op === "status"
+            ? {
+                ...result,
+                features: result.features.filter(
+                  (feature: string) => feature !== "admission-tier-v1",
+                ),
+              }
+            : result;
+        },
+      );
+      await host.start();
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+      process.env.YEP_PROVIDER_RUNTIME_TOKEN = "tier-host";
+      process.env.YEP_SERVER_GENERATION = "tier-host";
+      try {
+        expect(await initializeProviderRuntimeHost()).toBe(true);
+        // Launches still work on either; the old host ignores their tier.
+        const session = await startHostedProviderSession(
+          "claude",
+          { cwd: root, admissionTier: "automated" },
+          {},
+        );
+        await session.abort();
+        await waitUntil(() => operations.includes("status"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(
+          warn.mock.calls.filter(
+            ([fields]) =>
+              (fields as { event?: string }).event ===
+              "provider_host_lacks_admission_tiers",
+          ),
+        ).toHaveLength(age === "old" ? 1 : 0);
+      } finally {
+        await host.shutdown("tier host test complete");
+      }
+    },
+  );
 
   it("does not bootstrap or report degradation when explicitly disabled", async () => {
     const runtimeRoot = await mkdtemp(
@@ -653,6 +839,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           "session-creation-sandbox-v1",
           "session-boot-instructions-v1",
           "session-native-binding-v1",
+          "admission-tier-v1",
           "runtime-control",
           "session-turn",
           "session-turn-await",

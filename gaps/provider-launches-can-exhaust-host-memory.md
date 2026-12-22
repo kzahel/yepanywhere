@@ -30,8 +30,8 @@ What remains:
   is refused.
 - A YA server reclaims only its own workers. Detached and headless workers in
   the provider host wait for their own deadlines.
-- Short-lived summary helpers for recaps and fork summaries start their CLI
-  outside memory admission.
+- Short-lived helpers start outside memory admission: the CLI behind recap and
+  fork summaries, and the Codex app-server that performs a transcript fork.
 - A continuously updated capacity snapshot would allow authorized agents to
   resume dispatch when memory becomes available.
 

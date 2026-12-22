@@ -173,6 +173,11 @@ the new transition. Unsupported
 new launches never upgrade or restart incumbent workers. A request timeout or
 cleanup failure is not evidence that native effects were absent.
 
+A host advertises `admission-tier-v1` when it applies
+[tiered memory admission](provider-memory-admission.md#provider-hosts-from-before-tiers).
+No launch requires it; a server that attaches to a host without it logs a
+warning that the host needs a restart.
+
 Existing native continuations separately negotiate `session-native-binding-v1`
 and worker protocol 3. The exact YA id/scoped native binding must match at
 launch, claim, attach and release; it carries no new-creation authority. A

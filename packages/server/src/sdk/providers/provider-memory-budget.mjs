@@ -8,6 +8,14 @@ import { promisify } from "node:util";
 const MiB = 2 ** 20;
 const exec = promisify(execFile);
 const SNAPSHOT_MS = 1_000;
+/**
+ * How long a started provider's estimate still counts against headroom. A
+ * reading shared by this request can be SNAPSHOT_MS old and take as long to
+ * read, and a provider that just reported ready is still allocating.
+ */
+const SETTLE_MS = 2 * SNAPSHOT_MS;
+/** Outlives every bounded sample, so no check can miss a release. */
+const RELEASED_RETENTION_MS = 30_000;
 /** Memory left available after a launch: the cap, or the share if smaller. */
 const TIER_HEADROOM = new Map([
   ["interactive", { cap: 1024 * MiB, share: 16 }],
@@ -218,7 +226,8 @@ function providerTrees(roots, rows) {
     groups.get(row.group).push(row);
   }
   const counted = new Set();
-  return roots.map(({ provider, pid, processGroupIds = [] }) => {
+  return roots.map((owner) => {
+    const { provider, pid, processGroupIds = [] } = owner;
     const pending = [...(children.get(pid) ?? [])];
     const root = byPid.get(pid);
     if (root) pending.push(root);
@@ -232,7 +241,7 @@ function providerTrees(roots, rows) {
       tree.push(row);
       pending.push(...(children.get(row.pid) ?? []));
     }
-    return { provider, rows: tree };
+    return { provider, startupReserved: owner.startupReserved, rows: tree };
   });
 }
 
@@ -252,12 +261,14 @@ export function admissionHeadroom(total, admissionTier) {
 }
 
 export class ProviderMemoryBudget {
-  #reserved = 0;
+  /** Startup estimates; `releasedAt` is set once the provider has started. */
+  #reservations = new Set();
   /** Operator budget in bytes; undefined gates on system headroom alone. */
   #budget;
   #readHost;
   #readProcesses;
   #readProportionalBytes;
+  #now;
   /** Keyed by snapshot row, so launches sharing a snapshot share the reads. */
   #proportional = new WeakMap();
 
@@ -266,6 +277,7 @@ export class ProviderMemoryBudget {
     readHost = hostMemory,
     readProcesses = processMemory,
     readProportionalBytes = linuxProportionalBytes,
+    now = () => performance.now(),
   } = {}) {
     const value = limit?.trim();
     if (
@@ -277,6 +289,21 @@ export class ProviderMemoryBudget {
     this.#readHost = readHost;
     this.#readProcesses = cachedSample(readProcesses, () => []);
     this.#readProportionalBytes = readProportionalBytes;
+    this.#now = now;
+  }
+
+  /** Estimates of providers still starting, and of those just started. */
+  #outstanding(requestedAt) {
+    let starting = 0;
+    let settling = 0;
+    for (const entry of this.#reservations) {
+      if (entry.releasedAt === undefined) starting += entry.bytes;
+      else if (requestedAt < entry.releasedAt + SETTLE_MS)
+        settling += entry.bytes;
+      else if (requestedAt >= entry.releasedAt + RELEASED_RETENTION_MS)
+        this.#reservations.delete(entry);
+    }
+    return { starting, settling };
   }
 
   async #sampleTrees(readRoots) {
@@ -304,6 +331,7 @@ export class ProviderMemoryBudget {
   async reserve(provider, readRoots, { admissionTier = "interactive" } = {}) {
     if (this.#budget === 0) return () => {};
     const limited = this.#budget !== undefined;
+    const requestedAt = this.#now();
     const [{ total, available }, sample] = await Promise.all([
       this.#readHost(),
       limited ? this.#sampleTrees(readRoots) : undefined,
@@ -311,7 +339,8 @@ export class ProviderMemoryBudget {
     // No await from here to the reservation: roots registered during the
     // samples and competing reservations must both be visible to this check.
     const reservation = startupBytes(provider);
-    const pending = this.#reserved + reservation;
+    const { starting, settling } = this.#outstanding(requestedAt);
+    const pending = starting + reservation;
     const headroom = admissionHeadroom(total, admissionTier);
     if (sample) {
       const budget = Math.min(total, this.#budget);
@@ -321,26 +350,26 @@ export class ProviderMemoryBudget {
           (sum, row) => sum + (sample.bytes.get(row.pid) ?? row.bytes),
           0,
         );
-        live += Math.max(
-          measured,
-          tree.provider ? startupBytes(tree.provider) : 0,
-        );
+        const estimate = tree.provider ? startupBytes(tree.provider) : 0;
+        live +=
+          Math.max(measured, estimate) - (tree.startupReserved ? estimate : 0);
       }
       if (live + pending > budget)
         throw new ProviderMemoryCapacityError(
           `Provider launch refused for provider budget (live estimate ${Math.ceil(live / MiB)} MiB, reserved with request ${Math.ceil(pending / MiB)} MiB, budget ${Math.floor(budget / MiB)} MiB)`,
         );
     }
-    if (available - pending < headroom)
+    const claimed = pending + settling;
+    if (available - claimed < headroom)
       throw new ProviderMemoryCapacityError(
-        `Provider launch refused for system headroom (available ${Math.floor(available / MiB)} MiB, reserved with request ${Math.ceil(pending / MiB)} MiB, ${admissionTier} launches keep ${Math.ceil(headroom / MiB)} MiB available)`,
+        `Provider launch refused for system headroom (available ${Math.floor(available / MiB)} MiB, reserved with request ${Math.ceil(claimed / MiB)} MiB, ${admissionTier} launches keep ${Math.ceil(headroom / MiB)} MiB available)`,
       );
-    this.#reserved += reservation;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.#reserved -= reservation;
+    const entry = { bytes: reservation, releasedAt: undefined };
+    this.#reservations.add(entry);
+    return (started = true) => {
+      if (entry.releasedAt !== undefined) return;
+      entry.releasedAt = this.#now();
+      if (!started) this.#reservations.delete(entry);
     };
   }
 }

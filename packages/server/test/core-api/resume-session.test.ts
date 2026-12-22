@@ -94,6 +94,8 @@ async function setup(
     beforeProviderStart?: (
       options: StartSessionOptions,
     ) => void | Promise<void>;
+    idlePreemptThresholdMs?: number;
+    onProviderStop?: () => void;
   } = {},
 ) {
   const providerName = options.provider ?? "claude";
@@ -133,7 +135,10 @@ async function setup(
     return {
       queue,
       iterator: native.iterator,
-      abort: async () => native.finish(),
+      abort: async () => {
+        options.onProviderStop?.();
+        native.finish();
+      },
     };
   });
   const provider = Object.assign(controlledProvider({ startSession }), {
@@ -148,7 +153,7 @@ async function setup(
     provider,
     sessionMetadataService: metadata,
     maxWorkers: options.maxWorkers,
-    idlePreemptThresholdMs: 60_000,
+    idlePreemptThresholdMs: options.idlePreemptThresholdMs ?? 60_000,
     agentAuthRouter: options.router,
   });
   const db = openSqliteOrThrow(":memory:");
@@ -1057,6 +1062,59 @@ it("fails a queued peer resume and removes its attachments if the grant is revok
     );
     expect(await readdir(directory)).toEqual([]);
     expect(f.startSession).toHaveBeenCalledOnce();
+  } finally {
+    auth.release();
+    peers.close();
+  }
+});
+
+it("does not start a refused resume whose grant ended while memory was reclaimed", async () => {
+  const token = "reclaimed-peer-resume".repeat(2);
+  let revoke = () => {};
+  const f = await setup({
+    idlePreemptThresholdMs: 0,
+    onProviderStop: () => revoke(),
+    beforeProviderStart: (launch) => {
+      if (launch.resumeSessionId === sessionId)
+        throw new ProviderMemoryCapacityError();
+    },
+  });
+  const idle = await f.supervisor.reactivateSession(f.projectPath, "idle");
+  await vi.waitFor(() =>
+    expect(
+      idle.viewerLifecycle.reapEligibleSince()?.getTime() ?? Infinity,
+    ).toBeLessThan(Date.now()),
+  );
+  const grant = fixturePeerGrant(
+    "peer",
+    token,
+    [f.projectId],
+    ["session", "resumeSession", "receipt"],
+  );
+  const peers = new PeerDirectory([grant]);
+  const auth = peers.authenticate(token, {
+    sessionId: "peer-parent",
+    launchId: "peer-launch",
+  });
+  revoke = () => {
+    auth.release();
+    peers.revoke(grant.id);
+  };
+  try {
+    f.authenticate(auth.principal);
+    const admitted = await f.submit("reclaimed-peer-resume");
+    await f.commands.idle();
+    f.authenticate(SUPERUSER);
+    expect(await f.receipt(admitted.id)).toMatchObject({
+      state: "failed",
+      failure: { code: "unauthorized" },
+    });
+    // The idle worker stopped, but the refused start was never repeated.
+    expect(idle.isTerminated || !f.supervisor.getProcess(idle.id)).toBe(true);
+    expect(f.startSession.mock.calls.map(([o]) => o.resumeSessionId)).toEqual([
+      "idle",
+      sessionId,
+    ]);
   } finally {
     auth.release();
     peers.close();

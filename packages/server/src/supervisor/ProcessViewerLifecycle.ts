@@ -32,6 +32,7 @@ export interface ProcessViewerLifecycleOptions {
   getLiveDeltaSubscriberCount: () => number;
   getRuntimeUnviewedSince?: () => Date | undefined;
   setRuntimeViewerPresence?: (hasViewers: boolean) => void | Promise<void>;
+  isPreparingInput?: () => boolean;
   onIdleReap: () => void;
 }
 
@@ -279,6 +280,7 @@ export class ProcessViewerLifecycle {
       this.options.shouldRetainIdleProcess?.(this.options.getSessionId()) ===
         true ||
       this.options.hasPromptCacheKeepaliveLease() ||
+      this.options.isPreparingInput?.() ||
       this.options.getProviderRetention().retained
     ) {
       return false;

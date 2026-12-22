@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.env.YA_LAUNCH_PROBE_ROOT;
@@ -20,4 +20,6 @@ else if (mode !== "old") {
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 writeFileSync(join(root, "effects"), input);
+while (mode === "hold-ready" && !existsSync(join(root, "ready")))
+  await new Promise((resolve) => setTimeout(resolve, 10));
 process.send({ type: "ready", metadata: { queueDepth: 0 } });

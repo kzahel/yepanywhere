@@ -200,9 +200,64 @@ describe("provider memory budget", () => {
       await expect(budget.reserve("claude", empty)).rejects.toThrow(
         /system headroom/,
       );
-      release();
+      release(false);
       await budget.reserve("claude", empty);
     });
+
+    it("keeps a started provider's estimate until readings can show its memory", async () => {
+      let now = 0;
+      const reads = [Promise.resolve(), Promise.resolve()];
+      const slow = Promise.withResolvers<void>();
+      const budget = new ProviderMemoryBudget({
+        limit: "",
+        // A reading that never changes, as if taken before the start.
+        readHost: async () => {
+          await reads.shift();
+          return { total: 96 * GiB, available: 1.9 * GiB };
+        },
+        now: () => now,
+      });
+      const release = await budget.reserve("claude", empty);
+      await expect(budget.reserve("claude", empty)).rejects.toThrow(
+        /system headroom/,
+      );
+      // This request began before the release and answers long after it.
+      reads.push(slow.promise);
+      const earlier = budget.reserve("claude", empty);
+      now = 10_000;
+      release();
+      now = 11_999;
+      await expect(budget.reserve("claude", empty)).rejects.toThrow(
+        /system headroom/,
+      );
+      now = 12_000;
+      (await budget.reserve("claude", empty))(false);
+      slow.resolve();
+      await expect(earlier).rejects.toThrow(/system headroom/);
+    });
+  });
+
+  it("charges a root whose reservation is still held only once", async () => {
+    const root = { provider: "claude", pid: 10, startupReserved: true };
+    const budget = new ProviderMemoryBudget({
+      limit: "1024",
+      readHost: ample,
+      readProportionalBytes: residentOnly,
+      readProcesses: async () => [
+        { pid: 10, parent: 1, group: 10, bytes: 600 * MiB },
+      ],
+    });
+    const release = await budget.reserve("claude", empty);
+    // 512 reserved and 88 beyond it, so 384 more fits and 512 does not.
+    (await budget.reserve("codex", () => [root]))(false);
+    await expect(budget.reserve("claude", () => [root])).rejects.toThrow(
+      /live estimate 88 MiB, reserved with request 1024 MiB/,
+    );
+    release();
+    root.startupReserved = false;
+    await expect(budget.reserve("claude", () => [root])).rejects.toThrow(
+      /live estimate 600 MiB, reserved with request 512 MiB/,
+    );
   });
 
   it("applies tier headroom under an operator budget, and neither at zero", async () => {

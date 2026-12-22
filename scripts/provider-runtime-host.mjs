@@ -59,6 +59,8 @@ const PI_CREATION_FEATURE = "session-creation-pi-v1";
 const ADAPTERS_CREATION_FEATURE = "session-creation-adapters-v1";
 const SANDBOX_CREATION_FEATURE = "session-creation-sandbox-v1";
 const BOOT_INSTRUCTIONS_FEATURE = "session-boot-instructions-v1";
+/** Admits by system headroom per `admissionTier`, not by a share of RAM. */
+const ADMISSION_TIER_FEATURE = "admission-tier-v1";
 const MAX_CONTROL_REQUEST_BYTES = 1024 * 1024;
 const COOPERATIVE_STOP_MS = 5_000;
 const TERM_GRACE_MS = 1_500;
@@ -536,6 +538,7 @@ export class ProviderRuntimeHost {
             SANDBOX_CREATION_FEATURE,
             BOOT_INSTRUCTIONS_FEATURE,
             BOUND_RUNTIME_FEATURE,
+            ADMISSION_TIER_FEATURE,
             "runtime-control",
             "session-turn",
             "session-turn-await",
@@ -1084,7 +1087,7 @@ export class ProviderRuntimeHost {
       runtimeConfig: request.runtimeConfig ?? {},
     });
 
-    const releaseMemory = await this.memoryBudget.reserve(
+    const releaseReservation = await this.memoryBudget.reserve(
       providerName,
       () => {
         const roots = Array.from(this.runtimes.values(), (entry) => ({
@@ -1094,6 +1097,7 @@ export class ProviderRuntimeHost {
             entry.processGroupId,
             ...entry.providerProcessGroups.keys(),
           ],
+          startupReserved: entry.startupReserved,
         }));
         if (this.retainedProcessGroups.size)
           roots.push({
@@ -1104,6 +1108,12 @@ export class ProviderRuntimeHost {
       { admissionTier: auxiliaryOwned ? "auxiliary" : admissionTier },
     );
     let child, entry;
+    // Held until the provider has started or its startup is cleaned up: until
+    // then its memory is a promise that no headroom reading can show.
+    const releaseMemory = (started) => {
+      if (entry) entry.startupReserved = false;
+      releaseReservation(started);
+    };
     try {
       if (
         this.shuttingDown ||
@@ -1156,6 +1166,7 @@ export class ProviderRuntimeHost {
         providerProcessGroups: new Map(),
         child,
         state: "starting",
+        startupReserved: true,
         attachedServerGeneration: generation,
         auxiliaryOwned,
         controllerAttached: false,
@@ -1189,8 +1200,9 @@ export class ProviderRuntimeHost {
       };
       this.runtimes.set(runtimeId, entry);
       if (sessionId) this.runtimeIdsBySessionId.set(sessionId, runtimeId);
-    } finally {
-      releaseMemory();
+    } catch (error) {
+      releaseMemory(false);
+      throw error;
     }
     this.notifyWrapper({
       type: "runtimeLaunched",
@@ -1232,6 +1244,7 @@ export class ProviderRuntimeHost {
         runtimeId,
         "provider host descriptor publication failed",
       ).catch(() => {});
+      releaseMemory(false);
       throw error;
     }
 
@@ -1316,6 +1329,7 @@ export class ProviderRuntimeHost {
       child.stdin.on("error", (error) => finish(() => reject(error)));
     });
 
+    let started = false;
     try {
       // Older workers ignore unknown launch JSON. Keep all launch input withheld
       // until positive pre-start support; legacy starts retain immediate stdin.
@@ -1376,10 +1390,13 @@ export class ProviderRuntimeHost {
           providerSessionId: entry.providerSessionId,
         });
       }
+      started = true;
       return returnEntry ? entry : publicRuntimeEntry(entry);
     } catch (error) {
       await this.terminateRuntime(runtimeId, "launch failure").catch(() => {});
       throw error;
+    } finally {
+      releaseMemory(started);
     }
   }
 
@@ -2068,6 +2085,7 @@ async function main() {
           SANDBOX_CREATION_FEATURE,
           BOOT_INSTRUCTIONS_FEATURE,
           BOUND_RUNTIME_FEATURE,
+          ADMISSION_TIER_FEATURE,
           "runtime-control",
           "session-turn",
           "session-turn-await",
