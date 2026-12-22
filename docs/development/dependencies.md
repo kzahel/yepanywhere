@@ -109,6 +109,13 @@ scoped `"@earendil-works/pi-coding-agent>semver": "7.8.6"` override; drop that
 override once Pi's pin reaches 7.8.6 or newer. No new audit exclusions are
 added.
 
+The 2026-12-22 CI audit repair resolves `parse5` to 8.1.1 for
+[GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84).
+jsdom 25 declares the 7.x range, so it uses the scoped
+`"jsdom>parse5": "^8.1.1"` override. parse5 8 is ESM-only, and jsdom loads it
+with `require`, which every supported Node release accepts. Drop the override
+once jsdom's own range starts at 8.1.1 or newer.
+
 The 2026-12-17 CI audit repair raises `vite` in `packages/client` to `^6.4.6`
 (resolving 6.4.6) and in `packages/desktop` to `^7.3.8` (resolving 7.3.8 across
 desktop and workspace Vitest consumers) for
