@@ -1007,10 +1007,9 @@ allocation. Internal admission eligibility uses that adapter contract rather
 than the public text-capability ledger. Claude, Gateway and Ollama explicitly
 accept a chosen native spelling; allocated providers return N which binds to P.
 Native input acceptance is separate: ACP confirms only after successful
-`session/prompt`; Codex OSS confirms the immutable exec input on native
-`turn.started`. Their earlier YA user echo is never confirmation. The first
-Codex OSS echo waits for `thread.started` so no invented pending native id can
-bind. Lost acceptance proof preserves uncertainty and refuses fresh allocation
+`session/prompt`. Codex and Codex OSS confirm input after the native
+`turn/start` reply and bind the native id from `thread/start` or
+`thread/resume`. The earlier YA user echo is never confirmation. Lost acceptance proof preserves uncertainty and refuses fresh allocation
 on continuation; confirmed cold continuation addresses only the bound N/store.
 
 The frozen Gemini ACP protocol, target versions and model defaults are retained.

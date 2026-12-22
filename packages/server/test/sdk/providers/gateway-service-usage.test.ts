@@ -97,7 +97,9 @@ describe("gateway service usage", () => {
     const counts = gatewayServiceUsage(
       supervisorWith([
         liveProcess("claude-gateway", "deepseek-v4-flash"),
-        liveProcess("codex-oss", "deepseek-v4-flash"),
+        liveProcess("codex-oss", "deepseek-v4-flash", {
+          gatewayServiceId: "vllm",
+        }),
       ]),
     );
 
@@ -123,7 +125,11 @@ describe("gateway service usage", () => {
     await codexOSSProvider.getAvailableModels();
 
     const counts = gatewayServiceUsage(
-      supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
+      supervisorWith([
+        liveProcess("codex-oss", "deepseek-v4-flash", {
+          gatewayServiceId: "vllm",
+        }),
+      ]),
     );
 
     expect(counts.get("vllm")).toBe(1);
@@ -160,11 +166,9 @@ describe("gateway service usage", () => {
     });
     await readCodexCatalog(services);
 
-    // Ollama serves this one, so the session holds no endpoint open and must
-    // not keep one running. This is where CodexOSS differs from Claude
-    // Gateway, whose unresolved models fall back to the default service.
+    // A catalog may begin serving the same model after a local launch.
     const counts = gatewayServiceUsage(
-      supervisorWith([liveProcess("codex-oss", "llama3.2")]),
+      supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
     );
 
     expect(counts.get("vllm")).toBe(0);
@@ -190,7 +194,11 @@ describe("gateway service usage", () => {
 
     noteGatewayServiceUsage(
       gatewayServiceUsage(
-        supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
+        supervisorWith([
+          liveProcess("codex-oss", "deepseek-v4-flash", {
+            gatewayServiceId: "vllm",
+          }),
+        ]),
       ),
     );
 

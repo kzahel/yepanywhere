@@ -6237,6 +6237,7 @@ describe("CodexProvider Event Normalization", () => {
       "item/agentMessage/delta",
       "item/plan/delta",
       "item/reasoning/summaryTextDelta",
+      "item/reasoning/textDelta",
       "item/commandExecution/outputDelta",
       "item/fileChange/outputDelta",
     ];

@@ -17,6 +17,7 @@ import {
   parseNativeSessionId,
   toUrlProjectId,
   type SteeringMode,
+  type GatewayService,
 } from "@yep-anywhere/shared";
 import { standaloneYaEnvironment } from "../../../client/e2e/support/standalone-environment.js";
 import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
@@ -69,6 +70,9 @@ const wireFor = (provider: NativeProvider): ModelWire =>
 interface FixtureOptions {
   launch?: Partial<StartSessionOptions>;
   codexDeveloperInstructions?: string;
+  codexOssModel?: string;
+  codexOssEffortLevels?: GatewayService["effortLevels"];
+  codexOssResumeUrl?: string;
   permissionMode?: StartSessionOptions["permissionMode"];
   onToolApproval?: StartSessionOptions["onToolApproval"];
   gitProject?: boolean;
@@ -110,7 +114,7 @@ export async function nativeFixture(
   const configuredService =
     provider === "claude-gateway" || provider === "codex-oss";
   const modelId = isCodex(provider)
-    ? "gpt-6.1-sol"
+    ? (options.codexOssModel ?? "gpt-6.1-sol")
     : provider === "antigravity"
       ? "gemini-3.8-flash-high"
       : isClaude(provider)
@@ -191,7 +195,7 @@ export async function nativeFixture(
     false,
     {
       ANTHROPIC_API_KEY: syntheticKey,
-      OPENAI_API_KEY: syntheticKey,
+      ...(provider === "codex-oss" ? {} : { OPENAI_API_KEY: syntheticKey }),
       GEMINI_API_KEY: syntheticKey,
       FIXTURE_MODEL_KEY: syntheticKey,
       ANTHROPIC_BASE_URL: model.url,
@@ -324,6 +328,9 @@ export async function nativeFixture(
       projectId: toUrlProjectId(project),
       provider,
       model: startOptions.model,
+      thinking: startOptions.thinking,
+      effort: startOptions.effort,
+      gatewayServiceId: nativeSession.gatewayServiceId,
       permissionMode: startOptions.permissionMode,
       queue: nativeSession.queue,
       pid: () =>
@@ -532,18 +539,31 @@ export async function nativeFixture(
       adapter = codex;
     } else if (provider === "codex-oss") {
       const codex = new CodexOSSProvider({ codexPath: executable });
+      codex.setSteeringModeGetter(() => mode);
+      const owned: GatewayService = {
+        id: "owned",
+        label: "Owned stub",
+        shortName: "Owned",
+        url: model.url,
+        enabled: true,
+        autoStop: false,
+        autoStopAfterSeconds: 300,
+        codexEnabled: true,
+        codexWireApi: "responses",
+        effortLevels: options.codexOssEffortLevels,
+      };
       codex.setGatewayServices([
-        {
-          id: "owned",
-          label: "Owned stub",
-          shortName: "Owned",
-          url: model.url,
-          enabled: true,
-          autoStop: false,
-          autoStopAfterSeconds: 300,
-          codexEnabled: true,
-          codexWireApi: "responses",
-        },
+        owned,
+        ...(options.codexOssResumeUrl
+          ? [
+              {
+                ...owned,
+                id: "resume",
+                label: "Resume stub",
+                url: options.codexOssResumeUrl,
+              },
+            ]
+          : []),
       ]);
       await codex.getAvailableModels();
       adapter = codex;

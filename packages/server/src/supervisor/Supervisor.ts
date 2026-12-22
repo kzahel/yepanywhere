@@ -190,6 +190,8 @@ import {
   SessionActivationCoordinator,
   type SessionReactivationOptions,
   canApplyThinkingConfigDynamically,
+  requiresRetainedScopedRuntime,
+  restartConfiguredProcess,
   thinkingConfigsEqual,
 } from "./SessionActivationCoordinator.js";
 import {
@@ -897,11 +899,39 @@ export class Supervisor {
       assertSessionSandboxSettings: (settings) =>
         this.assertSessionSandboxSettings(settings),
       restartProcess: (process, projectPath, mode, settings) =>
-        this.restartProcessWithConfiguration(
+        restartConfiguredProcess(
           process,
-          projectPath,
-          mode,
           settings,
+          this.resolveProvider(settings),
+          {
+            requiresRetainedOwner: () =>
+              this.isSavedHostedSession(process.sessionId) ||
+              this.requiresRetainedHostedRuntime(process.sessionId, settings),
+            hasNativeSource: async (provider) =>
+              !!(
+                await this.providerResumeAddress(
+                  process.sessionId,
+                  projectPath,
+                  provider,
+                )
+              )?.source,
+            restartRefused: () =>
+              new SessionMessageRejectedError(
+                "Saved hosted session cannot replace its provider owner for configuration",
+              ),
+            assertSettings: () => this.assertSessionSandboxSettings(settings),
+            start: (provider) => {
+              this.unregisterProcess(process);
+              return this.createProviderSession(
+                projectPath,
+                process.projectId,
+                mode,
+                settings,
+                provider,
+                process.sessionId,
+              );
+            },
+          },
         ),
       onSuccessfulProviderSession: this.onSuccessfulProviderSession,
     });
@@ -1288,15 +1318,10 @@ export class Supervisor {
     sessionId: string,
     settings?: ModelSettings,
   ): boolean {
-    if (
-      !isYaSessionId(sessionId) ||
-      !this.sessionMetadataService?.identities?.resolveYa(sessionId)
-    )
-      return false;
-    const provider = this.resolveProvider(settings);
-    return (
-      provider?.runtimeOwner === "host" &&
-      provider.supportsNativeResumeSource === true
+    return requiresRetainedScopedRuntime(
+      sessionId,
+      this.sessionMetadataService,
+      () => this.resolveProvider(settings),
     );
   }
 
@@ -4397,35 +4422,6 @@ export class Supervisor {
 
   getProcess(processId: string): Process | undefined {
     return this.processes.get(processId);
-  }
-
-  private async restartProcessWithConfiguration(
-    process: Process,
-    projectPath: string,
-    permissionMode: PermissionMode,
-    settings: ModelSettings,
-  ): Promise<Process | null> {
-    if (
-      this.isSavedHostedSession(process.sessionId) ||
-      this.requiresRetainedHostedRuntime(process.sessionId, settings)
-    )
-      throw new SessionMessageRejectedError(
-        "Saved hosted session cannot replace its provider owner for configuration",
-      );
-    const effectiveProvider = this.resolveProvider(settings);
-    if (!effectiveProvider) return null;
-    this.assertSessionSandboxSettings(settings);
-
-    await process.abort();
-    this.unregisterProcess(process);
-    return this.createProviderSession(
-      projectPath,
-      process.projectId,
-      permissionMode,
-      settings,
-      effectiveProvider,
-      process.sessionId,
-    );
   }
 
   reconfigureProcess(

@@ -175,6 +175,9 @@ export function configureProviderRuntime(config: ProviderRuntimeConfig): void {
   codexProvider.setSteeringModeGetter(
     () => getProviderRuntimeSnapshot().steeringModes?.codex,
   );
+  codexOSSProvider.setSteeringModeGetter(
+    () => getProviderRuntimeSnapshot().steeringModes?.codex,
+  );
   codexProvider.setPlanToolModeGetter(getCodexPlanToolMode);
   codexProvider.setCyberAccessProgramGetter(getCodexCyberAccessProgram);
   codexProvider.setMcpAppViewsGetter(

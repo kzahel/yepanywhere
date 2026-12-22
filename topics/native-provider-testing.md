@@ -601,11 +601,11 @@ tool execution is folded into the queue scenario to avoid another native startup
 | Scenario | Assertions |
 | --- | --- |
 | YA Queue A/tool/B, all ten paths | Original turn, A alone, actual native file tool inside A, A's final response, then B alone. B stays deferred through the tool. Native history is read through YA's production reader after joined native shutdown. |
-| First Codex OSS exec tool | New exec and resumed exec are different native launches; the first also proves the real code-mode file tool and persisted result. |
+| Codex OSS app-server | Signed-out local gateway launch, streamed raw reasoning, native command and steering, live model and effort selection, cold resume, and rollout validation with exact row identities. |
 | Gentle steering | Claude, Gateway, Ollama, Codex and Grok acknowledge native receipt before the held original response completes; correction reaches actual model input, YA output and native history. |
 | Immediate steering | Claude, Gateway, Ollama and Codex cancel the held model response before delivering the correction. |
 
-Claude variants and app-server Codex additionally retain A/B's supplied input
+Claude variants, Codex and Codex OSS additionally retain A/B's supplied input
 UUIDs in native JSONL. Other native identity guarantees remain separately gated;
 passing text/history assertions does not close the
 [durable input identity gap](../gaps/provider-user-turn-durable-identity.md).
@@ -614,7 +614,7 @@ adapter launch. Otherwise deferred inputs can overwrite the requested launch
 mode with a default. Native Codex/OSS queue transcripts must retain Bypass's
 `never`/`danger-full-access` pair on every turn. The existing OSS cancellation
 and cold-continuation scenario uses default mode and checks that all persisted
-turns retain `never`/`workspace-write`, exercising the opposite permission bound
+turns retain `on-request`/`workspace-write`, exercising the opposite permission bound
 without another native startup. These are requested-policy checks, not proof
 of operating-system sandbox enforcement. Responses failure diagnostics retain
 bounded recent native tool results as well as chat-protocol messages.
@@ -647,7 +647,7 @@ all nine retained Pi scenarios on Linux x64 against the owned model endpoint.
 | Cold resume after a real tool | Nine paths preserve native id, earlier input/reply and actual file bytes in a new process's model request and reopened history. OpenCode additionally runs the same workflow outside Git. Frozen Gemini 0.36 refuses its retained unsupported session/resume method, without a new session or model request. |
 | Cancellation and continuation | Claude variants, Codex, Pi, OpenCode and Antigravity cancel a held real model response and continue on the existing owner. Grok and Codex OSS hard-stop and cold-resume the same native history. Gemini hard-stop joins its real launcher/worker and closes the held model connection; continuation explicitly refuses as above. |
 | Model change and restoration | Claude, Codex, Pi and Antigravity change the actual next model request (and Antigravity also applies live effort changes) and reapply the selection on cold launch. Pi invalid-model refusal leaves YA's requested selection unchanged. Antigravity cold-load explicitly reapplies a different selected model/effort instead of accepting the runtime's default reset. Wrapper model-selection matrices and permission changes remain separate work. |
-| Rate-limit recovery | Every path receives a controlled HTTP 429, retries the original input and produces a persisted final reply. Codex app-server and exec publish an explicitly asserted recoverable Reconnecting event; no unexplained diagnostics are accepted. |
+| Rate-limit recovery | Every path receives a controlled HTTP 429, retries the original input and produces a persisted final reply. Codex and Codex OSS app-server sessions publish an explicitly asserted recoverable Reconnecting event; no unexplained diagnostics are accepted. |
 | Queued compact followed by A/B | Claude, Codex and Pi actually compact through their native model request before delivering A and B separately. Claude/Codex publish a compact boundary; Pi validates its synchronous native RPC completion and persisted summary. All preserve following input/output. |
 | Failed queued compact | Pi's real small-session refusal and model error hold later input until explicit cancellation. Aborting a held native summary closes the model connection and leaves its outcome uncertain; following input never runs on guessed success. |
 
@@ -826,7 +826,7 @@ production adapters and readers in private standalone profiles.
 | Claude Gateway | Same bundled CLI; real Gateway service/catalog/effort probe. | Gentle and immediate steering; actual launch/routing path, not a real upstream Gateway service. |
 | Claude Ollama | Same bundled CLI; adapter URL setter routes Messages locally. | Gentle and immediate steering; qualifies Claude launch, not an actual Ollama server. |
 | Codex | Pinned 0.173.0 app-server; custom Responses endpoint. | Gentle and immediate steering; durable input UUIDs. |
-| Codex OSS | Same CLI, distinct new/resumed exec JSONL path; owned service catalog. | Separate first-exec tool coverage. |
+| Codex OSS | Same CLI and app-server protocol, with an owned gateway service catalog and no OpenAI login. | Scripted Responses API coverage includes runtime model/effort selection and raw reasoning. |
 | Pi | Pinned 1.6.0 RPC; private models.json, Chat Completions. | Real RPC lifecycle and native JSONL reader. |
 | OpenCode | Pinned 1.18.9 server; private custom provider, Chat Completions. | Actual server tool execution and production SQLite/export reader. |
 | Grok ACP | Official 1.0.92; private TOML Responses endpoint. | Gentle interject; title, title refresh and dashboard requests explicitly recorded/scripted. Compatibility imports of other apps' rules/config are disabled in the owned fixture. |

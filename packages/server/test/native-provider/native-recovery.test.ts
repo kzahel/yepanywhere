@@ -70,15 +70,12 @@ describe.each(providers)("native retry: %s", (provider) => {
     await f.close();
     expect(f.errors).toEqual([]);
     const errors = f.events.filter((m) => m.type === "error");
-    if (provider === "codex") {
+    if (provider.startsWith("codex")) {
       expect(errors).toHaveLength(1);
       expect(errors[0]).toMatchObject({
         codexWillRetry: true,
         error: "Reconnecting... 1/5",
       });
-    } else if (provider === "codex-oss") {
-      expect(errors).toHaveLength(1);
-      expect(errors[0]?.error).toContain("Reconnecting... 1/5");
     } else expect(errors).toEqual([]);
     expect(f.diagnostics).toEqual([]);
     expect(f.model.failures).toEqual([]);

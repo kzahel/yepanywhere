@@ -1093,7 +1093,7 @@ function SessionPageContent({
       (command) => normalizeSlashCommandForMatch(command.name) === "compact",
     );
   const manualCompactBlocked =
-    effectiveProvider === "codex" &&
+    effectiveProvider?.startsWith("codex") === true &&
     (processState === "in-turn" || processState === "waiting-input");
 
   // Inject custom client-side commands alongside SDK-discovered ones.

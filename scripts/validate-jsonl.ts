@@ -211,9 +211,15 @@ function main() {
   const targets: ValidationTarget[] = [];
 
   if (filteredArgs.length > 0) {
-    // Specific path provided - auto-detect type based on path
+    // Explicit schema flags also apply to alternate provider homes.
     const targetPath = filteredArgs[0];
-    const schemaType = piOnly ? "pi" : detectSchemaType(targetPath);
+    const schemaType = piOnly
+      ? "pi"
+      : codexOnly
+        ? "codex"
+        : claudeOnly
+          ? "claude"
+          : detectSchemaType(targetPath);
     targets.push({
       path: targetPath,
       schemaType,

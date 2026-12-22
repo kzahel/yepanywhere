@@ -346,8 +346,8 @@ even when provider startup takes longer than any plausible time window.
 An in-turn steer can remain optimistic for minutes before Codex consumes it.
 `Process` still retains accepted steer echoes through the provider turn
 boundary, but durable confirmation now uses the persisted client id. Against a
-current supported server, Codex never invokes `reconcileCodexSteerEchoes` or
-any text/timestamp substitute. The old-server pairing branch is removed.
+current supported server, Codex and Codex OSS reconcile those echoes by
+durable id.
 
 ### Historical: first-turn duplicate with attachments
 

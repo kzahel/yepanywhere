@@ -241,7 +241,7 @@ describe.each(providers)("native lifecycle: %s", (provider) => {
       : 5_000,
   }, async () => {
     const f = await nativeFixture(provider, "gentle", {
-      // Pair the queued bypass scenario with real non-bypass exec resumes.
+      // Pair the queued bypass scenario with the non-bypass app-server policy.
       ...(provider === "codex-oss" ? { permissionMode: "default" } : {}),
     });
     fixture = f;
@@ -292,7 +292,7 @@ describe.each(providers)("native lifecycle: %s", (provider) => {
       expect(contexts.length).toBeGreaterThanOrEqual(3);
       for (const row of contexts)
         expect(row.payload).toMatchObject({
-          approval_policy: "never",
+          approval_policy: "on-request",
           sandbox_policy: { type: "workspace-write" },
         });
     }

@@ -34,18 +34,6 @@ export interface CodexThreadPolicy {
   sandbox: CodexSandboxMode;
 }
 
-/** Noninteractive exec cannot answer permission requests, including on resume. */
-export function codexExecPermissionArgs(
-  mode: StartSessionOptions["permissionMode"],
-): string[] {
-  return [
-    "-s",
-    mode === "bypassPermissions" ? "danger-full-access" : "workspace-write",
-    "-c",
-    'approval_policy="never"',
-  ];
-}
-
 export type CodexThreadTurn = ThreadReadResponse["thread"]["turns"][number];
 
 interface CodexForkAnchor {

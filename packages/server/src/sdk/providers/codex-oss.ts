@@ -1,27 +1,10 @@
-import { extractCodexOssUserText } from "./codex-oss-user-text.js";
-import { codexExecPermissionArgs } from "./codex-thread-params.js";
-import { nativeStorageScope } from "./native-storage-scope.js";
-/**
- * CodexOSS Provider - Local models via Codex CLI with --oss flag.
- *
- * Spawns `codex exec --oss` for local model support (Ollama/LMStudio).
- * Uses the same session format as the SDK-based Codex provider.
- *
- * Multi-turn conversations use `codex exec resume <session_id>` to continue
- * sessions. This requires models with sufficient context window (32K+ recommended)
- * since Codex's system prompt is ~5-6K tokens.
- *
- * See docs/research/codex-local-models.md for background.
- */
-
-import { type ChildProcess, exec } from "node:child_process";
-import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
+import { exec } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { iterateJsonlRecords } from "@yep-anywhere/shared/jsonl";
 import {
+  DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
   advertisedGatewayEffortLevels,
   codexProviderKey,
@@ -35,18 +18,14 @@ import {
   fromUrlProjectId,
   parseNativeSessionId,
   type EffortLevel,
+  type ThinkingConfig,
   type GatewayEndpointEffortProbe,
   type GatewayModelEffort,
   type GatewayService,
   type ModelCatalogRoute,
   type ModelInfo,
+  type SteeringMode,
 } from "@yep-anywhere/shared";
-import {
-  type CodexToolCallContext,
-  normalizeCodexCommandExecutionOutput,
-  normalizeCodexToolInvocation,
-} from "../../codex/normalization.js";
-import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { getLogger } from "../../logging/logger.js";
 import {
   CODEX_INSTALLATION_FAMILY,
@@ -55,9 +34,18 @@ import {
 } from "../../services/ProviderInstallationCoordinator.js";
 import { probeServiceEffort } from "../../services/GatewayEffortProbe.js";
 import { codexCli } from "../cli-installation-runtime.js";
-import { MessageQueue, type QueuedSDKUserMessage } from "../messageQueue.js";
+import { getCodexCliVersion } from "../cli-detection.js";
+import {
+  codexInitializeParams,
+  initializeCodexAppServer,
+  refreshCodexSkills,
+} from "./codex-app-server-bootstrap.js";
+import { normalizeSemver } from "./codex-model-catalog.js";
+import { CodexSession } from "./codex-session.js";
+import { waitForCodexOverloadRetry } from "./codex-turn-consumer.js";
+import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
-import type { SDKMessage } from "../types.js";
+import { locateCodexThread } from "../../sessions/codex-thread-locator.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import type {
   AgentProvider,
@@ -65,16 +53,44 @@ import type {
   AuthStatus,
   StartSessionOptions,
 } from "./types.js";
-import {
-  assertProviderForkSource,
-  inactiveProviderSessionOptionsResult,
-} from "./types.js";
+import { assertProviderForkSource } from "./types.js";
 
 const log = getLogger().child({ component: "codex-oss-provider" });
 
 /** Where a chosen model lives: a configured endpoint, or Ollama when absent. */
 type CodexModelRoute = ModelCatalogRoute<string | undefined>;
 const execAsync = promisify(exec);
+const NATIVE_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isBuiltinLocalProvider(provider: string) {
+  return provider === "ollama" || provider === "lmstudio";
+}
+
+function localResponsesBaseUrl(provider: "ollama" | "lmstudio"): string {
+  const port = process.env.CODEX_OSS_PORT;
+  const defaultPort = provider === "ollama" ? 11434 : 1234;
+  return (
+    process.env.CODEX_OSS_BASE_URL?.trim() ||
+    `http://localhost:${port && /^\d+$/.test(port) && Number(port) <= 65535 ? Number(port) : defaultPort}/v1`
+  );
+}
+
+function modelProviderArguments(
+  key: string,
+  name: string,
+  baseUrl: string,
+  wireApi: string,
+): string[] {
+  return [
+    "-c",
+    `model_providers.${key}.name=${tomlString(name)}`,
+    "-c",
+    `model_providers.${key}.base_url=${tomlString(baseUrl)}`,
+    "-c",
+    `model_providers.${key}.wire_api=${tomlString(wireApi)}`,
+  ];
+}
 
 /**
  * Configuration for CodexOSS provider.
@@ -84,137 +100,17 @@ export interface CodexOSSProviderConfig {
   codexPath?: string;
   /** Local provider: "ollama" or "lmstudio" */
   localProvider?: "ollama" | "lmstudio";
-  /** Request timeout in ms (default: 300000 = 5 minutes) */
-  timeout?: number;
   /** Shared installation owner (injectable for deterministic tests). */
   installationCoordinator?: ProviderInstallationCoordinator;
 }
 
-/**
- * Codex CLI JSON event types (from --experimental-json output).
- */
-interface CodexThreadStarted {
-  type: "thread.started";
-  thread_id: string;
-}
-
-interface CodexTurnStarted {
-  type: "turn.started";
-}
-
-interface CodexTurnCompleted {
-  type: "turn.completed";
-  usage: {
-    input_tokens: number;
-    output_tokens: number;
-    cached_input_tokens?: number;
-  };
-}
-
-interface CodexTurnFailed {
-  type: "turn.failed";
-  error: { message: string };
-}
-
-interface CodexItemEvent {
-  type: "item.started" | "item.updated" | "item.completed";
-  item: CodexItem;
-}
-
-interface CodexErrorEvent {
-  type: "error";
-  message: string;
-}
-
-type CodexEvent =
-  | CodexThreadStarted
-  | CodexTurnStarted
-  | CodexTurnCompleted
-  | CodexTurnFailed
-  | CodexItemEvent
-  | CodexErrorEvent;
-
-interface CodexAgentMessage {
-  id: string;
-  type: "agent_message";
-  text: string;
-}
-
-interface CodexReasoning {
-  id: string;
-  type: "reasoning";
-  text: string;
-}
-
-interface CodexCommandExecution {
-  id: string;
-  type: "command_execution";
-  command: string;
-  aggregated_output: string;
-  exit_code?: number;
-  status: "in_progress" | "completed" | "failed";
-}
-
-interface CodexFileChange {
-  id: string;
-  type: "file_change";
-  changes: Array<{
-    path: string;
-    kind: "add" | "delete" | "update";
-    diff?: string;
-  }>;
-  status: "completed" | "failed";
-}
-
-interface CodexMcpToolCall {
-  id: string;
-  type: "mcp_tool_call";
-  server: string;
-  tool: string;
-  arguments: unknown;
-  result?: unknown;
-  error?: { message: string };
-  status: "in_progress" | "completed" | "failed";
-}
-
-interface CodexWebSearch {
-  id: string;
-  type: "web_search";
-  query: string;
-  action?: unknown;
-}
-
-interface CodexTodoList {
-  id: string;
-  type: "todo_list";
-  items: Array<{ text: string; completed: boolean }>;
-}
-
-interface CodexErrorItem {
-  id: string;
-  type: "error";
-  message: string;
-}
-
-type CodexItem =
-  | CodexAgentMessage
-  | CodexReasoning
-  | CodexCommandExecution
-  | CodexFileChange
-  | CodexMcpToolCall
-  | CodexWebSearch
-  | CodexTodoList
-  | CodexErrorItem;
-
-/**
- * CodexOSS Provider - spawns Codex CLI with --oss for local models.
- */
+/** Local and gateway model sessions over the shared Codex app-server. */
 export class CodexOSSProvider implements AgentProvider {
   readonly supportsNativeResumeSource = true;
-  readonly initializesOnFirstMessage = true;
   readonly name = "codex-oss" as const;
   readonly displayName = "CodexOSS";
-  readonly supportsPermissionMode = false;
+  readonly supportsInlineImages = true;
+  readonly supportsPermissionMode = true;
   /**
    * A configured endpoint's model can carry thinking effort, so the control
    * exists at the provider level and each model decides whether it appears.
@@ -223,8 +119,14 @@ export class CodexOSSProvider implements AgentProvider {
    * which is what this flag being false used to achieve for all of them.
    */
   readonly supportsThinkingToggle = true;
-  readonly supportsSlashCommands = false;
-  readonly supportsSteering = false;
+  readonly supportsSlashCommands = true;
+  readonly supportsSteering = true;
+  readonly steering = {
+    selection: "launch" as const,
+    modes: ["gentle", "immediate"] as const,
+    defaultMode: "gentle" as const,
+  };
+  readonly supportsNativeCompactThreshold = true;
 
   private codexPath?: string;
   private getServices: () => readonly GatewayService[] = () => [];
@@ -240,18 +142,21 @@ export class CodexOSSProvider implements AgentProvider {
   private modelEfforts = new Map<string, GatewayModelEffort>();
   private readonly installationCoordinator: ProviderInstallationCoordinator;
   private readonly localProvider: "ollama" | "lmstudio";
-  private readonly timeout: number;
+  private getSteeringMode: () => SteeringMode | undefined = () => undefined;
 
   constructor(config: CodexOSSProviderConfig = {}) {
     this.codexPath = config.codexPath;
     this.installationCoordinator =
       config.installationCoordinator ?? providerInstallationCoordinator;
     this.localProvider = config.localProvider ?? "ollama";
-    this.timeout = config.timeout ?? 300000;
   }
 
   setCodexPath(codexPath: string | undefined): void {
     this.codexPath = codexPath;
+  }
+
+  setSteeringModeGetter(getter: () => SteeringMode | undefined): void {
+    this.getSteeringMode = getter;
   }
 
   getModelCatalogCacheKey(): string {
@@ -262,7 +167,10 @@ export class CodexOSSProvider implements AgentProvider {
    * Check if Codex CLI is installed.
    */
   async isInstalled(): Promise<boolean> {
-    return (await this.findCodexPath()) !== null;
+    return (
+      (await codexCli.find(this.codexPath, this.installationCoordinator)) !==
+      null
+    );
   }
 
   /**
@@ -481,15 +389,7 @@ export class CodexOSSProvider implements AgentProvider {
     }
   }
 
-  /**
-   * Which configured endpoint a launch with this model would use now.
-   *
-   * Public so that auto-stop can attribute a live CodexOSS process that carries
-   * no launch-bound endpoint — `gatewayServiceUsage` asks this the way it asks
-   * `ClaudeGatewayProvider.resolveServiceForModel`. Nothing comes back for a
-   * model no configured endpoint serves, which is the honest answer: that
-   * launch went to the local provider and holds no service open.
-   */
+  /** The configured endpoint a model selection resolves to now. */
   resolveServiceForModel(
     model: string | undefined,
   ): { serviceId: string; modelId: string } | undefined {
@@ -501,13 +401,8 @@ export class CodexOSSProvider implements AgentProvider {
   }
 
   /**
-   * The endpoint a launch of this model is bound to for the session's life.
-   *
-   * Every turn of a CodexOSS session is a separate `codex exec`, so a route
-   * looked up per turn would follow whatever the latest catalog read said. It
-   * is decided here once instead, reading the catalog first when this process
-   * has not seen the model: nothing has read it yet after a server restart,
-   * and a provider-host worker never reads it at all.
+   * Choose the endpoint before spawning, including after a server restart
+   * when a bare model id has not been seen yet.
    */
   async resolveLaunchGatewayRoute(
     model: string | undefined,
@@ -581,58 +476,20 @@ export class CodexOSSProvider implements AgentProvider {
     });
   }
 
-  /**
-   * The config override that carries the selected effort to the endpoint.
-   *
-   * Codex turns `model_reasoning_effort` into the Responses API's
-   * `reasoning.effort`, which an OpenAI-compatible server passes to the model's
-   * own chat encoder. Nothing is sent when no effort was selected, so a vanilla
-   * turn keeps whatever the endpoint does by default; an unlisted level snaps
-   * down to a listed one rather than asking for thinking the model has no
-   * distinct behavior for.
-   */
-  private reasoningEffortArgs(
-    options: StartSessionOptions,
-    route: CodexModelRoute,
-  ): string[] {
-    const service = this.serviceById(route.serviceId);
-    if (!service) return [];
+  private gatewayReasoningEffort(
+    service: GatewayService | undefined,
+    modelId: string | undefined,
+    requested: EffortLevel | undefined,
+    thinking: ThinkingConfig | undefined,
+  ): string | undefined {
+    if (!service || !modelId) return undefined;
     const effort =
-      this.modelEfforts.get(
-        qualifiedGatewayModelId(service.id, route.modelId),
-      ) ?? this.serviceModelEffort(service, route.modelId);
-    if (!effort) return [];
-    if (options.thinking?.type === "disabled") {
-      const level = effort.noThinking ? "none" : effort.levels[0];
-      return level ? ["-c", `model_reasoning_effort=${tomlString(level)}`] : [];
-    }
-    if (!options.effort) return [];
-    const level = nearestGatewayEffortLevel(effort, options.effort);
-    return level ? ["-c", `model_reasoning_effort=${tomlString(level)}`] : [];
-  }
-
-  /**
-   * Codex config overrides that point a launch at a configured endpoint.
-   *
-   * These are command-line overrides rather than edits to the user's
-   * `~/.codex/config.toml`: YA never rewrites a CLI's own settings files.
-   *
-   * Each value is a TOML string, so a display name carrying a quote or a
-   * backslash reaches Codex as the name the user typed instead of breaking
-   * the override.
-   */
-  private serviceLaunchArgs(service: GatewayService): string[] {
-    const key = codexProviderKey(service);
-    return [
-      "-c",
-      `model_providers.${key}.name=${tomlString(gatewayServiceDisplayName(service))}`,
-      "-c",
-      `model_providers.${key}.base_url=${tomlString(`${service.url}/v1`)}`,
-      "-c",
-      `model_providers.${key}.wire_api=${tomlString(service.codexWireApi)}`,
-      "-c",
-      `model_provider=${tomlString(key)}`,
-    ];
+      this.modelEfforts.get(qualifiedGatewayModelId(service.id, modelId)) ??
+      this.serviceModelEffort(service, modelId);
+    if (!effort) return undefined;
+    if (thinking?.type === "disabled")
+      return effort.noThinking ? "none" : effort.levels[0];
+    return requested ? nearestGatewayEffortLevel(effort, requested) : undefined;
   }
 
   private async getOllamaModels(): Promise<ModelInfo[]> {
@@ -686,9 +543,6 @@ export class CodexOSSProvider implements AgentProvider {
     }
   }
 
-  /**
-   * Start a new CodexOSS session.
-   */
   async getNewSessionNamespace(cwd: string) {
     return {
       family: "codex" as const,
@@ -708,846 +562,280 @@ export class CodexOSSProvider implements AgentProvider {
     };
   }
 
-  async startSession(options: StartSessionOptions): Promise<AgentSession> {
+  private async resolveResumeRollout(
+    options: StartSessionOptions,
+  ): Promise<{ filePath: string; modelProvider?: string } | undefined> {
     const source = options.nativeResumeSource;
+    const id = options.resumeSessionId;
     if (source) {
-      if (
-        !options.resumeSessionId ||
-        !source.filePath ||
-        options.executor ||
-        options.sessionSandbox
-      )
+      if (!id || !source.filePath || options.executor || options.sessionSandbox)
         throw new Error(
           "Codex OSS scoped continuation requires its local native source",
         );
       assertProviderForkSource(
-        {
-          nativeSessionId: parseNativeSessionId(options.resumeSessionId),
-          nativeSource: source,
-        },
+        { nativeSessionId: parseNativeSessionId(id), nativeSource: source },
         this.name,
       );
-      // UUIDs select thread/resume directly in pinned Codex. A name can miss
-      // lookup and fall back to thread/start; it cannot address a scoped owner.
-      if (
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          options.resumeSessionId,
-        )
-      )
+      if (!NATIVE_UUID.test(id))
         throw new Error("Codex OSS scoped continuation requires a native UUID");
-      const home =
-        process.env.CODEX_HOME ||
-        join(
-          process.platform === "win32" ? userInfo().homedir : homedir(),
-          ".codex",
-        );
-      if (!isAbsolute(home))
+    } else if (
+      !id ||
+      !NATIVE_UUID.test(id) ||
+      options.executor ||
+      options.sessionSandbox
+    ) {
+      return undefined;
+    }
+
+    const home =
+      process.env.CODEX_HOME ||
+      join(
+        process.platform === "win32" ? userInfo().homedir : homedir(),
+        ".codex",
+      );
+    if (!isAbsolute(home)) {
+      if (source)
         throw new Error(
           "Codex OSS scoped continuation requires an absolute native home",
         );
-      const scope = await realpath(join(home, "sessions"));
-      const file = await realpath(source.filePath);
-      const path = relative(scope, file);
-      if (
-        scope !== source.native.storageScope ||
-        !path ||
-        path === ".." ||
-        path.startsWith(".." + sep) ||
-        isAbsolute(path)
-      )
-        throw new Error(
-          "Codex OSS continuation is outside the launch session store",
-        );
-      const line = await readFirstLine(file, 1024 * 1024);
-      const header = line ? JSON.parse(line) : null;
-      if (
-        header?.type !== "session_meta" ||
-        header.payload?.id !== source.native.id ||
-        typeof header.payload.cwd !== "string" ||
-        !isAbsolute(header.payload.cwd) ||
-        (await realpath(header.payload.cwd)) !==
-          (await realpath(fromUrlProjectId(source.projectId)))
-      )
-        throw new Error(
-          "Codex OSS continuation header does not match its native source",
-        );
+      return undefined;
     }
-    const gatewayRoute = await this.launchGatewayRoute(options);
+    const scope = await realpath(join(home, "sessions")).catch((error) => {
+      if (source || (error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw error;
+      return undefined;
+    });
+    if (!scope) return undefined;
+    let filePath = source?.filePath;
+    if (!filePath) {
+      const found = await locateCodexThread({
+        sessionsDir: scope,
+        threadId: id,
+      });
+      if (found.kind !== "found" || !found.session) return undefined;
+      filePath = found.session.filePath;
+    }
+
+    const file = await realpath(filePath);
+    const path = relative(scope, file);
+    if (
+      (source && scope !== source.native.storageScope) ||
+      !path ||
+      path === ".." ||
+      path.startsWith(".." + sep) ||
+      isAbsolute(path)
+    ) {
+      throw new Error(
+        "Codex OSS continuation is outside the launch session store",
+      );
+    }
+    const line = await readFirstLine(file, 1024 * 1024);
+    const header = line ? JSON.parse(line) : null;
+    if (
+      header?.type !== "session_meta" ||
+      header.payload?.id !== id ||
+      (source &&
+        (typeof header.payload.cwd !== "string" ||
+          !isAbsolute(header.payload.cwd) ||
+          (await realpath(header.payload.cwd)) !==
+            (await realpath(fromUrlProjectId(source.projectId)))))
+    ) {
+      throw new Error(
+        "Codex OSS continuation header does not match its native source",
+      );
+    }
+    const modelProvider: unknown = header.payload.model_provider;
+    if (modelProvider === undefined) return { filePath: file };
+    if (
+      typeof modelProvider !== "string" ||
+      !(
+        isBuiltinLocalProvider(modelProvider) ||
+        modelProvider === "local" ||
+        /^ya_[a-z0-9_]+$/.test(modelProvider)
+      )
+    ) {
+      throw new Error(
+        "Codex OSS cannot resume a thread owned by this native model provider",
+      );
+    }
+    return { filePath: file, modelProvider };
+  }
+
+  async startSession(options: StartSessionOptions): Promise<AgentSession> {
+    if (options.routerLaunch)
+      throw new Error("Codex OSS requires a direct model endpoint");
+    const resume = await this.resolveResumeRollout(options);
+    if (resume && options.nativeResumeSource)
+      options = {
+        ...options,
+        nativeResumeSource: {
+          ...options.nativeResumeSource,
+          filePath: resume.filePath,
+        },
+      };
+    const route =
+      options.gatewayRoute === undefined
+        ? await this.resolveLaunchGatewayRoute(options.model)
+        : options.gatewayRoute;
+    const service = this.serviceById(route?.serviceId);
+    if (route && !service)
+      throw new Error("The selected Codex OSS gateway service is unavailable");
+
+    const selectedProvider = service
+      ? codexProviderKey(service)
+      : this.localProvider;
+    // Codex binds the saved provider key to the thread. Keep the key while
+    // pointing its process-local configuration at the newly selected route.
+    const modelProvider = resume?.modelProvider ?? selectedProvider;
+    const serviceBaseUrl = service ? `${service.url}/v1` : undefined;
+    const builtin = isBuiltinLocalProvider(modelProvider);
+    const builtinBaseUrl =
+      builtin && modelProvider !== selectedProvider
+        ? (serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider))
+        : undefined;
+    const providerArgs = builtin
+      ? []
+      : modelProviderArguments(
+          modelProvider,
+          service ? gatewayServiceDisplayName(service) : this.localProvider,
+          serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider),
+          service?.codexWireApi ?? "responses",
+        );
+    // The interactive/exec --oss option supplies this model default. App-server
+    // selects the same built-in backend through model_provider.
+    const localDefault = "gpt-oss:20b";
+    const requestedModel = options.model;
+    const model =
+      route?.modelId ??
+      (requestedModel
+        ? (this.qualifiedModelRoute(requestedModel)?.modelId ?? requestedModel)
+        : undefined) ??
+      (options.resumeSessionId ? undefined : localDefault);
+    const readModels = async () =>
+      service
+        ? ((await this.readServiceModels(service)) ?? [])
+        : this.getOllamaModels();
+    const ensureEffortCatalog = async (modelId: string | undefined) => {
+      if (
+        service &&
+        modelId &&
+        service.effortLevels === undefined &&
+        !this.modelEfforts.has(qualifiedGatewayModelId(service.id, modelId))
+      )
+        await readModels();
+    };
+    if (options.effort || options.thinking?.type === "disabled")
+      await ensureEffortCatalog(model);
+
+    const steeringMode = this.getSteeringMode();
     const installationLease =
       await this.installationCoordinator.acquireRuntimeLease(
         CODEX_INSTALLATION_FAMILY,
       );
-    const queue = new MessageQueue();
-    const abortController = new AbortController();
-    const runtime: { process?: ChildProcess; exit: Promise<number | null> } = {
-      exit: Promise.resolve(null),
-    };
-    const input = queue[Symbol.asyncIterator]();
-
-    if (options.initialMessage) {
-      queue.push(options.initialMessage);
-    }
-
-    const sessionIterator = this.runSession(
-      options,
-      gatewayRoute,
-      input,
-      abortController.signal,
-      runtime,
-    );
-    const iterator = (async function* () {
-      try {
-        yield* sessionIterator;
-      } finally {
-        await input.return();
-        if (
-          runtime.process?.exitCode === null &&
-          runtime.process.signalCode === null
-        )
-          runtime.process.kill("SIGTERM");
-        await runtime.exit;
-        await installationLease.release();
-      }
-    })();
-
-    return {
-      iterator,
-      queue,
-      abort: async () => {
-        abortController.abort();
-        await input.return();
-        if (
-          runtime.process?.exitCode === null &&
-          runtime.process.signalCode === null
-        )
-          runtime.process.kill("SIGTERM");
-        await runtime.exit;
-        await installationLease.release();
-      },
-      ...(gatewayRoute ? { gatewayServiceId: gatewayRoute.serviceId } : {}),
-      setSessionOptions: async (requested) =>
-        inactiveProviderSessionOptionsResult(
-          requested,
-          "The Codex OSS CLI adapter exposes no automatic title, recap, progress-summary, or prompt-suggestion generator",
-        ),
-      get pid() {
-        return runtime.process?.pid;
-      },
-    };
-  }
-
-  /**
-   * The route a launch was handed by the server process, else the one this
-   * process resolves now. Either way it is decided once, for every turn.
-   */
-  private launchGatewayRoute(
-    options: StartSessionOptions,
-  ): Promise<ModelCatalogRoute | null> {
-    return options.gatewayRoute !== undefined
-      ? Promise.resolve(options.gatewayRoute)
-      : this.resolveLaunchGatewayRoute(options.model);
-  }
-
-  /**
-   * Main session loop - uses `codex exec` for first turn, then `codex exec resume`
-   * for subsequent turns.
-   *
-   * Important: Models must have sufficient context window (32K+ recommended) since
-   * Codex's system prompt is ~5-6K tokens. With default 4K context, Ollama truncates
-   * the prompt and loses conversation history.
-   *
-   * Create models with larger context via Modelfile:
-   *   FROM qwen2.5-coder:32b-instruct-q4_K_M
-   *   PARAMETER num_ctx 32768
-   */
-  private async *runSession(
-    options: StartSessionOptions,
-    gatewayRoute: ModelCatalogRoute | null,
-    input: AsyncIterable<QueuedSDKUserMessage>,
-    signal: AbortSignal,
-    runtime: { process?: ChildProcess; exit: Promise<number | null> },
-  ): AsyncIterableIterator<SDKMessage> {
-    if (signal.aborted) return;
-    const codexPath = await this.findCodexPath(true);
-    if (signal.aborted) return;
-    if (!codexPath) {
-      yield {
-        type: "error",
-        error: "Codex CLI not found",
-      } as SDKMessage;
-      return;
-    }
-    const route: CodexModelRoute = gatewayRoute ?? {
-      serviceId: undefined,
-      modelId: options.model ?? "",
-    };
-
-    let currentSessionId = options.resumeSessionId ?? "";
-    let initEmitted = !!options.resumeSessionId;
-
-    // Turn counter for generating unique UUIDs per turn
-    let turnNumber = 0;
-
-    // Accumulator for streaming tokens within a turn
-    // Codex-oss emits each token as a separate item with incrementing IDs,
-    // but we want to merge them into a single message per response
-    let accumulatedText = "";
-    let accumulatedThinking = "";
-
-    // If resuming, emit init immediately
-    if (options.resumeSessionId) {
-      yield {
-        type: "system",
-        subtype: "init",
-        session_id: currentSessionId,
-        cwd: options.cwd,
-      } as SDKMessage;
-    }
-
-    const messageGen = input;
-    let isFirstNewMessage = !options.resumeSessionId;
-    for await (const message of messageGen) {
-      if (signal.aborted) break;
-
-      let userPrompt = extractCodexOssUserText(message);
-      if (!userPrompt) continue;
-
-      // Prepend global instructions to the first message of new sessions
-      if (isFirstNewMessage && options.globalInstructions) {
-        userPrompt = `[Global context]\n${options.globalInstructions}\n\n---\n\n${userPrompt}`;
-      }
-      isFirstNewMessage = false;
-
-      // A first exec turn has no native identity until thread.started. Never
-      // expose a fabricated pending id to the identity owner.
-      const userMessage = {
-        type: "user",
-        uuid: message.uuid,
-        message: { role: "user", content: userPrompt },
-      };
-      if (currentSessionId)
-        yield { ...userMessage, session_id: currentSessionId } as SDKMessage;
-
-      if (signal.aborted) break;
-
-      // Increment turn number and reset accumulators for this new turn
-      turnNumber++;
-      accumulatedText = "";
-      accumulatedThinking = "";
-
-      // Build CLI arguments - use resume for subsequent turns
-      const isFirstTurn = turnNumber === 1 && !options.resumeSessionId;
-      if (route.serviceId !== undefined && !this.serviceById(route.serviceId)) {
-        // The endpoint this session is bound to was removed or stopped offering
-        // CodexOSS. Its turns must not quietly move to the local provider.
-        yield {
-          type: "error",
-          session_id: currentSessionId,
-          error: `CodexOSS endpoint ${route.serviceId} is no longer configured`,
-        } as SDKMessage;
-        return;
-      }
-      const args = isFirstTurn
-        ? this.buildFirstTurnArgs(options, route)
-        : this.buildResumeTurnArgs(options, route, currentSessionId);
-
-      // Spawn codex process
-      let codexProcess: ChildProcess;
-      let processError: Error | undefined;
-      try {
-        log.debug(
-          {
-            args,
-            cwd: options.cwd,
-            turnNumber,
-            isFirstTurn,
-            sessionId: currentSessionId,
-          },
-          isFirstTurn
-            ? "Spawning codex exec --oss"
-            : "Spawning codex exec resume",
-        );
-        codexProcess = spawnCliProcess(codexPath, args, {
-          cwd: options.cwd,
-          stdio: ["pipe", "pipe", "pipe"],
-          env: stripYaControlPlaneCredentials(process.env),
-        });
-        runtime.process = codexProcess;
-        runtime.exit = new Promise((resolve) =>
-          codexProcess.once("close", resolve),
-        );
-        codexProcess.once("error", (error) => {
-          processError = error;
-        });
-        codexProcess.stdin?.on("error", (error) => {
-          processError = error;
-          codexProcess.kill("SIGTERM");
-        });
-
-        codexProcess.stdin?.end(userPrompt);
-      } catch (error) {
-        yield {
-          type: "error",
-          session_id: currentSessionId,
-          error: `Failed to spawn Codex: ${error instanceof Error ? error.message : String(error)}`,
-        } as SDKMessage;
-        return;
-      }
-
-      // Handle abort
-      const abortHandler = () => codexProcess.kill("SIGTERM");
-      signal.addEventListener("abort", abortHandler);
-
-      const timeoutId = setTimeout(() => {
-        codexProcess.kill("SIGTERM");
-      }, this.timeout);
-
-      try {
-        if (!codexProcess.stdout) {
-          yield {
-            type: "error",
-            session_id: currentSessionId,
-            error: "Codex process has no stdout",
-          } as SDKMessage;
-          return;
-        }
-
-        const lines = iterateJsonlRecords(
-          codexProcess.stdout.setEncoding("utf8"),
-        );
-
-        // Collect stderr for debugging
-        let stderr = "";
-        codexProcess.stderr?.setEncoding("utf8");
-        codexProcess.stderr?.on("data", (chunk: string) => {
-          stderr += chunk;
-        });
-
-        for await (const { line } of lines) {
-          if (signal.aborted) break;
-
-          // Both new and resumed exec turns use the native JSONL event protocol.
-          const event = this.parseEvent(line);
-          if (event) {
-            // Update session ID from thread.started (only on first turn)
-            if (event.type === "thread.started") {
-              if (
-                options.nativeResumeSource &&
-                event.thread_id !== options.resumeSessionId
-              ) {
-                throw new Error(
-                  "Codex OSS continuation opened a different native thread",
-                );
-              }
-              log.debug(
-                { threadId: event.thread_id, turnNumber },
-                "Captured thread_id from thread.started",
-              );
-              currentSessionId = event.thread_id;
-              if (!initEmitted) {
-                initEmitted = true;
-                yield {
-                  type: "system",
-                  subtype: "init",
-                  session_id: currentSessionId,
-                  cwd: options.cwd,
-                } as SDKMessage;
-              }
-              if (isFirstTurn)
-                yield {
-                  ...userMessage,
-                  session_id: currentSessionId,
-                } as SDKMessage;
-              continue;
-            }
-
-            // Exec owns one immutable prompt per child. Its native turn-start
-            // event proves acceptance; our earlier user echo does not.
-            if (
-              event.type === "turn.started" &&
-              currentSessionId &&
-              message.uuid
-            ) {
-              options.onNativeInputConsumed?.(currentSessionId, message.uuid);
-            }
-
-            // Handle item events specially to accumulate streaming tokens
-            // Codex-oss emits each token as a separate item with incrementing IDs,
-            // but we want to merge agent_message tokens into a single message
-            if (
-              event.type === "item.started" ||
-              event.type === "item.updated" ||
-              event.type === "item.completed"
-            ) {
-              const item = event.item;
-
-              // For agent_message, accumulate text and emit with stable UUID
-              if (item.type === "agent_message") {
-                accumulatedText += item.text;
-                yield {
-                  type: "assistant",
-                  session_id: currentSessionId,
-                  uuid: `response-turn${turnNumber}`,
-                  message: { role: "assistant", content: accumulatedText },
-                } as SDKMessage;
-                continue;
-              }
-
-              // For reasoning, accumulate thinking and emit with stable UUID
-              if (item.type === "reasoning") {
-                accumulatedThinking += item.text;
-                yield {
-                  type: "assistant",
-                  session_id: currentSessionId,
-                  uuid: `thinking-turn${turnNumber}`,
-                  message: {
-                    role: "assistant",
-                    content: [
-                      { type: "thinking", thinking: accumulatedThinking },
-                    ],
-                  },
-                } as SDKMessage;
-                continue;
-              }
-
-              // For other item types (tool calls, etc.), use per-turn unique UUID
-              const messages = this.convertItemToSDKMessages(
-                item,
-                currentSessionId,
-                `${item.id}-turn${turnNumber}`,
-                event.type === "item.completed",
-              );
-              for (const msg of messages) {
-                yield msg;
-              }
-              continue;
-            }
-
-            // Convert other events to SDKMessages
-            const messages = this.convertEventToSDKMessages(
-              event,
-              currentSessionId,
-            );
-            for (const msg of messages) {
-              yield msg;
-            }
-          }
-        }
-
-        // Wait for exit
-        const exitCode = await runtime.exit;
-
-        if (exitCode !== 0 && stderr) {
-          log.warn(
-            { exitCode, stderr: stderr.slice(0, 500) },
-            "Codex exited with error",
-          );
-        }
-
-        // Emit result
-        yield {
-          type: "result",
-          session_id: currentSessionId,
-          ...(exitCode !== 0 || processError
-            ? {
-                error:
-                  processError?.message ??
-                  (stderr.trim().slice(0, 2000) ||
-                    `Codex exited with status ${exitCode}`),
-              }
-            : {}),
-        } as SDKMessage;
-      } finally {
-        clearTimeout(timeoutId);
-        signal.removeEventListener("abort", abortHandler);
-        if (!codexProcess.killed) {
-          codexProcess.kill("SIGTERM");
-        }
-      }
-    }
-  }
-
-  /**
-   * Build CLI arguments for first turn: `codex exec --oss --json ...`
-   */
-  private buildFirstTurnArgs(
-    options: StartSessionOptions,
-    route: CodexModelRoute,
-  ): string[] {
-    const service = this.serviceById(route.serviceId);
-    const args: string[] = service
-      ? // A configured endpoint replaces `--oss`, which only ever meant
-        // "whichever local provider Codex is configured for".
-        ["exec", ...this.serviceLaunchArgs(service), "--json"]
-      : ["exec", "--oss", "--local-provider", this.localProvider, "--json"];
-
-    if (options.model) {
-      args.push("--model", route.modelId);
-    }
-    args.push(...this.reasoningEffortArgs(options, route));
-
-    args.push(...codexExecPermissionArgs(options.permissionMode));
-
-    return args;
-  }
-
-  /**
-   * Resume reads the prompt from stdin so batch launchers never parse it.
-   *
-   * The audited CLI accepts global --json on resume. Keep every turn on the
-   * same event protocol; human-readable headings are not a response boundary.
-   * Provider selection still uses -c because resume has no --oss option.
-   */
-  private buildResumeTurnArgs(
-    options: StartSessionOptions,
-    route: CodexModelRoute,
-    sessionId: string,
-  ): string[] {
-    const service = this.serviceById(route.serviceId);
-    const args: string[] = [
-      "exec",
-      // Resume reloads configuration rather than inheriting the previous
-      // turn's sandbox. Keep the launch policy explicit before the subcommand.
-      ...codexExecPermissionArgs(options.permissionMode),
-      "resume",
-      sessionId,
-      "-",
-      "--json",
-      ...(service
-        ? this.serviceLaunchArgs(service)
-        : ["-c", `model_provider=${tomlString(this.localProvider)}`]),
-    ];
-
-    if (options.model) {
-      args.push("-c", `model=${tomlString(route.modelId)}`);
-    }
-    args.push(...this.reasoningEffortArgs(options, route));
-
-    return args;
-  }
-
-  /**
-   * Parse a JSON line from CLI output.
-   */
-  private parseEvent(line: string): CodexEvent | null {
-    const trimmed = line.trim();
-    if (!trimmed?.startsWith("{")) {
-      return null;
-    }
-
     try {
-      return JSON.parse(trimmed) as CodexEvent;
-    } catch {
-      log.debug({ line: trimmed.slice(0, 100) }, "Failed to parse event");
-      return null;
-    }
-  }
-
-  /**
-   * Convert Codex event to SDKMessage(s).
-   */
-  private convertEventToSDKMessages(
-    event: CodexEvent,
-    sessionId: string,
-  ): SDKMessage[] {
-    switch (event.type) {
-      case "turn.started":
-        return [];
-
-      case "turn.completed":
-        return [
-          {
-            type: "system",
-            subtype: "turn_complete",
-            session_id: sessionId,
-            usage: {
-              input_tokens: event.usage.input_tokens,
-              output_tokens: event.usage.output_tokens,
-              cached_input_tokens: event.usage.cached_input_tokens,
-            },
-          } as SDKMessage,
-        ];
-
-      case "turn.failed":
-        return [
-          {
-            type: "error",
-            session_id: sessionId,
-            error: event.error.message,
-          } as SDKMessage,
-        ];
-
-      // item.started, item.updated, item.completed are handled in runSession
-      // to support token accumulation with stable UUIDs
-
-      case "error":
-        return [
-          {
-            type: "error",
-            session_id: sessionId,
-            error: event.message,
-          } as SDKMessage,
-        ];
-
-      default:
-        return [];
-    }
-  }
-
-  /**
-   * Convert a Codex item to SDKMessage(s).
-   * UUID is passed in to ensure uniqueness across turns.
-   */
-  private convertItemToSDKMessages(
-    item: CodexItem,
-    sessionId: string,
-    uuid: string,
-    isComplete: boolean,
-  ): SDKMessage[] {
-    switch (item.type) {
-      // reasoning and agent_message are handled by accumulator in runSession
-      case "reasoning":
-        return [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: {
-              role: "assistant",
-              content: [{ type: "thinking", thinking: item.text }],
-            },
-          } as SDKMessage,
-        ];
-
-      case "agent_message":
-        return [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: { role: "assistant", content: item.text },
-          } as SDKMessage,
-        ];
-
-      case "command_execution": {
-        const normalizedInvocation = normalizeCodexToolInvocation("Bash", {
-          command: item.command,
-        });
-        const toolContext: CodexToolCallContext = {
-          toolName: normalizedInvocation.toolName,
-          input: normalizedInvocation.input,
-          readShellInfo: normalizedInvocation.readShellInfo,
-          writeShellInfo: normalizedInvocation.writeShellInfo,
-        };
-        const messages: SDKMessage[] = [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: item.id,
-                  name: normalizedInvocation.toolName,
-                  input: normalizedInvocation.input,
-                  ...(normalizedInvocation.displayActions
-                    ? { _displayActions: normalizedInvocation.displayActions }
-                    : {}),
-                },
-              ],
-            },
-          } as SDKMessage,
-        ];
-
-        if (isComplete && item.status !== "in_progress") {
-          const normalizedResult = normalizeCodexCommandExecutionOutput(
-            {
-              aggregatedOutput: item.aggregated_output,
-              exitCode: item.exit_code,
-              status: item.status,
-            },
-            toolContext,
+      const launchPath = await codexCli.launch(
+        this.codexPath,
+        this.installationCoordinator,
+      );
+      if (!launchPath) throw new Error("Codex CLI not found");
+      if (steeringMode === "immediate") {
+        const version = normalizeSemver(
+          await getCodexCliVersion(launchPath, this.installationCoordinator),
+        );
+        const [major = 0, minor = 0] = version?.split(".").map(Number) ?? [];
+        if (major === 0 && minor < 164)
+          throw new Error(
+            `Immediate steering requires Codex 0.164.0 or newer (installed: ${version ?? "unknown"}). Update Codex or choose Gentle.`,
           );
-          const toolResultBlock: {
-            type: "tool_result";
-            tool_use_id: string;
-            content: string;
-            is_error?: boolean;
-          } = {
-            type: "tool_result",
-            tool_use_id: item.id,
-            content: normalizedResult.content,
-          };
-          if (normalizedResult.isError) {
-            toolResultBlock.is_error = true;
-          }
-
-          messages.push({
-            type: "user",
-            session_id: sessionId,
-            message: {
-              role: "user",
-              content: [toolResultBlock],
-            },
-            ...(normalizedResult.structured !== undefined
-              ? { toolUseResult: normalizedResult.structured }
-              : {}),
-          } as SDKMessage);
-        }
-
-        return messages;
       }
 
-      case "file_change": {
-        const changesSummary = item.changes
-          .map((c) => `${c.kind}: ${c.path}`)
-          .join("\n");
-        const editInput: Record<string, unknown> = {
-          changes: item.changes,
-        };
-        const singlePath = item.changes[0]?.path;
-        if (singlePath && item.changes.length === 1) {
-          editInput.file_path = singlePath;
-        }
-
-        return [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: item.id,
-                  name: "Edit",
-                  input: editInput,
-                },
-              ],
-            },
-          } as SDKMessage,
-          ...(isComplete
-            ? [
-                {
-                  type: "user",
-                  session_id: sessionId,
-                  message: {
-                    role: "user",
-                    content: [
-                      {
-                        type: "tool_result",
-                        tool_use_id: item.id,
-                        ...(item.status !== "completed"
-                          ? { is_error: true }
-                          : {}),
-                        content:
-                          item.status === "completed"
-                            ? `File changes applied:\n${changesSummary}`
-                            : `File changes failed:\n${changesSummary}`,
-                      },
-                    ],
-                  },
-                } as SDKMessage,
-              ]
-            : []),
-        ];
-      }
-
-      case "mcp_tool_call": {
-        const messages: SDKMessage[] = [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: item.id,
-                  name: `${item.server}:${item.tool}`,
-                  input: item.arguments,
-                },
-              ],
-            },
-          } as SDKMessage,
-        ];
-
-        if (isComplete && item.status !== "in_progress") {
-          messages.push({
-            type: "user",
-            session_id: sessionId,
-            message: {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: item.id,
-                  content:
-                    item.status === "completed"
-                      ? JSON.stringify(item.result)
-                      : item.error?.message || "MCP tool call failed",
-                },
-              ],
-            },
-          } as SDKMessage);
-        }
-
-        return messages;
-      }
-
-      case "web_search":
-        return [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            uuid,
-            message: {
-              role: "assistant",
-              content: [codexWebSearchBlock(item, isComplete)],
-            },
-          } as SDKMessage,
-        ];
-
-      case "todo_list":
-        return [
-          {
-            type: "system",
-            subtype: "todo_list",
-            session_id: sessionId,
-            uuid,
-            items: item.items,
-          } as SDKMessage,
-        ];
-
-      case "error":
-        return [
-          {
-            type: "error",
-            session_id: sessionId,
-            uuid,
-            error: item.message,
-          } as SDKMessage,
-        ];
-
-      default:
-        return [];
+      const session = new CodexSession({
+        host: {
+          resolveCodexCommand: async () => launchPath,
+          getCodexEnv: () => {
+            const env = stripYaControlPlaneCredentials(process.env);
+            delete env.YEP_SESSION_WAKE_TOKEN;
+            delete env.YEP_SESSION_WAKE_URL;
+            if (env.CODEX_HOME === "") delete env.CODEX_HOME;
+            if (builtinBaseUrl) env.CODEX_OSS_BASE_URL = builtinBaseUrl;
+            return env;
+          },
+          appServerArgs: [
+            ...providerArgs,
+            "-c",
+            `model_provider=${tomlString(modelProvider)}`,
+          ],
+          initializeAppServer: (appServer, clientName) =>
+            initializeCodexAppServer(appServer, (experimental) =>
+              codexInitializeParams(
+                experimental,
+                clientName?.trim() || "yep-anywhere",
+              ),
+            ),
+          configSource: {
+            modelProvider,
+            reasoningSummary: () => DEFAULT_CODEX_REASONING_SUMMARY,
+            planToolMode: () => "provider-default",
+            cyberAccessProgram: () => "provider-default",
+            subagentMaxDepth: () => null,
+            cachedModels: () => undefined,
+            gatewayReasoningEffort: (effort, thinking, modelId) =>
+              this.gatewayReasoningEffort(
+                service,
+                modelId ?? model,
+                effort,
+                thinking,
+              ),
+          },
+          getAvailableModels: readModels,
+          refreshCodexSkills,
+          cyberAccessProgram: () => "provider-default",
+          cyberAccessDenials: new Set(),
+          overloadRetryWait: waitForCodexOverloadRetry,
+        },
+        options: { ...options, model },
+        steeringMode,
+        mcpAppViews: false,
+        installationLease,
+      });
+      const agent = session.toAgentSession();
+      if (service) agent.gatewayServiceId = service.id;
+      agent.supportedModels = () => this.getAvailableModels();
+      agent.setModel = async (selected) => {
+        const qualified =
+          selected &&
+          parseGatewayModelId(
+            selected,
+            (id) => id === service?.id || this.serviceById(id) !== undefined,
+          );
+        if (qualified && qualified.serviceId !== service?.id)
+          throw new Error(
+            "Switching Codex OSS gateway services requires restarting the session",
+          );
+        const nativeModel =
+          (qualified ? qualified.modelId : selected) ??
+          (service ? undefined : localDefault);
+        if (
+          session.runtimeState.turnEffortOverride ||
+          options.thinking?.type === "disabled"
+        )
+          await ensureEffortCatalog(nativeModel);
+        await session.setModel(nativeModel);
+      };
+      agent.setEffort = async (effort) => {
+        if (effort)
+          await ensureEffortCatalog(
+            session.runtimeState.turnModelOverride ??
+              session.runtimeState.resolvedModel,
+          );
+        await session.setEffort(effort);
+      };
+      return agent;
+    } catch (error) {
+      await installationLease.release();
+      throw error;
     }
-  }
-
-  /**
-   * Find codex binary path.
-   */
-  private async findCodexPath(verify = false): Promise<string | null> {
-    const resolve = verify ? codexCli.launch : codexCli.find;
-    return resolve(this.codexPath, this.installationCoordinator);
   }
 }
 
-/**
- * Default CodexOSS provider instance.
- */
 export const codexOSSProvider = new CodexOSSProvider();

@@ -225,7 +225,7 @@ export const observedDisplayCases = [
       tool,
       nativeName: "Bash",
       provenance:
-        "Synthetic Codex OSS command_execution at pinned rust-v0.154.0; production OSS adapter paired with rollout normalization.",
+        "Synthetic Codex OSS app-server commandExecution paired with rollout normalization.",
       expectedKind: "rich",
       expectedOperation: "renderToolResult",
       input: {

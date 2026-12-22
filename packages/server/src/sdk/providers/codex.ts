@@ -5,9 +5,10 @@ import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
 import { assertProviderForkSource } from "./types.js";
 import {
-  MCP_APP_EXTENSION_ID,
-  MCP_APP_EXTENSION_SETTINGS,
-} from "@yep-anywhere/shared";
+  codexInitializeParams,
+  initializeCodexAppServer,
+  refreshCodexSkills,
+} from "./codex-app-server-bootstrap.js";
 import { startAgentSelfSession } from "./agent-self.js";
 /**
  * Codex Provider implementation using codex app-server JSON-RPC.
@@ -45,12 +46,7 @@ import {
   isCodexCliAuthenticated,
 } from "../cli-detection.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
-import type {
-  SkillsListParams,
-  SkillsListResponse,
-  ThreadForkResponse,
-  InitializeCapabilities,
-} from "./codex-protocol/index.js";
+import type { ThreadForkResponse } from "./codex-protocol/index.js";
 import {
   type AppServerModel,
   getFallbackCodexModelsForCliVersion,
@@ -89,7 +85,6 @@ import {
 import {
   ACCOUNT_RATE_LIMITS_TIMEOUT_MS,
   MODEL_LIST_TIMEOUT_MS,
-  type CodexSessionSkillInventory,
   withCodexTimeout,
 } from "./codex-session-state.js";
 import {
@@ -933,90 +928,25 @@ export class CodexProvider implements AgentProvider {
     experimentalApiEnabled: boolean,
     clientName?: string,
     mcpAppViews = false,
-  ): {
-    clientInfo: { name: string; title: null; version: string };
-    capabilities: Pick<
-      InitializeCapabilities,
-      "experimentalApi" | "extensions"
-    > | null;
-  } {
-    return {
-      clientInfo: {
-        name: this.getCodexClientName(clientName),
-        title: null,
-        version: "dev",
-      },
-      capabilities: experimentalApiEnabled
-        ? {
-            experimentalApi: true,
-            // Codex forwards these to every MCP server it connects, which is
-            // how a server learns it may offer UI-bearing tools.
-            ...(mcpAppViews
-              ? {
-                  extensions: {
-                    [MCP_APP_EXTENSION_ID]: MCP_APP_EXTENSION_SETTINGS,
-                  },
-                }
-              : {}),
-          }
-        : null,
-    };
+  ) {
+    return codexInitializeParams(
+      experimentalApiEnabled,
+      this.getCodexClientName(clientName),
+      mcpAppViews,
+    );
   }
 
-  private async initializeAppServer(
+  private initializeAppServer(
     appServer: CodexAppServerClient,
     clientName?: string,
     mcpAppViews = false,
   ): Promise<boolean> {
-    try {
-      await appServer.request<{ userAgent: string }>(
-        "initialize",
-        this.createInitializeParams(true, clientName, mcpAppViews),
-      );
-      return true;
-    } catch (error) {
-      log.info(
-        {
-          event: "codex_experimental_api_unavailable",
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Codex initialize with experimentalApi failed; retrying without capabilities",
-      );
-      await appServer.request<{ userAgent: string }>(
-        "initialize",
-        this.createInitializeParams(false, clientName),
-      );
-      return false;
-    }
+    return initializeCodexAppServer(appServer, (experimental) =>
+      this.createInitializeParams(experimental, clientName, mcpAppViews),
+    );
   }
 
-  private async refreshCodexSkills(
-    appServer: CodexAppServerClient,
-    cwd: string,
-    inventory: CodexSessionSkillInventory,
-    forceReload: boolean,
-  ): Promise<void> {
-    try {
-      const result = await appServer.request<SkillsListResponse>(
-        "skills/list",
-        {
-          cwds: [cwd],
-          forceReload,
-        } satisfies SkillsListParams,
-      );
-      inventory.skills = result.data.flatMap((entry) => entry.skills);
-      inventory.stale = false;
-    } catch (error) {
-      inventory.stale = true;
-      log.debug(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          cwd,
-        },
-        "Codex skill inventory is unavailable",
-      );
-    }
-  }
+  private readonly refreshCodexSkills = refreshCodexSkills;
 
   /**
    * Synthesize a short on-return recap through a separate ephemeral Codex

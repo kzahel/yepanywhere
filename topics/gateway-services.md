@@ -317,32 +317,35 @@ editor, so late metadata cannot replace an editor while input is underway.
 
 ### CodexOSS
 
-Scoped continuation validates the native session before model-route resolution
-or installation-lease acquisition. It retains the launch-selected endpoint for
-later turns; native UUID addressing and lifecycle behavior follow
-[Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
+Codex OSS starts `codex app-server --listen stdio://` with the provider pinned
+at launch. A scoped continuation validates the original native rollout before
+resolving the route or acquiring the installation lease.
+See [Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
 
-- CodexOSS launches against the entries with `codexEnabled`, listing their
-  models from `/v1/models` and passing Codex `model_providers.<key>` overrides on
-  the command line — base URL and `wire_api` — rather than editing the user's
-  `~/.codex/config.toml`. YA never rewrites a CLI's own settings files.
-- One service has one Codex provider key, `ya_<service id>` with the id's
-  hyphens replaced by underscores. A launch override and the exported profile
-  name that same key, so a terminal session started from the profile and a YA
-  session reach the same provider entry.
-- Every value YA interpolates into an override or an exported profile is quoted
-  as a TOML string. A label only has to be trimmed and free of control
-  characters and a model id is whatever the endpoint's catalog row says, so a
-  `"` or `\` in either reaches Codex as written instead of ending the string
-  early and failing the launch.
-- The services editor checks `codexEnabled` by default on a newly added entry
-  (saved once it names an endpoint; see § Configuration):
-  an endpoint added to the list is usually the reason CodexOSS is being turned
-  on at all. Existing entries keep whatever was saved, and the single-gateway
-  legacy paths still default to off.
-- With no such entry configured, CodexOSS keeps its existing behavior exactly:
-  `codex exec --oss --local-provider <ollama|lmstudio>`, with models enumerated
-  from `ollama list`.
+- Codex OSS lists `/v1/models` for services with `codexEnabled`. A gateway launch
+  sets TOML-quoted `model_providers.<key>.name`, `base_url`, `wire_api` and
+  `model_provider` overrides. The provider key matches the terminal export
+  (`ya_<service id>`, with hyphens replaced by underscores). YA passes model ids
+  as JSON-RPC strings after removing any service qualification. For a new
+  thread, `model_provider` matches the selected service's exported key.
+- The native thread and its turns use that endpoint until explicitly restarted.
+  A same-service model change can apply live. A cross-service change resumes
+  the thread in a new app-server. Codex requires the saved provider key on
+  resume, so YA configures that key with the newly selected endpoint for this
+  process. The rollout's key remains intact. Hosted replacements require a
+  verified scoped continuation source before YA stops the owner. Auto-stop
+  counts the actual launch service regardless of the native key or subsequent
+  catalog changes.
+- Selected effort snaps to the model's advertised or configured levels.
+  Disabling thinking sends `none` where supported and the minimum level
+  otherwise. The endpoint determines whether and how to apply the request.
+- A new services-editor entry enables Codex OSS by default when saved with an
+  endpoint. Existing saved choices and legacy single-gateway defaults still
+  apply.
+- Where no service matches, the launch selects Codex's built-in Ollama or
+  LM Studio provider through `-c model_provider=…`. A local fallback does not
+  hold a configured gateway open even if that gateway later lists its model.
+  Neither gateway nor local launches require an OpenAI login.
 
 ## Compatibility
 

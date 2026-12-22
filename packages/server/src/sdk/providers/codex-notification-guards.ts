@@ -7,7 +7,6 @@ import type {
   ItemStartedNotification as CodexItemStartedNotification,
   PlanDeltaNotification,
   RawResponseItemCompletedNotification,
-  ReasoningSummaryTextDeltaNotification,
   ThreadTokenUsageUpdatedNotification,
   TurnCompletedNotification,
   TurnPlanUpdatedNotification,
@@ -18,6 +17,7 @@ const CODEX_LIVE_DELTA_NOTIFICATION_METHODS = new Set<string>([
   "item/agentMessage/delta",
   "item/plan/delta",
   "item/reasoning/summaryTextDelta",
+  "item/reasoning/textDelta",
   "item/commandExecution/outputDelta",
   "item/fileChange/outputDelta",
 ]);
@@ -214,21 +214,30 @@ export function asCodexPlanDeltaNotification(
   return params as PlanDeltaNotification;
 }
 
-export function asCodexReasoningSummaryTextDeltaNotification(
+export function asCodexReasoningDeltaNotification(
   params: unknown,
-): ReasoningSummaryTextDeltaNotification | null {
+  part: "summary" | "content",
+): { turnId: string; itemId: string; delta: string; index: number } | null {
   if (!params || typeof params !== "object") return null;
   const record = params as Record<string, unknown>;
+  const index = part === "summary" ? record.summaryIndex : record.contentIndex;
   if (
     typeof record.threadId !== "string" ||
     typeof record.turnId !== "string" ||
     typeof record.itemId !== "string" ||
     typeof record.delta !== "string" ||
-    typeof record.summaryIndex !== "number"
-  ) {
+    typeof index !== "number" ||
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    index >= 0xffff_ffff
+  )
     return null;
-  }
-  return params as ReasoningSummaryTextDeltaNotification;
+  return {
+    turnId: record.turnId,
+    itemId: record.itemId,
+    delta: record.delta,
+    index,
+  };
 }
 
 export function asCodexCommandExecutionOutputDeltaNotification(

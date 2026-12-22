@@ -1,3 +1,7 @@
+import {
+  convertNotificationToSDKMessages,
+  createLiveEventState,
+} from "../../src/sdk/providers/codex-live-event-conversion.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -211,8 +215,49 @@ it("falls back to live app-server content when the summary is blank", () => {
     normalizeThreadItem({
       id: "rs_1",
       type: "reasoning",
+      text: " \n ",
       summary: [""],
       content: [RAW],
     }),
   ).toEqual({ id: "rs_1", type: "reasoning", text: RAW });
+});
+
+it("replaces raw streaming reasoning with a readable summary under the same ID", () => {
+  const state = createLiveEventState();
+  const turn = { threadId: sessionId, turnId: "turn-1" };
+  const itemId = "rs_local";
+  const convert = (method: string, params: object) =>
+    convertNotificationToSDKMessages(
+      { method, params: { ...turn, itemId, ...params } },
+      sessionId,
+      new Map(),
+      state,
+    );
+  const raw = (delta: string, contentIndex: number) =>
+    convert("item/reasoning/textDelta", { delta, contentIndex });
+  const summaryDelta = (delta: string) =>
+    convert("item/reasoning/summaryTextDelta", { delta, summaryIndex: 0 });
+
+  expect(thinkingRows(raw("First", 0))).toEqual([[itemId, "First"]]);
+  expect(thinkingRows(raw(" reasoning", 0))).toEqual([
+    [itemId, "First reasoning"],
+  ]);
+  expect(summaryDelta(" ")).toEqual([]);
+  expect(thinkingRows(raw("Second part", 1))).toEqual([
+    [itemId, "First reasoning\nSecond part"],
+  ]);
+  expect(thinkingRows(summaryDelta("Summary"))).toEqual([[itemId, "Summary"]]);
+  expect(raw(" continues", 1)).toEqual([]);
+  const complete = convert("item/completed", {
+    item: {
+      id: itemId,
+      type: "reasoning",
+      text: " ",
+      summary: ["Summary"],
+      content: ["First reasoning", "Second part continues"],
+    },
+  });
+  expect(thinkingRows(complete)).toEqual([[itemId, "Summary"]]);
+  expect(complete[0]?._isStreaming).toBeUndefined();
+  expect(state.streamingReasoningByItemKey.size).toBe(0);
 });

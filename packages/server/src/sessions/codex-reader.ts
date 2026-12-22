@@ -3559,9 +3559,8 @@ export class CodexSessionReader implements ISessionReader {
     if (metaEntry.payload.model_provider) {
       const provider = metaEntry.payload.model_provider.toLowerCase();
       if (
-        provider === "ollama" ||
-        provider === "lmstudio" ||
-        provider === "local"
+        ["ollama", "lmstudio", "local"].includes(provider) ||
+        provider.startsWith("ya_")
       ) {
         return "codex-oss";
       }

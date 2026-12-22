@@ -2,7 +2,6 @@ import {
   getMessageTimestampMs,
   hasEquivalentJsonlMessage,
   reconcileClaudeQueueOperationEchoes,
-  reconcileCodexSteerEchoes,
   reconcileLinearMessages,
   reconcileSelfSendUserEchoes,
 } from "../linearMessageDedup";
@@ -211,11 +210,9 @@ function maybeReconcileApprox(
   const approx = usesApproxMessageDedup(provider)
     ? reconcileLinearMessages(providerReconciled, approxDedupOptions(provider))
     : providerReconciled;
-  const steerReconciled =
-    provider === "codex-oss" ? reconcileCodexSteerEchoes(approx) : approx;
   const selfSendReconciled = usesSelfSendUserEchoDedup(provider)
-    ? reconcileSelfSendUserEchoes(steerReconciled)
-    : steerReconciled;
+    ? reconcileSelfSendUserEchoes(approx)
+    : approx;
   return usesQueueOperationEchoDedup(provider)
     ? reconcileClaudeQueueOperationEchoes(selfSendReconciled)
     : selfSendReconciled;

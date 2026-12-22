@@ -64,12 +64,27 @@ const argv=process.argv.slice(2);
 if(argv.includes('--version')){console.log('codex-cli 0.166.0');process.exit(0);}
 const record=v=>fs.appendFileSync(log,JSON.stringify(v)+'\\n');
 const wait=()=>new Promise(r=>{const t=setInterval(()=>{if(fs.existsSync(release)){clearInterval(t);r();}},5)});
-if(argv[0]==='exec'){
- const resume=argv.indexOf('resume');
- record({method:resume>=0?'resume':'new',id:resume>=0?argv[resume+1]:id});
- console.log(JSON.stringify({type:'thread.started',thread_id:id}));
- wait().then(()=>{console.log(JSON.stringify({type:'turn.started'}));console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1,cached_input_tokens:0}}));});
- process.stdin.resume(); process.stdin.on('data',()=>{});
+if(argv[0]==='app-server'){
+ const send=v=>console.log(JSON.stringify({jsonrpc:'2.0',...v}));
+ rl.createInterface({input:process.stdin}).on('line',async line=>{
+  const q=JSON.parse(line);
+  if(q.id===undefined)return;
+  let result={};
+  if(q.method==='initialize')result={userAgent:'owned-fixture'};
+  else if(q.method==='skills/list')result={data:[]};
+  else if(q.method==='thread/start'||q.method==='thread/resume'){
+   const resume=q.method==='thread/resume';
+   record({method:resume?'resume':'new',id:resume?q.params.threadId:id});
+   result={thread:{id}};
+  }else if(q.method==='turn/start'){
+   await wait();
+   const turn={id:'owned-turn',status:'inProgress',items:[],error:null};
+   send({id:q.id,result:{turn}});
+   send({method:'turn/completed',params:{threadId:id,turn:{...turn,status:'completed'}}});
+   return;
+  }
+  send({id:q.id,result});
+ });
 }else{
  const send=v=>console.log(JSON.stringify(v));
  rl.createInterface({input:process.stdin}).on('line',async line=>{const q=JSON.parse(line);let result;

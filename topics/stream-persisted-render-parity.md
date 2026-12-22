@@ -433,7 +433,7 @@ Coverage ownership (invented values; evidence classes distinguished below):
 | OpenCode SSE parts / stored message parts | read, edit, write, glob, grep, bash, todowrite, task, webfetch, websearch, question, apply_patch |
 | Pi AgentSession events / native message-node reader | read, write, edit replacements, bash, grep; both sides use pi-tools normalization |
 | Grok ACP updates / updates-JSONL reader | Write/SearchReplace, ReadFile, and Bash results; both sides use the shared Grok normalizer |
-| Codex OSS command_execution / rollout execution records | Bash and shell-recognized Read, including file actions |
+| Codex OSS app-server commandExecution / rollout execution records | Bash and shell-recognized Read, including file actions |
 
 The matrix deliberately does not claim every provider emits every renderer
 variant. Additional Grok tool conversions, non-shell Codex OSS events, Pi custom

@@ -4,11 +4,11 @@
  * Auto-stop asks a service to shut down once nothing is using it, so "in use"
  * has to mean a process that exists right now, not a recent launch. Sessions
  * are attributed to the service recorded at launch. Older sessions without a
- * recorded service fall back to the provider's current model routing.
+ * recorded service fall back to the provider's current model routing for
+ * Claude Gateway. A Codex OSS launch without a service uses a local backend.
  */
 
 import { ClaudeGatewayProvider } from "./claude-gateway.js";
-import { codexOSSProvider } from "./codex-oss.js";
 import type { ProcessInfo } from "../../supervisor/types.js";
 import type { Supervisor } from "../../supervisor/Supervisor.js";
 
@@ -41,10 +41,6 @@ function serviceForProcess(info: ProcessInfo): string | undefined {
       ClaudeGatewayProvider.resolveServiceForModel(model)?.serviceId ??
       ClaudeGatewayProvider.defaultService()?.id
     );
-  }
-  if (info.provider === "codex-oss") {
-    // An unresolved CodexOSS model can run on the local provider.
-    return codexOSSProvider.resolveServiceForModel(model)?.serviceId;
   }
   return undefined;
 }

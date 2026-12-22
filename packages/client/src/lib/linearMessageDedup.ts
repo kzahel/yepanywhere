@@ -377,18 +377,6 @@ function isOptimisticUserEcho(message: Message): boolean {
   return (message._source ?? "sdk") === "sdk" && isPlainUserTurn(message);
 }
 
-function isUnconfirmedSteerEcho(message: Message): boolean {
-  if (!isUnconfirmedSelfSend(message)) {
-    return false;
-  }
-  const metadata = (message as { messageMetadata?: unknown }).messageMetadata;
-  return (
-    metadata !== null &&
-    typeof metadata === "object" &&
-    (metadata as { deliveryIntent?: unknown }).deliveryIntent === "steer"
-  );
-}
-
 function getComparableUserText(message: Message): string | null {
   const text = getTextContent(message);
   return text === null ? null : normalizeVisibleText(text);
@@ -656,14 +644,6 @@ function reconcileDeliveredUserTurns(
     if (message) result.push(message);
   }
   return result;
-}
-
-export function reconcileCodexSteerEchoes(messages: Message[]): Message[] {
-  return reconcileDeliveredUserTurns(
-    messages,
-    isUnconfirmedSteerEcho,
-    REPLAY_TIMESTAMP_WINDOW_MS,
-  );
 }
 
 // Grok records each user turn under an id of its own with no hook for YA to

@@ -91,47 +91,42 @@ find it. The rename is reversible and the content untouched; see
 
 ## Live Codex output framing
 
-YA reads Codex app-server notifications and Codex OSS exec events as UTF-8
-JSON records separated by LF. A character split across stdout chunks survives
-unchanged. U+2028 and U+2029 inside JSON strings remain part of the payload.
+YA reads Codex and Codex OSS app-server notifications as UTF-8 JSON records
+separated by LF. A character split across stdout chunks survives unchanged.
+U+2028 and U+2029 inside JSON strings remain part of the payload.
+
+Raw reasoning and reasoning summaries stream under the same native item UUID
+as their completed and reloaded rows. The live view shows available raw
+content until a readable summary arrives. A readable summary takes precedence
+in the completed item and on reload.
 
 ## Scoped Codex OSS continuation
 
-Codex OSS uses `--json` for both new `codex exec` turns and subsequent
-`codex exec resume` turns. Native JSONL item and turn events determine assistant
-output, tools and completion; human-readable headings do not delimit responses.
-This keeps queued follow-up output visible with the audited CLI.
+Codex OSS reports the native thread id when app-server finishes `thread/start`
+or `thread/resume`. Subsequent inputs use `turn/start` on that same process.
+App-server carries the Codex permission policy at thread and turn scope.
+Default uses `on-request` and `workspace-write`. Bypass uses `never` and
+`danger-full-access`. Plan uses `on-request` and `read-only`.
 
-Each exec invocation also supplies the launch sandbox explicitly, including
-resumed turns: Bypass uses `danger-full-access`, and other supported exec modes
-retain `workspace-write`. The option precedes the `resume` subcommand because
-`-s` is an exec option. Omitting it reloads configuration and can silently
-change the sandbox after the first turn. This is the exec backend's existing
-launch mapping; it does not add app-server live permission switching to OSS.
+A scoped cold continuation requires a native UUID, the actual canonical
+`CODEX_HOME/sessions` (or native home default), a physical descendant rollout,
+and a matching bounded `session_meta` id and original-project header.
+Reader-only directory overrides do not select the CLI's store. Scoped
+native-home overrides must be absolute. These checks precede model routing and
+installation leases. Working-project metadata and the original transcript
+project stay separate.
 
-A scoped cold
-continuation requires a native UUID, the actual canonical `CODEX_HOME/sessions`
-(or native home default), a physical descendant rollout and a matching bounded
-`session_meta` id/original-project header. Reader-only directory overrides do
-not select the CLI's store. Scoped native-home overrides must be absolute.
-These checks precede model routing and installation leases. Working-project
-metadata and the original transcript project stay separate.
+YA passes the verified rollout path and UUID to `thread/resume` and checks
+that the response names that same thread. Codex retains the rollout's provider
+key. A gateway switch configures that key for the newly selected endpoint in the
+replacement process. Process, API events and returned history retain YA's public
+session id. The original saved input is not
+replayed. A successful `turn/start` response confirms native input acceptance,
+and Codex persists client UUIDs for turns and steers.
 
-Only a UUID is sent to `exec resume`: pinned Codex resolves it directly through
-`thread/resume`, while an unresolved name may start a fresh thread. A scoped
-continuation never submits such a name. An unexpected native `thread.started`
-id fails the continuation instead of redirecting later turns. Native CLI ids
-stay native; Process, API/events and returned history keep the public YA id.
-The original saved input is not replayed.
-
-A nonzero native exit or asynchronous spawn/pipe failure reports a failed turn.
-Actual child closure is observed before teardown releases the installation
-lease. Abort cancels an idle queue wait, prevents launch after the local user
-echo and works before the first iterator pull; stopping at init also releases
-the lease. This per-turn adapter may be idle without an OS child. A local user
-echo is not evidence that native input was consumed. This qualifies existing
-continuation, without enabling new differing-id allocation or changing the
-pinned Codex protocol/version or endpoint choice.
+An app-server transport failure ends the live session. Teardown closes the
+native child before releasing the installation lease. Abort also settles
+sessions stopped before initialization or while waiting for input.
 
 ## Process-Scoped Subagent Depth
 

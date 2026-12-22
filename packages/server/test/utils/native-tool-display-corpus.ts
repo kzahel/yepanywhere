@@ -19,7 +19,6 @@ import {
 } from "../../../client/src/components/renderers/tools/toolDisplayContracts.js";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
-import { CodexOSSProvider } from "../../src/sdk/providers/codex-oss.js";
 import {
   convertNotificationToSDKMessages,
   createLiveEventState,
@@ -251,58 +250,52 @@ export async function runNativeDisplayCase(fixture: NativeDisplayCase) {
         : JSON.stringify(fixture.result),
   };
   const messages =
-    fixture.provider === "codex-oss"
-      ? new CodexOSSProvider()["convertItemToSDKMessages"](
+    fixture.commandItem || fixture.provider === "codex-oss"
+      ? convertNotificationToSDKMessages(
           {
-            type: "command_execution",
-            id: callId,
-            command: z.object({ command: z.string() }).parse(fixture.input)
-              .command,
-            aggregated_output: z.string().parse(fixture.rawOutput),
-            exit_code: 0,
-            status: "completed",
+            method: "item/completed",
+            params: {
+              threadId: "display-corpus",
+              turnId: "display-turn",
+              item: {
+                id: callId,
+                type: "commandExecution",
+                command:
+                  fixture.provider === "codex-oss"
+                    ? z.object({ command: z.string() }).parse(fixture.input)
+                        .command
+                    : z.object({ cmd: z.string() }).parse(fixture.input).cmd,
+                status: "completed",
+                aggregatedOutput: z
+                  .string()
+                  .parse(
+                    fixture.provider === "codex-oss"
+                      ? fixture.rawOutput
+                      : fixture.result,
+                  ),
+                exitCode: 0,
+              },
+            },
           },
           "display-corpus",
-          `${callId}-message`,
-          true,
+          new Map(),
+          state,
         )
-      : fixture.commandItem
-        ? convertNotificationToSDKMessages(
+      : [use, result].flatMap((item) =>
+          convertNotificationToSDKMessages(
             {
-              method: "item/completed",
+              method: "rawResponseItem/completed",
               params: {
                 threadId: "display-corpus",
                 turnId: "display-turn",
-                item: {
-                  id: callId,
-                  type: "commandExecution",
-                  command: z.object({ cmd: z.string() }).parse(fixture.input)
-                    .cmd,
-                  status: "completed",
-                  aggregatedOutput: z.string().parse(fixture.result),
-                  exitCode: 0,
-                },
+                item,
               },
             },
             "display-corpus",
             new Map(),
             state,
-          )
-        : [use, result].flatMap((item) =>
-            convertNotificationToSDKMessages(
-              {
-                method: "rawResponseItem/completed",
-                params: {
-                  threadId: "display-corpus",
-                  turnId: "display-turn",
-                  item,
-                },
-              },
-              "display-corpus",
-              new Map(),
-              state,
-            ),
-          );
+          ),
+        );
   const live = await runStreamPipeline(messages);
   const entries: import("@yep-anywhere/shared").CodexSessionEntry[] = [
     use,

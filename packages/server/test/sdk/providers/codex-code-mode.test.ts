@@ -5,7 +5,7 @@ import type { CodexLiveToolOutput } from "../../../src/sdk/providers/codex-live-
 function createLiveEventState() {
   return {
     streamingTextByItemKey: new Map<string, string>(),
-    streamingReasoningSummaryByItemKey: new Map<string, string[]>(),
+    streamingReasoningByItemKey: new Map(),
     streamingToolOutputByItemKey: new Map<string, CodexLiveToolOutput>(),
     toolCallContexts: new Map<string, unknown>(),
     resultBackedToolItemsByTurnId: new Map<string, Set<string>>(),

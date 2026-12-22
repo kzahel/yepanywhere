@@ -9,6 +9,7 @@ import {
   nativeModelEffort,
   routerModelSupportsThinking,
   type SubagentMaxDepth,
+  type ThinkingConfig,
 } from "@yep-anywhere/shared";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
 import type {
@@ -36,6 +37,13 @@ import type { ProviderForkOptions, StartSessionOptions } from "./types.js";
  * time, so a setter applied after construction still takes effect.
  */
 export interface CodexConfigSource {
+  /** Explicit selection also overrides the saved provider on thread/resume. */
+  modelProvider?: string;
+  gatewayReasoningEffort?(
+    effort?: EffortLevel,
+    thinking?: ThinkingConfig,
+    model?: string,
+  ): NonNullable<TurnStartParams["effort"]> | undefined;
   reasoningSummary(): CodexReasoningSummary;
   planToolMode(): CodexPlanToolMode;
   cyberAccessProgram(): CodexCyberAccessProgram;
@@ -59,6 +67,8 @@ export function mapEffortToReasoningEffort(
   model?: StartSessionOptions["model"],
   accountModels?: readonly ModelInfo[],
 ): NonNullable<TurnStartParams["effort"]> | undefined {
+  if (configSource.gatewayReasoningEffort)
+    return configSource.gatewayReasoningEffort(effort, thinking, model);
   if (
     accountModels &&
     effort &&
@@ -163,6 +173,16 @@ export function resolveCodexCyberAccessProgram(
   return wireValue;
 }
 
+function threadModelProvider(
+  configSource: CodexConfigSource,
+  options: StartSessionOptions,
+): { modelProvider?: string } {
+  const modelProvider = options.routerLaunch
+    ? "aar"
+    : configSource.modelProvider;
+  return modelProvider ? { modelProvider } : {};
+}
+
 export function createThreadStartParams(
   configSource: CodexConfigSource,
   options: StartSessionOptions,
@@ -170,7 +190,7 @@ export function createThreadStartParams(
 ): ThreadStartParams {
   return {
     model: options.model ?? null,
-    ...(options.routerLaunch ? { modelProvider: "aar" } : {}),
+    ...threadModelProvider(configSource, options),
     ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
     cwd: options.cwd,
     ...buildThreadPermissionParams(policy),
@@ -200,7 +220,7 @@ export function createThreadResumeParams(
       ? { path: options.nativeResumeSource.filePath }
       : {}),
     model: options.model ?? null,
-    ...(options.routerLaunch ? { modelProvider: "aar" } : {}),
+    ...threadModelProvider(configSource, options),
     ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
     cwd: options.cwd,
     ...buildThreadPermissionParams(policy),

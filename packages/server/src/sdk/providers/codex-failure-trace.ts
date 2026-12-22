@@ -150,6 +150,7 @@ export function describeNotificationForFailureTrace(
     case "item/agentMessage/delta":
     case "item/plan/delta":
     case "item/reasoning/summaryTextDelta":
+    case "item/reasoning/textDelta":
     case "item/commandExecution/outputDelta":
     case "item/fileChange/outputDelta": {
       const params =

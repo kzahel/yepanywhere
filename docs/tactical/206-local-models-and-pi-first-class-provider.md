@@ -2,7 +2,7 @@
 
 Topic: pi-provider, gateway-services
 
-Status: in progress (2026-12-22). Slices 1–7 are implemented.
+Status: in progress (2026-12-22). Slices 1–8 are implemented.
 
 Parent contracts:
 - [`topics/pi-provider.md`](../../topics/pi-provider.md)
@@ -391,6 +391,18 @@ full first-class Codex capabilities.
   [`gaps/tool-display-native-provider-coverage.md`](../../gaps/tool-display-native-provider-coverage.md).
 - **Contract update:** [`topics/gateway-services.md`](../../topics/gateway-services.md),
   [`docs/codex-oss.md`](../codex-oss.md).
+
+**Implemented 2026-12-22.** Codex OSS uses the shared app-server for new threads,
+follow-ups, and scoped cold continuation. Codex 0.179.0 keeps a thread's saved
+provider key on resume. YA supplies that key with the newly selected endpoint
+in the replacement process, keeping the rollout and native UUID intact.
+The same process handles model and effort updates within a service. Raw reasoning
+streams under the native item UUID with summary precedence and the same text on
+reload. The native test runs Codex 0.179.0 against scripted loopback Responses
+requests with no OpenAI login. It verifies actual command execution, steering,
+effort propagation, a cold restart to a second gateway, and live/durable UUID parity through the rollout reader and
+schema validator. Native fork and recap helpers remain unqualified for gateway
+routing. Existing file-backed cloning remains available.
 
 ### 9 — Shared local-model gateway follow-ups (optional, after Phase 2)
 

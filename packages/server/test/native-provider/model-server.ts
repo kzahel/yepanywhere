@@ -140,6 +140,40 @@ export class Exchange {
     return ids;
   }
 
+  private reasoningText = "";
+
+  rawReasoning(delta: string) {
+    if (this.wire !== "responses")
+      throw Error("rawReasoning needs the Responses wire");
+    this.start();
+    const id = `rs_${this.id}`;
+    if (!this.reasoningText) {
+      this.event("response.output_item.added", {
+        output_index: 0,
+        item: { type: "reasoning", id, summary: [] },
+      });
+    }
+    this.reasoningText += delta;
+    this.event("response.reasoning_text.delta", {
+      item_id: id,
+      content_index: 0,
+      delta,
+    });
+  }
+
+  completeReasoning() {
+    this.event("response.output_item.done", {
+      output_index: 0,
+      item: {
+        type: "reasoning",
+        id: `rs_${this.id}`,
+        summary: [],
+        content: [{ type: "reasoning_text", text: this.reasoningText }],
+        encrypted_content: null,
+      },
+    });
+  }
+
   partial(text: string) {
     this.start();
     const itemId = `msg_${this.id}`;

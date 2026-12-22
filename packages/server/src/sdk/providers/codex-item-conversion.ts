@@ -384,7 +384,7 @@ export function normalizeThreadItem(
 
 function getReasoningText(item: Record<string, unknown>): string {
   const text = getOptionalString(item.text);
-  if (text) return text;
+  if (text?.trim()) return text;
 
   return codexReasoningText(item);
 }

@@ -33,22 +33,19 @@ export class CodexOssProvider implements Provider {
   readonly displayName = "Codex OSS";
 
   readonly capabilities: ProviderCapabilities = {
-    supportsDag: false, // Linear history
+    supportsDag: false,
+    usesDurableOrderAnchors: true,
+    usesDurableReplayIdentity: true,
     supportsCloning: true,
-    needsApproxMessageDedup: true,
-    // Native tools dedup by call_id; code-mode inner commandExecution messages
-    // use their scoped exact reconciler. Keep the general approximate backstop
-    // away from legitimately repeated tools. See stream-durable-id-dedup.md.
-    approxDedupExcludesTools: true,
+    needsApproxMessageDedup: false,
   };
 
   readonly metadata: ProviderMetadata = {
     description:
-      "Codex with local models via Ollama. All operations visible through shell commands.",
+      "Codex with local models and OpenAI-compatible gateway services.",
     limitations: [
-      "Requires Ollama running locally",
+      "Requires a local model server or configured gateway",
       "Model quality varies",
-      "More verbose output",
     ],
     website: "https://github.com/openai/codex",
     cliName: "codex",

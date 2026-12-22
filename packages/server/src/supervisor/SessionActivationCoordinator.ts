@@ -23,8 +23,12 @@ import type { RecoveredSessionLaunchSettings } from "../sessions/types.js";
 import type { BootInstructions } from "../sessions/session-boot-instructions.js";
 import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
-import { resolveInheritedForkModel } from "../sdk/providers/types.js";
+import {
+  type AgentProvider,
+  resolveInheritedForkModel,
+} from "../sdk/providers/types.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
+import { codexOSSProvider } from "../sdk/providers/codex-oss.js";
 import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import type { PermissionMode } from "../sdk/types.js";
 import type { Process } from "./Process.js";
@@ -143,6 +147,49 @@ export class SessionConfigurationConflictError extends Error {
     this.name = "SessionConfigurationConflictError";
     this.changes = changes;
   }
+}
+
+/** Joins shutdown before a replacement may claim the same native session. */
+export async function restartConfiguredProcess(
+  process: Process,
+  settings: ModelSettings,
+  provider: AgentProvider | null,
+  options: {
+    requiresRetainedOwner(): boolean;
+    hasNativeSource(provider: AgentProvider): Promise<boolean>;
+    restartRefused(): Error;
+    assertSettings(): void;
+    start(provider: AgentProvider): Promise<Process>;
+  },
+): Promise<Process | null> {
+  if (!provider) return null;
+  if (
+    options.requiresRetainedOwner() &&
+    !(
+      process.provider === "codex-oss" &&
+      provider.name === "codex-oss" &&
+      settings.requestedModel !== process.requestedModel &&
+      (await options.hasNativeSource(provider))
+    )
+  )
+    throw options.restartRefused();
+  options.assertSettings();
+  await process.abort();
+  return options.start(provider);
+}
+
+export function requiresRetainedScopedRuntime(
+  sessionId: string,
+  metadata: SessionMetadataService | undefined,
+  resolveProvider: () => AgentProvider | null,
+): boolean {
+  if (!isYaSessionId(sessionId) || !metadata?.identities?.resolveYa(sessionId))
+    return false;
+  const provider = resolveProvider();
+  return (
+    provider?.runtimeOwner === "host" &&
+    provider.supportsNativeResumeSource === true
+  );
 }
 
 interface ProcessModelConfiguration {
@@ -856,7 +903,7 @@ export class SessionActivationCoordinator {
           }
         }
       }
-      const configuration = this.resolveProcessModelConfiguration(
+      const configuration = await this.resolveProcessModelConfiguration(
         current,
         effectiveUpdates,
       );
@@ -928,10 +975,10 @@ export class SessionActivationCoordinator {
     });
   }
 
-  private resolveProcessModelConfiguration(
+  private async resolveProcessModelConfiguration(
     process: Process,
     updates: ModelSettings,
-  ): ProcessModelConfiguration {
+  ): Promise<ProcessModelConfiguration> {
     const hasModelUpdate = Object.hasOwn(updates, "model");
     const hasRequestedModelUpdate = Object.hasOwn(updates, "requestedModel");
     const hasServiceTierUpdate = Object.hasOwn(updates, "serviceTier");
@@ -980,6 +1027,10 @@ export class SessionActivationCoordinator {
         process.supportsInterrupt) &&
       // A gateway session's endpoint is fixed at spawn; another service's
       // model is reached by restarting, never by a live switch.
+      (process.provider !== "codex-oss" ||
+        !modelChanged ||
+        (await codexOSSProvider.resolveLaunchGatewayRoute(nextModel))
+          ?.serviceId === process.gatewayServiceId) &&
       (process.provider !== "claude-gateway" ||
         ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
           (process.gatewayServiceId ??
@@ -1165,7 +1216,7 @@ export class SessionActivationCoordinator {
   ): Promise<Process> {
     this.options.assertProviderOwnershipSettled(process, "reactivate");
     const updates = requestedOverrides.modelSettings ?? {};
-    const configuration = this.resolveProcessModelConfiguration(
+    const configuration = await this.resolveProcessModelConfiguration(
       process,
       updates,
     );

@@ -8,7 +8,7 @@ import {
   asCodexItemStartedNotification,
   asCodexPlanDeltaNotification,
   asCodexRawResponseItemCompletedNotification,
-  asCodexReasoningSummaryTextDeltaNotification,
+  asCodexReasoningDeltaNotification,
   asCodexThreadTokenUsageUpdatedNotification,
   asCodexTurnCompletedNotification,
   isCodexLiveDeltaNotificationMethod,
@@ -26,6 +26,7 @@ describe("Codex notification guards", () => {
       "item/agentMessage/delta",
       "item/plan/delta",
       "item/reasoning/summaryTextDelta",
+      "item/reasoning/textDelta",
       "item/commandExecution/outputDelta",
       "item/fileChange/outputDelta",
     ];
@@ -132,15 +133,30 @@ describe("Codex notification guards", () => {
     expect(
       asCodexAgentMessageDeltaNotification({ ...delta, delta: null }),
     ).toBe(null);
-    expect(asCodexReasoningSummaryTextDeltaNotification(reasoningDelta)).toBe(
-      reasoningDelta,
-    );
     expect(
-      asCodexReasoningSummaryTextDeltaNotification({
-        ...reasoningDelta,
-        summaryIndex: "0",
-      }),
-    ).toBe(null);
+      asCodexReasoningDeltaNotification(reasoningDelta, "summary"),
+    ).toMatchObject({
+      index: reasoningDelta.summaryIndex,
+      delta: reasoningDelta.delta,
+    });
+    expect(
+      asCodexReasoningDeltaNotification(reasoningDelta, "content"),
+    ).toBeNull();
+    expect(
+      asCodexReasoningDeltaNotification(
+        { ...delta, contentIndex: 1 },
+        "content",
+      ),
+    ).toMatchObject({
+      index: 1,
+      delta: delta.delta,
+    });
+    expect(
+      asCodexReasoningDeltaNotification(
+        { ...delta, contentIndex: -1 },
+        "content",
+      ),
+    ).toBeNull();
   });
 
   it("guards raw response item completed notifications", () => {

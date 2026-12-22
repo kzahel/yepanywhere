@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   nativeSessionRef,
   parseNativeSessionId,
@@ -20,7 +20,7 @@ import { SessionMetadataService } from "../../src/metadata/SessionMetadataServic
 import type { ProviderInstallationCoordinator } from "../../src/services/ProviderInstallationCoordinator.js";
 
 it.skipIf(process.platform === "win32")(
-  "keeps Codex OSS continuation at its native UUID/store through exec failures and profile reopen",
+  "keeps Codex OSS continuation at its native UUID/store through app-server failures and profile reopen",
   async () => {
     const root = await realpath(
         await mkdtemp(join(tmpdir(), "ya-oss-resume-")),
@@ -66,19 +66,42 @@ it.skipIf(process.platform === "win32")(
     await writeFile(
       cli,
       `#!${process.execPath}
-const { appendFileSync, readFileSync }=require('node:fs');
+const { appendFileSync } = require('node:fs');
+const { createInterface } = require('node:readline');
 const argv=process.argv.slice(2),log=${JSON.stringify(log)},file=${JSON.stringify(file)},id=${JSON.stringify(id)},reply=${JSON.stringify(reply)};
-const resume=argv.indexOf('resume');
-// Like codex exec resume: a "-" prompt is read from stdin.
-const prompt=resume>=0&&argv[resume+2]==='-'?readFileSync(0,'utf8'):argv[resume+2];
-appendFileSync(log,JSON.stringify({argv,prompt,home:process.env.CODEX_HOME})+'\\n');
-if(argv.includes('--version')){if(process.env.CODEX_OSS_FIXTURE_FAIL==='spawn')require('node:fs').chmodSync(__filename,0o644);console.log('codex-cli 0.166.0');process.exit(0);}
-if(argv[0]!=='exec'||resume<0||argv[resume+1]!==id){console.error('unexpected native allocation');process.exit(9);}
-if(process.env.CODEX_OSS_FIXTURE_FAIL==='wrong-native'){console.log(JSON.stringify({type:'thread.started',thread_id:'710ed378-49e7-40be-9ab8-0f1d371cd079'}));process.exit(0);}
-if(process.env.CODEX_OSS_FIXTURE_FAIL){console.error('controlled exec failure');process.exit(7);}
-appendFileSync(file,JSON.stringify({type:'event_msg',timestamp:'2026-11-01T00:00:02Z',payload:{type:'user_message',message:prompt}})+'\\n');
-appendFileSync(file,JSON.stringify({type:'response_item',timestamp:'2026-11-01T00:00:03Z',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:reply}]}})+'\\n');
-console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:'owned-reply',text:reply}}));
+if(argv.includes('--version')){console.log('codex-cli 0.179.0');process.exit(0);}
+if(argv[0]!=='app-server'){console.error('unexpected command');process.exit(9);}
+const failure=process.env.CODEX_OSS_FIXTURE_FAIL;
+const send=(message)=>console.log(JSON.stringify({jsonrpc:'2.0',...message}));
+const record=(message)=>appendFileSync(log,JSON.stringify({argv,home:process.env.CODEX_HOME,...message})+'\\n');
+const notify=(method,params)=>send({method,params});
+createInterface({input:process.stdin}).on('line', line=>{
+ const q=JSON.parse(line);
+ if(q.id===undefined)return;
+ let result={};
+ if(q.method==='initialize')result={userAgent:'owned-fixture'};
+ if(q.method==='skills/list')result={data:[]};
+ if(q.method==='thread/start')throw Error('unexpected native allocation');
+ if(q.method==='thread/resume'){
+   record({resume:q.params});
+   if(q.params.threadId!==id || q.params.path!==file)throw Error('unexpected native address');
+   if(failure==='1'){send({id:q.id,error:{code:-32603,message:'controlled app-server failure'}});return;}
+   const threadId=failure==='wrong-native'?'710ed378-49e7-40be-9ab8-0f1d371cd079':id;
+   result={thread:{id:threadId}};
+ }
+ if(q.method==='turn/start'){
+   const prompt=q.params.input[0].text;
+   record({prompt});
+   appendFileSync(file,JSON.stringify({type:'event_msg',timestamp:'2026-11-01T00:00:02Z',payload:{type:'user_message',message:prompt}})+'\\n');
+   appendFileSync(file,JSON.stringify({type:'response_item',timestamp:'2026-11-01T00:00:03Z',payload:{type:'message',id:'owned-reply',role:'assistant',content:[{type:'output_text',text:reply}]}})+'\\n');
+   const turn={id:'owned-turn',status:'inProgress',items:[],error:null};
+   send({id:q.id,result:{turn}});
+   notify('item/completed',{threadId:id,turnId:turn.id,item:{type:'agentMessage',id:'owned-reply',text:reply}});
+   notify('turn/completed',{threadId:id,turn:{...turn,status:'completed'}});
+   return;
+ }
+ send({id:q.id,result});
+});
 `,
       { mode: 0o755 },
     );
@@ -146,32 +169,21 @@ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:
       ).rejects.toThrow("native UUID");
       expect(leases).toBe(0);
       expect(await readFile(log, "utf8").catch(() => "")).toBe("");
-      for (const failure of ["native", "spawn"]) {
-        vi.stubEnv(
-          "CODEX_OSS_FIXTURE_FAIL",
-          failure === "native" ? "1" : "spawn",
-        );
-        await chmod(cli, 0o755);
+      for (const failure of ["1", "spawn"]) {
+        vi.stubEnv("CODEX_OSS_FIXTURE_FAIL", failure);
         const failed = await provider.startSession({
           cwd: project,
           resumeSessionId: id,
           nativeResumeSource: source,
           initialMessage: { text: "UNDELIVERED", uuid: "failed-input" },
         });
+        if (failure === "spawn") await chmod(cli, 0o644);
         const events = [];
-        for await (const event of failed.iterator) {
-          events.push(event);
-          if (event.type === "result") break;
-        }
+        for await (const event of failed.iterator) events.push(event);
         expect(JSON.stringify(events)).toContain(
-          failure === "native" ? "controlled exec failure" : "EACCES",
+          failure === "1" ? "controlled app-server failure" : "EACCES",
         );
-        if (failure === "native") {
-          const pid = failed.pid;
-          assert(typeof pid === "number");
-          expect(pid).toBeGreaterThan(0);
-          expect(() => process.kill(pid, 0)).toThrow();
-        } else expect(failed.pid).toBeUndefined();
+        expect(failed.isProcessAlive?.()).toBe(false);
         expect(leases).toBe(0);
       }
       await chmod(cli, 0o755);
@@ -182,16 +194,15 @@ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:
         nativeResumeSource: source,
         initialMessage: { text: "UNDELIVERED_WRONG_NATIVE" },
       });
-      await expect(
-        (async () => {
-          for await (const _event of wrong.iterator) {
-            /* drain native frames */
-          }
-        })(),
-      ).rejects.toThrow("different native thread");
-      const wrongPid = wrong.pid;
-      assert(typeof wrongPid === "number");
-      expect(() => process.kill(wrongPid, 0)).toThrow();
+      const mismatched = [];
+      for await (const event of wrong.iterator) mismatched.push(event);
+      expect(mismatched).toContainEqual(
+        expect.objectContaining({
+          type: "error",
+          error: "Codex resumed a different native thread",
+        }),
+      );
+      expect(wrong.isProcessAlive?.()).toBe(false);
       expect(leases).toBe(0);
       vi.stubEnv("CODEX_OSS_FIXTURE_FAIL", "");
       const idle = await provider.startSession({
@@ -206,7 +217,8 @@ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:
       });
       const waiting = idle.iterator.next();
       await idle.abort();
-      expect((await waiting).done).toBe(true);
+      await waiting;
+      await idle.iterator.return?.();
       expect(leases).toBe(0);
       const beforeNative = await provider.startSession({
         cwd: project,
@@ -349,18 +361,19 @@ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      for (const c of calls.filter((c) => c.argv[0] !== "--version")) {
-        const resume = c.argv.indexOf("resume");
-        expect(c.argv.slice(0, resume)).toEqual([
-          "exec",
-          "-s",
-          "workspace-write",
-          "-c",
-          'approval_policy="never"',
+      for (const c of calls.filter((c) => c.resume)) {
+        expect(c.argv.slice(0, 3)).toEqual([
+          "app-server",
+          "--listen",
+          "stdio://",
         ]);
-        expect(c.argv[resume + 1]).toBe(id);
-        // Resume prompts travel over stdin so batch launchers never parse them.
-        expect(c.argv[resume + 2]).toBe("-");
+        expect(c.argv).toContain('model_provider="ollama"');
+        expect(c.resume).toMatchObject({
+          threadId: id,
+          path: file,
+          approvalPolicy: "on-request",
+          sandbox: "workspace-write",
+        });
         expect(c.home).toBe(home);
       }
       expect(calls.filter((c) => c.prompt === "LATER_ONCE")).toHaveLength(1);

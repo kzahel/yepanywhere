@@ -25,6 +25,7 @@ import {
   ScriptedClaudeProvider,
   createMockScenario,
 } from "./support/scripted-provider.js";
+import { codexOSSProvider } from "../src/sdk/providers/codex-oss.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
 
 import { createControllableIterator, waitFor } from "./process.test-support.js";
@@ -1139,6 +1140,76 @@ describe("Supervisor", () => {
       await expect(
         supervisorWithMetadata.abortProcess(process.id),
       ).resolves.toBe(true);
+    });
+
+    it("keeps same-service Codex OSS switches live and restarts on another service", async () => {
+      const route = vi
+        .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
+        .mockImplementation(async (model) => {
+          const [serviceId, modelId] = model?.split("::") ?? [];
+          return serviceId && modelId ? { serviceId, modelId } : null;
+        });
+      const setModel = vi.fn(async () => {});
+      const startSession = vi.fn<AgentProvider["startSession"]>(
+        async (options) => {
+          const native = createControllableIterator();
+          native.push({
+            type: "system",
+            subtype: "init",
+            session_id: options.resumeSessionId!,
+          });
+          return {
+            iterator: native.iterator,
+            queue: new MessageQueue(),
+            gatewayServiceId: (
+              await codexOSSProvider.resolveLaunchGatewayRoute(options.model)
+            )?.serviceId,
+            setModel,
+            abort: () => native.finish(),
+          };
+        },
+      );
+      const supervisor = new Supervisor({
+        provider: { ...testProvider(startSession), name: "codex-oss" },
+      });
+      try {
+        const sessionId = "11111111-1111-4111-8111-111111111111";
+        const process = await supervisor.reactivateSession(
+          "/tmp/test",
+          sessionId,
+          undefined,
+          { model: "first::start", providerName: "codex-oss" },
+        );
+        await waitFor(() => expect(process.state.type).toBe("idle"));
+        expect(
+          await supervisor.reconfigureProcess(process.id, {
+            model: "first::other",
+          }),
+        ).toBe(process);
+        expect(setModel).toHaveBeenCalledExactlyOnceWith("first::other");
+
+        const abort = vi.spyOn(process, "abort");
+        const restarted = await supervisor.reconfigureProcess(process.id, {
+          model: "second::other",
+        });
+        expect(restarted?.sessionId).toBe(sessionId);
+        expect(restarted?.id).not.toBe(process.id);
+        expect(restarted?.gatewayServiceId).toBe("second");
+        expect(await abort.mock.results[0]?.value).toMatchObject({
+          verifiedStopped: true,
+        });
+        expect(setModel).toHaveBeenCalledTimes(1);
+        expect(startSession).toHaveBeenCalledTimes(2);
+        expect(startSession.mock.calls[1]?.[0]).toMatchObject({
+          resumeSessionId: sessionId,
+          model: "second::other",
+        });
+      } finally {
+        for (const process of supervisor.getAllProcesses())
+          await supervisor.abortProcess(process.id);
+        await supervisor.stopBackgroundTasks();
+        route.mockRestore();
+      }
     });
 
     it("changes the service tier live and persists it without restarting", async () => {

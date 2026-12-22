@@ -136,8 +136,10 @@ import {
  * spy applied after construction still takes effect.
  */
 export interface CodexSessionHost
-  extends CodexProviderHost,
+  extends Omit<CodexProviderHost, "name">,
     CodexTurnStartHost {
+  /** Process-wide configuration for a pinned model endpoint. */
+  appServerArgs?: readonly string[];
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
 }
@@ -340,6 +342,7 @@ export class CodexSession {
     const { options, runtimeState } = this;
     const signal = this.abortController.signal;
     const codexCommand = await this.host.resolveCodexCommand();
+    if (signal.aborted) return;
     const {
       bridge: agentctlSessionEnvBridge,
       // Spawns must use this runtime: it also mounts the bridge directory.
@@ -389,6 +392,7 @@ export class CodexSession {
         ...(options.routerLaunch
           ? codexRouterArguments(options.routerLaunch)
           : []),
+        ...(this.host.appServerArgs ?? []),
         ...steering.args,
       ],
     );
@@ -416,6 +420,7 @@ export class CodexSession {
     });
 
     try {
+      if (signal.aborted) return;
       const threadResult = yield* this.connect(connection);
       yield* this.runMessageLoop(connection, threadResult);
     } catch (error) {
@@ -1047,7 +1052,16 @@ export class CodexSession {
     )
       throw new Error("Model unavailable for the pinned account");
     if (model !== undefined) {
-      await this.updateActiveTurnSettings({ model });
+      const config = this.host.configSource;
+      const effort = config.gatewayReasoningEffort?.(
+        this.runtimeState.turnEffortOverride ?? undefined,
+        this.options.thinking,
+        model,
+      );
+      await this.updateActiveTurnSettings({
+        model,
+        ...(effort ? { effort } : {}),
+      });
     }
     this.runtimeState.turnModelOverride = model ?? null;
   }

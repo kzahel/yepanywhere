@@ -91,7 +91,7 @@ describe.each(providers)("real native provider: %s", (provider) => {
     expect(JSON.stringify(a.body).includes("OWNED_TOOL_CONTENT")).toBe(false);
     readOwnedFile(provider, f.project, a);
     const afterTool = await f.model.next();
-    if (provider === "codex") {
+    if (provider.startsWith("codex")) {
       // A streaming user-role result shares its UUID with final completion.
       // It must not be mistaken for a duplicate optimistic input echo.
       await f.message(
@@ -121,8 +121,8 @@ describe.each(providers)("real native provider: %s", (provider) => {
     expect(JSON.stringify(f.events)).toContain("ALPHA_DONE");
     expect(JSON.stringify(f.events)).toContain("BRAVO_DONE");
     const retainsInputUuid =
-      provider.startsWith("claude") || provider === "codex";
-    if (retainsInputUuid || provider === "codex-oss") {
+      provider.startsWith("claude") || provider.startsWith("codex");
+    if (retainsInputUuid) {
       const rows = await f.nativeRows();
       if (retainsInputUuid) {
         const native = JSON.stringify(rows);
@@ -160,28 +160,6 @@ describe.each(providers)("real native provider: %s", (provider) => {
     expect(f.events.filter((m) => m.type === "error")).toEqual([]);
     expect(f.diagnostics).toEqual([]);
   });
-  if (provider === "codex-oss")
-    it("the first exec turn executes a real tool and carries its result into the next native request", async () => {
-      const f = await nativeFixture(provider);
-      fixtures.push(f);
-      const first = await f.model.next();
-      expect(JSON.stringify(first.body)).not.toContain("OWNED_TOOL_CONTENT");
-      readOwnedFile(provider, f.project, first);
-      const afterTool = await f.model.next();
-      expect(JSON.stringify(afterTool.body)).toContain("OWNED_TOOL_CONTENT");
-      afterTool.finish("TOOL_DONE");
-      await f.idle();
-      expect(f.model.requests).toHaveLength(2);
-      expect(JSON.stringify(f.events)).toContain("TOOL_DONE");
-      await f.stop();
-      expect(JSON.stringify(await f.history())).toContain("OWNED_TOOL_CONTENT");
-      await f.close();
-      expect(f.model.failures).toEqual([]);
-      expect(f.errors).toEqual([]);
-      expect(f.events.filter((m) => m.type === "error")).toEqual([]);
-      expect(f.diagnostics).toEqual([]);
-    });
-
   if (provider === "antigravity")
     it("retains a scheduled wake and publishes its later reply on the same owner", async () => {
       const f = await nativeFixture(provider);
@@ -215,6 +193,7 @@ describe.each(providers)("real native provider: %s", (provider) => {
     [
       "claude",
       "codex",
+      "codex-oss",
       "claude-gateway",
       "claude-ollama",
       "grok",

@@ -93,9 +93,6 @@
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2393
     },
-    "packages/server/src/sdk/providers/codex-oss.ts": {
-      "maxLines": 1553
-    },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
     },
@@ -118,7 +115,7 @@
       "maxLines": 1588
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3714
+      "maxLines": 3713
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2269
@@ -130,7 +127,7 @@
       "maxLines": 6139
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6675
+      "maxLines": 6671
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1902,

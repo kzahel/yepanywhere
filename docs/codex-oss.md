@@ -1,7 +1,8 @@
 # Codex OSS - Local Models
 
-The CodexOSS provider runs local model inference through the Codex CLI, which
-handles session management and tool calling.
+Codex OSS uses the Codex CLI app-server for local and gateway models. The model
+endpoint supplies inference. Codex manages turns, tools, and the native rollout.
+An OpenAI account is optional.
 
 There are two ways to point it at a model server:
 
@@ -12,12 +13,13 @@ There are two ways to point it at a model server:
   line, so any OpenAI-compatible server — vLLM, llama.cpp, LM Studio, Ollama —
   works without Ollama being installed and without editing `~/.codex/config.toml`.
   See also [gateway services](../topics/gateway-services.md).
-- **Ollama, the original path**, described below: `codex exec --oss` with models
-  enumerated from `ollama list`. This is what runs when no service opts in.
+- **Local fallback.** With no matching service, YA selects the built-in Ollama
+  provider and lists models from `ollama list` when no service is enabled.
+  The adapter also supports Codex's built-in LM Studio provider.
 
 ## Requirements
 
-- [Ollama](https://ollama.ai/) installed and running
+- An OpenAI-compatible endpoint serving the Responses API, such as [Ollama](https://ollama.ai/) for the local fallback
 - [Codex CLI](https://github.com/openai/codex) installed (`npm install -g @openai/codex`)
 - Models with **32K+ context window** (see below)
 
@@ -68,37 +70,27 @@ After creating, select the `-32k` variant in the Yep Anywhere UI.
 
 ## Codex Configuration
 
-Configure `~/.codex/config.toml` to use Ollama with the Responses API:
+The built-in Ollama and LM Studio providers use the Responses API. Codex defaults
+to `http://localhost:11434/v1` for Ollama and `http://localhost:1234/v1` for LM
+Studio. If you use a configured gateway service, YA passes the service URL and
+provider configuration to the app-server at launch. Use `wire_api = "responses"`
+with current Codex releases.
 
-```toml
-# Default provider for --oss flag
-oss_provider = "ollama"
+## Sessions and controls
 
-# Ollama provider configuration
-[model_providers.ollama]
-name = "Ollama"
-base_url = "http://localhost:11434/v1"
-wire_api = "responses"
-```
+Each live session uses one app-server. YA uses `thread/start` for a new thread,
+`turn/start` for follow-ups, and `thread/resume` when reopening a stopped thread.
+Codex stores rollouts under `CODEX_HOME/sessions`, which defaults to
+`~/.codex/sessions`. YA's public session id can differ from the native UUID.
 
-Current Codex releases accept only `wire_api = "responses"`; a provider that
-says `chat` fails to load (`wire_api = "chat" is no longer supported`,
-codex-cli 0.154.0).
+The session supports streaming tool output and thinking, permission modes,
+inline images, native steering, and Codex slash commands such as `/compact`.
+Model-side capabilities such as image input and compaction depend on the model
+and its endpoint. A model switch within a gateway keeps the running session.
+Switching endpoints restarts the app-server on the same native thread.
 
-## How It Works
-
-1. **First turn:** Uses `codex exec --oss --json` to start a new session
-2. **Subsequent turns:** Uses `codex exec resume <session_id>` to continue the conversation
-3. **Session persistence:** Codex stores sessions in `~/.codex/sessions/`
-
-The provider handles both JSON output (first turn) and text output (resume turns).
-
-YA's public session id can differ from Codex's native UUID. Scoped continuation
-checks the actual Codex store and rollout header before starting the CLI, and
-uses the native UUID for `exec resume` while keeping YA identity in APIs and
-history. A failed CLI turn reports its error; stopping the session releases its
-input wait and installation lease. See the
-[Codex session contract](../topics/codex-sessions.md#scoped-codex-oss-continuation).
+See [scoped Codex OSS continuation](../topics/codex-sessions.md#scoped-codex-oss-continuation)
+for the native UUID and rollout checks.
 
 ## Troubleshooting
 
@@ -130,15 +122,6 @@ Bad (default 4K):
 ```
 llama_context: n_ctx = 4096
 ```
-
-### Deprecation Warning
-
-You may see:
-```
-deprecated: Support for the "chat" wire API is deprecated...
-```
-
-This is a Codex CLI bug where `resume` doesn't use the configured `wire_api`. The functionality still works; it's just using the older Chat API instead of Responses API.
 
 ## Available Models
 

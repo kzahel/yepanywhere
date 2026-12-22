@@ -1,78 +1,60 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GatewayService, ModelCatalogRoute } from "@yep-anywhere/shared";
+import type { GatewayService } from "@yep-anywhere/shared";
 import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
-import type { ProviderInstallationCoordinator } from "../../../src/services/ProviderInstallationCoordinator.js";
 import { gatewayEffortProbeCache } from "../../../src/services/GatewayEffortProbe.js";
-import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
+import type {
+  AgentSession,
+  StartSessionOptions,
+} from "../../../src/sdk/providers/types.js";
+import type { CodexSessionInit } from "../../../src/sdk/providers/codex-session.js";
+import {
+  createThreadStartParams,
+  createThreadResumeParams,
+  createTurnStartParams,
+} from "../../../src/sdk/providers/codex-session-config.js";
+import { mapPermissionModeToThreadPolicy } from "../../../src/sdk/providers/codex-thread-params.js";
 
-type TurnRoute = ModelCatalogRoute<string | undefined>;
+let launch: CodexSessionInit;
+const setNativeModel = vi.fn();
+vi.mock("../../../src/sdk/providers/codex-session.js", () => ({
+  CodexSession: class {
+    constructor(init: CodexSessionInit) {
+      launch = init;
+    }
+    readonly runtimeState = {};
+    readonly setModel = setNativeModel;
+    toAgentSession(): AgentSession {
+      return {
+        abort: () => launch.installationLease.release(),
+      } as AgentSession;
+    }
+  },
+}));
 
-interface CodexOSSInternals {
-  buildFirstTurnArgs(options: StartSessionOptions, route: TurnRoute): string[];
-  buildResumeTurnArgs(
-    options: StartSessionOptions,
-    route: TurnRoute,
-    sessionId: string,
-  ): string[];
-  resolveModelRoute(model: string | undefined): TurnRoute;
-  launchGatewayRoute(
-    options: StartSessionOptions,
-  ): Promise<ModelCatalogRoute | null>;
-}
-
-class ExposedCodexOSSProvider extends CodexOSSProvider {
-  private get internals(): CodexOSSInternals {
-    return this as unknown as CodexOSSInternals;
+/** These cases exercise launch wiring without starting a provider subprocess. */
+class TestCodexOSSProvider extends CodexOSSProvider {
+  constructor(localProvider?: "ollama" | "lmstudio") {
+    super({ codexPath: process.execPath, localProvider });
   }
-
-  /**
-   * The route a turn uses: the launch-bound one when given, as `runSession`
-   * passes it, else what the current catalog says.
-   */
-  private turnRoute(
-    model: string | undefined,
-    launched: ModelCatalogRoute | null | undefined,
-  ): TurnRoute {
-    if (launched === undefined) return this.internals.resolveModelRoute(model);
-    return launched ?? { serviceId: undefined, modelId: model ?? "" };
-  }
-
-  firstTurnArgs(
-    model?: string,
-    turn: Partial<StartSessionOptions> = {},
-    launched?: ModelCatalogRoute | null,
-  ): string[] {
-    return this.internals.buildFirstTurnArgs(
-      { model, ...turn } as StartSessionOptions,
-      this.turnRoute(model, launched),
-    );
-  }
-
-  resumeTurnArgs(
-    model: string | undefined,
-    sessionId: string,
-    turn: Partial<StartSessionOptions> = {},
-    launched?: ModelCatalogRoute | null,
-  ): string[] {
-    return this.internals.buildResumeTurnArgs(
-      { model, ...turn } as StartSessionOptions,
-      this.turnRoute(model, launched),
-      sessionId,
-    );
-  }
-
-  launchRoute(
-    options: Partial<StartSessionOptions>,
-  ): Promise<ModelCatalogRoute | null> {
-    return this.internals.launchGatewayRoute(options as StartSessionOptions);
+  async launch(model?: string, settings: Partial<StartSessionOptions> = {}) {
+    const session = await this.startSession({
+      cwd: process.cwd(),
+      model,
+      ...settings,
+    });
+    const { host, options } = launch;
+    const policy = mapPermissionModeToThreadPolicy(options.permissionMode);
+    const config = host.configSource;
+    await session.abort();
+    return {
+      args: host.appServerArgs,
+      start: createThreadStartParams(config, options, policy),
+      resume: createThreadResumeParams(config, options, "thread-1", policy),
+      turn: createTurnStartParams(config, "thread-1", [], options),
+      serviceId: session.gatewayServiceId,
+    };
   }
 }
-
-/** Lets a session start without touching the machine's Codex installation. */
-const noInstallation = {
-  acquireRuntimeLease: async () => ({ release: async () => {} }),
-  getSourceVersion: () => "test",
-} as unknown as ProviderInstallationCoordinator;
 
 function service(overrides: Partial<GatewayService> = {}): GatewayService {
   return {
@@ -117,7 +99,7 @@ describe("CodexOSS gateway services", () => {
       vllmCatalog(["deepseek-v4-flash", "deepseek-v4-flash-0731"]),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
 
     // The catalog states no effort vocabulary — no OpenAI-compatible row does —
@@ -160,7 +142,7 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
 
     await expect(provider.isAuthenticated()).resolves.toBe(true);
@@ -171,15 +153,19 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service({ codexWireApi: "responses", contextWindowTokens: 252_000 }),
     ]);
     await provider.getAvailableModels();
 
-    const args = provider.firstTurnArgs("deepseek-v4-flash");
+    const { args, start, resume } = await provider.launch(
+      "vllm::deepseek-v4-flash",
+      {
+        permissionMode: "bypassPermissions",
+      },
+    );
     expect(args).toEqual([
-      "exec",
       "-c",
       'model_providers.ya_vllm.name="DeepSeek V4 Flash"',
       "-c",
@@ -188,57 +174,21 @@ describe("CodexOSS gateway services", () => {
       'model_providers.ya_vllm.wire_api="responses"',
       "-c",
       'model_provider="ya_vllm"',
-      "--json",
-      "--model",
-      "deepseek-v4-flash",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
     ]);
-    expect(args).not.toContain("--oss");
-
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toEqual([
-      "exec",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
-      "resume",
-      "thread-1",
-      "-",
-      "--json",
-      "-c",
-      'model_providers.ya_vllm.name="DeepSeek V4 Flash"',
-      "-c",
-      'model_providers.ya_vllm.base_url="http://127.0.0.1:8001/v1"',
-      "-c",
-      'model_providers.ya_vllm.wire_api="responses"',
-      "-c",
-      'model_provider="ya_vllm"',
-      "-c",
-      'model="deepseek-v4-flash"',
-    ]);
-    expect(
-      provider
-        .resumeTurnArgs("deepseek-v4-flash", "thread-1", {
-          permissionMode: "bypassPermissions",
-        })
-        .slice(0, 6),
-    ).toEqual([
-      "exec",
-      "-s",
-      "danger-full-access",
-      "-c",
-      'approval_policy="never"',
-      "resume",
-    ]);
+    for (const params of [start, resume]) {
+      expect(params).toMatchObject({
+        model: "deepseek-v4-flash",
+        modelProvider: "ya_vllm",
+        approvalPolicy: "never",
+        sandbox: "danger-full-access",
+      });
+    }
   });
 
   it("keeps an endpoint's routes when a later catalog read fails", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     await provider.getAvailableModels();
 
@@ -254,17 +204,17 @@ describe("CodexOSS gateway services", () => {
       fetchMock.mockImplementationOnce(unreadable);
       await expect(provider.getAvailableModels()).resolves.toEqual([]);
       expect(
-        provider.resumeTurnArgs("deepseek-v4-flash", "thread-1"),
-      ).toContain('model_provider="ya_vllm"');
+        provider.resolveServiceForModel("deepseek-v4-flash")?.serviceId,
+      ).toBe("vllm");
     }
 
     // A successful read is authoritative, including one that no longer lists
     // the model.
     fetchMock.mockImplementationOnce(async () => vllmCatalog(["other-model"]));
     await provider.getAvailableModels();
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toContain(
-      'model_provider="ollama"',
-    );
+    expect(
+      provider.resolveServiceForModel("deepseek-v4-flash"),
+    ).toBeUndefined();
   });
 
   it("underscores a hyphenated service id into the provider key", async () => {
@@ -272,13 +222,13 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ id: "local-vllm" })]);
     await provider.getAvailableModels();
 
     // The same key the export writes into ya-local-vllm.config.toml, which is
     // why both spell it through the shared `codexProviderKey`.
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain(
+    expect((await provider.launch("deepseek-v4-flash")).args).toContain(
       'model_provider="ya_local_vllm"',
     );
   });
@@ -288,87 +238,52 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(['deepseek\\v4 "flash"'])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     // Both are values the user or the endpoint can supply: a label only has to
     // be trimmed and free of control characters, and a model id is whatever
     // the catalog row says.
     provider.setGatewayServices([service({ label: 'My "vLLM" \\ box' })]);
     await provider.getAvailableModels();
 
-    expect(provider.firstTurnArgs('deepseek\\v4 "flash"')).toContain(
-      'model_providers.ya_vllm.name="My \\"vLLM\\" \\\\ box"',
+    const model = 'deepseek\\v4 "flash"';
+    const { args, resume } = await provider.launch(model);
+    expect(args).toContain(
+      "model_providers.ya_vllm.name=" + JSON.stringify('My "vLLM" \\ box'),
     );
-    expect(
-      provider.resumeTurnArgs('deepseek\\v4 "flash"', "thread-1"),
-    ).toContain('model="deepseek\\\\v4 \\"flash\\""');
+    expect(resume.model).toBe(model);
   });
 
-  it("carries the selected effort to the endpoint, and nothing when unset", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "max" }),
-    ).toContain('model_reasoning_effort="max"');
-    expect(
-      provider.resumeTurnArgs("deepseek-v4-flash", "thread-1", {
-        effort: "low",
-      }),
-    ).toContain('model_reasoning_effort="low"');
-
-    // A vanilla turn states no effort, so the endpoint keeps its own default.
-    expect(provider.firstTurnArgs("deepseek-v4-flash").join(" ")).not.toContain(
-      "model_reasoning_effort",
-    );
-  });
-
-  it("snaps an unlisted effort down rather than asking for it", async () => {
-    // DeepSeek V4 treats medium exactly as low, so it lists only the levels
-    // that reach a distinct behavior; a session carrying medium from another
-    // model must not end up buying more thinking than was asked for.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "medium" }),
-    ).toContain('model_reasoning_effort="low"');
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "xhigh" }),
-    ).toContain('model_reasoning_effort="high"');
-  });
-
-  it("turns thinking off through the effort the wire does carry", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", {
-        thinking: { type: "disabled" },
-      }),
-    ).toContain('model_reasoning_effort="none"');
-  });
+  it.each([
+    ["max", undefined, "max"],
+    ["medium", undefined, "low"],
+    ["xhigh", undefined, "high"],
+    [undefined, { type: "disabled" }, "none"],
+    [undefined, undefined, undefined],
+  ] as const)(
+    "maps launch effort %s and thinking %j across RPCs",
+    async (effort, thinking, expected) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([service()]);
+      const { start, resume, turn } = await provider.launch(
+        "deepseek-v4-flash",
+        { effort, thinking },
+      );
+      expect(start.config?.model_reasoning_effort).toBe(expected);
+      expect(resume.config?.model_reasoning_effort).toBe(expected);
+      expect(turn.effort).toBe(expected);
+    },
+  );
 
   it("takes configured levels over the model family YA knows", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service({ effortLevels: ["low", "medium"], defaultEffortLevel: "low" }),
     ]);
@@ -377,8 +292,9 @@ describe("CodexOSS gateway services", () => {
     expect(model?.supportedEffortLevels).toEqual(["low", "medium"]);
     expect(model?.defaultEffortLevel).toBe("low");
     expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "medium" }),
-    ).toContain('model_reasoning_effort="medium"');
+      (await provider.launch("deepseek-v4-flash", { effort: "medium" })).turn
+        .effort,
+    ).toBe("medium");
   });
 
   it("states no effort for a model nothing describes", async () => {
@@ -386,7 +302,7 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["qwen3-coder-30b"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -396,8 +312,9 @@ describe("CodexOSS gateway services", () => {
     expect(model?.supportsAdaptiveThinking).toBe(false);
     expect(model?.supportedEffortLevels).toBeUndefined();
     expect(
-      provider.firstTurnArgs("qwen3-coder-30b", { effort: "high" }).join(" "),
-    ).not.toContain("model_reasoning_effort");
+      (await provider.launch("qwen3-coder-30b", { effort: "high" })).turn
+        .effort,
+    ).toBeUndefined();
   });
 
   it("offers the effort a copilot-style row advertises, as Claude Gateway does", async () => {
@@ -416,7 +333,7 @@ describe("CodexOSS gateway services", () => {
         }),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -425,9 +342,9 @@ describe("CodexOSS gateway services", () => {
       supportedEffortLevels: ["low", "high"],
       supportsAdaptiveThinking: true,
     });
-    expect(provider.firstTurnArgs("gpt-5-codex", { effort: "high" })).toContain(
-      'model_reasoning_effort="high"',
-    );
+    expect(
+      (await provider.launch("gpt-5-codex", { effort: "high" })).turn.effort,
+    ).toBe("high");
   });
 
   it("offers what the endpoint answered when nothing else describes the model", async () => {
@@ -450,7 +367,7 @@ describe("CodexOSS gateway services", () => {
             ),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -468,14 +385,15 @@ describe("CodexOSS gateway services", () => {
     // A launch must reach the same answer the catalog read published, which it
     // cannot re-derive from configuration alone.
     expect(
-      provider.firstTurnArgs("qwen3-coder-30b", { effort: "high" }),
-    ).toContain('model_reasoning_effort="high"');
+      (await provider.launch("qwen3-coder-30b", { effort: "high" })).turn
+        .effort,
+    ).toBe("high");
   });
 
   it("does not ask an endpoint whose levels are already configured", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["qwen3-coder-30b"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ effortLevels: ["low", "high"] })]);
     await provider.getAvailableModels();
 
@@ -493,38 +411,34 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ codexWireApi: "chat" })]);
     await provider.getAvailableModels();
 
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain(
+    expect((await provider.launch("deepseek-v4-flash")).args).toContain(
       'model_providers.ya_vllm.wire_api="chat"',
     );
   });
 
-  it("keeps the ollama path when no endpoint is configured", () => {
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([]);
-
-    expect(provider.firstTurnArgs("qwen2.5-coder:32b-32k")).toEqual([
-      "exec",
-      "--oss",
-      "--local-provider",
-      "ollama",
-      "--json",
-      "--model",
-      "qwen2.5-coder:32b-32k",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
-    ]);
-  });
+  it.each(["ollama", "lmstudio"] as const)(
+    "selects Codex's built-in %s provider when no service is pinned",
+    async (localProvider) => {
+      const provider = new TestCodexOSSProvider(localProvider);
+      const { args, start } = await provider.launch(undefined, {
+        gatewayRoute: null,
+      });
+      expect(args).toEqual(["-c", `model_provider="${localProvider}"`]);
+      expect(start).toMatchObject({
+        modelProvider: localProvider,
+        model: "gpt-oss:20b",
+      });
+    },
+  );
 
   it("ignores an endpoint that did not opt into CodexOSS", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ codexEnabled: false })]);
 
     // No endpoint is available to it, so it falls back to asking Ollama.
@@ -541,7 +455,7 @@ describe("CodexOSS gateway services", () => {
           : vllmCatalog(["shared-model"], 32_768),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service(),
       service({ id: "second", label: "", url: "http://127.0.0.1:8002" }),
@@ -553,11 +467,27 @@ describe("CodexOSS gateway services", () => {
       "second::shared-model",
     ]);
 
-    const args = provider.firstTurnArgs("second::shared-model");
+    const { args, start, resume, turn } = await provider.launch(
+      "second::shared-model",
+    );
     expect(args).toContain(
       'model_providers.ya_second.base_url="http://127.0.0.1:8002/v1"',
     );
-    expect(args[args.indexOf("--model") + 1]).toBe("shared-model");
+    for (const params of [start, resume, turn])
+      expect(params.model).toBe("shared-model");
+    const session = await provider.startSession({
+      cwd: process.cwd(),
+      model: "second::shared-model",
+    });
+    try {
+      await session.setModel!("second::other-model");
+      expect(setNativeModel).toHaveBeenLastCalledWith("other-model");
+      await expect(session.setModel!("vllm::shared-model")).rejects.toThrow(
+        "requires restarting",
+      );
+    } finally {
+      await session.abort();
+    }
   });
 
   it("launches a worker that never read its catalog against the endpoint the server chose", async () => {
@@ -566,43 +496,21 @@ describe("CodexOSS gateway services", () => {
       throw new Error("a worker must not read the catalog");
     });
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const chosen = { serviceId: "vllm", modelId: "deepseek-v4-flash" };
-
-    // Resolved from its own empty catalog, the model looks local.
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain("--oss");
-
-    const route = await provider.launchRoute({
-      model: "deepseek-v4-flash",
+    const { args, serviceId } = await provider.launch("deepseek-v4-flash", {
       gatewayRoute: chosen,
     });
-    expect(route).toEqual(chosen);
-    expect(provider.firstTurnArgs("deepseek-v4-flash", {}, route)).toContain(
-      'model_provider="ya_vllm"',
-    );
-    await expect(
-      provider.launchRoute({ model: "llama3.2", gatewayRoute: null }),
-    ).resolves.toBeNull();
-
-    const session = await provider.startSession({
-      cwd: "/tmp",
-      model: "deepseek-v4-flash",
-      gatewayRoute: chosen,
-    });
-    expect(session.gatewayServiceId).toBe("vllm");
-    await session.abort();
+    expect(args).toContain('model_provider="ya_vllm"');
+    expect(serviceId).toBe("vllm");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("reads its catalog once to place a model it has not seen", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
+    const provider = new TestCodexOSSProvider();
     // Stated levels keep the read from also probing the endpoint's efforts,
     // so every request counted here is a catalog read.
     provider.setGatewayServices([service({ effortLevels: ["low", "high"] })]);
@@ -617,7 +525,7 @@ describe("CodexOSS gateway services", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await expect(
-      provider.launchRoute({ model: "deepseek-v4-flash" }),
+      provider.resolveLaunchGatewayRoute("deepseek-v4-flash"),
     ).resolves.toEqual({ serviceId: "vllm", modelId: "deepseek-v4-flash" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -627,10 +535,10 @@ describe("CodexOSS gateway services", () => {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     await provider.getAvailableModels();
-    const launched = await provider.launchRoute({ model: "deepseek-v4-flash" });
+    const route = await provider.resolveLaunchGatewayRoute("deepseek-v4-flash");
 
     provider.setGatewayServices([
       service(),
@@ -643,12 +551,13 @@ describe("CodexOSS gateway services", () => {
       "vllm::deepseek-v4-flash",
       "second::deepseek-v4-flash",
     ]);
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toContain(
-      'model_provider="ollama"',
-    );
+    expect(
+      provider.resolveServiceForModel("deepseek-v4-flash"),
+    ).toBeUndefined();
 
     expect(
-      provider.resumeTurnArgs("deepseek-v4-flash", "thread-1", {}, launched),
-    ).toContain('model_provider="ya_vllm"');
+      (await provider.launch("deepseek-v4-flash", { gatewayRoute: route }))
+        .resume.modelProvider,
+    ).toBe("ya_vllm");
   });
 });
