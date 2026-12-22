@@ -1,11 +1,14 @@
 import { expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
-import { startTypingDiagnostics } from "./support/typing-diagnostics.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 
 test("installation selection preserves sequential path typing during probe results on desktop and phone", async ({
   page,
   baseURL,
-}) => {
+}, testInfo) => {
   let supported = false;
   let reads = 0;
   let releaseProbe = () => {};
@@ -104,7 +107,7 @@ test("installation selection preserves sequential path typing during probe resul
       name: "Absolute executable path",
     });
     await field.click();
-    await startTypingDiagnostics(field);
+    const attachTypingDiagnostics = await startTypingDiagnostics(field);
     const identity = await field.elementHandle();
     probeReady = new Promise<void>((resolve) => {
       releaseProbe = resolve;
@@ -144,13 +147,20 @@ test("installation selection preserves sequential path typing during probe resul
           }
         ).typingDiagnostics.keys,
     );
+    const maxMs = Math.max(...samples.map((sample) => sample.secondFrameMs));
     console.log(
-      `CLI path ${viewport.width}px: ${Math.max(...samples.map((sample) => sample.secondFrameMs)).toFixed(1)}ms maximum acknowledgement`,
+      `CLI path ${viewport.width}px: ${maxMs.toFixed(1)}ms maximum acknowledgement`,
+    );
+    // Records every 100 ms target miss before shared CI gates on its ceiling.
+    await attachTypingDiagnostics(
+      testInfo,
+      `cli-path-${viewport.width}`,
+      samples,
+      maxMs,
     );
     expect(samples).toHaveLength(expected.length);
-    expect(
-      samples.every((sample) => sample.retained && sample.secondFrameMs < 100),
-    ).toBe(true);
+    expect(samples.every((sample) => sample.retained)).toBe(true);
+    expect(maxMs).toBeLessThan(typingAckLimitMs);
     await panel.getByRole("button", { name: "Save path" }).click();
     await expect.poll(() => selection).toBe(expected);
     await expect(

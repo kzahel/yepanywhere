@@ -97,3 +97,14 @@ The phone hostname window uses the 500 ms shared-CI ceiling (2.1 times the
 observed maximum) and retains the 100 ms controlled-host gate. Both hostname
 windows now record timing phases, focus, and every measured target miss.
 The trace establishes when the stall occurred. Its cause remains open.
+
+On December 22, the CLI installation path field retained all 34 prefixes at
+phone width but recorded 143.0 ms in
+[50995885960](https://github.com/kzahel/yepanywhere/actions/runs/50995885960/job/157437145088).
+The trace places the stall on the first key after the page reload, before the
+scenario starts its installation probe. Across 87 CI executions per viewport
+the other maxima were at most 60.6 ms on desktop and 48.9 ms on phone. The
+case recorded no phase attribution, so the cause remains open. It now attaches
+the shared diagnostics, records every target miss and uses the 500 ms
+shared-CI ceiling (3.5 times the observed maximum). The controlled-host gate
+stays at 100 ms.
