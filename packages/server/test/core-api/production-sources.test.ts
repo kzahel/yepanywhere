@@ -24,6 +24,7 @@ import { SessionMetadataService } from "../../src/metadata/SessionMetadataServic
 import { productionApiSources } from "../../src/core-api/production-sources.js";
 import { CoreApi } from "../../src/core-api/service.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
+import { piProvider } from "../../src/sdk/providers/pi.js";
 
 /**
  * A published catalog that counts population reads. With `indexed` it also
@@ -368,6 +369,39 @@ async function keepsYaIdOnceOnlyNativeTranscriptRemains(indexed: boolean) {
     await rm(dir, { recursive: true });
   }
 }
+
+it("advertises Pi's instructed compaction, which stops once compacted", async () => {
+  const sources = productionApiSources({
+    scanner: {
+      readRetainedProjects: async () => ({
+        projects: [],
+        complete: true,
+        refreshing: false,
+      }),
+    },
+    sessions: fixtureCatalog(() => [], false).sessions,
+    providers: () => [piProvider],
+    hiddenProjects: async () => new Set(),
+  });
+  const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
+  app.use("*", async (c, next) => {
+    c.set(PRINCIPAL_VARIABLE, SUPERUSER);
+    await next();
+  });
+  app.route("/v0", createV0Routes(new CoreApi("A", sources)));
+  const response = await app.request("/v0/servers/self/providers");
+  expect(response.status).toBe(200);
+  expect((await response.json()).items).toEqual([
+    expect.objectContaining({
+      id: "pi",
+      compaction: {
+        supported: true,
+        honorsInstructions: true,
+        continuesWithInstructions: false,
+      },
+    }),
+  ]);
+});
 
 // Each scenario must hold whether one session is found through the native-id
 // index or, as fixtures without that index do, by reading the population.

@@ -101,10 +101,10 @@ minutes.
 ## Explicit queued compaction
 
 On a server advertising `queued-session-compaction`, Queueing `/compact`
-creates one separately identified operation for an existing Claude or Codex
-session. It follows the selected regular or patient boundary. Earlier regular
+creates one separately identified operation for an existing Claude, Codex,
+Antigravity or Pi session. It follows the selected regular or patient boundary. Earlier regular
 work keeps its order; waiting patient work retains its existing readiness
-policy. Native Codex compaction uses its RPC, while Claude receives its exact
+policy. Native Codex and Pi compaction use their RPCs, while Claude receives its exact
 command and optional instructions. The command never joins prose batches,
 steers into an active turn, or becomes text on an interrupt-drain batch.
 Queue the follow-up as a separate message. Agents queue the same operation

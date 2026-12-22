@@ -13,8 +13,9 @@ IDs for native creation and prompt input. Revision `2026-12-04.1` adds
 compaction descriptors; omitting it now refuses Antigravity compaction with
 instructions. Revision `2026-12-16.3` adds session label filtering and the
 `updateSessionMetadata` command. Revision `2026-12-21.1` extends native
-creation and catalog selection to configured direct-only providers. The API
-remains alpha and deliberately unstable.
+creation and catalog selection to configured direct-only providers. Revision
+`2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
+input. The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -315,13 +316,18 @@ independent scanner, permanent poll loop or per-token transcript read. A request
 that cannot obtain its first publication within four seconds releases demand
 and returns unavailable, within the private controller bridge's deadline.
 Final-consumer removal cancels source work and releases watches/viewers.
-An exact managed Claude, Codex or Antigravity owner may precede retained catalog
+An exact managed Claude, Codex, Antigravity or Pi owner may precede retained catalog
 materialization. Its summary and bounded replay are immediately usable, with
 incomplete history coverage. A later catalog row reconciles normal durable history. Unsupported
 owners and mismatched/ambiguous identities never supply guessed history.
-Production acquisition reuses the app's native Claude, Codex and Antigravity
+Production acquisition reuses the app's native Claude, Codex, Antigravity and Pi
 readers, normalizes branch/lineage evidence, then selects a byte/record-bounded
 normalized window.
+Each message appears once whether a live owner, the native file or both hold
+it. Pi saves a prompt under its own node id, so a prompt's id, and the
+`agent:<prompt id>` of its reply, can change once when Pi saves it; the
+[Pi contract](pi-provider.md#v0-conversation-reads) states the pairing. An
+anchor taken before that change can return `404 anchor_unavailable`.
 This fixes the experimental reader's retained-input refusal for long sessions;
 it does not promise bounded disk I/O for every history. Reader fallbacks, SQL
 index consolidation and cancellation propagation are deferred in the
@@ -832,7 +838,8 @@ native input queue is not exposed (no `direct` delivery):
   after it. An idle session receives deferred and steer input at once.
 - `type:"compact"` is [explicit queued compaction](queued-messages.md#explicit-queued-compaction),
   never parsed from text. Claude receives `/compact <instructions>`; Codex uses
-  its native compaction RPC and ignores instructions. Its `deferred` or
+  its native compaction RPC and ignores instructions; Pi uses its own RPC and
+  passes instructions along. Its `deferred` or
   `patient` boundary is the same as a prompt's: deferred compaction does not
   wait for background tasks. Later input waits until
   compaction succeeds; a failure holds it until the compaction is cancelled.
@@ -840,7 +847,7 @@ native input queue is not exposed (no `direct` delivery):
   `409 compaction_unsupported` before any receipt exists. Provider descriptors
   report `compaction: {supported, honorsInstructions, continuesWithInstructions}`.
 - `afterCompaction` (`stop` by default, or `continue`) states what the harness
-  does once compacted, because harnesses differ. Claude and Codex stop.
+  does once compacted, because harnesses differ. Claude, Codex and Pi stop.
   Antigravity (`continuesWithInstructions: true`) answers instructions as its
   next request in the same native prompt, for as long as the model works, and
   stops only without instructions. A request whose `afterCompaction` the

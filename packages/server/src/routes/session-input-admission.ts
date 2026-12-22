@@ -17,7 +17,7 @@ export interface InputAdmissionRefusal {
 /**
  * Whether the harness answers compaction instructions with a model turn
  * after compacting. `agy` does: the instructions become the request its
- * post-checkpoint turn works on. Claude and Codex stop after compacting.
+ * post-checkpoint turn works on. Claude, Codex and Pi stop after compacting.
  */
 export function compactionContinuesWithInstructions(provider: string) {
   return provider === "antigravity";
@@ -51,6 +51,7 @@ export async function prepareQueuedCompaction(
   if (
     process.provider !== "codex" &&
     process.provider !== "antigravity" &&
+    process.provider !== "pi" &&
     !isClaudeSdkProviderName(process.provider)
   )
     return {

@@ -75,6 +75,35 @@ named module and summarized here:
   asserts that the live and cold paths produce the same item ids; see
   [render parity](stream-persisted-render-parity.md#pi-baseline--2026-12-18).
 
+## v0 conversation reads
+
+`/v0/.../conversation` and `/conversation/follow` serve Pi sessions through the
+same pooled `PiSessionReader` as the web client, so both show the active branch,
+compaction boundaries, tool pairing, effort-retry notices, truncation notices
+and saved images alike. A prompt set aside by an effort retry is off the active
+branch and is not shown. Limits and coverage are the shared
+[compact conversation contract](http-api-v0.md#compact-conversation-reads).
+
+While a managed Pi session runs, its live rows join the saved ones and each
+message appears once:
+
+- Replies, tool results, effort-retry notices and compactions share one id live
+  and saved, and pair by it.
+- A prompt does not: YA echoes it under its queue UUID and Pi saves it under a
+  node id. The saved row replaces an echo when it was saved at or after the echo
+  and holds the echo's text, as its own text or as one paragraph of an
+  interrupted steer joined to the next prompt. Each saved copy replaces one
+  echo, so a repeated prompt still shows twice. An echo starting with `/` can
+  also pair with a later saved prompt no other echo claimed, because Pi saves a
+  template or skill expanded. A steer Pi has not taken yet stays visible.
+- Once Pi settles its file is authoritative: live replies and results it does
+  not list are dropped, as are echoes older than its newest prompt. A newer
+  echo has not reached the file and stays, as do YA's own notices.
+
+This pairing only hides duplicates; it is not a durable turn identity, which
+remains [open](../gaps/provider-user-turn-durable-identity.md). A change to the
+session file by another program wakes a follow like any other visible change.
+
 ## Queued native compaction completion
 
 A successful Pi `compact` RPC is completion evidence: Pi writes the native
@@ -83,6 +112,11 @@ the returned summary, retained-entry identity and token count, then reports
 `completion: "completed"` to the shared command owner. A dispatch acknowledgement
 alone never releases following queued input. Claude/Codex keep their existing
 native boundary plus terminal-event path.
+
+The composer's queued `/compact` and v0 `type:"compact"` both accept Pi, with
+optional instructions, and v0 provider descriptors report
+`compaction: {supported: true, honorsInstructions: true,
+continuesWithInstructions: false}`: Pi stops after compacting.
 
 Queued compact holds later A/B until confirmed completion, then submits them as
 separate turns. Native refusal leaves the failed compact visible and later input

@@ -45,7 +45,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-21.1";
+export const API_REVISION = "2026-12-22.1";
 export const paginationQuery = z.object({
   cursor: z
     .string()

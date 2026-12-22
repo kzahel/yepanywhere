@@ -38,7 +38,7 @@ const launch = { id: "parent", launchId: "launch", management: true as const };
 
 function fixture(
   options: {
-    provider?: "codex" | "claude";
+    provider?: "codex" | "claude" | "pi";
     commands?: string[];
     persistence?: SessionQueuePersistenceService;
     running?: boolean;
@@ -50,7 +50,11 @@ function fixture(
   const c = createControllableIterator();
   controllers.push(c);
   const queue = new MessageQueue();
-  const run = vi.fn(async () => ({ handled: options.provider !== "claude" }));
+  const run = vi.fn(async () => ({
+    handled: options.provider !== "claude",
+    // Pi's RPC reply is itself the completion evidence.
+    ...(options.provider === "pi" ? { completion: "completed" as const } : {}),
+  }));
   const process = new Process(c.iterator, {
     projectPath: "/test",
     projectId: "p" as UrlProjectId,
@@ -230,6 +234,29 @@ it("queues compaction then a follow-up through YA's queue and reports the compac
   expect(f.store.get(follow.id)?.input?.status).toBe("released");
   expect(apiSessionState(f.process)).not.toBe("compacting");
   expect(await f.list()).toEqual([]);
+});
+
+it("compacts a Pi session with instructions, then releases the follow-up", async () => {
+  const f = fixture({ provider: "pi" });
+  await expect(
+    f.create("compact-pi-00", {
+      type: "compact",
+      instructions: "keep decisions",
+      afterCompaction: "continue",
+    }),
+  ).rejects.toMatchObject({ code: "compaction_continuation_unsupported" });
+  const compact = await f.create("compact-pi-01", {
+    type: "compact",
+    instructions: "keep decisions",
+  });
+  await f.create("prompt-pi-01", { type: "prompt", text: "NEXT" });
+  await f.event({ type: "result" });
+  await waitFor(() =>
+    expect(f.store.get(compact.id)?.completion).toBe("compacted"),
+  );
+  expect(f.run).toHaveBeenCalledWith("compact", "keep decisions");
+  await waitFor(() => expect(f.queue.depth).toBe(1));
+  expect(f.queue.drain()[0]?.text).toBe("NEXT");
 });
 
 it("reports a failed compaction, holds later input, and releases it when the compaction is cancelled", async () => {

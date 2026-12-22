@@ -410,10 +410,13 @@ export function productionApiSources(deps: {
         compaction: {
           supported:
             p.name === "codex" ||
+            p.name === "pi" ||
             (p.name === "antigravity" && p.supportsSteering) ||
             isClaudeProviderName(p.name),
           honorsInstructions:
-            p.name === "antigravity" || isClaudeProviderName(p.name),
+            p.name === "antigravity" ||
+            p.name === "pi" ||
+            isClaudeProviderName(p.name),
           continuesWithInstructions: compactionContinuesWithInstructions(
             p.name,
           ),

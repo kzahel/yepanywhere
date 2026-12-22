@@ -46,7 +46,7 @@ rollouts on `work-desktop`:
     export (`ya-thor-04` / `ya-thor-05`).
 - **Tracked gaps to close in this milestone:**
   - `gaps/pi-gateway-vision-ui-and-output-limit-default.md` (closed by Slice 1)
-  - [`gaps/pi-v0-conversation-returns-unavailable.md`](../../gaps/pi-v0-conversation-returns-unavailable.md)
+  - `gaps/pi-v0-conversation-returns-unavailable.md` (closed by Slice 3)
   - [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md) (Pi Bash error branch)
   - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID)
   - `gaps/pi-executable-leaks-into-hermetic-tests.md`
@@ -213,7 +213,7 @@ inspect, and compact Pi workers identically to Claude, Codex, and Antigravity.
   - Advertise `compaction.supported: true` and `honorsInstructions: true` for
     `pi` in `/v0/servers/{id}/providers` (matching Pi's already-landed RPC
     `compact` with `customInstructions`).
-- **Closes:** [`gaps/pi-v0-conversation-returns-unavailable.md`](../../gaps/pi-v0-conversation-returns-unavailable.md).
+- **Closes:** `gaps/pi-v0-conversation-returns-unavailable.md`.
 - **Contract update:** [`topics/http-api-v0.md`](../../topics/http-api-v0.md),
   [`topics/pi-provider.md`](../../topics/pi-provider.md).
 - **Verification:** v0 conversation/follow/providers tests covering live, cold,

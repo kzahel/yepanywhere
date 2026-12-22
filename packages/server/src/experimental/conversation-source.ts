@@ -16,6 +16,7 @@ import {
   type ConversationInput,
 } from "./conversation-projection.js";
 import type { OpenConversationSource } from "./conversation-subscriptions.js";
+import { replacedBySettledPiFile, savedPiEchoIds } from "./pi-live-handoff.js";
 
 export interface ConversationSourceDependencies {
   resolve(
@@ -64,7 +65,7 @@ export function createConversationSource(
   const supports = (family?: string) =>
     family === "claude" ||
     family === "codex" ||
-    (family === "antigravity" && !!deps.readWindow);
+    ((family === "antigravity" || family === "pi") && !!deps.readWindow);
   return async (sessionId, invalidate, signal, compactions = 2) => {
     let row:
       | (Readonly<SessionCatalogRow> & { nativeSessionId?: string })
@@ -321,6 +322,14 @@ export function createConversationSource(
             liveOmittedPrefix = false;
           }
           dirty = observedRevision !== durableRevision;
+          if (row.catalogFamily === "pi" && settledAtReadStart && !dirty) {
+            const replaced = replacedBySettledPiFile(result.messages);
+            for (const [id, entry] of liveAtReadStart)
+              if (live.get(id) === entry && replaced(entry.message)) {
+                liveBytes -= entry.bytes;
+                live.delete(id);
+              }
+          }
           if (row.catalogFamily === "antigravity") {
             // Committed against the split this read returned: a row the
             // owner moved out of memory, even one that arrived during the
@@ -382,6 +391,12 @@ export function createConversationSource(
           },
         };
         const known = new Set(durable.messages.map(getMessageId));
+        if (row?.catalogFamily === "pi")
+          for (const id of savedPiEchoIds(
+            durable.messages,
+            [...live.values()].map((entry) => entry.message),
+          ))
+            known.add(id);
         const messages = [
           ...durable.messages.map(
             (message) => live.get(getMessageId(message))?.message ?? message,

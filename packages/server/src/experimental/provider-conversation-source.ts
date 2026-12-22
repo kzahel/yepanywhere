@@ -50,7 +50,7 @@ export function createProviderConversationSource(
       signal.throwIfAborted();
       if (
         row.location.kind !== "file" ||
-        !["claude", "codex", "antigravity"].includes(row.catalogFamily)
+        !["claude", "codex", "antigravity", "pi"].includes(row.catalogFamily)
       )
         throw new Error("Unsupported conversation source");
       const nativeId = row.nativeSessionId ?? row.sessionId;
