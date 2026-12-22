@@ -34,8 +34,19 @@ function redactRequestPath(path: string): string {
 }
 
 export function structuredErrorHandler(error: Error, c: Context): Response {
-  if (error instanceof ProviderMemoryCapacityError)
+  if (error instanceof ProviderMemoryCapacityError) {
+    getLogger().warn(
+      {
+        event: "provider_memory_capacity_refused",
+        method: c.req.method,
+        path: redactRequestPath(c.req.path),
+        code: error.outcome,
+        error: error.message,
+      },
+      "Provider launch refused for memory capacity",
+    );
     return c.json({ error: error.message, code: error.outcome }, 503);
+  }
   // A router refusal is recoverable session feedback, not a YA login failure
   // or an unexpected server fault. Messages are generated locally, never
   // copied from provider responses or socket/filesystem errors; at most they
