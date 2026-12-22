@@ -10,6 +10,7 @@ import type {
 } from "./codex-protocol/index.js";
 import type { SandboxPolicy as CodexSandboxPolicy } from "./codex-protocol/generated/v2/SandboxPolicy.js";
 import type { TokenUsageSnapshot } from "./codex-live-event-conversion.js";
+import type { CollaborationMode } from "./codex-protocol/generated/CollaborationMode.js";
 
 export const ACCOUNT_RATE_LIMITS_TIMEOUT_MS = 8000;
 export const MODEL_LIST_TIMEOUT_MS = 8000;
@@ -55,6 +56,8 @@ export interface CodexTurnRuntimeState {
   activePermissionMode: PermissionMode;
   turnEffortOverride: EffortLevel | null | undefined;
   activeTurnHasEffortOverride?: boolean;
+  clearGatewayEffort?: boolean;
+  collaborationMode?: CollaborationMode | null;
   /** Launch tier, or the live selection; null is an explicit Standard. */
   serviceTier: string | null | undefined;
   workspaceWriteSandboxPolicy: CodexSandboxPolicy | null;

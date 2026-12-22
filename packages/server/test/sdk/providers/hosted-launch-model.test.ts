@@ -69,4 +69,24 @@ describe("hosted provider launch model", () => {
       expect.anything(),
     );
   });
+
+  it("lets Codex OSS resolve an implicit hosted resume from its rollout", async () => {
+    const gatewayRoute = { serviceId: "vllm", modelId: "saved-model" };
+    const resolveRoute = vi
+      .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
+      .mockResolvedValue(gatewayRoute);
+    const options = {
+      cwd: "/tmp",
+      resumeSessionId: "11111111-1111-4111-8111-111111111111",
+    };
+
+    await getProvider("codex-oss")?.startSession(options);
+
+    expect(resolveRoute).toHaveBeenCalledWith(undefined, options);
+    expect(startHostedProviderSession).toHaveBeenCalledWith(
+      "codex-oss",
+      expect.objectContaining({ ...options, gatewayRoute }),
+      expect.anything(),
+    );
+  });
 });

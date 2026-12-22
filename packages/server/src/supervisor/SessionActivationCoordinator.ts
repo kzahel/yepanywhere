@@ -1029,8 +1029,10 @@ export class SessionActivationCoordinator {
       // model is reached by restarting, never by a live switch.
       (process.provider !== "codex-oss" ||
         !modelChanged ||
-        (await codexOSSProvider.resolveLaunchGatewayRoute(nextModel))
-          ?.serviceId === process.gatewayServiceId) &&
+        (nextModel !== undefined &&
+          nextModel !== "default" &&
+          (await codexOSSProvider.resolveLaunchGatewayRoute(nextModel))
+            ?.serviceId === process.gatewayServiceId)) &&
       (process.provider !== "claude-gateway" ||
         ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
           (process.gatewayServiceId ??

@@ -4582,9 +4582,9 @@ export class Process {
       (id) => id !== requestId,
     );
 
-    // Codex app-server decline decisions do not currently include a rejection
-    // reason in-protocol. Queue the feedback as a follow-up user message.
-    if (response === "deny" && trimmedFeedback && this.provider === "codex") {
+    const codexApproval =
+      this.provider === "codex" || this.provider === "codex-oss";
+    if (response === "deny" && trimmedFeedback && codexApproval) {
       const queued = this.queueMessage({
         text: `I denied that request. Instead: ${trimmedFeedback}`,
       });

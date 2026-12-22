@@ -538,6 +538,8 @@ export class CodexSession {
     );
     runtimeState.threadId = sessionId;
     runtimeState.resolvedModel = threadResult.model;
+    if ("collaborationMode" in threadResult)
+      runtimeState.collaborationMode = threadResult.collaborationMode;
     if (threadResult.sandbox?.type === "workspaceWrite") {
       runtimeState.workspaceWriteSandboxPolicy = threadResult.sandbox;
     }
@@ -1058,10 +1060,11 @@ export class CodexSession {
         this.options.thinking,
         model,
       );
-      await this.updateActiveTurnSettings({
-        model,
-        ...(effort ? { effort } : {}),
-      });
+      const clear = !!config.gatewayReasoningEffort && !effort;
+      // A running turn cannot clear its effort. Switch both settings on the
+      // next turn so the new model never receives the old model's effort.
+      if (!clear) await this.updateActiveTurnSettings({ model, effort });
+      this.runtimeState.clearGatewayEffort = clear;
     }
     this.runtimeState.turnModelOverride = model ?? null;
   }

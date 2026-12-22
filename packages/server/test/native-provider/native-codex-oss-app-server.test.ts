@@ -24,7 +24,7 @@ it.runIf(providers.includes("codex-oss"))(
     const resumeId = "44444444-4444-4444-8444-444444444444";
     const resumeEndpoint = await modelServer("responses", {
       authOptional: true,
-      catalogModel: model,
+      catalogModel: nextModel,
     });
     const f = await nativeFixture("codex-oss", "gentle", {
       codexOssModel: model,
@@ -125,7 +125,7 @@ it.runIf(providers.includes("codex-oss"))(
       await f.restart({
         resumeSessionId: nativeId,
         nativeResumeSource: source,
-        model: `resume::${model}`,
+        model: `resume::${nextModel}`,
         thinking: { type: "disabled" },
         initialMessage: { text: "COLD_RESUME", uuid: resumeId },
       });
@@ -140,7 +140,7 @@ it.runIf(providers.includes("codex-oss"))(
       expect(f.session.gatewayServiceId).toBe("resume");
       expect(f.nativeId()).toBe(nativeId);
       expect(resumed.body).toMatchObject({
-        model,
+        model: nextModel,
         reasoning: { effort: "none" },
       });
       expect(JSON.stringify(resumed.body.input)).toContain(
@@ -207,11 +207,105 @@ it.runIf(providers.includes("codex-oss"))(
       expect(validation.stdout).toMatch(/(\d+)\/\1 lines valid across 1 files/);
       expect(validation.stdout).not.toContain("Errors (");
       await expect(access(authPath)).rejects.toMatchObject({ code: "ENOENT" });
+      await f.restart({
+        resumeSessionId: nativeId,
+        nativeResumeSource: await f.source(),
+        model: undefined,
+        initialMessage: { text: "USE_SAVED_GATEWAY_AND_MODEL" },
+      });
+      const saved = await f.model.next(5_000);
+      expect(f.session.gatewayServiceId).toBe("owned");
+      expect(saved.model).toBe(nextModel);
+      expect(f.nativeId()).toBe(nativeId);
+      saved.finish("SAVED_GATEWAY_REPLY");
+      await f.idle();
+
       expect(f.errors).toEqual([]);
       expect(f.model.failures).toEqual([]);
       expect(resumeEndpoint.failures).toEqual([]);
     } finally {
       await f.close().finally(() => resumeEndpoint.close());
+    }
+  },
+);
+
+it.runIf(providers.includes("codex-oss"))(
+  "clears explicit reasoning effort for Auto and for models without effort levels",
+  { timeout: 15_000 },
+  async () => {
+    const model = "fixture-with-advertised-effort";
+    const f = await nativeFixture("codex-oss", "gentle", {
+      codexOssModel: model,
+      codexOssAdvertisedEffort: ["low", "high", "xhigh"],
+      launch: { effort: "xhigh" },
+    });
+    try {
+      const initial = await f.model.next(5_000);
+      expect(initial.body.reasoning).toMatchObject({ effort: "xhigh" });
+      initial.finish("INITIAL_DONE");
+      await f.idle();
+
+      await f.session.setEffort!(undefined);
+      expect(f.proc.queueMessage({ text: "USE_AUTO" }).success).toBe(true);
+      const auto = await f.model.next(5_000);
+      const autoReasoning = auto.body.reasoning;
+      auto.finish("AUTO_DONE");
+      await f.idle();
+
+      await f.session.setEffort!("high");
+      expect(f.proc.queueMessage({ text: "USE_HIGH" }).success).toBe(true);
+      const high = await f.model.next(5_000);
+      expect(high.body.reasoning).toMatchObject({ effort: "high" });
+      high.finish("HIGH_DONE");
+      await f.idle();
+
+      const unsupported = "fixture-without-gateway-effort";
+      await f.session.setModel!(`owned::${unsupported}`);
+      expect(f.proc.queueMessage({ text: "USE_OTHER_MODEL" }).success).toBe(
+        true,
+      );
+      const other = await f.model.next(5_000);
+      expect(other.body.model).toBe(unsupported);
+      const otherReasoning = other.body.reasoning;
+      other.finish("OTHER_DONE");
+      await f.idle();
+      expect.soft(autoReasoning).not.toHaveProperty("effort");
+      expect(otherReasoning).not.toHaveProperty("effort");
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it.runIf(providers.includes("codex-oss"))(
+  "resumes a local default-model thread with the local default",
+  { timeout: 15_000 },
+  async () => {
+    const f = await nativeFixture("codex-oss", "gentle", {
+      codexOssLocal: true,
+      launch: { model: undefined },
+    });
+    try {
+      const initial = await f.model.next(5_000);
+      expect(initial.body.model).toBe("gpt-oss:20b");
+      initial.finish("INITIAL_DONE");
+      await f.idle();
+      const resumeSessionId = f.nativeId();
+      await f.stop();
+
+      await f.restart({
+        resumeSessionId,
+        nativeResumeSource: await f.source(),
+        model: undefined,
+        initialMessage: { text: "RESUME_DEFAULT_MODEL" },
+      });
+      const resumed = await f.model.next(5_000);
+      expect(resumed.body.model).toBe("gpt-oss:20b");
+      expect(f.nativeId()).toBe(resumeSessionId);
+      resumed.finish("RESUMED_DONE");
+      await f.idle();
+    } finally {
+      await f.close();
     }
   },
 );

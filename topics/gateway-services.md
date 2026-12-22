@@ -336,16 +336,23 @@ See [Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
   verified scoped continuation source before YA stops the owner. Auto-stop
   counts the actual launch service regardless of the native key or subsequent
   catalog changes.
+- A bare model must resolve to an enabled service. If two catalogs offer it,
+  choose a service-qualified model. A resume can use the saved provider key
+  when it identifies a single enabled service. With no selected model, the
+  resume also uses the last model recorded in the rollout when available.
 - Selected effort snaps to the model's advertised or configured levels.
   Disabling thinking sends `none` where supported and the minimum level
-  otherwise. The endpoint determines whether and how to apply the request.
+  otherwise. Auto and a switch to a model without effort levels clear the
+  prior effort on the next turn. The endpoint determines how to apply the
+  request.
 - A new services-editor entry enables Codex OSS by default when saved with an
   endpoint. Existing saved choices and legacy single-gateway defaults still
   apply.
-- Where no service matches, the launch selects Codex's built-in Ollama or
-  LM Studio provider through `-c model_provider=…`. A local fallback does not
-  hold a configured gateway open even if that gateway later lists its model.
-  Neither gateway nor local launches require an OpenAI login.
+- With no service enabled for Codex OSS, new threads select the built-in
+  Ollama or LM Studio provider through `-c model_provider=…`. An implicit
+  resume of a built-in thread can stay local after services are added.
+  Built-in local threads consume no gateway usage lease. An OpenAI login is
+  optional for both gateway and built-in launches.
 
 ## Compatibility
 

@@ -5,6 +5,7 @@ import {
 } from "@yep-anywhere/shared";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
+import { codexOSSProvider } from "../../src/sdk/providers/index.js";
 import { Process } from "../../src/supervisor/Process.js";
 import {
   SessionActivationCoordinator,
@@ -485,6 +486,46 @@ describe("SessionActivationCoordinator", () => {
       }
     },
   );
+
+  it("restarts Codex OSS to resolve a default model from its resume source", async () => {
+    const process = {
+      id: "codex-oss-1",
+      sessionId: "session-local",
+      projectPath: "/tmp/project",
+      provider: "codex-oss",
+      permissionMode: "default",
+      state: { type: "idle" },
+      requestedModel: "vllm::prior-model",
+      gatewayServiceId: "vllm",
+      supportsSetModel: true,
+      getProviderRuntimeStatus: () => null,
+      setModel: vi.fn(),
+    } as unknown as Process;
+    const restartProcess = vi.fn(async () => process);
+    const state = coordinator({ getProcess: () => process, restartProcess });
+    const resolveRoute = vi
+      .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
+      .mockRejectedValue(new Error("No gateway route without the saved model"));
+    try {
+      await state.reconfigureProcess(process.id, {
+        model: undefined,
+        requestedModel: "default",
+      });
+      expect(resolveRoute).not.toHaveBeenCalled();
+      expect(process.setModel).not.toHaveBeenCalled();
+      expect(restartProcess).toHaveBeenCalledWith(
+        process,
+        process.projectPath,
+        "default",
+        expect.objectContaining({
+          model: undefined,
+          requestedModel: "default",
+        }),
+      );
+    } finally {
+      resolveRoute.mockRestore();
+    }
+  });
 
   it("validates Antigravity reset-to-default against the default catalog entry and allows active-turn fixed-effort switch", async () => {
     const modelCalls: Array<string | undefined> = [];

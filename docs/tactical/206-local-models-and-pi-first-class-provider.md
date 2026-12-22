@@ -404,6 +404,12 @@ effort propagation, a cold restart to a second gateway, and live/durable UUID pa
 schema validator. Native fork and recap helpers remain unqualified for gateway
 routing. Existing file-backed cloning remains available.
 
+The review follow-up verifies on Codex 0.179.0 that Auto clears the previous
+effort, a model without effort levels receives no inherited effort, and cold
+resume uses the local default or recovers the saved gateway and last model.
+Ambiguous gateway selections require qualification. Codex OSS now forwards
+denial feedback and surfaces app-server retry and terminal notices.
+
 ### 9 — Shared local-model gateway follow-ups (optional, after Phase 2)
 
 Tracked as known gaps in [`topics/gateway-services.md`](../../topics/gateway-services.md#known-gaps):

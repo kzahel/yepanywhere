@@ -839,6 +839,7 @@ export interface AgentProvider {
    */
   resolveLaunchGatewayRoute?(
     model: string | undefined,
+    options?: StartSessionOptions,
   ): Promise<import("@yep-anywhere/shared").ModelCatalogRoute | null>;
 
   /**

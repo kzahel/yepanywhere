@@ -72,7 +72,9 @@ interface FixtureOptions {
   codexDeveloperInstructions?: string;
   codexOssModel?: string;
   codexOssEffortLevels?: GatewayService["effortLevels"];
+  codexOssAdvertisedEffort?: readonly string[];
   codexOssResumeUrl?: string;
+  codexOssLocal?: boolean;
   permissionMode?: StartSessionOptions["permissionMode"];
   onToolApproval?: StartSessionOptions["onToolApproval"];
   gitProject?: boolean;
@@ -122,6 +124,7 @@ export async function nativeFixture(
         : "owned/m1";
   const model = await modelServer(wireFor(provider), {
     ...(configuredService ? { catalogModel: modelId } : {}),
+    catalogReasoningEffort: options.codexOssAdvertisedEffort,
     authOptional: provider === "codex-oss",
     syntheticKeys:
       provider === "claude-ollama"
@@ -196,6 +199,9 @@ export async function nativeFixture(
     {
       ANTHROPIC_API_KEY: syntheticKey,
       ...(provider === "codex-oss" ? {} : { OPENAI_API_KEY: syntheticKey }),
+      ...(options.codexOssLocal
+        ? { CODEX_OSS_BASE_URL: `${model.url}/v1` }
+        : {}),
       GEMINI_API_KEY: syntheticKey,
       FIXTURE_MODEL_KEY: syntheticKey,
       ANTHROPIC_BASE_URL: model.url,
@@ -552,20 +558,24 @@ export async function nativeFixture(
         codexWireApi: "responses",
         effortLevels: options.codexOssEffortLevels,
       };
-      codex.setGatewayServices([
-        owned,
-        ...(options.codexOssResumeUrl
-          ? [
-              {
-                ...owned,
-                id: "resume",
-                label: "Resume stub",
-                url: options.codexOssResumeUrl,
-              },
-            ]
-          : []),
-      ]);
-      await codex.getAvailableModels();
+      codex.setGatewayServices(
+        options.codexOssLocal
+          ? []
+          : [
+              owned,
+              ...(options.codexOssResumeUrl
+                ? [
+                    {
+                      ...owned,
+                      id: "resume",
+                      label: "Resume stub",
+                      url: options.codexOssResumeUrl,
+                    },
+                  ]
+                : []),
+            ],
+      );
+      if (!options.codexOssLocal) await codex.getAvailableModels();
       adapter = codex;
     } else if (provider === "antigravity") {
       const observer = observeOwnedAntigravity(nativeDiagnostics);

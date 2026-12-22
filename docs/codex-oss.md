@@ -13,9 +13,11 @@ There are two ways to point it at a model server:
   line, so any OpenAI-compatible server — vLLM, llama.cpp, LM Studio, Ollama —
   works without Ollama being installed and without editing `~/.codex/config.toml`.
   See also [gateway services](../topics/gateway-services.md).
-- **Local fallback.** With no matching service, YA selects the built-in Ollama
-  provider and lists models from `ollama list` when no service is enabled.
-  The adapter also supports Codex's built-in LM Studio provider.
+- **Built-in local provider.** With no service enabled for Codex OSS, YA
+  selects the built-in Ollama provider and lists models from `ollama list`.
+  The adapter also supports Codex's built-in LM Studio provider. When services
+  are enabled, choose a model that resolves to a service. If two services list
+  the same model, choose its service-qualified entry.
 
 ## Requirements
 
@@ -87,7 +89,10 @@ The session supports streaming tool output and thinking, permission modes,
 inline images, native steering, and Codex slash commands such as `/compact`.
 Model-side capabilities such as image input and compaction depend on the model
 and its endpoint. A model switch within a gateway keeps the running session.
-Switching endpoints restarts the app-server on the same native thread.
+Switching endpoints restarts the app-server on the same native thread. On a
+cold resume without a model selection, YA uses the saved gateway service and
+the last recorded model when it can recover both. The built-in local provider
+uses `gpt-oss:20b` by default on both new threads and resumes.
 
 See [scoped Codex OSS continuation](../topics/codex-sessions.md#scoped-codex-oss-continuation)
 for the native UUID and rollout checks.

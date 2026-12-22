@@ -319,7 +319,7 @@ export function buildCodexRetryStatus(
   receivedAt: Date,
 ): ProviderRuntimeRetryStatus | null {
   if (
-    provider !== "codex" ||
+    (provider !== "codex" && provider !== "codex-oss") ||
     message.type !== "error" ||
     message.codexWillRetry !== true
   ) {
@@ -372,7 +372,7 @@ export function buildCodexTerminalStatus(
   receivedAt: Date,
 ): ProviderRuntimeTerminalStatus | null {
   if (
-    provider !== "codex" ||
+    (provider !== "codex" && provider !== "codex-oss") ||
     message.type !== "error" ||
     message.codexWillRetry !== false
   ) {

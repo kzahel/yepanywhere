@@ -225,6 +225,7 @@ export async function* startCodexUserTurn(
           baseline,
       });
   }
+  applyCodexEffortReset(turnStartParams, runtimeState);
   await flushMcpAppModelContext(appServer, runtimeState, sessionId);
   let notificationBarrierSequence = appServer.lastNotificationReceiptSequence;
   let settlePendingTurnStart: (turnId: string | null) => void = () => {};
@@ -327,6 +328,7 @@ export async function* startCodexUserTurn(
     );
     if (message.turnEffort)
       retryTurnStartParams.effort = turnStartParams.effort;
+    applyCodexEffortReset(retryTurnStartParams, runtimeState);
     notificationBarrierSequence = appServer.lastNotificationReceiptSequence;
     turnResult = await appServer.request<TurnStartResponse>(
       "turn/start",
@@ -347,6 +349,29 @@ export async function* startCodexUserTurn(
     );
   }
   runtimeState.activeTurnHasEffortOverride = false;
+}
+
+function applyCodexEffortReset(
+  params: ReturnType<typeof createTurnStartParams>,
+  runtimeState: CodexTurnRuntimeState,
+): void {
+  if (
+    params.effort ||
+    (runtimeState.turnEffortOverride !== null &&
+      !runtimeState.clearGatewayEffort)
+  )
+    return;
+  // Top-level null inherits the previous effort. Collaboration settings can
+  // clear it while preserving the mode and instructions reported on resume.
+  const mode = runtimeState.collaborationMode;
+  params.collaborationMode = {
+    mode: mode?.mode ?? "default",
+    settings: {
+      model: params.model ?? runtimeState.resolvedModel,
+      reasoning_effort: null,
+      developer_instructions: mode?.settings.developer_instructions ?? null,
+    },
+  };
 }
 
 /**

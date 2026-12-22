@@ -106,7 +106,9 @@ Codex OSS reports the native thread id when app-server finishes `thread/start`
 or `thread/resume`. Subsequent inputs use `turn/start` on that same process.
 App-server carries the Codex permission policy at thread and turn scope.
 Default uses `on-request` and `workspace-write`. Bypass uses `never` and
-`danger-full-access`. Plan uses `on-request` and `read-only`.
+`danger-full-access`. Plan uses `on-request` and `read-only`. For Codex and
+Codex OSS, YA queues any text supplied with a denial as a follow-up user
+message because the app-server decline decision carries no reason.
 
 A scoped cold continuation requires a native UUID, the actual canonical
 `CODEX_HOME/sessions` (or native home default), a physical descendant rollout,
@@ -118,7 +120,9 @@ project stay separate.
 
 YA passes the verified rollout path and UUID to `thread/resume` and checks
 that the response names that same thread. Codex retains the rollout's provider
-key. A gateway switch configures that key for the newly selected endpoint in the
+key. With no model selected, YA can use that key to identify the gateway and a
+bounded read of the latest `turn_context` to recover the model. A gateway
+switch configures the saved key for the newly selected endpoint in the
 replacement process. Process, API events and returned history retain YA's public
 session id. The original saved input is not
 replayed. A successful `turn/start` response confirms native input acceptance,

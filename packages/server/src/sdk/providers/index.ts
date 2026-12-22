@@ -244,6 +244,7 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
                 ? {
                     gatewayRoute: await target.resolveLaunchGatewayRoute(
                       options.model,
+                      options,
                     ),
                   }
                 : {}),

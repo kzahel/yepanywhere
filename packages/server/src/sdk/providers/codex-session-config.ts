@@ -369,11 +369,11 @@ export function createTurnStartParams(
     ...(serviceTier || serviceTier === null ? { serviceTier } : {}),
     input,
     effort:
-      effortOverride === null
+      effortOverride === null && options.thinking?.type !== "disabled"
         ? null
         : mapEffortToReasoningEffort(
             configSource,
-            effortOverride,
+            effortOverride ?? undefined,
             options.thinking,
             modelOverride ?? undefined,
             options.routerLaunch?.models,

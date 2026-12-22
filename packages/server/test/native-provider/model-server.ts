@@ -404,6 +404,7 @@ export class Exchange {
 
 interface ModelServerOptions {
   catalogModel?: string;
+  catalogReasoningEffort?: readonly string[];
   authOptional?: boolean;
   syntheticKeys?: string[];
   blockedHosts?: string[];
@@ -462,7 +463,21 @@ export async function modelServer(
         res.end(
           JSON.stringify({
             object: "list",
-            data: [{ id: options.catalogModel, object: "model" }],
+            data: [
+              {
+                id: options.catalogModel,
+                object: "model",
+                ...(options.catalogReasoningEffort
+                  ? {
+                      capabilities: {
+                        supports: {
+                          reasoning_effort: options.catalogReasoningEffort,
+                        },
+                      },
+                    }
+                  : {}),
+              },
+            ],
           }),
         );
         return;

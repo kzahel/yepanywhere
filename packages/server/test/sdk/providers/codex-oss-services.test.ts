@@ -446,6 +446,44 @@ describe("CodexOSS gateway services", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("refuses an ambiguous bare model and names its qualified choices", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["shared-model"])),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([
+      service({ effortLevels: ["low"] }),
+      service({
+        id: "second",
+        url: "http://127.0.0.1:8002",
+        effortLevels: ["low"],
+      }),
+    ]);
+
+    await expect(
+      provider.resolveLaunchGatewayRoute("shared-model"),
+    ).rejects.toThrow(
+      /more than one.*vllm::shared-model.*second::shared-model/,
+    );
+  });
+
+  it("refuses an unresolved bare model when its gateway catalog cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 503 })),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service()]);
+
+    await expect(provider.launch("unavailable-model")).rejects.toThrow(
+      /No Codex OSS gateway service.*unavailable-model/,
+    );
+    await expect(
+      provider.launch("unavailable-model", { gatewayRoute: null }),
+    ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
+  });
+
   it("launches a collision-qualified model under its plain name", async () => {
     vi.stubGlobal(
       "fetch",

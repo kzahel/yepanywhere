@@ -46,6 +46,8 @@ import { waitForCodexOverloadRetry } from "./codex-turn-consumer.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
 import { locateCodexThread } from "../../sessions/codex-thread-locator.js";
+import { readCodexLatestLaunchSettings } from "../../sessions/codex-launch-settings.js";
+import { ProviderStartupUnavailable } from "./provider-startup-unavailable.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import type {
   AgentProvider,
@@ -400,22 +402,73 @@ export class CodexOSSProvider implements AgentProvider {
       : undefined;
   }
 
-  /**
-   * Choose the endpoint before spawning, including after a server restart
-   * when a bare model id has not been seen yet.
-   */
   async resolveLaunchGatewayRoute(
     model: string | undefined,
+    options?: StartSessionOptions,
   ): Promise<ModelCatalogRoute | null> {
+    const resume = options
+      ? await this.resolveResumeRollout(options)
+      : undefined;
+    return this.resolveGatewayRoute(model, resume);
+  }
+
+  private async resolveGatewayRoute(
+    model: string | undefined,
+    resume?: { modelProvider?: string; model?: string },
+  ): Promise<ModelCatalogRoute | null> {
+    const services = this.codexServices();
+    const requested = model === "default" ? undefined : model;
+    const savedKey = resume?.modelProvider;
+    const saved = services.filter(
+      (service) => codexProviderKey(service) === savedKey,
+    );
+    if (!requested && savedKey && isBuiltinLocalProvider(savedKey)) return null;
+    if (services.length === 0 && !savedKey?.startsWith("ya_")) return null;
+
+    const qualified = requested ? this.qualifiedModelRoute(requested) : null;
+    if (qualified) return qualified;
     if (
-      model &&
-      this.codexServices().length > 0 &&
-      !this.modelRoutes.has(model) &&
-      !this.qualifiedModelRoute(model)
-    ) {
-      await this.getAvailableModels();
+      saved.length === 1 &&
+      resume?.model &&
+      (!requested || requested === resume.model)
+    )
+      return { serviceId: saved[0]!.id, modelId: resume.model };
+
+    if (requested) {
+      const matches = () => {
+        const advertised = new Set(
+          [...this.modelRoutes.values()]
+            .filter((route) => route.modelId === requested)
+            .map((route) => route.serviceId),
+        );
+        return services.filter((service) => advertised.has(service.id));
+      };
+      let candidates = matches();
+      if (candidates.length === 0 && services.length > 0) {
+        await this.getAvailableModels();
+        candidates = matches();
+      }
+      if (candidates.length === 1)
+        return { serviceId: candidates[0]!.id, modelId: requested };
+      if (
+        saved.length === 1 &&
+        candidates.some((service) => service.id === saved[0]!.id)
+      )
+        return { serviceId: saved[0]!.id, modelId: requested };
+      if (candidates.length > 1) {
+        const choices = candidates.map((service) =>
+          qualifiedGatewayModelId(service.id, requested),
+        );
+        throw new ProviderStartupUnavailable(
+          `Model ${JSON.stringify(requested)} is served by more than one Codex OSS gateway service; name one of: ${choices.join(", ")}`,
+        );
+      }
     }
-    return this.resolveServiceForModel(model) ?? null;
+    throw new ProviderStartupUnavailable(
+      requested
+        ? `No Codex OSS gateway service resolves model ${JSON.stringify(requested)}`
+        : "No Codex OSS gateway service and model could be resolved; select a gateway model",
+    );
   }
 
   /** Which configured endpoint serves a model, if any. */
@@ -564,7 +617,9 @@ export class CodexOSSProvider implements AgentProvider {
 
   private async resolveResumeRollout(
     options: StartSessionOptions,
-  ): Promise<{ filePath: string; modelProvider?: string } | undefined> {
+  ): Promise<
+    { filePath: string; modelProvider?: string; model?: string } | undefined
+  > {
     const source = options.nativeResumeSource;
     const id = options.resumeSessionId;
     if (source) {
@@ -658,7 +713,12 @@ export class CodexOSSProvider implements AgentProvider {
         "Codex OSS cannot resume a thread owned by this native model provider",
       );
     }
-    return { filePath: file, modelProvider };
+    const model =
+      modelProvider.startsWith("ya_") &&
+      (!options.model || !this.qualifiedModelRoute(options.model))
+        ? (await readCodexLatestLaunchSettings(file, id))?.requestedModel
+        : undefined;
+    return { filePath: file, modelProvider, model };
   }
 
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
@@ -674,9 +734,12 @@ export class CodexOSSProvider implements AgentProvider {
         },
       };
     const route =
-      options.gatewayRoute === undefined
-        ? await this.resolveLaunchGatewayRoute(options.model)
-        : options.gatewayRoute;
+      options.gatewayRoute ??
+      (await this.resolveGatewayRoute(options.model, resume));
+    if (options.gatewayRoute === null && route)
+      throw new ProviderStartupUnavailable(
+        "Codex OSS gateway routing changed before launch; retry the launch",
+      );
     const service = this.serviceById(route?.serviceId);
     if (route && !service)
       throw new Error("The selected Codex OSS gateway service is unavailable");
@@ -701,16 +764,11 @@ export class CodexOSSProvider implements AgentProvider {
           serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider),
           service?.codexWireApi ?? "responses",
         );
-    // The interactive/exec --oss option supplies this model default. App-server
-    // selects the same built-in backend through model_provider.
+    // Codex's built-in providers need a local model even on a default resume.
     const localDefault = "gpt-oss:20b";
-    const requestedModel = options.model;
-    const model =
-      route?.modelId ??
-      (requestedModel
-        ? (this.qualifiedModelRoute(requestedModel)?.modelId ?? requestedModel)
-        : undefined) ??
-      (options.resumeSessionId ? undefined : localDefault);
+    const requestedModel =
+      options.model === "default" ? undefined : options.model;
+    const model = route?.modelId ?? requestedModel ?? localDefault;
     const readModels = async () =>
       service
         ? ((await this.readServiceModels(service)) ?? [])
