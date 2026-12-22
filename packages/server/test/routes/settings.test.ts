@@ -3014,6 +3014,23 @@ describe("Settings Routes", () => {
       expect(settings.gatewayServices![0]).not.toHaveProperty("apiKey");
     });
 
+    it("clears a key an entry omits and rejects one sent as null", async () => {
+      const put = (entry: object) =>
+        createSettingsRoutes({
+          serverSettingsService: mockServerSettingsService,
+        }).request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gatewayServices: [entry] }),
+        });
+      const entry = { id: "remote", url: "http://ml.example:8080" };
+      expect((await put({ ...entry, apiKey: null })).status).toBe(400);
+      expect(settings.gatewayServices![0]!.apiKey).toBe("sk-stored");
+      expect((await put(entry)).status).toBe(200);
+      expect(settings.gatewayServices).toHaveLength(1);
+      expect(settings.gatewayServices![0]).not.toHaveProperty("apiKey");
+    });
+
     it("rejects an unusable key without repeating it", async () => {
       const response = await createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,

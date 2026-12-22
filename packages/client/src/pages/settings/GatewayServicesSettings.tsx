@@ -48,6 +48,7 @@ import {
   createDraftEntry,
   draftDefaultId,
   draftServices,
+  gatewayServicesPayload,
   keySavedServices,
   mergeSavedServices,
   sameServices,
@@ -326,7 +327,7 @@ export function GatewayServicesSettings({
         let accepted: ServerSettings;
         try {
           accepted = await updateSettings({
-            gatewayServices: draftServices(sent),
+            gatewayServices: gatewayServicesPayload(draftServices(sent)),
             defaultGatewayServiceId:
               draftDefaultId(sent) ?? sent.entries[0]?.service.id,
           });
@@ -394,8 +395,8 @@ export function GatewayServicesSettings({
   /**
    * Save on leaving an endpoint field, which is what admits an added entry.
    *
-   * An added entry joins the saved list once it holds an endpoint, taking an
-   * id derived from that endpoint unless the user has already named it. A key
+   * An added entry joins the saved list once it holds a usable endpoint, taking
+   * an id derived from it unless the user has already named the entry. A key
    * entered for another endpoint is removed, visibly, so the user can tell that
    * this one needs its own.
    */
@@ -414,7 +415,7 @@ export function GatewayServicesSettings({
       }
       const service = currentService();
       const keepsSuggestedId = service && unsavedAdditions.current.get(service);
-      if (service && keepsSuggestedId !== undefined && service.url.trim()) {
+      if (service && keepsSuggestedId !== undefined && url) {
         unsavedAdditions.current.delete(service);
         if (keepsSuggestedId) {
           const taken = new Set(
@@ -422,7 +423,7 @@ export function GatewayServicesSettings({
               .filter((other) => other.key !== key)
               .map((other) => other.service.id),
           );
-          updateService(key, { id: suggestServiceId(service.url, taken) });
+          updateService(key, { id: suggestServiceId(url, taken) });
         }
       }
       void save();
@@ -477,62 +478,75 @@ export function GatewayServicesSettings({
    * an endpoint states the levels its request schema accepts, which can be
    * more than the model behind it treats differently.
    *
-   * Returns whether anything was ticked, so the caller can fall back when the
-   * endpoint had nothing to say.
+   * An answer is discarded when the entry has since been removed or given
+   * another endpoint or key, since it describes a server the entry no longer
+   * names.
+   *
+   * Returns false when the endpoint had nothing to say, so the caller can fall
+   * back.
    */
   const detectEffort = useCallback(
-    async (key: string) => {
-      const service = draft.current.entries.find(
-        (entry) => entry.key === key,
-      )?.service;
-      if (!service) return;
-      setDetections((current) => ({
-        ...current,
-        [key]: { state: "asking" },
-      }));
+    async (key: string): Promise<boolean> => {
+      const currentRequest = () => {
+        const service = draft.current.entries.find(
+          (entry) => entry.key === key,
+        )?.service;
+        return (
+          service && {
+            service,
+            url: normalizeGatewayServiceUrl(service.url) ?? service.url,
+            apiKey: sendableApiKey(service),
+          }
+        );
+      };
+      const asked = currentRequest();
+      if (!asked) return true;
+      const asking: EffortDetection = { state: "asking" };
+      setDetections((current) => ({ ...current, [key]: asking }));
+      // A later question about the same entry owns the message by then.
+      const settle = (detection: EffortDetection | undefined) =>
+        setDetections((current) =>
+          current[key] === asking ? { ...current, [key]: detection } : current,
+        );
+      let answer: Awaited<ReturnType<typeof api.detectGatewayServiceEffort>>;
       try {
-        const answer = await api.detectGatewayServiceEffort(
-          service.url,
-          sendableApiKey(service),
+        answer = await api.detectGatewayServiceEffort(
+          asked.service.url,
+          asked.apiKey,
         );
-        if (!answer.detected) {
-          setDetections((current) => ({
-            ...current,
-            [key]: { state: "silent", reason: answer.reason },
-          }));
-          return;
-        }
-        setDetections((current) => ({
-          ...current,
-          [key]: {
-            state: "answered",
-            levels: answer.levels,
-            modelId: answer.modelId,
-          },
-        }));
-        updateService(
-          key,
-          {
-            effortLevels: answer.levels.length ? answer.levels : undefined,
-            // The endpoint's own default is worth keeping when it named one,
-            // but never over a default the user already stated and the answer
-            // still lists.
-            defaultEffortLevel:
-              service.defaultEffortLevel !== undefined &&
-              answer.levels.includes(service.defaultEffortLevel)
-                ? service.defaultEffortLevel
-                : answer.defaultLevel,
-          },
-          { save: true },
-        );
-        return answer.levels.length > 0;
       } catch {
-        setDetections((current) => ({
-          ...current,
-          [key]: { state: "silent", reason: "unreachable" },
-        }));
+        answer = { detected: false, reason: "unreachable" };
       }
-      return false;
+      const now = currentRequest();
+      if (!now || now.url !== asked.url || now.apiKey !== asked.apiKey) {
+        settle(undefined);
+        return true;
+      }
+      if (!answer.detected) {
+        settle({ state: "silent", reason: answer.reason });
+        return false;
+      }
+      settle({
+        state: "answered",
+        levels: answer.levels,
+        modelId: answer.modelId,
+      });
+      const stated = now.service.defaultEffortLevel;
+      updateService(
+        key,
+        {
+          effortLevels: answer.levels.length ? answer.levels : undefined,
+          // The endpoint's own default is worth keeping when it named one, but
+          // never over a default the user already stated and the answer still
+          // lists.
+          defaultEffortLevel:
+            stated !== undefined && answer.levels.includes(stated)
+              ? stated
+              : answer.defaultLevel,
+        },
+        { save: true },
+      );
+      return answer.levels.length > 0;
     },
     [sendableApiKey, updateService],
   );

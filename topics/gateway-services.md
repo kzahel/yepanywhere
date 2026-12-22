@@ -71,10 +71,11 @@ editor, so late metadata cannot replace an editor while input is underway.
   Save at the foot of a list of endpoints is scrolled out of sight exactly when
   there is enough configured for it to matter.
 - An added entry is the exception: it starts with no endpoint and stays out of
-  every save until its endpoint field loses focus holding one. It is enabled
-  for both providers, so saving it at once would reload the providers and send
-  catalog and effort probes, and with the export on write terminal files, for
-  an address nobody chose. Until then it can be edited, including its
+  every save until its endpoint field loses focus holding a usable HTTP(S) URL;
+  a partly typed address does not count. It is enabled for both providers, so
+  saving it at once would reload the providers and send catalog and effort
+  probes, and with the export on write terminal files, for an address nobody
+  chose. Until then it can be edited, including its
   checkboxes, or removed without anything being written, but not made the
   default. When admitted it takes an id derived from its endpoint unless it
   was already named.
@@ -82,14 +83,19 @@ editor, so late metadata cannot replace an editor while input is underway.
   one is out waits for it, then sends the list as it stands by then. When a
   save's answer arrives, an entry changed since that save was sent keeps what
   was typed, and only entries untouched since then take the saved copy, which
-  may differ where the server normalized a value. A list changed elsewhere
-  replaces the editor's copy only where nothing here is unsaved.
+  may differ where the server normalized a value.
+- A list changed elsewhere merges with what is unsaved here. Entries added,
+  removed or moved elsewhere are added, removed or moved here, and a default
+  chosen elsewhere is taken. What was changed here stays: an edited entry keeps
+  its edits, even if it was removed elsewhere, and an entry moved, added or
+  removed here, or a default chosen here, stands.
 - An entry stays the same entry while its id is retyped, even when the id
   passes through another entry's. The field keeps focus and **More settings**
   stays open, and the default entry remains the default under its new id. An
   effort answer goes to the entry that was asked, though it has since been
-  renamed or moved. An entry renamed by another client is recognized by its
-  unchanged URL.
+  renamed or moved, and is discarded if that entry was removed or given another
+  endpoint or API key. An entry renamed by another client is recognized by its
+  unchanged URL, unless several entries share that URL.
 
 ### API keys
 

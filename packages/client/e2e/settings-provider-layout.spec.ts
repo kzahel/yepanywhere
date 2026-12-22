@@ -1,3 +1,4 @@
+import type { Request } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import {
   startTypingDiagnostics,
@@ -25,6 +26,9 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
   const settingsReady = new Promise<void>((resolve) => {
     releaseSettings = resolve;
   });
+  // Replaced with a held promise while the endpoint's save is to stay out.
+  let releaseEndpointSave = () => {};
+  let endpointSaveReady = Promise.resolve();
   // Keep the mutation browser-owned: exercise the real settings response and
   // retained store without changing the shared fixture's server settings.
   let overrides: Record<string, unknown> = {
@@ -61,6 +65,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     const response = await page.request.get(route.request().url());
     const body = await response.json();
     await settingsReady;
+    await endpointSaveReady;
     overrides = { ...overrides, ...route.request().postDataJSON() };
     await route.fulfill({
       response,
@@ -138,10 +143,23 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     );
 
     // The id names the entry it is typed into, so the field must outlive every
-    // value it passes through. Leaving the URL also starts a save underneath.
+    // value it passes through. Leaving the URL also starts a save, whose answer
+    // is held so that it lands between two known keystrokes.
+    endpointSaveReady = new Promise<void>((resolve) => {
+      releaseEndpointSave = resolve;
+    });
+    const isEndpointSave = (request: Request) =>
+      request.method() === "PUT" &&
+      new URL(request.url()).pathname === "/api/settings" &&
+      request.postDataJSON().gatewayServices?.[0]?.url === typed;
+    const endpointSave = page.waitForRequest(isEndpointSave);
+    const endpointAnswer = page.waitForResponse((response) =>
+      isEndpointSave(response.request()),
+    );
     const more = page.locator("#provider-gateway-services details");
     await more.locator("summary").click();
     await expect(more).toHaveAttribute("open", "");
+    await endpointSave;
     const id = page.getByRole("textbox", { name: "Service id", exact: true });
     const idField = await id.elementHandle();
     await id.click();
@@ -150,7 +168,16 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     const attachTypingDiagnostics = await startTypingDiagnostics(id);
     // Keys go to the page, not the locator, which would focus a lost field.
     const renamed = "renamed-gateway";
-    for (const character of renamed) await page.keyboard.press(character);
+    for (const [index, character] of [...renamed].entries()) {
+      if (index === 7) {
+        expect(overrides.gatewayServices).toMatchObject([
+          { url: "http://localhost:4141" },
+        ]);
+        releaseEndpointSave();
+      }
+      await page.keyboard.press(character);
+      if (index === 7) await (await endpointAnswer).finished();
+    }
     await expect(id).toHaveValue(renamed);
     await expect(id).toBeFocused();
     expect(
@@ -158,6 +185,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     ).toBe(true);
     await expect(more).toHaveAttribute("open", "");
     type IdSample = {
+      firstFrameValue?: string;
       secondFrameMs?: number;
       secondFrameValue?: string;
       retained?: boolean;
@@ -178,6 +206,13 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
       )
       .toBe(renamed.length);
     const idSamples = await readIdSamples();
+    // Keys do not wait for frames, so a frame may already show later ones too.
+    for (const [index, sample] of idSamples.entries()) {
+      for (const value of [sample.firstFrameValue, sample.secondFrameValue]) {
+        expect(value?.startsWith(renamed.slice(0, index + 1))).toBe(true);
+        expect(renamed.startsWith(value ?? "?")).toBe(true);
+      }
+    }
     const maxIdMs = Math.max(
       ...idSamples.map((sample) => sample.secondFrameMs ?? Number.NaN),
     );
@@ -209,6 +244,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
   } finally {
     releaseVersion();
     releaseSettings();
+    releaseEndpointSave();
   }
 });
 

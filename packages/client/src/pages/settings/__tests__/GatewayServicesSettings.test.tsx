@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { SERVER_CAPABILITIES, type GatewayService } from "@yep-anywhere/shared";
+import {
+  SERVER_CAPABILITIES,
+  parseGatewayServices,
+  type GatewayService,
+} from "@yep-anywhere/shared";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -15,7 +19,8 @@ import { GatewayServicesSettings } from "../GatewayServicesSettings";
  * A settings store that behaves like useServerSettings: a save's answer
  * replaces the settings everyone renders and only then resolves the save.
  * Each save waits until the test answers it, so typing can happen while one
- * is in flight.
+ * is in flight. An answer reads the write as the server does, from its real
+ * serialized body, and fails the save when the server would reject the list.
  */
 const { store, versionState } = vi.hoisted(() => ({
   versionState: { version: null as Partial<VersionInfo> | null },
@@ -36,32 +41,48 @@ function publish(settings: ServerSettings) {
   for (const listener of store.listeners) listener();
 }
 
-vi.mock("../../../hooks/useServerSettings", () => ({
-  useServerSettings: () => ({
-    settings: useSyncExternalStore(
-      (listener) => {
-        store.listeners.add(listener);
-        return () => store.listeners.delete(listener);
-      },
-      () => store.settings,
-    ),
-    isLoading: false,
-    error: null,
-    updateSetting: vi.fn(),
-    updateSettings: (updates: Partial<ServerSettings>) =>
-      new Promise<ServerSettings>((resolve) => {
-        store.pending.push({
-          updates,
-          answer: (normalize = (settings) => settings) => {
-            const accepted = normalize({ ...store.settings, ...updates });
-            publish(accepted);
-            resolve(accepted);
-          },
-        });
-      }),
-    refetch: vi.fn(),
-  }),
-}));
+vi.mock("../../../hooks/useServerSettings", async (importActual) => {
+  const { serializeServerSettingsUpdate } =
+    await importActual<typeof import("../../../hooks/useServerSettings")>();
+  return {
+    useServerSettings: () => ({
+      settings: useSyncExternalStore(
+        (listener) => {
+          store.listeners.add(listener);
+          return () => store.listeners.delete(listener);
+        },
+        () => store.settings,
+      ),
+      isLoading: false,
+      error: null,
+      updateSetting: vi.fn(),
+      updateSettings: (updates: Partial<ServerSettings>) =>
+        new Promise<ServerSettings>((resolve, reject) => {
+          store.pending.push({
+            updates,
+            answer: (normalize = (settings) => settings) => {
+              const body = JSON.parse(serializeServerSettingsUpdate(updates));
+              const gatewayServices = parseGatewayServices(
+                body.gatewayServices,
+              );
+              if (!gatewayServices) {
+                reject(new Error("gatewayServices rejected"));
+                return;
+              }
+              const accepted = normalize({
+                ...store.settings,
+                ...updates,
+                gatewayServices,
+              });
+              publish(accepted);
+              resolve(accepted);
+            },
+          });
+        }),
+      refetch: vi.fn(),
+    }),
+  };
+});
 
 vi.mock("../../../hooks/useVersion", () => ({
   useVersion: () => ({ version: versionState.version }),
@@ -248,6 +269,25 @@ describe("GatewayServicesSettings saving", () => {
     expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
   });
 
+  it("keeps an added service out of saves while its endpoint is unusable", async () => {
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "providersGatewayServiceAdd" }),
+    );
+    const url = screen.getAllByRole("textbox", {
+      name: "providersGatewayServiceUrlLabel",
+    })[1]!;
+    typeSequentially(url, "http");
+    fireEvent.blur(url);
+    expect(store.pending).toEqual([]);
+
+    typeSequentially(url, "://127.0.0.1:9000");
+    fireEvent.blur(url);
+    expect(
+      store.pending[0]!.updates.gatewayServices!.map(({ id }) => id),
+    ).toEqual(["vllm", "127-0-0-1-9000"]);
+  });
+
   it("drops an added service removed before its endpoint was entered", async () => {
     render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
 
@@ -383,6 +423,8 @@ describe("GatewayServicesSettings saving", () => {
     );
     await answerNextSave();
     expect(key).toHaveProperty("value", "");
+    expect(store.settings.gatewayServices).toEqual([vllm]);
+    expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
   });
 
   it("keeps the spaces in a key while it is typed and trims its ends on leaving", async () => {
@@ -434,6 +476,7 @@ describe("GatewayServicesSettings saving", () => {
       expect(sentService().url).toBe(other);
       expect(sentService().apiKey).toBeUndefined();
       await answerNextSave();
+      expect(store.settings.gatewayServices).toEqual([{ ...vllm, url: other }]);
 
       typeSequentially(field.key(), "sk-two");
       fireEvent.blur(field.key());
@@ -638,6 +681,92 @@ describe("GatewayServicesSettings saving", () => {
       expect(field.value).toBe("renamed");
       expect(isDefault()).toEqual([true, false]);
     });
+
+    it("merges a list changed elsewhere into a rename being typed", async () => {
+      const added = { ...vllm, id: "new", url: "http://127.0.0.1:7000" };
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+      const field = idFields()[1]!;
+      field.focus();
+      typeIntoFocused(field, "-a");
+      act(() => {
+        publish({
+          ...store.settings,
+          gatewayServices: [vllm, added],
+          defaultGatewayServiceId: "new",
+        });
+      });
+      typeIntoFocused(field, "b");
+      expect(idFields().map(({ value }) => value)).toEqual(["vllm-ab", "new"]);
+      expect(isDefault()).toEqual([false, true]);
+
+      act(() => field.blur());
+      expect(store.pending[0]!.updates).toEqual({
+        gatewayServices: [{ ...vllm, id: "vllm-ab" }, added],
+        defaultGatewayServiceId: "new",
+      });
+      await answerNextSave();
+      expect(store.pending).toEqual([]);
+      expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
+    });
+
+    it.each(["URL", "API key", "removal"])(
+      "discards detected effort after the entry's %s changed",
+      async (change) => {
+        type Detection = Awaited<
+          ReturnType<typeof api.detectGatewayServiceEffort>
+        >;
+        let answer: (detection: Detection) => void = () => {};
+        const detect = vi
+          .spyOn(api, "detectGatewayServiceEffort")
+          .mockReturnValue(
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+          );
+        try {
+          render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+          fireEvent.click(
+            screen.getAllByRole("radio", {
+              name: "providersGatewayServiceEffortModeStated",
+            })[1]!,
+          );
+          if (change === "removal") {
+            fireEvent.click(
+              screen.getAllByRole("button", {
+                name: "providersGatewayServiceRemove",
+              })[1]!,
+            );
+            await answerNextSave();
+          } else {
+            typeSequentially(
+              screen.getAllByLabelText(
+                change === "URL"
+                  ? "providersGatewayServiceUrlLabel"
+                  : "providersGatewayServiceApiKeyLabel",
+              )[1]!,
+              "1",
+            );
+          }
+          await act(async () => {
+            answer({
+              detected: true,
+              levels: ["low"],
+              modelId: "qwen",
+              noThinking: false,
+            });
+          });
+          expect(store.pending).toEqual([]);
+          expect(
+            screen.queryByText("providersGatewayServiceEffortDetecting"),
+          ).toBeNull();
+          expect(
+            screen.queryByText("providersGatewayServiceEffortDetected"),
+          ).toBeNull();
+        } finally {
+          detect.mockRestore();
+        }
+      },
+    );
 
     it("gives detected effort to the entry asked, though renamed and moved", async () => {
       type Detection = Awaited<

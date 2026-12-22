@@ -100,6 +100,15 @@ export async function primeLocalServerSettings() {
   return getServerSettingsSnapshot(LOCAL_CLIENT_SUMMARY_SOURCE_KEY).settings;
 }
 
+/** A write's body, stating each cleared setting as null for the server. */
+export function serializeServerSettingsUpdate(
+  updates: ServerSettingsUpdate,
+): string {
+  return JSON.stringify(updates, (_key, value) =>
+    value === undefined ? null : value,
+  );
+}
+
 function updateServerSettingsForSource(
   sourceKey: ClientSummarySourceKey,
   updates: ServerSettingsUpdate,
@@ -109,9 +118,7 @@ function updateServerSettingsForSource(
     withImpactConfirmation("/settings", confirmedConnectionImpact),
     {
       method: "PUT",
-      body: JSON.stringify(updates, (_key, value) =>
-        value === undefined ? null : value,
-      ),
+      body: serializeServerSettingsUpdate(updates),
     },
   );
 }

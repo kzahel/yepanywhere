@@ -6,7 +6,10 @@
  * which never leaves the client.
  */
 
-import type { GatewayService } from "@yep-anywhere/shared";
+import {
+  normalizeGatewayServiceUrl,
+  type GatewayService,
+} from "@yep-anywhere/shared";
 
 export interface DraftEntry {
   /** Stays with the entry through renames, moves and saves; never reused. */
@@ -33,11 +36,21 @@ export function createDraftEntry(service: GatewayService): DraftEntry {
   return { key: `gateway-service-${createdKeys}`, service };
 }
 
+/** Whether two lists configure the same, however their fields are ordered. */
 export function sameServices(
   left: readonly GatewayService[],
   right: readonly GatewayService[],
 ): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  // The server answers with an entry's fields in its own order.
+  const comparable = (services: readonly GatewayService[]) =>
+    JSON.stringify(
+      services.map((service) =>
+        Object.entries(service)
+          .filter(([, value]) => value !== undefined)
+          .sort(([one], [other]) => (one < other ? -1 : 1)),
+      ),
+    );
+  return comparable(left) === comparable(right);
 }
 
 export function draftServices(
@@ -53,30 +66,75 @@ export function draftDefaultId(draft: ServicesDraft): string | undefined {
 }
 
 /**
- * A saved list as draft entries, each keeping the key it has in `known`.
+ * Services as a settings write states them, with cleared fields left out.
  *
- * An id no longer in `known` was either added or renamed elsewhere. An entry
- * left over at the same URL is taken to be the renamed one, so another client's
- * rename does not remount an entry being used here.
+ * The settings serializer sends undefined as null to clear a top-level setting,
+ * but the server rejects a list whose entries hold null.
+ */
+export function gatewayServicesPayload(
+  services: readonly GatewayService[],
+): GatewayService[] {
+  return services.map(
+    (service) =>
+      Object.fromEntries(
+        Object.entries(service).filter(([, value]) => value !== undefined),
+      ) as unknown as GatewayService,
+  );
+}
+
+function sameEndpoint(left: GatewayService, right: GatewayService): boolean {
+  const url = normalizeGatewayServiceUrl(left.url);
+  return url !== null && url === normalizeGatewayServiceUrl(right.url);
+}
+
+/**
+ * A saved list as draft entries, each keeping the key it is known by.
+ *
+ * An id that `base` lacks may still be a known entry:
+ * - one the draft already holds under that id and URL, when a save reached the
+ *   server but its answer did not reach here;
+ * - one another client renamed, recognized by its URL. A URL that several
+ *   entries share cannot tell them apart, so it identifies none of them.
  */
 export function keySavedServices(
   saved: SavedServices,
-  known?: ServicesDraft,
+  base?: ServicesDraft,
+  draft?: ServicesDraft,
 ): ServicesDraft {
-  const unclaimed = [...(known?.entries ?? [])];
-  const claimKey = (
-    matches: (service: GatewayService) => boolean,
-  ): string | undefined => {
-    const index = unclaimed.findIndex((entry) => matches(entry.service));
-    return index < 0 ? undefined : unclaimed.splice(index, 1)[0]!.key;
+  const known = base?.entries ?? [];
+  const claimed = new Set<string>();
+  const keys: (string | undefined)[] = saved.services.map(() => undefined);
+  const claim = (
+    candidates: readonly DraftEntry[],
+    matches: (candidate: GatewayService, service: GatewayService) => boolean,
+  ) => {
+    saved.services.forEach((service, index) => {
+      if (keys[index]) return;
+      const match = candidates.find(
+        (entry) => !claimed.has(entry.key) && matches(entry.service, service),
+      );
+      if (!match) return;
+      keys[index] = match.key;
+      claimed.add(match.key);
+    });
   };
-  // Every id match claims its key before any URL match can take it.
-  const keysById = saved.services.map(({ id }) =>
-    claimKey((service) => service.id === id),
+  claim(known, (candidate, service) => candidate.id === service.id);
+  claim(
+    draft?.entries ?? [],
+    (candidate, service) =>
+      candidate.id === service.id && sameEndpoint(candidate, service),
+  );
+  claim(
+    known,
+    (candidate, service) =>
+      sameEndpoint(candidate, service) &&
+      known.filter((entry) => sameEndpoint(entry.service, service)).length ===
+        1 &&
+      saved.services.filter((other) => sameEndpoint(other, service)).length ===
+        1,
   );
   const entries = saved.services.map((service, index) => {
-    const key =
-      keysById[index] ?? claimKey((other) => other.url === service.url);
+    const key = keys[index];
     return key ? { key, service } : createDraftEntry(service);
   });
   return {
@@ -86,16 +144,37 @@ export function keySavedServices(
   };
 }
 
+/** Every key of `lead` in its order, with the rest placed as in `follow`. */
+function interleaveKeys(
+  lead: readonly string[],
+  follow: readonly string[],
+): string[] {
+  const keys = [...lead];
+  follow.forEach((key, index) => {
+    if (keys.includes(key)) return;
+    const previous = follow
+      .slice(0, index)
+      .filter((other) => keys.includes(other))
+      .at(-1);
+    keys.splice(previous ? keys.indexOf(previous) + 1 : 0, 0, key);
+  });
+  return keys;
+}
+
 /**
- * Fold a saved services list into the draft, entry by entry.
+ * Merge a saved services list with the draft's unsaved edits.
  *
  * `base` is what the draft agreed with when it was last in step with the
  * server: the snapshot the latest save sent, or the saved list it last took.
- * An entry untouched since then takes the saved copy; an entry changed since
- * (typed into while its save was in flight) keeps the draft, so a save that
- * did not contain a keystroke can never replace it. A draft with no change
- * at all takes the saved list whole, including entries added or removed
- * elsewhere.
+ * What differs from it was changed here and stays; everything else follows the
+ * saved list.
+ *
+ * - An entry changed since then (typed into while its save was in flight) keeps
+ *   the draft, so a save that did not contain a keystroke can never replace it.
+ *   That holds even when the entry was removed elsewhere.
+ * - Entries added or removed on either side are added or removed.
+ * - The saved order is taken unless entries were moved here.
+ * - The default is the one chosen here, if any, as long as it is still listed.
  *
  * Returns the merged draft and the base for the next merge.
  */
@@ -104,27 +183,52 @@ export function mergeSavedServices(
   base: ServicesDraft,
   saved: SavedServices,
 ): { draft: ServicesDraft; base: ServicesDraft } {
-  const untouched = sameServices(draftServices(draft), draftServices(base));
-  const next = keySavedServices(saved, untouched ? draft : base);
-  const defaultKey =
-    draft.defaultKey === base.defaultKey ? next.defaultKey : draft.defaultKey;
-  if (untouched) {
-    return { draft: { entries: next.entries, defaultKey }, base: next };
+  const next = keySavedServices(saved, base, draft);
+  const byKey = ({ entries }: ServicesDraft) =>
+    new Map(entries.map((entry) => [entry.key, entry]));
+  const draftByKey = byKey(draft);
+  const baseByKey = byKey(base);
+  const nextByKey = byKey(next);
+
+  const merged = new Map<string, DraftEntry>();
+  for (const entry of draft.entries) {
+    const before = baseByKey.get(entry.key);
+    const kept =
+      before && sameServices([entry.service], [before.service])
+        ? nextByKey.get(entry.key)
+        : entry;
+    if (kept) merged.set(entry.key, kept);
   }
-  const baseByKey = new Map(base.entries.map((entry) => [entry.key, entry]));
-  const nextByKey = new Map(next.entries.map((entry) => [entry.key, entry]));
+  for (const entry of next.entries) {
+    // One that `base` has and the draft lacks was removed here.
+    if (!draftByKey.has(entry.key) && !baseByKey.has(entry.key)) {
+      merged.set(entry.key, entry);
+    }
+  }
+
+  const draftOrder = [...draftByKey.keys()];
+  const baseOrder = [...baseByKey.keys()].filter((key) => draftByKey.has(key));
+  const movedHere = draftOrder
+    .filter((key) => baseByKey.has(key))
+    .some((key, index) => key !== baseOrder[index]);
+  const [lead, follow] = (
+    movedHere
+      ? [draftOrder, [...nextByKey.keys()]]
+      : [[...nextByKey.keys()], draftOrder]
+  ).map((keys) => keys.filter((key) => merged.has(key)));
+
+  const chosenHere =
+    draft.defaultKey !== base.defaultKey &&
+    draft.defaultKey !== undefined &&
+    merged.has(draft.defaultKey);
+  const defaultKey = chosenHere ? draft.defaultKey : next.defaultKey;
   return {
     draft: {
-      entries: draft.entries.map((entry) => {
-        const before = baseByKey.get(entry.key);
-        const after = nextByKey.get(entry.key);
-        return before &&
-          after &&
-          sameServices([entry.service], [before.service])
-          ? after
-          : entry;
-      }),
-      defaultKey,
+      entries: interleaveKeys(lead!, follow!).map((key) => merged.get(key)!),
+      defaultKey:
+        defaultKey !== undefined && merged.has(defaultKey)
+          ? defaultKey
+          : undefined,
     },
     base: next,
   };
