@@ -171,7 +171,7 @@ export const CodexReasoningPayloadSchema = z.object({
   type: z.literal("reasoning"),
   summary: z.array(CodexSummaryTextSchema).optional(),
   content: z.unknown().nullable().optional(), // Raw content if available
-  encrypted_content: z.string().optional(), // Encrypted reasoning
+  encrypted_content: z.string().nullable().optional(), // Null from local models
 });
 
 export type CodexReasoningPayload = z.infer<typeof CodexReasoningPayloadSchema>;

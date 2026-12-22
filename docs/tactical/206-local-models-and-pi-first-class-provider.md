@@ -2,7 +2,7 @@
 
 Topic: pi-provider, gateway-services
 
-Status: in progress (2026-12-22). Slices 1–6 are implemented.
+Status: in progress (2026-12-22). Slices 1–7 are implemented.
 
 Parent contracts:
 - [`topics/pi-provider.md`](../../topics/pi-provider.md)
@@ -358,6 +358,20 @@ dropping 100% of Codex-OSS vLLM reasoning blocks on reload.
 - **Verification:** `npx tsx scripts/validate-jsonl.ts --codex` passes with 0
   errors across all local rollouts; unit tests with sanitized local-vLLM
   reasoning fixtures; `pnpm verify`.
+
+**Implemented 2026-12-22.** The schema accepts a null `encrypted_content`, which
+was the only mismatch in the local rollouts. `codex/reasoning-text.ts` now picks
+the text of a reasoning item for both rollout normalization and the app-server
+mapper: a summary with text wins, otherwise the raw content is used, and an item
+with neither adds no row. Session detail and v0 acquisition share that
+normalization. Reasoning stays out of v0 output and content search, as before.
+
+This restores thinking on reload only. Against a scripted local endpoint,
+`codex exec --json` in Codex 0.177.3 emitted no raw reasoning, even with
+`show_raw_agent_reasoning=true`, while its rollout saved it. A live `codex-oss`
+turn therefore still shows none until it is reloaded. Slice 8 has to close
+that: the app-server mapper reads raw content from completed items but does not
+yet handle `item/reasoning/textDelta`.
 
 ### 8 — Migrate Codex-OSS onto shared `codex app-server` transport *(requires Codex approval)*
 

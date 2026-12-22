@@ -50,6 +50,7 @@ import {
   isCodexCompactionOutput,
   codexCompactionOutputHasCheckpoint,
 } from "../codex/compaction-output.js";
+import { codexReasoningText } from "../codex/reasoning-text.js";
 import { formatCodexSubagentActivity } from "../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
@@ -1342,29 +1343,14 @@ function convertCodexReasoningPayload(
   uuid: string,
   timestamp: string,
 ): Message | null {
-  const summaryText = payload.summary
-    ?.map((s) => s.text)
-    .join("\n")
-    .trim();
-
-  if (summaryText) {
-    return {
-      uuid,
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "thinking",
-            thinking: summaryText,
-          },
-        ],
-      },
-      timestamp,
-    };
-  }
-
-  return null;
+  const thinking = codexReasoningText(payload);
+  if (!thinking) return null;
+  return {
+    uuid,
+    type: "assistant",
+    message: { role: "assistant", content: [{ type: "thinking", thinking }] },
+    timestamp,
+  };
 }
 
 type CodexInputImageBlock = Extract<

@@ -121,7 +121,7 @@
       "maxLines": 3714
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2283
+      "maxLines": 2269
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877

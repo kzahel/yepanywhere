@@ -21,6 +21,7 @@ import {
   normalizeCodexToolInvocation,
   normalizeCodexToolOutputWithContext,
 } from "../../codex/normalization.js";
+import { codexReasoningText } from "../../codex/reasoning-text.js";
 import { formatCodexSubagentActivity } from "../../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
@@ -385,21 +386,7 @@ function getReasoningText(item: Record<string, unknown>): string {
   const text = getOptionalString(item.text);
   if (text) return text;
 
-  const summary = Array.isArray(item.summary)
-    ? item.summary.filter((part): part is string => typeof part === "string")
-    : [];
-  if (summary.length > 0) {
-    return summary.join("\n");
-  }
-
-  const content = Array.isArray(item.content)
-    ? item.content.filter((part): part is string => typeof part === "string")
-    : [];
-  if (content.length > 0) {
-    return content.join("\n");
-  }
-
-  return "";
+  return codexReasoningText(item);
 }
 
 export function normalizeStatus(status: unknown): string {
