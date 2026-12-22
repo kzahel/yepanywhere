@@ -406,9 +406,17 @@ routing. Existing file-backed cloning remains available.
 
 The review follow-up verifies on Codex 0.179.0 that Auto clears the previous
 effort, a model without effort levels receives no inherited effort, and cold
-resume uses the local default or recovers the saved gateway and last model.
-Ambiguous gateway selections require qualification. Codex OSS now forwards
-denial feedback and surfaces app-server retry and terminal notices.
+resume uses the local default or resolves live gateway catalogs before falling
+back to the saved key or local provider. Ambiguous gateway selections require
+qualification. Codex OSS now forwards denial feedback and surfaces app-server
+retry and terminal notices.
+
+**Live qualification, 2026-12-22.** Against a local vLLM host serving
+`Qwen/Qwen4-35B-A3B-FP8` in a signed-out isolated `CODEX_HOME`, a live turn at
+`xhigh` streamed raw reasoning, ran a shell tool call, pinned
+`gatewayServiceId`, reloaded via `CodexSessionReader` with 0 missing live UUIDs
+and 2 restored thinking blocks, passed `validate-jsonl.ts --codex` (23/23 lines),
+and cold-resumed at `low` on the same native thread (36/36 lines valid).
 
 ### 9 — Shared local-model gateway follow-ups (optional, after Phase 2)
 

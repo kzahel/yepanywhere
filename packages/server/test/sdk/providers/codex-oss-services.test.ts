@@ -590,28 +590,40 @@ describe("CodexOSS gateway services", () => {
     },
   );
 
-  it.each([
-    ["ollama", "gateway-model"],
-    ["lmstudio", "llama3"],
-    ["local", "gateway-model"],
-  ])(
-    "keeps a saved %s model local when the gateway advertises %s",
-    async (modelProvider, advertised) => {
+  it.each(["ollama", "lmstudio", "local"] as const)(
+    "keeps an unadvertised saved %s model local and routes a switched gateway model to its gateway",
+    async (modelProvider) => {
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => vllmCatalog([advertised])),
+        vi.fn(async () => vllmCatalog(["gateway-model"])),
       );
       const provider = new TestCodexOSSProvider();
       provider.setGatewayServices([service({ effortLevels: ["low"] })]);
+
+      // Unswitched local rollout: saved model is not advertised by any gateway.
       await withRollout(modelProvider, "llama3", async (options) => {
         const local = await provider.launch("llama3", options);
         expect(local.serviceId).toBeUndefined();
         expect(local.resume).toMatchObject({ modelProvider, model: "llama3" });
-        const gateway = await provider.launch("vllm::llama3", options);
+        const gateway = await provider.launch("vllm::gateway-model", options);
         expect(gateway.serviceId).toBe("vllm");
         await expect(
           provider.launch("unavailable-model", options),
         ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
+      });
+
+      // Local rollout that previously switched to an enabled gateway model:
+      // Codex retains the original built-in provider key, so cold resume must
+      // consult live gateway catalogs before falling back to local.
+      await withRollout(modelProvider, "gateway-model", async (options) => {
+        for (const model of ["gateway-model", undefined]) {
+          const resumed = await provider.launch(model, options);
+          expect(resumed.serviceId).toBe("vllm");
+          expect(resumed.resume).toMatchObject({
+            modelProvider,
+            model: "gateway-model",
+          });
+        }
       });
     },
   );

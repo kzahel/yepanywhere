@@ -426,12 +426,11 @@ export class CodexOSSProvider implements AgentProvider {
 
     const savedKey = resume?.modelProvider;
     const gatewayResume = savedKey?.startsWith("ya_");
-    if (
+    const builtinLocalResume = Boolean(
       savedKey &&
-      (isBuiltinLocalProvider(savedKey) || savedKey === "local") &&
-      (!requested || requested === resume?.model)
-    )
-      return null;
+        (isBuiltinLocalProvider(savedKey) || savedKey === "local") &&
+        (!requested || requested === resume?.model),
+    );
     if (services.length === 0 && !gatewayResume) return null;
 
     const modelId = requested ?? resume?.model;
@@ -453,11 +452,14 @@ export class CodexOSSProvider implements AgentProvider {
       };
       let candidates = matches(this.modelRoutes.values());
       let refreshed: ReadonlySet<string | undefined> | undefined;
-      if (services.length > 0 && (gatewayResume || candidates.length === 0)) {
+      if (
+        services.length > 0 &&
+        (gatewayResume || builtinLocalResume || candidates.length === 0)
+      ) {
         const catalog = await this.refreshModelCatalogs(services);
         // Codex keeps the original key after switching endpoints. Resolve a
         // resume from live catalogs before consulting that key or old routes.
-        if (gatewayResume) refreshed = catalog.refreshed;
+        if (gatewayResume || builtinLocalResume) refreshed = catalog.refreshed;
         candidates = matches(catalog.routes.values(), refreshed);
       }
       if (candidates.length === 1)
@@ -486,6 +488,7 @@ export class CodexOSSProvider implements AgentProvider {
         );
       }
     }
+    if (builtinLocalResume) return null;
     throw new ProviderStartupUnavailable(
       modelId
         ? `No Codex OSS gateway service resolves model ${JSON.stringify(modelId)}`
