@@ -18,6 +18,7 @@ import type {
 import type { ApiPendingInput } from "./input-contracts.js";
 import type { InputReceiptPatch } from "./native-session-inputs.js";
 import type { ApiReceiptStore } from "./receipt-store.js";
+import type { AutomatedLaunchGuard } from "../supervisor/automated-launch-guard.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import {
   ClaudeExecutableUnavailable,
@@ -168,6 +169,12 @@ export interface SessionCommandOwner {
     | { rejected: true; message?: string; code?: string }
   >;
 }
+/** Launch-rate identity: one agent session, one peer, or the operator. */
+function launchCaller(creator: ApiCreator): string {
+  if (creator.principal.kind === "peer") return `peer:${creator.serverId}`;
+  return creator.sessionId ? `session:${creator.sessionId}` : "operator";
+}
+
 /** Native launch admission plus per-process retry identity; no HTTP or workflow policy. */
 export class SessionCommands {
   private active = new Set<Promise<void>>();
@@ -185,7 +192,27 @@ export class SessionCommands {
       reason: unknown,
     ) => void = () => {},
     readonly attachmentUploads?: ApiAttachmentUploads,
+    /** Every caller here is an agent, script, schedule or peer. */
+    private readonly launchGuard?: Pick<AutomatedLaunchGuard, "admit">,
   ) {}
+  /** Records why a reserved launch may not be dispatched yet, if it may not. */
+  private refuseLaunch(receipt: ApiReceipt): ApiReceipt | undefined {
+    const failure =
+      this.active.size >= 16
+        ? {
+            code: "command_capacity",
+            message:
+              "Native launch admission is busy. This request was not dispatched.",
+          }
+        : this.launchGuard?.admit(launchCaller(receipt.creator));
+    return (
+      failure &&
+      this.store.update(receipt.id, {
+        state: "failed",
+        failure: { code: failure.code, message: failure.message },
+      })
+    );
+  }
   creator(launch?: ApiLaunchContext, authenticated?: ApiCreator): ApiCreator {
     if (authenticated) return authenticated;
     return {
@@ -245,17 +272,9 @@ export class SessionCommands {
       launchProvider: request.provider,
     });
     if (!reserved.created) return reserved.receipt;
-    if (this.active.size >= 16) {
-      return this.store.update(reserved.receipt.id, {
-        state: "failed",
-        failure: {
-          code: "command_capacity",
-          message:
-            "Native launch admission is busy; this request was not dispatched",
-        },
-      })!;
-    }
     const receipt = reserved.receipt;
+    const refused = this.refuseLaunch(receipt);
+    if (refused) return refused;
     const settled = (sessionId: string) => {
       if (this.disposed) return;
       this.store.update(receipt.id, { state: "accepted", sessionId });
@@ -416,15 +435,8 @@ export class SessionCommands {
       destinationServerId: this.serverId,
       payload: request,
     });
-    if (this.active.size >= 16)
-      return this.store.update(receipt.id, {
-        state: "failed",
-        failure: {
-          code: "command_capacity",
-          message:
-            "Native launch admission is busy. This request was not dispatched.",
-        },
-      })!;
+    const refused = this.refuseLaunch(receipt);
+    if (refused) return refused;
 
     const failed: NativeResumeRequest["failed"] = (reason, failure) => {
       if (this.disposed) return;

@@ -11,7 +11,7 @@ import { request } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
@@ -23,6 +23,7 @@ import { CoreApi, type CoreApiSources } from "../../src/core-api/service.js";
 import type { ApiSession } from "../../src/core-api/contracts.js";
 import type { PeerPrincipal } from "../../src/core-api/peer-policy.js";
 import { createSessionRequest } from "../../src/core-api/command-contracts.js";
+import { AutomatedLaunchGuard } from "../../src/supervisor/automated-launch-guard.js";
 import { ClaudeExecutableUnavailable } from "../../src/supervisor/provider-launch-admission.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
 import {
@@ -162,6 +163,61 @@ it("reports a missing Claude executable as a known failure after saving the sess
       },
     });
   } finally {
+    f.close();
+  }
+});
+
+it("refuses a runaway creator before dispatch, separately for each session and together", async () => {
+  const start = vi.fn(async () => ({ sessionId: "child" }));
+  const f = fixture({ start });
+  const commands = new SessionCommands(
+    "A",
+    f.store,
+    { start },
+    () => true,
+    undefined,
+    undefined,
+    undefined,
+    new AutomatedLaunchGuard({ limit: "2,1", now: () => 0 }),
+  );
+  const create = async (sessionId: string, requestId: string) => {
+    const receipt = commands.create(
+      project,
+      { ...body, requestId },
+      { id: sessionId, launchId: "launch" },
+    );
+    await commands.idle();
+    return (await commands.receipt(receipt.id))!;
+  };
+  try {
+    const states: string[] = [];
+    for (const [caller, id] of [
+      ["one", "request-1"],
+      ["one", "request-2"],
+      ["one", "request-3"],
+      ["two", "request-4"],
+      ["three", "request-5"],
+      ["four", "request-6"],
+    ] as const)
+      states.push((await create(caller, id)).state);
+    // Two per session, four in total.
+    expect(states).toEqual([
+      "accepted",
+      "accepted",
+      "failed",
+      "accepted",
+      "accepted",
+      "failed",
+    ]);
+    expect(start).toHaveBeenCalledTimes(4);
+    expect(await create("one", "request-3")).toMatchObject({
+      failure: {
+        code: "automated_launch_rate_limited",
+        message: expect.stringMatching(/not dispatched.*60 seconds/),
+      },
+    });
+  } finally {
+    commands.close();
     f.close();
   }
 });

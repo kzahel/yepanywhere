@@ -46,6 +46,7 @@ import {
   RetryableSessionLaunchError,
   Supervisor,
 } from "../../src/supervisor/Supervisor.js";
+import { AutomatedLaunchGuard } from "../../src/supervisor/automated-launch-guard.js";
 import { ProviderStartupUnavailable } from "../../src/supervisor/provider-launch-admission.js";
 import { encodeProjectId } from "../../src/supervisor/types.js";
 import { getProjectAttachmentUploadDir } from "../../src/uploads/manager.js";
@@ -88,6 +89,7 @@ async function setup(
     provider?: ProviderName;
     router?: AgentAuthRouter;
     maxWorkers?: number;
+    launchGuard?: AutomatedLaunchGuard;
     reportNativeId?: (sessionId: string) => string;
     beforeProviderStart?: (
       options: StartSessionOptions,
@@ -178,6 +180,7 @@ async function setup(
     undefined,
     undefined,
     new ApiAttachmentUploads(root),
+    options.launchGuard,
   );
   cleanup.push(async () => {
     commands.close();
@@ -734,6 +737,43 @@ it("advertises resume and enforces management and peer session grants", async ()
       peers.close();
     }
   }
+});
+
+it("starts API resumes in the automated tier and limits their rate per caller", async () => {
+  let now = 0;
+  const f = await setup({
+    launchGuard: new AutomatedLaunchGuard({ limit: "1,1", now: () => now }),
+  });
+  const first = await f.submit("rate-first");
+  await f.commands.idle();
+  expect(await f.receipt(first.id)).toMatchObject({ state: "accepted" });
+  expect(f.startSession.mock.calls[0]![0].admissionTier).toBe("automated");
+  await f.supervisor.abortSessionWithVerification(sessionId);
+
+  const refused = await f.submit("rate-second");
+  expect(refused).toMatchObject({
+    state: "failed",
+    failure: { code: "automated_launch_rate_limited" },
+  });
+  // Replaying a refused key returns its receipt and spends nothing.
+  now += 60_000;
+  expect((await f.submit("rate-second")).id).toBe(refused.id);
+  expect(f.startSession).toHaveBeenCalledTimes(1);
+  const retried = await f.submit("rate-third");
+  await f.commands.idle();
+  expect(await f.receipt(retried.id)).toMatchObject({ state: "accepted" });
+
+  // A person resuming the same session is never counted.
+  for (let i = 0; i < 3; i++) {
+    await f.supervisor.abortSessionWithVerification(sessionId);
+    await f.supervisor.resumeSession(sessionId, f.projectPath, {
+      text: "typed in the browser",
+    });
+  }
+  expect(f.startSession).toHaveBeenCalledTimes(5);
+  expect(f.startSession.mock.calls.at(-1)![0].admissionTier).toBe(
+    "interactive",
+  );
 });
 
 it("reports safe failed receipts and discards staged files on pre-spawn memory refusal", async () => {

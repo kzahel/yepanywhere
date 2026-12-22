@@ -82,6 +82,27 @@ fails with known non-delivery. The [v0 create receipt](http-api-v0.md) reports
 `failed` with `failure.code: "capacity_unavailable"`; replaying its idempotency
 key still returns that receipt.
 
+## Automated launch rate
+
+Memory admission cannot stop a loop that starts sessions faster than their
+memory grows. Session creation and resume through v0, which schedules and peers
+also use, therefore spend from two allowances: one per caller, with a burst of
+12 and 3 more per minute, and one for all automated callers together, twice
+that. A caller is an agent session, a peer server, or the local operator,
+including their schedules. A session's children are separate callers, so the
+shared allowance is what bounds a tree of sessions starting sessions.
+
+A launch over either allowance is not dispatched and spends nothing. Its receipt
+is `failed` with `failure.code: "automated_launch_rate_limited"`, the message
+says when to retry, and the server logs a warning with the same name. Replaying
+a request id returns its receipt without spending again. A launch that waits for
+or fails memory admission has already spent its allowance.
+
+People using a YA client are never rate-limited. Project Queue dispatch, session
+wakes and scripts that call the ordinary `/api` routes are not counted either.
+`YEP_AUTOMATED_LAUNCH_RATE_LIMIT` changes or disables the limit; see
+[environment variables](ya-env-vars.md#providers--features).
+
 ## Limits of this guard
 
 This guard bounds admission. Existing processes can grow after admission and

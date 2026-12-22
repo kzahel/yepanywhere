@@ -625,7 +625,11 @@ replay, provider restart or fallback routing.
 not successful response completion. Native capacity rejection is recorded as a
 known failure. [Provider memory admission](provider-memory-admission.md)
 reports a verified pre-spawn refusal as `failed` with
-`failure.code: "capacity_unavailable"`. A Claude executable that is missing or
+`failure.code: "capacity_unavailable"`. A create or resume over the
+[automated launch rate](provider-memory-admission.md#automated-launch-rate) is
+also known not to have been dispatched. It reports `failed` with
+`failure.code: "automated_launch_rate_limited"` and says when to retry with a
+new request id. A Claude executable that is missing or
 cannot run is also a known pre-spawn failure with
 `failure.code: "claude-executable-unavailable"` and recovery guidance. An
 installed provider that refuses before starting with a stated reason, such as
