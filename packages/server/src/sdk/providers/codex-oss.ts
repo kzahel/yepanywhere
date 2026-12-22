@@ -70,6 +70,7 @@ import type {
   StartSessionOptions,
   SummaryGenerationRequest,
   SummaryGenerationResult,
+  SummaryGatewayRoute,
 } from "./types.js";
 import { assertProviderForkSource } from "./types.js";
 
@@ -169,9 +170,9 @@ export class CodexOSSProvider implements AgentProvider {
    * time would drop a selected effort for exactly the models whose levels came
    * from the endpoint rather than from the settings form.
    */
-  private readonly modelEfforts = new WeakMap<
+  private readonly modelDetails = new WeakMap<
     GatewayService,
-    ReadonlyMap<string, GatewayModelEffort | undefined>
+    ReadonlyMap<string, { effort?: GatewayModelEffort; contextWindow?: number }>
   >();
   private readonly installationCoordinator: ProviderInstallationCoordinator;
   private readonly localProvider: "ollama" | "lmstudio";
@@ -359,7 +360,10 @@ export class CodexOSSProvider implements AgentProvider {
       const probed = await probeServiceEffort(service, service.url, payload);
       const limit = service.maxModels ?? DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT;
       const models: ModelInfo[] = [];
-      const efforts = new Map<string, GatewayModelEffort | undefined>();
+      const details = new Map<
+        string,
+        { effort?: GatewayModelEffort; contextWindow?: number }
+      >();
       for (const row of payload.data) {
         if (models.length >= limit) break;
         const id = typeof row?.id === "string" ? row.id.trim() : "";
@@ -409,9 +413,9 @@ export class CodexOSSProvider implements AgentProvider {
                 supportsAdaptiveThinking: false,
               }),
         });
-        efforts.set(id, effort);
+        details.set(id, { effort, contextWindow });
       }
-      this.modelEfforts.set(service, efforts);
+      this.modelDetails.set(service, details);
       return models;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -464,9 +468,13 @@ export class CodexOSSProvider implements AgentProvider {
     const builtinLocalResume = Boolean(
       savedKey &&
         (isBuiltinLocalProvider(savedKey) || savedKey === "local") &&
-        (!requested || requested === resume?.model),
+        (!requested || !resume?.model || requested === resume.model),
     );
-    if (services.length === 0 && !gatewayResume) return null;
+    if (
+      (builtinLocalResume && !resume?.model) ||
+      (services.length === 0 && !gatewayResume)
+    )
+      return null;
 
     const modelId = requested ?? resume?.model;
     if (modelId) {
@@ -597,7 +605,7 @@ export class CodexOSSProvider implements AgentProvider {
   ): EffortLevel | "none" | undefined {
     if (!service || !modelId) return undefined;
     const effort =
-      this.modelEfforts.get(service)?.get(modelId) ??
+      this.modelDetails.get(service)?.get(modelId)?.effort ??
       this.serviceModelEffort(service, modelId);
     if (!effort) return undefined;
     if (thinking?.type === "disabled")
@@ -781,7 +789,7 @@ export class CodexOSSProvider implements AgentProvider {
     return { filePath: file, modelProvider, model };
   }
 
-  private async ensureEffortCatalog(
+  private async ensureModelDetails(
     service: GatewayService | undefined,
     model: string | undefined,
   ): Promise<void> {
@@ -789,7 +797,7 @@ export class CodexOSSProvider implements AgentProvider {
       service &&
       model &&
       service.effortLevels === undefined &&
-      !this.modelEfforts.get(service)?.has(model)
+      !this.modelDetails.get(service)?.has(model)
     )
       await this.readServiceModels(service);
   }
@@ -880,60 +888,63 @@ export class CodexOSSProvider implements AgentProvider {
   private async resolveHelperEndpoint(
     selection: string | undefined,
     source?: { modelProvider?: string; model?: string },
-    pinnedRoute?: Extract<
-      SummaryGenerationRequest,
-      { strategy: "side-session" }
-    >["gatewayRoute"],
+    pinnedRoute?: SummaryGatewayRoute,
   ) {
-    let requested = selection === "default" ? undefined : selection;
+    const requested = selection === "default" ? undefined : selection;
+    let route = pinnedRoute;
+    let model = route?.modelId ?? requested;
     if (
-      !pinnedRoute &&
+      route === undefined &&
+      requested &&
+      requested !== HELPER_SIDE_MODEL_CHEAPEST
+    ) {
+      // A qualified selection remains qualified after the service is removed.
+      route = parseGatewayModelId(requested, () => true) ?? undefined;
+    }
+
+    if (
       !source &&
+      route === undefined &&
       (!requested || requested === HELPER_SIDE_MODEL_CHEAPEST)
     ) {
-      const models =
-        pinnedRoute === null
-          ? await this.getOllamaModels()
-          : await this.getAvailableModels();
-      requested =
-        selectCodexRecapHelperModel(requested, models) ?? models[0]?.id;
+      const catalog = await this.refreshModelCatalogs(this.codexServices());
+      const selected =
+        selectCodexRecapHelperModel(requested, catalog.models) ??
+        catalog.models[0]?.id;
+      if (selected) route = catalog.routes.get(selected);
+      model = route?.modelId;
     }
-    const qualified = requested
-      ? parseGatewayModelId(requested, (id) =>
-          this.getServices().some((service) => service.id === id),
-        )
-      : null;
-    const savedProvider = source?.modelProvider;
-    const inheritedLocal =
-      savedProvider &&
-      (isBuiltinLocalProvider(savedProvider) || savedProvider === "local") &&
-      (!requested || requested === source?.model);
-    const route =
-      pinnedRoute !== undefined
-        ? pinnedRoute
-        : (qualified ??
-          (inheritedLocal
-            ? null
-            : await this.resolveGatewayRoute(requested, source)));
-    const service = this.serviceById(route?.serviceId);
-    if (route && !service)
+
+    if (route === undefined) {
+      const savedProvider = source?.modelProvider;
+      const inheritedLocal =
+        savedProvider &&
+        (isBuiltinLocalProvider(savedProvider) || savedProvider === "local") &&
+        (!model || !source?.model || model === source.model);
+      route = inheritedLocal
+        ? null
+        : await this.resolveGatewayRoute(model, source);
+    }
+
+    const serviceId = route?.serviceId;
+    const service = this.serviceById(serviceId);
+    if (serviceId && !service)
       throw new ProviderStartupUnavailable(
         "The selected Codex OSS gateway service is unavailable",
       );
-    const endpointDefault =
-      service && !route?.modelId
-        ? (await this.readServiceModels(service))?.[0]?.id
-        : undefined;
-    if (service && !route?.modelId && !endpointDefault)
-      throw new ProviderStartupUnavailable(
-        `No Codex OSS recap model is available on ${gatewayServiceDisplayName(service)}`,
-      );
-    const model =
-      route?.modelId ??
-      endpointDefault ??
-      requested ??
-      source?.model ??
-      LOCAL_DEFAULT_MODEL;
+
+    model = route?.modelId ?? model;
+    if (model === HELPER_SIDE_MODEL_CHEAPEST || (!model && service)) {
+      const models = service
+        ? ((await this.readServiceModels(service)) ?? [])
+        : await this.getOllamaModels();
+      model = selectCodexRecapHelperModel(model, models) ?? models[0]?.id;
+      if (!model && service)
+        throw new ProviderStartupUnavailable(
+          `No Codex OSS recap model is available on ${gatewayServiceDisplayName(service)}`,
+        );
+    }
+    model ??= source?.model ?? LOCAL_DEFAULT_MODEL;
     return {
       service,
       model,
@@ -978,8 +989,8 @@ export class CodexOSSProvider implements AgentProvider {
           source,
         );
         if (settings?.effort || settings?.thinking?.type === "disabled")
-          await this.ensureEffortCatalog(service, model);
-        return forkCodexThread(host, host.configSource, {
+          await this.ensureModelDetails(service, model);
+        const fork = await forkCodexThread(host, host.configSource, {
           ...options,
           ...(options.nativeSource
             ? {
@@ -997,6 +1008,10 @@ export class CodexOSSProvider implements AgentProvider {
             requestedModel: model,
           },
         });
+        return {
+          ...fork,
+          gatewayRoute: { serviceId: service?.id, modelId: model },
+        };
       },
     );
   }
@@ -1030,12 +1045,10 @@ export class CodexOSSProvider implements AgentProvider {
         const { service, model, host } = await this.resolveHelperEndpoint(
           request.model,
           source,
-          request.strategy === "side-session"
-            ? request.gatewayRoute
-            : undefined,
+          request.gatewayRoute,
         );
         checkCancelled();
-        await this.ensureEffortCatalog(service, model);
+        await this.ensureModelDetails(service, model);
         checkCancelled();
         const effort = this.gatewayReasoningEffort(
           service,
@@ -1079,7 +1092,9 @@ export class CodexOSSProvider implements AgentProvider {
           : withCodexHelperModelWithoutEffort(
               host,
               model,
-              service?.contextWindowTokens,
+              service &&
+                (service.contextWindowTokens ??
+                  this.modelDetails.get(service)?.get(model)?.contextWindow),
               run,
             );
       },
@@ -1115,7 +1130,7 @@ export class CodexOSSProvider implements AgentProvider {
       LOCAL_DEFAULT_MODEL;
     const endpoint = this.endpointHost(service, model, resume?.modelProvider);
     if (options.effort || options.thinking?.type === "disabled")
-      await this.ensureEffortCatalog(service, model);
+      await this.ensureModelDetails(service, model);
 
     const steeringMode = this.getSteeringMode();
     const installationLease =
@@ -1170,12 +1185,12 @@ export class CodexOSSProvider implements AgentProvider {
           session.runtimeState.turnEffortOverride ||
           options.thinking?.type === "disabled"
         )
-          await this.ensureEffortCatalog(service, nativeModel);
+          await this.ensureModelDetails(service, nativeModel);
         await session.setModel(nativeModel);
       };
       agent.setEffort = async (effort) => {
         if (effort)
-          await this.ensureEffortCatalog(
+          await this.ensureModelDetails(
             service,
             session.runtimeState.turnModelOverride ??
               session.runtimeState.resolvedModel,

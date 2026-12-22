@@ -1,4 +1,5 @@
 import {
+  HELPER_SIDE_MODEL_CHEAPEST,
   HELPER_SIDE_MODEL_SAME_AS_MAIN,
   parseGatewayModelId,
   qualifiedGatewayModelId,
@@ -13,8 +14,11 @@ type SessionModel = Pick<
 export function codexOSSModelSelection(
   session: SessionModel,
 ): string | undefined {
+  const selected = session.requestedModel ?? session.model;
+  const model =
+    !selected || selected === "default" ? session.resolvedModel : selected;
   return onLaunchGateway(
-    session.requestedModel ?? session.model,
+    model === "default" ? undefined : model,
     session.gatewayServiceId,
   );
 }
@@ -28,8 +32,9 @@ export function recapSideModelOptions(
 } {
   const model = resolveRecapSideModel(selection, session);
   if (
-    selection !== HELPER_SIDE_MODEL_SAME_AS_MAIN ||
-    session.provider !== "codex-oss"
+    session.provider !== "codex-oss" ||
+    (selection !== HELPER_SIDE_MODEL_SAME_AS_MAIN &&
+      selection !== HELPER_SIDE_MODEL_CHEAPEST)
   )
     return { model };
   const { gatewayServiceId } = session;

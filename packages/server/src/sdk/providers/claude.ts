@@ -1260,17 +1260,16 @@ export class ClaudeProvider implements AgentProvider {
       },
       this.name,
     );
-    const summaryEnv = this.getEnv(request.model);
-    let nativeCwd = request.nativeSource
-      ? fromUrlProjectId(request.nativeSource.projectId)
+    const { model, nativeSource, sessionSandbox } = request;
+    const summaryEnv = this.getEnv(model);
+    const nativeCwd = nativeSource
+      ? await this.nativeSourceEnvironment(
+          nativeSource,
+          fromUrlProjectId(nativeSource.projectId),
+          sessionSandbox,
+          summaryEnv,
+        )
       : request.cwd;
-    if (request.nativeSource)
-      nativeCwd = await this.nativeSourceEnvironment(
-        request.nativeSource,
-        nativeCwd,
-        request.sessionSandbox,
-        summaryEnv,
-      );
     if (request.signal?.aborted)
       throw new DOMException("Summary generation cancelled", "AbortError");
     const userPrompt =
@@ -1317,8 +1316,8 @@ export class ClaudeProvider implements AgentProvider {
           permissionMode: "default",
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: summaryEnv,
-          ...this.getSessionToolOptions(request, request.sessionSandbox),
-          model: this.modelForClaudeCode(request.model),
+          ...this.getSessionToolOptions({ model }, sessionSandbox),
+          model: this.modelForClaudeCode(model),
           resume: request.generatorSessionId,
           maxTurns: 1,
           spawnClaudeCodeProcess: request.sessionSandbox

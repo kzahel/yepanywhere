@@ -131,16 +131,18 @@ import { CacheMissBillingMonitor } from "../services/CacheMissBillingMonitor.js"
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { SessionViewRegistry } from "../services/SessionViewRegistry.js";
-import type {
-  AgentProvider,
-  ProviderForkBoundary,
-  ProviderForkSource,
-  ProviderSessionSource,
-  StartSessionOptions,
-  SummaryGenerationRequest,
-  SummaryGenerationResult,
+import {
+  type AgentProvider,
+  type ProviderForkBoundary,
+  type ProviderForkResult,
+  type ProviderForkSource,
+  type ProviderSessionSource,
+  resolveInheritedForkModel,
+  type StartSessionOptions,
+  type SummaryGenerationRequest,
+  type SummaryGenerationResult,
 } from "../sdk/providers/types.js";
-import { resolveInheritedForkModel } from "../sdk/providers/types.js";
+import { forkSummarySource } from "./fork-summary-source.js";
 import { formatAgentRecapExcerpt } from "../sessions/agent-excerpt.js";
 import {
   isAwaySummaryMessage,
@@ -672,7 +674,8 @@ export interface SessionCopyOptions {
   sandboxNetworkFirewall?: boolean;
   sandboxStateKey?: string;
 }
-export interface SessionCopyResult {
+export interface SessionCopyResult
+  extends Pick<ProviderForkResult, "gatewayRoute"> {
   sessionId: string;
   entries?: number;
   sandboxStateKey?: string;
@@ -3569,7 +3572,7 @@ export class Supervisor {
         await options.creation!.authorize(store!.assertCurrent(fence));
       }
       let entries: number | undefined;
-      const fork: import("../sdk/providers/types.js").ProviderForkResult =
+      const fork: ProviderForkResult =
         kind === "clone"
           ? await (async () => {
               if (!nativeSource)
@@ -3687,6 +3690,7 @@ export class Supervisor {
         sandboxStateKey: sessionSandbox?.stateKey,
         sessionSandbox,
         launchSettings,
+        ...(fork.gatewayRoute ? { gatewayRoute: fork.gatewayRoute } : {}),
       };
     };
     if (!saved) return execute();
@@ -3810,10 +3814,7 @@ export class Supervisor {
     let model = resolveInheritedForkModel(source.requestedModel ?? undefined);
     if (!model && providerName !== "codex-oss") {
       const summary = await this.onSessionSummary?.(sessionId, projectId);
-      model = resolveInheritedForkModel(
-        source.requestedModel ?? undefined,
-        summary?.model,
-      );
+      model = resolveInheritedForkModel(undefined, summary?.model);
     }
     const launch = inheritSuccessorLaunchSettings(
       source,
@@ -4141,7 +4142,7 @@ export class Supervisor {
         await this.generateSummary(process.provider, {
           purpose: "recap",
           strategy: "fork",
-          generatorSessionId: generator.sessionId,
+          ...forkSummarySource(generator),
           cwd: process.projectPath,
           model:
             generator.launchSettings.requestedModel ??
@@ -4151,7 +4152,6 @@ export class Supervisor {
               process.model,
             ),
           signal: abortController.signal,
-          sessionSandbox: generator.sessionSandbox,
         })
       ).text.trim();
       if (!text) {

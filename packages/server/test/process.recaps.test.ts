@@ -10,6 +10,7 @@ import type { SDKMessage, UrlProjectId } from "./process.test-support.js";
 import { MessageQueue } from "../src/sdk/messageQueue.js";
 import { ClaudeGatewayProvider } from "../src/sdk/providers/claude-gateway.js";
 import {
+  HELPER_SIDE_MODEL_CHEAPEST,
   HELPER_SIDE_MODEL_SAME_AS_MAIN,
   legacyGatewayServiceEntry,
 } from "@yep-anywhere/shared";
@@ -35,7 +36,12 @@ describe("Process", () => {
       {
         requestedModel: "default",
         gatewayServiceId: "host",
-        model: "default",
+        model: "host::reported-model",
+      },
+      {
+        requestedModel: "default",
+        gatewayServiceId: undefined,
+        model: "reported-model",
       },
       {
         requestedModel: "local-model",
@@ -83,6 +89,51 @@ describe("Process", () => {
             model,
             gatewayRoute: gatewayServiceId
               ? { serviceId: gatewayServiceId, modelId: model.split("::")[1] }
+              : null,
+          });
+        } finally {
+          controller.finish();
+          await process.abort();
+        }
+      },
+    );
+
+    it.each(["second", undefined])(
+      "keeps a cheapest Codex OSS recap fallback on its launch endpoint (%s)",
+      async (gatewayServiceId) => {
+        const controller = createControllableIterator();
+        const process = new Process(controller.iterator, {
+          queue: new MessageQueue(),
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "oss-recap",
+          provider: "codex-oss",
+          idleTimeoutMs: 100,
+          recapMode: "fork",
+          gatewayServiceId,
+        });
+        const generateSummary = vi.fn(async () => ({ text: "recap" }));
+        try {
+          controller.push({
+            type: "system",
+            subtype: "init",
+            session_id: "oss-recap",
+          });
+          controller.push({ type: "assistant", message: { content: "after" } });
+          controller.push({ type: "result", session_id: "oss-recap" });
+          await waitFor(() => expect(process.state.type).toBe("idle"));
+          await expect(
+            process.requestTailedRecapFallback(
+              createRecapProvider(generateSummary),
+            ),
+          ).resolves.toMatchObject({ emitted: true });
+          expect(generateSummary).toHaveBeenCalledExactlyOnceWith({
+            purpose: "recap",
+            strategy: "side-session",
+            recentAssistantText: ["after"],
+            model: HELPER_SIDE_MODEL_CHEAPEST,
+            gatewayRoute: gatewayServiceId
+              ? { serviceId: gatewayServiceId }
               : null,
           });
         } finally {

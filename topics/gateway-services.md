@@ -211,7 +211,10 @@ editor, so late metadata cannot replace an editor while input is underway.
 - A **Same as main** side-session recap uses the session's YA model selection
   and launch-bound endpoint for Claude Gateway and Codex OSS. This preserves a
   bare selection after a catalog collision, and keeps a built-in local
-  Codex OSS session local after services are added.
+  Codex OSS session local after services are added. For a default Codex OSS
+  selection, the recap uses the model resolved by the main session. A
+  **Cheapest** Codex OSS recap, including a fallback from a forked recap,
+  selects a model within the main session's endpoint.
 - A Codex OSS app-server is bound to one endpoint for all turns until the
   session restarts. With enabled services, a bare model must resolve to a
   service for a new session. When services share a model name, select the
@@ -434,11 +437,17 @@ See [Codex session ownership](codex-sessions.md#scoped-codex-oss-continuation).
 - A side-session recap can select a qualified gateway model or use the first
   available model when the selection is unset or no cheap model is found.
   A fork-backed recap, retitle, or handoff summary uses the archived
-  generator's native history and resolved endpoint. It can be cancelled and
-  has a bounded turn timeout.
+  generator's native history and stays on the endpoint selected for the
+  fork. If a built-in local fork's saved model cannot be recovered, an
+  unqualified helper model stays on the built-in endpoint. A qualified model
+  for an unavailable service fails before starting a helper. Fork-backed
+  helpers can be cancelled and have a bounded turn timeout.
 - Both helper modes request low effort, or the nearest supported level, only
   when the selected model offers effort. Where the model offers no effort,
-  the helper also suppresses Codex's bundled model default. The service key
+  the helper suppresses Codex's bundled model default and uses the gateway's
+  declared or reported context window when available. Clearing inherited
+  effort, including effort from `config.toml`, requires Codex's experimental
+  app-server API. The service key
   travels via `CODEX_GATEWAY_API_KEY` and is redacted from YA's app-server
   diagnostics and errors.
 - Selected effort snaps to the model's advertised or configured levels.

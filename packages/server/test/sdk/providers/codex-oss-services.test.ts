@@ -149,6 +149,20 @@ describe("CodexOSS gateway services", () => {
     gatewayEffortProbeCache.forget();
   });
 
+  it("refuses a qualified recap after its gateway service is removed", async () => {
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ id: "gone" })]);
+    provider.setGatewayServices([]);
+    await expect(
+      provider.generateSummary({
+        purpose: "recap",
+        strategy: "side-session",
+        model: "gone::m1",
+        recentAssistantText: ["Keep this on the selected endpoint"],
+      }),
+    ).rejects.toThrow("The selected Codex OSS gateway service is unavailable");
+  });
+
   it("refuses a native fork from a built-in provider to a keyed gateway", async () => {
     const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ apiKey: "owned-test-key" })]);

@@ -6037,10 +6037,12 @@ describe("Sessions metadata route", () => {
     expect(forkSession).not.toHaveBeenCalled();
   });
 
-  it("generates a retitle proposal without updating source metadata", async () => {
+  it("carries the Codex OSS generator route into retitling without updating source metadata", async () => {
     const project = createProject();
+    const gatewayRoute = { serviceId: undefined, modelId: "gpt-oss:20b" };
     const forkSession = vi.fn(async () => ({
       sessionId: "sess-retitle-generator",
+      gatewayRoute,
     }));
     const generateSummary = vi.fn(async () => ({
       text: 'Title: "Tight rename flow."',
@@ -6053,8 +6055,8 @@ describe("Sessions metadata route", () => {
       supervisor: {
         getProcessForSession: vi.fn(() => ({
           id: "proc-source",
-          provider: "claude",
-          model: "sonnet",
+          provider: "codex-oss",
+          model: "gpt-oss:20b",
         })),
         supportsForkSession: vi.fn(() => true),
         forkSession,
@@ -6070,8 +6072,8 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
-        getProvider: vi.fn(() => "claude"),
-        getRequestedModel: vi.fn(() => "sonnet"),
+        getProvider: vi.fn(() => "codex-oss"),
+        getRequestedModel: vi.fn(() => "gpt-oss:20b"),
         getExecutor: vi.fn(() => undefined),
         getMetadata: vi.fn(() => ({ promptSuggestionMode: "native" })),
         updateMetadata,
@@ -6102,17 +6104,18 @@ describe("Sessions metadata route", () => {
       expect.objectContaining({
         sessionId: "sess-1",
         projectPath: project.path,
-        providerName: "claude",
+        providerName: "codex-oss",
         title: "Retitle generator",
       }),
     );
     expect(generateSummary).toHaveBeenCalledWith(
-      "claude",
+      "codex-oss",
       expect.objectContaining({
         purpose: "session-retitle",
         strategy: "fork",
-        model: "sonnet",
+        model: "gpt-oss:20b",
         generatorSessionId: "sess-retitle-generator",
+        gatewayRoute,
         cwd: project.path,
         currentTitle: "old noisy title",
         lengthTarget: 132,

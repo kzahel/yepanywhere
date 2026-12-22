@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { codexProviderKey, type GatewayService } from "@yep-anywhere/shared";
+import {
+  codexProviderKey,
+  legacyGatewayServiceEntry,
+  type GatewayService,
+} from "@yep-anywhere/shared";
 import type { CodexOSSProvider } from "../../src/sdk/providers/codex-oss.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { nativeFixture } from "./fixture.js";
@@ -284,7 +288,7 @@ it.runIf(providers.includes("codex-oss"))(
 );
 
 it.runIf(providers.includes("codex-oss"))(
-  "resumes a local default-model thread with the local default",
+  "resumes a local fork and summarizes it with a colliding gateway catalog",
   { timeout: 15_000 },
   async () => {
     const f = await nativeFixture("codex-oss", "gentle", {
@@ -337,6 +341,62 @@ it.runIf(providers.includes("codex-oss"))(
       continued.finish("LOCAL_FORK_DONE");
       await f.idle();
       expect(f.nativeId()).toBe(fork.nativeSessionId);
+      await f.stop();
+
+      const [header] = (await readFile(nativeSource.filePath, "utf8")).split(
+        "\n",
+      );
+      expect(JSON.parse(header!).payload.history_base).toBeDefined();
+      expect(fork.gatewayRoute).toEqual({
+        serviceId: undefined,
+        modelId: "gpt-oss:20b",
+      });
+      const gateway = await modelServer("responses", {
+        authOptional: true,
+        catalogModel: "gpt-oss:20b",
+      });
+      try {
+        provider.setGatewayServices([
+          {
+            ...legacyGatewayServiceEntry(gateway.url),
+            codexEnabled: true,
+            effortLevels: ["low"],
+          },
+        ]);
+        const gatewayRequest = gateway.next().then(() => {
+          throw new Error("Local fork recap reached the gateway");
+        });
+        // Exercise both the fork's pinned route and a legacy unqualified request.
+        for (const gatewayRoute of [fork.gatewayRoute, undefined]) {
+          const summary = provider.generateSummary({
+            purpose: "recap",
+            strategy: "fork",
+            generatorSessionId: fork.nativeSessionId,
+            gatewayRoute,
+            nativeSource,
+            cwd: f.project,
+            model: "gpt-oss:20b",
+          });
+          const recap = await Promise.race([
+            f.model.next(5_000),
+            gatewayRequest,
+            summary.then(() => {
+              throw new Error(
+                "Local fork recap finished before the model request",
+              );
+            }),
+          ]);
+          expect(recap.body.model).toBe("gpt-oss:20b");
+          expect(JSON.stringify(recap.body.input)).toContain("LOCAL_FORK_DONE");
+          recap.finish("LOCAL_FORK_RECAP");
+          await expect(summary).resolves.toEqual({ text: "LOCAL_FORK_RECAP" });
+        }
+        expect(gateway.requests).toEqual([]);
+        expect(gateway.auxiliaryRequests).toEqual([]);
+        expect(gateway.failures).toEqual([]);
+      } finally {
+        await gateway.close();
+      }
     } finally {
       await f.close();
     }
@@ -429,10 +489,15 @@ it.runIf(providers.includes("codex-oss"))(
         model_provider: codexProviderKey({ ...service, id: "owned" }),
       });
 
+      expect(fork.gatewayRoute).toEqual({
+        serviceId: "target",
+        modelId: summaryModel,
+      });
       const summaryRequest = {
         purpose: "session-retitle",
         strategy: "fork",
         generatorSessionId: fork.nativeSessionId,
+        gatewayRoute: fork.gatewayRoute,
         nativeSource: {
           native: fork.native!,
           projectId: fork.transcriptProjectId!,

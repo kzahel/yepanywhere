@@ -122,6 +122,7 @@ import {
 } from "../sdk/providers/types.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { forkSummarySource } from "../supervisor/fork-summary-source.js";
 import {
   ForkSettingsPersistenceError,
   routedSessionUnsupportedMessage,
@@ -3664,13 +3665,12 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       const generated = await deps.supervisor.generateSummary(providerName, {
         purpose: "session-retitle",
         strategy: "fork",
-        generatorSessionId: generator.sessionId,
+        ...forkSummarySource(generator),
         cwd: sourceProjectPath,
         model: requestedModel,
         currentTitle,
         lengthTarget,
         signal: abortController.signal,
-        sessionSandbox: generator.sessionSandbox,
       });
       const title = generatedRetitleCandidate(generated.text);
       if (!title) {
@@ -3917,14 +3917,13 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
             {
               purpose: "fork-after-summary",
               strategy: "fork",
-              generatorSessionId: generator.sessionId,
+              ...forkSummarySource(generator),
               cwd: sourceProjectPath,
               model: requestedModel,
               afterTurnMessageId: boundary.retainedThroughMessageId,
               afterTurnContext: boundary.retainedThroughContext,
               instructions,
               signal: abortController.signal,
-              sessionSandbox: generator.sessionSandbox,
             },
           );
           if (abortController.signal.aborted) {

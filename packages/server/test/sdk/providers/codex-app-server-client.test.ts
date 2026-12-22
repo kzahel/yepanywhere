@@ -1,10 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { CodexAppServerClient } from "../../../src/sdk/providers/codex-app-server-client.js";
-import { legacyGatewayServiceEntry } from "@yep-anywhere/shared";
+import {
+  HELPER_SIDE_MODEL_CHEAPEST,
+  legacyGatewayServiceEntry,
+} from "@yep-anywhere/shared";
 import { codexCli } from "../../../src/sdk/cli-installation-runtime.js";
 import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
 import { log } from "../../../src/sdk/providers/codex-log.js";
@@ -185,15 +189,34 @@ describe("credentials an endpoint repeats back", () => {
 });
 
 it.each([
-  { model: undefined, serviceId: "first", expectedEffort: "medium" },
+  {
+    model: undefined,
+    serviceId: "first",
+    expectedModel: "shared-model",
+    expectedEffort: "medium",
+  },
   {
     model: "second::shared-model",
     serviceId: "second",
+    expectedModel: "shared-model",
+    expectedEffort: undefined,
+  },
+  {
+    model: HELPER_SIDE_MODEL_CHEAPEST,
+    pinnedService: "second",
+    serviceId: "second",
+    expectedModel: "second-mini",
     expectedEffort: undefined,
   },
 ])(
   "routes a Codex OSS recap to $serviceId and redacts credential diagnostics",
-  async ({ model, serviceId, expectedEffort }) => {
+  async ({
+    model,
+    pinnedService,
+    serviceId,
+    expectedModel,
+    expectedEffort,
+  }) => {
     const key = 'sk-helper "fixture"';
     const baseUrl = (id: string) => `http://${id}.test`;
     const provider = new CodexOSSProvider();
@@ -217,7 +240,17 @@ it.each([
         expect(new Headers(init?.headers).get("authorization")).toBe(
           `Bearer ${key}`,
         );
-      return Response.json({ data: [{ id: "shared-model" }] });
+      return Response.json({
+        data: [
+          { id: "shared-model", max_model_len: 48_000 },
+          {
+            id: url.startsWith(baseUrl("second"))
+              ? "second-mini"
+              : "first-mini",
+            max_model_len: 48_000,
+          },
+        ],
+      });
     });
     vi.stubGlobal("fetch", fetchMock);
     const launch = vi.spyOn(codexCli, "launch").mockResolvedValue("codex");
@@ -247,7 +280,18 @@ it.each([
       if (method === "turn/start") stderr.write(`Gateway echoed ${key}\n`);
       stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
     });
-    vi.mocked(spawn).mockImplementationOnce(() => {
+    let helperCatalog: unknown;
+    vi.mocked(spawn).mockImplementationOnce((_command, args) => {
+      const catalogFlag = (args as string[]).find((arg) =>
+        arg.startsWith("model_catalog_json="),
+      );
+      if (catalogFlag)
+        helperCatalog = JSON.parse(
+          readFileSync(
+            JSON.parse(catalogFlag.slice("model_catalog_json=".length)),
+            "utf8",
+          ),
+        );
       queueMicrotask(() => child.emit("spawn"));
       return child as unknown as ChildProcess;
     });
@@ -258,21 +302,33 @@ it.each([
           strategy: "side-session",
           recentAssistantText: ["Worked on a fixture"],
           model,
+          ...(pinnedService
+            ? { gatewayRoute: { serviceId: pinnedService } }
+            : {}),
         }),
       ).rejects.toThrow("Rejected [REDACTED]");
       expect(requests["thread/start"]).toMatchObject({
-        model: "shared-model",
+        model: expectedModel,
         ephemeral: true,
       });
-      expect(requests["turn/start"]).toMatchObject({ model: "shared-model" });
+      expect(requests["turn/start"]).toMatchObject({ model: expectedModel });
+      if (pinnedService)
+        expect(
+          fetchMock.mock.calls.every(([url]) =>
+            url.startsWith(baseUrl(pinnedService)),
+          ),
+        ).toBe(true);
       if (expectedEffort)
         expect(requests["turn/start"]).toHaveProperty("effort", expectedEffort);
       else {
         expect(requests["turn/start"]).not.toHaveProperty("effort");
+        expect(helperCatalog).toMatchObject({
+          models: [{ slug: expectedModel, context_window: 48_000 }],
+        });
         expect(requests["turn/start"]).toMatchObject({
           collaborationMode: {
             settings: {
-              model: "shared-model",
+              model: expectedModel,
               reasoning_effort: null,
             },
           },

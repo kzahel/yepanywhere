@@ -10,6 +10,7 @@ import type {
   ContextBreakdown,
   ConversationContextTurn,
   EffectiveSessionLaunchSettings,
+  ModelCatalogRoute,
   ModelCatalogStatus,
   ModelInfo,
   NativeSessionId,
@@ -92,6 +93,8 @@ export interface ProviderForkResult {
   filePath?: string;
   native?: NativeSessionRef;
   transcriptProjectId?: UrlProjectId;
+  /** Resolved fork endpoint and model. An undefined service ID denotes local. */
+  gatewayRoute?: ModelCatalogRoute<string | undefined>;
 }
 
 export function assertProviderForkSource(
@@ -918,6 +921,12 @@ export function resolveInheritedForkModel(
   return undefined;
 }
 
+/** An explicit endpoint constraint for a helper. Null pins local without a model. */
+export type SummaryGatewayRoute = {
+  serviceId: string | undefined;
+  modelId?: string;
+} | null;
+
 /** Provider requests carry native ids; the supervisor accepts public ingress. */
 export type SummaryGenerationRequest<
   SessionId extends string = NativeSessionId,
@@ -925,14 +934,14 @@ export type SummaryGenerationRequest<
   | {
       purpose: "recap";
       strategy: "side-session";
+      gatewayRoute?: SummaryGatewayRoute;
       recentAssistantText: string[];
       model?: string;
-      /** A same-as-main helper may bind the current endpoint, including local (null). */
-      gatewayRoute?: { serviceId: string; modelId?: string } | null;
     }
   | {
       purpose: "recap";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose full current context should be recapped. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */
@@ -949,6 +958,7 @@ export type SummaryGenerationRequest<
   | {
       purpose: "fork-after-summary";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose whole context should be summarized. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */
@@ -971,6 +981,7 @@ export type SummaryGenerationRequest<
   | {
       purpose: "session-retitle";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose whole context should be titled. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */
