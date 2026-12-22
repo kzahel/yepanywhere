@@ -1,5 +1,10 @@
 import { Hono } from "hono";
 import { expect, it } from "vitest";
+import { actingUsername } from "../../src/auth/limitedLaunchPolicy.js";
+import {
+  PRINCIPAL_VARIABLE,
+  type Principal,
+} from "../../src/auth/principal.js";
 import { recentSupportedCommands } from "../../src/routes/recent-slash-commands.js";
 import { sharedConcurrentGet } from "../../src/routes/shared-concurrent-get.js";
 import type { Process } from "../../src/supervisor/Process.js";
@@ -42,6 +47,31 @@ it("runs one read for identical concurrent requests and a new one afterwards", a
   release();
   expect(((await (await later).json()) as { run: number }).run).toBe(3);
   await other;
+});
+
+it("never answers one user's read with another user's response", async () => {
+  const waiting: (() => void)[] = [];
+  const app = new Hono<{ Variables: { [PRINCIPAL_VARIABLE]: Principal } }>();
+  app.use(async (c, next) => {
+    const username = c.req.header("x-test-user");
+    if (username)
+      c.set(PRINCIPAL_VARIABLE, { kind: "limited", username } as Principal);
+    await next();
+  });
+  app.get(
+    "/detail",
+    sharedConcurrentGet(async (c) => {
+      const user = actingUsername(c) ?? "superuser";
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return c.json({ user });
+    }),
+  );
+  const owner = app.request("/detail");
+  const lana = app.request("/detail", { headers: { "x-test-user": "lana" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  for (const resolve of waiting) resolve();
+  expect(await (await owner).json()).toEqual({ user: "superuser" });
+  expect(await (await lana).json()).toEqual({ user: "lana" });
 });
 
 it("answers a polled read from the last command inventory and refreshes it behind", async () => {
