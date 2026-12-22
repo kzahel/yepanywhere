@@ -15,6 +15,8 @@ import { sha256 } from "./media-index-extraction.js";
 const DEFAULT_CACHE_BYTES = 256 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 8192;
 const MAX_CONCURRENT_RENDERS = 2;
+const MAX_QUEUED_RENDERS = 16;
+const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
 export const MEDIA_THUMB_CACHE_CONTROL = "private, max-age=86400";
 
@@ -31,17 +33,48 @@ export interface MediaThumbnail {
   etag: string;
 }
 
+type ReadOriginal = () => Promise<Buffer | undefined>;
+
+interface CacheEntry {
+  size: number;
+  /** Last recency written to the file's mtime, which orders the LRU on reload. */
+  touchedAt: number;
+}
+
+interface RenderCaller {
+  readOriginal: ReadOriginal;
+  signal?: AbortSignal;
+  settle: (thumbnail: MediaThumbnail | undefined) => void;
+}
+
+interface RenderJob {
+  key: string;
+  width: number;
+  running: boolean;
+  callers: Set<RenderCaller>;
+}
+
+function supportsThumbnail(mimeType: string): boolean {
+  return mimeType !== "image/svg+xml" && mimeType !== "image/gif";
+}
+
+function thumbnailKey(version: string, validator: string, width: number) {
+  return sha256(JSON.stringify([version, validator, width]));
+}
+
 export class MediaThumbnailService {
   private readonly directory: string;
-  private readonly entries = new Map<string, number>();
+  /** Least recently used first. */
+  private readonly entries = new Map<string, CacheEntry>();
   private totalBytes = 0;
   private generation = 0;
-  private ready?: Promise<void>;
+  private loaded = false;
+  /** Serializes initialization and mutations; cache hits read outside it. */
   private disk: Promise<void> = Promise.resolve();
-  private readonly rendering = new Map<
-    string,
-    Promise<MediaThumbnail | undefined>
-  >();
+  private activeRenders = 0;
+  /** Running and queued renders, joined by key. */
+  private readonly jobs = new Map<string, RenderJob>();
+  private readonly waiting = new Set<RenderJob>();
 
   constructor(
     dataDir: string,
@@ -50,31 +83,50 @@ export class MediaThumbnailService {
     this.directory = join(dataDir, "cache", "media-thumbs");
   }
 
+  /**
+   * Returns undefined when the caller should use the original: unsupported
+   * formats, failed renders, a full queue, or an aborted `signal`. A caller that
+   * aborts after its render starts settles with that render, so resources
+   * behind `readOriginal` stay valid until this resolves.
+   */
   async get(
     validator: string,
     width: number,
     mimeType: string,
-    readOriginal: () => Promise<Buffer | undefined>,
+    readOriginal: ReadOriginal,
+    signal?: AbortSignal,
   ): Promise<MediaThumbnail | undefined> {
-    if (mimeType === "image/svg+xml" || mimeType === "image/gif") return;
+    if (!supportsThumbnail(mimeType)) return;
     const safeWidth = galleryThumbnailWidth(String(width));
-    const key = sha256(JSON.stringify(["webp-v1", validator, safeWidth]));
-    return this.getOrGenerate(key, safeWidth, readOriginal);
+    const key = thumbnailKey("webp-v1", validator, safeWidth);
+    return this.getOrGenerate(key, safeWidth, readOriginal, signal);
+  }
+
+  /** Looks up a finished image thumbnail without needing its original. */
+  async getCached(
+    validator: string,
+    width: number,
+    mimeType: string,
+  ): Promise<MediaThumbnail | undefined> {
+    if (!supportsThumbnail(mimeType)) return;
+    const safeWidth = galleryThumbnailWidth(String(width));
+    return this.readCached(thumbnailKey("webp-v1", validator, safeWidth));
   }
 
   async getVideo(
     validator: string,
     width: number,
-    extractFrame: () => Promise<Buffer | undefined>,
+    extractFrame: ReadOriginal,
+    signal?: AbortSignal,
   ): Promise<MediaThumbnail | undefined> {
     const safeWidth = galleryThumbnailWidth(String(width));
-    const key = sha256(JSON.stringify(["video-webp-v1", validator, safeWidth]));
-    return this.getOrGenerate(key, safeWidth, extractFrame);
+    const key = thumbnailKey("video-webp-v1", validator, safeWidth);
+    return this.getOrGenerate(key, safeWidth, extractFrame, signal);
   }
 
   async stats(): Promise<{ thumbnailCount: number; thumbnailBytes: number }> {
     return this.onDisk(async () => {
-      if (!this.ready) {
+      if (!this.loaded) {
         const exists = await readdir(this.directory).then(
           () => true,
           (error: NodeJS.ErrnoException) => {
@@ -94,8 +146,11 @@ export class MediaThumbnailService {
 
   async clear(): Promise<{ clearedThumbnails: number; freedBytes: number }> {
     this.generation++;
-    this.rendering.clear();
+    // A running render belongs to the old generation and will not be cached.
+    for (const job of this.jobs.values())
+      if (job.running) this.jobs.delete(job.key);
     return this.onDisk(async () => {
+      this.loaded = false;
       let clearedThumbnails = 0;
       let freedBytes = 0;
       const files = await readdir(this.directory, {
@@ -121,95 +176,157 @@ export class MediaThumbnailService {
       }
       this.entries.clear();
       this.totalBytes = 0;
-      this.ready = undefined;
       return { clearedThumbnails, freedBytes };
     });
   }
 
   private async getOrGenerate(
     key: string,
-    safeWidth: number,
-    readOriginal: () => Promise<Buffer | undefined>,
+    width: number,
+    readOriginal: ReadOriginal,
+    signal?: AbortSignal,
   ): Promise<MediaThumbnail | undefined> {
-    const inFlight = this.rendering.get(key);
-    if (inFlight) return inFlight;
-    const cached = await this.onDisk(async () => {
-      await this.initialize();
-      if (!this.entries.has(key)) return undefined;
-      const path = this.path(key);
-      const bytes = await readFile(path).catch(() => undefined);
-      this.forget(key);
-      if (bytes) {
-        this.remember(key, bytes.length);
-        const now = new Date();
-        await utimes(path, now, now).catch(() => undefined);
-      }
-      return bytes && { bytes, etag: `"${key}"` };
-    }).catch(() => undefined);
-    if (cached) return cached;
+    if (signal?.aborted) return;
+    if (!this.jobs.has(key)) {
+      const cached = await this.readCached(key);
+      if (cached) return cached;
+      if (signal?.aborted) return;
+    }
+    // Another caller may have registered this key during the disk lookup.
+    const existing = this.jobs.get(key);
+    if (existing) return this.join(existing, readOriginal, signal);
 
-    // Recheck after the serialized disk lookup. Give surplus requests the
-    // original image without queuing full-sized inputs for sharp.
-    const queued = this.rendering.get(key);
-    if (queued) return queued;
-    if (this.rendering.size >= MAX_CONCURRENT_RENDERS) return;
-    const generation = this.generation;
-    const render = this.generate(
-      key,
-      safeWidth,
-      readOriginal,
-      generation,
-    ).finally(() => {
-      if (this.rendering.get(key) === render) this.rendering.delete(key);
-    });
-    this.rendering.set(key, render);
-    return render;
+    const canStart = this.activeRenders < MAX_CONCURRENT_RENDERS;
+    if (!canStart && this.waiting.size >= MAX_QUEUED_RENDERS) return;
+    const job: RenderJob = { key, width, running: false, callers: new Set() };
+    this.jobs.set(key, job);
+    const result = this.join(job, readOriginal, signal);
+    if (canStart) void this.run(job);
+    else this.waiting.add(job);
+    return result;
   }
 
-  private async generate(
-    key: string,
-    width: number,
-    readOriginal: () => Promise<Buffer | undefined>,
-    generation: number,
-  ) {
-    try {
-      const original = await readOriginal();
-      if (!original) return undefined;
-      const { default: sharp } = await import("sharp");
-      const bytes = await sharp(original, { limitInputPixels: 32_000_000 })
-        .rotate()
-        .resize({
-          width,
-          height: width * 2,
-          fit: "inside",
-          withoutEnlargement: true,
-        })
-        .webp({ quality: 80 })
-        .toBuffer();
-      if (
-        generation === this.generation &&
-        bytes.length <= this.maxBytes &&
-        this.maxBytes > 0
-      ) {
-        await this.onDisk(async () => {
-          if (generation !== this.generation) return;
-          await this.initialize();
-          const temp = join(this.directory, `${randomUUID()}.part`);
-          try {
-            await this.evict(bytes.length);
-            await writeFile(temp, bytes, { mode: 0o600, flag: "wx" });
-            await rename(temp, this.path(key));
-            this.forget(key);
-            this.remember(key, bytes.length);
-          } finally {
-            await rm(temp, { force: true }).catch(() => undefined);
-          }
-        }).catch(() => undefined);
+  private async readCached(key: string): Promise<MediaThumbnail | undefined> {
+    if (!this.loaded) {
+      try {
+        await this.onDisk(() => this.initialize());
+      } catch {
+        return;
       }
-      return { bytes, etag: `"${key}"` };
-    } catch {
-      return undefined;
     }
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    const path = this.path(key);
+    const bytes = await readFile(path).catch(() => undefined);
+    // Eviction, clearing or a rewrite can replace the entry during the read.
+    const current = this.entries.get(key) === entry;
+    if (!bytes) {
+      if (current) this.forget(key);
+      return;
+    }
+    if (current) {
+      this.entries.delete(key);
+      this.entries.set(key, entry);
+      const now = Date.now();
+      if (now - entry.touchedAt > TOUCH_INTERVAL_MS) {
+        entry.touchedAt = now;
+        const time = new Date(now);
+        await utimes(path, time, time).catch(() => undefined);
+      }
+    }
+    return { bytes, etag: `"${key}"` };
+  }
+
+  private join(
+    job: RenderJob,
+    readOriginal: ReadOriginal,
+    signal?: AbortSignal,
+  ): Promise<MediaThumbnail | undefined> {
+    return new Promise((resolve) => {
+      const leaveQueue = () => {
+        if (job.running) return;
+        job.callers.delete(caller);
+        if (!job.callers.size) {
+          this.waiting.delete(job);
+          this.jobs.delete(job.key);
+        }
+        resolve(undefined);
+      };
+      const caller: RenderCaller = {
+        readOriginal,
+        signal,
+        settle: (thumbnail) => {
+          signal?.removeEventListener("abort", leaveQueue);
+          resolve(thumbnail);
+        },
+      };
+      job.callers.add(caller);
+      signal?.addEventListener("abort", leaveQueue, { once: true });
+    });
+  }
+
+  private async run(job: RenderJob): Promise<void> {
+    job.running = true;
+    this.activeRenders++;
+    const generation = this.generation;
+    let thumbnail: MediaThumbnail | undefined;
+    try {
+      const [reader] = job.callers;
+      const original = await reader?.readOriginal();
+      const wanted = [...job.callers].some(({ signal }) => !signal?.aborted);
+      if (original && wanted)
+        thumbnail = await this.render(job, original, generation);
+    } catch {
+      // Callers fall back to the original.
+    } finally {
+      this.activeRenders--;
+      if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+      for (const caller of job.callers) caller.settle(thumbnail);
+      const next = this.waiting.values().next().value;
+      if (next) {
+        this.waiting.delete(next);
+        void this.run(next);
+      }
+    }
+  }
+
+  private async render(
+    { key, width }: RenderJob,
+    original: Buffer,
+    generation: number,
+  ): Promise<MediaThumbnail> {
+    const { default: sharp } = await import("sharp");
+    const bytes = await sharp(original, { limitInputPixels: 32_000_000 })
+      .rotate()
+      .resize({
+        width,
+        height: width * 2,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 80 })
+      .toBuffer();
+    if (
+      generation === this.generation &&
+      bytes.length <= this.maxBytes &&
+      this.maxBytes > 0
+    ) {
+      await this.onDisk(async () => {
+        if (generation !== this.generation) return;
+        await this.initialize();
+        const temp = join(this.directory, `${randomUUID()}.part`);
+        try {
+          await this.evict(bytes.length);
+          await writeFile(temp, bytes, { mode: 0o600, flag: "wx" });
+          await rename(temp, this.path(key));
+          this.forget(key);
+          this.remember(key, bytes.length, Date.now());
+        } finally {
+          await rm(temp, { force: true }).catch(() => undefined);
+        }
+      }).catch(() => undefined);
+    }
+    return { bytes, etag: `"${key}"` };
   }
 
   private onDisk<T>(action: () => Promise<T>): Promise<T> {
@@ -221,12 +338,11 @@ export class MediaThumbnailService {
     return operation;
   }
 
-  private initialize(): Promise<void> {
-    this.ready ??= this.load().catch((error: unknown) => {
-      this.ready = undefined;
-      throw error;
-    });
-    return this.ready;
+  /** Call only from an `onDisk` action, so loads never overlap. */
+  private async initialize(): Promise<void> {
+    if (this.loaded) return;
+    await this.load();
+    this.loaded = true;
   }
 
   private async load(): Promise<void> {
@@ -249,7 +365,7 @@ export class MediaThumbnailService {
     entries.sort((a, b) => a.mtime - b.mtime);
     this.entries.clear();
     this.totalBytes = 0;
-    for (const { key, size } of entries) this.remember(key, size);
+    for (const { key, size, mtime } of entries) this.remember(key, size, mtime);
     await this.evict();
   }
 
@@ -257,13 +373,13 @@ export class MediaThumbnailService {
     return join(this.directory, `${key}.webp`);
   }
 
-  private remember(key: string, size: number): void {
-    this.entries.set(key, size);
+  private remember(key: string, size: number, touchedAt: number): void {
+    this.entries.set(key, { size, touchedAt });
     this.totalBytes += size;
   }
 
   private forget(key: string): void {
-    this.totalBytes -= this.entries.get(key) ?? 0;
+    this.totalBytes -= this.entries.get(key)?.size ?? 0;
     this.entries.delete(key);
   }
 

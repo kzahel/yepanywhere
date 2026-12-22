@@ -2,6 +2,7 @@
 
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mediaThumbCache } from "../../lib/mediaThumbCache";
 import { useMediaThumb } from "../useMediaThumb";
 
 const { fetchResponse, runtime } = vi.hoisted(() => {
@@ -58,6 +59,7 @@ function Thumb({
 describe("useMediaThumb", () => {
   beforeEach(() => {
     fetchResponse.mockReset();
+    vi.mocked(mediaThumbCache.store).mockClear();
     vi.stubGlobal(
       "IntersectionObserver",
       class {
@@ -181,6 +183,34 @@ describe("useMediaThumb", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
     expect(container.textContent).toBe("");
   });
+
+  const marked = { "x-yep-thumbnail": "1" };
+  const tooLarge = "x".repeat(512 * 1024 + 1);
+  it.each([
+    ["a marked thumbnail", "image/webp", "thumb", marked, true],
+    ["a large marked thumbnail", "image/webp", tooLarge, marked, true],
+    ["an older server's small WebP", "image/webp", "thumb", {}, true],
+    ["an oversized WebP original", "image/webp", tooLarge, {}, false],
+    ["a fallback PNG original", "image/png", "original", {}, false],
+  ])(
+    "displays %s and caches only thumbnails",
+    async (_name, type, body, extra, cached) => {
+      vi.stubGlobal(
+        "URL",
+        class extends URL {
+          static createObjectURL = vi.fn(() => "blob:preview");
+          static revokeObjectURL = vi.fn();
+        },
+      );
+      fetchResponse.mockResolvedValue(
+        new Response(body, { headers: { "content-type": type, ...extra } }),
+      );
+      const { container } = render(<Thumb id="image" />);
+      markVisible([...container.children]);
+      await waitFor(() => expect(container.textContent).toBe("blob:preview"));
+      expect(mediaThumbCache.store).toHaveBeenCalledTimes(cached ? 1 : 0);
+    },
+  );
 
   it("loads video thumbnails when videoThumbnails is enabled", async () => {
     vi.stubGlobal(

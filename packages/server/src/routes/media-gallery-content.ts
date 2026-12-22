@@ -7,6 +7,7 @@ import { readLocatedMedia, sha256 } from "../media/media-index-extraction.js";
 import {
   galleryThumbnailWidth,
   MEDIA_THUMB_CACHE_CONTROL,
+  type MediaThumbnail,
   type MediaThumbnailService,
 } from "../media/MediaThumbnailService.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
@@ -128,6 +129,33 @@ async function openAttachment(
   }
 }
 
+/**
+ * Tool-result handles name immutable bytes. The store checks which session owns
+ * a handle, so the key carries that session for lookups that skip the store.
+ */
+function handleValidator(item: MediaIndexItem): string | undefined {
+  return item.mediaId
+    ? JSON.stringify(["handle", item.projectId, item.sessionId, item.mediaId])
+    : undefined;
+}
+
+/** Finds a thumbnail whose validator is known without reading the original. */
+async function cachedThumbnail(
+  item: MediaIndexItem,
+  width: number,
+  thumbnails: MediaThumbnailService,
+): Promise<MediaThumbnail | undefined> {
+  for (const validator of [
+    handleValidator(item),
+    item.sourceLocator?.inline?.contentHash,
+  ]) {
+    const cached =
+      validator &&
+      (await thumbnails.getCached(validator, width, item.mimeType));
+    if (cached) return cached;
+  }
+}
+
 async function resolveOriginal(
   c: Context,
   item: MediaIndexItem,
@@ -135,7 +163,8 @@ async function resolveOriginal(
 ): Promise<GalleryOriginal | undefined> {
   const projectId = item.projectId as UrlProjectId;
   const projectPath = fromUrlProjectId(projectId);
-  if (item.mediaId) {
+  const validator = handleValidator(item);
+  if (item.mediaId && validator) {
     const media = await deps.media.getMediaFile(
       projectPath,
       projectId,
@@ -146,11 +175,11 @@ async function resolveOriginal(
       return {
         bytes: media.bytes,
         mimeType: media.mimeType,
-        validator: item.mediaId,
+        validator,
       };
     if (media?.path) {
       const opened = await openOriginal(media.path, media.mimeType);
-      if (opened) return opened;
+      if (opened) return { ...opened, validator };
     }
   }
   if (item.sourceLocator?.inline) {
@@ -209,6 +238,25 @@ function responseMetadata(etag: string) {
   return { etag, lastModified: "", modifiedAtSeconds: Number.NaN };
 }
 
+function thumbnailResponse(c: Context, thumbnail: MediaThumbnail): Response {
+  const metadata = responseMetadata(thumbnail.etag);
+  const headers = createUntrustedFileResponseHeaders({
+    contentType: "image/webp",
+    filePath: "thumbnail.webp",
+    baseHeaders: {
+      ...mutableFileCacheHeaders(metadata),
+      "Cache-Control": MEDIA_THUMB_CACHE_CONTROL,
+      "Content-Length": String(thumbnail.bytes.length),
+      // Lets clients tell a resized thumbnail from a fallback original.
+      "X-Yep-Thumbnail": "1",
+    },
+  });
+  headers.delete("Last-Modified");
+  if (isMutableFileNotModified(c.req.raw.headers, metadata))
+    return createNotModifiedResponse(headers);
+  return new Response(new Uint8Array(thumbnail.bytes), { headers });
+}
+
 export async function serveMediaGalleryItem(
   c: Context,
   item: MediaIndexItem,
@@ -218,6 +266,12 @@ export async function serveMediaGalleryItem(
   const allowVideoThumb = deps.videoThumbnailsEnabled?.() === true;
   if (thumbnail && item.mediaKind === "video" && !allowVideoThumb)
     return c.body(null, 204);
+  const width = galleryThumbnailWidth(c.req.query("w"));
+  const { signal } = c.req.raw;
+  if (thumbnail && item.mediaKind === "image") {
+    const cached = await cachedThumbnail(item, width, deps.thumbnails);
+    if (cached) return thumbnailResponse(c, cached);
+  }
   const original = await resolveOriginal(c, item, deps);
   if (!original) return c.json({ error: "Media not found" }, 404);
   const { file, mimeType, path, validator } = original;
@@ -229,49 +283,38 @@ export async function serveMediaGalleryItem(
         return c.body(null, 204);
       const generated = await deps.thumbnails.getVideo(
         validator,
-        galleryThumbnailWidth(c.req.query("w")),
+        width,
         () => deps.extractVideoFrame!(path),
+        signal,
       );
       // Never serve raw video bytes from the thumbnail endpoint.
-      if (!generated) return c.body(null, 204);
-      const metadata = responseMetadata(generated.etag);
-      const headers = createUntrustedFileResponseHeaders({
-        contentType: "image/webp",
-        filePath: "thumbnail.webp",
-        baseHeaders: {
-          ...mutableFileCacheHeaders(metadata),
-          "Cache-Control": MEDIA_THUMB_CACHE_CONTROL,
-          "Content-Length": String(generated.bytes.length),
-        },
-      });
-      headers.delete("Last-Modified");
-      if (isMutableFileNotModified(c.req.raw.headers, metadata))
-        return createNotModifiedResponse(headers);
-      return new Response(new Uint8Array(generated.bytes), { headers });
+      return generated ? thumbnailResponse(c, generated) : c.body(null, 204);
     }
-    const generated = thumbnail
-      ? await deps.thumbnails.get(
-          validator,
-          galleryThumbnailWidth(c.req.query("w")),
-          mimeType,
-          async () =>
-            original.bytes ??
-            (file && file.stats.size <= MAX_THUMB_INPUT_BYTES
-              ? file.handle.readFile()
-              : undefined),
-        )
-      : undefined;
-    const bytes = generated?.bytes ?? original.bytes;
-    const metadata = generated
-      ? responseMetadata(generated.etag)
-      : file && !thumbnail
+    if (thumbnail) {
+      const generated = await deps.thumbnails.get(
+        validator,
+        width,
+        mimeType,
+        async () =>
+          original.bytes ??
+          (file && file.stats.size <= MAX_THUMB_INPUT_BYTES
+            ? file.handle.readFile()
+            : undefined),
+        signal,
+      );
+      if (generated) return thumbnailResponse(c, generated);
+      if (signal.aborted) return new Response(null, { status: 499 });
+    }
+    const { bytes } = original;
+    const metadata =
+      file && !thumbnail
         ? createMutableFileCacheMetadata(file.stats)
         : responseMetadata(
             `W/"${sha256(JSON.stringify(["original", validator]))}"`,
           );
     const headers = createUntrustedFileResponseHeaders({
-      contentType: generated ? "image/webp" : mimeType,
-      filePath: generated ? "thumbnail.webp" : (path ?? item.label),
+      contentType: mimeType,
+      filePath: path ?? item.label,
       baseHeaders: {
         ...mutableFileCacheHeaders(metadata),
         ...(thumbnail ? { "Cache-Control": MEDIA_THUMB_CACHE_CONTROL } : {}),

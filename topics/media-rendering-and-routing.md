@@ -1041,10 +1041,28 @@ return 204 rather than raw video bytes. Images use width buckets of 240, 360
 and 480 pixels. Successful WebP renders use a disk LRU under
 `<data-dir>/cache/media-thumbs/`, with a default limit of 256 MiB.
 `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the limit in bytes, with zero disabling
-disk retention. GIF, SVG and failed image conversions use the original
-response with the existing active-content safeguards. Thumbnail responses use
-a private one-day cache with ETag revalidation. `GET /api/media/:id/content`
-serves the original representation.
+disk retention. Thumbnail responses use a private one-day cache with ETag
+revalidation. `GET /api/media/:id/content` serves the original representation.
+
+At most two thumbnails render at once. Up to 16 more wait in arrival order,
+so a cold gallery page receives thumbnails rather than originals. Requests
+for the same thumbnail share one render. A request that aborts while waiting
+leaves the queue immediately, without its original being read for conversion;
+the render continues only if another request still wants it. An abort while the
+original is being read skips the conversion.
+
+A generated thumbnail, for an image or a video, carries `X-Yep-Thumbnail: 1`,
+which the relay forwards. GIF, SVG, images over 24 MiB, failed conversions and
+a full queue return the original image without that header, with the existing
+active-content safeguards.
+
+Finished thumbnails for inline transcript media and tool-result handles are
+found by content hash or handle after authorization, before the transcript or
+stored original is read. They can therefore outlive the original in the
+cache, while `/content` returns 404. Handle lookups are scoped to the item's
+project and session. Cache hits do not wait for cache writes, and a hit
+refreshes the file's modification time, which orders the LRU after a restart,
+at most once an hour.
 
 Superuser maintenance routes `GET /api/media/status` (lazy `ffmpeg` detection
 and index/thumbnail cache stats) and `DELETE /api/media/cache` (abort active
@@ -1097,9 +1115,11 @@ the load window.
 The browser reuses thumbnail blobs for up to one day in a 64 MiB IndexedDB
 LRU, keyed by source, item and width. Access-time changes touch only
 metadata. Unavailable storage or quota failures fall back to fetching via
-the transport. The browser cache holds thumbnails only, is never consulted
-until an item appears in the authorized gallery feed, and writes nothing in
-the project directory.
+the transport. The browser cache holds thumbnails only: an original served in
+place of a thumbnail is displayed but not stored. Responses from servers that
+predate `X-Yep-Thumbnail` count as thumbnails when they are WebP and at most
+512 KiB. The cache is never consulted until an item appears in the authorized
+gallery feed, and writes nothing in the project directory.
 
 ## Which route serves the file (the "doors")
 

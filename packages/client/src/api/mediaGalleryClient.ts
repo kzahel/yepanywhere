@@ -46,6 +46,25 @@ export function mediaContentApiPath(id: string): string {
   return `/api/media/${encodeURIComponent(id)}/content`;
 }
 
+const MAX_UNMARKED_THUMBNAIL_BYTES = 512 * 1024;
+
+export interface MediaThumbnailImage {
+  blob: Blob;
+  /** False for an original the server sent in place of a thumbnail. */
+  isThumbnail: boolean;
+}
+
+// Servers before X-Yep-Thumbnail do not mark their responses. All thumbnails are
+// WebP, and a larger body than this is an original.
+function isThumbnailResponse(headers: Headers, blob: Blob): boolean {
+  return (
+    headers.get("x-yep-thumbnail") === "1" ||
+    (headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ===
+      "image/webp" &&
+      blob.size <= MAX_UNMARKED_THUMBNAIL_BYTES)
+  );
+}
+
 function isClientErrorStatus(status: unknown): boolean {
   return typeof status === "number" && status >= 400 && status < 500;
 }
@@ -58,7 +77,7 @@ export async function fetchMediaThumbnail(
     "capabilities" | "fetchResponse" | "fetchStream"
   >,
   signal: AbortSignal,
-): Promise<Blob | null> {
+): Promise<MediaThumbnailImage | null> {
   const path = toSourceTransportApiPath(mediaThumbApiPath(id, width));
   const response = await (transport.capabilities.streamedResponses &&
   transport.fetchStream
@@ -78,7 +97,8 @@ export async function fetchMediaThumbnail(
     response.ok &&
     response.headers.get("content-type")?.startsWith("image/")
   ) {
-    return response.blob();
+    const blob = await response.blob();
+    return { blob, isThumbnail: isThumbnailResponse(response.headers, blob) };
   }
   await response.body?.cancel();
   if (isClientErrorStatus(response.status)) return null;

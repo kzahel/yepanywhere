@@ -8,7 +8,7 @@ import {
 } from "@yep-anywhere/shared/media-gallery";
 import { Hono } from "hono";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PRINCIPAL_VARIABLE,
   Principal,
@@ -19,7 +19,10 @@ import {
 } from "../../src/media/MediaIndexService.js";
 import { MediaIndexStore } from "../../src/media/MediaIndexStore.js";
 import { MediaThumbnailService } from "../../src/media/MediaThumbnailService.js";
-import { extractNativeMedia } from "../../src/media/media-index-extraction.js";
+import {
+  extractNativeMedia,
+  readLocatedMedia,
+} from "../../src/media/media-index-extraction.js";
 import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
 import { createLimitedUsersMiddleware } from "../../src/middleware/limited-users.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
@@ -29,6 +32,14 @@ import { ServerSettingsService } from "../../src/services/ServerSettingsService.
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 
 import { createApp } from "../setup/create-app.js";
+
+vi.mock("../../src/media/media-index-extraction.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../src/media/media-index-extraction.js")
+    >();
+  return { ...actual, readLocatedMedia: vi.fn(actual.readLocatedMedia) };
+});
 
 it("gates all media endpoints by default and applies persisted settings to an embedded app", async () => {
   const root = await mkdtemp(join(tmpdir(), "gallery-settings-"));
@@ -340,6 +351,9 @@ describe("media-gallery routes", () => {
       .toBuffer();
     await writeFile(join(fx.allowedPath, "photo.png"), image);
     await writeFile(join(fx.allowedPath, "clip.webm"), "0123456789");
+    const gif = await sharp(image).gif().toBuffer();
+    await writeFile(join(fx.allowedPath, "moving.gif"), gif);
+    await writeFile(join(fx.allowedPath, "broken.png"), "not a png");
     await writeFile(join(fx.deniedPath, "secret.png"), image);
     await writeFile(
       join(fx.allowedPath, "graphic.svg"),
@@ -348,7 +362,7 @@ describe("media-gallery routes", () => {
     fx.seed(
       fx.allowed,
       "media",
-      `[Photo](photo.png) [Clip](clip.webm) [SVG](graphic.svg) [Outside](<${join(fx.deniedPath, "secret.png")}>)`,
+      `[Photo](photo.png) [Clip](clip.webm) [SVG](graphic.svg) [GIF](moving.gif) [Broken](broken.png) [Outside](<${join(fx.deniedPath, "secret.png")}>)`,
     );
     const { items } = await fx.list("", viewer);
     const find = (label: string) =>
@@ -358,6 +372,7 @@ describe("media-gallery routes", () => {
     expect(thumb.status).toBe(200);
     expect(thumb.headers.get("Content-Type")).toBe("image/webp");
     expect(thumb.headers.get("Cache-Control")).toBe("private, max-age=86400");
+    expect(thumb.headers.get("X-Yep-Thumbnail")).toBe("1");
     expect(thumb.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(
       await sharp(Buffer.from(await thumb.arrayBuffer())).metadata(),
@@ -399,7 +414,20 @@ describe("media-gallery routes", () => {
     const svg = await fx.request(`/api/media/${find("SVG")}/thumb`, viewer);
     expect(svg.headers.get("Content-Type")).toBe("image/svg+xml");
     expect(svg.headers.get("Content-Security-Policy")).toContain("sandbox");
+    expect(svg.headers.get("X-Yep-Thumbnail")).toBeNull();
     expect(await svg.text()).toContain("<svg");
+    for (const [label, type, body] of [
+      ["GIF", "image/gif", gif],
+      ["Broken", "image/png", Buffer.from("not a png")],
+    ] as const) {
+      const original = await fx.request(
+        `/api/media/${find(label)}/thumb`,
+        viewer,
+      );
+      expect(original.headers.get("Content-Type")).toBe(type);
+      expect(original.headers.get("X-Yep-Thumbnail")).toBeNull();
+      expect(Buffer.from(await original.arrayBuffer())).toEqual(body);
+    }
 
     fx.grant.viewProjects.splice(0);
     expect(
@@ -468,6 +496,24 @@ describe("media-gallery routes", () => {
     );
     expect(content.status).toBe(200);
     expect(Buffer.from(await content.arrayBuffer())).toEqual(image);
+
+    const thumb = await fx.request(`/api/media/${items[0]!.id}/thumb`, viewer);
+    expect(thumb.headers.get("X-Yep-Thumbnail")).toBe("1");
+    // The cached handle belongs to its session; naming it elsewhere finds nothing.
+    const item = fx.index.store.get(items[0]!.id)!;
+    expect(item.mediaId).toBeTruthy();
+    expect(item.sourceLocator).toBeUndefined();
+    const id = "b".repeat(64);
+    fx.index.store.writeLive([
+      {
+        ...item,
+        id,
+        sessionId: fx.denied.sessionId,
+        projectId: fx.denied.projectId,
+        provider: fx.denied.provider,
+      },
+    ]);
+    expect((await fx.request(`/api/media/${id}/thumb`)).status).toBe(404);
   });
 
   it("serves an expired inline tool handle from its indexed native line", async () => {
@@ -522,6 +568,17 @@ describe("media-gallery routes", () => {
     );
     expect(original.status).toBe(200);
     expect(Buffer.from(await original.arrayBuffer())).toEqual(image);
+
+    const thumbUrl = `/api/media/${items[0]!.id}/thumb?w=360`;
+    const rendered = await fx.request(thumbUrl, viewer);
+    expect(rendered.headers.get("X-Yep-Thumbnail")).toBe("1");
+    const thumbnail = await rendered.arrayBuffer();
+    vi.mocked(readLocatedMedia).mockClear();
+    const cached = await fx.request(thumbUrl, viewer);
+    expect(cached.headers.get("X-Yep-Thumbnail")).toBe("1");
+    expect(await cached.arrayBuffer()).toEqual(thumbnail);
+    expect(readLocatedMedia).not.toHaveBeenCalled();
+
     await writeFile(path, prefix);
     expect(
       (await fx.request(`/api/media/${items[0]!.id}/content`, viewer)).status,

@@ -1,6 +1,9 @@
 import type { MediaGalleryItem } from "@yep-anywhere/shared/media-gallery";
 import { useEffect, useRef, useState } from "react";
-import { fetchMediaThumbnail } from "../api/mediaGalleryClient";
+import {
+  fetchMediaThumbnail,
+  type MediaThumbnailImage,
+} from "../api/mediaGalleryClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { mediaThumbCache, mediaThumbCacheKey } from "../lib/mediaThumbCache";
 
@@ -18,8 +21,8 @@ const queues = new Map<string, SourceQueue>();
 function enqueueThumbnail(
   sourceKey: string,
   signal: AbortSignal,
-  fetch: () => Promise<Blob | null>,
-): Promise<Blob | null> {
+  fetch: () => Promise<MediaThumbnailImage | null>,
+): Promise<MediaThumbnailImage | null> {
   if (signal.aborted) return Promise.resolve(null);
   const queue = queues.get(sourceKey) ?? {
     active: 0,
@@ -114,15 +117,17 @@ export function useMediaThumb(
       let blob = await mediaThumbCache.load(key);
       if (signal.aborted) return;
       if (!blob) {
-        blob = await enqueueThumbnail(sourceKey, signal, () =>
+        const image = await enqueueThumbnail(sourceKey, signal, () =>
           fetchMediaThumbnail(id, width, transport, signal),
         );
         if (signal.aborted) return;
-        if (!blob) {
+        if (!image) {
           noThumbnail.current = key;
           return;
         }
-        void mediaThumbCache.store(key, blob);
+        blob = image.blob;
+        // Fallback originals would evict many thumbnails each.
+        if (image.isThumbnail) void mediaThumbCache.store(key, blob);
       }
       url = URL.createObjectURL(blob);
       setPreview({ key, url });
