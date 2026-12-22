@@ -1119,6 +1119,50 @@ describe.skipIf(process.platform === "win32")("pool launch recovery", () => {
     });
   });
 
+  it("resumes the replacement allocation when its commit reply is lost", async () => {
+    const f = await fixture(true);
+    await f.connector.connect(f.socketPath);
+    f.rejectCommit(staleEvidence);
+    f.loseCommit();
+    const launch = (router: AgentAuthRouter) =>
+      router.launch(
+        "pooled",
+        "codex",
+        "fixture-model",
+        undefined,
+        poolId,
+        "round-robin",
+      );
+    const prepares = () =>
+      f.requests
+        .filter(({ path }) => path === "/v1/pools/prepare")
+        .map(({ body }) => body);
+
+    await expect(launch(f.connector)).rejects.toMatchObject({ status: 503 });
+    const [stale, replacement] = prepares();
+    assert(stale && replacement);
+    expect(replacement.id).not.toBe(stale.id);
+
+    const reopened = createTestSessionMetadataService(f.root);
+    await reopened.initialize();
+    expect(reopened.getMetadata("pooled")?.routerBinding?.id).toBe(
+      replacement.id,
+    );
+    const resumed = await launch(new AgentAuthRouter(f.root, reopened));
+    expect(resumed?.bindingId).toBe(replacement.id);
+    expect(prepares()).toEqual([stale, replacement, replacement]);
+    expect(
+      f.requests.filter(({ path }) =>
+        ["/v1/bindings/commit", "/v1/bindings/cancel"].includes(path),
+      ),
+    ).toMatchObject([
+      { path: "/v1/bindings/commit", body: { id: stale.id } },
+      { path: "/v1/bindings/cancel", body: { id: stale.id } },
+      { path: "/v1/bindings/commit", body: { id: replacement.id } },
+      { path: "/v1/bindings/commit", body: { id: replacement.id } },
+    ]);
+  });
+
   it.each([
     ["two stale conflicts", [staleEvidence, staleEvidence]],
     [
