@@ -27,4 +27,19 @@ not add automatic retries, suppress offline errors or relax refresh/typing
 acceptance to hide it. Local downloaded reports and logs are retained under
 `tasks/renovate-babysit/` on the diagnosing checkout.
 
+Two December runs ended with the same `device offline` error:
+
+- [Run 49017618689](https://github.com/kzahel/yepanywhere/actions/runs/49017618689)
+  (December 12) lost the device during the same first live case. The emulator
+  answered the cleanup `emu kill`, as above.
+- [Run 51000508622, attempt 1](https://github.com/kzahel/yepanywhere/actions/runs/51000508622/attempts/1)
+  (December 22) passed all 18 direct cases, then failed 42 seconds later before
+  the relay suite started. Cleanup got `Connection refused` on port 5554, so
+  this time the emulator process was no longer listening. Its log recorded no
+  crash or exit message.
+
+The second is a different end state from the first two. Host diagnostics should
+therefore record whether the emulator process is still alive, and its exit
+status if not.
+
 Found 2026-10-08 while verifying the Android repair blocking Renovate merges.
