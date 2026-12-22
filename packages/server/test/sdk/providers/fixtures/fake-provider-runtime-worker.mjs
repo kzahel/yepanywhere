@@ -47,6 +47,9 @@ const server = createServer((socket) => {
             message: {
               type: "system",
               subtype: "init",
+              ...(launchRequest.options.gatewayRoute
+                ? { gatewayRoute: launchRequest.options.gatewayRoute }
+                : {}),
               session_id:
                 launchRequest.options.newSessionId ??
                 `fake-session-${sequence}`,

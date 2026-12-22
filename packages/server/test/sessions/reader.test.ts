@@ -1,3 +1,5 @@
+import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
+import { ClaudeOllamaProvider } from "../../src/sdk/providers/claude-ollama.js";
 import { projectionMessages } from "./provider-session-fixtures.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -25,6 +27,53 @@ describe("SessionReader", () => {
 
   afterEach(async () => {
     await rm(testDir, { recursive: true, force: true });
+  });
+
+  it("infers Gateway for an unbound local model while preserving explicit Ollama and native Claude", async () => {
+    const projectId = "project" as UrlProjectId;
+    for (const model of ["org/shared-model", "claude-sonnet-4-6"]) {
+      const id = model.startsWith("claude-") ? "native" : "local";
+      await writeFile(
+        join(testDir, `${id}.jsonl`),
+        `${JSON.stringify({
+          type: "assistant",
+          uuid: "a1",
+          timestamp: "2026-12-22T00:00:00Z",
+          message: { model, content: [{ type: "text", text: "answer" }] },
+        })}\n`,
+      );
+    }
+
+    const previousOllama = ClaudeOllamaProvider.isExplicitlyConfigured()
+      ? ClaudeOllamaProvider.getOllamaUrl()
+      : undefined;
+    try {
+      ClaudeOllamaProvider.setOllamaUrl(undefined);
+      expect((await reader.getSession("local", projectId))?.data.provider).toBe(
+        "claude-ollama",
+      );
+
+      await ClaudeGatewayProvider.configureGateway({
+        url: "https://gateway.example.test",
+      });
+      expect(
+        (await reader.getSessionSummary("local", projectId))?.provider,
+      ).toBe("claude-gateway");
+      expect((await reader.getSession("local", projectId))?.data.provider).toBe(
+        "claude-gateway",
+      );
+      expect(
+        (await reader.getSessionSummary("native", projectId))?.provider,
+      ).toBe("claude");
+
+      ClaudeOllamaProvider.setOllamaUrl("https://ollama.example.test");
+      expect(
+        (await reader.getSessionSummary("local", projectId))?.provider,
+      ).toBe("claude-ollama");
+    } finally {
+      ClaudeOllamaProvider.setOllamaUrl(previousOllama);
+      await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+    }
   });
 
   describe("sessions without conversation messages", () => {

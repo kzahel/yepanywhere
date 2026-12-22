@@ -34,7 +34,8 @@ import {
 } from "./claude-gateway-launcher.js";
 import { ClaudeProvider } from "./claude.js";
 import { liveModelCatalog } from "./model-catalog-status.js";
-import type { AuthStatus } from "./types.js";
+import { ProviderStartupUnavailable } from "./provider-startup-unavailable.js";
+import type { AuthStatus, StartSessionOptions } from "./types.js";
 
 interface GatewayModel {
   id?: unknown;
@@ -838,7 +839,13 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
    * that is not already listening simply contributes nothing until one of its
    * models is actually selected, and that selection authorizes its start.
    */
-  override async getAvailableModels(): Promise<ModelInfo[]> {
+  override getAvailableModels(): Promise<ModelInfo[]> {
+    return this.readGatewayCatalog(true);
+  }
+
+  private async readGatewayCatalog(
+    allowDefaultStart: boolean,
+  ): Promise<ModelInfo[]> {
     const services = ClaudeGatewayProvider.enabledServices();
     if (services.length === 0) return [];
     const configurationGeneration =
@@ -848,7 +855,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     const results = await Promise.all(
       services.map((service) =>
         this.readServiceCatalog(service, {
-          allowStart: service.id === defaultServiceId,
+          allowStart: allowDefaultStart && service.id === defaultServiceId,
         }),
       ),
     );
@@ -1000,14 +1007,22 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
    * its models, which is a stronger signal than a catalog refresh.
    */
   override async startSession(
-    options: Parameters<ClaudeProvider["startSession"]>[0],
+    options: StartSessionOptions,
   ): ReturnType<ClaudeProvider["startSession"]> {
     await this.validateNativeResumeSource(options);
-    await this.ensureServiceReadyForModel(options.model);
-    const session = await super.startSession(options);
-    // Claude Code reads its endpoint once, at spawn. The coordinator restarts
-    // a session to reach another service's model; never switch one live.
-    const serviceId = ClaudeGatewayProvider.serviceIdForModel(options.model);
+    const gatewayRoute =
+      options.gatewayRoute === undefined
+        ? await this.resolveLaunchGatewayRoute(options.model)
+        : options.gatewayRoute;
+    if (!gatewayRoute)
+      throw new ProviderStartupUnavailable(
+        "Claude Gateway has no configured service",
+      );
+    const { serviceId } = gatewayRoute;
+    await this.ensureServiceReady(serviceId);
+    const session = await super.startSession({ ...options, gatewayRoute });
+    session.gatewayServiceId = serviceId;
+    // Claude reads its endpoint at spawn. Cross-service changes need a restart.
     const setModel = session.setModel;
     if (setModel) {
       session.setModel = async (model?: string) => {
@@ -1022,14 +1037,9 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     return session;
   }
 
-  private async ensureServiceReadyForModel(model?: string): Promise<void> {
-    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
-    const service = route
-      ? ClaudeGatewayProvider.services.find(
-          (entry) => entry.id === route.serviceId,
-        )
-      : ClaudeGatewayProvider.defaultService();
-    if (!service?.serviceCommand) return;
+  private async ensureServiceReady(serviceId: string): Promise<void> {
+    const service = ClaudeGatewayProvider.launchService(serviceId);
+    if (!service.serviceCommand) return;
     const listeningUrl = await this.launcherFor(service.id).ensureReady({
       url: service.url,
       startCommand: service.serviceCommand,
@@ -1108,26 +1118,65 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     );
   }
 
-  private static launchContext(model?: string):
-    | {
-        baseUrl: string;
-        isCopilotApi: boolean;
-        isVllm: boolean;
-        metadata: GatewayModelLaunchMetadata | undefined;
-        disableAgent: boolean;
-        disablePlanMode: boolean;
-      }
-    | undefined {
-    const snapshot = ClaudeGatewayProvider.currentSnapshot();
-    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
-    const service = route
-      ? ClaudeGatewayProvider.services.find(
-          (entry) => entry.id === route.serviceId,
-        )
-      : ClaudeGatewayProvider.defaultService();
+  static refuseAmbiguousModel(
+    model: string,
+    qualified = ClaudeGatewayProvider.qualifiedIdsForBareModel(model),
+  ): void {
+    if (qualified.length < 2) return;
+    throw new ProviderStartupUnavailable(
+      `Model ${JSON.stringify(model)} is served by more than one Claude Gateway service; name one of: ${qualified.join(", ")}`,
+    );
+  }
+
+  async resolveLaunchGatewayRoute(
+    model: string | undefined,
+  ): Promise<ModelCatalogRoute | null> {
+    let route = ClaudeGatewayProvider.resolveServiceForModel(model);
+    if (model && !route && ClaudeGatewayProvider.isConfigured()) {
+      ClaudeGatewayProvider.refuseAmbiguousModel(model);
+      // A cold server may need to look up a bare model on a non-default service.
+      // Only launch readiness is allowed to start a service here.
+      await this.readGatewayCatalog(false);
+      route = ClaudeGatewayProvider.resolveServiceForModel(model);
+      ClaudeGatewayProvider.refuseAmbiguousModel(model);
+    }
+    if (route) return route;
+    const service = ClaudeGatewayProvider.defaultService();
+    return service ? { serviceId: service.id, modelId: model ?? "" } : null;
+  }
+
+  private static launchService(serviceId: string): GatewayService {
+    const service = ClaudeGatewayProvider.enabledServices().find(
+      (entry) => entry.id === serviceId,
+    );
+    if (!service)
+      throw new ProviderStartupUnavailable(
+        `Claude Gateway service ${serviceId} is unavailable`,
+      );
+    return service;
+  }
+
+  private static launchContext(
+    model?: string,
+    gatewayRoute?: ModelCatalogRoute | null,
+  ) {
+    const route =
+      gatewayRoute === undefined
+        ? ClaudeGatewayProvider.resolveServiceForModel(model)
+        : gatewayRoute;
+    const service = gatewayRoute
+      ? ClaudeGatewayProvider.launchService(gatewayRoute.serviceId)
+      : route
+        ? ClaudeGatewayProvider.services.find(
+            (entry) => entry.id === route.serviceId,
+          )
+        : ClaudeGatewayProvider.defaultService();
     if (!service) return undefined;
-    const catalog = snapshot?.services.get(service.id);
+    const catalog = ClaudeGatewayProvider.currentSnapshot()?.services.get(
+      service.id,
+    );
     return {
+      modelId: route ? route.modelId || undefined : model,
       baseUrl: catalog?.baseUrl ?? service.url,
       isCopilotApi: catalog?.isCopilotApi ?? false,
       isVllm: catalog?.isVllm ?? false,
@@ -1139,35 +1188,40 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     };
   }
 
-  /**
-   * Claude Code names the model to the gateway in each request, so it must be
-   * the id the owning service advertised, never the qualified one YA shows
-   * when two services advertise the same name.
-   */
-  protected override modelForClaudeCode(model?: string): string | undefined {
-    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
-    return route ? route.modelId : super.modelForClaudeCode(model);
+  /** Claude Code uses the name the service advertised in its requests. */
+  protected override modelForClaudeCode(
+    model?: string,
+    route?: ModelCatalogRoute | null,
+  ): string | undefined {
+    if (route) return route.modelId || undefined;
+    return (
+      ClaudeGatewayProvider.resolveServiceForModel(model)?.modelId ??
+      super.modelForClaudeCode(model)
+    );
   }
 
-  protected override getDisallowedTools(model?: string): string[] | undefined {
-    const launch = ClaudeGatewayProvider.launchContext(model);
+  protected override getDisallowedTools(
+    model?: string,
+    route?: ModelCatalogRoute | null,
+  ): string[] | undefined {
+    const launch = ClaudeGatewayProvider.launchContext(model, route);
     const disablePlanMode =
       launch?.disablePlanMode ?? ClaudeGatewayProvider.gatewayDisablePlanMode;
     return disablePlanMode ? [...CLAUDE_GATEWAY_PLAN_MODE_TOOLS] : undefined;
   }
 
-  protected override getSettings(model?: string): Settings | undefined {
-    const launch = ClaudeGatewayProvider.launchContext(model);
+  protected override getSettings(
+    model?: string,
+    route?: ModelCatalogRoute | null,
+  ): Settings | undefined {
+    const launch = ClaudeGatewayProvider.launchContext(model, route);
     if (!launch) return undefined;
-    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
     return {
       env: {
         ...this.getSubagentDepthEnvironment(),
         ...gatewayEnvironment(
           launch.baseUrl,
-          // The gateway knows the model by its own id, not by the qualified
-          // one YA shows when two services advertise the same name.
-          route?.modelId ?? model,
+          launch.modelId,
           launch.metadata,
           launch.isCopilotApi,
           launch.isVllm,
@@ -1179,15 +1233,15 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
 
   protected override getEnv(
     model?: string,
+    route?: ModelCatalogRoute | null,
   ): Record<string, string | undefined> {
-    const launch = ClaudeGatewayProvider.launchContext(model);
-    const route = ClaudeGatewayProvider.resolveServiceForModel(model);
+    const launch = ClaudeGatewayProvider.launchContext(model, route);
     return launch
       ? {
           ...super.getEnv(model),
           ...gatewayEnvironment(
             launch.baseUrl,
-            route?.modelId ?? model,
+            launch.modelId,
             launch.metadata,
             launch.isCopilotApi,
             launch.isVllm,

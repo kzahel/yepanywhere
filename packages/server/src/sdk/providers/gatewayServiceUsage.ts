@@ -3,11 +3,8 @@
  *
  * Auto-stop asks a service to shut down once nothing is using it, so "in use"
  * has to mean a process that exists right now, not a recent launch. Sessions
- * are attributed to the endpoint their launch used: the one a CodexOSS launch
- * recorded, else the one their launch model resolves to. Both providers that
- * reach these endpoints count: Claude Gateway speaks the Anthropic wire to
- * them and CodexOSS the Responses API, and either one dies if the service
- * stops.
+ * are attributed to the service recorded at launch. Older sessions without a
+ * recorded service fall back to the provider's current model routing.
  */
 
 import { ClaudeGatewayProvider } from "./claude-gateway.js";
@@ -33,6 +30,7 @@ export function gatewayServiceUsage(
 
 /** The service a live process is holding open, if it is holding one. */
 function serviceForProcess(info: ProcessInfo): string | undefined {
+  if (info.gatewayServiceId) return info.gatewayServiceId;
   const model = info.requestedModel ?? info.model;
   if (info.provider === "claude-gateway") {
     // A gateway session whose model no longer resolves still occupies the
@@ -45,15 +43,8 @@ function serviceForProcess(info: ProcessInfo): string | undefined {
     );
   }
   if (info.provider === "codex-oss") {
-    // The endpoint the launch was bound to, which no later catalog read can
-    // re-key. Resolving the model is only for a process that carries none.
-    // No default-service fallback here, unlike above: CodexOSS also launches
-    // against Ollama, so an unresolved model names a session that never opened
-    // a service rather than one whose service was forgotten.
-    return (
-      info.gatewayServiceId ??
-      codexOSSProvider.resolveServiceForModel(model)?.serviceId
-    );
+    // An unresolved CodexOSS model can run on the local provider.
+    return codexOSSProvider.resolveServiceForModel(model)?.serviceId;
   }
   return undefined;
 }

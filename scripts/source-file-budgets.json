@@ -85,7 +85,7 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5184
+      "maxLines": 5180
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 3066
@@ -127,7 +127,7 @@
       "maxLines": 1877
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6145
+      "maxLines": 6139
     },
     "packages/server/src/supervisor/Supervisor.ts": {
       "maxLines": 6675

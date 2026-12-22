@@ -50,10 +50,7 @@ export async function resolveProviderLaunchModel(
     // has since begun advertising names no route, though: launching it would
     // reach the default service, which may not serve it.
     if (requestedModel)
-      refuseAmbiguousGatewayModel(
-        requestedModel,
-        ClaudeGatewayProvider.qualifiedIdsForBareModel(requestedModel),
-      );
+      ClaudeGatewayProvider.refuseAmbiguousModel(requestedModel);
     return settings;
   }
   if (!requestedModel || requestedModel === "default") {
@@ -64,7 +61,7 @@ export async function resolveProviderLaunchModel(
   const models = await provider.getAvailableModels();
   if (models.some((model) => model.id === requestedModel)) return settings;
   // Two services advertising one id expose it only qualified, once per service.
-  refuseAmbiguousGatewayModel(
+  ClaudeGatewayProvider.refuseAmbiguousModel(
     requestedModel,
     models
       .map((model) => model.id)
@@ -74,15 +71,5 @@ export async function resolveProviderLaunchModel(
   );
   throw new ProviderStartupUnavailable(
     `Claude Gateway no longer advertises model ${JSON.stringify(requestedModel)}`,
-  );
-}
-
-function refuseAmbiguousGatewayModel(
-  model: string,
-  qualified: readonly string[],
-): void {
-  if (qualified.length < 2) return;
-  throw new ProviderStartupUnavailable(
-    `Model ${JSON.stringify(model)} is served by more than one Claude Gateway service; name one of: ${qualified.join(", ")}`,
   );
 }

@@ -38,6 +38,7 @@ export function projectClaudeSummary(
     options.stats.ctimeMs,
     options.stats.birthtimeMs,
     options.includeCompactionSafetyMargin,
+    options.localModelProvider,
   ]);
   const known = owner.variants.get(key);
   const resolver = options.resolveContextWindow ?? getModelContextWindow;

@@ -8,10 +8,16 @@ import type { BootInstructionsLaunch } from "../../sessions/session-boot-instruc
 import { claudeRouterEnvironment } from "./router-transport.js";
 import type { StartSessionOptions } from "./types.js";
 
+export type GatewayRoute = StartSessionOptions["gatewayRoute"];
+
 /** The launch fields Claude's session prompt and settings read. */
 export type ClaudeBootLaunch = Pick<
   StartSessionOptions,
-  "model" | "globalInstructions" | "bootInstructions" | "sessionSandbox"
+  | "model"
+  | "gatewayRoute"
+  | "globalInstructions"
+  | "bootInstructions"
+  | "sessionSandbox"
 >;
 
 /**

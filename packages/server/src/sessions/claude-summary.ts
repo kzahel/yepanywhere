@@ -99,6 +99,7 @@ export interface ReadClaudeSessionSummaryOptions {
     provider?: ProviderName,
   ) => number;
   includeCompactionSafetyMargin?: boolean;
+  localModelProvider?: "claude-gateway" | "claude-ollama";
 }
 
 const LOG_CLAUDE_SUMMARY_PARSE = process.env.CLAUDE_READER_LOG_PARSE === "true";
@@ -796,7 +797,9 @@ export function buildSummaryFromState(
     : null;
   const model = extractModel(activeBranch);
   const provider: ProviderName =
-    model && !model.startsWith("claude-") ? "claude-ollama" : DEFAULT_PROVIDER;
+    model && !model.startsWith("claude-")
+      ? (options.localModelProvider ?? "claude-ollama")
+      : DEFAULT_PROVIDER;
   const resolveContextWindow =
     options.resolveContextWindow ?? getModelContextWindow;
 

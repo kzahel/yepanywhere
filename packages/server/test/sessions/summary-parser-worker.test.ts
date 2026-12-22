@@ -11,6 +11,8 @@ import {
   supportsTsxImportWorker,
   type InProcessSummaryParser,
 } from "../../src/sessions/summary-parser-worker-client.js";
+import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
+import { ClaudeOllamaProvider } from "../../src/sdk/providers/claude-ollama.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import type {
@@ -60,6 +62,7 @@ async function writeClaudeSummaryFixture(options: {
   filePath: string;
   message: string;
   assistantText?: string;
+  model?: string;
 }): Promise<void> {
   const now = "2026-06-30T00:00:00.000Z";
   const later = "2026-06-30T00:00:01.000Z";
@@ -80,7 +83,7 @@ async function writeClaudeSummaryFixture(options: {
         parentUuid: "user-1",
         timestamp: later,
         message: {
-          model: "claude-sonnet-4-5",
+          model: options.model ?? "claude-sonnet-4-5",
           content: [
             {
               type: "text",
@@ -811,15 +814,11 @@ describe("summary parser worker harness", () => {
     async () => {
       const sessionId = "reader-worker-session";
       const filePath = join(testDir, `${sessionId}.jsonl`);
-      await writeFile(
+      await writeClaudeSummaryFixture({
         filePath,
-        `${JSON.stringify({
-          type: "user",
-          uuid: "user-1",
-          timestamp: "2026-06-30T00:00:00.000Z",
-          message: { content: "Reader worker parse" },
-        })}\n`,
-      );
+        message: "Reader worker parse",
+        model: "org/shared-model",
+      });
       const events: SummaryParserClientEvent[] = [];
       client = new SummaryParserClient({
         mode: "required",
@@ -835,12 +834,27 @@ describe("summary parser worker harness", () => {
         summaryParserClient: client,
       });
 
-      const summary = await reader.getSessionSummary(
-        sessionId,
-        "worker-project" as UrlProjectId,
-      );
-
-      expect(summary?.title).toBe("Reader worker parse");
+      const previousOllama = ClaudeOllamaProvider.isExplicitlyConfigured()
+        ? ClaudeOllamaProvider.getOllamaUrl()
+        : undefined;
+      ClaudeOllamaProvider.setOllamaUrl(undefined);
+      try {
+        await ClaudeGatewayProvider.configureGateway({
+          url: "https://gateway.example.test",
+        });
+        expect(
+          await reader.getSessionSummary(
+            sessionId,
+            "worker-project" as UrlProjectId,
+          ),
+        ).toMatchObject({
+          title: "Reader worker parse",
+          provider: "claude-gateway",
+        });
+      } finally {
+        ClaudeOllamaProvider.setOllamaUrl(previousOllama);
+        await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+      }
       expect(events).toContainEqual(
         expect.objectContaining({
           event: "summary_parser_worker_result",

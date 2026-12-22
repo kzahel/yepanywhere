@@ -143,6 +143,7 @@ import {
   isClaudeSdkProviderName,
   isCodexProviderName,
   providerResolutionDeps,
+  resolveSessionCloneProvider,
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { messageId } from "./session-message-id.js";
@@ -4970,9 +4971,10 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       return c.json({ error: "Project not found" }, 404);
     }
 
-    // Check provider supports cloning
-    const supportedProviders = ["claude", "codex", "codex-oss"];
-    if (!supportedProviders.includes(project.provider)) {
+    if (
+      !isClaudeSdkProviderName(project.provider) &&
+      !isCodexProviderName(project.provider)
+    ) {
       return c.json(
         { error: `Clone is not supported for ${project.provider} sessions` },
         400,
@@ -5006,8 +5008,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     try {
       // A copy of a router-pinned session must be able to keep its account.
       deps.supervisor.assertRouterBindingInheritable(sessionId);
-      // Get session directory from project
-      let sessionDir = project.sessionDir;
       const sourceIdentity = storedIdentityFor(sessionId);
       const sourceLookup: SessionIdentityLookup = sourceIdentity
         ? { kind: "stored", identity: sourceIdentity }
@@ -5017,7 +5017,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           { error: "Session has no native transcript to clone" },
           409,
         );
-      if (!sessionDir) {
+      if (!project.sessionDir) {
         return c.json({ error: "Session directory not found" }, 500);
       }
 
@@ -5047,16 +5047,12 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       );
       if (sourceIdentity && !originalResolution)
         return c.json({ error: "Session native transcript not found" }, 404);
-      const originalNative =
-        originalResolution?.native ??
-        (await originalResolution?.source.reader.getNativeSessionRef?.(
-          originalResolution.nativeSessionId,
-        ));
-      if (originalNative?.family === "claude")
-        sessionDir = originalNative.storageScope;
       const originalSession = originalResolution?.summary ?? null;
-      let cloneProvider: ProviderName =
-        originalResolution?.source.provider ?? project.provider;
+      let cloneProvider = resolveSessionCloneProvider(
+        originalResolution?.source.provider ?? project.provider,
+        sourceIdentity?.provider ?? originalMetadata?.provider ?? body.provider,
+        originalSession?.provider,
+      );
 
       const originalTitle =
         originalMetadata?.customTitle ?? originalSession?.title;

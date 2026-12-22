@@ -2686,12 +2686,6 @@ export class Supervisor {
         "This provider does not support one-turn effort modifiers",
       );
     }
-    modelSettings = await resolveProviderLaunchModel(
-      activeProvider,
-      modelSettings,
-      Boolean(resumeSessionId),
-    );
-
     const resume = managedLaunch?.runtime
       ? undefined
       : await this.providerResumeAddress(
@@ -2699,6 +2693,13 @@ export class Supervisor {
           projectPath,
           activeProvider,
         );
+    const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
+    if (!retainedOnly && !(resumeSessionId && managedLaunch?.runtime))
+      modelSettings = await resolveProviderLaunchModel(
+        activeProvider,
+        modelSettings,
+        Boolean(resumeSessionId),
+      );
     const managedIdentity = managedLaunch?.identity ?? resume?.identity;
 
     const processHolder: { process: Process | null } = { process: null };
@@ -2810,7 +2811,6 @@ export class Supervisor {
       );
       const agentApiEpoch = this.agentApiEpoch;
       const peerApiEpoch = this.peerApiEpoch;
-      const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
         activeProvider.name,

@@ -407,8 +407,8 @@ export interface StartSessionOptions {
    * server process from the catalog it holds (see
    * `AgentProvider.resolveLaunchGatewayRoute`); `null` binds it to the
    * provider's local path. A provider that honors this uses it for the whole
-   * session rather than re-resolving `model` against a catalog of its own,
-   * which a provider-host worker never reads and a later read can re-key.
+   * session. A worker's catalog can differ from the server's, and a refresh
+   * can re-key a model without changing where a session already runs.
    * Absent means the provider resolves the route itself at launch.
    */
   gatewayRoute?: import("@yep-anywhere/shared").ModelCatalogRoute | null;

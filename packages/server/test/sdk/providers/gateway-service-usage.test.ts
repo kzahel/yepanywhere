@@ -199,4 +199,59 @@ describe("gateway service usage", () => {
     // the configured stop command.
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("keeps the non-default Claude Gateway service open across a model ID collision", async () => {
+    const services = [
+      service({ id: "default", url: "http://127.0.0.1:8002" }),
+      service({
+        serviceCommand: "vllm-serve start",
+        autoStop: true,
+        autoStopAfterSeconds: 300,
+      }),
+    ];
+    await ClaudeGatewayProvider.configureGatewayServices({
+      services,
+      defaultServiceId: "default",
+    });
+    const provider = new ClaudeGatewayProvider({
+      ensureReady: async () => null,
+    });
+    const model = "shared-model";
+    let defaultModels: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        vllmCatalog(url.startsWith(services[0]!.url) ? defaultModels : [model]),
+      ),
+    );
+    await provider.getAvailableModels();
+    const route = await provider.resolveLaunchGatewayRoute(model);
+    expect(route?.serviceId).toBe("vllm");
+    const session = {
+      ...liveProcess("claude-gateway", model, {
+        gatewayServiceId: route?.serviceId,
+      }),
+      state: "in-turn" as const,
+    };
+    const supervisor = supervisorWith([session]);
+
+    defaultModels = [model];
+    expect((await provider.getAvailableModels()).map((row) => row.id)).toEqual([
+      `default::${model}`,
+      `vllm::${model}`,
+    ]);
+    expect(ClaudeGatewayProvider.resolveServiceForModel(model)).toBeUndefined();
+
+    vi.useFakeTimers();
+    const counts = gatewayServiceUsage(supervisor);
+    expect(counts).toEqual(
+      new Map([
+        ["default", 0],
+        ["vllm", 1],
+      ]),
+    );
+    noteGatewayServiceUsage(counts);
+    expect(vi.getTimerCount()).toBe(0);
+    noteGatewayServiceUsage(gatewayServiceUsage(supervisorWith([])));
+    expect(vi.getTimerCount()).toBe(1);
+  });
 });

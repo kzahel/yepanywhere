@@ -41,6 +41,7 @@ async function parseClaudeSummary(
     stats,
     sessionId: request.sessionId,
     projectId: request.projectId,
+    localModelProvider: request.sourceHints?.claude?.localModelProvider,
     resolveContextWindow: (model, provider) =>
       contextWindowFromHints(request, model, provider),
   });

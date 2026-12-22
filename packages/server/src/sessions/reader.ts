@@ -1,3 +1,5 @@
+import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
+import { ClaudeOllamaProvider } from "../sdk/providers/claude-ollama.js";
 import { DurableClaudeSourceIndex } from "./claude-durable-index.js";
 import { ClaudeProjectionChangedError } from "./claude-source-index.js";
 import { TranscriptAppendMismatchError } from "./transcript-ingestion.js";
@@ -121,6 +123,13 @@ interface AgentMeta {
   spawnDepth?: number;
 }
 
+function localModelProvider() {
+  return ClaudeGatewayProvider.isConfigured() &&
+    !ClaudeOllamaProvider.isExplicitlyConfigured()
+    ? "claude-gateway"
+    : "claude-ollama";
+}
+
 /**
  * Claude-specific session reader for Claude Code JSONL files.
  *
@@ -233,6 +242,7 @@ export class ClaudeSessionReader implements ISessionReader {
       sessionId,
       projectId,
       resolveContextWindow: this.resolveContextWindow,
+      localModelProvider: localModelProvider(),
       includeCompactionSafetyMargin:
         options?.contextUsageMode === "manual-compaction",
     });
@@ -261,6 +271,7 @@ export class ClaudeSessionReader implements ISessionReader {
       }
 
       const stats = await stat(filePath);
+      const localProvider = localModelProvider();
       const inProcessParser = () =>
         readClaudeSessionSummary({
           filePath,
@@ -268,6 +279,7 @@ export class ClaudeSessionReader implements ISessionReader {
           sessionId,
           projectId,
           resolveContextWindow: this.resolveContextWindow,
+          localModelProvider: localProvider,
           includeCompactionSafetyMargin:
             options?.contextUsageMode === "manual-compaction",
         });
@@ -292,7 +304,7 @@ export class ClaudeSessionReader implements ISessionReader {
           mtimeIso: stats.mtime.toISOString(),
         },
         sourceHints: {
-          claude: { sessionDir: dir },
+          claude: { sessionDir: dir, localModelProvider: localProvider },
         },
       };
       const result = await this.getSummaryParserClient().parse(

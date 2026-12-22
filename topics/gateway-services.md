@@ -104,16 +104,13 @@ editor, so late metadata cannot replace an editor while input is underway.
   a unique, same-user listener that is never YA or one of its ancestors.
 - `autoStop` schedules that stop request once no live session uses the service,
   after the entry's idle delay; any later use cancels it. Use counts live
-  processes from both providers that reach these endpoints, so a CodexOSS
-  session holds its endpoint open exactly as a Claude Gateway one does. A
-  CodexOSS session counts against the endpoint its launch was bound to (see
-  § Catalogs and model identity), which no later catalog read or server reload
-  changes; a Claude Gateway session, and a CodexOSS process that carries no
-  binding, counts against the service its launch model resolves to now. The
-  two differ where a model resolves to nothing: a Claude Gateway session is
-  attributed to the default service, since it must be using some service,
-  while a CodexOSS session launched against the local provider holds no
-  service open at all.
+  processes from Claude Gateway and CodexOSS. A launch-bound session counts
+  against its recorded service even when a second endpoint advertises the same
+  model and the catalog qualifies both IDs. A worker reattach keeps the same
+  service binding. For older processes without a binding, usage follows the
+  current route for the launch model. An unresolved Claude Gateway process
+  counts toward the default service. An unresolved CodexOSS process can be
+  using its local provider and contributes no gateway usage.
 - Each service owns its own launcher: reconfiguring or removing one never
   disturbs another's process, and a removed entry's child and pending stop
   check are torn down with it.
@@ -145,23 +142,24 @@ editor, so late metadata cannot replace an editor while input is underway.
 - A bare id two Claude Gateway services both advertise names no route, so
   launching it is refused before any effect, with a message listing the
   qualified ids to choose from. It is never sent to the default service. A new
-  launch is checked against a fresh catalog read. A resume is checked against
-  the catalog the server already holds, and is otherwise exempt from the
-  catalog check, so a down endpoint cannot strand a session. Over v0 the
-  refusal is a `failed` receipt with code `startup-unavailable`, not
-  `launch_uncertain`.
-- A Claude Gateway session reads its endpoint once, when it spawns. Switching
-  to a model on the same service applies live; switching to a model on another
-  service restarts the session on that service.
+  launch is checked against a fresh catalog read. A cold Claude Gateway resume
+  uses a known route and checks already-listening services when the model is
+  unknown. Cold resume can still use the default service when the catalog is
+  unavailable. Over v0 an ambiguous selection gives a `failed` receipt with code
+  `startup-unavailable`. A retained worker reattaches using its existing binding.
+- The server resolves the Claude Gateway service and upstream model before
+  starting the session. The worker uses that route for the endpoint, launch
+  settings, and model name even if its catalog differs. Switching to a model
+  on the same service applies live. Switching services restarts the session.
+- A **Same as main** side-session recap uses the Claude Gateway session's YA
+  model selection. A selection like `service-b::org/model` routes the recap
+  to service B even when both services report `org/model` in their replies.
 - A CodexOSS session is bound to one endpoint when it launches, because each of
-  its turns is a separate `codex exec`. The server process resolves the model
-  against the catalog it holds, reading that catalog first when the model is
-  not in it (nothing has read it yet after a server restart), and every turn
-  uses the result — under the provider host too, whose worker reads no catalog
-  and is handed the endpoint with the launch. A model no endpoint serves is
-  bound to the local provider. When the bound endpoint is later removed or
-  stops offering CodexOSS, the next turn fails with an error naming it rather
-  than moving to the local provider.
+  its turns is a separate `codex exec`. The server resolves the model against
+  its catalog, reading it first when the model is unknown. The worker receives
+  the resulting route and uses it for every turn. Models absent from all
+  configured endpoints use the local provider. When the bound endpoint is
+  removed or stops offering CodexOSS, the next turn fails with an error naming it.
 - A catalog read may start only the default service. A non-default service that
   is not already listening contributes nothing until one of its models is
   selected, and that selection is what authorizes its start.
@@ -170,6 +168,18 @@ editor, so late metadata cannot replace an editor while input is underway.
   successful read publishes a change.
 - `maxModels` truncates one service's contribution in catalog order, defaulting
   to 100.
+
+### Disk history and cloning
+
+- Stored YA provider identity takes precedence over transcript inference. For
+  unbound Claude transcripts, a model without a `claude-` prefix is inferred as
+  Claude Gateway when Gateway is configured and Ollama has no explicit URL.
+  With an explicit Ollama URL or no Gateway service, the legacy Ollama
+  inference applies.
+- The legacy project session clone route accepts Claude Gateway and Claude
+  Ollama transcripts. A Gateway clone uses the new session ID in its copied
+  Claude transcript, preserves message IDs, and carries the source launch model
+  for cold resume. Pi copies use the native Pi fork path.
 
 ### Declared sizes and backend identity
 

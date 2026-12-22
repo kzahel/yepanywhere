@@ -28,6 +28,7 @@ export interface SummaryParserContextWindowHints {
 export interface SummaryParserWorkerSourceHints {
   claude?: {
     sessionDir?: string;
+    localModelProvider?: "claude-gateway" | "claude-ollama";
   };
   codex?: {
     sessionsDir?: string;

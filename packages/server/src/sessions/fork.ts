@@ -54,7 +54,7 @@ export interface CloneResult {
  * - DAG structure (uuid/parentUuid relationships)
  * - Tool use history
  *
- * The only change is the session_id field (when present) is updated to the new ID.
+ * The clone rewrites the transcript session ID and preserves message IDs.
  *
  * Neither file is opened through a symbolic link, and the clone never
  * replaces an existing file: a sandboxed session's directory is writable by
@@ -93,17 +93,14 @@ export async function cloneClaudeSession(
   const targetId = newSessionId ?? randomUUID();
   assertCloneSessionId(targetId);
 
-  // Transform each line: update session_id if present
   let copiedEntries = 0;
   let copyBoundary: ClaudeCopyBoundary | undefined;
   const transformedLines = lines.map((line) => {
     try {
       const entry = JSON.parse(line) as Record<string, unknown>;
 
-      // Update session_id if present (some entries have it, some don't)
-      if ("session_id" in entry) {
-        entry.session_id = targetId;
-      }
+      if ("session_id" in entry) entry.session_id = targetId;
+      if (entry.sessionId === sourceSessionId) entry.sessionId = targetId;
 
       const tip = captureClaudeCopyBoundary([entry]);
       if (tip)

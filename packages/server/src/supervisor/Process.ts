@@ -1,3 +1,4 @@
+import { resolveRecapSideModel } from "./recap-side-model.js";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
   buildNonHumanUserTurn,
@@ -50,7 +51,6 @@ import {
   DEFAULT_RECAP_AFTER_SECONDS,
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   HELPER_SIDE_MODEL_CHEAPEST,
-  HELPER_SIDE_MODEL_SAME_AS_MAIN,
   clampPatientPatienceSeconds,
   hasInvocationCandidate,
   isClaudeProviderName,
@@ -3244,13 +3244,7 @@ export class Process {
   }
 
   private resolveHelperSideModel(): string | undefined {
-    if (this._helperSideModel === HELPER_SIDE_MODEL_CHEAPEST) {
-      return HELPER_SIDE_MODEL_CHEAPEST;
-    }
-    if (this._helperSideModel === HELPER_SIDE_MODEL_SAME_AS_MAIN) {
-      return this.resolvedModel;
-    }
-    return this._helperSideModel || undefined;
+    return resolveRecapSideModel(this._helperSideModel, this);
   }
 
   /**

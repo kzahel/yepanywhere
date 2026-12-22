@@ -2,8 +2,7 @@
 
 Topic: pi-provider, gateway-services
 
-Status: in progress (2026-12-22). Phase 1 (Slices 1–5) is implemented; Phase 2
-has not started.
+Status: in progress (2026-12-22). Slices 1–6 are implemented.
 
 Parent contracts:
 - [`topics/pi-provider.md`](../../topics/pi-provider.md)
@@ -50,8 +49,8 @@ the local vLLM hosts on a local dev host:
   - [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md) (Pi Bash error branch)
   - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID; closed by Slice 5)
   - `gaps/pi-executable-leaks-into-hermetic-tests.md`
-  - [`gaps/claude-gateway-same-as-main-recap-uses-reported-model.md`](../../gaps/claude-gateway-same-as-main-recap-uses-reported-model.md)
-  - [`gaps/auto-stop-loses-a-session-whose-model-id-recollides.md`](../../gaps/auto-stop-loses-a-session-whose-model-id-recollides.md)
+  - `gaps/claude-gateway-same-as-main-recap-uses-reported-model.md` (closed by Slice 6)
+  - `gaps/auto-stop-loses-a-session-whose-model-id-recollides.md` (closed by Slice 6)
   - [`gaps/tool-display-native-provider-coverage.md`](../../gaps/tool-display-native-provider-coverage.md) (non-shell Codex-OSS & Pi coverage)
 - **Additional defects found during the 2026-12-22 rollout audit:**
   - `piModelExport.ts` omits `thinkingLevelMap` (supported by Pi 1.10.0 and
@@ -336,11 +335,12 @@ auto-stop, catalog discovery, and cloning.
   into the worker so model-ID re-collision cannot misattribute live sessions and
   auto-stop an active endpoint mid-turn.
 - **Fix disk provider classification (`sessions/claude-summary.ts`, `routes/sessions.ts`):**
-  avoid mislabeling `claude-gateway` sessions as `claude-ollama` on disk when
-  gateway services are configured (or match against configured gateway models),
-  and ensure `POST .../clone` allows `claude-gateway` (and `pi` if appropriate).
-- **Closes:** [`gaps/claude-gateway-same-as-main-recap-uses-reported-model.md`](../../gaps/claude-gateway-same-as-main-recap-uses-reported-model.md),
-  [`gaps/auto-stop-loses-a-session-whose-model-id-recollides.md`](../../gaps/auto-stop-loses-a-session-whose-model-id-recollides.md).
+  infer `claude-gateway` for unbound non-Claude models when Gateway is
+  configured and Ollama has no explicit URL. The legacy `POST .../clone`
+  route supports the Claude-family JSONL format, including Gateway and Ollama.
+  Pi uses its native fork path.
+- **Closes:** `gaps/claude-gateway-same-as-main-recap-uses-reported-model.md`,
+  `gaps/auto-stop-loses-a-session-whose-model-id-recollides.md`.
 - **Contract update:** [`topics/gateway-services.md`](../../topics/gateway-services.md).
 
 ### 7 — Codex-OSS rollout validation and local-model reasoning reload parity *(requires Codex approval)*

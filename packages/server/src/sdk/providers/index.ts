@@ -233,9 +233,10 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
               ...options,
               ...(hostedNativeOwner ? { hostedNativeOwner } : {}),
               launchModel: target.resolveLaunchModel?.(options.model),
-              // The worker holds no catalog, so the endpoint is decided here,
-              // from the one this process reads for the model picker.
+              // Bind the endpoint from the catalog this process presents to the picker.
               ...(target.resolveLaunchGatewayRoute &&
+              !options.retainedRuntimeOnly &&
+              !(options.resumeSessionId && options.creationRuntime) &&
               options.gatewayRoute === undefined
                 ? {
                     gatewayRoute: await target.resolveLaunchGatewayRoute(

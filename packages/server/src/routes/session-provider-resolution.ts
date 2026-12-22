@@ -60,6 +60,18 @@ export function isCodexProviderName(
   return provider === "codex" || provider === "codex-oss";
 }
 
+export function resolveSessionCloneProvider(
+  source: ProviderName,
+  selected: ProviderName | undefined,
+  inferred: ProviderName | undefined,
+): ProviderName {
+  if (!isClaudeProviderName(source)) return source;
+  if (isClaudeProviderName(selected)) return selected;
+  return source === "claude" && inferred === "claude-gateway"
+    ? inferred
+    : source;
+}
+
 export function providerResolutionDeps(
   deps: SessionProviderResolutionDeps,
 ): ProviderResolutionDeps {

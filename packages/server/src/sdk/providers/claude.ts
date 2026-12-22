@@ -19,6 +19,7 @@ import { extractPromptCacheRefreshUsage } from "./claude-prompt-cache-usage.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
   type ClaudeBootLaunch,
+  type GatewayRoute,
   claudeRouterSettings,
   claudeSessionToolOptions,
   claudeSettingSources,
@@ -893,32 +894,36 @@ export class ClaudeProvider implements AgentProvider {
         };
   }
 
-  protected getEnv(_model?: string): Record<string, string | undefined> {
+  protected getEnv(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): Record<string, string | undefined> {
     return {
       ...filterEnvForChildProcess(),
       ...this.getSubagentDepthEnvironment(),
     };
   }
 
-  /**
-   * Supplementary flag-layer settings for this Claude launch. These merge over
-   * user/project/local settings without replacing the lower layers.
-   */
-  protected getSettings(_model?: string): Settings | undefined {
+  /** Supplementary settings layered over user, project and local settings. */
+  protected getSettings(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): Settings | undefined {
     return undefined;
   }
 
-  /**
-   * The model id Claude Code itself is handed (`--model`, `setModel`). A
-   * subclass may route by a YA id its endpoint does not know; `getEnv` and
-   * `getSettings` keep receiving the YA id.
-   */
-  protected modelForClaudeCode(model?: string): string | undefined {
+  /** Claude Code's model id can differ from the YA id used for routing. */
+  protected modelForClaudeCode(
+    model?: string,
+    _route?: GatewayRoute,
+  ): string | undefined {
     return normalizeClaudeLaunchModel(model);
   }
 
-  /** Built-in tools removed from this Claude launch before model context. */
-  protected getDisallowedTools(_model?: string): string[] | undefined {
+  protected getDisallowedTools(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): string[] | undefined {
     return undefined;
   }
 
@@ -935,8 +940,8 @@ export class ClaudeProvider implements AgentProvider {
     sandbox: SessionSandboxRuntime | undefined,
   ): ReturnType<typeof claudeSessionToolOptions> {
     return claudeSessionToolOptions(
-      this.getSettings(launch.model),
-      this.getDisallowedTools(launch.model),
+      this.getSettings(launch.model, launch.gatewayRoute),
+      this.getDisallowedTools(launch.model, launch.gatewayRoute),
       sandbox,
       launch.bootInstructions,
     );
@@ -1420,6 +1425,7 @@ export class ClaudeProvider implements AgentProvider {
     sessionId: string;
     cwd: string;
     model?: string;
+    gatewayRoute?: GatewayRoute;
     thinking?: StartSessionOptions["thinking"];
     effort?: StartSessionOptions["effort"];
     globalInstructions?: string;
@@ -1479,7 +1485,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           maxTurns: 1,
           maxBudgetUsd: CLAUDE_PROMPT_CACHE_KEEPALIVE_MAX_BUDGET_USD,
-          model: this.modelForClaudeCode(options.model),
+          model: this.modelForClaudeCode(options.model, options.gatewayRoute),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
@@ -1603,9 +1609,6 @@ export class ClaudeProvider implements AgentProvider {
     }
   }
 
-  /**
-   * Start a new Claude session.
-   */
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
     return startAgentSelfSession(this.name, options, (resolved) =>
       this.startSessionInternal(resolved),
@@ -1625,7 +1628,7 @@ export class ClaudeProvider implements AgentProvider {
       options.launchCompactPercentOverride,
     );
     const baseClaudeEnv = {
-      ...this.getEnv(options.model),
+      ...this.getEnv(options.model, options.gatewayRoute),
       ...options.agentEnvironment,
       // The Supervisor never mints one for a sandboxed or remote launch;
       // refusing here too keeps the token out if that ever changes.
@@ -1919,18 +1922,16 @@ export class ClaudeProvider implements AgentProvider {
           promptSuggestions: providerSessionOptions.sdk.promptSuggestions,
           agentProgressSummaries:
             providerSessionOptions.sdk.agentProgressSummaries,
-          // Model, thinking, and effort options
-          model: this.modelForClaudeCode(options.model),
+          model: this.modelForClaudeCode(options.model, options.gatewayRoute),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable,
-          // Filter env to exclude npm_*, yep-anywhere specific, and other irrelevant vars
           env: claudeEnv,
           ...this.getSessionToolOptions(options, sessionSandbox),
           ...(options.routerLaunch
             ? {
                 settings: claudeRouterSettings(
-                  this.getSettings(options.model),
+                  this.getSettings(options.model, options.gatewayRoute),
                   options.routerLaunch,
                   claudeEnv.ANTHROPIC_CUSTOM_HEADERS,
                   options.bootInstructions,
@@ -2070,9 +2071,8 @@ export class ClaudeProvider implements AgentProvider {
         this.refreshPromptCache({
           sessionId: options.nativeResumeSource?.native.id ?? sessionId,
           cwd: effectiveCwd,
-          // The YA id: the keepalive resolves Claude's id itself and routes
-          // its settings by this one.
           model: options.model,
+          gatewayRoute: options.gatewayRoute,
           thinking: options.thinking,
           effort: options.effort,
           globalInstructions: options.globalInstructions,

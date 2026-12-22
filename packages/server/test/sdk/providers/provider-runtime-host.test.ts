@@ -1,3 +1,6 @@
+import { legacyGatewayServiceEntry } from "@yep-anywhere/shared";
+import { ClaudeGatewayProvider } from "../../../src/sdk/providers/claude-gateway.js";
+import { getProvider } from "../../../src/sdk/providers/index.js";
 import { SessionMetadataService } from "../../../src/metadata/SessionMetadataService.js";
 import { Supervisor } from "../../../src/supervisor/Supervisor.js";
 import {
@@ -2874,7 +2877,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   }, 20_000);
 
-  it("reattaches the AgentSession proxy to the same worker", async () => {
+  it("reattaches the Claude Gateway proxy to the same worker and service", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
@@ -2892,39 +2895,62 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     process.env.YEP_SERVER_GENERATION = "one";
     expect(await initializeProviderRuntimeHost()).toBe(true);
 
-    const first = await startHostedProviderSession(
-      "claude",
-      {
-        cwd: runtimeRoot,
-        gatewayRoute: { serviceId: "vllm", modelId: "deepseek-v4-flash" },
-      },
-      {},
+    const model = "shared-model";
+    const services = ["default", "vllm"].map((id) => ({
+      ...legacyGatewayServiceEntry(`https://${id}.example.test`),
+      id,
+      effortLevels: ["low" as const],
+    }));
+    let defaultAdvertisesModel = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json({
+          data:
+            url.startsWith(services[1]!.url) || defaultAdvertisesModel
+              ? [{ id: model }]
+              : [],
+        }),
+      ),
     );
-    expect(first.gatewayServiceId).toBe("vllm");
-    const firstEvent = await first.iterator.next();
-    expect(firstEvent.value?.session_id).toBe("fake-session-1");
-    expect(first.initializedSessionId).toBeUndefined();
-    expect(first.getRuntimeUnviewedSince?.()).toBeInstanceOf(Date);
-    await first.setRuntimeViewerPresence?.(true);
-    expect(first.getRuntimeUnviewedSince?.()).toBeUndefined();
-    await first.setRuntimeViewerPresence?.(false);
-    const unviewedSince = first.getRuntimeUnviewedSince?.()?.toISOString();
-    expect(unviewedSince).toBeDefined();
-    const waitingForMore = first.iterator.next();
-    await first.publishAgentctlSessionId?.("canonical-session");
-    await first.detachForServerReload?.();
-    await expect(waitingForMore).resolves.toEqual({
-      done: true,
-      value: undefined,
-    });
+    await ClaudeGatewayProvider.configureGatewayServices({ services });
+    const provider = getProvider("claude-gateway")!;
+    try {
+      const first = await provider.startSession({ cwd: runtimeRoot, model });
+      expect(first.gatewayServiceId).toBe("vllm");
+      const firstEvent = await first.iterator.next();
+      expect(firstEvent.value).toMatchObject({
+        session_id: "fake-session-1",
+        gatewayRoute: { serviceId: "vllm", modelId: model },
+      });
+      expect(first.initializedSessionId).toBeUndefined();
+      expect(first.getRuntimeUnviewedSince?.()).toBeInstanceOf(Date);
+      await first.setRuntimeViewerPresence?.(true);
+      expect(first.getRuntimeUnviewedSince?.()).toBeUndefined();
+      await first.setRuntimeViewerPresence?.(false);
+      const unviewedSince = first.getRuntimeUnviewedSince?.()?.toISOString();
+      expect(unviewedSince).toBeDefined();
+      const waitingForMore = first.iterator.next();
+      await first.publishAgentctlSessionId?.("canonical-session");
+      await first.detachForServerReload?.();
+      await expect(waitingForMore).resolves.toEqual({
+        done: true,
+        value: undefined,
+      });
 
-    closeProviderRuntimeHostRegistration();
-    process.env.YEP_SERVER_GENERATION = "two";
-    expect(await initializeProviderRuntimeHost()).toBe(true);
-    const second = await startHostedProviderSession(
-      "claude",
-      {
+      closeProviderRuntimeHostRegistration();
+      process.env.YEP_SERVER_GENERATION = "two";
+      expect(await initializeProviderRuntimeHost()).toBe(true);
+      defaultAdvertisesModel = true;
+      await provider.getAvailableModels();
+      expect(ClaudeGatewayProvider.qualifiedIdsForBareModel(model)).toEqual([
+        `default::${model}`,
+        `vllm::${model}`,
+      ]);
+      const second = await provider.startSession({
         cwd: runtimeRoot,
+        model,
+        retainedRuntimeOnly: true,
         resumeSessionId: "canonical-session",
         getSessionChildEnv: () => ({
           AGENT_SERVER_URL: "http://127.0.0.1/",
@@ -2934,41 +2960,44 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           PLANNOTATOR_PORT: "19432",
           AGENT_VHOST_ENV_NAMES: '["PLANNOTATOR_PORT"]',
         }),
-      },
-      {},
-    );
-    // The retained worker acknowledged the first generation's init, so the
-    // reattached proxy reports provider identity without a replayed init.
-    expect(second.initializedSessionId).toBe("canonical-session");
-    // The replacement server resolved no endpoint of its own for this resume;
-    // the worker is still bound to the one it launched against.
-    expect(second.gatewayServiceId).toBe("vllm");
-    const secondEvent = await second.iterator.next();
-    expect(secondEvent.value?.session_id).toBe("fake-session-2");
-    const environmentEvent = await second.iterator.next();
-    expect(environmentEvent.value).toMatchObject({
-      status: "browser-debug-environment-published",
-      browserDebugEnvironment: {
-        AGENT_SERVER_URL: "http://127.0.0.1/",
-        YEP_BROWSER_DEBUG_AGENT_URL: "http://127.0.0.1/browser-debug/v1",
-        YEP_BROWSER_DEBUG_CALLER_TOKEN: "second-boot-token",
-      },
-    });
-    expect(environmentEvent.value).toHaveProperty(
-      "browserDebugEnvironment.PLANNOTATOR_PORT",
-      "19432",
-    );
-    expect(environmentEvent.value).not.toHaveProperty(
-      "browserDebugEnvironment.UNRELATED_SECRET",
-    );
-    expect(second.getRuntimeUnviewedSince?.()?.toISOString()).toBe(
-      unviewedSince,
-    );
-    expect(host.runtimes.size).toBe(1);
+      });
+      // The retained worker acknowledged the first generation's init, so the
+      // reattached proxy reports provider identity without a replayed init.
+      expect(second.initializedSessionId).toBe("canonical-session");
+      // The replacement server resolved no endpoint of its own for this resume;
+      // the worker is still bound to the one it launched against.
+      expect(second.gatewayServiceId).toBe("vllm");
+      expect(second.pid).toBe(first.pid);
+      const secondEvent = await second.iterator.next();
+      expect(secondEvent.value?.session_id).toBe("fake-session-2");
+      const environmentEvent = await second.iterator.next();
+      expect(environmentEvent.value).toMatchObject({
+        status: "browser-debug-environment-published",
+        browserDebugEnvironment: {
+          AGENT_SERVER_URL: "http://127.0.0.1/",
+          YEP_BROWSER_DEBUG_AGENT_URL: "http://127.0.0.1/browser-debug/v1",
+          YEP_BROWSER_DEBUG_CALLER_TOKEN: "second-boot-token",
+        },
+      });
+      expect(environmentEvent.value).toHaveProperty(
+        "browserDebugEnvironment.PLANNOTATOR_PORT",
+        "19432",
+      );
+      expect(environmentEvent.value).not.toHaveProperty(
+        "browserDebugEnvironment.UNRELATED_SECRET",
+      );
+      expect(second.getRuntimeUnviewedSince?.()?.toISOString()).toBe(
+        unviewedSince,
+      );
+      expect(host.runtimes.size).toBe(1);
 
-    await second.abort();
-    await waitUntil(() => host.runtimes.size === 0);
-    await host.shutdown("proxy test complete");
+      await second.abort();
+      await waitUntil(() => host.runtimes.size === 0);
+    } finally {
+      await host.shutdown("proxy test complete");
+      await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps a bound native continuation fenced across controller loss and recent recipes", async () => {
