@@ -811,7 +811,9 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(existsSync(join(runtimeRoot, "host.json"))).toBe(false);
   });
 
-  // The whole test allows 20s; child publication still has a separate 10s
+  // Starting a real host loads and hashes its source graph. On 67 Intel macOS
+  // CI runs through 2026-12-22 this case took up to 15.7s of its former 20s,
+  // so the whole case allows 45s; child publication still has a separate 10s
   // bound. CI36630063508 reached it without child diagnostics. Report a crash
   // immediately with its output so cold identity-probe failures are actionable.
   it("publishes one private stable descriptor for a foreground host", async () => {
@@ -937,7 +939,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(existsSync(paths.controlSocketPath)).toBe(false);
     expect(existsSync(paths.tokenPath)).toBe(false);
     expect(existsSync(paths.lockPath)).toBe(false);
-  }, 20_000);
+  }, 45_000);
 
   it("consumes only fresh private recent-runtime recovery state", async () => {
     const runtimeRoot = await mkdtemp(
@@ -1289,6 +1291,10 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   }, 15_000);
 
+  // Two host starts take most of this case: 3.7-13.6s on 66 passing Intel
+  // macOS CI runs, and past the former 15s limit in 51024464171. Allow 3x that
+  // limit. Each wait has its own deadline of 10s or less, so a stuck step
+  // still fails first and names itself.
   it("lazily resumes a cleanly stopped runtime for a later turn", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-restart-"),
@@ -1425,7 +1431,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
-  }, 15_000);
+  }, 45_000);
 
   it("does not report acceptance before its recovery receipt is durable", async () => {
     const runtimeRoot = await mkdtemp(
