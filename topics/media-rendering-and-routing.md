@@ -1018,6 +1018,51 @@ Implemented in `lib/vectorImageSizing.ts` (classification),
 `LocalMediaModal.module.css` (inline frame), and `ImageViewer.tsx` +
 `ImageViewer.module.css` (viewer fit).
 
+## Image thumbnails
+
+Thumbnails are core server infrastructure. One `MediaThumbnailService` renders
+and caches them for the image routes below and for the
+[indexed media gallery](#indexed-media-gallery), whether or not the gallery is
+enabled.
+
+A GET with `?w=<pixels>` on one of these routes returns a WebP no wider than
+the requested bucket (240, 360, 480 or 720 pixels), never enlarged:
+
+| Route | Thumbnail identity | `Cache-Control` |
+|-------|--------------------|-----------------|
+| `/api/local-image`, `/api/sessions/:sid/local-image` | Physical path and file stat | `private, no-cache` |
+| `/api/projects/:id/sessions/:sid/media/:mediaId` | Project, session and handle | `private, max-age=86400` |
+| `/api/projects/:id/sessions/:sid/upload/:filename` | Physical path and file stat | `private, max-age=86400` |
+
+- **Marking.** A generated thumbnail carries `X-Yep-Thumbnail: 1`, which the
+  relay forwards, and a strong `ETag`. A matching `If-None-Match` answers 304
+  without rendering, even after the server evicted the thumbnail.
+- **Fallback.** The route serves its ordinary original, without that header,
+  for SVG, GIF, animated WebP and PNG, video and audio, images over 24 MiB,
+  failed conversions, a full render queue, and an absent or malformed `w`.
+  `rendezOriginal=1` is never resized. Servers that predate `?w=` ignore it,
+  so clients send it without a capability check and read the header.
+- **Authorization.** Each route authorizes the request exactly as it does for
+  the original before looking for a thumbnail. The path allow-set, session
+  scope, and active-content headers are unchanged. A tool-result handle's key
+  includes its project and session, so another session's URL cannot reach it.
+- **Lifetime.** A cached tool-result thumbnail is found without reading the
+  store, so it can outlive a transient original that then returns 404.
+
+At most two thumbnails render at once. Up to 16 more wait in arrival order.
+Requests for the same thumbnail share one render. A request that aborts while
+waiting leaves the queue immediately, before its original is read. A render
+continues while any request still wants it. Once every request has aborted, a
+conversion that has not started is skipped and a finished one is not cached.
+
+Finished thumbnails use a disk LRU under `<data-dir>/cache/media-thumbs/`,
+with a default limit of 256 MiB. `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the
+limit in bytes, with zero disabling disk retention. Cache hits do not wait for
+cache writes, and a hit refreshes the file's modification time, which orders
+the LRU after a restart, at most once an hour. Clearing the cache also keeps
+renders admitted earlier, including queued ones, from being cached; their
+requests still receive the thumbnail.
+
 ## Indexed media gallery
 
 The `media-gallery` server capability covers three authenticated routes.
@@ -1068,41 +1113,24 @@ default. When `mediaGallery.videoThumbnails` is opted in and `ffmpeg` is
 detected on the server, video thumbnail requests extract a single bounded
 frame (`-protocol_whitelist file`, `-threads 1`, 5 s timeout) and convert it
 to WebP through the same disk cache; missing `ffmpeg` or extraction failures
-return 204 rather than raw video bytes. Images use width buckets of 240, 360
-and 480 pixels. Successful WebP renders use a disk LRU under
-`<data-dir>/cache/media-thumbs/`, with a default limit of 256 MiB.
-`YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the limit in bytes, with zero disabling
-disk retention. Thumbnail responses use a private one-day cache with ETag
-revalidation. `GET /api/media/:id/content` serves the original representation.
+return 204 rather than raw video bytes. Images follow the width buckets,
+render queue, cache, marking and fallback rules of
+[image thumbnails](#image-thumbnails). Thumbnail responses use a private
+one-day cache with ETag revalidation. `GET /api/media/:id/content` serves the
+original representation.
 
-At most two thumbnails render at once. Up to 16 more wait in arrival order,
-so a cold gallery page receives thumbnails rather than originals. Requests
-for the same thumbnail share one render. A request that aborts while waiting
-leaves the queue immediately. Media stored inline in a transcript is read and
-decoded only once its render starts, or when it is served as the original. A
-render continues while any request still wants it. Once every request has
-aborted, a conversion that has not started is skipped and a finished one is
-not cached. Clearing the cache also keeps renders admitted earlier, including
-queued ones, from being cached; their requests still receive the thumbnail.
-
-A generated thumbnail, for an image or a video, carries `X-Yep-Thumbnail: 1`,
-which the relay forwards. GIF, SVG, images over 24 MiB, failed conversions and
-a full queue return the original image without that header, with the existing
-active-content safeguards.
-
-Finished thumbnails for inline transcript media and tool-result handles are
-found by content hash or handle after authorization, before the transcript or
-stored original is read. They can therefore outlive the original in the
-cache, while `/content` returns 404. Handle lookups are scoped to the item's
-project and session. Cache hits do not wait for cache writes, and a hit
-refreshes the file's modification time, which orders the LRU after a restart,
-at most once an hour.
+Media stored inline in a transcript is read and decoded only once its render
+starts, or when it is served as the original. Its finished thumbnails, and
+those of tool-result handles, are found by content hash or handle after
+authorization, before the transcript or stored original is read. They can
+therefore outlive the original in the cache, while `/content` returns 404.
 
 Superuser maintenance routes `GET /api/media/status` (lazy `ffmpeg` detection
 and index/thumbnail cache stats) and `DELETE /api/media/cache` (abort active
 backfill and clear `media_index_items`, `media_index_checkpoints`, and
-`<data-dir>/cache/media-thumbs/`) remain reachable even while the gallery is
-disabled, and refuse limited users with HTTP 403.
+`<data-dir>/cache/media-thumbs/`) cover every thumbnail the server caches, not
+only the gallery's. They remain reachable even while the gallery is disabled,
+and refuse limited users with HTTP 403.
 
 ### Gallery views and browser thumbnails
 

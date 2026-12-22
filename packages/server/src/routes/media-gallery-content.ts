@@ -9,12 +9,17 @@ import {
   sha256,
 } from "../media/media-index-extraction.js";
 import {
-  galleryThumbnailWidth,
   MEDIA_THUMB_CACHE_CONTROL,
   type MediaThumbnail,
   type MediaThumbnailService,
   supportsThumbnail,
 } from "../media/MediaThumbnailService.js";
+import {
+  fileThumbnailValidator,
+  handleThumbnailValidator,
+  MAX_THUMB_INPUT_BYTES,
+  thumbnailResponse,
+} from "../media/serveImageThumbnail.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -39,8 +44,6 @@ import {
 } from "./mutable-file-cache.js";
 import type { SessionPathScopeResolver } from "./session-path-scope.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
-
-const MAX_THUMB_INPUT_BYTES = 24 * 1024 * 1024;
 
 export interface MediaGalleryContentDeps {
   thumbnails: MediaThumbnailService;
@@ -72,10 +75,7 @@ async function openOriginal(
     file,
     path,
     mimeType,
-    validator: JSON.stringify([
-      path,
-      createMutableFileCacheMetadata(file.stats).etag,
-    ]),
+    validator: fileThumbnailValidator(path, file.stats),
   };
 }
 
@@ -136,13 +136,9 @@ async function openAttachment(
   }
 }
 
-/**
- * Tool-result handles name immutable bytes. The store checks which session owns
- * a handle, so the key carries that session for lookups that skip the store.
- */
 function handleValidator(item: MediaIndexItem): string | undefined {
   return item.mediaId
-    ? JSON.stringify(["handle", item.projectId, item.sessionId, item.mediaId])
+    ? handleThumbnailValidator(item.projectId, item.sessionId, item.mediaId)
     : undefined;
 }
 
@@ -156,9 +152,7 @@ async function cachedThumbnail(
     handleValidator(item),
     item.sourceLocator?.inline?.contentHash,
   ]) {
-    const cached =
-      validator &&
-      (await thumbnails.getCached(validator, width, item.mimeType));
+    const cached = validator && (await thumbnails.getCached(validator, width));
     if (cached) return cached;
   }
 }
@@ -244,25 +238,6 @@ function responseMetadata(etag: string) {
   return { etag, lastModified: "", modifiedAtSeconds: Number.NaN };
 }
 
-function thumbnailResponse(c: Context, thumbnail: MediaThumbnail): Response {
-  const metadata = responseMetadata(thumbnail.etag);
-  const headers = createUntrustedFileResponseHeaders({
-    contentType: "image/webp",
-    filePath: "thumbnail.webp",
-    baseHeaders: {
-      ...mutableFileCacheHeaders(metadata),
-      "Cache-Control": MEDIA_THUMB_CACHE_CONTROL,
-      "Content-Length": String(thumbnail.bytes.length),
-      // Lets clients tell a resized thumbnail from a fallback original.
-      "X-Yep-Thumbnail": "1",
-    },
-  });
-  headers.delete("Last-Modified");
-  if (isMutableFileNotModified(c.req.raw.headers, metadata))
-    return createNotModifiedResponse(headers);
-  return new Response(new Uint8Array(thumbnail.bytes), { headers });
-}
-
 export async function serveMediaGalleryItem(
   c: Context,
   item: MediaIndexItem,
@@ -272,7 +247,7 @@ export async function serveMediaGalleryItem(
   const allowVideoThumb = deps.videoThumbnailsEnabled?.() === true;
   if (thumbnail && item.mediaKind === "video" && !allowVideoThumb)
     return c.body(null, 204);
-  const width = galleryThumbnailWidth(c.req.query("w"));
+  const width = Number(c.req.query("w") ?? 360);
   const { signal } = c.req.raw;
   if (thumbnail && item.mediaKind === "image") {
     const cached = await cachedThumbnail(item, width, deps.thumbnails);

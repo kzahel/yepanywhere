@@ -1054,6 +1054,7 @@ async function startServer() {
     authorizeSubscription,
     activityEventForIdentity,
     artifactServer,
+    mediaThumbnails,
     conversationSubscriptions,
     focusedSessionWatchManager,
     safeRestartService,
@@ -1251,14 +1252,14 @@ async function startServer() {
     },
   });
 
-  // Add upload routes with WebSocket support
-  // These must be added BEFORE the frontend proxy catch-all
+  // Upload routes must be mounted before the frontend proxy catch-all.
   const uploadRoutes = createUploadRoutes({
     scanner,
     upgradeWebSocket,
     maxUploadSizeBytes: config.maxUploadSizeBytes,
     attachmentStagingService,
     storagePolicy: projectStoragePolicy,
+    thumbnails: mediaThumbnails,
   });
   app.route("/api", uploadRoutes);
   markStartup("upload routes mounted");
@@ -1279,8 +1280,7 @@ async function startServer() {
   );
   markStartup("speech routes mounted");
 
-  // Add WebSocket relay route for Phase 2b/2c/2d
-  // This allows clients to make HTTP-like requests, subscriptions, and uploads over WebSocket
+  // Clients make HTTP-like requests, subscriptions, and uploads over WebSocket.
   const baseUrl = `${serverProtocol}://${config.host}:${config.port}`;
   const wsRelayUploadManager = new UploadManager({
     maxUploadSizeBytes: config.maxUploadSizeBytes,

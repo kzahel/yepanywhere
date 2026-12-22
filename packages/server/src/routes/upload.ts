@@ -14,6 +14,8 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import type { WSContext, WSEvents } from "hono/ws";
+import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
+import { serveFileThumbnail } from "../media/serveImageThumbnail.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { getDataDir } from "../config.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
@@ -41,6 +43,8 @@ export interface UploadDeps {
   attachmentStagingService?: AttachmentStagingService;
   storagePolicy?: ProjectStoragePolicy;
   rendezDraftDelivery?: RendezDraftDelivery;
+  /** Answers `?w=`; without it every request gets the original. */
+  thumbnails?: MediaThumbnailService;
 }
 
 interface DraftAttachmentRefsBody {
@@ -595,6 +599,11 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
           json: "application/json",
         };
         const contentType = mimeTypes[ext] ?? "application/octet-stream";
+        const thumbnail = await serveFileThumbnail(c, deps.thumbnails, {
+          path: foundPath,
+          mimeType: contentType,
+        });
+        if (thumbnail) return thumbnail;
 
         const headers = createUntrustedFileResponseHeaders({
           baseHeaders: {

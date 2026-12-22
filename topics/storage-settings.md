@@ -116,7 +116,11 @@ settings.toolResultMediaPreservation = "on-demand";
 
 Loading session details, expanding an image, listing or searching sessions,
 starting the server, and listing, adding, opening, or indexing projects create
-no persistent tool-result media copy in this mode.
+no persistent tool-result media copy in this mode. Showing an image preview can
+leave a resized WebP, at most 720 pixels wide, in the bounded
+[thumbnail cache](media-rendering-and-routing.md#image-thumbnails) under the YA
+data directory. **Clear media cache** below removes it, and
+`YEP_MEDIA_THUMB_CACHE_MAX_BYTES=0` keeps thumbnails off disk.
 
 ### Preserve new tool-result images — explicit opt-in
 
@@ -166,8 +170,9 @@ bounded transient handle remains usable when preservation fails.
 
 The third section, directly below **Tool result images**, opts in to the
 [indexed media gallery](media-rendering-and-routing.md#indexed-media-gallery).
-The gallery keeps rebuildable image and video metadata in `cache.sqlite` and
-generated WebP thumbnails in a bounded app-data cache. It stores original
+The gallery keeps rebuildable image and video metadata in `cache.sqlite`. Its
+WebP thumbnails share the bounded app-data cache that inline image previews
+use with the gallery on or off. It stores original
 tool-result bytes only through the separate preservation setting described
 above. The setting is server-persisted as:
 
@@ -207,8 +212,9 @@ into the stored value and rejects unknown fields or out-of-range values.
   local `file:` input). When `ffmpeg` is not detected, enabling the switch is
   disabled and video cards remain on their placeholder.
 - **Media gallery cache** shows current server index and thumbnail cache
-  counts and offers **Clear media cache** (`DELETE /api/media/cache`), which
-  aborts any active backfill pass, clears `media_index_items`,
+  counts, including thumbnails of inline previews, and offers **Clear media
+  cache** (`DELETE /api/media/cache`), which aborts any active backfill pass,
+  clears `media_index_items`,
   `media_index_checkpoints`, `<data-dir>/cache/media-thumbs/`, and this
   browser's IndexedDB thumbnail cache for the active server. It remains
   available even while the gallery is disabled, and never deletes attachments,

@@ -188,7 +188,7 @@ describe("render queue and cache reads", () => {
       }) as typeof handle.readFile;
       return handle;
     });
-    const lookup = reopened.getCached("image", 360, "image/png");
+    const lookup = reopened.getCached("image", 360);
     await read.promise;
     await reopened.clear();
     await reopened.get("image", 360, "image/png", png);
@@ -306,9 +306,7 @@ describe("render queue and cache reads", () => {
     const unread = vi.fn(async () => bytes);
     expect(await get("cached", unread)).toEqual(first);
     expect(unread).not.toHaveBeenCalled();
-    expect(await thumbnails.getCached("cached", 360, "image/png")).toEqual(
-      first,
-    );
+    expect(await thumbnails.getCached("cached", 360)).toEqual(first);
     gate.resolve();
     expect(await blocked).toBeTruthy();
   });
@@ -326,10 +324,8 @@ describe("render queue and cache reads", () => {
     await utimes(path, old, old);
 
     const reopened = new MediaThumbnailService(dir);
-    const lookup = (validator: string, mimeType = "image/png") =>
-      reopened.getCached(validator, 360, mimeType);
+    const lookup = (validator: string) => reopened.getCached(validator, 360);
     expect(await lookup("missing")).toBeUndefined();
-    expect(await lookup("image", "image/gif")).toBeUndefined();
     expect((await stat(path)).mtimeMs).toBe(old.getTime());
     expect(await lookup("image")).toEqual(thumb);
     expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime());

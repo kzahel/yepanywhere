@@ -336,7 +336,6 @@ import { createNewSessionBootstrapRead } from "./routes/new-session-bootstrap.js
 import { readAuthenticatedJson } from "./routes/authenticated-json-read.js";
 import { createSharingRoutes } from "./routes/sharing.js";
 import { createSupervisorQueueRoutes } from "./routes/supervisor-queue.js";
-import { createToolResultMediaRoutes } from "./routes/tool-result-media.js";
 import { ClaudeGatewayProvider } from "./sdk/providers/claude-gateway.js";
 import { gatewayEffortProbeCache } from "./services/GatewayEffortProbe.js";
 import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
@@ -344,6 +343,7 @@ import { grokACPProvider } from "./sdk/providers/grok-acp.js";
 
 import { createFileEditRoutes } from "./routes/file-edit.js";
 import { ArtifactRebuildService } from "./services/ArtifactRebuildService.js";
+import { createMediaThumbnailService } from "./media/MediaThumbnailService.js";
 import { createMediaGalleryRuntime } from "./media/media-gallery-runtime.js";
 import {
   createLocalResourcePathPolicy,
@@ -641,6 +641,7 @@ export interface AppResult {
   focusedSessionWatchManager: FocusedSessionWatchManager;
   conversationSubscriptions: ConversationSubscriptions;
   artifactServer: ArtifactServer;
+  mediaThumbnails: ReturnType<typeof createMediaThumbnailService>;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Supervisor instance for debug API access */
   supervisor: Supervisor;
@@ -821,6 +822,7 @@ export function createApp(options: AppOptions): AppResult {
   const effectiveDataDir =
     options.dataDir ??
     join(process.env.HOME ?? process.env.USERPROFILE ?? ".", ".yep-anywhere");
+  const mediaThumbnails = createMediaThumbnailService(effectiveDataDir);
   const projectAppStore = new ProjectAppStore(effectiveDataDir);
   const legacyRetirement = options.serverSettingsService
     ? retireLegacyComputerControl(
@@ -1463,6 +1465,7 @@ export function createApp(options: AppOptions): AppResult {
       includeProjects: shouldIncludeProjects,
       scanner,
       scope: sessionPathScope,
+      thumbnails: mediaThumbnails,
       artifactServer,
       onArtifactCreated: async (sessionId, path) => {
         const session = await sessionAccessResolver.resolve(sessionId);
@@ -3212,13 +3215,6 @@ export function createApp(options: AppOptions): AppResult {
       createSessionViewRoutes({ sessionViews: supervisor.sessionViews }),
     );
   app.route(
-    "/api",
-    createToolResultMediaRoutes({
-      scanner,
-      store: toolResultMediaStore,
-    }),
-  );
-  app.route(
     "/api/processes",
     createProcessesRoutes({
       providerChildRelationships,
@@ -3335,7 +3331,7 @@ export function createApp(options: AppOptions): AppResult {
   });
   const mediaGallery = createMediaGalleryRuntime({
     serverSettingsService: options.serverSettingsService,
-    dataDir: effectiveDataDir,
+    thumbnails: mediaThumbnails,
     database: discoverySqlite.getCacheDatabase(),
     catalog: retainedCollections,
     metadata: options.sessionMetadataService,
@@ -4173,6 +4169,7 @@ export function createApp(options: AppOptions): AppResult {
         attachmentStagingService,
         rendezDraftDelivery,
         storagePolicy: projectStoragePolicy,
+        thumbnails: mediaThumbnails,
       }),
     );
   }
@@ -4263,6 +4260,7 @@ export function createApp(options: AppOptions): AppResult {
     safeRestartService,
     focusedSessionWatchManager,
     artifactServer,
+    mediaThumbnails,
     supervisor,
     scanner,
     readerFactory,

@@ -19,12 +19,13 @@ const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
 export const MEDIA_THUMB_CACHE_CONTROL = "private, max-age=86400";
 
-export function galleryThumbnailWidth(value: string | undefined): number {
-  const width = Number(value ?? "360");
+/** Limits how many sizes of one image the cache can hold. */
+export function thumbnailWidthBucket(width: number): number {
   if (!Number.isFinite(width)) return 360;
   if (width <= 300) return 240;
   if (width <= 420) return 360;
-  return 480;
+  if (width <= 600) return 480;
+  return 720;
 }
 
 export interface MediaThumbnail {
@@ -59,8 +60,34 @@ export function supportsThumbnail(mimeType: string): boolean {
   return mimeType !== "image/svg+xml" && mimeType !== "image/gif";
 }
 
+/** Resizing keeps one frame, so animated images are served unresized. */
+function isAnimated(bytes: Buffer): boolean {
+  if (bytes.toString("latin1", 8, 16) === "WEBPVP8X")
+    return ((bytes[20] ?? 0) & 2) !== 0;
+  return (
+    bytes.toString("latin1", 1, 4) === "PNG" &&
+    bytes.subarray(0, bytes.indexOf("IDAT")).includes("acTL")
+  );
+}
+
 function thumbnailKey(version: string, validator: string, width: number) {
   return sha256(JSON.stringify([version, validator, width]));
+}
+
+function imageKey(validator: string, width: number) {
+  return thumbnailKey("webp-v1", validator, thumbnailWidthBucket(width));
+}
+
+/** `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` overrides the limit; zero stores nothing. */
+export function createMediaThumbnailService(
+  dataDir: string,
+): MediaThumbnailService {
+  const setting = process.env.YEP_MEDIA_THUMB_CACHE_MAX_BYTES;
+  const maxBytes = setting?.length ? Number(setting) : Number.NaN;
+  return new MediaThumbnailService(
+    dataDir,
+    Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : undefined,
+  );
 }
 
 export class MediaThumbnailService {
@@ -98,20 +125,22 @@ export class MediaThumbnailService {
     signal?: AbortSignal,
   ): Promise<MediaThumbnail | undefined> {
     if (!supportsThumbnail(mimeType)) return;
-    const safeWidth = galleryThumbnailWidth(String(width));
-    const key = thumbnailKey("webp-v1", validator, safeWidth);
+    const safeWidth = thumbnailWidthBucket(width);
+    const key = imageKey(validator, width);
     return this.getOrGenerate(key, safeWidth, readOriginal, signal);
   }
 
   /** Looks up a finished image thumbnail without needing its original. */
-  async getCached(
+  getCached(
     validator: string,
     width: number,
-    mimeType: string,
   ): Promise<MediaThumbnail | undefined> {
-    if (!supportsThumbnail(mimeType)) return;
-    const safeWidth = galleryThumbnailWidth(String(width));
-    return this.readCached(thumbnailKey("webp-v1", validator, safeWidth));
+    return this.readCached(imageKey(validator, width));
+  }
+
+  /** The ETag an image thumbnail has, whether or not it is cached. */
+  etag(validator: string, width: number): string {
+    return `"${imageKey(validator, width)}"`;
   }
 
   async getVideo(
@@ -120,7 +149,7 @@ export class MediaThumbnailService {
     extractFrame: ReadOriginal,
     signal?: AbortSignal,
   ): Promise<MediaThumbnail | undefined> {
-    const safeWidth = galleryThumbnailWidth(String(width));
+    const safeWidth = thumbnailWidthBucket(width);
     const key = thumbnailKey("video-webp-v1", validator, safeWidth);
     return this.getOrGenerate(key, safeWidth, extractFrame, signal);
   }
@@ -338,7 +367,7 @@ export class MediaThumbnailService {
   ): Promise<MediaThumbnail | undefined> {
     const { key, width, generation } = job;
     const { default: sharp } = await import("sharp");
-    if (this.abandoned(job)) return;
+    if (this.abandoned(job) || isAnimated(original)) return;
     const bytes = await sharp(original, { limitInputPixels: 32_000_000 })
       .rotate()
       .resize({

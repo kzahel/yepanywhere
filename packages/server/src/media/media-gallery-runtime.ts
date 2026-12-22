@@ -17,6 +17,7 @@ import { createLocalFileRoutes } from "../routes/local-file.js";
 import { createLocalImageRoutes } from "../routes/local-image.js";
 import { createMediaGalleryRoutes } from "../routes/media-gallery.js";
 import { isPathInsideDirectory } from "../routes/local-resource-policy.js";
+import { createToolResultMediaRoutes } from "../routes/tool-result-media.js";
 import type { SessionPathScopeResolver } from "../routes/session-path-scope.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
@@ -42,13 +43,13 @@ import {
   type MediaCatalogRow,
 } from "./MediaIndexService.js";
 import { MediaIndexStore } from "./MediaIndexStore.js";
-import { MediaThumbnailService } from "./MediaThumbnailService.js";
+import type { MediaThumbnailService } from "./MediaThumbnailService.js";
 import type { ToolResultMediaStore } from "./ToolResultMediaStore.js";
 import { detectFfmpeg, extractVideoFramePng } from "./ffmpeg-thumbnail.js";
 import { Hono } from "hono";
 
 interface MediaGalleryRuntimeOptions {
-  dataDir: string;
+  thumbnails: MediaThumbnailService;
   serverSettingsService?: Pick<ServerSettingsService, "getSettings">;
   database: SqliteDatabase;
   catalog: RetainedSessionCollections;
@@ -140,7 +141,7 @@ export async function resolveCodexMediaSegments(
 }
 
 export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
-  const { catalog, metadata, media, dataDir } = options;
+  const { catalog, metadata, media, thumbnails } = options;
   const getSettings = (): MediaGallerySettings => {
     const raw = options.serverSettingsService?.getSettings?.().mediaGallery;
     return raw === undefined
@@ -243,23 +244,12 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
     if (!getSettings().enabled) return;
     index.observe(process, processSession(process), message, !process.executor);
   });
-  const cacheSetting = process.env.YEP_MEDIA_THUMB_CACHE_MAX_BYTES;
-  const cacheBytes = cacheSetting?.length ? Number(cacheSetting) : undefined;
-  const thumbnails = new MediaThumbnailService(
-    dataDir,
-    cacheBytes !== undefined &&
-      Number.isSafeInteger(cacheBytes) &&
-      cacheBytes >= 0
-      ? cacheBytes
-      : undefined,
-  );
   const routes = new Hono();
   routes.route(
     "/",
     createMediaGalleryRoutes({
       ...options,
       index,
-      thumbnails,
       isEnabled: () => getSettings().enabled,
       videoThumbnailsEnabled: () => getSettings().videoThumbnails,
       isFfmpegAvailable: (forceRefresh) => detectFfmpeg({ forceRefresh }),
@@ -272,8 +262,19 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
     includeProjects: shouldIncludeProjects,
     scanner: options.scanner,
   };
-  routes.route("/local-image", createLocalImageRoutes(local));
+  routes.route(
+    "/local-image",
+    createLocalImageRoutes({ ...local, thumbnails }),
+  );
   routes.route("/local-file", createLocalFileRoutes(local));
+  routes.route(
+    "/",
+    createToolResultMediaRoutes({
+      scanner: options.scanner,
+      store: media,
+      thumbnails,
+    }),
+  );
   return {
     routes,
     applySettings: (settings: MediaGallerySettings) =>

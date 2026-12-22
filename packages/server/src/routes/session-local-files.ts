@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 import { Hono } from "hono";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
+import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import { createLocalFileHandler } from "./local-file.js";
@@ -21,6 +22,7 @@ export function createSessionLocalFileRoutes(deps: {
   scanner: Pick<ProjectScanner, "listProjects">;
   scope: SessionPathScopeResolver;
   artifactServer: ArtifactServer;
+  thumbnails?: MediaThumbnailService;
   onArtifactCreated?: (sessionId: string, path: string) => Promise<void>;
 }) {
   const routes = new Hono();
@@ -36,7 +38,7 @@ export function createSessionLocalFileRoutes(deps: {
   );
   routes.get(
     "/sessions/:sessionId/local-image",
-    createLocalImageHandler(fileDeps),
+    createLocalImageHandler({ ...fileDeps, thumbnails: deps.thumbnails }),
   );
 
   // An interactive preview borrows its directory; ownership is reserved for
