@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
+import { routeWithoutNewSessionBundle } from "./support/bootstrap.js";
 
 test.use({ serviceWorkers: "block" });
 
@@ -73,16 +74,7 @@ const loggedOutDesktopProviders = [
 
 test.describe("New Session provider readiness", () => {
   test.beforeEach(async ({ page }) => {
-    // The bundle can prime a real provider row before the mocked named request.
-    await page.route(
-      (url) =>
-        url.pathname === "/api/settings" && url.searchParams.has("bootstrap"),
-      (route) => {
-        const url = new URL(route.request().url());
-        url.searchParams.delete("bootstrap");
-        return route.continue({ url: url.href });
-      },
-    );
+    await routeWithoutNewSessionBundle(page);
   });
 
   test("separates desktop, runtime, and auth while keeping launch available", async ({

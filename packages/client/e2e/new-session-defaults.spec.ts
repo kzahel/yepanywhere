@@ -4,6 +4,7 @@ import type {
   ProviderInfo,
 } from "@yep-anywhere/shared";
 import { expect, test } from "./fixtures.js";
+import { routeWithoutNewSessionBundle } from "./support/bootstrap.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block", draftSessionIds: [] });
@@ -79,6 +80,7 @@ test("remembers speed and router choices across clients while discovery preserve
   let discoveryGate: Promise<void> | undefined;
   let finishDiscovery: (() => void) | undefined;
   async function configure(target: typeof context) {
+    await routeWithoutNewSessionBundle(target);
     await target.route(
       /\/api\/providers(?:\/(?:codex|descriptors))?(?:\?.*)?$/,
       (route) => {

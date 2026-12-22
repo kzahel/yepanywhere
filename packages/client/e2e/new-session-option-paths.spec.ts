@@ -1,5 +1,6 @@
 import type { ProviderInfo } from "@yep-anywhere/shared";
 import { expect, test } from "./fixtures.js";
+import { routeWithoutNewSessionBundle } from "./support/bootstrap.js";
 
 test.use({ serviceWorkers: "block", draftSessionIds: [] });
 
@@ -54,6 +55,7 @@ test("saves a provider switch and starts with the options off their defaults", a
       models: [model("gpt-6", "GPT-6")],
     },
   ] as unknown as ProviderInfo[];
+  await routeWithoutNewSessionBundle(page);
   await page.route(
     /\/api\/providers(?:\/(?:claude|codex|descriptors))?(?:\?.*)?$/,
     (route) => {

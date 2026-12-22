@@ -1,4 +1,26 @@
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
+
+/**
+ * Make New Session read its startup data through the ordinary routes.
+ *
+ * A spec that mocks `/api/providers*` or `/api/version` does not cover the
+ * startup bundle, which carries the real server's rows. A bundled provider row
+ * requested while the mocked list is in flight counts as newer and replaces it.
+ * Without the parameter the server answers as releases before the bundle did.
+ */
+export async function routeWithoutNewSessionBundle(
+  target: Page | BrowserContext,
+) {
+  await target.route(
+    (url) =>
+      url.pathname === "/api/settings" && url.searchParams.has("bootstrap"),
+    (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.delete("bootstrap");
+      return route.continue({ url: url.href });
+    },
+  );
+}
 
 /** Hold selected parts at the browser's streaming-response boundary. */
 export async function holdNewSessionBootstrap(page: Page, parts: string[]) {
