@@ -5,7 +5,6 @@ import { stream } from "hono/streaming";
 import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import {
   handleThumbnailValidator,
-  serveCachedHandleThumbnail,
   serveHandleThumbnail,
 } from "../media/serveImageThumbnail.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
@@ -38,14 +37,6 @@ export function createToolResultMediaRoutes(
       }
 
       const { sessionId, mediaId } = c.req.param();
-      const validator = handleThumbnailValidator(projectId, sessionId, mediaId);
-      const cached = await serveCachedHandleThumbnail(
-        c,
-        deps.thumbnails,
-        validator,
-      );
-      if (cached) return cached;
-
       const media = await deps.store.getMediaFile(
         project.path,
         projectId,
@@ -58,7 +49,7 @@ export function createToolResultMediaRoutes(
       const thumbnail = await serveHandleThumbnail(
         c,
         deps.thumbnails,
-        validator,
+        handleThumbnailValidator(projectId, sessionId, mediaId),
         media,
       );
       if (thumbnail) return thumbnail;

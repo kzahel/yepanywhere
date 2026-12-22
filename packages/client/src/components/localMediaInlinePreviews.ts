@@ -36,6 +36,22 @@ const inlinePreviewClass = {
   player: styles.inlinePlayer ?? "",
 } as const;
 
+interface MediaLoad {
+  media?: { url: string; sizing: ImageSizing };
+  objectUrl?: string;
+  /** Settles once `media` is set. Absent for media that needs no fetch. */
+  promise?: Promise<void>;
+  /** A later preview of the same media tries again. */
+  failed?: boolean;
+  release: () => void;
+}
+
+interface MountedPreview {
+  cacheKey: string;
+  /** Cancels the wait for an element that is not near the viewport yet. */
+  stopWaiting?: () => void;
+}
+
 function renderInlinePreview(
   target: HTMLElement,
   path: string,
@@ -100,16 +116,9 @@ export function useLocalMediaInlinePreviews(
     void refreshKey;
     const root = rootRef.current;
     if (!root) return;
-    const objectUrls = new Set<string>();
-    const loadedMedia = new Map<string, { url: string; sizing: ImageSizing }>();
-    const pendingMedia = new Map<
-      string,
-      Promise<{ url: string; sizing: ImageSizing }>
-    >();
-    /** Cancels the viewport wait of each preview that has not started loading. */
-    const waiting = new Map<HTMLElement, () => void>();
-    const controller = new AbortController();
-    let disposed = false;
+    /** Media by type and path, kept while any preview element shows it. */
+    const loads = new Map<string, MediaLoad>();
+    const mounted = new Map<HTMLElement, MountedPreview>();
 
     const relayedThumbnailPath = (
       path: string,
@@ -178,16 +187,20 @@ export function useLocalMediaInlinePreviews(
       }
     };
 
-    const loadMedia = (
+    const startLoad = (
+      cacheKey: string,
       path: string,
       mediaType: LocalResourceMediaType,
-    ): Promise<{ url: string; sizing: ImageSizing }> => {
-      const cacheKey = `${mediaType}\0${path}`;
-      const loaded = loadedMedia.get(cacheKey);
-      if (loaded) return Promise.resolve(loaded);
-
-      const pending = pendingMedia.get(cacheKey);
-      if (pending) return pending;
+    ): MediaLoad => {
+      const controller = new AbortController();
+      const load: MediaLoad = {
+        release: () => {
+          controller.abort();
+          loads.delete(cacheKey);
+          if (load.objectUrl) URL.revokeObjectURL(load.objectUrl);
+        },
+      };
+      loads.set(cacheKey, load);
 
       const directUrl = directLocalPlayerUrl(
         path,
@@ -197,13 +210,12 @@ export function useLocalMediaInlinePreviews(
         fileScope,
       );
       if (directUrl) {
-        const media = { url: directUrl, sizing: "raster" as const };
-        loadedMedia.set(cacheKey, media);
-        return Promise.resolve(media);
+        load.media = { url: directUrl, sizing: "raster" };
+        return load;
       }
 
       const thumbnailPath = relayedThumbnailPath(path, mediaType);
-      const request = (
+      load.promise = (
         thumbnailPath
           ? loadInlineThumbnail({
               apiPath: thumbnailPath,
@@ -221,30 +233,76 @@ export function useLocalMediaInlinePreviews(
             )
       )
         .then(async (blob) => {
-          const objectUrl = URL.createObjectURL(blob);
-          objectUrls.add(objectUrl);
+          controller.signal.throwIfAborted();
+          load.objectUrl = URL.createObjectURL(blob);
           const sizing = await describeImageSizing(blob, path);
-          const media = { url: objectUrl, sizing };
-          if (disposed) {
-            objectUrls.delete(objectUrl);
-            URL.revokeObjectURL(objectUrl);
-          } else {
-            loadedMedia.set(cacheKey, media);
-          }
-          return media;
+          load.media = { url: load.objectUrl, sizing };
         })
-        .finally(() => pendingMedia.delete(cacheKey));
-      pendingMedia.set(cacheKey, request);
-      return request;
+        .catch((error) => {
+          load.failed = true;
+          throw error;
+        });
+      return load;
+    };
+
+    const mountPreview = (
+      element: HTMLElement,
+      cacheKey: string,
+      path: string,
+      mediaType: LocalResourceMediaType,
+    ) => {
+      const existing = loads.get(cacheKey);
+      if (existing?.failed) existing.release();
+      const load = loads.get(cacheKey) ?? startLoad(cacheKey, path, mediaType);
+      const render = () => {
+        if (load.media)
+          renderInlinePreview(
+            element,
+            path,
+            mediaType,
+            load.media.url,
+            load.media.sizing,
+          );
+      };
+      const isCurrent = () =>
+        loads.get(cacheKey) === load && mounted.has(element);
+      if (load.media) {
+        render();
+        return;
+      }
+      load.promise?.then(
+        () => {
+          if (isCurrent()) render();
+        },
+        (err) => {
+          if (!isCurrent()) return;
+          const error = document.createElement("span");
+          error.className = inlinePreviewClass.error;
+          error.textContent =
+            err instanceof Error ? err.message : "Failed to load media";
+          element.replaceChildren(error);
+        },
+      );
+    };
+
+    /** Forgets removed elements, then releases media that none still shows. */
+    const releaseDetached = () => {
+      for (const [element, preview] of mounted) {
+        if (root.contains(element)) continue;
+        preview.stopWaiting?.();
+        mounted.delete(element);
+        // Lets an element that is attached again load its media again.
+        delete element.dataset.inlineMounted;
+      }
+      const shown = new Set(
+        Array.from(mounted.values(), ({ cacheKey }) => cacheKey),
+      );
+      for (const [cacheKey, load] of loads)
+        if (!shown.has(cacheKey)) load.release();
     };
 
     const refresh = () => {
       syncDefaultExpansion();
-      for (const [element, stop] of waiting) {
-        if (root.contains(element)) continue;
-        stop();
-        waiting.delete(element);
-      }
       const elements = Array.from(
         root.querySelectorAll<HTMLElement>(".local-media-inline-preview"),
       );
@@ -255,46 +313,22 @@ export function useLocalMediaInlinePreviews(
         if (!path) continue;
         const mediaType = getInlineMediaType(element);
         element.dataset.inlineMounted = "true";
-        element.replaceChildren();
-
-        const cacheKey = `${mediaType}\0${path}`;
-        const loaded = loadedMedia.get(cacheKey);
-        if (loaded) {
-          renderInlinePreview(
-            element,
-            path,
-            mediaType,
-            loaded.url,
-            loaded.sizing,
-          );
-          continue;
-        }
 
         const loading = document.createElement("span");
         loading.className = inlinePreviewClass.loading;
         loading.textContent = "Loading...";
-        element.append(loading);
+        element.replaceChildren(loading);
 
-        const load = () => {
-          waiting.delete(element);
-          loadMedia(path, mediaType)
-            .then(({ url, sizing }) => {
-              if (disposed || !element.isConnected) return;
-              renderInlinePreview(element, path, mediaType, url, sizing);
-            })
-            .catch((err) => {
-              if (disposed || !element.isConnected) return;
-              const error = document.createElement("span");
-              error.className = inlinePreviewClass.error;
-              error.textContent =
-                err instanceof Error ? err.message : "Failed to load media";
-              element.replaceChildren(error);
-            });
-        };
-        if (relayedThumbnailPath(path, mediaType))
-          waiting.set(element, whenNearViewport(element, load));
-        else load();
+        const cacheKey = `${mediaType}\0${path}`;
+        const preview: MountedPreview = { cacheKey };
+        mounted.set(element, preview);
+        const mount = () => mountPreview(element, cacheKey, path, mediaType);
+        if (relayedThumbnailPath(path, mediaType) && !loads.has(cacheKey))
+          preview.stopWaiting = whenNearViewport(element, mount);
+        else mount();
       }
+      // After mounting, so replaced HTML reuses what the old elements loaded.
+      releaseDetached();
     };
 
     refresh();
@@ -306,13 +340,15 @@ export function useLocalMediaInlinePreviews(
       subtree: true,
     });
     return () => {
-      disposed = true;
-      controller.abort();
       observer.disconnect();
-      for (const stop of waiting.values()) stop();
-      for (const url of objectUrls) {
-        URL.revokeObjectURL(url);
+      for (const [element, preview] of mounted) {
+        preview.stopWaiting?.();
+        // Surviving elements would otherwise keep a revoked URL, and a
+        // restarted effect would skip them.
+        delete element.dataset.inlineMounted;
+        element.replaceChildren();
       }
+      for (const load of loads.values()) load.release();
     };
   }, [
     inlineMediaExpandedByDefault,

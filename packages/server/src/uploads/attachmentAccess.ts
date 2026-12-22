@@ -1,5 +1,69 @@
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import {
+  getLegacyProjectAttachmentDir,
+  isSafeUploadPathSegment,
+  resolveUploadStoragePath,
+} from "./manager.js";
+
+export interface AttachmentDirectory {
+  directory: string;
+  /** Trusted ancestor. Nothing below it may be a symlink. */
+  anchor: string;
+}
+
+/** Every directory that can hold a session's uploads, newest layout first. */
+export function sessionAttachmentDirectories(
+  storagePolicy: ProjectStoragePolicy,
+  projectPath: string,
+  projectId: string,
+  sessionId: string,
+): AttachmentDirectory[] {
+  if (!isSafeUploadPathSegment(sessionId)) return [];
+  const { dataDir } = storagePolicy;
+  const appDataRoot = storagePolicy.appDataRoot(projectPath);
+  const legacyUploads = resolveUploadStoragePath(
+    join(dataDir, "uploads"),
+    projectId,
+    sessionId,
+  );
+  return [
+    ...storagePolicy
+      .readPaths(projectPath, "attachments", sessionId)
+      .map((directory) => ({
+        directory,
+        anchor: directory.startsWith(appDataRoot) ? dataDir : projectPath,
+      })),
+    {
+      directory: getLegacyProjectAttachmentDir(projectPath, sessionId),
+      anchor: projectPath,
+    },
+    ...(legacyUploads ? [{ directory: legacyUploads, anchor: dataDir }] : []),
+  ];
+}
+
+/**
+ * The physical path of an attachment, or undefined when it does not exist or
+ * is reached through a symlink below the anchor.
+ */
+export async function resolveAttachmentFile(
+  { directory, anchor }: AttachmentDirectory,
+  filename: string,
+): Promise<string | undefined> {
+  const path = join(directory, filename);
+  const [physicalPath, physicalAnchor] = await Promise.all([
+    realpath(path).catch(() => undefined),
+    realpath(anchor).catch(() => undefined),
+  ]);
+  if (
+    physicalPath &&
+    physicalAnchor &&
+    physicalPath === join(physicalAnchor, relative(anchor, path))
+  )
+    return physicalPath;
+}
 
 /** Expand a leading `~` the same way the project file APIs do. */
 export function expandUserHomePath(filePath: string): string {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
@@ -50,7 +50,7 @@ describe("?w= thumbnails on image routes", () => {
     await mkdir(projectPath);
     const dataDir = join(root, "data");
     storage = new ProjectStoragePolicy({ dataDir, getMode: () => "app-data" });
-    store = new ToolResultMediaStore({ dataDir });
+    store = new ToolResultMediaStore({ dataDir, storagePolicy: storage });
     thumbnails = createMediaThumbnailService(dataDir);
     const project = async (id: string) =>
       id === projectId ? { path: projectPath } : null;
@@ -96,6 +96,7 @@ describe("?w= thumbnails on image routes", () => {
     );
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     store.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -108,7 +109,11 @@ describe("?w= thumbnails on image routes", () => {
     return `/projects/${projectId}/sessions/session/upload/${filename}`;
   }
 
-  async function capture(bytes: Buffer, mimeType = "image/png") {
+  async function capture(
+    bytes: Buffer,
+    mimeType = "image/png",
+    preserve = false,
+  ) {
     const media = await store.capture(
       { dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}` },
       {
@@ -119,6 +124,7 @@ describe("?w= thumbnails on image routes", () => {
       },
       "call",
       0,
+      { preserve },
     );
     if (media.state !== "stored") throw new Error("Expected stored media");
     return `/projects/${projectId}/sessions/session/media/${media.id}`;
@@ -264,13 +270,102 @@ describe("?w= thumbnails on image routes", () => {
       expect((await app.request(withWidth(other, 480))).status).toBe(404);
   });
 
-  it("finds a cached tool-result thumbnail without reading the store", async () => {
+  it("stops serving a cached tool-result thumbnail once its handle expires", async () => {
     const url = withWidth(await capture(await image().png().toBuffer()), 480);
-    const first = Buffer.from(await (await app.request(url)).arrayBuffer());
-    const read = vi.spyOn(store, "getMediaFile");
-    const again = await app.request(url);
-    expect(Buffer.from(await again.arrayBuffer())).toEqual(first);
-    expect(read).not.toHaveBeenCalled();
+    const first = await app.request(url);
+    expect(first.status).toBe(200);
+    // A transient handle can disappear, so nothing may keep its image.
+    expect(first.headers.get("Cache-Control")).toBe("private, no-store");
+    const current = { "If-None-Match": first.headers.get("ETag")! };
+    const again = await app.request(url, { headers: current });
+    expect(again.status).toBe(304);
+    expect(again.headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await thumbnails.stats()).thumbnailCount).toBe(1);
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60 * 60 * 1000);
+    expect((await app.request(url)).status).toBe(404);
+    expect((await app.request(url, { headers: current })).status).toBe(404);
+  });
+
+  it("caches a preserved tool-result thumbnail until its record is gone", async () => {
+    const url = withWidth(
+      await capture(await image().png().toBuffer(), "image/png", true),
+      480,
+    );
+    const response = await app.request(url);
+    expect(response.headers.get("X-Yep-Thumbnail")).toBe("1");
+    expect(response.headers.get("Cache-Control")).toBe(
+      "private, max-age=86400",
+    );
+    await rm(storage.writePath(projectPath, "tool-results"), {
+      recursive: true,
+    });
+    expect((await app.request(url)).status).toBe(404);
+  });
+
+  it.skipIf(process.platform === "win32").each(["file", "directory"])(
+    "refuses an upload reached through a symlinked %s",
+    async (kind) => {
+      const bytes = await image().png().toBuffer();
+      const filename = `${randomUUID()}_shot.png`;
+      const outside = join(root, "outside");
+      await mkdir(outside);
+      await writeFile(join(outside, filename), bytes);
+      const legacy = join(projectPath, ".attachments");
+      await mkdir(legacy);
+      if (kind === "directory") await symlink(outside, join(legacy, "session"));
+      else {
+        await mkdir(join(legacy, "session"));
+        await symlink(
+          join(outside, filename),
+          join(legacy, "session", filename),
+        );
+      }
+      const url = `/projects/${projectId}/sessions/session/upload/${filename}`;
+      expect((await app.request(url)).status).toBe(404);
+      expect((await app.request(withWidth(url, 480))).status).toBe(404);
+      expect((await thumbnails.stats()).thumbnailCount).toBe(0);
+
+      await rm(join(legacy, "session"), { recursive: true });
+      await mkdir(join(legacy, "session"));
+      await writeFile(join(legacy, "session", filename), bytes);
+      expect((await app.request(url)).status).toBe(200);
+      expect((await app.request(withWidth(url, 480))).status).toBe(200);
+    },
+  );
+
+  it("renders a replaced upload again and reports a deleted one", async () => {
+    const url = withWidth(
+      await writeUpload("shot.png", await image("red").png().toBuffer()),
+      480,
+    );
+    const before = await app.request(url);
+    expect(before.headers.get("Cache-Control")).toBe("private, no-cache");
+    const headers = { "If-None-Match": before.headers.get("ETag")! };
+    const file = join(
+      storage.writePath(projectPath, "attachments", "session"),
+      url.split("/").at(-1)!.split("?")[0]!,
+    );
+    await writeFile(file, await image("blue", 1200).png().toBuffer());
+    expect((await app.request(url, { headers })).status).toBe(200);
+    await rm(file);
+    expect((await app.request(url, { headers })).status).toBe(404);
+  });
+
+  it("answers a wildcard If-None-Match as a thumbnail only when it has one", async () => {
+    const headers = { "If-None-Match": "*" };
+    const request = async (name: string, bytes: Buffer) =>
+      app.request(withWidth(await urls["local-image"](name, bytes), 480), {
+        headers,
+      });
+    const thumb = await request("shot.png", await image().png().toBuffer());
+    expect(thumb.status).toBe(304);
+    expect(thumb.headers.get("X-Yep-Thumbnail")).toBe("1");
+    // The original answers for itself, with its own weak validator.
+    const original = await request("broken.png", Buffer.from("not a png"));
+    expect(original.status).toBe(304);
+    expect(original.headers.get("X-Yep-Thumbnail")).toBeNull();
+    expect(original.headers.get("ETag")).toMatch(/^W\//);
   });
 
   it("does not resize the original a Rendez attachment asks for", async () => {

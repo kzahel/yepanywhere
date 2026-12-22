@@ -78,5 +78,16 @@ export async function fetchMediaThumbnail(
     signal,
   ).catch(clientErrorAsNone);
   if (!response || response.status === 204) return null;
-  return readThumbnailImage(response).catch(clientErrorAsNone);
+  const image = await readThumbnailImage(response, signal).catch(
+    clientErrorAsNone,
+  );
+  // Gallery servers before X-Yep-Thumbnail do not mark their thumbnails, but
+  // give them a strong ETag. This route gives a fallback original a weak one.
+  return (
+    image && {
+      ...image,
+      isThumbnail:
+        image.isThumbnail || (!!image.etag && !image.etag.startsWith("W/")),
+    }
+  );
 }

@@ -5,21 +5,28 @@ import { loadCachedThumbnail } from "../lib/inlineThumbLoader";
 /** An object URL for a thumbnail this browser already holds, if any. */
 export function useCachedThumbnail(id: string | null): string | undefined {
   const { sourceKey } = useCurrentSourceRuntime();
-  const [url, setUrl] = useState<string>();
+  const [thumbnail, setThumbnail] = useState<{
+    sourceKey: string;
+    id: string;
+    url: string;
+  }>();
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    let objectUrl: string | undefined;
+    let url: string | undefined;
     void loadCachedThumbnail(sourceKey, id).then((blob) => {
       if (cancelled || !blob) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
+      url = URL.createObjectURL(blob);
+      setThumbnail({ sourceKey, id, url });
     });
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(undefined);
+      if (url) URL.revokeObjectURL(url);
+      setThumbnail(undefined);
     };
   }, [id, sourceKey]);
-  return url;
+  // The render that switches images still holds the previous image's URL.
+  return thumbnail?.id === id && thumbnail?.sourceKey === sourceKey
+    ? thumbnail?.url
+    : undefined;
 }

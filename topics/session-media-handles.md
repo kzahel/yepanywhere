@@ -60,7 +60,9 @@ During session materialization, the server detects media, validates the safe
 raster type, removes inline base64 from the client-facing payload, and builds
 a size- and lifetime-bounded process-memory catalog behind an opaque media id.
 The browser receives metadata and fetches the bytes only when the image is
-viewed. The transient response is `no-store` and creates no disk entry.
+viewed. The transient response is `no-store` and creates no disk entry, except
+that a resized preview can use the bounded
+[thumbnail cache](media-rendering-and-routing.md#image-thumbnails).
 
 If a transient handle expires, rematerializing the provider-owned session can
 rebuild it while the source remains available. Persistent indexing or a disk

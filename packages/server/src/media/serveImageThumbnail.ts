@@ -4,6 +4,7 @@ import {
   createMutableFileCacheMetadata,
   createNotModifiedResponse,
   isMutableFileNotModified,
+  MUTABLE_FILE_CACHE_CONTROL,
   type MutableFileSnapshot,
   openMutableFileSnapshot,
 } from "../routes/mutable-file-cache.js";
@@ -24,7 +25,7 @@ interface ThumbnailSource {
   mimeType: string;
   byteLength: number;
   readOriginal: () => Promise<Buffer | undefined>;
-  cacheControl?: string;
+  cacheControl: string;
 }
 
 /** The `?w=` pixels a client asks for, or undefined when it wants the original. */
@@ -45,7 +46,7 @@ export function fileThumbnailValidator(
 
 /**
  * Tool-result handles name immutable bytes. The store checks which session owns
- * a handle, so the key carries that session for lookups that skip the store.
+ * a handle, so the key carries that session for the gallery's cache lookups.
  */
 export function handleThumbnailValidator(
   projectId: string,
@@ -102,11 +103,7 @@ export async function serveImageThumbnail(
   source: ThumbnailSource,
 ): Promise<Response | undefined> {
   const width = requestedWidth(c);
-  const {
-    validator,
-    mimeType,
-    cacheControl = MEDIA_THUMB_CACHE_CONTROL,
-  } = source;
+  const { validator, mimeType, cacheControl } = source;
   if (
     !thumbnails ||
     width === undefined ||
@@ -115,12 +112,11 @@ export async function serveImageThumbnail(
     source.byteLength > MAX_THUMB_INPUT_BYTES
   )
     return;
-  // The validator settles this even after the server evicted the thumbnail.
-  const current = notModifiedResponse(
-    c,
-    thumbnails.etag(validator, width),
-    cacheControl,
-  );
+  // Holding this ETag proves the image has a thumbnail, even after the server
+  // evicted it. `*` matches any image, so it has to wait for the thumbnail.
+  const current = c.req.header("If-None-Match")?.includes("*")
+    ? undefined
+    : notModifiedResponse(c, thumbnails.etag(validator, width), cacheControl);
   if (current) return current;
   const { signal } = c.req.raw;
   const thumbnail = await thumbnails.get(
@@ -138,9 +134,9 @@ export async function serveImageThumbnail(
 export async function serveFileThumbnail(
   c: Context,
   thumbnails: MediaThumbnailService | undefined,
-  file: { path: string; mimeType: string; cacheControl?: string },
+  file: { path: string; mimeType: string },
 ): Promise<Response | undefined> {
-  const { path, mimeType, cacheControl } = file;
+  const { path, mimeType } = file;
   if (!thumbnails || requestedWidth(c) === undefined) return;
   if (!mimeType.startsWith("image/") || !supportsThumbnail(mimeType)) return;
   // The route reports an unreadable file when it serves the original.
@@ -152,7 +148,7 @@ export async function serveFileThumbnail(
       validator: fileThumbnailValidator(await realpath(path), stats),
       mimeType,
       byteLength: stats.size,
-      cacheControl,
+      cacheControl: MUTABLE_FILE_CACHE_CONTROL,
       readOriginal: () => handle.readFile(),
     });
   } finally {
@@ -160,29 +156,19 @@ export async function serveFileThumbnail(
   }
 }
 
-/** Answers a tool-result `?w=` from the cache, without reading the store. */
-export async function serveCachedHandleThumbnail(
-  c: Context,
-  thumbnails: MediaThumbnailService | undefined,
-  validator: string,
-): Promise<Response | undefined> {
-  const width = requestedWidth(c);
-  if (!thumbnails || width === undefined) return;
-  const cached = await thumbnails.getCached(validator, width);
-  if (cached) return thumbnailResponse(c, cached);
-}
-
+/** `serveImageThumbnail` for a tool result the store has just resolved. */
 export function serveHandleThumbnail(
   c: Context,
   thumbnails: MediaThumbnailService | undefined,
   validator: string,
   media: ToolResultMediaFile,
 ): Promise<Response | undefined> {
-  const { bytes, path, mimeType, byteLength } = media;
+  const { bytes, path, mimeType, byteLength, persistent } = media;
   return serveImageThumbnail(c, thumbnails, {
     validator,
     mimeType,
     byteLength,
+    cacheControl: persistent ? MEDIA_THUMB_CACHE_CONTROL : "private, no-store",
     readOriginal: async () => bytes ?? (path ? readFile(path) : undefined),
   });
 }

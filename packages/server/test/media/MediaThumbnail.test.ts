@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import {
+  mkdir,
   mkdtemp,
   open,
   readdir,
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sha256 } from "../../src/media/media-index-extraction.js";
 import { MediaThumbnailService } from "../../src/media/MediaThumbnailService.js";
 import {
   clearFfmpegProbeCache,
@@ -341,6 +343,27 @@ describe("render queue and cache reads", () => {
       thumbnailBytes: 0,
     });
   });
+});
+
+it("ignores thumbnails cached before animated images were left alone", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "media-thumbs-version-"));
+  try {
+    const cache = join(dir, "cache", "media-thumbs");
+    await mkdir(cache, { recursive: true });
+    const oldKey = sha256(JSON.stringify(["webp-v1", "animation", 360]));
+    await writeFile(join(cache, `${oldKey}.webp`), "flattened");
+    const frames = await sharp(await Promise.all([png("red"), png("blue")]), {
+      join: { animated: true },
+    })
+      .webp()
+      .toBuffer();
+    const thumbnails = new MediaThumbnailService(dir);
+    expect(
+      await thumbnails.get("animation", 360, "image/webp", async () => frames),
+    ).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it("generates width-bucketed WebP, coalesces reads and evicts least recently used files", async () => {

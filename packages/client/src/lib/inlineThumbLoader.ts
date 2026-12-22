@@ -114,7 +114,7 @@ export function whenNearViewport(
 
 export interface ThumbnailImage {
   blob: Blob;
-  /** False for an original the server sent in place of a thumbnail. */
+  /** Marked as a thumbnail, rather than an original sent in place of one. */
   isThumbnail: boolean;
   etag?: string;
 }
@@ -140,32 +140,52 @@ export function fetchThumbnailResponse(
     : transport.fetchResponse(path, init);
 }
 
+/** Like `response.blob()`, but an abort stops the download at once. */
+async function readBlob(
+  body: ReadableStream<Uint8Array<ArrayBuffer>>,
+  type: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const reader = body.getReader();
+  // The reader has to cancel: its lock makes `body.cancel()` reject.
+  const cancel = () => void reader.cancel(signal.reason).catch(() => undefined);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    for (;;) {
+      if (signal.aborted) cancel();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return new Blob(chunks, { type });
+      chunks.push(value);
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export async function readThumbnailImage(
   response: Response,
+  signal: AbortSignal,
 ): Promise<ThumbnailImage> {
-  const { headers, ok, status } = response;
-  if (ok && headers.get("content-type")?.startsWith("image/")) {
-    const etag = headers.get("etag") ?? undefined;
+  const { body, headers, ok, status } = response;
+  const type = headers.get("content-type");
+  if (ok && body && type?.startsWith("image/"))
     return {
-      blob: await response.blob(),
-      // Servers before X-Yep-Thumbnail do not mark their thumbnails, but give
-      // them a strong ETag. A fallback original has a weak one or none.
-      isThumbnail:
-        headers.get("x-yep-thumbnail") === "1" ||
-        (!!etag && !etag.startsWith("W/")),
-      etag,
+      blob: await readBlob(body, type, signal),
+      isThumbnail: headers.get("x-yep-thumbnail") === "1",
+      etag: headers.get("etag") ?? undefined,
     };
-  }
-  await response.body?.cancel();
+  await body?.cancel();
   throw Object.assign(
     new Error(`Could not load media thumbnail (HTTP ${status})`),
     { status },
   );
 }
 
-// These URLs name one stored upload or tool result. Any other URL names a
-// file that can change, so its cached thumbnail is revalidated on each load.
-const IMMUTABLE_MEDIA = /\/sessions\/[^/?]+\/(?:media|upload)\/[^/?]+$/;
+// A tool-result URL names fixed bytes. Any other URL names a file that can
+// change, so its cached thumbnail is revalidated on each load.
+const IMMUTABLE_MEDIA = /\/sessions\/[^/?]+\/media\/[^/?]+$/;
 
 /**
  * Loads an inline image preview through the thumbnail cache. Servers that do
@@ -198,7 +218,7 @@ export async function loadInlineThumbnail({
       cached?.etag,
     );
     if (cached && response.status === 304) return cached;
-    const fetched = await readThumbnailImage(response);
+    const fetched = await readThumbnailImage(response, signal);
     if (fetched.isThumbnail)
       void mediaThumbCache.store(key, fetched.blob, fetched.etag);
     return fetched;

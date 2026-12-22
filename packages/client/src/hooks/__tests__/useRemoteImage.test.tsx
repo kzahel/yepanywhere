@@ -159,7 +159,7 @@ describe("useRemoteImage", () => {
 });
 
 describe("useRemoteImage thumbnails", () => {
-  const imagePath = "/api/projects/p/sessions/s/upload/image.png";
+  const imagePath = "/api/projects/p/sessions/s/media/image";
 
   function Preview() {
     const frameRef = useRef<HTMLSpanElement>(null);
@@ -225,7 +225,7 @@ describe("useRemoteImage thumbnails", () => {
       expect(revokeObjectURL).toHaveBeenCalledTimes(mount);
     }
     expect(fetchResponse).toHaveBeenCalledExactlyOnceWith(
-      "/projects/p/sessions/s/upload/image.png?w=360",
+      "/projects/p/sessions/s/media/image?w=360",
       expect.anything(),
     );
     expect(fetchBlob).not.toHaveBeenCalled();

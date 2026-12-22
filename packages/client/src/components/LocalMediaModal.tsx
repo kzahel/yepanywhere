@@ -468,7 +468,7 @@ function LocalMediaModalView({
     prefetchRequests,
   );
   const placeholderUrl = useCachedThumbnail(
-    mediaType === "image" && !displayedMedia
+    mediaType === "image" && !displayedMedia && !error
       ? cachedThumbnailId(path, mediaSource, fileScope)
       : null,
   );

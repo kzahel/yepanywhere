@@ -75,7 +75,8 @@ function thumbnailKey(version: string, validator: string, width: number) {
 }
 
 function imageKey(validator: string, width: number) {
-  return thumbnailKey("webp-v1", validator, thumbnailWidthBucket(width));
+  // v1 flattened animated images, which v2 leaves to the original.
+  return thumbnailKey("webp-v2", validator, thumbnailWidthBucket(width));
 }
 
 /** `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` overrides the limit; zero stores nothing. */

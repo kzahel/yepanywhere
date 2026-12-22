@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { basename, extname, join, relative, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { fromUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import type { MediaIndexItem } from "../media/MediaIndexStore.js";
@@ -24,11 +24,10 @@ import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import {
-  getLegacyProjectAttachmentDir,
-  isSafeUploadPathSegment,
-  resolveUploadStoragePath,
-} from "../uploads/manager.js";
-import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
+  canonicalizeManagedAttachmentPath,
+  resolveAttachmentFile,
+  sessionAttachmentDirectories,
+} from "../uploads/attachmentAccess.js";
 import {
   createLocalResourcePathPolicy,
   LOCAL_MEDIA_CONTENT_TYPES,
@@ -94,45 +93,16 @@ async function openAttachment(
   storagePolicy: ProjectStoragePolicy,
 ): Promise<GalleryOriginal | undefined> {
   const filename = basename(path);
-  if (
-    !/^[0-9a-f-]{36}_/i.test(filename) ||
-    !isSafeUploadPathSegment(item.sessionId)
-  )
-    return;
-  const appData = storagePolicy.dataDir;
-  const appDataAttachmentRoot = storagePolicy.appDataRoot(projectPath);
-  const roots = [
-    ...storagePolicy
-      .readPaths(projectPath, "attachments", item.sessionId)
-      .map((root) => ({
-        root,
-        anchor: root.startsWith(appDataAttachmentRoot) ? appData : projectPath,
-      })),
-    {
-      root: getLegacyProjectAttachmentDir(projectPath, item.sessionId),
-      anchor: projectPath,
-    },
-    {
-      root: resolveUploadStoragePath(
-        join(appData, "uploads"),
-        item.projectId,
-        item.sessionId,
-      ),
-      anchor: appData,
-    },
-  ];
-  for (const { root, anchor } of roots) {
-    if (!root || resolve(root, filename) !== path) continue;
-    const [physicalPath, physicalAnchor] = await Promise.all([
-      realpath(path).catch(() => undefined),
-      realpath(anchor).catch(() => undefined),
-    ]);
-    if (
-      physicalPath &&
-      physicalAnchor &&
-      physicalPath === join(physicalAnchor, relative(anchor, path))
-    )
-      return openLocalMedia(physicalPath);
+  if (!/^[0-9a-f-]{36}_/i.test(filename)) return;
+  for (const location of sessionAttachmentDirectories(
+    storagePolicy,
+    projectPath,
+    item.projectId,
+    item.sessionId,
+  )) {
+    if (resolve(location.directory, filename) !== path) continue;
+    const physicalPath = await resolveAttachmentFile(location, filename);
+    if (physicalPath) return openLocalMedia(physicalPath);
   }
 }
 

@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { IDBFactory } from "fake-indexeddb";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import { I18nProvider } from "../../i18n";
@@ -89,11 +89,13 @@ function InlineMediaPreviewHarness({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useLocalMediaInlinePreviews(rootRef, "stable-file-version", source);
+  // React replaces the elements whenever this object changes.
+  const markup = useMemo(() => ({ __html: html }), [html]);
   return (
     <div
       ref={rootRef}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: test fixture mirrors sanitized Markdown output
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={markup}
     />
   );
 }
@@ -283,6 +285,107 @@ describe("LocalMediaModal loading transitions", () => {
     await waitFor(() => expect(live.size).toBe(1));
     unmount();
     expect(live.size).toBe(0);
+  });
+
+  it("hides the cached thumbnail when the original is refused", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const live = trackObjectUrls();
+    const original = deferred<Blob>();
+    await mediaThumbCache.store(
+      mediaThumbCacheKey(
+        "relay:refused",
+        "/api/local-image?path=%2Ftmp%2Fgone.png",
+        720,
+      ),
+      new Blob(["thumbnail"], { type: "image/webp" }),
+    );
+    render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:refused",
+          new FakeSourceTransport({
+            kind: "secure",
+            fetchBlob: () => original.promise,
+          }),
+        )}
+      >
+        <I18nProvider>
+          <LocalMediaModal
+            path="/tmp/gone.png"
+            mediaType="image"
+            onClose={() => {}}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(dialog.querySelector("img")).toBeTruthy());
+
+    original.reject(new Error("Access denied"));
+    expect(await screen.findByText("Access denied")).toBeTruthy();
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(live.size).toBe(0);
+  });
+
+  it("releases a Markdown image once its last preview is removed", async () => {
+    const live = trackObjectUrls();
+    const source = {
+      fetchBlob: vi.fn(async () => new Blob(["png"], { type: "image/png" })),
+    };
+    const preview = (name: string) =>
+      `<span class="local-media-inline-preview" data-media-path="/tmp/${name}.png" data-media-type="image" data-expanded="true"></span>`;
+    const { container } = render(
+      <I18nProvider>
+        <InlineMediaPreviewHarness
+          html={preview("shared") + preview("shared") + preview("other")}
+          source={source}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("img")).toHaveLength(3),
+    );
+    expect(live.size).toBe(2);
+
+    const [first, second, other] = container.querySelectorAll(
+      ".local-media-inline-preview",
+    );
+    const root = first!.parentElement!;
+    first!.remove();
+    other!.remove();
+    await waitFor(() => expect(live.size).toBe(1));
+    expect(live.has(second!.querySelector("img")!.src)).toBe(true);
+    second!.remove();
+    await waitFor(() => expect(live.size).toBe(0));
+
+    root.append(first!);
+    await waitFor(() => expect(live.size).toBe(1));
+    expect(live.has(first!.querySelector("img")!.src)).toBe(true);
+    expect(source.fetchBlob).toHaveBeenCalledTimes(3);
+  });
+
+  it("loads surviving Markdown previews again when the source changes", async () => {
+    const live = trackObjectUrls();
+    const html =
+      '<span class="local-media-inline-preview" data-media-path="/tmp/plot.png" data-media-type="image" data-expanded="true"></span>';
+    const view = (source: LocalMediaSource) => (
+      <I18nProvider>
+        <InlineMediaPreviewHarness html={html} source={source} />
+      </I18nProvider>
+    );
+    const source = () => ({
+      fetchBlob: async () => new Blob(["png"], { type: "image/png" }),
+    });
+    const { container, rerender } = render(view(source()));
+    const element = container.querySelector(".local-media-inline-preview")!;
+    await waitFor(() => expect(element.querySelector("img")).toBeTruthy());
+    const before = element.querySelector("img")!.src;
+
+    rerender(view(source()));
+    await waitFor(() => expect(element.querySelector("img")).toBeTruthy());
+    const after = element.querySelector("img")!.src;
+    expect(after).not.toBe(before);
+    expect([...live.keys()]).toEqual([after]);
   });
 
   it("loads relayed Markdown images as thumbnails near the viewport", async () => {

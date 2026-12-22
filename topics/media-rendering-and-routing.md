@@ -287,8 +287,9 @@ and the route it pulls from.
   Within one mounted renderer and file version, repeated placeholders for the
   same path and media type share one in-flight or loaded blob and object URL.
   Replacing generated Markdown HTML, including glossary annotation, remounts
-  those previews from the loaded entry without an empty or zero-height frame;
-  changing the renderer source tears the entry down and revokes its URL. This
+  those previews from the loaded entry without an empty or zero-height frame.
+  Removing the last preview of an image, or changing the renderer source, tears
+  the entry down and revokes its URL. This
   narrow renderer-lifetime reuse does not extend to modals, downloads, or
   other media surfaces.
 - **Legacy path-backed ViewImage result** — a historical result without a
@@ -756,7 +757,7 @@ and keeps navigation usable. While the first image of a viewer loads, the
 viewer shows the thumbnail its preview left in the
 [browser cache](#relayed-previews), if any, without sending a request for one.
 Zoom, download, copy and the context menu wait for the original. If the
-original fails, the thumbnail stays beside the error. **Jump to source** closes the viewer and scrolls
+original fails, the viewer drops the thumbnail and shows only the error. **Jump to source** closes the viewer and scrolls
 to the selected image's transcript row. Ordinary close returns focus to the
 opening control. When a turn-gallery thumbnail opened the viewer, close
 returns to a thumbnail in that gallery.
@@ -1039,12 +1040,14 @@ the requested bucket (240, 360, 480 or 720 pixels), never enlarged:
 | Route | Thumbnail identity | `Cache-Control` |
 |-------|--------------------|-----------------|
 | `/api/local-image`, `/api/sessions/:sid/local-image` | Physical path and file stat | `private, no-cache` |
-| `/api/projects/:id/sessions/:sid/media/:mediaId` | Project, session and handle | `private, max-age=86400` |
-| `/api/projects/:id/sessions/:sid/upload/:filename` | Physical path and file stat | `private, max-age=86400` |
+| `/api/projects/:id/sessions/:sid/media/:mediaId` | Project, session and handle | `private, max-age=86400` if preserved, else `private, no-store` |
+| `/api/projects/:id/sessions/:sid/upload/:filename` | Physical path and file stat | `private, no-cache` |
 
 - **Marking.** A generated thumbnail carries `X-Yep-Thumbnail: 1`, which the
   relay forwards, and a strong `ETag`. A matching `If-None-Match` answers 304
   without rendering, even after the server evicted the thumbnail.
+  `If-None-Match: *` waits for the thumbnail, since an image that falls back
+  has none.
 - **Fallback.** The route serves its ordinary original, without that header,
   for SVG, GIF, animated WebP and PNG, video and audio, images over 24 MiB,
   failed conversions, a full render queue, and an absent or malformed `w`.
@@ -1054,8 +1057,11 @@ the requested bucket (240, 360, 480 or 720 pixels), never enlarged:
   the original before looking for a thumbnail. The path allow-set, session
   scope, and active-content headers are unchanged. A tool-result handle's key
   includes its project and session, so another session's URL cannot reach it.
-- **Lifetime.** A cached tool-result thumbnail is found without reading the
-  store, so it can outlive a transient original that then returns 404.
+  An upload must resolve to its own place in the session's storage: a symlink
+  below the data directory or project root returns 404, for the original too.
+- **Lifetime.** The store must still hold a tool-result handle before its
+  thumbnail is served, so an expired handle returns 404 even when the
+  thumbnail is cached.
 
 At most two thumbnails render at once. Up to 16 more wait in arrival order.
 Requests for the same thumbnail share one render. A request that aborts while
@@ -1091,20 +1097,21 @@ before.
   It then stays loaded until it unmounts, because dropping it would move the
   text around it. Gallery cards have fixed frames and unload offscreen.
 - **Concurrency.** Each source has at most four thumbnail reads in progress.
-  A preview that unmounts aborts its read or leaves the queue.
+  A preview that unmounts leaves the queue or stops its download, including
+  the body of a fallback original.
 - **Browser cache.** `lib/mediaThumbCache.ts` keeps thumbnails for up to one
   day in one 64 MiB IndexedDB LRU, keyed by source, image and width.
   Access-time changes touch only metadata. Unavailable storage or quota
   failures fall back to the transport. Entries stored under an older key
   version are not displayed.
-- **Originals are not cached.** A response counts as a thumbnail when it
-  carries `X-Yep-Thumbnail: 1` or, from servers that predate that header, a
-  strong `ETag`; fallback originals have a weak one or none. A fallback
+- **Originals are not cached.** A response counts as a thumbnail only when it
+  carries `X-Yep-Thumbnail: 1`. `/api/media/:id/thumb` alone also accepts a
+  strong `ETag`, because older servers do not mark its thumbnails. A fallback
   original, such as an SVG, is displayed with its ordinary sizing.
-- **Freshness.** A cached tool-result or upload thumbnail is shown without a
-  request, since those URLs name one stored image. A cached thumbnail of a
-  path is revalidated with `If-None-Match` on every load, so a changed file
-  shows its new content and a file the server now refuses shows an error.
+- **Freshness.** A cached tool-result thumbnail is shown without a request,
+  since its URL names fixed bytes. A cached thumbnail of an upload or a path
+  is revalidated with `If-None-Match` on every load, so a changed file shows
+  its new content and a file the server now refuses shows an error.
 
 A 720 pixel thumbnail covers the widest inline preview frame. An image the
 layout sizes by its natural dimensions, as the turn gallery does, is therefore

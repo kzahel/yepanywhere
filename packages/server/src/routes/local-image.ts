@@ -11,7 +11,6 @@ import {
 import {
   createMutableFileCacheMetadata,
   createMutableFileResponse,
-  MUTABLE_FILE_CACHE_CONTROL,
   mutableFileCacheHeaders,
   type MutableFileOpener,
   openMutableFileSnapshot,
@@ -95,7 +94,6 @@ export function createLocalImageHandler(deps: LocalImageDeps) {
         const thumbnail = await serveFileThumbnail(c, deps.thumbnails, {
           path: resolvedPath,
           mimeType: contentType,
-          cacheControl: MUTABLE_FILE_CACHE_CONTROL,
         });
         if (thumbnail) return thumbnail;
       }
