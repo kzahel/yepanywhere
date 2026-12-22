@@ -5,6 +5,8 @@
  * a bounded latest-state point read from the end of the rollout
  * (topics/provider-history-facts.md).
  */
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import {
   type CodexTurnContextEntry,
   type EffortLevel,
@@ -12,8 +14,20 @@ import {
   type ThinkingConfig,
   parseCodexSessionEntry,
 } from "@yep-anywhere/shared";
-import { isCompressedCodexRolloutPath } from "../utils/codexRolloutFiles.js";
-import { readCodexSessionMeta } from "./codex-rollout-lineage.js";
+import {
+  getCodexRolloutId,
+  isCompressedCodexRolloutPath,
+  preferPlainCodexRollouts,
+} from "../utils/codexRolloutFiles.js";
+import { iterateJsonlLineRecords } from "../utils/jsonl.js";
+import { codexRootFileIndex } from "./codex-root-file-index.js";
+import {
+  iterateCodexRolloutLineageEntries,
+  readCodexSessionMeta,
+  resolveCodexRolloutLineage,
+  type ResolveCodexRolloutPath,
+} from "./codex-rollout-lineage.js";
+import { locateCodexThread } from "./codex-thread-locator.js";
 import {
   createTailPointQuery,
   readLinesBackward,
@@ -133,4 +147,85 @@ export async function readCodexLatestLaunchSettings(
   // or none.
   if (answer.metaId !== sessionId) return null;
   return answer.settings;
+}
+
+async function findCodexRolloutFileById(
+  sessionsDir: string,
+  rolloutId: string,
+): Promise<string | null> {
+  const index = codexRootFileIndex(sessionsDir);
+  const indexed = index.knownRolloutPath(rolloutId);
+  if (indexed) return indexed;
+  const located = await locateCodexThread({
+    sessionsDir,
+    threadId: rolloutId,
+  });
+  if (located.kind === "found") return located.session?.filePath ?? null;
+
+  const matches: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (
+        entry.isFile() &&
+        getCodexRolloutId(entry.name) === rolloutId
+      ) {
+        matches.push(fullPath);
+      }
+    }
+  };
+  await walk(sessionsDir);
+  return preferPlainCodexRollouts(matches)[0] ?? null;
+}
+
+/**
+ * Recover launch settings from the bounded tail first, falling back to a full
+ * lineage or rollout scan when the tail cannot answer (for example a forked
+ * `history_base` rollout, a compressed rollout, or a turn context beyond the
+ * tail budget).
+ */
+export async function readCodexCompleteLaunchSettings(
+  filePath: string,
+  sessionId: string,
+  options?: {
+    sessionsDir?: string;
+    resolveRolloutPath?: ResolveCodexRolloutPath;
+  },
+): Promise<RecoveredSessionLaunchSettings | null> {
+  const quick = await readCodexLatestLaunchSettings(filePath, sessionId);
+  if (quick !== undefined) return quick;
+  try {
+    const resolveRolloutPath =
+      options?.resolveRolloutPath ??
+      (options?.sessionsDir
+        ? (rolloutId: string) =>
+            findCodexRolloutFileById(options.sessionsDir!, rolloutId)
+        : undefined);
+    let latestTurnContext: CodexTurnContextEntry | undefined;
+    if (resolveRolloutPath) {
+      const lineage = await resolveCodexRolloutLineage({
+        requestedSessionId: sessionId,
+        leafFilePath: filePath,
+        resolveRolloutPath,
+      });
+      if (lineage.referenceBacked) {
+        for await (const entry of iterateCodexRolloutLineageEntries(lineage)) {
+          if (entry.type === "turn_context") latestTurnContext = entry;
+        }
+        return recoverCodexLaunchSettings(latestTurnContext);
+      }
+    }
+    const meta = await readCodexSessionMeta(filePath);
+    if (meta.payload.id !== sessionId) return null;
+    for await (const { line } of iterateJsonlLineRecords(filePath)) {
+      const entry = line.trim() ? parseCodexSessionEntry(line) : null;
+      if (entry?.type === "turn_context") latestTurnContext = entry;
+    }
+    return recoverCodexLaunchSettings(latestTurnContext);
+  } catch {
+    return null;
+  }
 }

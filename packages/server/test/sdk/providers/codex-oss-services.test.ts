@@ -849,4 +849,112 @@ describe("CodexOSS gateway services", () => {
       ).rejects.toThrow("cannot send the API key");
     });
   });
+
+  it("routes a forked history_base local rollout to an unqualified gateway model while keeping its own model local", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service()]);
+
+    const home = await realpath(await mkdtemp(join(tmpdir(), "ya-oss-fork-")));
+    const scope = join(home, "sessions");
+    const parentId = parseNativeSessionId(
+      "11111111-1111-4111-8111-111111111111",
+    );
+    const childId = parseNativeSessionId(
+      "22222222-2222-4222-8222-222222222222",
+    );
+    const timestamp = "2026-11-14T00:00:00.000Z";
+    try {
+      await mkdir(scope);
+      const parentContent = [
+        {
+          ordinal: 0,
+          type: "session_meta",
+          timestamp,
+          payload: {
+            id: parentId,
+            cwd: home,
+            timestamp,
+            model_provider: "ollama",
+            history_mode: "paginated",
+          },
+        },
+        {
+          ordinal: 1,
+          type: "turn_context",
+          timestamp,
+          payload: {
+            cwd: home,
+            model: "gpt-oss:20b",
+            approval_policy: "on-request",
+          },
+        },
+      ]
+        .map((row) => `${JSON.stringify(row)}\n`)
+        .join("");
+      const parentPath = join(
+        scope,
+        `rollout-2026-11-14T00-00-00-${parentId}.jsonl`,
+      );
+      await writeFile(parentPath, parentContent);
+      const childPath = join(
+        scope,
+        `rollout-2026-11-14T00-01-00-${childId}.jsonl`,
+      );
+      await writeFile(
+        childPath,
+        `${JSON.stringify({
+          ordinal: 0,
+          type: "session_meta",
+          timestamp,
+          payload: {
+            id: childId,
+            cwd: home,
+            timestamp,
+            model_provider: "ollama",
+            history_mode: "paginated",
+            history_base: {
+              thread_id: parentId,
+              end_ordinal_exclusive: 2,
+              end_byte_offset: Buffer.byteLength(parentContent, "utf8"),
+            },
+          },
+        })}\n`,
+      );
+      vi.stubEnv("CODEX_HOME", home);
+      const baseOptions: StartSessionOptions = {
+        cwd: home,
+        resumeSessionId: childId,
+        nativeResumeSource: {
+          native: nativeSessionRef("codex", scope, childId),
+          projectId: toUrlProjectId(home),
+          filePath: childPath,
+        },
+      };
+      await expect(
+        provider.resolveLaunchGatewayRoute("deepseek-v4-flash", {
+          ...baseOptions,
+          model: "deepseek-v4-flash",
+        }),
+      ).resolves.toEqual({
+        serviceId: "vllm",
+        modelId: "deepseek-v4-flash",
+      });
+      await expect(
+        provider.resolveLaunchGatewayRoute("gpt-oss:20b", {
+          ...baseOptions,
+          model: "gpt-oss:20b",
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        provider.resolveLaunchGatewayRoute(undefined, baseOptions),
+      ).resolves.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });

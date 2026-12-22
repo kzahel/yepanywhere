@@ -58,7 +58,7 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
 import { secretRedactor } from "../../utils/secretRedaction.js";
 import { locateCodexThread } from "../../sessions/codex-thread-locator.js";
-import { readCodexLatestLaunchSettings } from "../../sessions/codex-launch-settings.js";
+import { readCodexCompleteLaunchSettings } from "../../sessions/codex-launch-settings.js";
 import { ProviderStartupUnavailable } from "./provider-startup-unavailable.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import type {
@@ -470,11 +470,7 @@ export class CodexOSSProvider implements AgentProvider {
         (isBuiltinLocalProvider(savedKey) || savedKey === "local") &&
         (!requested || !resume?.model || requested === resume.model),
     );
-    if (
-      (builtinLocalResume && !resume?.model) ||
-      (services.length === 0 && !gatewayResume)
-    )
-      return null;
+    if (services.length === 0 && !gatewayResume) return null;
 
     const modelId = requested ?? resume?.model;
     if (modelId) {
@@ -784,7 +780,11 @@ export class CodexOSSProvider implements AgentProvider {
     const model =
       !options.gatewayRoute &&
       (!options.model || !this.qualifiedModelRoute(options.model))
-        ? (await readCodexLatestLaunchSettings(file, id))?.requestedModel
+        ? (
+            await readCodexCompleteLaunchSettings(file, id, {
+              sessionsDir: scope,
+            })
+          )?.requestedModel
         : undefined;
     return { filePath: file, modelProvider, model };
   }
@@ -920,7 +920,7 @@ export class CodexOSSProvider implements AgentProvider {
       const inheritedLocal =
         savedProvider &&
         (isBuiltinLocalProvider(savedProvider) || savedProvider === "local") &&
-        (!model || !source?.model || model === source.model);
+        (!model || (source?.model !== undefined && model === source.model));
       route = inheritedLocal
         ? null
         : await this.resolveGatewayRoute(model, source);
