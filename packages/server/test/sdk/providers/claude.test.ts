@@ -29,7 +29,8 @@ class ExposedClaudeProvider extends ClaudeProvider {
   }
 
   getLaunchToolOptions() {
-    return this.getDisallowedToolOptions();
+    const { disallowedTools } = this.getHelperToolOptions();
+    return disallowedTools ? { disallowedTools } : {};
   }
 }
 

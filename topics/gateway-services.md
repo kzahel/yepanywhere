@@ -37,8 +37,8 @@ editor, so late metadata cannot replace an editor while input is underway.
 - `settings.gatewayServices` is a list of entries; `settings.defaultGatewayServiceId`
   names the one Claude Gateway treats as default. An entry states an `id`
   (lowercase slug, stable, referenced by qualified model ids), a `url`, and
-  optionally a `label`, a compact `shortName` for showing where a model runs, a
-  `serviceCommand`, `autoStop` with `autoStopAfterSeconds`, `contextWindowTokens`
+  optionally a `label`, a compact `shortName` for showing where a model runs, an
+  `apiKey`, a `serviceCommand`, `autoStop` with `autoStopAfterSeconds`, `contextWindowTokens`
   and `maxOutputTokens`, `supportsVision` for Pi, `maxModels`,
   `effortLevels` with `defaultEffortLevel`,
   `disableAgent` / `disablePlanMode` overrides, `codexEnabled`, and
@@ -82,6 +82,34 @@ editor, so late metadata cannot replace an editor while input is underway.
   was typed, and only entries untouched since then take the saved copy, which
   may differ where the server normalized a value. A list changed elsewhere
   replaces the editor's copy only where nothing here is unsaved.
+
+### API keys
+
+- An entry's `apiKey` is sent to that endpoint as `Authorization: Bearer`, on
+  catalog reads, effort probes, token counts and every launch. It is trimmed,
+  holds at most 512 printable ASCII characters, and is omitted when blank; any
+  other value rejects the save without repeating the key.
+- Without a key, requests that need some credential carry the literal `dummy`,
+  which a local server that checks nothing ignores. CodexOSS then sends no
+  credential.
+- A key never appears in a process's arguments or in YA's log. Codex receives
+  it in `CODEX_GATEWAY_API_KEY`, named by a `model_providers.<key>.env_key`
+  override. Claude Code receives its transport settings over stdin rather than
+  in `--settings`, which needs Claude Code 2.1.327 or newer; an older one
+  refuses to start instead of exposing the key. Services without a key keep the
+  previous launch, so an older Claude Code still runs them. The provider and the
+  commands its agent runs can read the key from their environment.
+- Codex takes no overrides for its built-in Ollama and LM Studio providers. A
+  thread created with one cannot resume on a service that has a key, and YA
+  refuses before launching it.
+- The key belongs to the address it was entered for. An older client that
+  changes `claudeGatewayUrl` moves the default entry to another server, so that
+  edit drops the key.
+- `GET /api/settings` returns keys to the superuser, whose editor shows them in
+  a password field under **More settings**. Limited users receive no part of the
+  services list. The field appears only when the server advertises
+  `gateway-service-api-key`: servers before 0.15.2 store the services list but
+  drop it.
 
 ### Lifecycle
 
@@ -257,9 +285,9 @@ editor, so late metadata cannot replace an editor while input is underway.
 - An entry stating its own `effortLevels` is never asked: configuration wins for
   every model of that service, so no answer could change the outcome.
 - Answers are shared between the two providers. Schema answers are cached per
-  endpoint URL, 30 minutes for an answer and one minute for a silence, since the
+  endpoint URL and API key, 30 minutes for an answer and one minute for a silence, since the
   usual silence is an endpoint that is not up yet. Template answers are cached
-  per endpoint URL and model for 30 minutes whatever they said, so a failed or
+  per endpoint URL, API key and model for 30 minutes whatever they said, so a failed or
   accepting template is not asked, and paid for, again on the next catalog
   read. A reconfigured services list drops the cache, because the same address
   may now front a different server.
@@ -277,7 +305,9 @@ editor, so late metadata cannot replace an editor while input is underway.
   stays pointed at endpoints the server already talks to. The requested URL is
   normalized the way a stored service URL is before that comparison, so the
   configured endpoint is recognized however the address was typed — a trailing
-  slash or an explicitly spelled default port names the same service. The answer is written
+  slash or an explicitly spelled default port names the same service. It asks
+  with the `apiKey` the request states, such as one not saved yet, and otherwise
+  with the key configured for that address. The answer is written
   into the draft entry's level checkboxes for review rather than applied
   invisibly, along with the default level when the template named one.
 - The editor presents an entry's two states as a choice between asking the
@@ -307,6 +337,28 @@ editor, so late metadata cannot replace an editor while input is underway.
   `high`/`xhigh` high, `max` max — and thinks at high when a request states
   nothing. Only the levels reaching a distinct behavior are offered (low, high,
   max), so no two menu entries do the same thing.
+
+### Counting tokens
+
+- `POST /api/settings/gateway-services/count-tokens` counts a prompt or a
+  conversation with the serving endpoint's own tokenizer. It is superuser-only
+  and takes `model` with either `messages` and an optional `system`, or a raw
+  `prompt`. `serviceId` names the service; without it the model id must resolve
+  to one, qualified or from the last catalog read. It accepts no address, so it
+  reaches only configured services.
+- Messages go to Anthropic's `/v1/messages/count_tokens` first and then to
+  vLLM's `/tokenize`, where `system` becomes the first message. A raw prompt
+  goes only to `/tokenize`, because the Anthropic route counts a whole request.
+- An answer is `counted: true` with `inputTokens`, the `source` route, and
+  `maxModelLen` when `/tokenize` answered. An endpoint that cannot be reached or
+  serves neither route gives `counted: false`, never an estimate.
+- A route an endpoint does not serve is left alone for 30 minutes, or until the
+  services list changes. That is remembered per model, since vLLM also answers
+  404 for a model it does not have. A refusal or an outage is not remembered.
+- Turns never count tokens. The context display uses the usage each provider
+  reports, which is already exact for a finished turn, so a count before each
+  turn would add a request and its latency without improving it. No client
+  control uses the route yet; one that does needs its own capability.
 
 ### Harness narrowings
 
@@ -441,6 +493,11 @@ selectable from a plain terminal session.
 - Both are YA-owned files distinct from the ones the user edits. `settings.json`
   and `config.toml` are never read, modified, or merged: Claude loads the extra
   file through `--settings`, and Codex layers the profile through `-p`.
+- A service's API key is written into each export: `ANTHROPIC_AUTH_TOKEN` for
+  Claude, `experimental_bearer_token` for Codex, `apiKey` for pi. Every file is
+  readable by its owner alone. pi treats `$NAME` as a variable and a leading `!`
+  as a shell command, so YA writes those characters escaped. A changed or
+  cleared key reaches pi's registry at once, without waiting for a catalog read.
 - The export re-syncs whenever the services list is known or changes, not only
   when the setting is toggled. Each file is written to a temporary path and
   renamed, since the directory is shared with a tool the user runs.
@@ -451,12 +508,3 @@ selectable from a plain terminal session.
 - `GET /api/settings` reports the resolved `gatewayServiceExportPaths` so the
   client can state exact commands; it is server-derived and never accepted from
   a client.
-
-## Known gaps
-
-- vLLM serves `/tokenize` and a native Anthropic `/v1/messages/count_tokens`
-  (`input_tokens`, plus a `context_management` block), which would allow exact
-  pre-turn token budgeting rather than relying on the harness's own estimate.
-  YA reads neither yet.
-- Per-service credentials: catalog reads send a literal `Bearer dummy`, so an
-  endpoint that needs a real key has nowhere to put one.

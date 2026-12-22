@@ -36,3 +36,20 @@ it("does not publish a clipped routed diagnostic", () => {
   diagnostics.append("-token");
   expect(diagnostics.tail()).toBe("[Claude stderr exceeded diagnostic limit]");
 });
+
+it("redacts a gateway key but not the placeholder sent without one", () => {
+  const env = { YEP_CLAUDE_GATEWAY: "1", ANTHROPIC_AUTH_TOKEN: "sk-gateway" };
+  const keyed = claudeChildDiagnostics(undefined, env);
+  expect(keyed.sensitive).toBe(true);
+  keyed.append("401 for sk-gate");
+  keyed.append("way");
+  expect(keyed.tail()).toBe("401 for [redacted]");
+
+  const open = claudeChildDiagnostics(undefined, {
+    ...env,
+    ANTHROPIC_AUTH_TOKEN: "dummy",
+  });
+  expect(open.sensitive).toBe(false);
+  open.append("a dummy failure");
+  expect(open.tail()).toBe("a dummy failure");
+});

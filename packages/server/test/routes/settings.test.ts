@@ -13,6 +13,7 @@ import {
 import type { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createSettingsRoutes } from "../../src/routes/settings.js";
 import { reconcileGatewaySettings } from "../../src/services/gatewayServiceSettings.js";
+import { gatewayTokenCounter } from "../../src/services/GatewayTokenCounter.js";
 import type { PublicShareService } from "../../src/services/PublicShareService.js";
 import type { HostAwakeService } from "../../src/services/host-awake/HostAwakeService.js";
 import type {
@@ -2928,6 +2929,149 @@ describe("Settings Routes", () => {
         error: expect.stringContaining("configured"),
       });
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("gateway services with a key", () => {
+    const post = (path: string, body: unknown) =>
+      createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      }).request(`/gateway-services/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    /** Answers every request, recording where each went and with what key. */
+    function recordRequests(answer: () => Response) {
+      const sent: [url: string, authorization: string | null, body: unknown][] =
+        [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          sent.push([
+            String(input),
+            new Headers(init?.headers).get("authorization"),
+            init?.body ? JSON.parse(String(init.body)) : undefined,
+          ]);
+          return answer();
+        }),
+      );
+      return sent;
+    }
+
+    beforeEach(() => {
+      settings = {
+        ...settings,
+        gatewayServices: parseGatewayServices([
+          { id: "remote", url: "http://ml.example:8080", apiKey: "sk-stored" },
+          { id: "open", url: "http://127.0.0.1:8001" },
+        ])!,
+      };
+      gatewayTokenCounter.forget();
+    });
+
+    it("asks about effort with the stored key unless a draft is stated", async () => {
+      const sent = recordRequests(() => new Response("", { status: 503 }));
+      const url = "http://ml.example:8080";
+      await post("effort", { url });
+      await post("effort", { url, apiKey: " sk-draft " });
+      await post("effort", { url, apiKey: "" });
+      await post("effort", { url: "http://127.0.0.1:9999" });
+      expect(sent.map(([, authorization]) => authorization)).toEqual([
+        "Bearer sk-stored",
+        "Bearer sk-draft",
+        "Bearer dummy",
+        "Bearer dummy",
+      ]);
+      const refused = await post("effort", { url, apiKey: "sk\nx" });
+      expect(refused.status).toBe(400);
+      expect(sent).toHaveLength(4);
+    });
+
+    it("rejects an unusable key without repeating it", async () => {
+      const response = await createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      }).request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gatewayServices: [
+            { id: "a", url: "http://127.0.0.1:1", apiKey: "sk-a\nb" },
+          ],
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain("sk-a");
+    });
+
+    it("counts tokens on the configured service a request names", async () => {
+      const sent = recordRequests(
+        () => new Response(JSON.stringify({ input_tokens: 29 })),
+      );
+      const messages = [{ role: "user", content: "hi" }];
+      const expected = {
+        counted: true,
+        serviceId: "remote",
+        model: "m",
+        inputTokens: 29,
+        source: "anthropic-count-tokens",
+      };
+      for (const body of [
+        { serviceId: "remote", model: "m", messages },
+        { serviceId: "remote", model: "remote::m", messages },
+        { model: "remote::m", messages },
+      ]) {
+        const response = await post("count-tokens", body);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual(expected);
+      }
+      expect(sent).toEqual(
+        Array(3).fill([
+          "http://ml.example:8080/v1/messages/count_tokens",
+          "Bearer sk-stored",
+          { model: "m", messages },
+        ]),
+      );
+    });
+
+    it("says when the service has no count to give", async () => {
+      recordRequests(() => new Response("", { status: 404 }));
+      const response = await post("count-tokens", {
+        serviceId: "open",
+        model: "m",
+        prompt: "hi",
+      });
+      expect(await response.json()).toEqual({
+        counted: false,
+        serviceId: "open",
+        model: "m",
+      });
+    });
+
+    it.each([
+      [
+        "an unconfigured service",
+        { serviceId: "gone", model: "m", prompt: "x" },
+      ],
+      ["an unroutable model", { model: "m", prompt: "x" }],
+      ["an address", { url: "http://127.0.0.1:1", model: "m", prompt: "x" }],
+      ["no input", { serviceId: "open", model: "m" }],
+      [
+        "both inputs",
+        { serviceId: "open", model: "m", prompt: "x", messages: [] },
+      ],
+      [
+        "a malformed message",
+        { serviceId: "open", model: "m", messages: [{}] },
+      ],
+      [
+        "a system prompt beside a raw prompt",
+        { serviceId: "open", model: "m", prompt: "x", system: "s" },
+      ],
+    ])("refuses to count for %s without a request", async (_, body) => {
+      const sent = recordRequests(() => new Response("{}"));
+      expect((await post("count-tokens", body)).status).toBe(400);
+      expect(sent).toEqual([]);
     });
   });
 

@@ -511,6 +511,12 @@ describe("GET /version", () => {
       ),
     ).toBe(true);
     expect(
+      serverHasCapability(
+        version,
+        SERVER_CAPABILITIES.gatewayServiceApiKey.name,
+      ),
+    ).toBe(true);
+    expect(
       serverHasCapability(version, SERVER_CAPABILITIES.computerControl.name),
     ).toBe(false);
     expect(

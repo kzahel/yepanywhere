@@ -3570,6 +3570,8 @@
   "providersGatewayServiceVisionOff": "No",
   "providersGatewayServiceAdvanced": "More settings",
   "providersGatewayServiceLabelLabel": "Display name",
+  "providersGatewayServiceApiKeyLabel": "API key",
+  "providersGatewayServiceApiKeyHint": "Optional; most local servers need none. Sent to this endpoint as a Bearer token, and written into the terminal files when that option is on.",
   "providersGatewayServiceCommandLabel": "Service command",
   "providersGatewayServiceCommandPlaceholder": "~/vllm/service-model start",
   "providersGatewayServiceCommandHint": "Optional. Run on the YA server host to start this service when its port has no listener, and to stop it again. Ending the command with \"start\" says it takes start, status and stop; otherwise YA asks the command which form it accepts, and runs it in the foreground when it is the server itself.",

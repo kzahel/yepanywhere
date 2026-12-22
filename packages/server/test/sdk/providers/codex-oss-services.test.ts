@@ -56,6 +56,7 @@ class TestCodexOSSProvider extends CodexOSSProvider {
     await session.abort();
     return {
       args: host.appServerArgs,
+      env: host.getCodexEnv(),
       start: createThreadStartParams(config, options, policy),
       resume: createThreadResumeParams(config, options, "thread-1", policy),
       turn: createTurnStartParams(config, "thread-1", [], options),
@@ -741,5 +742,43 @@ describe("CodexOSS gateway services", () => {
       (await provider.launch("deepseek-v4-flash", { gatewayRoute: route }))
         .resume.modelProvider,
     ).toBe("ya_vllm");
+  });
+
+  it("passes a service's key through the environment, not the arguments", async () => {
+    const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "sk-one" })]);
+    await provider.getAvailableModels();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8001/v1/models",
+      expect.objectContaining({ headers: { Authorization: "Bearer sk-one" } }),
+    );
+
+    const keyed = await provider.launch("deepseek-v4-flash");
+    expect(keyed.args).toContain(
+      'model_providers.ya_vllm.env_key="CODEX_GATEWAY_API_KEY"',
+    );
+    expect(keyed.args?.join()).not.toContain("sk-one");
+    expect(keyed.env.CODEX_GATEWAY_API_KEY).toBe("sk-one");
+
+    provider.setGatewayServices([service()]);
+    const open = await provider.launch("deepseek-v4-flash");
+    expect(open.args?.join()).not.toContain("env_key");
+    expect(open.env).not.toHaveProperty("CODEX_GATEWAY_API_KEY");
+  });
+
+  it("refuses to move a built-in provider's thread to a service with a key", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "sk-one" })]);
+    await withRollout("ollama", "gpt-oss:20b", async (options) => {
+      await expect(
+        provider.launch("vllm::deepseek-v4-flash", options),
+      ).rejects.toThrow("cannot send the API key");
+    });
   });
 });

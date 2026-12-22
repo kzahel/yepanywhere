@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  gatewayServiceApiKey: {
+    id: 174,
+    direction: "server",
+    name: "gateway-service-api-key",
+    introducedIn: "0.15.2",
+  },
   relayRequestCancel: {
     id: 173,
     direction: "server",

@@ -9,7 +9,8 @@
  * read, modified, or merged.
  *
  * The export is opt-in, and turning it off removes what it wrote. Only files
- * carrying YA's managed marker are ever deleted.
+ * carrying YA's managed marker are ever deleted. A service's API key is written
+ * into them, so each is readable by its owner alone (`writeFileAtomically`).
  */
 
 import { homedir } from "node:os";
@@ -26,6 +27,7 @@ import {
   type GatewayServiceExportPaths,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../../logging/logger.js";
+import { gatewayAuthToken } from "../../services/gatewayServiceAuth.js";
 import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 import {
   ClaudeGatewayProvider,
@@ -63,6 +65,10 @@ function codexProfileContents(service: GatewayService): string {
     `name = ${tomlString(gatewayServiceDisplayName(service))}`,
     `base_url = ${tomlString(`${service.url}/v1`)}`,
     `wire_api = ${tomlString(service.codexWireApi)}`,
+    // A terminal session has no YA launch to set an `env_key` variable for it.
+    ...(service.apiKey
+      ? [`experimental_bearer_token = ${tomlString(service.apiKey)}`]
+      : []),
     "",
   ].join("\n");
 }
@@ -103,7 +109,7 @@ function claudeSettingsContents(service: GatewayService): string {
       $comment: `${MANAGED_MARKER}. Regenerated when model services change; edits are lost. Use it with: claude --settings <this file>`,
       env: {
         ANTHROPIC_BASE_URL: service.url,
-        ANTHROPIC_AUTH_TOKEN: "dummy",
+        ANTHROPIC_AUTH_TOKEN: gatewayAuthToken(service),
         CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
         ...claudeWindowEnvironment(service),
       },

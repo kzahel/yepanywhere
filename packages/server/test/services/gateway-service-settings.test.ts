@@ -163,4 +163,21 @@ describe("reconcileGatewaySettings", () => {
     const result = reconcileGatewaySettings(services, "removed", {});
     expect(result.defaultServiceId).toBe("vllm");
   });
+
+  it("does not send a key to the server an older client switches to", () => {
+    const services = parseGatewayServices([
+      service({ id: "vllm", apiKey: "sk-one" }),
+    ])!;
+    expect(
+      reconcileGatewaySettings(services, "vllm", {
+        claudeGatewayUrl: "http://localhost:4200",
+      }).services[0],
+    ).not.toHaveProperty("apiKey");
+    expect(
+      reconcileGatewaySettings(services, "vllm", {
+        claudeGatewayUrl: "http://127.0.0.1:8001",
+        claudeGatewayStartCommand: "~/vllm/service-model",
+      }).services[0],
+    ).toMatchObject({ apiKey: "sk-one" });
+  });
 });

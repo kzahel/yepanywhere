@@ -33,6 +33,7 @@ import {
   providerInstallationCoordinator,
 } from "../../services/ProviderInstallationCoordinator.js";
 import { probeServiceEffort } from "../../services/GatewayEffortProbe.js";
+import { gatewayAuthHeaders } from "../../services/gatewayServiceAuth.js";
 import { codexCli } from "../cli-installation-runtime.js";
 import { getCodexCliVersion } from "../cli-detection.js";
 import {
@@ -62,6 +63,11 @@ const log = getLogger().child({ component: "codex-oss-provider" });
 /** Where a chosen model lives: a configured endpoint, or Ollama when absent. */
 type CodexModelRoute = ModelCatalogRoute<string | undefined>;
 const execAsync = promisify(exec);
+/**
+ * Carries a service's key to Codex, whose configuration names this variable.
+ * The value stays out of the arguments, which other users can read.
+ */
+const GATEWAY_API_KEY_ENV = "CODEX_GATEWAY_API_KEY";
 const NATIVE_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -83,6 +89,7 @@ function modelProviderArguments(
   name: string,
   baseUrl: string,
   wireApi: string,
+  envKey?: string,
 ): string[] {
   return [
     "-c",
@@ -91,6 +98,9 @@ function modelProviderArguments(
     `model_providers.${key}.base_url=${tomlString(baseUrl)}`,
     "-c",
     `model_providers.${key}.wire_api=${tomlString(wireApi)}`,
+    ...(envKey
+      ? ["-c", `model_providers.${key}.env_key=${tomlString(envKey)}`]
+      : []),
   ];
 }
 
@@ -309,6 +319,7 @@ export class CodexOSSProvider implements AgentProvider {
   ): Promise<ModelInfo[] | undefined> {
     try {
       const response = await fetch(`${service.url}/v1/models`, {
+        ...(service.apiKey ? { headers: gatewayAuthHeaders(service) } : {}),
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) return undefined;
@@ -778,6 +789,12 @@ export class CodexOSSProvider implements AgentProvider {
     const serviceBaseUrl = service ? `${service.url}/v1` : undefined;
     const builtin = isBuiltinLocalProvider(modelProvider);
     const builtinBaseUrl = builtin ? serviceBaseUrl : undefined;
+    // Codex takes no overrides for its built-in providers, so a thread saved
+    // under one can be pointed at another address but not given a key.
+    if (builtin && service?.apiKey)
+      throw new ProviderStartupUnavailable(
+        `This Codex thread was created with the built-in ${modelProvider} provider, which cannot send the API key ${gatewayServiceDisplayName(service)} requires; start a new session on that service`,
+      );
     const providerArgs = builtin
       ? []
       : modelProviderArguments(
@@ -785,6 +802,7 @@ export class CodexOSSProvider implements AgentProvider {
           service ? gatewayServiceDisplayName(service) : this.localProvider,
           serviceBaseUrl ?? localResponsesBaseUrl(this.localProvider),
           service?.codexWireApi ?? "responses",
+          service?.apiKey ? GATEWAY_API_KEY_ENV : undefined,
         );
     // Codex's built-in providers need a local model even on a default resume.
     const localDefault = "gpt-oss:20b";
@@ -838,6 +856,7 @@ export class CodexOSSProvider implements AgentProvider {
             delete env.YEP_SESSION_WAKE_URL;
             if (env.CODEX_HOME === "") delete env.CODEX_HOME;
             if (builtinBaseUrl) env.CODEX_OSS_BASE_URL = builtinBaseUrl;
+            if (service?.apiKey) env[GATEWAY_API_KEY_ENV] = service.apiKey;
             return env;
           },
           appServerArgs: [

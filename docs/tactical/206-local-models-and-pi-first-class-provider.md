@@ -2,7 +2,7 @@
 
 Topic: pi-provider, gateway-services
 
-Status: in progress (2026-12-22). Slices 1–8 are implemented.
+Status: implemented (2026-12-22). Slices 1–9 are implemented.
 
 Parent contracts:
 - [`topics/pi-provider.md`](../../topics/pi-provider.md)
@@ -420,6 +420,25 @@ and cold-resumed at `low` on the same native thread (36/36 lines valid).
 
 ### 9 — Shared local-model gateway follow-ups (optional, after Phase 2)
 
-Tracked as known gaps in [`topics/gateway-services.md`](../../topics/gateway-services.md#known-gaps):
 - Per-service API keys / auth headers (replacing literal `Bearer dummy` / `apiKey: "none"`).
 - Optional exact pre-turn token counting via vLLM `/tokenize` or Anthropic `/v1/messages/count_tokens`.
+
+**Implemented 2026-12-22.** Contracts:
+[API keys](../../topics/gateway-services.md#api-keys) and
+[counting tokens](../../topics/gateway-services.md#counting-tokens).
+
+- `GatewayService.apiKey` authenticates catalog reads, effort probes, token
+  counts, Claude Gateway and Codex OSS launches, and all three terminal exports.
+  The editor field is gated by `gateway-service-api-key`.
+- The Claude Agent SDK puts inline settings in Claude Code's arguments by
+  default, and Claude Gateway's settings hold the token. A service with a key
+  uses the SDK's `settingsDelivery: "initialize"` instead.
+- The native tests run Codex 0.179.0 and Claude Code 2.1.354 against a loopback
+  endpoint that refuses every request without the key, and check that no process
+  shows it in its arguments. They also run `codex exec -p` with an exported
+  profile. Escaped keys were checked by hand against installed pi's own
+  configuration resolver, which returned each one unchanged.
+- `GatewayTokenCounter` backs `POST /api/settings/gateway-services/count-tokens`.
+  It is not used before turns, where provider-reported usage is already exact.
+  Its tests replay response shapes recorded from vLLM; the counter itself has
+  not been run against a live vLLM host.

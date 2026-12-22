@@ -927,11 +927,13 @@ export class ClaudeProvider implements AgentProvider {
     return undefined;
   }
 
-  protected getDisallowedToolOptions(
-    model?: string,
-  ): Pick<Options, "disallowedTools"> {
-    const disallowedTools = this.getDisallowedTools(model);
-    return disallowedTools ? { disallowedTools } : {};
+  /** Settings and tool limits for a query that belongs to no session. */
+  protected getHelperToolOptions(model?: string) {
+    return claudeSessionToolOptions(
+      this.getSettings(model),
+      this.getDisallowedTools(model),
+      undefined,
+    );
   }
 
   /** Apply at every confined query, including resumes and helper forks. */
@@ -1019,8 +1021,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: this.getEnv(),
-          settings: this.getSettings(),
-          ...this.getDisallowedToolOptions(),
+          ...this.getHelperToolOptions(),
         },
       });
 
@@ -1163,8 +1164,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: this.getEnv(helperModel),
-          settings: this.getSettings(helperModel),
-          ...this.getDisallowedToolOptions(helperModel),
+          ...this.getHelperToolOptions(helperModel),
           model: this.modelForClaudeCode(helperModel),
           maxTurns: 1,
           systemPrompt:
@@ -1774,7 +1774,7 @@ export class ClaudeProvider implements AgentProvider {
             event: "claude_child_spawn_start",
             command: spawnOpts.command,
             args:
-              sandboxed || options.routerLaunch ? undefined : spawnOpts.args,
+              sandboxed || diagnostics.sensitive ? undefined : spawnOpts.args,
             cwd: spawnOpts.cwd,
             resolvedExecutable: pathToClaudeCodeExecutable,
             sandboxed: Boolean(sandboxed),
@@ -1826,7 +1826,7 @@ export class ClaudeProvider implements AgentProvider {
         proc.stderr?.setEncoding("utf8").on("data", (stderr: string) => {
           diagnostics.append(stderr);
           const trimmed = stderr.trim();
-          if (trimmed && !options.routerLaunch) {
+          if (trimmed && !diagnostics.sensitive) {
             log.debug(
               {
                 event: "claude_child_stderr",

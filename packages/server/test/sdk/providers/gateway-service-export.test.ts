@@ -1,4 +1,11 @@
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -249,5 +256,33 @@ describe("gateway service export", () => {
     });
 
     expect(result.written).toEqual([]);
+  });
+
+  it("writes a service's key into files only their owner can read", async () => {
+    // What an export from before the key was set, or a looser umask, left.
+    await mkdir(paths.claudeHome, { recursive: true });
+    const claudePath = join(paths.claudeHome, "ya-vllm.settings.json");
+    await writeFile(claudePath, "{}", { mode: 0o644 });
+
+    const apiKey = 'sk-"quoted"\\key';
+    await syncGatewayServiceExports({
+      services: [service({ apiKey })],
+      enabled: true,
+      paths,
+      piAgentDir,
+    });
+
+    const codexPath = join(paths.codexHome, "ya-vllm.config.toml");
+    expect(JSON.parse(await readFile(claudePath, "utf8")).env).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: apiKey,
+    });
+    expect(await readFile(codexPath, "utf8")).toContain(
+      `experimental_bearer_token = ${JSON.stringify(apiKey)}`,
+    );
+    if (process.platform !== "win32") {
+      for (const path of [claudePath, codexPath]) {
+        expect((await stat(path)).mode & 0o777).toBe(0o600);
+      }
+    }
   });
 });

@@ -21,7 +21,8 @@ class ExposedClaudeGatewayProvider extends ClaudeGatewayProvider {
   }
 
   getLaunchToolOptions(model?: string) {
-    return this.getDisallowedToolOptions(model);
+    const { disallowedTools } = this.getHelperToolOptions(model);
+    return disallowedTools ? { disallowedTools } : {};
   }
 }
 

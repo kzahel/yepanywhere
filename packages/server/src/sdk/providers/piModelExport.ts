@@ -131,6 +131,26 @@ function defaultReasoningOutputTokens(contextWindow?: number): number {
 }
 
 /**
+ * A key as pi must read it to send it unchanged. pi runs a value starting with
+ * `!` as a shell command and expands `$NAME`; `$!` and `$$` are its escapes.
+ */
+function piLiteral(value: string): string {
+  return value.replaceAll("$", "$$$$").replace(/^!/u, "$$!");
+}
+
+/** Where a service is and how to authenticate to it, known without a catalog. */
+function piProviderConnection(
+  service: GatewayService,
+): Pick<PiProviderEntry, "baseUrl" | "api" | "apiKey"> {
+  return {
+    baseUrl: `${service.url.replace(/\/+$/u, "")}/v1`,
+    api: PI_OPENAI_API,
+    // A local server that checks no key ignores this placeholder.
+    apiKey: service.apiKey ? piLiteral(service.apiKey) : "none",
+  };
+}
+
+/**
  * One service's provider entry, or undefined when there is nothing to offer.
  *
  * A service whose catalog has not been read yet contributes no models. Writing
@@ -144,11 +164,7 @@ export function piProviderEntry(
   if (models.length === 0) return undefined;
   const where = gatewayServiceDisplayName(service);
   return {
-    baseUrl: `${service.url.replace(/\/+$/u, "")}/v1`,
-    api: PI_OPENAI_API,
-    // The catalog reads YA already makes send a literal dummy bearer; a service
-    // needing a real key has nowhere to put one yet either way.
-    apiKey: "none",
+    ...piProviderConnection(service),
     models: models.map((model) => {
       const vision =
         service.supportsVision ?? model.inputModalities?.includes("image");
@@ -314,11 +330,16 @@ export async function syncPiModelExport(options: {
         service,
         options.models.get(service.id) ?? [],
       );
-      // An unread catalog keeps whatever pi was already told, so a restart
-      // before the first read does not empty a working registry.
+      // An unread catalog keeps the models pi was already told, so a restart
+      // before the first read does not empty a working registry. The address
+      // and key are configuration, so a changed or cleared key applies now.
       const previous = existing.providers?.[id];
       if (entry) owned.set(id, entry);
-      else if (previous) owned.set(id, previous as PiProviderEntry);
+      else if (previous)
+        owned.set(id, {
+          ...(previous as PiProviderEntry),
+          ...piProviderConnection(service),
+        });
     }
   }
 

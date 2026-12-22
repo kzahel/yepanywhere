@@ -107,6 +107,7 @@ describe("GatewayServicesSettings saving", () => {
       current: "0.15.1",
       capabilities: [
         SERVER_CAPABILITIES.claudeGatewayServices.name,
+        SERVER_CAPABILITIES.gatewayServiceApiKey.name,
         SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
       ],
     };
@@ -313,27 +314,34 @@ describe("GatewayServicesSettings saving", () => {
       },
     ],
     ["a version not loaded yet", null],
-  ])("offers and writes no vision choice for %s", async (_, version) => {
-    versionState.version = version;
-    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+  ])(
+    "offers and writes no vision choice or API key for %s",
+    async (_, version) => {
+      versionState.version = version;
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
 
-    expect(
-      screen.queryByRole("combobox", {
-        name: "providersGatewayServiceVisionLabel",
-      }),
-    ).toBeNull();
+      expect(
+        screen.queryByRole("combobox", {
+          name: "providersGatewayServiceVisionLabel",
+        }),
+      ).toBeNull();
+      expect(
+        screen.queryByLabelText("providersGatewayServiceApiKeyLabel"),
+      ).toBeNull();
 
-    const output = screen.getByRole("spinbutton", {
-      name: "providersGatewayServiceOutputLabel",
-    });
-    typeSequentially(output, "65536");
-    fireEvent.blur(output);
-    const sent = store.pending[0]!.updates.gatewayServices!;
-    expect(sent).toEqual([{ ...vllm, maxOutputTokens: 65536 }]);
-    expect(sent[0]).not.toHaveProperty("supportsVision");
-    await answerNextSave();
-    expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
-  });
+      const output = screen.getByRole("spinbutton", {
+        name: "providersGatewayServiceOutputLabel",
+      });
+      typeSequentially(output, "65536");
+      fireEvent.blur(output);
+      const sent = store.pending[0]!.updates.gatewayServices!;
+      expect(sent).toEqual([{ ...vllm, maxOutputTokens: 65536 }]);
+      expect(sent[0]).not.toHaveProperty("supportsVision");
+      expect(sent[0]).not.toHaveProperty("apiKey");
+      await answerNextSave();
+      expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
+    },
+  );
 
   it("offers the vision choice from the release that introduced it", () => {
     versionState.version = {
@@ -347,6 +355,30 @@ describe("GatewayServicesSettings saving", () => {
         name: "providersGatewayServiceVisionLabel",
       }),
     ).toBeTruthy();
+  });
+
+  it("saves an API key when the field is left, and clears it when emptied", async () => {
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+    const key = screen.getByLabelText("providersGatewayServiceApiKeyLabel");
+    expect(key).toHaveProperty("type", "password");
+    expect(key).toHaveProperty("autocomplete", "off");
+
+    typeSequentially(key, "sk-one");
+    expect(store.pending).toEqual([]);
+    fireEvent.blur(key);
+    expect(store.pending[0]!.updates.gatewayServices).toEqual([
+      { ...vllm, apiKey: "sk-one" },
+    ]);
+    await answerNextSave();
+    expect(key).toHaveProperty("value", "sk-one");
+
+    fireEvent.change(key, { target: { value: "" } });
+    fireEvent.blur(key);
+    expect(store.pending[0]!.updates.gatewayServices![0]!.apiKey).toBe(
+      undefined,
+    );
+    await answerNextSave();
+    expect(key).toHaveProperty("value", "");
   });
 
   it("takes a list saved elsewhere when nothing here is unsaved", async () => {

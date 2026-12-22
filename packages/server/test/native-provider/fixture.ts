@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { vi } from "vitest";
 import {
+  legacyGatewayServiceEntry,
   parseNativeSessionId,
   toUrlProjectId,
   type SteeringMode,
@@ -75,6 +76,10 @@ interface FixtureOptions {
   codexOssAdvertisedEffort?: readonly string[];
   codexOssResumeUrl?: string;
   codexOssLocal?: boolean;
+  /** The configured gateway service's key, which its endpoint then requires. */
+  gatewayApiKey?: string;
+  /** `env` of the user's own Claude settings.json. */
+  claudeUserEnv?: Record<string, string>;
   permissionMode?: StartSessionOptions["permissionMode"];
   onToolApproval?: StartSessionOptions["onToolApproval"];
   gitProject?: boolean;
@@ -126,6 +131,7 @@ export async function nativeFixture(
     ...(configuredService ? { catalogModel: modelId } : {}),
     catalogReasoningEffort: options.codexOssAdvertisedEffort,
     authOptional: provider === "codex-oss",
+    requiredBearer: options.gatewayApiKey,
     syntheticKeys:
       provider === "claude-ollama"
         ? ["ollama"]
@@ -530,8 +536,20 @@ export async function nativeFixture(
       ClaudeOllamaProvider.setOllamaUrl(model.url);
       adapter = new ClaudeOllamaProvider();
     } else if (provider === "claude-gateway") {
-      await ClaudeGatewayProvider.configureGateway({
-        url: model.url,
+      if (options.claudeUserEnv) {
+        await mkdir(environment.CLAUDE_CONFIG_DIR!, { recursive: true });
+        await writeFile(
+          join(environment.CLAUDE_CONFIG_DIR!, "settings.json"),
+          JSON.stringify({ env: options.claudeUserEnv }),
+        );
+      }
+      await ClaudeGatewayProvider.configureGatewayServices({
+        services: [
+          {
+            ...legacyGatewayServiceEntry(model.url),
+            ...(options.gatewayApiKey ? { apiKey: options.gatewayApiKey } : {}),
+          },
+        ],
         disableAgent: options.gatewayAgentEnabled !== true,
       });
       adapter = new ClaudeGatewayProvider();
@@ -551,6 +569,7 @@ export async function nativeFixture(
         label: "Owned stub",
         shortName: "Owned",
         url: model.url,
+        ...(options.gatewayApiKey ? { apiKey: options.gatewayApiKey } : {}),
         enabled: true,
         autoStop: false,
         autoStopAfterSeconds: 300,

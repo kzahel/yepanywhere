@@ -20,6 +20,7 @@ export const MAX_GATEWAY_SERVICE_LABEL_LENGTH = 60;
 export const MAX_GATEWAY_SERVICE_SHORT_NAME_LENGTH = 16;
 export const MAX_GATEWAY_SERVICE_COMMAND_LENGTH = 10_000;
 export const MAX_GATEWAY_SERVICE_URL_LENGTH = 2_000;
+export const MAX_GATEWAY_SERVICE_API_KEY_LENGTH = 512;
 
 /** Token ceilings a declared window may state. Generous, not model-specific. */
 export const MAX_GATEWAY_SERVICE_CONTEXT_TOKENS = 100_000_000;
@@ -71,6 +72,11 @@ export interface GatewayService {
   shortName: string;
   /** Base URL of the OpenAI/Anthropic-compatible server. */
   url: string;
+  /**
+   * Secret sent to this endpoint as `Authorization: Bearer`. Omitted for one
+   * that needs none. Never log it or place it in a process's arguments.
+   */
+  apiKey?: string;
   /** Disabled entries keep their configuration but contribute no models. */
   enabled: boolean;
   /**
@@ -206,6 +212,15 @@ export function isValidGatewayServiceCommand(command: string): boolean {
     command.length > 0 &&
     command.length <= MAX_GATEWAY_SERVICE_COMMAND_LENGTH &&
     !command.includes("\0")
+  );
+}
+
+/** A trimmed, non-empty key an HTTP header can carry: printable ASCII only. */
+export function isValidGatewayServiceApiKey(apiKey: string): boolean {
+  return (
+    apiKey.length <= MAX_GATEWAY_SERVICE_API_KEY_LENGTH &&
+    apiKey.trim() === apiKey &&
+    /^[\x20-\x7e]+$/u.test(apiKey)
   );
 }
 
@@ -479,6 +494,13 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
       serviceCommand = record.serviceCommand.trim();
     }
 
+    let apiKey: string | undefined;
+    if (record.apiKey !== undefined) {
+      if (typeof record.apiKey !== "string") return null;
+      apiKey = record.apiKey.trim() || undefined;
+      if (apiKey && !isValidGatewayServiceApiKey(apiKey)) return null;
+    }
+
     if (record.enabled !== undefined && typeof record.enabled !== "boolean") {
       return null;
     }
@@ -582,6 +604,7 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
       label,
       shortName,
       url,
+      ...(apiKey ? { apiKey } : {}),
       enabled: record.enabled ?? true,
       ...(serviceCommand ? { serviceCommand } : {}),
       autoStop: record.autoStop ?? false,

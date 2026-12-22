@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
 import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
+import { isSecretGatewayToken } from "../../services/gatewayServiceAuth.js";
 import type { BootInstructionsLaunch } from "../../sessions/session-boot-instructions.js";
 import { claudeRouterEnvironment } from "./router-transport.js";
 import type { StartSessionOptions } from "./types.js";
@@ -67,6 +68,19 @@ function withBootUserSettings(
 }
 
 /**
+ * Inline settings travel in Claude Code's arguments by default, where any user
+ * of this computer can read them. A gateway key goes over stdin instead; a
+ * Claude Code older than 2.1.327 refuses that option rather than expose it.
+ */
+function claudeSettingsDelivery(
+  flagSettings: Settings | undefined,
+): Pick<Options, "settingsDelivery"> {
+  return isSecretGatewayToken(flagSettings?.env?.ANTHROPIC_AUTH_TOKEN)
+    ? { settingsDelivery: "initialize" }
+    : {};
+}
+
+/**
  * Settings and tool limits for every confined Claude query, including resumes
  * and helper forks. A sandboxed query also loses connectors and MCP servers.
  */
@@ -77,13 +91,23 @@ export function claudeSessionToolOptions(
   boot?: BootInstructionsLaunch,
 ): Pick<
   Options,
-  "settings" | "disallowedTools" | "strictMcpConfig" | "mcpServers"
+  | "settings"
+  | "settingsDelivery"
+  | "disallowedTools"
+  | "strictMcpConfig"
+  | "mcpServers"
 > {
+  const delivery = claudeSettingsDelivery(flagSettings);
   const settings = withBootUserSettings(flagSettings, boot);
   if (!sandbox) {
-    return { settings, ...(disallowedTools ? { disallowedTools } : {}) };
+    return {
+      settings,
+      ...delivery,
+      ...(disallowedTools ? { disallowedTools } : {}),
+    };
   }
   return {
+    ...delivery,
     settings: {
       ...settings,
       disableClaudeAiConnectors: true,

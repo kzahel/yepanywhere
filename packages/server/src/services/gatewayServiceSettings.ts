@@ -127,11 +127,13 @@ export function reconcileGatewaySettings(
     : legacyCommand !== undefined && legacyCommand !== active.serviceCommand;
   let adopted = active;
   if (legacyChangedUrl || legacyChangedCommand) {
-    const { serviceCommand, ...rest } = active;
+    // A key belongs to the address it was entered for. An older client cannot
+    // see it, so it must not follow that client's edit to a different server.
+    const { serviceCommand, apiKey, ...rest } = active;
     const command = legacyChangedCommand ? legacyCommand : serviceCommand;
     adopted = {
       ...rest,
-      ...(legacyChangedUrl ? { url: legacyUrl } : {}),
+      ...(legacyChangedUrl ? { url: legacyUrl } : apiKey ? { apiKey } : {}),
       ...(command ? { serviceCommand: command } : {}),
     };
   }

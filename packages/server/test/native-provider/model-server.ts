@@ -406,6 +406,8 @@ interface ModelServerOptions {
   catalogModel?: string;
   catalogReasoningEffort?: readonly string[];
   authOptional?: boolean;
+  /** Refuse every request, catalog reads included, without this bearer token. */
+  requiredBearer?: string;
   syntheticKeys?: string[];
   blockedHosts?: string[];
   /** Known native helper requests are recorded separately, never silently discarded. */
@@ -450,6 +452,15 @@ export async function modelServer(
       ) {
         fail("Native HTTP proxy attempted an external model endpoint");
         res.writeHead(403);
+        res.end();
+        return;
+      }
+      if (
+        options.requiredBearer &&
+        req.headers.authorization !== `Bearer ${options.requiredBearer}`
+      ) {
+        fail(`${req.method} ${path} did not carry the required bearer token`);
+        res.writeHead(401);
         res.end();
         return;
       }
@@ -519,6 +530,7 @@ export async function modelServer(
       if (
         actualWire &&
         !(options.authOptional && !key) &&
+        !options.requiredBearer &&
         ![syntheticKey, ...(options.syntheticKeys ?? [])].includes(String(key))
       ) {
         fail("Native request did not use the synthetic credential");

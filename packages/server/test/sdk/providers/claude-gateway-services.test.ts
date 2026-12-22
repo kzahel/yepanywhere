@@ -7,8 +7,13 @@ class ExposedClaudeGatewayProvider extends ClaudeGatewayProvider {
     return this.getSettings(model);
   }
 
+  getHelperOptions(model?: string) {
+    return this.getHelperToolOptions(model);
+  }
+
   getLaunchToolOptions(model?: string) {
-    return this.getDisallowedToolOptions(model);
+    const { disallowedTools } = this.getHelperToolOptions(model);
+    return disallowedTools ? { disallowedTools } : {};
   }
 }
 
@@ -394,5 +399,64 @@ describe("Claude Gateway services", () => {
 
     ClaudeGatewayProvider.setGatewayUrl(undefined);
     expect(ClaudeGatewayProvider.isConfigured()).toBe(false);
+  });
+
+  it("sends a service's key to that service alone, and never in arguments", async () => {
+    const authorizations = new Map<string, string | null>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        authorizations.set(
+          String(input),
+          new Headers(init?.headers).get("authorization"),
+        );
+        return String(input).endsWith("/v1/models")
+          ? catalogResponse([
+              { id: String(input).includes("8001") ? "keyed" : "open" },
+            ])
+          : new Response("", { status: 404 });
+      }),
+    );
+    await ClaudeGatewayProvider.configureGatewayServices({
+      services: [
+        service({ apiKey: "sk-one" }),
+        service({ id: "open", url: "http://127.0.0.1:8002" }),
+      ],
+      defaultServiceId: "vllm",
+    });
+    const provider = new ExposedClaudeGatewayProvider({
+      ensureReady: async () => null,
+    });
+    await provider.getAvailableModels();
+
+    expect(Object.fromEntries(authorizations)).toEqual({
+      "http://127.0.0.1:8001/v1/models": "Bearer sk-one",
+      "http://127.0.0.1:8001/v1/chat/completions": "Bearer sk-one",
+      "http://127.0.0.1:8002/v1/models": "Bearer dummy",
+      "http://127.0.0.1:8002/v1/chat/completions": "Bearer dummy",
+    });
+    const keyed = provider.getHelperOptions("keyed");
+    expect(keyed).toMatchObject({
+      settings: { env: { ANTHROPIC_AUTH_TOKEN: "sk-one" } },
+      settingsDelivery: "initialize",
+    });
+    const open = provider.getHelperOptions("open");
+    expect(open).toMatchObject({
+      settings: { env: { ANTHROPIC_AUTH_TOKEN: "dummy" } },
+    });
+    expect(open).not.toHaveProperty("settingsDelivery");
+  });
+
+  it("treats a changed key as a new configuration without revealing it", async () => {
+    const provider = new ExposedClaudeGatewayProvider();
+    const cacheKeys = [];
+    for (const apiKey of ["sk-one", "sk-two", undefined]) {
+      await ClaudeGatewayProvider.configureGatewayServices({
+        services: [service(apiKey ? { apiKey } : {})],
+      });
+      cacheKeys.push(provider.getModelCatalogCacheKey());
+    }
+    expect(new Set(cacheKeys).size).toBe(3);
+    expect(cacheKeys.join()).not.toContain("sk-");
   });
 });

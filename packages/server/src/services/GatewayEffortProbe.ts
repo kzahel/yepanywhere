@@ -29,6 +29,7 @@ import {
   type GatewayService,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
+import { gatewayAuthHeaders } from "./gatewayServiceAuth.js";
 
 const log = getLogger().child({ component: "gateway-effort-probe" });
 
@@ -94,15 +95,24 @@ class CachedAnswers {
   }
 }
 
-function endpointKey(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/u, "");
+/** An address, and the key it is asked with when it needs one. */
+type ProbeEndpoint = Pick<GatewayService, "url" | "apiKey">;
+
+function probeEndpoint(baseUrl: string, apiKey?: string): ProbeEndpoint {
+  const url = baseUrl.replace(/\/+$/u, "");
+  return apiKey ? { url, apiKey } : { url };
+}
+
+/** Cached per key as well, so a refused one does not answer for another. */
+function endpointKey({ url, apiKey }: ProbeEndpoint): string {
+  return JSON.stringify([url, apiKey ?? null]);
 }
 
 /**
  * Endpoints' and their models' answers, cached and de-duplicated.
  *
- * The schema stage is keyed by base URL rather than by service id: the same
- * endpoint reached through two entries answers identically, and an entry whose
+ * The schema stage is keyed by base URL and API key rather than by service id:
+ * one endpoint reached through two entries answers identically, and an entry whose
  * URL changed is a different endpoint that must be asked again. The template
  * stage adds the model id to that key.
  */
@@ -164,10 +174,16 @@ export class GatewayEffortProbeCache {
    * `modelId` only fills the request's required `model` field; the answer
    * describes the endpoint, which is why it is cached without it.
    */
-  endpointProbe(baseUrl: string, modelId: string): Promise<EffortAnswer> {
+  endpointProbe(
+    baseUrl: string,
+    modelId: string,
+    apiKey?: string,
+  ): Promise<EffortAnswer> {
     if (!this.enabled) return Promise.resolve(undefined);
-    const endpoint = endpointKey(baseUrl);
-    return this.schemas.get(endpoint, () => this.askSchema(endpoint, modelId));
+    const endpoint = probeEndpoint(baseUrl, apiKey);
+    return this.schemas.get(endpointKey(endpoint), () =>
+      this.askSchema(endpoint, modelId),
+    );
   }
 
   /**
@@ -178,27 +194,32 @@ export class GatewayEffortProbeCache {
    * says so; the schema answer as it stands when it does not, or when asking
    * the template failed.
    */
-  async probe(baseUrl: string, modelId: string): Promise<EffortAnswer> {
-    const schema = await this.endpointProbe(baseUrl, modelId);
+  async probe(
+    baseUrl: string,
+    modelId: string,
+    apiKey?: string,
+  ): Promise<EffortAnswer> {
+    const schema = await this.endpointProbe(baseUrl, modelId, apiKey);
     if (!schema) return undefined;
-    const endpoint = endpointKey(baseUrl);
+    const endpoint = probeEndpoint(baseUrl, apiKey);
     const narrowed = await this.templates.get(
-      JSON.stringify([endpoint, modelId]),
+      JSON.stringify([endpointKey(endpoint), modelId]),
       () => this.askTemplate(endpoint, modelId, schema),
     );
     return narrowed ?? schema;
   }
 
   private async askSchema(
-    baseUrl: string,
+    endpoint: ProbeEndpoint,
     modelId: string,
   ): Promise<EffortAnswer> {
+    const { url: baseUrl } = endpoint;
     try {
       const response = await this.fetchImpl(`${baseUrl}/v1/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer dummy",
+          ...gatewayAuthHeaders(endpoint),
         },
         body: JSON.stringify(gatewayEffortProbeRequest(modelId)),
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -243,10 +264,11 @@ export class GatewayEffortProbeCache {
    * what the first stage already learned.
    */
   private async askTemplate(
-    baseUrl: string,
+    endpoint: ProbeEndpoint,
     modelId: string,
     schema: GatewayEndpointEffortProbe,
   ): Promise<EffortAnswer> {
+    const { url: baseUrl } = endpoint;
     const highest = schema.levels.at(-1);
     if (!highest) return undefined;
     let body: string;
@@ -255,7 +277,7 @@ export class GatewayEffortProbeCache {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer dummy",
+          ...gatewayAuthHeaders(endpoint),
         },
         body: JSON.stringify(
           gatewayTemplateEffortProbeRequest(modelId, highest),
@@ -307,13 +329,15 @@ export type GatewayEffortDetection =
  */
 export async function detectEndpointEffort(
   baseUrl: string,
-  fetchImpl: typeof fetch = (...args) => fetch(...args),
+  options: { apiKey?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<GatewayEffortDetection> {
-  const root = baseUrl.replace(/\/+$/u, "");
+  const { apiKey, fetchImpl = (...args) => fetch(...args) } = options;
+  const endpoint = probeEndpoint(baseUrl, apiKey);
+  const root = endpoint.url;
   let modelId: string | undefined;
   try {
     const response = await fetchImpl(`${root}/v1/models`, {
-      headers: { Authorization: "Bearer dummy" },
+      headers: gatewayAuthHeaders(endpoint),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     if (!response.ok) return { ok: false, reason: "unreachable" };
@@ -328,7 +352,7 @@ export async function detectEndpointEffort(
   if (!modelId) return { ok: false, reason: "no-models" };
 
   const fresh = new GatewayEffortProbeCache(fetchImpl);
-  const probe = await fresh.probe(root, modelId);
+  const probe = await fresh.probe(root, modelId, apiKey);
   gatewayEffortProbeCache.adopt(fresh);
   if (!probe) return { ok: false, reason: "undescribed" };
   return { ok: true, probe, modelId };
@@ -349,7 +373,7 @@ export async function detectEndpointEffort(
  * models asked about are the ones it offers, counted against the same limit.
  */
 export async function probeServiceEffort(
-  service: Pick<GatewayService, "effortLevels" | "maxModels">,
+  service: Pick<GatewayService, "apiKey" | "effortLevels" | "maxModels">,
   baseUrl: string,
   catalogPayload: unknown,
   isListed: (row: unknown, modelId: string) => boolean = () => true,
@@ -366,6 +390,7 @@ export async function probeServiceEffort(
   const schema = await gatewayEffortProbeCache.endpointProbe(
     baseUrl,
     first.modelId,
+    service.apiKey,
   );
   if (!schema) return answers;
 
@@ -382,7 +407,11 @@ export async function probeServiceEffort(
   const worker = async () => {
     while (next < undescribed.length) {
       const modelId = undescribed[next++]!;
-      const answer = await gatewayEffortProbeCache.probe(baseUrl, modelId);
+      const answer = await gatewayEffortProbeCache.probe(
+        baseUrl,
+        modelId,
+        service.apiKey,
+      );
       if (answer) answers.set(modelId, answer);
     }
   };

@@ -1383,7 +1383,7 @@ export const api = {
     ),
 
   /** Ask one model-serving endpoint which thinking efforts it accepts. */
-  detectGatewayServiceEffort: (url: string) =>
+  detectGatewayServiceEffort: (url: string, apiKey?: string) =>
     fetchJSON<
       | {
           detected: true;
@@ -1398,7 +1398,7 @@ export const api = {
       | { detected: false; reason: "unreachable" | "no-models" | "undescribed" }
     >("/settings/gateway-services/effort", {
       method: "POST",
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, apiKey }),
     }),
 
   // Codex CLI update checker

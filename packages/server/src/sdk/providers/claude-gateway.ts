@@ -22,12 +22,18 @@ import {
   type ModelInfo,
   type PromptCacheKeepaliveProviderInfo,
 } from "@yep-anywhere/shared";
+import { createHash } from "node:crypto";
 import { getLogger } from "../../logging/logger.js";
 import { refreshPiModelExport } from "./piModelExport.js";
 import {
   gatewayEffortProbeCache,
   probeServiceEffort,
 } from "../../services/GatewayEffortProbe.js";
+import { gatewayTokenCounter } from "../../services/GatewayTokenCounter.js";
+import {
+  gatewayAuthHeaders,
+  gatewayAuthToken,
+} from "../../services/gatewayServiceAuth.js";
 import {
   ClaudeGatewayLauncher,
   claudeGatewayLauncher,
@@ -163,6 +169,7 @@ function gatewayBackendEnvironment(backend: {
 
 function gatewayEnvironment(
   baseUrl: string,
+  authToken: string,
   model?: string,
   metadata?: GatewayModelLaunchMetadata,
   isCopilotApi = false,
@@ -178,7 +185,7 @@ function gatewayEnvironment(
     YEP_CLAUDE_GATEWAY: "1",
     ...gatewayBackendEnvironment({ isCopilotApi, isVllm }),
     ANTHROPIC_BASE_URL: baseUrl,
-    ANTHROPIC_AUTH_TOKEN: "dummy",
+    ANTHROPIC_AUTH_TOKEN: authToken,
     CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
     // DISABLE_NON_ESSENTIAL_MODEL_CALLS is no longer read by Claude Code
     // (absent from 2.1.220's env registry); it is kept for older CLIs.
@@ -437,13 +444,17 @@ interface ServiceCatalogRead {
  * Every field that changes what a read publishes belongs here, including the
  * stated effort levels: they are resolved while parsing a catalog, so a saved
  * edit that this key ignored would leave the client holding a model list whose
- * effort control no longer matches the configuration.
+ * effort control no longer matches the configuration. The API key decides
+ * whether the endpoint answers at all, and appears only as a digest.
  */
 function gatewayServicesKey(services: readonly GatewayService[]): string {
   return JSON.stringify(
     services.map((service) => [
       service.id,
       service.url,
+      service.apiKey
+        ? createHash("sha256").update(service.apiKey).digest("hex")
+        : null,
       service.serviceCommand ?? "",
       service.enabled,
       service.contextWindowTokens ?? null,
@@ -701,8 +712,9 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     if (changed) {
       ClaudeGatewayProvider.forgetGatewayCatalog();
       // A reconfigured entry may point at a different server on the same
-      // address, whose effort vocabulary is its own.
+      // address, whose effort vocabulary and routes are its own.
       gatewayEffortProbeCache.forget();
+      gatewayTokenCounter.forget();
     }
     await configureGatewayServiceLaunchers(services);
   }
@@ -937,7 +949,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
       });
       const baseUrl = listeningUrl ?? service.url;
       const response = await fetch(`${baseUrl}/v1/models`, {
-        headers: { Authorization: "Bearer dummy" },
+        headers: gatewayAuthHeaders(service),
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) return undefined;
@@ -1178,6 +1190,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     return {
       modelId: route ? route.modelId || undefined : model,
       baseUrl: catalog?.baseUrl ?? service.url,
+      authToken: gatewayAuthToken(service),
       isCopilotApi: catalog?.isCopilotApi ?? false,
       isVllm: catalog?.isVllm ?? false,
       metadata: route ? catalog?.launchMetadata.get(route.modelId) : undefined,
@@ -1221,6 +1234,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
         ...this.getSubagentDepthEnvironment(),
         ...gatewayEnvironment(
           launch.baseUrl,
+          launch.authToken,
           launch.modelId,
           launch.metadata,
           launch.isCopilotApi,
@@ -1241,6 +1255,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
           ...super.getEnv(model),
           ...gatewayEnvironment(
             launch.baseUrl,
+            launch.authToken,
             launch.modelId,
             launch.metadata,
             launch.isCopilotApi,

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GatewayService, ModelInfo } from "@yep-anywhere/shared";
@@ -295,6 +295,45 @@ describe("pi model registry export", () => {
     });
 
     expect((await readRegistry()).providers).toEqual({});
+  });
+
+  it("escapes a key pi would otherwise run or expand", () => {
+    const exported = (apiKey?: string) =>
+      piProviderEntry(service(apiKey ? { apiKey } : {}), [model])?.apiKey;
+    expect(exported()).toBe("none");
+    expect(exported("sk-plain")).toBe("sk-plain");
+    // pi's own escapes: `$!` for a leading command marker, `$$` for a dollar.
+    expect(exported("!touch x")).toBe("$!touch x");
+    expect(exported("sk-$HOME$x")).toBe("sk-$$HOME$$x");
+  });
+
+  it("applies a changed or cleared key before the catalog is read again", async () => {
+    const sync = async (
+      overrides: Partial<GatewayService>,
+      models: ModelInfo[],
+    ) => {
+      await syncPiModelExport({
+        services: [service(overrides)],
+        enabled: true,
+        models: new Map([["vllm", models]]),
+        agentDir,
+      });
+      const { providers } = (await readRegistry()) as {
+        providers: Record<string, { apiKey: string; models: unknown[] }>;
+      };
+      return providers["ya-vllm"]!;
+    };
+    const first = await sync({ apiKey: "sk-one" }, [model]);
+    expect(first.apiKey).toBe("sk-one");
+    if (process.platform !== "win32") {
+      const { mode } = await stat(piModelsJsonPath(agentDir));
+      expect(mode & 0o777).toBe(0o600);
+    }
+    expect(await sync({ apiKey: "sk-two" }, [])).toEqual({
+      ...first,
+      apiKey: "sk-two",
+    });
+    expect(await sync({}, [])).toEqual({ ...first, apiKey: "none" });
   });
 
   it("keeps what pi was already told when a catalog is not read yet", async () => {

@@ -13,6 +13,7 @@ import {
   DEFAULT_GATEWAY_SERVICE_CODEX_WIRE_API,
   EFFORT_LEVEL_ORDER,
   MAX_GATEWAY_SERVICES,
+  MAX_GATEWAY_SERVICE_API_KEY_LENGTH,
   MAX_GATEWAY_SERVICE_COMMAND_LENGTH,
   MAX_GATEWAY_SERVICE_LABEL_LENGTH,
   MAX_GATEWAY_SERVICE_SHORT_NAME_LENGTH,
@@ -203,7 +204,11 @@ export function GatewayServicesSettings({
   const effortDetectionHintId = useId();
   const { settings, updateSetting, updateSettings } = useServerSettings();
   const { version } = useVersion();
-  // Older servers keep the services list but drop this field from it.
+  // Older servers keep the services list but drop these fields from it.
+  const supportsApiKey = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.gatewayServiceApiKey,
+  );
   const supportsVisionChoice = serverHasCapability(
     version,
     SERVER_CAPABILITIES.gatewayServiceSupportsVision,
@@ -476,7 +481,10 @@ export function GatewayServicesSettings({
         [service.id]: { state: "asking" },
       }));
       try {
-        const answer = await api.detectGatewayServiceEffort(service.url);
+        const answer = await api.detectGatewayServiceEffort(
+          service.url,
+          service.apiKey,
+        );
         if (!answer.detected) {
           setDetections((current) => ({
             ...current,
@@ -825,6 +833,27 @@ export function GatewayServicesSettings({
                       onBlur={() => void save()}
                     />
                   </Field>
+
+                  {supportsApiKey && (
+                    <Field
+                      label={t("providersGatewayServiceApiKeyLabel")}
+                      hint={t("providersGatewayServiceApiKeyHint")}
+                    >
+                      <TextInput
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={service.apiKey ?? ""}
+                        maxLength={MAX_GATEWAY_SERVICE_API_KEY_LENGTH}
+                        onChange={(event) =>
+                          updateService(index, {
+                            apiKey: event.target.value.trim() || undefined,
+                          })
+                        }
+                        onBlur={() => void save()}
+                      />
+                    </Field>
+                  )}
 
                   <Field
                     label={t("providersGatewayServiceCommandLabel")}
