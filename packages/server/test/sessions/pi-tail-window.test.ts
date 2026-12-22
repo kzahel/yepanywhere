@@ -61,6 +61,8 @@ async function fixture(
     add(id, "message", {
       message: {
         role: "user",
+        yaMessageId: `ya-${id}`,
+        yaInputMessageIds: [`steer-${id}`, `ya-${id}`],
         content:
           id === "u0" && firstImageBytes > 0
             ? [
@@ -242,7 +244,7 @@ it("keeps tail and chained older pages flat as unrelated Pi history grows", asyn
       expect(decode.mock.calls.length).toBe(1);
 
       bytes = 0;
-      const lastUser = `u${compactions}`;
+      const lastUser = `ya-u${compactions}`;
       const catchUp = await fx.reader.getSession(
         sessionId,
         fx.projectId,
@@ -254,6 +256,23 @@ it("keeps tail and chained older pages flat as unrelated Pi history grows", asyn
       );
       expect(catchUp?.afterAnchor).toBe("found");
       expect(bytes).toBeLessThan(600_000);
+
+      // A page can start at a prompt, whose displayed ID is then the cursor.
+      const turn = messages(
+        await fx.reader.getSession(sessionId, fx.projectId, undefined, {
+          tailTurns: 1,
+        }),
+      );
+      expect(turn[0]?.uuid).toBe(lastUser);
+      const beforeTurn = await fx.reader.getSession(
+        sessionId,
+        fx.projectId,
+        undefined,
+        { tailCompactions: 1, beforeMessageId: lastUser },
+      );
+      expect(messages(beforeTurn)).toEqual(
+        sliceAtCompactBoundaries(full, 1, lastUser).messages,
+      );
       expect(whole.mock.calls.filter(([path]) => path === fx.file)).toEqual([]);
     } finally {
       open.mockRestore();
@@ -292,9 +311,9 @@ it.each(["branch", "retry", "crossing-tool"] as const)(
     expect(messages(older)).toEqual(
       sliceAtCompactBoundaries(full, 1, messages(tail)[0]!.uuid).messages,
     );
-    expect(full.some((row) => row.uuid === "abandoned")).toBe(false);
+    expect(full.some((row) => row.uuid === "ya-abandoned")).toBe(false);
     if (shape === "retry") {
-      const prompt = full.findIndex((row) => row.uuid === "replacement");
+      const prompt = full.findIndex((row) => row.uuid === "ya-replacement");
       expect(full[prompt + 1]?.uuid).toBe("retry");
     }
   },
@@ -395,11 +414,33 @@ it("answers detail route pagination, turn narrowing and catch-up with Pi IDs", a
   expect(ids(turns.messages)).toEqual(
     ids(sliceAtUserTurnBoundary(full.messages, 1).messages),
   );
-  expect(turns.pagination.truncatedBeforeMessageId).toBe("u4");
+  expect(turns.pagination.truncatedBeforeMessageId).toBe("ya-u4");
   expect(turns.pagination.truncatedBy).toBe("user_turn");
-  const after = await route("?afterMessageId=u4");
+  const after = await route("?afterMessageId=ya-u4");
   expect(ids(after.messages)).toEqual(
-    ids(full.messages).slice(ids(full.messages).indexOf("u4") + 1),
+    ids(full.messages).slice(ids(full.messages).indexOf("ya-u4") + 1),
+  );
+  // A steer joined to a prompt names the prompt's row in both directions.
+  const afterSteer = await route("?afterMessageId=steer-u4");
+  expect(ids(afterSteer.messages)).toEqual(ids(after.messages));
+  const beforeSteer = await route(
+    "?tailCompactions=2&beforeMessageId=steer-u4",
+  );
+  const beforePrompt = await route("?tailCompactions=2&beforeMessageId=ya-u4");
+  expect(ids(beforeSteer.messages).length).toBeGreaterThan(0);
+  expect(ids(beforeSteer.messages)).toEqual(ids(beforePrompt.messages));
+  const fromSteer = await route("?tailCompactions=2&tailFrom=steer-u4");
+  expect(ids(fromSteer.messages)[0]).toBe("ya-u4");
+  const caughtUp = await fx.reader.getSession(
+    sessionId,
+    fx.projectId,
+    "steer-u4",
+    { tailCompactions: 2 },
+  );
+  expect(caughtUp?.afterAnchor).toBe("found");
+  // Found by the bounded tail read, not by loading the whole transcript.
+  expect(caughtUp?.projectionTotals?.messages).toBeLessThan(
+    full.messages.length,
   );
   const stale = await route("?beforeMessageId=gone");
   expect(stale.messages).toEqual([]);
@@ -444,7 +485,7 @@ it.each([0, 90 * 1024, 300 * 1024])(
     const catchUp = await fx.reader.getSession(
       sessionId,
       fx.projectId,
-      "pending",
+      "ya-pending",
       { tailCompactions: 2 },
     );
     expect(messages(catchUp)).toEqual([]);
@@ -456,11 +497,11 @@ it.each([0, 90 * 1024, 300 * 1024])(
       undefined,
       {
         tailCompactions: 2,
-        beforeMessageId: "pending",
+        beforeMessageId: "ya-pending",
       },
     );
     expect(messages(older)).toEqual(
-      sliceAtCompactBoundaries(messages(full), 2, "pending").messages,
+      sliceAtCompactBoundaries(messages(full), 2, "ya-pending").messages,
     );
     expect(summaryFields(older)).toEqual(summaryFields(full));
 

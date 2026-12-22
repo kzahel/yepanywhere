@@ -84,6 +84,24 @@ describe("sliceAtCompactBoundaries", () => {
     expect(sliceAfterMessageId(messages)).toBe(messages);
   });
 
+  it("finds a cursor by an input a row stands for, after any row's own id", () => {
+    const row = (uuid: string, inputMessageIds?: string[]): Message => ({
+      uuid,
+      type: "user",
+      message: { role: "user", content: uuid },
+      ...(inputMessageIds ? { inputMessageIds } : {}),
+    });
+    const rows = [row("a"), row("b", ["steer", "c", "b"]), row("c"), row("d")];
+    expect(sliceAfterMessageId(rows, "steer")).toEqual(rows.slice(2));
+    expect(sliceAtCompactBoundaries(rows, 1, "steer").messages).toEqual(
+      rows.slice(0, 1),
+    );
+    expect(sliceAtUserTurnBoundary(rows, 1, "steer").messages).toEqual(
+      rows.slice(1),
+    );
+    expect(sliceAfterMessageId(rows, "c")).toEqual(rows.slice(3));
+  });
+
   it("returns all messages when no compactions exist", () => {
     const messages = [
       msg("user", "u1"),

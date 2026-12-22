@@ -72,6 +72,7 @@ export const PiUsageSchema = z.looseObject({
 });
 
 const PiMessageBaseSchema = z.looseObject({
+  /** YA's UUID for the message, saved by YA's pi extension. */
   yaMessageId: z.string().optional(),
   timestamp: z.union([z.number(), z.string()]).optional(),
 });
@@ -109,6 +110,8 @@ export const PiMessageSchema = z.discriminatedUnion("role", [
   PiMessageBaseSchema.extend({
     role: z.literal("user"),
     content: PiUserContentSchema,
+    /** Every YA input saved as this one message, when there are several. */
+    yaInputMessageIds: z.array(z.string()).optional(),
   }),
   PiAssistantMessageSchema,
   PiMessageBaseSchema.extend({

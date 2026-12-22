@@ -571,3 +571,47 @@ it("wakes a follow when another program appends to a cold Pi file", async () => 
     "agent: Seen in YA",
   ]);
 });
+
+it("pairs identified Pi prompts by their inputs, never by text", async () => {
+  const named = (id: string, second: number, value: string, ids: string[]) =>
+    node("message", id, second, {
+      message: {
+        role: "user",
+        content: value,
+        yaMessageId: ids.at(-1),
+        ...(ids.length > 1 ? { yaInputMessageIds: ids } : {}),
+      },
+    });
+  await appendFile(
+    path,
+    named("n1", 2, "continue", ["queue-1"]) +
+      assistant("a1", 3, [text("Step one")]) +
+      named("n2", 6, "Expanded review", ["queue-2"]) +
+      named("n3", 9, "held steer\n\ncarry on", ["queue-3", "queue-4"]),
+  );
+  proc = owner("in-turn", [
+    // The first prompt's echo has left replay; an identical one is waiting.
+    echo("queue-2", 5, "/review"),
+    echo("queue-3", 7, "held steer"),
+    echo("queue-4", 8, "carry on"),
+    echo("queue-5", 1, "continue"),
+  ]);
+  const prompts = (view: ApiConversation) =>
+    view.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.id);
+  const live = await read(sessionId, {});
+  expect(prompts(live)).toEqual(["queue-1", "queue-2", "queue-4", "queue-5"]);
+  expect(shown(live)).toEqual(
+    expect.arrayContaining([
+      "user: Expanded review",
+      "user: held steer\n\ncarry on",
+    ]),
+  );
+  proc = undefined;
+  expect(prompts(await read(sessionId, {}))).toEqual([
+    "queue-1",
+    "queue-2",
+    "queue-4",
+  ]);
+});

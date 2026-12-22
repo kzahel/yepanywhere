@@ -354,7 +354,7 @@ advertised by source builds. Current clients offer Ass./User search without
 checking it. [Capability retirement](server-capabilities.md#december-2026-fixed-version-retirement).
 No existing capability changes meaning.
 
-`POST /api/sessions/content-search` takes one catalog session ID, query,
+`POST /api/sessions/content-search` takes one public session ID, query,
 selected user/assistant roles, optional inclusive absolute timestamp bounds
 `after`/`before`, and an optional opaque cursor. It returns bounded matches,
 continuation, done/partial flags, bytes read and an optional unavailable reason.

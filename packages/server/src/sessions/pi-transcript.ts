@@ -3,7 +3,10 @@ import type {
   PiMessage,
   PiSessionEntry,
 } from "@yep-anywhere/shared/pi-schema";
-import { piTruncationNotice } from "../sdk/providers/pi-event-mapping.js";
+import {
+  piToolResultUuid,
+  piTruncationNotice,
+} from "../sdk/providers/pi-event-mapping.js";
 import {
   PI_EFFORT_RETRY_ENTRY_TYPE,
   piEffortRetryNoticeText,
@@ -48,6 +51,37 @@ export function isPiTranscriptNode(
   return (
     entry.type === "message" || entry.type === "compaction" || isPiRetry(entry)
   );
+}
+
+/**
+ * The ID a saved message has wherever YA shows it, the same as its live row's.
+ * Pi's node ID stands in for messages saved without YA's extension.
+ */
+export function piMessageId(nodeId: string, message: unknown): string {
+  const { role, yaMessageId, toolCallId } = (message ?? {}) as {
+    role?: unknown;
+    yaMessageId?: unknown;
+    toolCallId?: unknown;
+  };
+  if (role === "toolResult")
+    return toolCallId ? piToolResultUuid(String(toolCallId)) : nodeId;
+  return (role === "user" || role === "assistant") &&
+    typeof yaMessageId === "string" &&
+    yaMessageId
+    ? yaMessageId
+    : nodeId;
+}
+
+/**
+ * Every YA input a saved prompt stands for: its own, and interrupted steers
+ * sent with it. Undefined when YA's extension did not identify the prompt.
+ */
+export function piInputMessageIds(
+  message: Extract<PiMessage, { role: "user" }>,
+): string[] | undefined {
+  const { yaMessageId, yaInputMessageIds } = message;
+  if (typeof yaMessageId !== "string" || !yaMessageId) return;
+  return Array.isArray(yaInputMessageIds) ? yaInputMessageIds : [yaMessageId];
 }
 
 export function isPiCompaction(entry: PiSessionEntry): boolean {

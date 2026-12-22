@@ -579,6 +579,7 @@ function reconcileDeliveredUserTurns(
   messages: Message[],
   isEligibleEcho: (message: Message) => boolean,
   futureSkewMs: number,
+  isEligibleRow: (message: Message) => boolean = isDurableDeliveredUserRow,
 ): Message[] {
   const startIndex = Math.max(0, messages.length - MAX_SCAN_MESSAGES);
 
@@ -587,7 +588,7 @@ function reconcileDeliveredUserTurns(
   for (let i = startIndex; i < messages.length; i += 1) {
     const message = messages[i];
     if (!message) continue;
-    const isRow = isDurableDeliveredUserRow(message);
+    const isRow = isEligibleRow(message);
     const isEcho =
       !isRow && isOptimisticUserEcho(message) && isEligibleEcho(message);
     if (!isRow && !isEcho) continue;
@@ -678,6 +679,10 @@ export function reconcileSelfSendUserEchoes(messages: Message[]): Message[] {
     messages,
     isUnconfirmedSelfSend,
     SELF_SEND_ECHO_FUTURE_SKEW_MS,
+    // A row naming its inputs already merged with their echoes by ID, so an
+    // echo still unconfirmed is another turn, whatever its text.
+    (message) =>
+      !message.inputMessageIds?.length && isDurableDeliveredUserRow(message),
   );
 }
 

@@ -39,6 +39,7 @@ import {
   setPiEffort,
   setPiMaxThinkingTokens,
 } from "../../../src/sdk/providers/pi-controls.js";
+import { PI_USER_TURN_COMMAND } from "../../../src/sdk/providers/pi-user-turns.js";
 import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 
@@ -308,7 +309,10 @@ function refusingPiProcess(options: {
       reply({
         commands: [
           ...(options.extensionLoaded
-            ? [{ name: PI_EFFORT_RETRY_COMMAND, source: "extension" }]
+            ? [
+                { name: PI_EFFORT_RETRY_COMMAND, source: "extension" },
+                { name: PI_USER_TURN_COMMAND, source: "extension" },
+              ]
             : []),
           ...(options.commands ?? []),
         ],
@@ -386,8 +390,8 @@ describe("PiProvider turn refused over its thinking level", () => {
     const pi = refusingPiProcess({ extensionLoaded: true });
     const yielded = await runRefusedTurn(pi);
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
       "get_state",
@@ -413,8 +417,8 @@ describe("PiProvider turn refused over its thinking level", () => {
     const yielded = await runRefusedTurn(pi);
     // The command would otherwise have reached the model as a prompt.
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       "set_thinking_level medium",
       "get_state",
       "get_session_stats",
@@ -444,8 +448,8 @@ describe("PiProvider turn refused over its thinking level", () => {
       "pi: refused turn could not be set aside; not resending it",
     );
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
       "get_state",
@@ -509,7 +513,7 @@ describe("PiProvider prompt consumed by an extension command", () => {
 
   it("ends the turn when the handled prompt starts no run", async () => {
     const { pi, yielded } = await runHandledTurn(false);
-    expect(pi.commands).toEqual(["prompt", "get_state"]);
+    expect(pi.commands).toEqual(["get_commands", "prompt", "get_state"]);
     expect(yielded.map((message) => message.type)).toEqual([
       "system",
       "user",
@@ -520,7 +524,11 @@ describe("PiProvider prompt consumed by an extension command", () => {
 
   it("waits for the run a handled command starts", async () => {
     const { pi, yielded } = await runHandledTurn(true);
-    expect(pi.commands).toEqual(["prompt", "get_session_stats"]);
+    expect(pi.commands).toEqual([
+      "get_commands",
+      "prompt",
+      "get_session_stats",
+    ]);
     expect(yielded.map((message) => message.type)).toEqual([
       "system",
       "user",
@@ -1021,8 +1029,8 @@ describe("pi thinking level YA did not choose", () => {
     });
     const yielded = await runRefusedTurn(pi, {}, "medium");
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level low",
       "get_state",
@@ -1043,7 +1051,11 @@ describe("pi thinking level YA did not choose", () => {
       { thinking: { type: "disabled" }, effort: "high" },
       "off",
     );
-    expect(pi.commands).toEqual(["prompt ping", "get_session_stats"]);
+    expect(pi.commands).toEqual([
+      "get_commands",
+      "prompt ping",
+      "get_session_stats",
+    ]);
     expect(yielded.at(-1)).toMatchObject({ error: QWEN4_REFUSAL });
   });
 
@@ -1169,8 +1181,8 @@ describe("pi live session controls", () => {
     expect(pi.commands).toEqual([
       "set_thinking_level max",
       "get_state",
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       "set_thinking_level xhigh",
       "get_state",
       "get_session_stats",
@@ -1230,10 +1242,11 @@ describe("pi live session controls", () => {
     expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
   });
 
-  it("lists pi's commands without YA's own extension command while preserving user templates", async () => {
+  it("lists pi's commands without YA's own extension commands while preserving user templates", async () => {
     const { client } = live({
       extensionLoaded: true,
       commands: [
+        { name: PI_USER_TURN_COMMAND, source: "extension" },
         {
           name: "fix-tests",
           description: "Fix failing tests",

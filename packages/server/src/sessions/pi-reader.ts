@@ -38,7 +38,6 @@ import {
 } from "../projects/paths.js";
 import {
   piCompactionBoundary,
-  piToolResultUuid,
   piUserImageBlock,
 } from "../sdk/providers/pi-event-mapping.js";
 import {
@@ -71,6 +70,8 @@ import {
   parsePiLine,
   piAssistantExtraText,
   piContentText,
+  piInputMessageIds,
+  piMessageId,
   piModelFromPath,
   piPromptTitle,
   piSummaryExcerpt,
@@ -518,11 +519,14 @@ export class PiSessionReader implements ISessionReader {
     const m = node.message as PiMessage | undefined;
     if (!m) return null;
     const timestamp = normalizePiTimestamp(node.timestamp, m.timestamp);
+    const messageId = piMessageId(uuid, m);
 
     if (m.role === "user") {
+      const inputMessageIds = piInputMessageIds(m);
       return {
         type: "user",
-        uuid,
+        uuid: messageId,
+        ...(inputMessageIds ? { inputMessageIds } : {}),
         timestamp,
         role: "user",
         message: { role: "user", content: this.userContent(m.content) },
@@ -554,10 +558,7 @@ export class PiSessionReader implements ISessionReader {
       if (extra) blocks.push(extra);
       const message: Message = {
         type: "assistant",
-        uuid:
-          typeof m.yaMessageId === "string" && m.yaMessageId
-            ? m.yaMessageId
-            : uuid,
+        uuid: messageId,
         timestamp,
         role: "assistant",
         message: { role: "assistant", content: blocks },
@@ -586,7 +587,7 @@ export class PiSessionReader implements ISessionReader {
       toolStates.delete(toolCallId);
       const result: Message = {
         type: "user",
-        uuid: toolCallId ? piToolResultUuid(toolCallId) : uuid,
+        uuid: messageId,
         timestamp,
         role: "user",
         ...(structured !== undefined ? { toolUseResult: structured } : {}),

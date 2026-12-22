@@ -11,7 +11,6 @@ import type { MediaGalleryItem } from "@yep-anywhere/shared/media-gallery";
 import MarkdownIt from "markdown-it";
 import { LOCAL_MEDIA_CONTENT_TYPES } from "../routes/local-resource-policy.js";
 import { grokEventUuid } from "../sdk/providers/grok-message-identity.js";
-import { piToolResultUuid } from "../sdk/providers/pi-event-mapping.js";
 import {
   antigravityResultText,
   antigravityStepMessageId,
@@ -19,6 +18,7 @@ import {
   normalizeAntigravityLogToolCall,
 } from "../sessions/antigravity-log-projection.js";
 import { parseAntigravityUserRequest } from "../sessions/antigravity-user-request.js";
+import { piMessageId } from "../sessions/pi-transcript.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   TOOL_RESULT_MEDIA_CANDIDATES,
@@ -679,9 +679,10 @@ function uniqueCandidates(candidates: MediaCandidate[]): MediaCandidate[] {
 }
 
 function piMessage(record: ObjectRecord): ObjectRecord | undefined {
-  const uuid = smallString(record.id);
+  const nodeId = smallString(record.id);
   const message = object(record.message);
-  if (!uuid || !message) return;
+  if (!nodeId || !message) return;
+  const uuid = piMessageId(nodeId, message);
   const common = { uuid, timestamp: record.timestamp ?? message.timestamp };
   switch (message.role) {
     case "user":
@@ -689,7 +690,6 @@ function piMessage(record: ObjectRecord): ObjectRecord | undefined {
     case "assistant":
       return {
         ...common,
-        uuid: string(message.yaMessageId) ?? uuid,
         role: message.role,
         content: Array.isArray(message.content)
           ? message.content.map((part: unknown) => {
@@ -709,7 +709,6 @@ function piMessage(record: ObjectRecord): ObjectRecord | undefined {
       const toolCallId = String(message.toolCallId ?? "");
       return {
         ...common,
-        uuid: toolCallId ? piToolResultUuid(toolCallId) : uuid,
         content: [
           {
             type: "tool_result",

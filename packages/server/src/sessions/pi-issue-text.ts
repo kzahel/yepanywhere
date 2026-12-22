@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { normalizePiTimestamp } from "@yep-anywhere/shared/pi-schema";
 import type { IssueReadOptions, IssueTextBatch } from "./issue-text-reader.js";
 import { visibleMessageText, type VisibleMessageText } from "./message-text.js";
-import { piAssistantExtraText, piEntry } from "./pi-transcript.js";
+import { piAssistantExtraText, piEntry, piMessageId } from "./pi-transcript.js";
 import { readAppendSourceBatch } from "./transcript-append-source.js";
 
 /** Search physical native turns, preserving the display IDs of Pi's active branch. */
@@ -12,11 +12,13 @@ export async function readPiIssueTextBatch(
 ): Promise<IssueTextBatch> {
   let sourceCursor: string | undefined;
   let lastMessageId: string | undefined;
+  let lastUserId: string | undefined;
   if (options.cursor) {
     try {
-      const [source, id] = JSON.parse(options.cursor) as unknown[];
+      const [source, id, userId] = JSON.parse(options.cursor) as unknown[];
       sourceCursor = typeof source === "string" ? source : "";
       if (typeof id === "string") lastMessageId = id;
+      if (typeof userId === "string") lastUserId = userId;
     } catch {
       sourceCursor = "";
     }
@@ -33,7 +35,7 @@ export async function readPiIssueTextBatch(
     },
   });
 
-  if (batch.reset) lastMessageId = undefined;
+  if (batch.reset) lastMessageId = lastUserId = undefined;
   const messages: VisibleMessageText[] = [];
   const anchors = [lastMessageId];
   for (const { entry } of batch.records) {
@@ -48,12 +50,7 @@ export async function readPiIssueTextBatch(
         : message.content;
       const visible = visibleMessageText({
         type: message.role,
-        uuid:
-          message.role === "assistant" &&
-          typeof message.yaMessageId === "string" &&
-          message.yaMessageId
-            ? message.yaMessageId
-            : entry.id,
+        uuid: piMessageId(entry.id, message),
         timestamp: normalizePiTimestamp(entry.timestamp, message.timestamp),
         content:
           message.role === "assistant" && !Array.isArray(content)
@@ -61,15 +58,23 @@ export async function readPiIssueTextBatch(
             : content,
       });
       if (visible) {
-        messages.push(visible);
+        // An effort retry saves the prompt again under the same YA UUID, and
+        // no other user message comes between the two copies.
+        const resent = message.role === "user" && visible.id === lastUserId;
+        messages.push(resent ? { ...visible, resent } : visible);
         lastMessageId = visible.id;
+        if (message.role === "user") lastUserId = visible.id;
       }
     }
     anchors.push(lastMessageId);
   }
   return {
     messages,
-    cursor: JSON.stringify([batch.cursor, lastMessageId ?? null]),
+    cursor: JSON.stringify([
+      batch.cursor,
+      lastMessageId ?? null,
+      lastUserId ?? null,
+    ]),
     done: batch.done,
     partial: batch.recordErrors || batch.incomplete,
     recordErrors: batch.recordErrors,

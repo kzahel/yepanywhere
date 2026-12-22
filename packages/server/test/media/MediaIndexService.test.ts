@@ -629,6 +629,7 @@ describe("MediaIndexService", () => {
     const messages = [
       {
         role: "user",
+        yaMessageId: "live-pi-user",
         content: [{ type: "text", text: "[input](input.png)" }, image],
       },
       {
@@ -697,6 +698,7 @@ describe("MediaIndexService", () => {
     if (loaded?.data.provider !== "pi")
       throw new Error("Pi session did not load");
     const [user, assistant, read, capture] = loaded.data.session.messages;
+    expect(user!.uuid).toBe("live-pi-user");
     const page = await fx.complete();
     expect(page.items).toHaveLength(5);
     expect(page.items).toEqual(

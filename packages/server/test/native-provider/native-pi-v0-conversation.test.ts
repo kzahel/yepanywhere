@@ -152,6 +152,7 @@ describe.skipIf(!providers.includes("pi"))("native Pi through v0", () => {
     const settled = await conversation();
     expect(settled.activity).toBe("idle");
     expect(settled.messages[0]).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
       content: [{ kind: "text", text: "INITIAL_NATIVE_INPUT" }],
     });
     expect(settled.messages[1]?.content).toEqual([tools, markdown(answer)]);

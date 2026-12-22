@@ -230,12 +230,12 @@ invalidation from the issue indexer, double publication) are recorded in
 [session catalog rewrites](session-catalog-rewrites-whole-generation-per-change.md).
 
 15. Partially addressed. The issue and session-access fallback readers still
-    walk the catalog, and content search and the conversation source scan
-    memory for one row. Original finding:
+    walk the catalog, and the conversation source scans memory for one row.
+    Original finding:
     **Whole-catalog reads answer point questions.**
-    - Content search reads the full catalog per 128-record batch, and again
-      in `isCurrent`, to find one row by linear search
-      (`routes/session-content-search.ts:109-111`, `:152-157`).
+    - Fixed 2026-12-22: content search read the full catalog per 128-record
+      batch, and again in `isCurrent`, to find one row by linear search. It now
+      reads the row by its indexed native ID.
     - Retained recents now selects public sources by visit ID. Ten visits in
       an 8,380-session profile read ten indexed sources on warm revalidation.
       [Mixed-provider evidence](../docs/research/190-mixed-provider-navigation-audit.md#bounded-recent-visits)

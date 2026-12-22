@@ -1143,6 +1143,25 @@ describe("reconcileSelfSendUserEchoes", () => {
     ).toHaveLength(3);
   });
 
+  it("keeps a second identical turn apart from a row that names its input", () => {
+    const row = durableRow({
+      uuid: "ya-first",
+      inputMessageIds: ["ya-first"],
+      timestamp: "2026-12-22T14:00:00.000Z",
+    });
+    const second = echo({
+      uuid: "ya-second",
+      tempId: "temp-second",
+      timestamp: "2026-12-22T14:00:01.000Z",
+    });
+
+    const messages = [row, second];
+    expect(reconcileSelfSendUserEchoes(messages)).toBe(messages);
+    // The same pair without a named input is an older session's one turn.
+    const { inputMessageIds: _, ...unnamed } = row;
+    expect(reconcileSelfSendUserEchoes([unnamed, second])).toHaveLength(1);
+  });
+
   it("confirms two Grok interjects one-to-one against split durable rows", () => {
     const first = echo({
       uuid: "ya-queue-1",

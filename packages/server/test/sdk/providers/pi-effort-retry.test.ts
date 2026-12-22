@@ -6,6 +6,7 @@ import {
   piEffortRetryNoticeText,
   yepAnywherePiExtensionPath,
 } from "../../../src/sdk/providers/pi-effort-retry.js";
+import { PI_USER_TURN_COMMAND } from "../../../src/sdk/providers/pi-user-turns.js";
 
 interface RegisteredCommand {
   handler: (args: string, ctx: unknown) => Promise<void>;
@@ -53,9 +54,12 @@ const record = {
 };
 
 describe("YA's pi extension", () => {
-  it("registers the one command YA sends, under the name YA sends", async () => {
+  it("registers the commands YA sends, under the names YA sends", async () => {
     const { commands } = await loadExtension();
-    expect([...commands.keys()]).toEqual([PI_EFFORT_RETRY_COMMAND]);
+    expect([...commands.keys()]).toEqual([
+      PI_EFFORT_RETRY_COMMAND,
+      PI_USER_TURN_COMMAND,
+    ]);
   });
 
   it("moves the session to before the refused prompt and records the refusal", async () => {

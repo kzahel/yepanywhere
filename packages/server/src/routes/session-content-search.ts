@@ -15,6 +15,7 @@ import type { GlobalSessionsDeps } from "./global-sessions.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import type { IssueTextBatch } from "../sessions/issue-text-reader.js";
 import { getSessionSources } from "../sessions/provider-resolution.js";
+import { readPublicSessionRows } from "../sessions/public-session-catalog.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 
 const requestSchema = z
@@ -106,10 +107,14 @@ export function createSessionContentSearchRoutes(
     }
     active++;
     try {
-      const catalog = await deps.retainedCollections.read();
-      const session = catalog.rows.find(
-        (s) => s.sessionId === request.sessionId,
-      );
+      // Rows are stored under native ids; requests name the public one.
+      const readSessions = () =>
+        readPublicSessionRows(
+          deps.retainedCollections!,
+          request.sessionId,
+          deps.sessionMetadataService,
+        );
+      const [session] = await readSessions();
       if (!session)
         return c.json({ error: "Session not found in catalog" }, 404);
       if (
@@ -143,18 +148,14 @@ export function createSessionContentSearchRoutes(
         key: JSON.stringify([session.sessionId, readerCursor]),
         sourceVersion: session.sourceVersion,
         compute: () =>
-          reader.readIssueTextBatch!(session.sessionId, {
+          reader.readIssueTextBatch!(session.nativeSessionId, {
             cursor: readerCursor,
             signal: AbortSignal.timeout(30_000),
             maxRecords: 128,
           }),
         isCurrent: async (version) =>
           request.allowRestart ||
-          (await deps.retainedCollections!.read()).rows.some(
-            (row) =>
-              row.sessionId === session.sessionId &&
-              row.sourceVersion === version,
-          ),
+          (await readSessions()).some((row) => row.sourceVersion === version),
       });
       if (
         result.status === "stale" ||
@@ -184,6 +185,11 @@ export function createSessionContentSearchRoutes(
             .includes(needle)
         )
           continue;
+        // The latest matching copy of a resent turn stands for it.
+        const earlier = message.resent
+          ? matches.findIndex((match) => match.id === message.id)
+          : -1;
+        if (earlier >= 0) matches.splice(earlier, 1);
         matches.push({
           id: message.id,
           role: message.role,
@@ -219,7 +225,10 @@ export function createSessionContentSearchRoutes(
       return c.json({
         matches,
         ...(request.includeSearchText ? { includesSearchText: true } : {}),
-        replacedIds: batch.messages.map((message) => message.id),
+        // A resent copy that does not match leaves the first one's hit alone.
+        replacedIds: batch.messages.flatMap((message) =>
+          message.resent ? [] : [message.id],
+        ),
         ...(request.allowRestart && batch.restarted ? { reset: true } : {}),
         diagnostics: batch.diagnostics,
         cursor: batch.done ? undefined : nextCursor,

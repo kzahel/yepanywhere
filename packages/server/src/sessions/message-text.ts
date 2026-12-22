@@ -5,6 +5,8 @@ export interface VisibleMessageText {
   sourceId?: string;
   text: string;
   timestamp?: string;
+  /** A later copy of a turn already returned under this ID, which stands too. */
+  resent?: true;
 }
 
 /** Accept only visible text blocks; tool output, reasoning and setup are never

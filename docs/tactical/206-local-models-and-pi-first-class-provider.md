@@ -2,7 +2,8 @@
 
 Topic: pi-provider, gateway-services
 
-Status: proposed plan (2026-12-22).
+Status: in progress (2026-12-22). Phase 1 (Slices 1–5) is implemented; Phase 2
+has not started.
 
 Parent contracts:
 - [`topics/pi-provider.md`](../../topics/pi-provider.md)
@@ -20,35 +21,34 @@ Promote Yep Anywhere's three local-model providers — **`pi`**, **`claude-gatew
 and **`codex-oss`** — to full first-class provider parity alongside `claude`,
 `codex`, and `antigravity`.
 
-**Proving ground:** start with **`pi`** running against the dual-Thor vLLM
-endpoints (`thor-04` and `thor-05`, serving `Qwen/Qwen4-35B-A3B-FP8` and
-sibling local presets). Burn through every Pi gap first — model export,
+**Proving ground:** start with **`pi`** running against two local vLLM
+hosts serving `Qwen/Qwen4-35B-A3B-FP8` and sibling local presets. Burn through every Pi gap first — model export,
 transcript/media/rendering fidelity, v0 supervision API, bounded pagination &
 search, and durable turn identity — then carry the same first-class bar across
 `claude-gateway` and `codex-oss`.
 
 ## Baseline Audit (2026-12-22)
 
-Verified against `main`, `discovery.sqlite` / `cache.sqlite`, and live dual-Thor
-rollouts on `work-desktop`:
+Verified against `main`, `discovery.sqlite` / `cache.sqlite`, and rollouts from
+the local vLLM hosts on a local dev host:
 
 - **Already solid:**
   - `npx tsx scripts/validate-jsonl.ts --pi` passed **1,940 / 1,940 lines**
-    across all 15 local Pi files (including 10 `realsim` Qwen4 vision runs up to
+    across all 15 local Pi files (including 10 Qwen4 vision runs up to
     10.3 MiB, 5 compactions, and 76 tool-result images). Sampled Claude Gateway
     Qwen4 rollouts also validated cleanly.
   - Pi already implements deterministic assistant/tool/compaction IDs, gentle
     steering, tool-approval permission bridge, v0/MC launch instructions,
     native compaction, session forking (`pi-fork.ts`), and media gallery
     live + backfill extraction.
-  - Multi-Thor gateway services already support collision qualification
-    (`thor-04::...` / `thor-05::...`), vLLM effort probing, and Pi `models.json`
-    export (`ya-thor-04` / `ya-thor-05`).
+  - Several gateway services serving the same model already support collision
+    qualification (`<service>::...`), vLLM effort probing, and Pi `models.json`
+    export (`ya-<service>`).
 - **Tracked gaps to close in this milestone:**
   - `gaps/pi-gateway-vision-ui-and-output-limit-default.md` (closed by Slice 1)
   - `gaps/pi-v0-conversation-returns-unavailable.md` (closed by Slice 3)
   - [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md) (Pi Bash error branch)
-  - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID)
+  - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID; closed by Slice 5)
   - `gaps/pi-executable-leaks-into-hermetic-tests.md`
   - [`gaps/claude-gateway-same-as-main-recap-uses-reported-model.md`](../../gaps/claude-gateway-same-as-main-recap-uses-reported-model.md)
   - [`gaps/auto-stop-loses-a-session-whose-model-id-recollides.md`](../../gaps/auto-stop-loses-a-session-whose-model-id-recollides.md)
@@ -72,7 +72,7 @@ rollouts on `work-desktop`:
   - `/v0/servers/self/providers` reports `compaction.supported: false` /
     `honorsInstructions: false` for `pi`.
   - All 8 errors from `validate-jsonl.ts --codex` (across 1,041 files / 665,580
-    lines) came from a `ya_thor_04` Codex-OSS rollout where vLLM emits
+    lines) came from one local-vLLM Codex-OSS rollout where vLLM emits
     `encrypted_content: null`; furthermore, `convertCodexReasoningPayload`
     ignores `payload.content[].reasoning_text` when `payload.summary` is empty,
     dropping 100% of Codex-OSS local-model thinking on reload.
@@ -87,10 +87,10 @@ Work is orchestrated with **`ya-supervisor`**, **one slice at a time** in
 isolated worktrees (`../yepanywhere-<slice>`) off up-to-date `main`:
 
 - **Implementors / Reviewers (cross-model pairing on every non-trivial diff):**
-  - **Opus (`claude-opus-5-6`)** via the **`fsn01`** router (`Claude reviews`
-    pool, `routerPolicy: "weekly-pace"`).
-  - **Sol (`gpt-6.2-sol`)** via the **`work-codex`** pool (`aar.graehlarts.com`,
-    `routerPolicy: "weekly-pace"`).
+  - **Opus (`claude-opus-5-6`)** via the maintainer's Claude account pool
+    (`routerPolicy: "weekly-pace"`).
+  - **Sol (`gpt-6.2-sol`)** via the maintainer's Codex account pool
+    (`routerPolicy: "weekly-pace"`).
 - Every slice carries explicit file ownership, updates its owning `topics/*.md`
   contract, deletes any closed `gaps/*.md` in the fixing commit, and passes
   `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, and relevant tests before
@@ -113,12 +113,12 @@ isolated worktrees (`../yepanywhere-<slice>`) off up-to-date `main`:
    pagination, v0 `/conversation`, and durable user-turn UUIDs; plus
    `PI_CONTRACT_TEST=true` and focused Playwright UI checks (typing `< 100 ms`
    + desktop/phone captures).
-3. **Live dual-Thor qualification (`thor-04` and `thor-05`, `Qwen/Qwen4-35B-A3B-FP8`):**
+3. **Live qualification on two local vLLM hosts (`Qwen/Qwen4-35B-A3B-FP8`):**
    real vLLM inference in an isolated YA profile verifying zero 400 effort
    retries at `xhigh`, vision reads + user image attachments + Media Gallery
    before/after restart, failing Bash, compaction + pagination, durable context
    bar, v0 `/conversation`, `validate-jsonl.ts` with 0 errors, and sanitizing
-   real Thor rollouts into `packages/server/test/fixtures/captured/`.
+   real local rollouts into `packages/server/test/fixtures/captured/`.
 
 ---
 
@@ -129,7 +129,7 @@ each before opening the next worktree.
 
 ### 1 — Gateway-to-Pi export (`thinkingLevelMap`), vision toggle, and safe output-cap default
 
-**Goal:** Eliminate the dual-Thor configuration friction that forces manual
+**Goal:** Eliminate the local vLLM configuration friction that forces manual
 settings edits, causes HTTP 400 `medium` effort rejections, hides `xhigh`, and
 silently clips `<think>` at 16K output tokens.
 
@@ -256,10 +256,10 @@ without reading whole transcripts.
   `session-content-search` tests, media gallery Pi backfill/locator tests,
   Layer-1 budget tests, `pnpm verify`.
 
-### 5 — Pi durable user-turn identity and live dual-Thor qualification
+### 5 — Pi durable user-turn identity and live local-model qualification
 
 **Goal:** Close the final Pi identity gap and qualify the complete Pi first-class
-experience end to end against real local Qwen4 models on `thor-04` and `thor-05`.
+experience end to end against real Qwen4 models on two local vLLM hosts.
 
 - **Durable user-turn UUID (`pi-yep-anywhere-extension.mjs`, `pi.ts`, `pi-reader.ts`, `pi-fork.ts`):**
   - Stamp/persist YA's queued user-turn UUID onto the saved Pi user message (or
@@ -269,13 +269,51 @@ experience end to end against real local Qwen4 models on `thor-04` and `thor-05`
 - **Closes:** Pi portion of [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md).
 - **End-to-end qualification:**
   - Run `PI_CONTRACT_TEST=true pnpm --filter @yep-anywhere/server test:e2e`,
-    scripted-model native Pi integration scenarios, and a live dual-Thor
-    (`thor-04` / `thor-05`) smoke test exercising: `xhigh` effort without 400
+    scripted-model native Pi integration scenarios, and a live smoke test
+    on two local vLLM hosts exercising: `xhigh` effort without 400
     retries, image `Read` + user image attachment + Media Gallery view, Bash
     nonzero exit rendering, compaction + pagination reload, durable context bar,
     and v0 `/conversation` inspection.
   - Refresh captured Pi fixture under `packages/server/test/fixtures/captured/`
     if needed to lock live↔durable parity.
+
+**Implemented 2026-12-22.** YA names each prompt and steer through its Pi
+extension, and Pi saves that UUID with the message. The contract is
+[user-turn identity](../../topics/pi-provider.md#user-turn-identity).
+`native-pi-identity.test.ts` checks it with real Pi 1.10.0 against a scripted
+model: initial, follow-up, steered, effort-retried and joined turns, through
+detail, v0, content search, forks and media. The captured fixture did not need
+a refresh.
+
+**Live qualification, 2026-12-22.** One session on each of two local vLLM
+hosts ran `Qwen/Qwen4-35B-A3B-FP8` at `xhigh` through real Pi 1.10.0 and an
+isolated YA server. Each had an attached PNG, a PNG read, a Bash command exiting
+7 with ACLI commentary, an edit, a steer, `/compact` with instructions and a
+follow-up. Pi's `compaction.keepRecentTokens` was set to 200, because the
+default leaves so short a session nothing to compact.
+
+| Contract | Result on both hosts |
+|---|---|
+| Export and effort | `low`/`high`/`xhigh` map, `maxTokens` 32768, text and image input; no failed reply or effort retry |
+| Identity | 3 user turns and every assistant reply had the same IDs live, on disk and reloaded, with no duplicate rows; `validate-jsonl.ts` 0 errors |
+| Failing Bash | `exitCode: 7` and the commentary, live and reloaded |
+| Context meter | Cleared by `/compact`, set again by the follow-up |
+| Media Gallery | Attached and read images indexed; every thumbnail and image served |
+| v0 conversation | 200 with prose, tool activity, the failure and the image; `tailCompactions=1` returned only the follow-up |
+| Content search | Found the steer, the follow-up and assistant prose by their IDs |
+
+Identity after reload, Bash, gallery, v0 and search passed again after a server
+restart, with unchanged gallery items.
+
+The run found one defect. Content search answered 404 for every session with a
+YA session ID, on any provider, because it compared that ID with the catalog's
+native IDs. The route now resolves the public ID, and the session above was
+rerun in full on the fixed server.
+
+Cross-model review then hardened the naming against other extensions' messages,
+kept content dedup and search from confusing copies, and let a joined steer's ID
+page history. Those fixes are covered by unit and native tests; the live run was
+not repeated.
 
 ---
 
@@ -286,12 +324,12 @@ local-model adapters to the same standard.
 
 ### 6 — Claude Gateway multi-service routing, auto-stop launch pinning, and disk classification
 
-**Goal:** Make multi-Thor `claude-gateway` sessions rock-solid across recaps,
+**Goal:** Make multi-host `claude-gateway` sessions rock-solid across recaps,
 auto-stop, catalog discovery, and cloning.
 
 - **Fix "same as main" recap routing (`supervisor/Process.ts`):** resolve
   `HELPER_SIDE_MODEL_SAME_AS_MAIN` for `claude-gateway` from
-  `requestedModel ?? model` (the qualified `thor-05::...` routing ID) before
+  `requestedModel ?? model` (the qualified `<service>::...` routing ID) before
   falling back to `resolvedModel`.
 - **Pin Claude Gateway route at launch (`claude-gateway.ts`, `Supervisor.ts`, `gatewayServiceUsage`):**
   implement `resolveLaunchGatewayRoute` and pass `StartSessionOptions.gatewayRoute`
@@ -318,7 +356,7 @@ dropping 100% of Codex-OSS vLLM reasoning blocks on reload.
   `payload.content[].reasoning_text` when `payload.summary` is empty, matching
   live reasoning visibility on reload.
 - **Verification:** `npx tsx scripts/validate-jsonl.ts --codex` passes with 0
-  errors across all local rollouts; unit tests with sanitized `ya_thor_04`
+  errors across all local rollouts; unit tests with sanitized local-vLLM
   reasoning fixtures; `pnpm verify`.
 
 ### 8 — Migrate Codex-OSS onto shared `codex app-server` transport *(requires Codex approval)*

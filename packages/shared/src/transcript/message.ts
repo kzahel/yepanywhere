@@ -94,7 +94,7 @@ export interface Message {
 }
 
 /** Canonical normalized record identity; callers decide how to handle absence. */
-export function getMessageId(message: Message): string {
+export function getMessageId(message: Pick<Message, "uuid" | "id">): string {
   return message.uuid ?? message.id ?? "";
 }
 
@@ -115,7 +115,10 @@ export function getMessageIds(message: Message): string[] {
 }
 
 /** Lookups retain the canonical row ID while accepting proven contributing inputs. */
-export function messageHasId(message: Message, id: string): boolean {
+export function messageHasId(
+  message: Pick<Message, "uuid" | "id" | "type" | "inputMessageIds">,
+  id: string,
+): boolean {
   if (!id) return false;
   if (getMessageId(message) === id) return true;
   if (message.type !== "user" || !Array.isArray(message.inputMessageIds))

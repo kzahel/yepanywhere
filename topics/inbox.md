@@ -483,8 +483,8 @@ surviving provider workers retain their original adapter code until replaced.
 Exact links also depend on stable live-to-saved user-message identity. Claude
 UUIDs, Codex `clientUserMessageId`, and Antigravity's verified `USER_INPUT`
 step ID (`<conversationId>:step-<n>`, upgraded once the live prompt's step is
-confirmed in `transcript.jsonl`) provide it. Pi's saved node IDs can still
-differ from YA's delivery UUID. A failed lookup leaves the receipt pending until
+confirmed in `transcript.jsonl`) provide it, as does the
+[UUID Pi saves](pi-provider.md#user-turn-identity) with each turn YA sends. A failed lookup leaves the receipt pending until
 dismissed. See [provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
 
 ### Per-turn sender link

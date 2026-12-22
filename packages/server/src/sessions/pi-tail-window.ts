@@ -1,6 +1,5 @@
 import { stat } from "node:fs/promises";
 import type { PiSessionEntry } from "@yep-anywhere/shared/pi-schema";
-import { piToolResultUuid } from "../sdk/providers/pi-event-mapping.js";
 import { isUserTurn } from "./pagination.js";
 import {
   isPiCompaction,
@@ -8,6 +7,8 @@ import {
   parsePiLine,
   piAssistantExcerpt,
   piContentText,
+  piInputMessageIds,
+  piMessageId,
   piModelFromEntry,
   piUsageFromEntry,
   type PiUsageEvidence,
@@ -141,7 +142,14 @@ export async function readPiTailWindow(
         continue;
       }
 
-      if (visibleId && visibleId === options.afterMessageId) foundAfter = true;
+      if (
+        options.afterMessageId &&
+        (visibleId === options.afterMessageId ||
+          (entry.type === "message" &&
+            entry.message?.role === "user" &&
+            piInputMessageIds(entry.message)?.includes(options.afterMessageId)))
+      )
+        foundAfter = true;
       if (user) {
         intervalTurn = index;
         if (
@@ -174,19 +182,13 @@ export async function readPiTailWindow(
 function piWindowMessageId(entry: PiSessionEntry): string | undefined {
   if (isPiCompaction(entry)) return entry.id;
   if (entry.type !== "message") return;
-  const message = entry.message;
-  switch (message?.role) {
-    case "user":
-      return entry.id;
-    case "assistant":
-      return typeof message.yaMessageId === "string" && message.yaMessageId
-        ? message.yaMessageId
-        : entry.id;
-    case "toolResult": {
-      const callId = String(message.toolCallId ?? "");
-      return callId ? piToolResultUuid(callId) : entry.id;
-    }
-  }
+  const { message } = entry;
+  if (
+    message?.role === "user" ||
+    message?.role === "assistant" ||
+    message?.role === "toolResult"
+  )
+    return piMessageId(entry.id, message);
 }
 
 function isPiUserTurn(content: unknown): boolean {
@@ -233,7 +235,14 @@ function selectedWindow(
   return {
     path,
     ...(boundary
-      ? { start: { id: boundary.entry.id, offset: boundary.offset }, cut }
+      ? {
+          start: {
+            // The page's first message, which the client sends back as cursor.
+            id: piWindowMessageId(boundary.entry) ?? boundary.entry.id,
+            offset: boundary.offset,
+          },
+          cut,
+        }
       : {}),
   };
 }

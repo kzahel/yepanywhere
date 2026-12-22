@@ -74,8 +74,8 @@ const send = x => console.log(JSON.stringify(x));
 readline.createInterface({ input: process.stdin }).on('line', line => {
  const q = JSON.parse(line); appendFileSync(log,JSON.stringify({q,file})+'\\n');
  if(q.type === 'get_state') { send({type:'response',id:q.id,command:q.type,success:true,data:{sessionId:process.env.PI_FIXTURE_WRONG_ID ? 'wrong-native-id' : header.id,sessionFile:file,isStreaming:false}}); return; }
- if(q.type === 'get_commands') { send({type:'response',id:q.id,command:q.type,success:true,data:{commands:argv.includes('--extension') ? [{name:'yep-anywhere-effort-retry',source:'extension'}] : []}}); return; }
- if(q.type === 'prompt') {
+ if(q.type === 'get_commands') { send({type:'response',id:q.id,command:q.type,success:true,data:{commands:argv.includes('--extension') ? ['yep-anywhere-effort-retry','yep-anywhere-user-turn'].map(name=>({name,source:'extension'})) : []}}); return; }
+ if(q.type === 'prompt' && !q.message.startsWith('/yep-anywhere-')) {
   appendFileSync(file,JSON.stringify({type:'message',id:'later-user',parentId:'seed',timestamp:'2026-11-01T00:00:02Z',message:{role:'user',content:q.message}})+'\\n');
   appendFileSync(file,JSON.stringify({type:'message',id:'later-answer',parentId:'later-user',timestamp:'2026-11-01T00:00:03Z',message:{role:'assistant',content:[{type:'text',text:'OWNED_PI_REPLY'}]}})+'\\n');
   send({type:'response',id:q.id,command:q.type,success:true});
@@ -317,7 +317,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      expect(requests.filter((r) => r.q?.type === "prompt")).toHaveLength(1);
+      const prompts = requests.filter((r) => r.q?.type === "prompt");
+      expect(prompts.map((r) => r.q.message)).toEqual([
+        expect.stringMatching(/^\/yep-anywhere-user-turn /),
+        "LATER_ONCE",
+      ]);
       expect(requests.filter((r) => r.q).every((r) => r.file === file)).toBe(
         true,
       );

@@ -63,6 +63,12 @@ import {
 } from "./pi-effort-retry.js";
 import { PiRpcClient } from "./pi-rpc-client.js";
 import {
+  namePiUserTurn,
+  piExtensionLoaded,
+  piNamesUserTurns,
+  withdrawPiUserTurn,
+} from "./pi-user-turns.js";
+import {
   attachPiPermissionBridge,
   PI_PERMISSION_GATE_ENV,
 } from "./pi-permissions.js";
@@ -571,7 +577,6 @@ export class PiProvider implements AgentProvider {
     let sessionId: string;
     let piThinkingLevel: string | undefined;
     let piModel: string | undefined;
-    let extensionLoaded: boolean | undefined;
     try {
       const state = await client.request({ type: "get_state" }, 10000);
       if (!state.success) {
@@ -582,12 +587,8 @@ export class PiProvider implements AgentProvider {
       );
       piThinkingLevel = (state.data as PiSessionState).thinkingLevel;
       piModel = piModelId((state.data as PiSessionState).model);
-      if (options.onToolApproval) {
-        extensionLoaded = await this.hasEffortRetryCommand(client);
-        if (!extensionLoaded) {
-          throw new Error("pi permission gate extension did not load");
-        }
-      }
+      if (!(await piExtensionLoaded(client)) && options.onToolApproval)
+        throw new Error("pi permission gate extension did not load");
       if (options.publicSessionId && !options.resumeSessionId) {
         const namespace = await this.getNewSessionNamespace(options.cwd);
         const file = (state.data as PiSessionState).sessionFile;
@@ -682,7 +683,6 @@ export class PiProvider implements AgentProvider {
       thinking,
       {
         detachPermissionBridge,
-        extensionLoaded,
         markSteersDelivered: steering.markDelivered,
         takePreservedSteers: steering.takePreserved,
       },
@@ -894,8 +894,10 @@ export class PiProvider implements AgentProvider {
     thinking: PiThinkingState = createPiThinkingState(options, undefined),
     hooks: {
       detachPermissionBridge?: () => void;
-      extensionLoaded?: boolean;
-      markSteersDelivered?: (source?: "user_message" | "turn_complete") => void;
+      markSteersDelivered?: (
+        source?: "user_message" | "turn_complete",
+        messageId?: string,
+      ) => void;
       takePreservedSteers?: () => PreservedPiSteer[];
     } = {},
   ): AsyncIterableIterator<SDKMessage> {
@@ -917,12 +919,6 @@ export class PiProvider implements AgentProvider {
     // chosen one, pi's own active level (a fresh session's `medium`) is as
     // retryable as a picked one. Live controls change it between turns.
 
-    /** Whether this pi loaded YA's extension command; asked on first need. */
-    let effortRetryCommandLoaded: Promise<boolean> | undefined =
-      hooks.extensionLoaded !== undefined
-        ? Promise.resolve(hooks.extensionLoaded)
-        : undefined;
-
     const unsubscribe = client.subscribe((event) => {
       runtime.lastRawProviderEventAt = new Date();
       runtime.lastRawProviderEventSource = `pi:event:${event.type}`;
@@ -931,11 +927,12 @@ export class PiProvider implements AgentProvider {
         runtime.turnActive = true;
       } else if (event.type === terminalEvent) {
         runtime.turnActive = false;
-      } else if (
-        event.type === "message_start" &&
-        (event.message as { role?: unknown } | undefined)?.role === "user"
-      ) {
-        hooks.markSteersDelivered?.();
+      } else if (event.type === "message_start") {
+        const started = event.message as
+          | { role?: unknown; yaMessageId?: string }
+          | undefined;
+        if (started?.role === "user")
+          hooks.markSteersDelivered?.("user_message", started.yaMessageId);
       }
       if (
         event.type === "thinking_level_changed" &&
@@ -998,7 +995,11 @@ export class PiProvider implements AgentProvider {
         // Launch instructions travel in pi's system prompt, never this text.
         const rawText = this.extractText(message);
         const rawImages = this.extractImages(message);
+        const extensionLoaded = await piExtensionLoaded(client);
         const preservedSteers = hooks.takePreservedSteers?.() ?? [];
+        const inputIds = (await piNamesUserTurns(client))
+          ? [...preservedSteers, message].flatMap(({ uuid }) => uuid ?? [])
+          : [];
         const text =
           preservedSteers.length > 0
             ? [...preservedSteers.map((steer) => steer.text), rawText]
@@ -1051,6 +1052,7 @@ export class PiProvider implements AgentProvider {
           runStartedSinceSend = false;
           const endTurn = (error?: string) => {
             if (send !== promptSends) return;
+            withdrawPiUserTurn(client, inputIds.at(-1));
             runtime.turnActive = false;
             promptEnd = {
               type: "result",
@@ -1059,6 +1061,7 @@ export class PiProvider implements AgentProvider {
             } as SDKMessage;
             wake?.();
           };
+          void namePiUserTurn(client, inputIds, text);
           client
             .request(
               {
@@ -1126,11 +1129,9 @@ export class PiProvider implements AgentProvider {
                   error: String(sdk.error),
                 };
                 try {
-                  effortRetryCommandLoaded ??=
-                    this.hasEffortRetryCommand(client);
                   // Set aside before changing the level: pi records the level
                   // change on its active branch, which the set-aside moves.
-                  const setAside = (await effortRetryCommandLoaded)
+                  const setAside = extensionLoaded
                     ? await this.setAsideRefusedTurn(client, record, sessionId)
                     : { ok: false };
                   thinking.effort = lowered;
@@ -1217,26 +1218,6 @@ export class PiProvider implements AgentProvider {
           },
         } as SDKMessage)
       : result;
-  }
-
-  /** Whether pi loaded YA's extension, so its command will not reach the model. */
-  private async hasEffortRetryCommand(client: PiRpcClient): Promise<boolean> {
-    try {
-      const response = await client.request({ type: "get_commands" });
-      const commands =
-        (response.data as { commands?: { name?: unknown; source?: unknown }[] })
-          ?.commands ?? [];
-      return (
-        response.success &&
-        commands.some(
-          (command) =>
-            command.name === PI_EFFORT_RETRY_COMMAND &&
-            command.source === "extension",
-        )
-      );
-    } catch {
-      return false;
-    }
   }
 
   /**

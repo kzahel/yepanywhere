@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { piToolResultUuid } from "../sdk/providers/pi-event-mapping.js";
+import { piMessageId } from "./pi-transcript.js";
 
 interface PiSessionHeader extends Record<string, unknown> {
   type?: string;
@@ -18,7 +18,12 @@ interface PiSessionEntry extends Record<string, unknown> {
   timestamp?: string;
   targetId?: string;
   label?: string;
-  message?: { role?: string; yaMessageId?: string; toolCallId?: string };
+  message?: {
+    role?: string;
+    yaMessageId?: string;
+    yaInputMessageIds?: string[];
+    toolCallId?: string;
+  };
 }
 
 export interface ForkPiSessionOptions {
@@ -48,12 +53,12 @@ export async function forkPiSessionFile(
   const leafId = entries.at(-1)?.id;
   let targetId = anchor ?? leafId;
   if (anchor && !byId.has(anchor)) {
-    const matchesAnchor = ({ type, message }: PiSessionEntry) =>
+    const matchesAnchor = ({ type, id, message }: PiSessionEntry) =>
       type === "message" &&
-      (message?.yaMessageId === anchor ||
-        (message?.role === "toolResult" &&
-          Boolean(message.toolCallId) &&
-          piToolResultUuid(message.toolCallId!) === anchor));
+      (piMessageId(id ?? "", message) === anchor ||
+        (message?.role === "user" &&
+          Array.isArray(message.yaInputMessageIds) &&
+          message.yaInputMessageIds.includes(anchor)));
     const activeBranch = leafId ? buildPiBranch(byId, leafId) : [];
     targetId =
       activeBranch.find(matchesAnchor)?.id ?? entries.find(matchesAnchor)?.id;

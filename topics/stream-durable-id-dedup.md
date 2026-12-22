@@ -114,7 +114,7 @@ The real browser scenario uses an owned Claude session, separately acknowledged
 gentle steers, streamed output and saved-history reload. It checks one grouped
 bubble and cold navigation using the original input ID, with sequential typing
 below 100 ms under concurrent output and longer history. Explicit YA batching/
-interrupt assembly and Pi's durable node-ID mapping are separate obligations.
+interrupt assembly is a separate obligation.
 
 ## Claude (historical busy-path sends)
 
@@ -469,8 +469,7 @@ existed only in the merged client array.
 
 ### Pi deterministic IDs
 
-pi needs no content-similarity backstop: every row except the user prompt has
-one id on both paths.
+pi needs no content-similarity backstop: every row has one id on both paths.
 
 | Row | Live (`pi-event-mapping.ts`) | Durable (`pi-reader.ts`) |
 |---|---|---|
@@ -478,20 +477,26 @@ one id on both paths.
 | Tool result (streaming preview and final) | `pi-tool-result-<toolCallId>` | `pi-tool-result-<toolCallId>` |
 | Tool call | `toolCallId` block id | `toolCallId` block id |
 | Compaction boundary | extension-announced entry id | compaction node id (the same) |
-| User prompt | YA queue `message.uuid` | pi node `id` |
+| User prompt or steer | YA queue `message.uuid` | saved entry's `message.yaMessageId` |
 
 Upstream pi exposes no node id over RPC, so the alignment comes from YA's own
 extension rather than a fork: `pi-yep-anywhere-extension.mjs` sets
 `yaMessageId` on the assistant message at `message_start` and returns it from
 `message_end`, which pi awaits before notifying RPC listeners and appending the
-entry. Older saved entries without `yaMessageId` fall back to the node id.
+entry. User messages get theirs in the same hooks, from the UUID YA names just
+before each `prompt` or `steer`
+([user-turn identity](pi-provider.md#user-turn-identity)). Saved entries without
+`yaMessageId` (older sessions, or turns typed in pi's terminal UI) fall back to
+the node id.
 
 The client capability follows from that table: `usesDurableOrderAnchors` (catch-up
 adopts saved order, e.g. parallel tool results in saved order),
 `usesDurableReplayIdentity` (a replayed row whose id is already saved is
-dropped, without the timestamp watermark), `needsApproxMessageDedup: false`, and
-`dedupSelfSendUserEchoes: true` for the one divergent row: the unconfirmed
-self-send echo folds into pi's saved user node. Two distinct replies with
+dropped, without the timestamp watermark) and `needsApproxMessageDedup: false`.
+`dedupSelfSendUserEchoes: true` stays for user turns saved without a YA id, and
+for servers that do not record one: it folds the unconfirmed self-send echo into
+pi's saved user node. A row with `inputMessageIds` is never folded by text, so
+two turns with the same words stay two. Two distinct replies with
 identical content stay distinct. Same-id repeats (streaming snapshots, the
 Edit patch re-commit) replace in place.
 
@@ -515,13 +520,14 @@ synchronously), the init message carries it, and the generic
 already adopt it as the canonical/URL id — pi is not special-cased out. So the
 URL uuid is already `pi --session <uuid>` resume-capable; no first-turn block is
 needed for it, and a first-turn block would *not* hand YA the user node id
-anyway (pi doesn't emit it; see above).
+anyway (pi doesn't emit it, and YA no longer needs it; see above).
 
 ## Key files
 
 - `packages/client/src/providers/implementations/PiProvider.ts` — pi capability.
 - `packages/server/src/sessions/pi-reader.ts` — durable pi id mapping.
-- `packages/server/src/sdk/providers/pi.ts` — pi live stream user-echo uuid.
+- `packages/server/src/sdk/providers/pi.ts` — pi live stream user-echo uuid;
+  `pi-user-turns.ts` — naming it to the extension.
 - `packages/server/src/sdk/providers/pi-yep-anywhere-extension.mjs` —
   `yaMessageId` stamping; `pi-event-mapping.ts` — live pi ids.
 - `packages/client/src/lib/linearMessageDedup.ts` — the shared backstop.

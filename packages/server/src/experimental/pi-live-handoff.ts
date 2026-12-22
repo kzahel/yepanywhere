@@ -1,5 +1,7 @@
 import {
   getMessageId,
+  getMessageIds,
+  messageHasId,
   type Message,
 } from "@yep-anywhere/shared/transcript/message";
 import { isUserPromptMessage } from "@yep-anywhere/shared/transcript/messageProjection";
@@ -8,11 +10,11 @@ import { isUnsavedPiEffortRetryNotice } from "../sdk/providers/pi-effort-retry.j
 /**
  * Joining a Pi owner's live rows to its session file.
  *
- * Assistant, tool-result and compaction rows share one ID live and saved. A
- * prompt does not: YA echoes it under its queue UUID and Pi saves it under a
- * node ID, with no recorded mapping between them
- * (gaps/provider-user-turn-durable-identity.md). topics/pi-provider.md § v0
- * conversation reads owns the pairing rules below.
+ * Every row shares one ID live and saved. A saved prompt names the inputs it
+ * stands for in `inputMessageIds`, and only those echoes pair with it. A prompt
+ * saved without YA's extension has Pi's node ID and no names, so its echo is
+ * found by time and text instead. topics/pi-provider.md § v0 conversation reads
+ * owns the pairing rules below.
  */
 
 /** A saved window, and whether the file holds rows from before it. */
@@ -28,6 +30,8 @@ interface SavedPrompt {
   images: string[];
   /** Images Pi resized, converted or left out, so their bytes cannot match. */
   changedImages: number;
+  /** Whether Pi saved the YA inputs it stands for, so its text proves nothing. */
+  named: boolean;
   claimed: boolean;
   /** When the latest echo it stands for was sent. */
   echoed: number;
@@ -84,7 +88,8 @@ function claimImages(prompt: SavedPrompt, images: readonly string[]): boolean {
 
 /** Pair echoes, oldest first, with the saved prompts that stand for them. */
 function pairEchoes(saved: readonly Message[], live: readonly Message[]) {
-  const prompts = saved.filter(isUserPromptMessage).map((message) => {
+  const savedPrompts = saved.filter(isUserPromptMessage);
+  const prompts = savedPrompts.map((message) => {
     const content = promptContent(message);
     return {
       ...content,
@@ -92,25 +97,37 @@ function pairEchoes(saved: readonly Message[], live: readonly Message[]) {
       changedImages:
         content.text.match(/^\[Image(?:: original| converted| omitted)/gm)
           ?.length ?? 0,
+      named: !!message.inputMessageIds?.length,
       claimed: false,
       echoed: Number.NEGATIVE_INFINITY,
     } as SavedPrompt;
   });
   const paired = new Set<string>();
+  const pair = (prompt: SavedPrompt, echo: Message) => {
+    prompt.claimed = true;
+    prompt.echoed = Math.max(prompt.echoed, rowTime(echo));
+    paired.add(getMessageId(echo));
+  };
   const claim = (echo: Message, matches: (prompt: SavedPrompt) => boolean) => {
     const time = rowTime(echo);
     // YA stamps an echo before it sends the prompt on, so its saved copy is
     // always later. One saved by then is an older prompt's.
-    const prompt = prompts.find((row) => row.time > time && matches(row));
-    if (!prompt) return;
-    prompt.claimed = true;
-    prompt.echoed = Math.max(prompt.echoed, time);
-    paired.add(getMessageId(echo));
+    const prompt = prompts.find(
+      (row) => !row.named && row.time > time && matches(row),
+    );
+    if (prompt) pair(prompt, echo);
   };
   const echoes = live
     .filter(isUserPromptMessage)
     .sort((a, b) => rowTime(a) - rowTime(b));
   for (const echo of echoes) {
+    const owner = savedPrompts.findIndex((message) =>
+      messageHasId(message, getMessageId(echo)),
+    );
+    if (owner >= 0) {
+      pair(prompts[owner]!, echo);
+      continue;
+    }
     const { text, images } = promptContent(echo);
     claim(echo, (prompt) => {
       if (!text) return images.length > 0 && claimImages(prompt, images);
@@ -146,7 +163,7 @@ export function mergePiLiveRows(
   live: ReadonlyMap<string, Message>,
 ): Message[] {
   const predates = predatesWindow(saved);
-  const known = new Set(saved.messages.map(getMessageId));
+  const known = new Set(saved.messages.flatMap(getMessageIds));
   const unsaved = [...live]
     .filter(([id, message]) => !known.has(id) && !predates(message))
     .map(([, message]) => message);
@@ -172,7 +189,10 @@ export function mergePiLiveRows(
   return [
     ...saved.messages.flatMap((message, index) => [
       ...(before.get(index) ?? []),
-      live.get(getMessageId(message)) ?? message,
+      // Pi saves a prompt as it sent it: expanded, or with interrupted steers.
+      isUserPromptMessage(message)
+        ? message
+        : (live.get(getMessageId(message)) ?? message),
     ]),
     ...(before.get(times.length) ?? []),
   ];
@@ -213,8 +233,9 @@ export function replacedBySettledPiFile(
   );
   return [...live]
     .filter(([id, message]) => {
-      if (known.has(id) || predates(message)) return true;
+      if (predates(message)) return true;
       if (isUserPromptMessage(message)) return !keptEchoes.has(message);
+      if (known.has(id)) return true;
       return (
         (message.type === "assistant" || message.type === "user") &&
         !isUnsavedPiEffortRetryNotice(id)

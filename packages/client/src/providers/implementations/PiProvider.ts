@@ -14,7 +14,8 @@ export class PiProvider implements Provider {
     usesDurableReplayIdentity: true,
     supportsCloning: false,
     needsApproxMessageDedup: false,
-    // Pi assigns its own saved user IDs, independently of YA's queue UUIDs.
+    // Pi saves YA's queue UUID with each prompt. Older sessions and servers have
+    // only Pi's own node ID, so their echoes still fold by content.
     dedupSelfSendUserEchoes: true,
   };
 

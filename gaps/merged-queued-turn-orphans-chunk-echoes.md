@@ -22,8 +22,8 @@ proves every prior echo reconciles after delivery and reload, including inputs
 without temporary IDs. Audit configured join callers before changing their
 product semantics. Do not remove explicit batching as a side effect of the
 ordinary FIFO repair or infer identity by arbitrary prompt-text matching.
-Pi's separate supplied-UUID/native-node mapping remains in
-[its identity gap](provider-user-turn-durable-identity.md).
+Pi records which inputs it joined, so its
+[joined rows](../topics/pi-provider.md#user-turn-identity) are not affected.
 
 [Plan 175](../docs/tactical/175-native-provider-integration-scenarios.md#input-batching-investigation-and-recommendation)
 records the native evidence and selected boundary. The original October 21

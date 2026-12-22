@@ -89,6 +89,9 @@ createInterface({ input: process.stdin })
   .on("line", (line) => {
     void (async () => {
       const q = JSON.parse(line);
+      // Pi runs extension commands at once; they are not prompts.
+      if (q.type === "prompt" && q.message.startsWith("/yep-anywhere-"))
+        return reply(q);
       record({ op: "request", type: q.type, message: q.message, nativeId });
       if (q.type === "get_available_models")
         return reply(q, {
@@ -111,7 +114,9 @@ createInterface({ input: process.stdin })
       if (q.type === "get_commands")
         return reply(q, {
           commands: args.includes("--extension")
-            ? [{ name: "yep-anywhere-effort-retry", source: "extension" }]
+            ? ["yep-anywhere-effort-retry", "yep-anywhere-user-turn"].map(
+                (name) => ({ name, source: "extension" }),
+              )
             : [],
         });
       if (q.type !== "prompt") return reply(q);

@@ -6,9 +6,11 @@ import {
   rm,
   stat,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import {
+  parseYaSessionId,
   toUrlProjectId,
   type SessionContentSearchBatch,
 } from "@yep-anywhere/shared";
@@ -17,6 +19,7 @@ import { Hono } from "hono";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import {
   closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
@@ -25,6 +28,7 @@ import { PiSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/pi-
 import { projectForPath, stubProjectLookups } from "./route-fixtures.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
+import { nativeCatalogSessionRef } from "../../src/sessions/catalog-identity.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 
 let directory: string;
@@ -288,9 +292,13 @@ it("searches cold turns in bounded batches through the mounted route, with role/
   expect(reset.resumeCursor).toEqual(expect.any(String));
 });
 
-it.each([4, 260])(
-  "searches Pi visible turns in bounded cursor batches (%s records)",
-  async (count) => {
+it.each([
+  [4, false],
+  [260, false],
+  [260, true],
+])(
+  "searches Pi visible turns in bounded cursor batches (%s records, YA identity %s)",
+  async (count, identified) => {
     directory = await mkdtemp(join(tmpdir(), "pi-content-search-"));
     const cwd = join(directory, "project");
     const sessionsDir = join(directory, "pi");
@@ -308,6 +316,8 @@ it.each([4, 260])(
         index % 4 === 0
           ? {
               role: "user",
+              // Prompts typed in pi's own TUI carry no YA identity.
+              ...(index % 8 === 0 ? { yaMessageId: `user-${index}` } : {}),
               content: [{ type: "text", text: "Prompt with needle" }],
             }
           : index % 4 === 1
@@ -346,6 +356,24 @@ it.each([4, 260])(
       adapters: async () => [new PiSessionCatalogAdapter({ sessionsDir })],
     });
     await collections.refresh();
+    const metadata = createTestSessionMetadataService(dataDir);
+    await metadata.initialize();
+    let publicId = sessionId;
+    if (identified) {
+      const [row] = (await collections.read()).rows;
+      const yaId = parseYaSessionId(randomUUID());
+      publicId = yaId;
+      metadata.identities.allocateWithinTransaction({
+        sessionId: yaId,
+        provider: "pi",
+        projectId: row!.projectId,
+        createdAt: timestamp,
+      });
+      metadata.identities.bindWithinTransaction(
+        yaId,
+        nativeCatalogSessionRef(row!)!,
+      );
+    }
     const reader = new PiSessionReader({ sessionsDir, projectPath: cwd });
     try {
       const app = new Hono().route(
@@ -361,6 +389,7 @@ it.each([4, 260])(
           readerFactory: () => reader,
           piReaderFactory: () => reader,
           piSessionsDir: sessionsDir,
+          sessionMetadataService: metadata,
         }),
       );
       const matches = [];
@@ -371,7 +400,7 @@ it.each([4, 260])(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            sessionId,
+            sessionId: publicId,
             query: "needle",
             roles: ["user", "assistant"],
             includeSearchText: true,
@@ -400,7 +429,7 @@ it.each([4, 260])(
           .filter((_, index) => index % 4 < 2)
           .map(({ id, message }, index) =>
             message.role === "user"
-              ? [id, index + 1, "Prompt with needle"]
+              ? [message.yaMessageId ?? id, index + 1, "Prompt with needle"]
               : [message.yaMessageId, index + 1, "Reply with needle"],
           ),
       );
@@ -409,3 +438,102 @@ it.each([4, 260])(
     }
   },
 );
+
+it("keeps a hit on either copy of an effort-retried Pi prompt across batches", async () => {
+  directory = await mkdtemp(join(tmpdir(), "pi-retried-search-"));
+  const cwd = join(directory, "project");
+  const sessionsDir = join(directory, "pi");
+  const sessionDir = join(sessionsDir, "--project--");
+  await mkdir(cwd);
+  await mkdir(sessionDir, { recursive: true });
+  const sessionId = "pi-retried";
+  const at = (seconds: number) =>
+    new Date(Date.UTC(2026, 11, 22, 12, 0, seconds)).toISOString();
+  const prompt = (id: string, parentId: string, seconds: number) => ({
+    type: "message",
+    id,
+    parentId,
+    timestamp: at(seconds),
+    message: {
+      role: "user",
+      yaMessageId: "retried",
+      content: [{ type: "text", text: "Prompt with needle" }],
+    },
+  });
+  // One batch holds 128 records, so the copies are read in different ones.
+  const padding = Array.from({ length: 130 }, (_, index) => ({
+    type: "custom",
+    id: `pad-${index}`,
+    parentId: index ? `pad-${index - 1}` : "refused",
+    timestamp: at(10),
+    customType: "fixture-padding",
+    data: {},
+  }));
+  await writeFile(
+    join(sessionDir, `2026-12-22T12-00-00-000Z_${sessionId}.jsonl`),
+    [
+      { type: "session", version: 3, id: sessionId, cwd, timestamp: at(0) },
+      { type: "custom", id: "root", parentId: null, timestamp: at(0) },
+      prompt("refused", "root", 1),
+      ...padding,
+      prompt("resent", "root", 20),
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n") + "\n",
+  );
+  const dataDir = join(directory, "data");
+  collections = new RetainedSessionCollections({
+    dataDir,
+    database: openTestDiscoveryDatabase(dataDir),
+    adapters: async () => [new PiSessionCatalogAdapter({ sessionsDir })],
+  });
+  await collections.refresh();
+  const reader = new PiSessionReader({ sessionsDir, projectPath: cwd });
+  try {
+    const app = new Hono().route(
+      "/api/sessions",
+      createGlobalSessionsRoutes({
+        retainedCollections: collections,
+        scanner: stubProjectLookups({
+          getProject: async () => ({ ...projectForPath(cwd), provider: "pi" }),
+        }),
+        readerFactory: () => reader,
+        piReaderFactory: () => reader,
+        piSessionsDir: sessionsDir,
+      }),
+    );
+    /** The hits a client holds after applying every batch in order. */
+    const search = async (range: { after?: number; before?: number }) => {
+      const hits = new Map<string, string | undefined>();
+      let cursor: string | undefined;
+      let batches = 0;
+      do {
+        const response = await app.request("/api/sessions/content-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            query: "needle",
+            roles: ["user"],
+            cursor,
+            ...range,
+          }),
+        });
+        expect(response.status).toBe(200);
+        const batch = (await response.json()) as SessionContentSearchBatch;
+        for (const id of batch.replacedIds ?? []) hits.delete(id);
+        for (const match of batch.matches) hits.set(match.id, match.timestamp);
+        cursor = batch.cursor;
+        batches++;
+      } while (cursor);
+      expect(batches).toBe(2);
+      return [...hits];
+    };
+    const between = Date.parse(at(10));
+    expect(await search({ before: between })).toEqual([["retried", at(1)]]);
+    expect(await search({ after: between })).toEqual([["retried", at(20)]]);
+    expect(await search({})).toEqual([["retried", at(20)]]);
+  } finally {
+    reader.close();
+  }
+});

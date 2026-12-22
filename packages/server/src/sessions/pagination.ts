@@ -6,6 +6,7 @@
  * expensive augmentation (markdown, diffs, syntax highlighting).
  */
 
+import { messageHasId } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../supervisor/types.js";
 
 /** Pagination metadata returned alongside sliced messages */
@@ -44,6 +45,14 @@ function getMessageId(m: Message): string | undefined {
   return m.uuid ?? (typeof m.id === "string" ? m.id : undefined);
 }
 
+/** Find a cursor by a row's own ID, else by an input the row stands for. */
+function findCursorIndex(messages: readonly Message[], id: string): number {
+  const own = messages.findIndex((message) => getMessageId(message) === id);
+  return own >= 0
+    ? own
+    : messages.findIndex((message) => messageHasId(message, id));
+}
+
 /**
  * Return only messages after the requested message id.
  *
@@ -67,9 +76,7 @@ export function sliceAfterMessageIdWithMatch(
     return { messages, found: false };
   }
 
-  const index = messages.findIndex((message) => {
-    return getMessageId(message) === afterMessageId;
-  });
+  const index = findCursorIndex(messages, afterMessageId);
   if (index === -1) {
     return { messages, found: false };
   }
@@ -304,7 +311,7 @@ export function sliceAtCompactBoundaries(
   // For "load older" requests: work with messages before the cursor
   let workingMessages = messages;
   if (beforeMessageId) {
-    const idx = messages.findIndex((m) => getMessageId(m) === beforeMessageId);
+    const idx = findCursorIndex(messages, beforeMessageId);
     // A stale or missing older-page cursor must not fall back to the current
     // tail/full history: the client prepends this response, so overlap can
     // duplicate large chunks in memory. Missing and first-message cursors both
@@ -417,7 +424,7 @@ export function sliceAtUserTurnBoundary(
   let sliceFromIdx = 0;
 
   if (fromMessageId) {
-    sliceFromIdx = messages.findIndex((m) => getMessageId(m) === fromMessageId);
+    sliceFromIdx = findCursorIndex(messages, fromMessageId);
     if (sliceFromIdx < 0) {
       return {
         messages: [],

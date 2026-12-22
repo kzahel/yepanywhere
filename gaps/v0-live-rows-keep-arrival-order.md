@@ -20,7 +20,7 @@ the order `Process` emitted them. That is wrong in two cases:
 For the first, publish steer consumption from each provider through `Process`
 (Pi reports a user `message_start`) and order the echo there. This belongs with
 [durable user-turn identity](provider-user-turn-durable-identity.md), since the
-event has to name the YA prompt it consumed. For the second, leave out rows
+event has to name the YA prompt it consumed; Pi's now does (`yaMessageId`). For the second, leave out rows
 older than a window whose prefix was omitted; check provider timestamps first.
 
 Found 2026-12-22 while fixing Pi's live-to-saved handoff.
