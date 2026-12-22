@@ -29,6 +29,14 @@ import {
 } from "../services/AgentAuthRouter.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import {
+  longestIdleWorker,
+  memoryReclaimingAdmission,
+} from "./idle-worker-reclaim.js";
+import {
+  creationAdmissionTier,
+  launchAdmissionTier,
+} from "./launch-admission-tier.js";
+import {
   assertSavedProviderLaunch,
   assertSavedProviderReady,
   prepareProviderSessionSandbox,
@@ -61,7 +69,7 @@ import {
 } from "../sdk/providers/creation-runtime-identity.js";
 import { snapshotCreationLaunch } from "../sessions/session-creation-launch.js";
 import { snapshotCreationInput } from "../sessions/session-creation-input.js";
-import { readdir, rm, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
@@ -86,6 +94,7 @@ import {
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
+import { discardForkedTranscript } from "../sessions/discard-forked-transcript.js";
 import { registerForkedSessionFile } from "../sessions/fork-discovery.js";
 import {
   isResumeDropsTurnRefusal,
@@ -103,7 +112,6 @@ import type {
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { NotificationService } from "../notifications/index.js";
 import {
-  CLAUDE_PROJECTS_DIR,
   getProjectName,
   type ProjectDisplayNameResolver,
 } from "../projects/paths.js";
@@ -126,6 +134,7 @@ import type {
   ProviderForkBoundary,
   ProviderForkSource,
   ProviderSessionSource,
+  StartSessionOptions,
   SummaryGenerationRequest,
   SummaryGenerationResult,
 } from "../sdk/providers/types.js";
@@ -613,29 +622,6 @@ export interface SupervisorOptions {
 }
 
 export type { SessionDoneResult };
-
-/**
- * Remove a just-forked transcript. Codex reports its rollout path; Claude's
- * fork lands as `<id>.jsonl` in one Claude project directory, and session
- * ids are unique UUIDs, so every project directory is checked.
- */
-async function discardForkedTranscript(
-  sessionId: string,
-  filePath: string | undefined,
-): Promise<void> {
-  if (filePath) {
-    await rm(filePath, { force: true });
-    return;
-  }
-  const projects = await readdir(CLAUDE_PROJECTS_DIR).catch(() => []);
-  await Promise.all(
-    projects.map((project) =>
-      rm(join(CLAUDE_PROJECTS_DIR, project, `${sessionId}.jsonl`), {
-        force: true,
-      }),
-    ),
-  );
-}
 
 /** The provider environment that hands a launch its operator API token. */
 function agentServerEnvironment(
@@ -1336,6 +1322,7 @@ export class Supervisor {
       store.assertCurrent(fence);
       const modelSettings: ModelSettings = {
         ...launch,
+        admissionTier: creationAdmissionTier(saved.context),
         instructionUsername:
           saved.context.owner.kind === "limited"
             ? saved.context.owner.username
@@ -1873,7 +1860,7 @@ export class Supervisor {
           undefined,
           resumeSessionId,
           resolved.permissionMode,
-          resolved.modelSettings,
+          { ...resolved.modelSettings, admissionTier: options?.admissionTier },
           provider,
           false,
           false,
@@ -2844,7 +2831,15 @@ export class Supervisor {
     let startedProviderAbort: (() => void | Promise<void>) | undefined;
     let releaseMemory: (() => void) | undefined;
     try {
-      releaseMemory = await reserveLocalMemory(this.processes, activeProvider);
+      const admissionTier = launchAdmissionTier(modelSettings, message);
+      const admit = memoryReclaimingAdmission({
+        processes: this.processes,
+        admissionTier,
+        minIdleMs: this.idlePreemptThresholdMs,
+      });
+      releaseMemory = await admit(() =>
+        reserveLocalMemory(this.processes, activeProvider, admissionTier),
+      );
       const agentApiEpoch = this.agentApiEpoch;
       const peerApiEpoch = this.peerApiEpoch;
       const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
@@ -2861,7 +2856,8 @@ export class Supervisor {
       await managedLaunch?.authorize();
       resume?.identity?.assertInputAdmission();
       if (message) managedIdentity?.assertInputAdmission();
-      const start = activeProvider.startSession({
+      const startOptions: StartSessionOptions = {
+        admissionTier,
         creationRuntime: managedLaunch?.runtime,
         onNativeInputConsumed: managedLaunch?.identity
           ? (nativeId, inputId) => {
@@ -2940,9 +2936,9 @@ export class Supervisor {
             opts,
           );
         },
-      });
+      };
       const result = await this.settleProviderStart(
-        start,
+        admit(() => activeProvider.startSession(startOptions)),
         retryProviderStartupFailure || requireProviderSessionId,
       );
       startedProviderAbort = result.abort;
@@ -6520,22 +6516,10 @@ export class Supervisor {
    * Does not preempt workers waiting for input.
    */
   private findPreemptableWorker(): Process | undefined {
-    let oldest: Process | undefined;
-    let oldestIdleTime = 0;
-    const now = Date.now();
-
-    for (const process of this.processes.values()) {
-      // Only preempt idle processes, not waiting-input
-      if (process.state.type !== "idle") continue;
-
-      const idleMs = now - process.state.since.getTime();
-      if (idleMs >= this.idlePreemptThresholdMs && idleMs > oldestIdleTime) {
-        oldest = process;
-        oldestIdleTime = idleMs;
-      }
-    }
-
-    return oldest;
+    return longestIdleWorker(
+      this.processes.values(),
+      this.idlePreemptThresholdMs,
+    );
   }
 
   /**

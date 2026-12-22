@@ -1063,8 +1063,11 @@ export class ProviderRuntimeHost {
       options,
       { ...process.env, ...staticAgentEnvironment },
     );
-    const { staticAgentEnvironment: _staticAgentEnvironment, ...workerBase } =
-      options;
+    const {
+      staticAgentEnvironment: _staticAgentEnvironment,
+      admissionTier,
+      ...workerBase
+    } = options;
     const workerOptions = {
       ...workerBase,
       browserDebugEnvironment: staticAgentEnvironment,
@@ -1081,19 +1084,25 @@ export class ProviderRuntimeHost {
       runtimeConfig: request.runtimeConfig ?? {},
     });
 
-    const releaseMemory = await this.memoryBudget.reserve(providerName, () => {
-      const roots = Array.from(this.runtimes.values(), (entry) => ({
-        provider: entry.providerName,
-        pid: entry.pid,
-        processGroupIds: [
-          entry.processGroupId,
-          ...entry.providerProcessGroups.keys(),
-        ],
-      }));
-      if (this.retainedProcessGroups.size)
-        roots.push({ processGroupIds: [...this.retainedProcessGroups.keys()] });
-      return roots;
-    });
+    const releaseMemory = await this.memoryBudget.reserve(
+      providerName,
+      () => {
+        const roots = Array.from(this.runtimes.values(), (entry) => ({
+          provider: entry.providerName,
+          pid: entry.pid,
+          processGroupIds: [
+            entry.processGroupId,
+            ...entry.providerProcessGroups.keys(),
+          ],
+        }));
+        if (this.retainedProcessGroups.size)
+          roots.push({
+            processGroupIds: [...this.retainedProcessGroups.keys()],
+          });
+        return roots;
+      },
+      { admissionTier: auxiliaryOwned ? "auxiliary" : admissionTier },
+    );
     let child, entry;
     try {
       if (

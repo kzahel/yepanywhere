@@ -1675,7 +1675,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           recapAfterSeconds: metadata?.recapAfterSeconds,
           recapMode: "fork",
         },
-        { preempt: false, requestedOverrides: {} },
+        { preempt: false, admissionTier: "auxiliary", requestedOverrides: {} },
       );
     } catch (error) {
       // At capacity with no idle worker to drop (background recaps never

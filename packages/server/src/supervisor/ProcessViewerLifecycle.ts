@@ -95,6 +95,26 @@ export class ProcessViewerLifecycle {
     return this.viewerPresence.registerViewer();
   }
 
+  /**
+   * Since when this process has been idle and unviewed, or null while anything
+   * protects it from an idle reap. Ignores only how long the grace still runs.
+   */
+  reapEligibleSince(): Date | null {
+    if (!this.isIdleReapEligible() || this.state.type !== "idle") return null;
+    const { since } = this.state;
+    return this.unviewedSince && this.unviewedSince > since
+      ? this.unviewedSince
+      : since;
+  }
+
+  /** Start the idle reap before its deadline; false if it is not eligible. */
+  reapNow(): boolean {
+    if (!this.isIdleReapEligible()) return false;
+    this.beginTeardownVerification();
+    this.options.onIdleReap();
+    return true;
+  }
+
   observeProcessState(state: ProcessState): void {
     this.state = state;
     if (state.type === "idle") {

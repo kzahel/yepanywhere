@@ -545,6 +545,38 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     },
   );
 
+  it("admits controlled launches in their tier and headless ones as auxiliary", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-tier-"));
+    temporaryPaths.push(runtimeRoot);
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: join(runtimeRoot, "host.sock"),
+      token: "test",
+    });
+    host.registeredServers.set("server", {});
+    const reserve = vi
+      .spyOn(host.memoryBudget, "reserve")
+      .mockRejectedValue(new Error("refused"));
+    const launch = (request: object) =>
+      expect(
+        host.launch({
+          providerName: "claude",
+          projectPath: runtimeRoot,
+          ...request,
+        }),
+      ).rejects.toThrow("refused");
+    const options = { admissionTier: "automated" };
+    await launch({ generation: "server", options });
+    await launch({ auxiliaryOwned: true, options });
+    // A server that predates tiers names none.
+    await launch({ generation: "server" });
+    expect(reserve.mock.calls.map((call) => call[2])).toEqual([
+      { admissionTier: "automated" },
+      { admissionTier: "auxiliary" },
+      { admissionTier: undefined },
+    ]);
+  });
+
   it("does not bootstrap or report degradation when explicitly disabled", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "disabled-provider-host-"),

@@ -5,6 +5,7 @@ import {
   type PrepareSessionSandboxOptions,
 } from "../session-sandbox.js";
 import {
+  type AdmissionTier,
   ProviderMemoryBudget,
   ProviderMemoryCapacityError,
 } from "../sdk/providers/provider-memory-budget.mjs";
@@ -103,6 +104,7 @@ export function assertSavedProviderReady(
 export function reserveLocalMemory(
   processes: ReadonlyMap<string, Process>,
   provider: AgentProvider,
+  admissionTier: AdmissionTier,
 ): Promise<() => void> | undefined {
   if (provider.runtimeOwner === "host") return;
   let budget = budgets.get(processes);
@@ -110,11 +112,14 @@ export function reserveLocalMemory(
     budget = new ProviderMemoryBudget();
     budgets.set(processes, budget);
   }
-  return budget.reserve(provider.name, () =>
-    Array.from(processes.values(), (process) => ({
-      provider: process.provider,
-      pid: process.pid,
-    })),
+  return budget.reserve(
+    provider.name,
+    () =>
+      Array.from(processes.values(), (process) => ({
+        provider: process.provider,
+        pid: process.pid,
+      })),
+    { admissionTier },
   );
 }
 

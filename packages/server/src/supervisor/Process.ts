@@ -673,7 +673,7 @@ export class Process {
   private _state: ProcessState = { type: "in-turn" };
   private listeners: Set<Listener> = new Set();
   private liveDeltaSubscriberCount = 0;
-  private readonly viewerLifecycle: ProcessViewerLifecycle;
+  readonly viewerLifecycle: ProcessViewerLifecycle;
   private iteratorDone = false;
 
   /** Set synchronously when transport/spawn fails to prevent race with queueMessage */

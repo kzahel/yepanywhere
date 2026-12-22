@@ -21,6 +21,7 @@ import type {
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { RecoveredSessionLaunchSettings } from "../sessions/types.js";
 import type { BootInstructions } from "../sessions/session-boot-instructions.js";
+import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import { resolveInheritedForkModel } from "../sdk/providers/types.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
@@ -31,6 +32,8 @@ import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
 
 /** Launch and live configuration settings for a session. */
 export interface ModelSettings {
+  /** Trusted tier of this one launch; never submitted, saved or inherited. */
+  admissionTier?: AdmissionTier;
   routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
@@ -122,6 +125,8 @@ export interface SessionReactivationOverrides {
 
 export interface SessionReactivationOptions {
   preempt?: boolean;
+  /** Memory-admission tier; absent means a person is waiting. */
+  admissionTier?: AdmissionTier;
   requestedOverrides?: SessionReactivationOverrides;
   /** Reattach only to an already-live hosted runtime; never cold-launch. */
   retainedRuntimeOnly?: boolean;

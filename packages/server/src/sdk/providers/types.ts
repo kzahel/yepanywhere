@@ -304,6 +304,8 @@ export interface StartSessionOptions {
       evidence: import("./creation-runtime-identity.js").CreationRuntimeEvidence,
     ): void;
   };
+  /** Trusted memory-admission tier of this launch; absent means interactive. */
+  admissionTier?: import("./provider-memory-budget.mjs").AdmissionTier;
   /** Trusted YA identity for child authority/AgentSelf; never a native handle. */
   publicSessionId?: YaSessionId;
   /** Private runtime transport only; never retained or returned to browsers. */

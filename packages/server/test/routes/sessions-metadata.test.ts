@@ -8372,7 +8372,7 @@ describe("Session-keyed away-recap route", () => {
       "sess-1",
       undefined,
       expect.objectContaining({ recapMode: "fork", providerName: "claude" }),
-      { preempt: false, requestedOverrides: {} },
+      { preempt: false, admissionTier: "auxiliary", requestedOverrides: {} },
     );
     expect(requestRecap).toHaveBeenCalledWith("p-revived", {
       sinceMs: null,
