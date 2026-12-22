@@ -30,8 +30,11 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  builtInGatewayModelEffort,
+  EFFORT_LEVEL_ORDER,
   gatewayServiceDisplayName,
   piProviderName,
+  type EffortLevel,
   type GatewayService,
   type ModelInfo,
 } from "@yep-anywhere/shared";
@@ -43,11 +46,28 @@ const PI_PROVIDER_PREFIX = "ya-";
 /** pi's wire name for an OpenAI-compatible chat endpoint. */
 const PI_OPENAI_API = "openai-completions";
 
+/**
+ * Output limit for a reasoning model when neither the service nor its catalog
+ * states one. Thinking counts against the limit, and pi's own 16,384 can end a
+ * turn mid-thought with no answer and no tool call. The settings hint
+ * `providersGatewayServiceOutputHint` names this figure.
+ */
+const DEFAULT_REASONING_OUTPUT_TOKENS = 32_768;
+
+/**
+ * pi thinking level to the `reasoning_effort` it sends; `null` withholds the
+ * level. An absent `off` stays selectable and sends no effort at all.
+ */
+type PiThinkingLevelMap = Partial<
+  Record<"off" | "minimal" | EffortLevel, string | null>
+>;
+
 /** What pi needs to know about one model to offer it. */
 interface PiModelEntry {
   id: string;
   name: string;
   reasoning: boolean;
+  thinkingLevelMap?: PiThinkingLevelMap;
   input: ("text" | "image")[];
   contextWindow?: number;
   maxTokens?: number;
@@ -82,6 +102,35 @@ export function piModelsJsonPath(agentDir: string = piAgentDir()): string {
 }
 
 /**
+ * pi's level map for a model that accepts exactly `levels`.
+ *
+ * Every level is stated because pi's defaults differ by level: an unmapped
+ * `medium` is offered and sent, while an unmapped `xhigh` or `max` is hidden.
+ * `off` is mapped only for a family known to accept "none". For any other model
+ * the catalog does not say whether thinking can be turned off, so pi is left to
+ * send no effort rather than a value the endpoint may refuse.
+ */
+function piThinkingLevelMap(
+  modelId: string,
+  levels: readonly EffortLevel[],
+): PiThinkingLevelMap {
+  const map: PiThinkingLevelMap = {};
+  if (builtInGatewayModelEffort(modelId)?.noThinking) map.off = "none";
+  map.minimal = null;
+  for (const level of EFFORT_LEVEL_ORDER) {
+    map[level] = levels.includes(level) ? level : null;
+  }
+  return map;
+}
+
+/** At most half the window, so a small one still has room for a prompt. */
+function defaultReasoningOutputTokens(contextWindow?: number): number {
+  return contextWindow
+    ? Math.min(DEFAULT_REASONING_OUTPUT_TOKENS, Math.ceil(contextWindow / 2))
+    : DEFAULT_REASONING_OUTPUT_TOKENS;
+}
+
+/**
  * One service's provider entry, or undefined when there is nothing to offer.
  *
  * A service whose catalog has not been read yet contributes no models. Writing
@@ -103,11 +152,21 @@ export function piProviderEntry(
     models: models.map((model) => {
       const vision =
         service.supportsVision ?? model.inputModalities?.includes("image");
-      const maxTokens = service.maxOutputTokens ?? model.maxOutputTokens;
+      const levels = model.supportedEffortLevels ?? [];
+      const reasoning = levels.length > 0;
+      const maxTokens =
+        service.maxOutputTokens ??
+        model.maxOutputTokens ??
+        (reasoning
+          ? defaultReasoningOutputTokens(model.contextWindow)
+          : undefined);
       return {
         id: model.id,
         name: `${model.name} (${where})`,
-        reasoning: (model.supportedEffortLevels?.length ?? 0) > 0,
+        reasoning,
+        ...(reasoning
+          ? { thinkingLevelMap: piThinkingLevelMap(model.id, levels) }
+          : {}),
         input: vision ? ["text", "image"] : ["text"],
         ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
         ...(maxTokens === undefined ? {} : { maxTokens }),

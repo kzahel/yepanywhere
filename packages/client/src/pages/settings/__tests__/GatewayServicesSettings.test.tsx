@@ -257,6 +257,41 @@ describe("GatewayServicesSettings saving", () => {
     expect(screen.getByText("providersGatewayServiceAutoSaved")).toBeTruthy();
   });
 
+  it("saves each vision choice without losing typing in progress", async () => {
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+
+    const vision = screen.getByRole("combobox", {
+      name: "providersGatewayServiceVisionLabel",
+    });
+    const output = screen.getByRole("spinbutton", {
+      name: "providersGatewayServiceOutputLabel",
+    });
+    expect(vision).toHaveProperty("value", "inherit");
+
+    // "No" overrides a catalog that says yes, so it is distinct from unset.
+    fireEvent.change(vision, { target: { value: "off" } });
+    expect(store.pending[0]!.updates.gatewayServices).toEqual([
+      { ...vllm, supportsVision: false },
+    ]);
+    typeSequentially(output, "65536");
+    await answerNextSave();
+    expect(vision).toHaveProperty("value", "off");
+    expect(output).toHaveProperty("value", "65536");
+
+    fireEvent.change(vision, { target: { value: "on" } });
+    expect(store.pending[0]!.updates.gatewayServices).toEqual([
+      { ...vllm, supportsVision: true, maxOutputTokens: 65536 },
+    ]);
+    await answerNextSave();
+
+    fireEvent.change(vision, { target: { value: "inherit" } });
+    expect(
+      store.pending[0]!.updates.gatewayServices![0]!.supportsVision,
+    ).toBeUndefined();
+    await answerNextSave();
+    expect(vision).toHaveProperty("value", "inherit");
+  });
+
   it("takes a list saved elsewhere when nothing here is unsaved", async () => {
     render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
 

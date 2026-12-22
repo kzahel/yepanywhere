@@ -377,16 +377,30 @@ selectable from a plain terminal session.
 - Pi receives `input: ["text", "image"]` for models whose row advertises image
   input in `modalities.input`, `input_modalities`, or
   `capabilities.supports.vision`. Otherwise it receives `input: ["text"]`.
-  Set the service's `supportsVision` to `true` or `false` in `gatewayServices`
-  via `PUT /api/settings` to override every model on that service. Stock vLLM
-  `/v1/models` omits image support, so a service dedicated to a vision model
-  such as Qwen needs `"supportsVision": true`.
+  A service's `supportsVision` overrides this for every model it serves. The
+  editor's **Supports vision** choice beside the output limit sets it: "As the
+  endpoint advertises" leaves it unset, while "Yes" and "No" store `true` and
+  `false`. Stock vLLM `/v1/models` omits image support, so a service dedicated
+  to a vision model such as Qwen needs "Yes".
+- A model with known effort levels is exported with `reasoning: true` and a
+  `thinkingLevelMap` naming every Pi level: an accepted level maps to itself and
+  any other, including Pi's `minimal`, to `null`. Pi therefore offers `xhigh` and
+  `max` only where the endpoint accepts them, and moves a request for a withheld
+  level to one it accepts instead of sending it. The levels are the ones
+  [thinking effort](#thinking-effort) resolves for the model. `off` maps to
+  `"none"` for a model family known to accept that. For any other model it is
+  left unmapped: Pi still offers `off` but sends no effort, so the endpoint's own
+  default applies and the model may still think. A model with no known levels
+  gets `reasoning: false` and no map.
 - Pi's `maxTokens` uses the service's `maxOutputTokens` when configured,
   otherwise the model's `capabilities.limits.max_output_tokens` or
-  `max_output_tokens`. Without any of these values Pi uses its own default
-  (16,384 for a custom chat model). vLLM's `max_model_len` describes the
-  total context. Set `maxOutputTokens` explicitly when the endpoint allows a
-  larger completion and omits the output limit from the catalog.
+  `max_output_tokens`. Without any of these values a reasoning model gets
+  32,768, or half its context window when that is smaller, because thinking
+  counts against the limit and Pi's own default (16,384 for a custom chat model)
+  can end a turn mid-thought. A model with no known effort levels keeps Pi's
+  default. vLLM's `max_model_len` describes the total context. Set
+  `maxOutputTokens` explicitly when the endpoint allows a larger completion and
+  omits the output limit from the catalog.
 - Per enabled service, YA writes `$CLAUDE_CONFIG_DIR/ya-<id>.settings.json`
   carrying the transport environment, and — for a service CodexOSS may use —
   `$CODEX_HOME/ya-<id>.config.toml` carrying a `model_providers` entry. The

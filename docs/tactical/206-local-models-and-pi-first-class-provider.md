@@ -45,7 +45,7 @@ rollouts on `work-desktop`:
     (`thor-04::...` / `thor-05::...`), vLLM effort probing, and Pi `models.json`
     export (`ya-thor-04` / `ya-thor-05`).
 - **Tracked gaps to close in this milestone:**
-  - [`gaps/pi-gateway-vision-ui-and-output-limit-default.md`](../../gaps/pi-gateway-vision-ui-and-output-limit-default.md)
+  - `gaps/pi-gateway-vision-ui-and-output-limit-default.md` (closed by Slice 1)
   - [`gaps/pi-v0-conversation-returns-unavailable.md`](../../gaps/pi-v0-conversation-returns-unavailable.md)
   - [`gaps/provider-shell-result-normalization-audit.md`](../../gaps/provider-shell-result-normalization-audit.md) (Pi Bash error branch)
   - [`gaps/provider-user-turn-durable-identity.md`](../../gaps/provider-user-turn-durable-identity.md) (Pi user-turn UUID)
@@ -149,7 +149,7 @@ silently clips `<think>` at 16K output tokens.
   - Respect client performance/CSS rules (`pnpm css:check`, `pnpm css:classes`,
     `pnpm css:hooks`, `pnpm console:scan`, typing-latency check, and desktop/phone
     artifact captures).
-- **Closes:** [`gaps/pi-gateway-vision-ui-and-output-limit-default.md`](../../gaps/pi-gateway-vision-ui-and-output-limit-default.md).
+- **Closes:** `gaps/pi-gateway-vision-ui-and-output-limit-default.md`.
 - **Contract update:** [`topics/gateway-services.md`](../../topics/gateway-services.md).
 - **Verification:** `pnpm --filter @yep-anywhere/server test` (`piModelExport` /
   `gatewayServiceExport` / `pi-controls`), client unit + focused Playwright

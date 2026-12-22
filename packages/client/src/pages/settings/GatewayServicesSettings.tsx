@@ -740,7 +740,10 @@ export function GatewayServicesSettings({
                   onBlur={() => void save()}
                 />
               </Field>
-              <Field label={t("providersGatewayServiceOutputLabel")}>
+              <Field
+                label={t("providersGatewayServiceOutputLabel")}
+                hint={t("providersGatewayServiceOutputHint")}
+              >
                 <TextInput
                   type="number"
                   min={1}
@@ -752,6 +755,36 @@ export function GatewayServicesSettings({
                   }
                   onBlur={() => void save()}
                 />
+              </Field>
+              <Field
+                label={t("providersGatewayServiceVisionLabel")}
+                hint={t("providersGatewayServiceVisionHint")}
+              >
+                <Select
+                  value={overrideValue(service.supportsVision)}
+                  onChange={(event) =>
+                    updateService(
+                      index,
+                      {
+                        supportsVision:
+                          event.target.value === "inherit"
+                            ? undefined
+                            : event.target.value === "on",
+                      },
+                      { save: true },
+                    )
+                  }
+                >
+                  <option value="inherit">
+                    {t("providersGatewayServiceVisionCatalog")}
+                  </option>
+                  <option value="on">
+                    {t("providersGatewayServiceVisionOn")}
+                  </option>
+                  <option value="off">
+                    {t("providersGatewayServiceVisionOff")}
+                  </option>
+                </Select>
               </Field>
               <p className={`${styles.hint} ${styles.wide}`}>
                 {t("providersGatewayServiceSizesHint")}

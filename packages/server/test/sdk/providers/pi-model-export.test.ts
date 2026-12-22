@@ -5,8 +5,10 @@ import type { GatewayService, ModelInfo } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLogger } from "../../../src/logging/logger.js";
 import { parseClaudeGatewayModels } from "../../../src/sdk/providers/claude-gateway.js";
+import { mapPiModels } from "../../../src/sdk/providers/pi-controls.js";
 import {
   piModelsJsonPath,
+  piProviderEntry,
   syncPiModelExport,
 } from "../../../src/sdk/providers/piModelExport.js";
 
@@ -90,6 +92,14 @@ describe("pi model registry export", () => {
           // The same resolution that decides whether YA offers a thinking
           // level decides whether pi does.
           reasoning: true,
+          thinkingLevelMap: {
+            minimal: null,
+            low: "low",
+            medium: "medium",
+            high: null,
+            xhigh: "xhigh",
+            max: null,
+          },
           input: ["text"],
           contextWindow: 208896,
           maxTokens: 32768,
@@ -199,6 +209,58 @@ describe("pi model registry export", () => {
         advertised,
       ]),
     ).toMatchObject({ input: ["text"], maxTokens: 32768 });
+  });
+
+  it("offers pi exactly the levels a reasoning model accepts", () => {
+    const id = "Qwen/Qwen4-35B-A3B-FP8";
+    const entry = piProviderEntry(
+      service(),
+      parseClaudeGatewayModels(
+        {
+          data: [
+            { id, owned_by: "vllm", max_model_len: 262_144 },
+            { id: "deepseek-v4-flash", owned_by: "vllm" },
+          ],
+        },
+        { declaredEffort: { levels: ["low", "high", "xhigh"] } },
+      ),
+    );
+
+    const [qwen, deepseek] = entry!.models;
+    expect(qwen!.thinkingLevelMap).toEqual({
+      minimal: null,
+      low: "low",
+      medium: null,
+      high: "high",
+      xhigh: "xhigh",
+      max: null,
+    });
+    // Pi sends an effort for "off" only when the map names one.
+    expect(deepseek!.thinkingLevelMap).toMatchObject({ off: "none" });
+
+    // Read back through the mapping YA applies to Pi's own catalog.
+    const [offered] = mapPiModels([{ provider: "ya-vllm", ...qwen! }]);
+    expect(offered!.supportedEffortLevels).toEqual(["low", "high", "xhigh"]);
+  });
+
+  it("gives a reasoning model room to think when nothing states a limit", () => {
+    const maxTokens = (
+      changes: Partial<ModelInfo>,
+      config: Partial<GatewayService> = {},
+    ) =>
+      piProviderEntry(service(config), [{ ...model, ...changes }])!.models[0]!
+        .maxTokens;
+
+    expect(maxTokens({})).toBe(32_768);
+    expect(maxTokens({ contextWindow: undefined })).toBe(32_768);
+    expect(maxTokens({ contextWindow: 32_768 })).toBe(16_384);
+    // Pi refuses its whole registry over a limit of zero.
+    expect(maxTokens({ contextWindow: 1 })).toBe(1);
+    expect(maxTokens({ maxOutputTokens: 8_000 })).toBe(8_000);
+    expect(
+      maxTokens({ maxOutputTokens: 8_000 }, { maxOutputTokens: 4_000 }),
+    ).toBe(4_000);
+    expect(maxTokens({ supportedEffortLevels: [] })).toBeUndefined();
   });
 
   it("creates pi's agent directory when pi has not run yet", async () => {
