@@ -9,6 +9,8 @@ import {
   gatewayTokenCounter,
 } from "../../src/services/GatewayTokenCounter.js";
 
+import { redirectingEndpoint } from "./redirecting-endpoint.js";
+
 const url = "http://127.0.0.1:8001";
 const messages = [{ role: "user", content: "hi" }];
 const COUNT = "/v1/messages/count_tokens";
@@ -116,6 +118,50 @@ describe("GatewayTokenCounter", () => {
     await ask("m");
     expect(paths()).toHaveLength(8);
   });
+
+  it("asks with a key after the same address refused a request without one", async () => {
+    const sent: (string | null)[] = [];
+    const counter = new GatewayTokenCounter((async (
+      _input: unknown,
+      init?: RequestInit,
+    ) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      sent.push(authorization);
+      return authorization === "Bearer sk-one"
+        ? tokenizeAnswer()
+        : new Response("", { status: 404 });
+    }) as typeof fetch);
+    const request = { model: "m", prompt: "x" };
+    expect(await counter.count({ url }, request)).toBeNull();
+    expect(await counter.count({ url, apiKey: "sk-one" }, request)).toEqual({
+      inputTokens: 7,
+      maxModelLen: 262144,
+      source: "vllm-tokenize",
+    });
+    // Each credential still has its own remembered answer.
+    expect(await counter.count({ url }, request)).toBeNull();
+    expect(sent).toEqual([null, "Bearer sk-one"]);
+  });
+
+  it.each([302, 307, 308])(
+    "does not follow a %i redirect with the prompt",
+    async (status) => {
+      const { origin, reached, close } = await redirectingEndpoint(status);
+      try {
+        const counter = new GatewayTokenCounter();
+        const service = { url: origin, apiKey: "sk-one" };
+        expect(
+          await counter.count(service, { model: "m", messages }),
+        ).toBeNull();
+        expect(
+          await counter.count(service, { model: "m", prompt: "x" }),
+        ).toBeNull();
+        expect(reached).toEqual([]);
+      } finally {
+        await close();
+      }
+    },
+  );
 
   it("treats a success that is no count as an unsupported route", async () => {
     const page = () => new Response("<html></html>");

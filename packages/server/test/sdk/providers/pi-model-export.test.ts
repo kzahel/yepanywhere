@@ -9,6 +9,7 @@ import { mapPiModels } from "../../../src/sdk/providers/pi-controls.js";
 import {
   piModelsJsonPath,
   piProviderEntry,
+  refreshPiModelExport,
   syncPiModelExport,
 } from "../../../src/sdk/providers/piModelExport.js";
 
@@ -334,6 +335,76 @@ describe("pi model registry export", () => {
       apiKey: "sk-two",
     });
     expect(await sync({}, [])).toEqual({ ...first, apiKey: "none" });
+  });
+
+  describe("the backup of what the user wrote", () => {
+    const readBackup = () =>
+      readFile(`${piModelsJsonPath(agentDir)}.ya-backup`, "utf8");
+    const sync = (enabled: boolean, overrides: Partial<GatewayService>) =>
+      syncPiModelExport({
+        services: [service(overrides)],
+        enabled,
+        models: new Map([["vllm", [model]]]),
+        agentDir,
+      });
+
+    it("is not taken of a registry YA created", async () => {
+      await sync(true, { apiKey: "sk-one" });
+      await sync(true, { apiKey: "sk-two" });
+      await sync(false, {});
+      expect((await readRegistry()).providers).toEqual({});
+      await expect(readBackup()).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("leaves YA's providers out when the user added theirs later", async () => {
+      await sync(true, { apiKey: "sk-one" });
+      const registry = await readRegistry();
+      await writeFile(
+        piModelsJsonPath(agentDir),
+        JSON.stringify({
+          theme: "dark",
+          providers: {
+            ...(registry.providers as object),
+            ...HAND_WRITTEN.providers,
+          },
+        }),
+      );
+      await sync(true, {});
+      expect(JSON.parse(await readBackup())).toEqual({
+        theme: "dark",
+        ...HAND_WRITTEN,
+      });
+      if (process.platform !== "win32") {
+        const { mode } = await stat(`${piModelsJsonPath(agentDir)}.ya-backup`);
+        expect(mode & 0o777).toBe(0o600);
+      }
+    });
+  });
+
+  it("publishes the current key when a catalog read overlaps a settings change", async () => {
+    const models = new Map([["vllm", [model]]]);
+    const sync = (enabled: boolean, overrides: Partial<GatewayService>) =>
+      syncPiModelExport({
+        services: [service(overrides)],
+        enabled,
+        models,
+        agentDir,
+      });
+    const exportedKey = async () =>
+      ((await readRegistry()).providers as Record<string, { apiKey: string }>)[
+        "ya-vllm"
+      ]?.apiKey;
+    await sync(true, { apiKey: "sk-one" });
+
+    // Another model makes each refresh a real rewrite.
+    const refresh = (id: string) =>
+      refreshPiModelExport(new Map([["vllm", [{ ...model, id }]]]));
+    await Promise.all([refresh("a"), sync(true, {}), refresh("b")]);
+    expect(await exportedKey()).toBe("none");
+
+    await sync(true, { apiKey: "sk-two" });
+    await Promise.all([refresh("c"), sync(false, {}), refresh("d")]);
+    expect((await readRegistry()).providers).toEqual({});
   });
 
   it("keeps what pi was already told when a catalog is not read yet", async () => {

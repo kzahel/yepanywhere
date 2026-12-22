@@ -2,7 +2,10 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_PROJECT_QUEUE_QUIET_SECONDS } from "@yep-anywhere/shared";
+import {
+  MAX_PROJECT_QUEUE_QUIET_SECONDS,
+  parseGatewayServices,
+} from "@yep-anywhere/shared";
 import { DEFAULT_MEDIA_GALLERY_SETTINGS } from "@yep-anywhere/shared/media-gallery";
 import { parseNewSessionDefaults } from "../../src/routes/settings-parsers.js";
 import {
@@ -63,6 +66,71 @@ describe("ServerSettingsService", () => {
     const next = new ServerSettingsService({ dataDir: testDir });
     await next.initialize();
     expect(next.getSetting("mediaGallery")).toEqual(configured);
+  });
+
+  describe("the services list and the legacy gateway keys", () => {
+    const settingsFile = () => path.join(testDir, "server-settings.json");
+    const open = async () => {
+      const service = new ServerSettingsService({ dataDir: testDir });
+      await service.initialize();
+      return service;
+    };
+    const one = { id: "one", url: "http://127.0.0.1:8001", apiKey: "sk-one" };
+    const two = { id: "two", url: "http://127.0.0.1:8002", apiKey: "sk-two" };
+    const configured = async () => {
+      const service = await open();
+      await service.updateSettings({
+        gatewayServices: parseGatewayServices([
+          { ...one, serviceCommand: "~/one" },
+          two,
+        ])!,
+        defaultGatewayServiceId: "one",
+      });
+      return service;
+    };
+
+    it("moves the default without rewriting the service it moves to", async () => {
+      const service = await configured();
+      const { gatewayServices } = service.getSettings();
+      const moved = await service.updateSettings({
+        defaultGatewayServiceId: "two",
+      });
+      expect(moved.gatewayServices).toEqual(gatewayServices);
+      expect(moved.claudeGatewayUrl).toBe(two.url);
+      expect(moved.claudeGatewayStartCommand).toBeUndefined();
+      expect((await open()).getSetting("gatewayServices")).toEqual(
+        gatewayServices,
+      );
+    });
+
+    it("drops the key when an older client writes another URL", async () => {
+      const service = await configured();
+      const edited = await service.updateSettings({
+        claudeGatewayUrl: "http://127.0.0.1:9000",
+      });
+      expect(edited.gatewayServices![0]).toMatchObject({
+        id: "one",
+        url: "http://127.0.0.1:9000",
+        serviceCommand: "~/one",
+      });
+      expect(edited.gatewayServices![0]).not.toHaveProperty("apiKey");
+      expect(edited.gatewayServices![1]).toMatchObject(two);
+    });
+
+    it("adopts a URL an older server saved beside the list", async () => {
+      await configured();
+      const stored = JSON.parse(await fs.readFile(settingsFile(), "utf8"));
+      stored.settings.claudeGatewayUrl = "http://127.0.0.1:9000";
+      delete stored.settings.claudeGatewayStartCommand;
+      await fs.writeFile(settingsFile(), JSON.stringify(stored));
+      const [first, second] = (await open()).getSetting("gatewayServices")!;
+      expect(first).toMatchObject({
+        url: "http://127.0.0.1:9000",
+        serviceCommand: "~/one",
+      });
+      expect(first).not.toHaveProperty("apiKey");
+      expect(second).toMatchObject(two);
+    });
   });
 
   it("round-trips provider speed and router preferences and clearing through disk", async () => {

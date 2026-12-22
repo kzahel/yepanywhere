@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { legacyGatewayServiceEntry } from "@yep-anywhere/shared";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { syncGatewayServiceExports } from "../../src/sdk/providers/gatewayServiceExport.js";
 import { nativeFixture } from "./fixture.js";
 import { modelServer } from "./model-server.js";
@@ -53,6 +53,30 @@ it.skipIf(process.platform === "win32").each(keyed)(
       expect(f.model.failures).toEqual([]);
       expect(f.errors).toEqual([]);
       expect(JSON.stringify(f.diagnostics)).not.toContain("sk-native");
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it.runIf(providers.includes("codex-oss"))(
+  "a Codex turn error does not repeat a key the service echoed",
+  { timeout: 15_000 },
+  async () => {
+    const f = await nativeFixture("codex-oss", "gentle", {
+      gatewayApiKey: apiKey,
+    });
+    try {
+      (await f.model.next(10_000)).fail(400, `Rejected Bearer ${apiKey}`);
+      await vi.waitFor(
+        () =>
+          expect(JSON.stringify(f.events)).toContain(
+            "Rejected Bearer [REDACTED]",
+          ),
+        10_000,
+      );
+      const visible = JSON.stringify([f.events, f.diagnostics, f.errors]);
+      expect(visible).not.toContain("sk-native");
     } finally {
       await f.close();
     }

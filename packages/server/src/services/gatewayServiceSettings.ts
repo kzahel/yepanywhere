@@ -6,9 +6,9 @@
  * the two representations must always agree. One entry — the default service —
  * is the mirror; every other entry exists only in the list.
  *
- * Reconciliation is deliberately one-directional per field so an old client's
- * write is never lost: the legacy keys win when they differ from the default
- * entry, because only a legacy write can change them behind the list's back.
+ * The list wins unless the caller says a legacy key was written. A difference
+ * alone cannot tell an older client's edit from a mirror the list has moved on
+ * from, which is what choosing another default service leaves behind.
  */
 
 import {
@@ -117,14 +117,15 @@ export function reconcileGatewaySettings(
   }
 
   // A legacy write that disagrees with the default entry is an older client
-  // reconfiguring the gateway; adopt it into that entry.
-  const legacyChangedUrl = legacyUrl !== undefined && legacyUrl !== active.url;
-  // Only a non-empty legacy value overrides the entry. An absent one is
-  // indistinguishable from "this installation stopped mirroring", so treating
-  // it as a clear would silently drop a command the list still shows.
-  const legacyChangedCommand = edits.legacyCommandEdited
-    ? legacyCommand !== active.serviceCommand
-    : legacyCommand !== undefined && legacyCommand !== active.serviceCommand;
+  // reconfiguring the gateway; adopt it into that entry. Writing the URL empty
+  // was handled above; writing the command empty clears it.
+  const legacyChangedUrl =
+    edits.legacyUrlEdited === true &&
+    legacyUrl !== undefined &&
+    legacyUrl !== active.url;
+  const legacyChangedCommand =
+    edits.legacyCommandEdited === true &&
+    legacyCommand !== active.serviceCommand;
   let adopted = active;
   if (legacyChangedUrl || legacyChangedCommand) {
     // A key belongs to the address it was entered for. An older client cannot

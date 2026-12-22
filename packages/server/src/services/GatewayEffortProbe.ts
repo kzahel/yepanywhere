@@ -29,7 +29,10 @@ import {
   type GatewayService,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
-import { gatewayAuthHeaders } from "./gatewayServiceAuth.js";
+import {
+  gatewayAuthHeaders,
+  gatewayKeyFingerprint,
+} from "./gatewayServiceAuth.js";
 
 const log = getLogger().child({ component: "gateway-effort-probe" });
 
@@ -104,9 +107,15 @@ function probeEndpoint(baseUrl: string, apiKey?: string): ProbeEndpoint {
 }
 
 /** Cached per key as well, so a refused one does not answer for another. */
-function endpointKey({ url, apiKey }: ProbeEndpoint): string {
-  return JSON.stringify([url, apiKey ?? null]);
+function endpointKey(endpoint: ProbeEndpoint): string {
+  return JSON.stringify([endpoint.url, gatewayKeyFingerprint(endpoint)]);
 }
+
+/**
+ * Applied to every request here. Callers check the address before asking, so
+ * an answer that points somewhere else is refused rather than followed.
+ */
+const PROBE_REQUEST = { redirect: "error" } satisfies RequestInit;
 
 /**
  * Endpoints' and their models' answers, cached and de-duplicated.
@@ -216,6 +225,7 @@ export class GatewayEffortProbeCache {
     const { url: baseUrl } = endpoint;
     try {
       const response = await this.fetchImpl(`${baseUrl}/v1/chat/completions`, {
+        ...PROBE_REQUEST,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -274,6 +284,7 @@ export class GatewayEffortProbeCache {
     let body: string;
     try {
       const response = await this.fetchImpl(`${baseUrl}/v1/chat/completions`, {
+        ...PROBE_REQUEST,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -337,6 +348,7 @@ export async function detectEndpointEffort(
   let modelId: string | undefined;
   try {
     const response = await fetchImpl(`${root}/v1/models`, {
+      ...PROBE_REQUEST,
       headers: gatewayAuthHeaders(endpoint),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });

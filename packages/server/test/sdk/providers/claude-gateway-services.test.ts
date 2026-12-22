@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayService } from "@yep-anywhere/shared";
 import { ClaudeGatewayProvider } from "../../../src/sdk/providers/claude-gateway.js";
+import { redactGatewayKeys } from "../../../src/services/gatewayServiceAuth.js";
 
 class ExposedClaudeGatewayProvider extends ClaudeGatewayProvider {
   getLaunchSettings(model?: string) {
@@ -445,6 +446,19 @@ describe("Claude Gateway services", () => {
       settings: { env: { ANTHROPIC_AUTH_TOKEN: "dummy" } },
     });
     expect(open).not.toHaveProperty("settingsDelivery");
+    expect(redactGatewayKeys("refused sk-one")).toBe("refused [REDACTED]");
+  });
+
+  it("keeps a configured key out of the arguments even when it is the placeholder's text", async () => {
+    await ClaudeGatewayProvider.configureGatewayServices({
+      services: [service({ apiKey: "dummy" })],
+    });
+    expect(
+      new ExposedClaudeGatewayProvider().getHelperOptions("any-model"),
+    ).toMatchObject({
+      settings: { env: { ANTHROPIC_AUTH_TOKEN: "dummy" } },
+      settingsDelivery: "initialize",
+    });
   });
 
   it("treats a changed key as a new configuration without revealing it", async () => {

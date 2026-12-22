@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { collapseMessageSnapshots } from "@yep-anywhere/shared/transcript/message";
 import { normalizeSession } from "../../src/sessions/normalization.js";
+import { setRedactedGatewayKeys } from "../../src/services/gatewayServiceAuth.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -2157,6 +2158,39 @@ describe("Codex Normalization", () => {
         content: errorMessage,
       }),
     );
+  });
+
+  it("does not show a configured gateway key an endpoint repeated in an error", () => {
+    const key = 'sk-one "quoted"';
+    const message = `400: ${JSON.stringify({ message: `Bearer ${key}` })}`;
+    // Parsed afresh each time, as normalized entries are remembered.
+    const shown = () => {
+      const entries = [
+        { type: "task_complete", turn_id: "turn-1", last_agent_message: null },
+        { type: "turn_aborted", turn_id: "turn-2" },
+      ].map((payload) => {
+        const entry = parseCodexSessionEntry(
+          JSON.stringify({
+            type: "event_msg",
+            timestamp: "2026-09-27T10:02:55.915Z",
+            payload: { ...payload, error: { message } },
+          }),
+        );
+        if (!entry) throw new Error("Expected persisted Codex error");
+        return entry;
+      });
+      return JSON.stringify(
+        normalizeSession(buildLoadedSession(entries)).messages,
+      );
+    };
+    expect(shown()).toContain("sk-one");
+    setRedactedGatewayKeys([{ apiKey: key }, {}]);
+    try {
+      expect(shown()).not.toContain("sk-one");
+      expect(shown().match(/Bearer \[REDACTED\]/gu)).toHaveLength(2);
+    } finally {
+      setRedactedGatewayKeys([]);
+    }
   });
 
   it("emits persisted subagent activity as a visible system entry", () => {

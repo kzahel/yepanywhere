@@ -864,6 +864,7 @@ export class CodexOSSProvider implements AgentProvider {
             "-c",
             `model_provider=${tomlString(modelProvider)}`,
           ],
+          ...(service?.apiKey ? { appServerSecrets: [service.apiKey] } : {}),
           initializeAppServer: (appServer, clientName) =>
             initializeCodexAppServer(appServer, (experimental) =>
               codexInitializeParams(

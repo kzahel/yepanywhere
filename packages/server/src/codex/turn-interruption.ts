@@ -1,5 +1,6 @@
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SDKMessage } from "../sdk/types.js";
+import { redactGatewayKeys } from "../services/gatewayServiceAuth.js";
 import { getLogger } from "../logging/logger.js";
 
 export function recordTurnInterruption(
@@ -39,7 +40,9 @@ export function abortedTurnRow(
     type: "system",
     subtype: "turn_aborted",
     content: interruptionText(
-      payload.error?.message || payload.message || payload.reason,
+      (payload.error && redactGatewayKeys(payload.error.message)) ||
+        payload.message ||
+        payload.reason,
     ),
     timestamp,
   };

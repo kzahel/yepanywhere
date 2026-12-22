@@ -5,6 +5,7 @@ import {
   gatewayEffortProbeCache,
   probeServiceEffort,
 } from "../../src/services/GatewayEffortProbe.js";
+import { redirectingEndpoint } from "./redirecting-endpoint.js";
 
 const REJECTION = JSON.stringify({
   error: {
@@ -399,5 +400,44 @@ describe("detectEndpointEffort", () => {
     sent.length = 0;
     await detectEndpointEffort("http://host:1", { fetchImpl });
     expect(sent).toEqual(["Bearer dummy", "Bearer dummy", "Bearer dummy"]);
+  });
+
+  it.each([302, 307, 308])(
+    "does not follow a %i redirect to another address",
+    async (status) => {
+      const all = await redirectingEndpoint(status);
+      const chatOnly = await redirectingEndpoint(status, {
+        "/v1/models": { data: [{ id: "m" }] },
+      });
+      try {
+        expect(
+          await detectEndpointEffort(all.origin, { apiKey: "sk-one" }),
+        ).toEqual({ ok: false, reason: "unreachable" });
+        expect(
+          await detectEndpointEffort(chatOnly.origin, { apiKey: "sk-one" }),
+        ).toEqual({ ok: false, reason: "undescribed" });
+        expect([...all.reached, ...chatOnly.reached]).toEqual([]);
+      } finally {
+        await Promise.all([all.close(), chatOnly.close()]);
+      }
+    },
+  );
+
+  it("does not follow a redirect from the template question", async () => {
+    const redirects: (string | undefined)[] = [];
+    const cache = new GatewayEffortProbeCache((async (
+      _input: unknown,
+      init?: RequestInit,
+    ) => {
+      redirects.push(init?.redirect);
+      if (redirects.length === 1) return rejecting();
+      throw new TypeError("unexpected redirect");
+    }) as typeof fetch);
+    // The schema answer stands when the template question goes unanswered.
+    expect(await cache.probe("http://host:1", "m")).toEqual({
+      levels: ["low", "high"],
+      noThinking: true,
+    });
+    expect(redirects).toEqual(["error", "error"]);
   });
 });

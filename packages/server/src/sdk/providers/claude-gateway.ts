@@ -22,7 +22,6 @@ import {
   type ModelInfo,
   type PromptCacheKeepaliveProviderInfo,
 } from "@yep-anywhere/shared";
-import { createHash } from "node:crypto";
 import { getLogger } from "../../logging/logger.js";
 import { refreshPiModelExport } from "./piModelExport.js";
 import {
@@ -31,8 +30,10 @@ import {
 } from "../../services/GatewayEffortProbe.js";
 import { gatewayTokenCounter } from "../../services/GatewayTokenCounter.js";
 import {
+  claudeGatewayAuthEnvironment,
   gatewayAuthHeaders,
-  gatewayAuthToken,
+  gatewayKeyFingerprint,
+  setRedactedGatewayKeys,
 } from "../../services/gatewayServiceAuth.js";
 import {
   ClaudeGatewayLauncher,
@@ -169,7 +170,7 @@ function gatewayBackendEnvironment(backend: {
 
 function gatewayEnvironment(
   baseUrl: string,
-  authToken: string,
+  service: Pick<GatewayService, "apiKey">,
   model?: string,
   metadata?: GatewayModelLaunchMetadata,
   isCopilotApi = false,
@@ -185,7 +186,7 @@ function gatewayEnvironment(
     YEP_CLAUDE_GATEWAY: "1",
     ...gatewayBackendEnvironment({ isCopilotApi, isVllm }),
     ANTHROPIC_BASE_URL: baseUrl,
-    ANTHROPIC_AUTH_TOKEN: authToken,
+    ...claudeGatewayAuthEnvironment(service),
     CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
     // DISABLE_NON_ESSENTIAL_MODEL_CALLS is no longer read by Claude Code
     // (absent from 2.1.220's env registry); it is kept for older CLIs.
@@ -452,9 +453,7 @@ function gatewayServicesKey(services: readonly GatewayService[]): string {
     services.map((service) => [
       service.id,
       service.url,
-      service.apiKey
-        ? createHash("sha256").update(service.apiKey).digest("hex")
-        : null,
+      gatewayKeyFingerprint(service),
       service.serviceCommand ?? "",
       service.enabled,
       service.contextWindowTokens ?? null,
@@ -705,6 +704,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
       gatewayServicesKey(services) !==
       gatewayServicesKey(ClaudeGatewayProvider.services);
     ClaudeGatewayProvider.services = [...services];
+    setRedactedGatewayKeys(options.services);
     ClaudeGatewayProvider.defaultServiceId = options.defaultServiceId;
     ClaudeGatewayProvider.gatewayDisableAgent = options.disableAgent ?? true;
     ClaudeGatewayProvider.gatewayDisablePlanMode =
@@ -1190,7 +1190,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
     return {
       modelId: route ? route.modelId || undefined : model,
       baseUrl: catalog?.baseUrl ?? service.url,
-      authToken: gatewayAuthToken(service),
+      service,
       isCopilotApi: catalog?.isCopilotApi ?? false,
       isVllm: catalog?.isVllm ?? false,
       metadata: route ? catalog?.launchMetadata.get(route.modelId) : undefined,
@@ -1234,7 +1234,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
         ...this.getSubagentDepthEnvironment(),
         ...gatewayEnvironment(
           launch.baseUrl,
-          launch.authToken,
+          launch.service,
           launch.modelId,
           launch.metadata,
           launch.isCopilotApi,
@@ -1255,7 +1255,7 @@ export class ClaudeGatewayProvider extends ClaudeProvider {
           ...super.getEnv(model),
           ...gatewayEnvironment(
             launch.baseUrl,
-            launch.authToken,
+            launch.service,
             launch.modelId,
             launch.metadata,
             launch.isCopilotApi,

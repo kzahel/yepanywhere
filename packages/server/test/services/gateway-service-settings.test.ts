@@ -145,9 +145,12 @@ describe("reconcileGatewaySettings", () => {
       service({ id: "copilot", url: "http://localhost:4141" }),
       service({ id: "vllm" }),
     ])!;
-    const result = reconcileGatewaySettings(services, "copilot", {
-      claudeGatewayUrl: "http://localhost:4200",
-    });
+    const result = reconcileGatewaySettings(
+      services,
+      "copilot",
+      { claudeGatewayUrl: "http://localhost:4200" },
+      { legacyUrlEdited: true },
+    );
     expect(result.services.find((entry) => entry.id === "copilot")?.url).toBe(
       "http://localhost:4200",
     );
@@ -169,15 +172,40 @@ describe("reconcileGatewaySettings", () => {
       service({ id: "vllm", apiKey: "sk-one" }),
     ])!;
     expect(
-      reconcileGatewaySettings(services, "vllm", {
-        claudeGatewayUrl: "http://localhost:4200",
-      }).services[0],
+      reconcileGatewaySettings(
+        services,
+        "vllm",
+        { claudeGatewayUrl: "http://localhost:4200" },
+        { legacyUrlEdited: true },
+      ).services[0],
     ).not.toHaveProperty("apiKey");
     expect(
-      reconcileGatewaySettings(services, "vllm", {
-        claudeGatewayUrl: "http://127.0.0.1:8001",
-        claudeGatewayStartCommand: "~/vllm/service-model",
-      }).services[0],
-    ).toMatchObject({ apiKey: "sk-one" });
+      reconcileGatewaySettings(
+        services,
+        "vllm",
+        {
+          claudeGatewayUrl: "http://127.0.0.1:8001",
+          claudeGatewayStartCommand: "~/vllm/service-model",
+        },
+        { legacyUrlEdited: true, legacyCommandEdited: true },
+      ).services[0],
+    ).toMatchObject({
+      apiKey: "sk-one",
+      serviceCommand: "~/vllm/service-model",
+    });
+  });
+
+  it("ignores legacy values nobody wrote when the default moves", () => {
+    const services = parseGatewayServices([
+      service({ id: "one", serviceCommand: "~/one" }),
+      service({ id: "two", url: "http://127.0.0.1:8002", apiKey: "sk-two" }),
+    ])!;
+    const result = reconcileGatewaySettings(services, "two", {
+      claudeGatewayUrl: "http://127.0.0.1:8001",
+      claudeGatewayStartCommand: "~/one",
+    });
+    expect(result.services).toEqual(services);
+    expect(result.claudeGatewayUrl).toBe("http://127.0.0.1:8002");
+    expect(result.claudeGatewayStartCommand).toBeUndefined();
   });
 });

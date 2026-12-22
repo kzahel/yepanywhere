@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
 import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
-import { isSecretGatewayToken } from "../../services/gatewayServiceAuth.js";
+import { claudeGatewayLaunchKey } from "../../services/gatewayServiceAuth.js";
 import type { BootInstructionsLaunch } from "../../sessions/session-boot-instructions.js";
 import { claudeRouterEnvironment } from "./router-transport.js";
 import type { StartSessionOptions } from "./types.js";
@@ -75,7 +75,7 @@ function withBootUserSettings(
 function claudeSettingsDelivery(
   flagSettings: Settings | undefined,
 ): Pick<Options, "settingsDelivery"> {
-  return isSecretGatewayToken(flagSettings?.env?.ANTHROPIC_AUTH_TOKEN)
+  return claudeGatewayLaunchKey(flagSettings?.env)
     ? { settingsDelivery: "initialize" }
     : {};
 }

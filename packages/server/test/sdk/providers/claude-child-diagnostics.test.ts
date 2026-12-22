@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { claudeChildDiagnostics } from "../../../src/sdk/providers/claude-child-diagnostics.js";
+import { claudeGatewayAuthEnvironment } from "../../../src/services/gatewayServiceAuth.js";
 
 it("keeps routed startup errors while redacting split and escaped values", () => {
   const token = "synthetic-router-secret";
@@ -38,18 +39,25 @@ it("does not publish a clipped routed diagnostic", () => {
 });
 
 it("redacts a gateway key but not the placeholder sent without one", () => {
-  const env = { YEP_CLAUDE_GATEWAY: "1", ANTHROPIC_AUTH_TOKEN: "sk-gateway" };
-  const keyed = claudeChildDiagnostics(undefined, env);
+  const launch = (apiKey?: string) =>
+    claudeChildDiagnostics(undefined, {
+      YEP_CLAUDE_GATEWAY: "1",
+      ...claudeGatewayAuthEnvironment(apiKey ? { apiKey } : {}),
+    });
+  const keyed = launch("sk-gateway");
   expect(keyed.sensitive).toBe(true);
   keyed.append("401 for sk-gate");
   keyed.append("way");
   expect(keyed.tail()).toBe("401 for [redacted]");
 
-  const open = claudeChildDiagnostics(undefined, {
-    ...env,
-    ANTHROPIC_AUTH_TOKEN: "dummy",
-  });
+  const open = launch();
   expect(open.sensitive).toBe(false);
   open.append("a dummy failure");
   expect(open.tail()).toBe("a dummy failure");
+
+  // The same text is a secret once a user configures it.
+  const same = launch("dummy");
+  expect(same.sensitive).toBe(true);
+  same.append("refused dummy");
+  expect(same.tail()).toBe("refused [redacted]");
 });

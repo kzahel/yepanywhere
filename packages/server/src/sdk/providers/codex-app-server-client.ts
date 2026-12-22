@@ -8,6 +8,10 @@ import type {
   JsonRpcServerRequest,
 } from "./codex-json-rpc.js";
 import { log } from "./codex-log.js";
+import {
+  redactErrorText,
+  secretRedactor,
+} from "../../utils/secretRedaction.js";
 import { cliProcessLaunch } from "../../utils/cliProcessLaunch.js";
 
 const APP_SERVER_SHUTDOWN_GRACE_MS = 1500;
@@ -15,6 +19,9 @@ const APP_SERVER_SHUTDOWN_GRACE_MS = 1500;
 const APP_SERVER_FORCE_KILL_WAIT_MS = 1000;
 
 const APP_SERVER_EXIT_POLL_MS = 25;
+
+/** Longest unfinished stderr line kept while waiting for its end. */
+const MAX_STDERR_LINE = 64 * 1024;
 
 interface CodexNotificationReceipt {
   sequence: number;
@@ -193,6 +200,11 @@ type AppServerRequestHandler = (
 export class CodexAppServerClient {
   private process: ChildProcess | null = null;
   private stdoutBuffer = "";
+  /** The unfinished last line, since a chunk boundary can split a secret. */
+  private stderrBuffer = "";
+  /** The rest of an overlong line is dropped with its beginning. */
+  private stderrLineDropped = false;
+  private readonly redact: ((text: string) => string) | null;
   private closePromise: Promise<void> | null = null;
   private notificationReceiptSequence = 0;
   private readonly notificationReceipts = new WeakMap<
@@ -237,7 +249,14 @@ export class CodexAppServerClient {
     ) => boolean,
     private readonly sessionSandbox?: SessionSandboxRuntime,
     private readonly launchArguments: string[] = [],
-  ) {}
+    /**
+     * Credentials this process sends. An endpoint can repeat one in an error
+     * body, so they are removed from its diagnostics and error text on arrival.
+     */
+    secrets: readonly string[] = [],
+  ) {
+    this.redact = secrets.length > 0 ? secretRedactor(secrets) : null;
+  }
 
   get isClosed(): boolean {
     return this.closed;
@@ -325,12 +344,13 @@ export class CodexAppServerClient {
       }
     });
 
-    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-      const stderr = chunk.trim();
-      if (stderr) {
-        log.debug({ stderr }, "codex app-server stderr");
-      }
-    });
+    child.stderr
+      ?.setEncoding("utf8")
+      .on("data", (chunk: string) => this.receiveStderr(chunk))
+      .on("close", () => {
+        if (!this.stderrLineDropped) this.logStderr(this.stderrBuffer);
+        this.stderrBuffer = "";
+      });
 
     child.on("error", (error) => {
       this.handleProcessClose(error);
@@ -358,12 +378,43 @@ export class CodexAppServerClient {
     });
   }
 
+  private receiveStderr(chunk: string): void {
+    this.stderrBuffer += chunk;
+    const end = this.stderrBuffer.lastIndexOf("\n") + 1;
+    if (end > 0) {
+      const start = this.stderrLineDropped
+        ? this.stderrBuffer.indexOf("\n") + 1
+        : 0;
+      this.logStderr(this.stderrBuffer.slice(start, end));
+      this.stderrBuffer = this.stderrBuffer.slice(end);
+      this.stderrLineDropped = false;
+    }
+    if (this.stderrBuffer.length > MAX_STDERR_LINE) {
+      // Logging it in pieces could split a secret past recognition.
+      this.stderrBuffer = "";
+      this.stderrLineDropped = true;
+      log.debug({}, "Dropped an overlong codex app-server stderr line");
+    }
+  }
+
+  private logStderr(text: string): void {
+    const stderr = text.trim();
+    if (!stderr) return;
+    log.debug(
+      { stderr: this.redact?.(stderr) ?? stderr },
+      "codex app-server stderr",
+    );
+  }
+
   private handleJsonRpcLine(line: string): void {
     let message: Record<string, unknown>;
     try {
       message = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      log.debug({ line }, "Ignoring non-JSON app-server line");
+      log.debug(
+        { line: this.redact?.(line) ?? line },
+        "Ignoring non-JSON app-server line",
+      );
       return;
     }
 
@@ -385,6 +436,7 @@ export class CodexAppServerClient {
         return;
       }
 
+      if (this.redact) redactErrorText(message.params, this.redact);
       const notification = { method, params: message.params };
       try {
         this.notificationObserver?.(notification);
@@ -411,6 +463,7 @@ export class CodexAppServerClient {
 
       if (message.error && typeof message.error === "object") {
         const error = message.error as JsonRpcError;
+        if (this.redact) redactErrorText(error, this.redact, () => true);
         const rpcError = new Error(error.message ?? "JSON-RPC request failed");
         Object.assign(rpcError, {
           jsonRpcCode: error.code,

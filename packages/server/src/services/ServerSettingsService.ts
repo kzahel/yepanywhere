@@ -623,6 +623,13 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
         ? { claudeGatewayStartCommand: normalized.claudeGatewayStartCommand }
         : {}),
     },
+    // YA always saves the two in agreement, so stored legacy keys that differ
+    // were written by a server too old to know the list. An absent one says
+    // nothing, and must not clear what the list still shows.
+    {
+      legacyUrlEdited: Boolean(settings.claudeGatewayUrl),
+      legacyCommandEdited: Boolean(normalized.claudeGatewayStartCommand),
+    },
   );
   normalized.gatewayServices = reconciledGateways.services;
   normalized.defaultGatewayServiceId = reconciledGateways.defaultServiceId;

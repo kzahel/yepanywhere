@@ -9,7 +9,10 @@
 
 import type { GatewayService } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
-import { gatewayAuthHeaders } from "./gatewayServiceAuth.js";
+import {
+  gatewayAuthHeaders,
+  gatewayKeyFingerprint,
+} from "./gatewayServiceAuth.js";
 
 const log = getLogger().child({ component: "gateway-token-counter" });
 
@@ -137,8 +140,14 @@ export class GatewayTokenCounter {
     const baseUrl = service.url.replace(/\/+$/u, "");
     for (const route of countRoutes(service, request)) {
       // Keyed by model too: vLLM also answers 404 for a model it lacks, which
-      // must not hide the route from the models it does serve.
-      const key = JSON.stringify([baseUrl, route.path, request.model]);
+      // must not hide the route from the models it does serve. Keyed by
+      // credential, because a server may hide a route from the wrong one.
+      const key = JSON.stringify([
+        baseUrl,
+        gatewayKeyFingerprint(service),
+        route.path,
+        request.model,
+      ]);
       if ((this.unsupported.get(key) ?? 0) > this.now()) continue;
       const { generation } = this;
       let response: Response;
@@ -148,6 +157,8 @@ export class GatewayTokenCounter {
           method: "POST",
           headers: { "Content-Type": "application/json", ...route.headers },
           body: JSON.stringify(route.body),
+          // The prompt goes to the configured address and nowhere it points.
+          redirect: "error",
           signal: AbortSignal.timeout(COUNT_TIMEOUT_MS),
         });
         payload = await response.json().catch((error: unknown) => {

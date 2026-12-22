@@ -21,6 +21,7 @@ import {
   gatewayServiceCliInvocations,
   isEffortLevel,
   isLoopbackGatewayUrl,
+  normalizeGatewayServiceUrl,
   serverHasCapability,
   type EffortLevel,
   type GatewayService,
@@ -264,10 +265,32 @@ export function GatewayServicesSettings({
    * edit carries forward, so renaming another entry cannot alias one.
    */
   const unsavedAdditions = useRef(new WeakMap<GatewayService, boolean>());
+  /**
+   * The normalized URL each edited entry's API key belongs to, or null while
+   * the key was typed before any usable URL. An entry not edited since it was
+   * saved is absent: its key belongs to the URL beside it.
+   *
+   * A key must not follow its entry to another server, but the URL passes
+   * through other addresses while it is typed. So the key is withheld from
+   * everything sent until the two agree, and removed once the field is left.
+   */
+  const apiKeyUrls = useRef(new WeakMap<GatewayService, string | null>());
+  /** An entry's key as it may be sent: trimmed, and only to its own URL. */
+  const sendableApiKey = useCallback((service: GatewayService) => {
+    const owner = apiKeyUrls.current.get(service);
+    return owner && owner !== normalizeGatewayServiceUrl(service.url)
+      ? undefined
+      : service.apiKey?.trim() || undefined;
+  }, []);
   const publishableServices = useCallback(
     (list: readonly GatewayService[]) =>
-      list.filter((service) => !unsavedAdditions.current.has(service)),
-    [],
+      list
+        .filter((service) => !unsavedAdditions.current.has(service))
+        .map((service) => {
+          const apiKey = sendableApiKey(service);
+          return apiKey === service.apiKey ? service : { ...service, apiKey };
+        }),
+    [sendableApiKey],
   );
 
   /** Take a saved list into the draft without replacing anything typed. */
@@ -387,6 +410,12 @@ export function GatewayServicesSettings({
             keepsSuggestedId && changes.id === undefined,
           );
         }
+        // A key just typed is meant for the URL shown beside it.
+        const keyUrl =
+          "apiKey" in changes || !apiKeyUrls.current.has(service)
+            ? normalizeGatewayServiceUrl(service.url)
+            : apiKeyUrls.current.get(service)!;
+        apiKeyUrls.current.set(changed, keyUrl);
         return changed;
       });
       draft.current = { ...draft.current, services: next };
@@ -400,10 +429,21 @@ export function GatewayServicesSettings({
    * Save on leaving an endpoint field, which is what admits an added entry.
    *
    * An added entry joins the saved list once it holds an endpoint, taking an
-   * id derived from that endpoint unless the user has already named it.
+   * id derived from that endpoint unless the user has already named it. A key
+   * entered for another endpoint is removed, visibly, so the user can tell that
+   * this one needs its own.
    */
   const leaveEndpointField = useCallback(
     (index: number) => {
+      const edited = draft.current.services[index];
+      const url = edited && normalizeGatewayServiceUrl(edited.url);
+      // An unusable URL cannot be saved; correcting it may bring the key back.
+      if (edited?.apiKey && url) {
+        const owner = apiKeyUrls.current.get(edited);
+        if (owner === null) apiKeyUrls.current.set(edited, url);
+        else if (owner !== undefined && owner !== url)
+          updateService(index, { apiKey: undefined });
+      }
       const service = draft.current.services[index];
       const keepsSuggestedId = service && unsavedAdditions.current.get(service);
       if (service && keepsSuggestedId !== undefined && service.url.trim()) {
@@ -483,7 +523,7 @@ export function GatewayServicesSettings({
       try {
         const answer = await api.detectGatewayServiceEffort(
           service.url,
-          service.apiKey,
+          sendableApiKey(service),
         );
         if (!answer.detected) {
           setDetections((current) => ({
@@ -524,7 +564,7 @@ export function GatewayServicesSettings({
       }
       return false;
     },
-    [updateService],
+    [sendableApiKey, updateService],
   );
 
   /**
@@ -847,10 +887,17 @@ export function GatewayServicesSettings({
                         maxLength={MAX_GATEWAY_SERVICE_API_KEY_LENGTH}
                         onChange={(event) =>
                           updateService(index, {
-                            apiKey: event.target.value.trim() || undefined,
+                            apiKey: event.target.value || undefined,
                           })
                         }
-                        onBlur={() => void save()}
+                        onBlur={() => {
+                          // Only a key typed here can need trimming; writing
+                          // one merely tabbed past would claim it for this URL.
+                          const apiKey = service.apiKey?.trim() || undefined;
+                          if (apiKey !== service.apiKey)
+                            updateService(index, { apiKey });
+                          void save();
+                        }}
                       />
                     </Field>
                   )}

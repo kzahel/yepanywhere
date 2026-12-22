@@ -140,6 +140,8 @@ export interface CodexSessionHost
     CodexTurnStartHost {
   /** Process-wide configuration for a pinned model endpoint. */
   appServerArgs?: readonly string[];
+  /** Credentials kept out of the app-server's diagnostics and errors. */
+  appServerSecrets?: readonly string[];
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
 }
@@ -395,6 +397,7 @@ export class CodexSession {
         ...(this.host.appServerArgs ?? []),
         ...steering.args,
       ],
+      this.host.appServerSecrets,
     );
     this.publishAppServer(appServer);
 

@@ -4,7 +4,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SERVER_CAPABILITIES, type GatewayService } from "@yep-anywhere/shared";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings, VersionInfo } from "../../../api/client";
+import {
+  api,
+  type ServerSettings,
+  type VersionInfo,
+} from "../../../api/client";
 import { GatewayServicesSettings } from "../GatewayServicesSettings";
 
 /**
@@ -379,6 +383,125 @@ describe("GatewayServicesSettings saving", () => {
     );
     await answerNextSave();
     expect(key).toHaveProperty("value", "");
+  });
+
+  it("keeps the spaces in a key while it is typed and trims its ends on leaving", async () => {
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+    const key = screen.getByLabelText("providersGatewayServiceApiKeyLabel");
+    typeSequentially(key, " two words ");
+    expect(key).toHaveProperty("value", " two words ");
+
+    // A save started by another control must not reach into the field either.
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "providersGatewayServiceCodex" }),
+    );
+    expect(store.pending[0]!.updates.gatewayServices![0]!.apiKey).toBe(
+      "two words",
+    );
+    await answerNextSave();
+    expect(key).toHaveProperty("value", " two words ");
+
+    fireEvent.blur(key);
+    expect(key).toHaveProperty("value", "two words");
+    expect(store.pending).toEqual([]);
+  });
+
+  describe("an API key and the URL it was entered for", () => {
+    const keyed = { ...vllm, apiKey: "sk-one" };
+    const other = "http://127.0.0.1:9000";
+    const field = {
+      url: () =>
+        screen.getByRole("textbox", {
+          name: "providersGatewayServiceUrlLabel",
+        }),
+      key: () => screen.getByLabelText("providersGatewayServiceApiKeyLabel"),
+    };
+    const sentService = () => store.pending[0]!.updates.gatewayServices![0]!;
+    const retype = (input: HTMLElement, text: string) => {
+      fireEvent.change(input, { target: { value: "" } });
+      typeSequentially(input, text);
+    };
+
+    beforeEach(() => {
+      store.settings = { ...store.settings, gatewayServices: [keyed] };
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+    });
+
+    it("removes the key when the entry moves to another URL", async () => {
+      retype(field.url(), other);
+      fireEvent.blur(field.url());
+      expect(field.key()).toHaveProperty("value", "");
+      expect(sentService().url).toBe(other);
+      expect(sentService().apiKey).toBeUndefined();
+      await answerNextSave();
+
+      typeSequentially(field.key(), "sk-two");
+      fireEvent.blur(field.key());
+      expect(sentService()).toMatchObject({ url: other, apiKey: "sk-two" });
+    });
+
+    it.each([
+      ["the key's own URL", vllm.url, "sk-one"],
+      ["a changed URL still being typed", other, undefined],
+    ])("asks about effort and saves with %s", async (_, url, apiKey) => {
+      const detect = vi
+        .spyOn(api, "detectGatewayServiceEffort")
+        .mockResolvedValue({ detected: false, reason: "unreachable" });
+      try {
+        retype(field.url(), url);
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("radio", {
+              name: "providersGatewayServiceEffortModeStated",
+            }),
+          );
+        });
+        expect(detect).toHaveBeenCalledExactlyOnceWith(url, apiKey);
+        // The answer saves the entry while the URL field is still focused.
+        expect(sentService().url).toBe(url);
+        expect(sentService().apiKey).toBe(apiKey);
+      } finally {
+        detect.mockRestore();
+      }
+    });
+
+    it("keeps the key for another spelling of the same URL", () => {
+      retype(field.url(), `${vllm.url}/`);
+      fireEvent.blur(field.url());
+      expect(field.key()).toHaveProperty("value", "sk-one");
+      expect(sentService().apiKey).toBe("sk-one");
+    });
+
+    it("does not carry the key past a URL left unusable", () => {
+      retype(field.url(), "http");
+      fireEvent.blur(field.url());
+      fireEvent.focus(field.key());
+      fireEvent.blur(field.key());
+      store.pending = [];
+      retype(field.url(), other);
+      fireEvent.blur(field.url());
+      expect(field.key()).toHaveProperty("value", "");
+    });
+  });
+
+  it("keeps a key typed before a new entry's URL", async () => {
+    render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "providersGatewayServiceAdd" }),
+    );
+    const key = screen.getAllByLabelText(
+      "providersGatewayServiceApiKeyLabel",
+    )[1]!;
+    typeSequentially(key, "sk-new");
+    const url = screen.getAllByRole("textbox", {
+      name: "providersGatewayServiceUrlLabel",
+    })[1]!;
+    typeSequentially(url, "http://127.0.0.1:9000");
+    fireEvent.blur(url);
+    expect(store.pending[0]!.updates.gatewayServices![1]).toMatchObject({
+      url: "http://127.0.0.1:9000",
+      apiKey: "sk-new",
+    });
   });
 
   it("takes a list saved elsewhere when nothing here is unsaved", async () => {

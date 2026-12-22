@@ -12,9 +12,9 @@
  * to "YA never rewrites a CLI's own settings file" recorded in
  * `topics/gateway-services.md`. Ownership is by provider id: every provider
  * named `ya-<service id>` belongs to YA and is rewritten or removed with the
- * services list, and every other key in the file is preserved. The file is
- * copied to `models.json.ya-backup` once before the first rewrite, because a
- * hand-maintained registry is not otherwise recoverable.
+ * services list, and every other key in the file is preserved. What the user
+ * wrote is copied to `models.json.ya-backup` once before YA rewrites it, because
+ * a hand-maintained registry is not otherwise recoverable.
  */
 
 import { constants } from "node:fs";
@@ -251,13 +251,32 @@ async function writeAtomic(path: string, contents: string): Promise<void> {
   }
 }
 
-/** Keep the registry as it was before YA first touched it. */
-async function backUpOnce(path: string): Promise<void> {
-  // COPYFILE_EXCL makes this a one-time copy: a backup already taken is the
-  // user's own file, and must not be replaced by a state YA itself wrote.
-  await copyFile(path, `${path}.ya-backup`, constants.COPYFILE_EXCL).catch(
-    () => undefined,
-  );
+/**
+ * Keep what the user wrote, once, before YA rewrites the file.
+ *
+ * YA's own providers are never part of it: they can hold a service's key, and
+ * nothing withdraws a key from the backup when the service gives it up. A
+ * registry holding only those has nothing to keep.
+ */
+async function backUpOnce(
+  path: string,
+  existing: PiModelsConfig,
+): Promise<void> {
+  const { providers = {}, ...rest } = existing;
+  const all = Object.entries(providers);
+  const users = all.filter(([id]) => !id.startsWith(PI_PROVIDER_PREFIX));
+  if (users.length === 0 && Object.keys(rest).length === 0) return;
+  const backup = `${path}.ya-backup`;
+  // Exclusive either way: a backup already taken is not replaced.
+  const kept =
+    users.length === all.length
+      ? copyFile(path, backup, constants.COPYFILE_EXCL)
+      : writeFile(
+          backup,
+          `${JSON.stringify({ ...existing, providers: Object.fromEntries(users) }, null, 2)}\n`,
+          { flag: "wx", mode: 0o600 },
+        );
+  await kept.catch(() => undefined);
 }
 
 /**
@@ -279,11 +298,15 @@ function reportUnusablePiRegistry(
   else log.debug({ error, path }, message);
 }
 
-/** What the last export knew, so a later catalog read can refresh it. */
-let lastExport: {
-  enabled: boolean;
+/** What to publish, and where. */
+interface PiModelExportTarget {
   services: readonly GatewayService[];
-} = { enabled: false, services: [] };
+  enabled: boolean;
+  agentDir?: string;
+}
+
+/** What was last asked for, so a later catalog read can refresh it. */
+let lastExport: PiModelExportTarget = { enabled: false, services: [] };
 
 export interface PiModelExportResult {
   path: string;
@@ -291,14 +314,35 @@ export interface PiModelExportResult {
   changed: boolean;
 }
 
-export async function syncPiModelExport(options: {
-  services: readonly GatewayService[];
-  enabled: boolean;
-  /** Models per service id, from the most recent catalog reads. */
-  models: ReadonlyMap<string, readonly ModelInfo[]>;
-  agentDir?: string;
+/** Models per service id, from the most recent catalog reads. */
+type PiExportModels = ReadonlyMap<string, readonly ModelInfo[]>;
+
+let exportTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Publish one at a time and in order. Each reads the registry, changes it and
+ * writes it back, so an overlapping one could restore a key just withdrawn.
+ */
+function exportInTurn<T>(publish: () => Promise<T>): Promise<T> {
+  const result = exportTail.then(publish);
+  exportTail = result.catch(() => undefined);
+  return result;
+}
+
+export function syncPiModelExport({
+  models,
+  ...target
+}: PiModelExportTarget & {
+  models: PiExportModels;
 }): Promise<PiModelExportResult> {
-  lastExport = { enabled: options.enabled, services: options.services };
+  lastExport = target;
+  return exportInTurn(() => publishPiModels(target, models));
+}
+
+async function publishPiModels(
+  options: PiModelExportTarget,
+  models: PiExportModels,
+): Promise<PiModelExportResult> {
   const path = piModelsJsonPath(options.agentDir ?? piAgentDir());
   const unchanged = { path, providers: [], changed: false };
 
@@ -326,10 +370,7 @@ export async function syncPiModelExport(options: {
     for (const service of options.services) {
       if (!service.enabled || !service.url) continue;
       const id = piProviderName(service);
-      const entry = piProviderEntry(
-        service,
-        options.models.get(service.id) ?? [],
-      );
+      const entry = piProviderEntry(service, models.get(service.id) ?? []);
       // An unread catalog keeps the models pi was already told, so a restart
       // before the first read does not empty a working registry. The address
       // and key are configuration, so a changed or cleared key applies now.
@@ -349,7 +390,7 @@ export async function syncPiModelExport(options: {
   try {
     // A freshly installed pi has not created its agent directory yet.
     await mkdir(dirname(path), { recursive: true });
-    await backUpOnce(path);
+    await backUpOnce(path, existing);
     await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
     getLogger().warn(
@@ -362,14 +403,19 @@ export async function syncPiModelExport(options: {
 }
 
 /**
- * Re-export after a catalog read, using the services the last export saw.
+ * Re-export after a catalog read, using the services last asked for.
  *
  * The models are only known once an endpoint has answered, which is usually
  * after the settings that configured it were applied.
  */
 export async function refreshPiModelExport(
-  models: ReadonlyMap<string, readonly ModelInfo[]>,
+  models: PiExportModels,
 ): Promise<void> {
   if (!lastExport.enabled) return;
-  await syncPiModelExport({ ...lastExport, models });
+  await exportInTurn(async () => {
+    // Read here rather than when the catalog answered: the settings may have
+    // changed while this waited, and theirs is the key to publish.
+    const target = lastExport;
+    if (target.enabled) await publishPiModels(target, models);
+  });
 }

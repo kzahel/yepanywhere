@@ -57,6 +57,7 @@ class TestCodexOSSProvider extends CodexOSSProvider {
     return {
       args: host.appServerArgs,
       env: host.getCodexEnv(),
+      secrets: host.appServerSecrets,
       start: createThreadStartParams(config, options, policy),
       resume: createThreadResumeParams(config, options, "thread-1", policy),
       turn: createTurnStartParams(config, "thread-1", [], options),
@@ -761,11 +762,13 @@ describe("CodexOSS gateway services", () => {
     );
     expect(keyed.args?.join()).not.toContain("sk-one");
     expect(keyed.env.CODEX_GATEWAY_API_KEY).toBe("sk-one");
+    expect(keyed.secrets).toEqual(["sk-one"]);
 
     provider.setGatewayServices([service()]);
     const open = await provider.launch("deepseek-v4-flash");
     expect(open.args?.join()).not.toContain("env_key");
     expect(open.env).not.toHaveProperty("CODEX_GATEWAY_API_KEY");
+    expect(open.secrets).toBeUndefined();
   });
 
   it("refuses to move a built-in provider's thread to a service with a key", async () => {

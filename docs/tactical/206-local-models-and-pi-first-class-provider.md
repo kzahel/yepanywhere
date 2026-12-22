@@ -440,5 +440,11 @@ and cold-resumed at `low` on the same native thread (36/36 lines valid).
   configuration resolver, which returned each one unchanged.
 - `GatewayTokenCounter` backs `POST /api/settings/gateway-services/count-tokens`.
   It is not used before turns, where provider-reported usage is already exact.
-  Its tests replay response shapes recorded from vLLM; the counter itself has
-  not been run against a live vLLM host.
+  Its tests replay response shapes recorded from vLLM. Run against a live local
+  vLLM host serving `Qwen/Qwen4-35B-A3B-FP8`, it returned exact counts from both
+  routes: 29 tokens from `/v1/messages/count_tokens`, and 7 tokens with
+  `maxModelLen: 262144` from `/tokenize`.
+- Cross-model review then bound a key to its URL in the editor, made effort
+  probes and token counts refuse redirects, stopped a change of default service
+  from overwriting the new default, and removed an echoed key from Codex's
+  errors and stderr. The topic holds the resulting contract.

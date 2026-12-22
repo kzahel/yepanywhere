@@ -1,5 +1,6 @@
 import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
-import { isSecretGatewayToken } from "../../services/gatewayServiceAuth.js";
+import { claudeGatewayLaunchKey } from "../../services/gatewayServiceAuth.js";
+import { secretForms } from "../../utils/secretRedaction.js";
 
 const MAX_STDERR = 64 * 1024;
 
@@ -8,24 +9,15 @@ export function claudeChildDiagnostics(
   route: RouterLaunch | undefined,
   env: NodeJS.ProcessEnv,
 ) {
-  const gatewayKey =
-    !route && env.YEP_CLAUDE_GATEWAY === "1"
-      ? env.ANTHROPIC_AUTH_TOKEN
-      : undefined;
+  const gatewayKey = route ? undefined : claudeGatewayLaunchKey(env);
   /** Whether this child holds a credential YA supplied. */
-  const sensitive = Boolean(route) || isSecretGatewayToken(gatewayKey);
+  const sensitive = Boolean(route || gatewayKey);
   const secrets = new Set<string>();
   function add(value: string | undefined) {
     if (!value?.trim()) return;
-    secrets.add(value);
-    secrets.add(JSON.stringify(value).slice(1, -1));
-    try {
-      secrets.add(encodeURIComponent(value));
-    } catch {
-      // An unpaired surrogate still has literal and JSON representations.
-    }
+    for (const form of secretForms(value)) secrets.add(form);
   }
-  if (sensitive) add(gatewayKey);
+  add(gatewayKey);
   if (route) {
     add(route.token);
     const endpoints = [

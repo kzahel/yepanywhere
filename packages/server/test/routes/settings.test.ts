@@ -2988,6 +2988,32 @@ describe("Settings Routes", () => {
       expect(sent).toHaveLength(4);
     });
 
+    it("keeps a service's URL and key when it becomes the default", async () => {
+      const put = (body: unknown) =>
+        createSettingsRoutes({
+          serverSettingsService: mockServerSettingsService,
+        }).request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      await put({ defaultGatewayServiceId: "open" });
+      expect(settings.claudeGatewayUrl).toBe("http://127.0.0.1:8001");
+      await put({ defaultGatewayServiceId: "remote" });
+      expect(settings.gatewayServices).toMatchObject([
+        { id: "remote", url: "http://ml.example:8080", apiKey: "sk-stored" },
+        { id: "open", url: "http://127.0.0.1:8001" },
+      ]);
+      expect(settings.claudeGatewayUrl).toBe("http://ml.example:8080");
+
+      await put({ claudeGatewayUrl: "http://127.0.0.1:9000" });
+      expect(settings.gatewayServices![0]).toMatchObject({
+        id: "remote",
+        url: "http://127.0.0.1:9000",
+      });
+      expect(settings.gatewayServices![0]).not.toHaveProperty("apiKey");
+    });
+
     it("rejects an unusable key without repeating it", async () => {
       const response = await createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,

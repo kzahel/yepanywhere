@@ -55,10 +55,12 @@ editor, so late metadata cannot replace an editor while input is underway.
   to start it and nothing else, so every remaining field of that entry takes
   the same default a list entry gets for stating none — auto-stop off, at the
   standard idle delay, with Codex opt-in off.
-- Only a non-empty legacy value overrides the entry it mirrors, except when the
-  update explicitly writes the legacy key: clearing `claudeGatewayUrl` from an
-  older client removes that one entry rather than resurrecting it. An absent
-  legacy value never clears a configured command.
+- A legacy value overrides the entry it mirrors only when the update writes
+  that legacy key: clearing `claudeGatewayUrl` from an older client removes that
+  one entry rather than resurrecting it. Any other difference is a mirror the
+  list has moved on from, so choosing another default leaves its URL, command
+  and key alone. On load, a stored legacy value that differs was written by a
+  server too old to know the list and is adopted; an absent one clears nothing.
 - A malformed list is rejected whole rather than partially applied, so a user
   never silently loses a service they believe is configured.
 - A `serviceCommand` is accepted only for a loopback URL. A non-loopback entry
@@ -92,6 +94,8 @@ editor, so late metadata cannot replace an editor while input is underway.
 - Without a key, requests that need some credential carry the literal `dummy`,
   which a local server that checks nothing ignores. CodexOSS then sends no
   credential.
+- Whether a service has a key is decided by its configuration, not by the text
+  sent: a key that happens to read `dummy` is protected like any other.
 - A key never appears in a process's arguments or in YA's log. Codex receives
   it in `CODEX_GATEWAY_API_KEY`, named by a `model_providers.<key>.env_key`
   override. Claude Code receives its transport settings over stdin rather than
@@ -102,9 +106,20 @@ editor, so late metadata cannot replace an editor while input is underway.
 - Codex takes no overrides for its built-in Ollama and LM Studio providers. A
   thread created with one cannot resume on a service that has a key, and YA
   refuses before launching it.
-- The key belongs to the address it was entered for. An older client that
-  changes `claudeGatewayUrl` moves the default entry to another server, so that
-  edit drops the key.
+- An endpoint can repeat the key in an error. YA replaces it with `[REDACTED]`
+  in Codex's stderr, refused requests and turn errors before logging them or
+  showing them in the session, and withholds it from Claude Code's diagnostics.
+  Model output is not altered. Codex saves the endpoint's response as it came in
+  its own session file, so YA also replaces every currently configured key when
+  it reads a turn's error back; the file itself still holds it.
+- The key belongs to the address it was entered for. When an entry's URL
+  changes to another address, the editor withholds the key from saves and effort
+  detection while the URL is being typed and removes it when the field is left;
+  another spelling of the same address keeps it, as does a key typed after the
+  change. An older client that changes `claudeGatewayUrl` moves the default
+  entry to another server, so that edit drops the key.
+- The key field shows exactly what is typed. Surrounding spaces are removed when
+  it is left or saved.
 - `GET /api/settings` returns keys to the superuser, whose editor shows them in
   a password field under **More settings**. Limited users receive no part of the
   services list. The field appears only when the server advertises
@@ -305,7 +320,9 @@ editor, so late metadata cannot replace an editor while input is underway.
   stays pointed at endpoints the server already talks to. The requested URL is
   normalized the way a stored service URL is before that comparison, so the
   configured endpoint is recognized however the address was typed — a trailing
-  slash or an explicitly spelled default port names the same service. It asks
+  slash or an explicitly spelled default port names the same service. No effort
+  probe follows a redirect, which would lead past that check; a redirecting
+  endpoint counts as one that did not answer. It asks
   with the `apiKey` the request states, such as one not saved yet, and otherwise
   with the key configured for that address. The answer is written
   into the draft entry's level checkboxes for review rather than applied
@@ -354,7 +371,11 @@ editor, so late metadata cannot replace an editor while input is underway.
   serves neither route gives `counted: false`, never an estimate.
 - A route an endpoint does not serve is left alone for 30 minutes, or until the
   services list changes. That is remembered per model, since vLLM also answers
-  404 for a model it does not have. A refusal or an outage is not remembered.
+  404 for a model it does not have, and per API key, so one entry's answer does
+  not stand for another at the same address. A refusal or an outage is not
+  remembered.
+- A redirect is refused rather than followed, so a prompt reaches only the
+  configured address.
 - Turns never count tokens. The context display uses the usage each provider
   reports, which is already exact for a finished turn, so a count before each
   turn would add a request and its latency without improving it. No client
@@ -437,8 +458,12 @@ selectable from a plain terminal session.
   sessions and settings with it — rather than the registry alone (verified
   against installed Pi 0.85.1). The export therefore merges into the user's own
   file: every provider named `ya-<service id>` belongs to YA and is rewritten or
-  removed with the services list, every other key is preserved, and the file is
-  copied once to `models.json.ya-backup` before the first rewrite. pi accepts
+  removed with the services list, and every other key is preserved. What the user
+  wrote is copied once to `models.json.ya-backup` before YA rewrites it. That
+  copy never includes a `ya-` provider, which could hold a key long after its
+  service gave it up, and a registry holding nothing else is not copied. Exports
+  run one at a time, and a catalog refresh uses the settings current when it
+  writes, so it cannot restore a withdrawn key. pi accepts
   comments and trailing commas in that file; a registry YA cannot read, or
   cannot parse as plain JSON, is left alone rather than rewritten from a guess,
   with a logged warning when YA had providers to write or withdraw. That never
