@@ -20,6 +20,9 @@ test("searchable quality settings control browser resizing before upload", async
     displayName: "Claude",
     installed: true,
     authenticated: true,
+    // The toolbar offers Thinking until this row arrives, which makes the
+    // row's arrival observable below.
+    supportsThinkingToggle: false,
     models: [
       {
         id: "image-test",
@@ -106,6 +109,18 @@ test("searchable quality settings control browser resizing before upload", async
     return canvas.toDataURL("image/png").split(",")[1]!;
   });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
+  // The profile comes from the session's model and its provider row. A file
+  // attached before both load gets the fallback size instead
+  // (gaps/early-attachment-uses-fallback-image-size.md).
+  await expect(
+    page.getByRole("button", { name: "image-test", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Attach files", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Thinking: / })).toHaveCount(
+    0,
+  );
   await page
     .locator('input[type="file"]')
     .first()
