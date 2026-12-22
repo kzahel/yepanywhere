@@ -87,7 +87,22 @@ its runtime leases, verification, and cache-generation contract.
 
 ## Pi
 
-On 2026-12-15 Pi 1.10.0 (covering 1.9.x) passed the zero-token RPC
+On 2026-12-22 Pi 1.11.0 passed the zero-token RPC contract, the
+effort-retry and reader unit tests, and the pinned native scenarios (26).
+Against 1.10.0, `dist/modes/rpc` differs only in source maps and sessions
+stay format v3; the session manager adds only a private name cache, and
+`dist/cli.js` remains beside the bundle bin. The extension API adds
+optional `ToolDefinition.directCallError` and provider
+`getDefaultModelId`, which YA's command-only extension does not use.
+Upstream adds Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, and
+`models.json` decision and image models (`type: "classifier"` /
+`"image"`); `get_available_models` may now return those, and YA already
+keeps only chat models (`pi-controls.ts`, `type` absent or `chat`). The
+`read` tool's image result text now names the file, which YA displays
+verbatim. No adapter change. No 1.11.0 session file exists locally yet;
+existing sessions still validate with `validate-jsonl.ts --pi`.
+
+Previous refresh, 2026-12-15: Pi 1.10.0 (covering 1.9.x) passed the zero-token RPC
 contract, the effort-retry test and the pinned native scenarios (10).
 Against 1.8.0, `dist/modes/rpc` and the session manager are identical,
 sessions stay format v3, and `dist/cli.js` remains beside the bundle bin.
@@ -219,6 +234,11 @@ accumulators, and the 0.84.2 Windows zero-token probe completed successfully.
 Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
+
+Recheck, 2026-12-22: the installed CLI and npm `latest` are still
+0.179.0, so the protocol is unchanged. A no-turn `model/list` with hidden
+models returns the same 13 models (two hidden), GPT-6.3 Astra default at
+medium, every visible id already in `PREFERRED_MODEL_ORDER`.
 
 On 2026-12-19 the installed CLI and npm latest are 0.179.0. The
 regenerated subset adds a `gatewaySpendLimitExceeded` `codexErrorInfo`
