@@ -16,6 +16,27 @@ export const PI_EFFORT_RETRY_COMMAND = "yep-anywhere-effort-retry";
 /** `customType` of the session entry recording one refusal. */
 export const PI_EFFORT_RETRY_ENTRY_TYPE = "yep-anywhere.effort-retry";
 
+/**
+ * ID prefix of a notice for a refusal the session file does not record, since
+ * the refused turn could not be set aside. Only the live stream ever shows it.
+ */
+const UNSAVED_NOTICE_PREFIX = "pi-effort-retry-unsaved-";
+
+/** Live ID of a refusal notice, from its session entry's ID when known. */
+export function piEffortRetryNoticeId(
+  recorded: boolean,
+  entryId: string | undefined,
+): string {
+  return (
+    entryId ??
+    `${recorded ? "pi-effort-retry-" : UNSAVED_NOTICE_PREFIX}${Date.now()}`
+  );
+}
+
+export function isUnsavedPiEffortRetryNotice(id: string): boolean {
+  return id.startsWith(UNSAVED_NOTICE_PREFIX);
+}
+
 /** One refusal: the level refused, the level asked for next, and why. */
 export interface PiEffortRetryRecord {
   refusedLevel: string;

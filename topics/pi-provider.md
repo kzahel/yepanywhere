@@ -87,18 +87,30 @@ branch and is not shown. Limits and coverage are the shared
 While a managed Pi session runs, its live rows join the saved ones and each
 message appears once:
 
-- Replies, tool results, effort-retry notices and compactions share one id live
-  and saved, and pair by it.
+- Replies, tool results, recorded effort-retry notices and compactions share one
+  id live and saved, and pair by it.
 - A prompt does not: YA echoes it under its queue UUID and Pi saves it under a
-  node id. The saved row replaces an echo when it was saved at or after the echo
-  and holds the echo's text, as its own text or as one paragraph of an
-  interrupted steer joined to the next prompt. Each saved copy replaces one
-  echo, so a repeated prompt still shows twice. An echo starting with `/` can
-  also pair with a later saved prompt no other echo claimed, because Pi saves a
-  template or skill expanded. A steer Pi has not taken yet stays visible.
+  node id. A saved prompt replaces an echo sent before it was saved when it
+  holds the echo's text, as its own text or as one paragraph of an interrupted
+  steer joined to the next prompt. An image-only echo pairs by its images, or
+  by Pi's note that it resized, converted or left one out. Echoes pair oldest
+  first and each saved copy replaces one, so a repeated prompt still shows
+  twice. An echo starting with `/` can also pair with a later saved prompt no
+  other echo claimed, because Pi saves a template or skill expanded.
+- A prompt or steer Pi has not taken yet stays visible after everything saved,
+  but before any compaction that followed it. Other unsaved rows show where they
+  happened. A row from before the requested window is left out with the saved
+  rows around it.
 - Once Pi settles its file is authoritative: live replies and results it does
-  not list are dropped, as are echoes older than its newest prompt. A newer
-  echo has not reached the file and stays, as do YA's own notices.
+  not list are dropped, as are echoes older than a saved prompt that no earlier
+  echo accounts for. YA's own notices stay, as does the effort-retry notice for
+  a refused turn Pi could not set aside, which only the live stream holds.
+
+One pairing stays a guess: if a prompt's echo has left the replay window, its
+saved copy can hide a later identical prompt sent before Pi saved the first.
+While a turn runs, a reply that was already on its way when a steer arrived
+[shows under the steer](../gaps/v0-live-rows-keep-arrival-order.md), as with
+every provider, until the turn settles.
 
 This pairing only hides duplicates; it is not a durable turn identity, which
 remains [open](../gaps/provider-user-turn-durable-identity.md). A change to the

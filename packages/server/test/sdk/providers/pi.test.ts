@@ -14,7 +14,10 @@ import type { Process } from "../../../src/supervisor/Process.js";
 import type { ProcessEvent } from "../../../src/supervisor/types.js";
 import { transcriptMessages } from "../../sessions/provider-session-fixtures.js";
 import { MessageQueue } from "../../../src/sdk/messageQueue.js";
-import { PI_EFFORT_RETRY_COMMAND } from "../../../src/sdk/providers/pi-effort-retry.js";
+import {
+  isUnsavedPiEffortRetryNotice,
+  PI_EFFORT_RETRY_COMMAND,
+} from "../../../src/sdk/providers/pi-effort-retry.js";
 import {
   attachJsonlLineReader,
   PiRpcClient,
@@ -400,6 +403,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "result",
     ]);
     expect(textOf(shown[2])).toContain("retried at **medium**");
+    expect(isUnsavedPiEffortRetryNotice(String(shown[2]?.uuid))).toBe(false);
     expect(textOf(shown[3])).toBe("pong");
     expect(yielded.at(-1)).not.toHaveProperty("error");
   });
@@ -415,7 +419,10 @@ describe("PiProvider turn refused over its thinking level", () => {
       "get_state",
       "get_session_stats",
     ]);
-    expect(textOf(yielded.at(-2))).toContain("Later turns ask for **medium**");
+    const notice = yielded.at(-2);
+    expect(textOf(notice)).toContain("Later turns ask for **medium**");
+    // The session file has no record of it, so readers must keep this row.
+    expect(isUnsavedPiEffortRetryNotice(String(notice?.uuid))).toBe(true);
     expect(yielded.at(-1)).toMatchObject({
       type: "result",
       error: VLLM_REFUSAL,

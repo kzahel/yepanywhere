@@ -16,7 +16,7 @@ import {
   type ConversationInput,
 } from "./conversation-projection.js";
 import type { OpenConversationSource } from "./conversation-subscriptions.js";
-import { replacedBySettledPiFile, savedPiEchoIds } from "./pi-live-handoff.js";
+import { mergePiLiveRows, replacedBySettledPiFile } from "./pi-live-handoff.js";
 
 export interface ConversationSourceDependencies {
   resolve(
@@ -58,6 +58,13 @@ export interface ConversationSourceDependencies {
   ) => Promise<string | null>;
 }
 
+const piWindow = ({ messages, sourceCoverage }: ConversationInput) => ({
+  messages,
+  prefixOmitted:
+    sourceCoverage.earlierOutsideScope === "yes" ||
+    sourceCoverage.earlierInScope === true,
+});
+
 /** One observed source per session, shared by the subscription owner. */
 export function createConversationSource(
   deps: ConversationSourceDependencies,
@@ -97,6 +104,8 @@ export function createConversationSource(
     // attaching joins its rows after the log the baseline already holds.
     let ownerChanged = false;
     let ownerToken = 0;
+    const liveMessages = () =>
+      new Map([...live].map(([id, entry]) => [id, entry.message]));
     const drop = () => {
       failed = true;
       dirty = true;
@@ -323,12 +332,15 @@ export function createConversationSource(
           }
           dirty = observedRevision !== durableRevision;
           if (row.catalogFamily === "pi" && settledAtReadStart && !dirty) {
-            const replaced = replacedBySettledPiFile(result.messages);
-            for (const [id, entry] of liveAtReadStart)
-              if (live.get(id) === entry && replaced(entry.message)) {
-                liveBytes -= entry.bytes;
-                live.delete(id);
-              }
+            for (const id of replacedBySettledPiFile(
+              piWindow(result),
+              liveMessages(),
+            )) {
+              const entry = live.get(id)!;
+              if (entry !== liveAtReadStart.get(id)) continue;
+              liveBytes -= entry.bytes;
+              live.delete(id);
+            }
           }
           if (row.catalogFamily === "antigravity") {
             // Committed against the split this read returned: a row the
@@ -391,20 +403,18 @@ export function createConversationSource(
           },
         };
         const known = new Set(durable.messages.map(getMessageId));
-        if (row?.catalogFamily === "pi")
-          for (const id of savedPiEchoIds(
-            durable.messages,
-            [...live.values()].map((entry) => entry.message),
-          ))
-            known.add(id);
-        const messages = [
-          ...durable.messages.map(
-            (message) => live.get(getMessageId(message))?.message ?? message,
-          ),
-          ...[...live.entries()]
-            .filter(([id]) => !known.has(id))
-            .map(([, value]) => value.message),
-        ];
+        const messages =
+          row?.catalogFamily === "pi"
+            ? mergePiLiveRows(piWindow(durable), liveMessages())
+            : [
+                ...durable.messages.map(
+                  (message) =>
+                    live.get(getMessageId(message))?.message ?? message,
+                ),
+                ...[...live.entries()]
+                  .filter(([id]) => !known.has(id))
+                  .map(([, value]) => value.message),
+              ];
         const state = process?.state;
         const waiting = state?.type === "waiting-input";
         const background =

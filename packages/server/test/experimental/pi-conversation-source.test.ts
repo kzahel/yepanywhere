@@ -83,6 +83,10 @@ const echo = (uuid: string, second: number, content: unknown): Live => ({
   timestamp: at(second),
   message: { role: "user", content },
 });
+const image = (data: string) => ({
+  type: "image",
+  source: { type: "base64", media_type: "image/png", data },
+});
 const reply = (uuid: string, second: number, value: string): Live => ({
   type: "assistant",
   uuid,
@@ -179,6 +183,10 @@ const shown = (view: ApiConversation) =>
         )
         .join(" | ")}`,
   );
+
+/** Without the empty reply a working turn shows until its first output. */
+const said = (view: ApiConversation) =>
+  shown(view).filter((line) => line !== "agent: [0 tools, 0 failed]");
 
 /** Holds the shared source open once it has published its first read. */
 const observe = () =>
@@ -303,14 +311,13 @@ it("keeps the newest Pi prose when its history exceeds the projection bytes", as
 it("shows each Pi prompt once, mid-turn and settled, whichever ID it has", async () => {
   await appendFile(
     path,
-    [
-      user("u1", 1, "continue"),
-      assistant("a1", 2, [text("Step one")]),
-    ].join(""),
+    [user("u1", 1, "continue"), assistant("a1", 2, [text("Step one")])].join(
+      "",
+    ),
   );
   // The same words again: only its own saved copy may stand in for it.
   proc = owner("in-turn", [
-    echo("queue-1", 1, "continue"),
+    echo("queue-1", 0, "continue"),
     reply("ya-a1", 2, "Step one"),
     echo("queue-2", 10, "continue"),
   ]);
@@ -409,6 +416,138 @@ it("hands one followed Pi conversation from live rows to its settled file", asyn
   } finally {
     release();
   }
+});
+
+it("never shows a prompt from before a compaction after it", async () => {
+  await appendFile(
+    path,
+    user("u1", 2, "Before") +
+      assistant("a1", 3, [text("Answered")]) +
+      node("compaction", "c1", 6, {
+        summary: "SUMMARY",
+        firstKeptEntryId: "a1",
+        tokensBefore: 1000,
+      }),
+  );
+  const history = [
+    echo("queue-1", 1, "Before"),
+    reply("ya-a1", 3, "Answered"),
+    // Set aside by an interrupt: Pi gets it with the next prompt.
+    echo("queue-2", 4, "Held steer"),
+  ];
+  for (const state of ["idle", "in-turn"]) {
+    proc = owner(state, history);
+    const tail = await read(sessionId, { tailCompactions: "1" });
+    expect(said(tail)).toEqual([]);
+    expect(tail.coverage.earlierOutsideScope).toBe("yes");
+    expect(said(await read(sessionId, {}))).toEqual([
+      "user: Before",
+      "agent: Answered",
+      "user: Held steer",
+    ]);
+  }
+  history.push(echo("queue-3", 7, "Before"));
+  await appendFile(path, user("u2", 8, "Held steer\n\nBefore"));
+  expect(said(await read(sessionId, { tailCompactions: "1" }))).toEqual([
+    "user: Held steer\n\nBefore",
+  ]);
+  expect(said(await read(sessionId, {}))).toEqual([
+    "user: Before",
+    "agent: Answered",
+    "user: Held steer\n\nBefore",
+  ]);
+});
+
+it("keeps a refusal notice only the live stream holds, beside its prompt", async () => {
+  await appendFile(path, user("u1", 2, "Think hard"));
+  proc = owner("idle", [
+    echo("queue-1", 1, "Think hard"),
+    reply("ya-dropped", 3, "Stale"),
+    // Recorded in the file, but Pi did not say under which ID.
+    reply("pi-effort-retry-3000", 3, "Sent again"),
+    reply("pi-effort-retry-unsaved-4000", 4, "Not sent again"),
+  ]);
+  const release = await observe();
+  try {
+    expect(shown(await read(sessionId, {}))).toEqual([
+      "user: Think hard",
+      "agent: Not sent again",
+    ]);
+    proc.say(echo("queue-2", 5, "Next"));
+    await appendFile(
+      path,
+      user("u2", 6, "Next") + assistant("a2", 7, [text("Answer")]),
+    );
+    changed();
+    expect(shown(await read(sessionId, {}))).toEqual([
+      "user: Think hard",
+      "agent: Not sent again",
+      "user: Next",
+      "agent: Answer",
+    ]);
+  } finally {
+    release();
+  }
+});
+
+it("keeps a waiting prompt that an older saved prompt resembles", async () => {
+  await appendFile(
+    path,
+    user("u1", 3, "continue") + assistant("a1", 4, [text("Step one")]),
+  );
+  // Its own echo has left the replay window.
+  proc = owner("in-turn", [echo("queue-2", 3, "continue")]);
+  expect(said(await read(sessionId, {})).at(-1)).toBe("user: continue");
+
+  // Sent while Pi was still starting, so before the first prompt was saved.
+  proc = owner("idle", [
+    echo("queue-1", 1, "continue"),
+    echo("queue-2", 2, "continue"),
+    echo("queue-3", 2, "Something else"),
+  ]);
+  expect(said(await read(sessionId, {}))).toEqual([
+    "user: continue",
+    "agent: Step one",
+    "user: continue",
+    "user: Something else",
+  ]);
+});
+
+it("shows an image-only steer once when Pi saves it with the next prompt", async () => {
+  const saved = (data: string) => ({
+    type: "image",
+    data,
+    mimeType: "image/png",
+  });
+  await appendFile(
+    path,
+    user("u1", 2, [text("Look"), saved("QUFB")]) +
+      user("u2", 7, [text("carry on"), saved("QkJC"), saved("Q0ND")]),
+  );
+  proc = owner("in-turn", [
+    echo("queue-1", 1, [text("Look"), image("QUFB")]),
+    echo("queue-2", 3, [text(""), image("QkJC")]),
+    echo("queue-3", 4, [text(""), image("RERE")]),
+    echo("queue-4", 6, [text("carry on"), image("Q0ND")]),
+  ]);
+  // Only the steer whose image Pi has not saved is still waiting.
+  const prompts = async () =>
+    (await read(sessionId, {})).messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.id);
+  expect(await prompts()).toEqual(["u1", "u2", "queue-3"]);
+
+  // Pi resizes large images and says so in the text, so their bytes differ.
+  const note = "[Image: original 4000x4000, displayed at 2000x2000.]";
+  await appendFile(
+    path,
+    user("u3", 9, [text(`more\n\n${note}`), saved("RQ==")]),
+  );
+  proc = owner("in-turn", [
+    echo("queue-3", 4, [text(""), image("RERE")]),
+    echo("queue-5", 8, "more"),
+  ]);
+  expect(await prompts()).toEqual(["u1", "u2", "u3"]);
 });
 
 it("wakes a follow when another program appends to a cold Pi file", async () => {

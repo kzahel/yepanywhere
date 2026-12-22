@@ -167,6 +167,9 @@ describe.skipIf(!providers.includes("pi"))("native Pi through v0", () => {
     await expect
       .poll(() => receipts.get(compact)?.completion)
       .toBe("compacted");
+    // The first turn is still in YA's replay, but belongs before the boundary.
+    expect(roles(await conversation("?tailCompactions=1"))).toEqual([]);
+    expect(roles(await conversation())).toEqual(["user", "agent"]);
     await input("pi-prompt-0001", { type: "prompt", text: "AFTER_COMPACT" });
     (await f.model.next()).finish("PI_V0_AFTER");
     await f.output("PI_V0_AFTER");

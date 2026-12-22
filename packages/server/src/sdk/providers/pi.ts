@@ -57,6 +57,7 @@ import {
   PI_EFFORT_RETRY_COMMAND,
   PI_EFFORT_RETRY_ENTRY_TYPE,
   type PiEffortRetryRecord,
+  piEffortRetryNoticeId,
   piEffortRetryNoticeText,
   yepAnywherePiExtensionPath,
 } from "./pi-effort-retry.js";
@@ -1314,7 +1315,7 @@ export class PiProvider implements AgentProvider {
     return {
       type: "assistant",
       session_id: sessionId,
-      uuid: entryId ?? `pi-effort-retry-${Date.now()}`,
+      uuid: piEffortRetryNoticeId(resent, entryId),
       message: {
         role: "assistant",
         content: piEffortRetryNoticeText(record, resent),
