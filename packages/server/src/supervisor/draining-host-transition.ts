@@ -14,6 +14,7 @@ import {
   getActiveProviderHostId,
   getSessionProviderHostId,
   isSessionOnDrainingProviderHost,
+  verifyCrossHostLaunchOwnership,
 } from "../sdk/providers/provider-host-pool.js";
 import { ProviderMemoryBudget } from "../sdk/providers/provider-memory-budget.mjs";
 import { getProviderHostStatus } from "../sdk/providers/provider-runtime-host.js";
@@ -254,12 +255,15 @@ export class DrainingHostTransition {
       return { skipped: "saved creation is not settled" };
     if (!this.hasWorkerCapacity())
       return { skipped: "no worker capacity for a relaunch" };
+    const target = getActiveProviderHostId();
+    if (!target) return { skipped: "no active provider host" };
     const [folder, installed, hasSource, status] = await Promise.all([
       stat(projectPath),
       provider.isInstalled(),
       this.hasExactNativeSource(process.sessionId, projectPath, provider),
       getProviderHostStatus(),
       this.assertRouterReady(process),
+      verifyCrossHostLaunchOwnership(target),
     ]);
     if (!folder.isDirectory())
       return { skipped: "project folder is unavailable" };

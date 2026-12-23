@@ -1076,15 +1076,27 @@ runtime directory named `r-` and eight hex digits of its import digest.
 Concurrent rollovers to the same source share one host. Rules that hold
 throughout:
 
-- At most two hosts have workers or other work. When two outdated ones do, no
-  third starts. The newer becomes active, and status reports
-  `deferredReason: "at-host-limit"`.
+- Two outdated hosts with provider work block a third start. Workers
+  (including closing workers), launches and turns count on every host.
+  Retained groups and project services count only on rolling hosts because
+  the wrapper keeps those resources on the base for its entire lifetime.
+  At the limit the newer host stays active and status reports
+  `deferredReason: "at-host-limit"`. An empty active host also stays
+  available until a replacement registers.
 - A session has at most one worker across all hosts. A launch is refused while
   another host has, or might still have, a live or closing worker for it.
-- A server that cannot verify every host's ownership refuses launches instead
-  of guessing.
+- Legacy hosts can hide unbound or closing workers from their runtime list.
+  If the list length disagrees with the runtime count, the server retries
+  both reads twice, 100 ms apart. A persistent mismatch defers rollover
+  with `hidden-runtime-ownership` and blocks launches on another host.
+- After a failed discovery or lost registration, the next launch, submission
+  lookup or session turn rechecks the base and rolling slots without spawning
+  a host. Concurrent requests share a check. Failed checks keep new launches
+  fenced and allow another attempt after two seconds. A healthy check
+  restores routing without a manual rollover.
 - Each host is reattached independently after a reload, so one slow host does
-  not use up another's attach deadline.
+  not use up another's attach deadline. Base registration, status and list
+  requests have 15 seconds to accommodate server startup stalls.
 - Shared project apps and retained process groups, such as Claude Gateway
   services, stay on the base host in every state. They must outlive any
   rolling host.
@@ -1128,6 +1140,8 @@ stopped:
 - The active host answers, is not retiring, and supports what a relaunch
   needs. A worker slot will be free, and memory admission would accept the
   launch without counting what stopping the worker frees.
+- Before stopping the worker, the server can verify runtime ownership on
+  every other host using the same check as a cold launch.
 
 These also stay on the running worker: slash commands, compact-first resumes,
 and session wakes, which carry no launch settings to relaunch with. Only a new

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -7,6 +8,8 @@ import { getModuleEnv } from "../../yaModuleEnv.js";
 import type { ServerSettingsService } from "../../services/ServerSettingsService.js";
 import {
   getProviderHostPoolState,
+  HiddenRuntimeOwnershipError,
+  isDiscoveryUncertain,
   MAX_CONCURRENT_PROVIDER_HOSTS,
   poolEpoch,
   readHostStatus,
@@ -17,6 +20,8 @@ import {
   setAutoRollover,
   setDiscoveryUncertain,
   setRolloverReason,
+  setUncertainRecovery,
+  verifyCrossHostLaunchOwnership,
   type HostDescriptor,
   type HostStatus,
   type ProviderHostHandle,
@@ -62,6 +67,7 @@ interface Context {
   generation: string;
   discovery: Discovery;
   source: () => Source;
+  refreshing?: Promise<Source>;
 }
 
 let context: Context | undefined;
@@ -133,6 +139,9 @@ async function discover(ctx: Context) {
   );
   const failure = results.find((r) => r.status === "rejected");
   if (failure) throw failure.reason;
+  return results.flatMap((r) =>
+    r.status === "fulfilled" && r.value ? [r.value] : [],
+  );
 }
 
 // The source-checkout scripts are deliberately absent from installed bundles.
@@ -175,6 +184,13 @@ export async function registerProviderHosts(
     const ctx = await loadContext(environment, projectRoot, epoch);
     if (!current(ctx)) return;
     context = ctx;
+    setUncertainRecovery(async () => {
+      await refresh(ctx, base);
+      if (!current(ctx) || isDiscoveryUncertain()) return;
+      selectActiveHost(elect());
+      if (getProviderHostPoolState().deferredReason === unavailable)
+        setRolloverReason();
+    });
     try {
       const descriptor = ctx.discovery.readProviderHostDescriptor({
         runtimeDir: ctx.baseDir,
@@ -215,9 +231,10 @@ function populated(host: ProviderHostHandle) {
       s.activeLaunchCount ||
       host.launches ||
       s.activeSessionTurnCount ||
-      s.retainedGroupCount ||
-      s.retainedProcessGroupCount ||
-      s.projectServiceWorker
+      (host.id !== "base" &&
+        (s.retainedGroupCount ||
+          s.retainedProcessGroupCount ||
+          s.projectServiceWorker))
     )
   );
 }
@@ -226,10 +243,17 @@ export function rollingHostEnvironment(paths: Paths, baseDir: string) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
     if (
-      /^(YEP_DEV_WRAPPER_|YEP_DEV_INSTANCE_|npm_|PNPM_|YEP_PROVIDER_RUNTIME_)/i.test(
+      /^npm_/.test(key) ||
+      /^(YEP_DEV_WRAPPER_|YEP_DEV_INSTANCE_|PNPM_|YEP_PROVIDER_RUNTIME_)/i.test(
         key,
       ) ||
-      ["YEP_SERVER_GENERATION", "YEP_DEV_BIND_KEY", "NODE_ENV"].includes(key)
+      [
+        "YEP_SERVER_GENERATION",
+        "YEP_DEV_BIND_KEY",
+        "NODE_ENV",
+        "NODE_PATH",
+        "INIT_CWD",
+      ].includes(key)
     )
       delete env[key];
   }
@@ -265,24 +289,31 @@ async function start(ctx: Context, paths: Paths) {
       env: rollingHostEnvironment(paths, ctx.baseDir),
     },
   );
-  let error: Error | undefined;
-  child.on("error", (e) => {
-    error = e;
-  });
+  const waiting = new AbortController();
+  const failed = once(child, "exit", { signal: waiting.signal }).then(
+    ([code, signal]) => {
+      throw new Error(
+        `Rolling host exited before registration (${signal ?? code})`,
+      );
+    },
+  );
   child.unref();
   const deadline = Date.now() + 10_000;
-  while (current(ctx) && Date.now() < deadline) {
-    if (error) throw error;
-    const host = await inspect(ctx, paths);
-    if (host && !host.status?.retired) {
-      // Files may have changed during startup. The descriptor records the
-      // graph the winner of host.lock actually loaded.
-      host.stale = false;
-      return host;
+  try {
+    while (current(ctx) && Date.now() < deadline) {
+      const host = await Promise.race([inspect(ctx, paths), failed]);
+      if (host && !host.status?.retired) {
+        // Files may have changed during startup. The descriptor records the
+        // graph the winner of host.lock actually loaded.
+        host.stale = false;
+        return host;
+      }
+      await Promise.race([delay(50), failed]);
     }
-    await delay(50);
+    throw new Error("Rolling host did not become ready");
+  } finally {
+    waiting.abort();
   }
-  throw new Error("Rolling host did not become ready");
 }
 
 async function retire(host: ProviderHostHandle) {
@@ -301,33 +332,74 @@ async function retire(host: ProviderHostHandle) {
   }
 }
 
-async function check(ctx: Context) {
-  const base = registeredHosts().find((h) => h.id === "base");
-  if (!base?.descriptor) return unavailable;
+// Recovery and rollover share the same probes. Only an explicit rollover
+// check may start or retire a host.
+function refresh(ctx: Context, base: ProviderHostHandle) {
+  ctx.refreshing ??= refreshHosts(ctx, base).finally(() => {
+    ctx.refreshing = undefined;
+  });
+  return ctx.refreshing;
+}
+
+async function refreshHosts(ctx: Context, base: ProviderHostHandle) {
   try {
-    await Promise.all([discover(ctx), readHostStatus(base)]);
+    if (!base.registered) await registerHost(base);
+    const [discovery, probe] = await Promise.allSettled([
+      discover(ctx),
+      readHostStatus(base),
+    ]);
+    if (discovery.status === "rejected") throw discovery.reason;
+    if (probe.status === "rejected") throw probe.reason;
+    const slots = discovery.value;
+    const status = probe.value;
+    if (!current(ctx)) throw new Error("Provider registration closed");
+    if (
+      !base.registered ||
+      status.shuttingDown ||
+      slots.some((h) => !h.registered) ||
+      registeredHosts().some((h) => h !== base && !slots.includes(h))
+    )
+      throw new Error("Provider hosts changed during discovery");
+    const expected = ctx.source();
+    for (const h of registeredHosts()) classify(h, expected);
+    setDiscoveryUncertain(false);
+    return expected;
   } catch (error) {
     if (current(ctx)) setDiscoveryUncertain(true);
     throw error;
   }
-  if (!current(ctx)) return unavailable;
-  setDiscoveryUncertain(false);
-  const expected = ctx.source();
+}
+
+async function check(ctx: Context) {
+  const base = registeredHosts().find((h) => h.id === "base");
+  if (!base?.descriptor) return unavailable;
+  const expected = await refresh(ctx, base);
+  if (!current(ctx) || isDiscoveryUncertain()) return unavailable;
   const hosts = registeredHosts();
-  for (const h of hosts) classify(h, expected);
   let chosen = elect();
+  const name = "r-" + expected.dependencySha256.slice(0, 8);
+  const target = chosen?.stale === false ? chosen.id : name;
+  if (
+    hosts.some(
+      (h) => h.id !== target && h.status?.closingRuntimeCount === undefined,
+    )
+  ) {
+    try {
+      await verifyCrossHostLaunchOwnership(target);
+    } catch (error) {
+      if (error instanceof HiddenRuntimeOwnershipError)
+        return "hidden-runtime-ownership";
+      throw error;
+    }
+    if (!current(ctx) || isDiscoveryUncertain()) return unavailable;
+  }
   if (chosen?.stale !== false) {
-    const name = "r-" + expected.dependencySha256.slice(0, 8);
     let paths: Paths;
     try {
       paths = ctx.discovery.resolveRollingSlotPaths(ctx.baseDir, name);
     } catch {
       return "socket-path-too-long";
     }
-    const empty = hosts.filter((h) => h !== base && !populated(h));
-    await Promise.all(empty.map(retire));
-    if (!current(ctx)) return unavailable;
-    chosen = elect();
     if (hosts.filter(populated).length >= MAX_CONCURRENT_PROVIDER_HOSTS) {
       selectActiveHost(chosen);
       await Promise.all(
@@ -337,11 +409,14 @@ async function check(ctx: Context) {
       );
       return "at-host-limit";
     }
-    if (hosts.some((h) => h.id === name && h.registered))
+    if (hosts.some((h) => h.id === name && h.registered)) {
+      selectActiveHost(elect());
       return "slot-occupied";
+    }
     chosen = await start(ctx, paths);
   }
-  if (!current(ctx) || !chosen.registered) return unavailable;
+  if (!current(ctx) || !chosen.registered || isDiscoveryUncertain())
+    return unavailable;
   selectActiveHost(chosen);
   await Promise.all(
     hosts.filter((h) => h !== base && h !== chosen).map(retire),

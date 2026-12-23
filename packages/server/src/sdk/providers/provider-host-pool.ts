@@ -1,4 +1,5 @@
 import { createConnection, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { getLogger } from "../../logging/logger.js";
 import { providerHostRequestError } from "./provider-memory-budget.mjs";
 import { warnOfHostWithoutAdmissionTiers } from "./provider-host-features.js";
@@ -64,7 +65,8 @@ export interface ProviderHostHandle extends RuntimeHostEnvironment {
 }
 
 // Registration owns handles. A runtime stays pinned through detach, worker
-// socket loss and failed teardown, until host-confirmed removal.
+// socket loss and failed teardown, until host-confirmed removal or loss
+// of the rolling registration. Rediscovery fences starts in the latter case.
 const hosts = new Map<string, ProviderHostHandle>();
 const owners = new Map<
   string,
@@ -94,12 +96,37 @@ let autoRollover = false;
 let deferredReason: string | undefined;
 let uncertain = false;
 let epoch = 0;
+let recover: (() => Promise<void>) | undefined;
+let recovering: Promise<void> | undefined;
+let retryAfter = 0;
+
+export function setUncertainRecovery(hook?: () => Promise<void>) {
+  recover = hook;
+  recovering = undefined;
+  retryAfter = 0;
+}
+
+function recoverDiscovery() {
+  if (recovering) return recovering;
+  if (!recover || Date.now() < retryAfter) return;
+  const attempt = recover()
+    .catch(() => {
+      // Keep the fence. A known submission can still be served by its owner.
+      if (recovering === attempt) retryAfter = Date.now() + 2_000;
+    })
+    .finally(() => {
+      if (recovering === attempt) recovering = undefined;
+    });
+  recovering = attempt;
+  return attempt;
+}
 
 export function poolEpoch() {
   return epoch;
 }
 export function setDiscoveryUncertain(value: boolean) {
   uncertain = value;
+  if (!value) retryAfter = 0;
 }
 export function isDiscoveryUncertain() {
   return uncertain;
@@ -195,12 +222,17 @@ export function getRuntimeHost(runtimeId: string) {
 export function activeProviderHost() {
   return requireHost(active);
 }
+// Startup scans can stall the server event loop for several seconds before
+// it processes an already delivered registration or reattach response.
+function probeTimeout(host: ProviderHostHandle, rollingMs: number) {
+  return host.id === "base" ? HOST_REQUEST_TIMEOUT_MS : rollingMs;
+}
 export function readHostStatus(host: ProviderHostHandle) {
   return requestHostOn<HostStatus>(
     host,
     "status",
     {},
-    { timeoutMs: 3500 },
+    { timeoutMs: probeTimeout(host, 3500) },
   ).then((status) => {
     host.status = status;
     return status;
@@ -317,10 +349,13 @@ export async function registerHost(environment: ProviderHostHandle) {
       clearTimeout(timeout);
       resolve(value);
     };
-    const timeout = setTimeout(() => {
-      socket.destroy();
-      finish(false);
-    }, 3500);
+    const timeout = setTimeout(
+      () => {
+        socket.destroy();
+        finish(false);
+      },
+      probeTimeout(environment, 3500),
+    );
     socket.on("connect", () => {
       socket.write(
         `${JSON.stringify({
@@ -355,7 +390,19 @@ export async function registerHost(environment: ProviderHostHandle) {
     });
     socket.on("error", () => finish(false));
     socket.on("close", () => {
-      if (environment.registered && !environment.status?.retired) {
+      if (environment.socket !== socket) return;
+      let lostOwners = false;
+      if (environment.id !== "base") {
+        for (const [id, owner] of owners) {
+          if (owner.host !== environment) continue;
+          lostOwners = true;
+          forgetOwner(id);
+        }
+      }
+      if (
+        environment.registered &&
+        (!environment.status?.retired || lostOwners)
+      ) {
         uncertain = true;
         deferredReason = "host-unavailable";
       }
@@ -388,6 +435,7 @@ export async function registerHost(environment: ProviderHostHandle) {
 
 export function closeProviderRuntimeHostRegistration() {
   epoch++;
+  setUncertainRecovery();
   for (const h of hosts.values()) {
     h.registered = false;
     h.socket?.destroy();
@@ -439,7 +487,7 @@ async function readList(host: ProviderHostHandle, op: "list" | "inventory") {
     host,
     op,
     {},
-    { timeoutMs: 4000 },
+    { timeoutMs: probeTimeout(host, 4000) },
   );
   return rows.map((row) => annotate(host, row));
 }
@@ -460,32 +508,47 @@ export async function listRuntimes(
   return rows;
 }
 
-// Protocol 3 list hides closing and unbound workers. On a legacy host
-// a count mismatch cannot prove that a cold start would be unique.
+export class HiddenRuntimeOwnershipError extends Error {
+  constructor() {
+    super("Cannot verify hidden provider runtime ownership");
+  }
+}
+
+// Legacy list hides closing and unbound workers. Resample both sides of
+// a mismatch because a worker can also leave between the two requests.
+async function ownershipSnapshot(host: ProviderHostHandle) {
+  for (let attempt = 0; ; attempt++) {
+    const status = await readHostStatus(host);
+    const full = status.features?.includes("runtime-ownership");
+    const rows = await requestHostOn<Ownership[]>(
+      host,
+      full ? "runtimeOwnership" : "list",
+      {},
+      { timeoutMs: probeTimeout(host, 4000) },
+    );
+    if (full || status.runtimeCount === rows.length) return rows;
+    if (attempt === 2) throw new HiddenRuntimeOwnershipError();
+    await delay(100);
+  }
+}
+
 async function ownership(host: ProviderHostHandle): Promise<Ownership[]> {
   const known = new Set(
     [...owners].filter(([, owner]) => owner.host === host).map(([id]) => id),
   );
-  const status = await readHostStatus(host);
-  let rows: Ownership[];
-  if (status.features?.includes("runtime-ownership")) {
-    rows = await requestHostOn<Ownership[]>(
-      host,
-      "runtimeOwnership",
-      {},
-      { timeoutMs: 4000 },
-    );
-  } else {
-    rows = await readList(host, "list");
-    if (status.runtimeCount !== rows.length)
-      throw new Error("Cannot verify hidden provider runtime ownership");
-  }
+  const rows = await ownershipSnapshot(host);
+  requireHost(host);
   for (const row of rows) {
     known.delete(row.runtimeId);
     remember(host, row);
   }
   for (const id of known) forgetOwner(id);
   return rows;
+}
+
+export async function verifyCrossHostLaunchOwnership(targetHostId: string) {
+  const others = registeredHosts().filter((host) => host.id !== targetHostId);
+  return (await Promise.all(others.map(ownership))).flat();
 }
 
 // Worker channel closure is not teardown evidence. Reconcile disappearing
@@ -539,6 +602,7 @@ async function claim(payload: Record<string, unknown>) {
 // A concurrent promotion cannot turn an in-flight start into a second one.
 const launching = new Set<string>();
 async function launch(payload: Record<string, unknown>) {
+  if (uncertain) await recoverDiscovery();
   const host = activeProviderHost();
   const id =
     typeof payload.sessionId === "string" ? payload.sessionId : undefined;
@@ -548,8 +612,7 @@ async function launch(payload: Record<string, unknown>) {
   host.launches = (host.launches ?? 0) + 1;
   try {
     if (id) {
-      const others = registeredHosts().filter((h) => h !== host);
-      const rows = (await Promise.all(others.map(ownership))).flat();
+      const rows = await verifyCrossHostLaunchOwnership(host.id);
       if (
         rows.some((row) => row.sessionId === id) ||
         [...owners.values()].some((o) => o.host !== host && o.sessionId === id)
@@ -612,6 +675,7 @@ export async function broadcastRevocation(
 }
 
 export async function findSubmission(submissionId: string, interrupt = false) {
+  if (uncertain) await recoverDiscovery();
   const missing = Symbol("missing submission");
   try {
     return await Promise.any(
@@ -620,7 +684,7 @@ export async function findSubmission(submissionId: string, interrupt = false) {
           host,
           interrupt ? "interruptSessionTurn" : "sessionTurnStatus",
           { submissionId },
-          { timeoutMs: 4000 },
+          { timeoutMs: probeTimeout(host, 4000) },
         );
         if (!result || (interrupt && !result.status && !result.requested))
           throw missing;
@@ -636,6 +700,7 @@ export async function findSubmission(submissionId: string, interrupt = false) {
 }
 
 export async function sessionTurnHost(request: ProviderHostSessionTurnRequest) {
+  // findSubmission recovers discovery before querying the submission ledgers.
   const existing = await findSubmission(request.submissionId);
   if (existing) return existing.host;
   const { target } = request;
@@ -645,6 +710,7 @@ export async function sessionTurnHost(request: ProviderHostSessionTurnRequest) {
       rows: await ownership(host),
     })),
   );
+  if (uncertain) throw new Error("Provider submission ownership is uncertain");
   const matches = rows.filter(({ rows }) =>
     rows.some(
       (row) =>
