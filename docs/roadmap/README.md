@@ -17,11 +17,6 @@ the [Codex replay gap](../../gaps/trimmed-codex-replay-crosses-live-edge.md) and
 use on real sessions. Live-stream trimming and a message cap are not recommended;
 release priorities are unchanged.
 
-[Plan 208](../tactical/208-native-subagent-status-and-rendering.md) (started
-2026-12-23) makes native Claude, Codex and Antigravity subagents report one
-provider-backed name and status in the composer, Inbox, transcript and child
-page. It repairs shipped behavior and does not change release priorities.
-
 The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
 slice adds target-owned project uploads and reusable IDs for creation and
 follow-up prompts over local and protected peer routes.
