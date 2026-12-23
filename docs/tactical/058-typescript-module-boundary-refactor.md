@@ -5385,3 +5385,24 @@ Tier 1 verification: shared build, server TypeScript checking, focused Codex,
 Codex OSS and runtime-snapshot checks, exact-file Biome lint and staged diff
 review. The combined work also passes full workspace tests (7,561 server cases,
 97 existing skips). No scheduling or provider protocol moves occur in this slice.
+
+## 2026-12-23 — Session-detail source and window selection
+
+Move two blocks out of `session-detail-routes.ts` (1,490 lines, now 1,224)
+before the trimmed-window and hydration wiring of
+[plan 199](199-condensed-session-detail-feed.md), whose hydration route reads
+and cuts history the same way:
+
+- `loadProviderSession` with its `BoundSessionReads` ->
+  `routes/session-detail-source.ts` as `createProviderSessionLoader(deps,
+  storedIdentityFor)`. The function body is unchanged; the two captured
+  factory values are now parameters.
+- The pagination and window-boundary block of `readSessionDetail`, with
+  `DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS` and `DurableSessionOverlayMessage`
+  -> `routes/session-detail-window.ts` as `selectSessionDetailWindow`. The
+  block's locals became one request object; it returns the cut session,
+  `paginationInfo` and `overlayAnchor` it used to assign in place.
+
+No behavior, call order or timing position changes. Tier 1: server typecheck,
+exact-file lint and format, and the compact-tail, session, Codex-compact and
+public-share route tests. Tier 2 follows with the feature wiring.
