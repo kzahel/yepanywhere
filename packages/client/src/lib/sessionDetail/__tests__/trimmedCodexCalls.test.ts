@@ -164,7 +164,7 @@ describe("Codex calls whose live and saved IDs differ", () => {
       command(id, `/bin/zsh -lc '${long(end)}'`, `${end}-out`, from, 4);
     const [use, output] = live("exec-B", "B", 1);
     // The server also links the project paths it finds in a live command.
-    const block = (use.message?.content as ContentBlock[])[0]!;
+    const [block] = use.message!.content as [ContentBlock];
     block.input = {
       ...(block.input as object),
       _projectPathLinks: [{ path: "shared-0" }],
