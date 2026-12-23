@@ -1889,7 +1889,6 @@ describe("CodexProvider app-server lifecycle", () => {
             "probeLiveness",
             "publishAgentctlSessionId",
             "queue",
-            "retentionReadReconciles",
             "runProviderCommand",
             "setEffort",
             "setModel",

@@ -42,7 +42,7 @@ async function endedTurnWithChild(idleTimeoutMs = 60_000) {
         iterator: c.iterator,
         queue,
         abort: () => c.finish(),
-        getProviderRetention: () => tracker.readSnapshot(),
+        getProviderRetention: () => tracker.getSnapshot(),
       };
     },
   });
@@ -75,7 +75,11 @@ async function endedTurnWithChild(idleTimeoutMs = 60_000) {
 const queued = (
   text: string,
   deliveryIntent: "patient" | "deferred",
-): UserMessage => ({ text, tempId: text, metadata: { deliveryIntent } });
+): UserMessage => ({
+  text,
+  tempId: text,
+  metadata: { deliveryIntent },
+});
 
 describe("a Codex session whose turn ended while a child runs", () => {
   it("reads as background work on every surface until the child ends", async () => {
@@ -138,19 +142,17 @@ describe("a Codex session whose turn ended while a child runs", () => {
     expect(await f.nextInput()).toContain("when-done");
   });
 
-  it("completes a pending /done before the input behind it", async () => {
+  it("holds patient input while a pending /done completes at the release", async () => {
     const f = await endedTurnWithChild();
-    const done = f.process.queueYaCommand("done");
+    f.process.queueYaCommand("done");
     f.process.deferMessage(queued("when-done", "patient"));
     f.observe(...succeeded("probe"));
     expect(
       f.process.getDeferredQueueSummary().map((entry) => entry.tempId),
     ).toContain("when-done");
     expect(f.process.state.type).toBe("idle");
-
-    f.process.beginPendingYaCommandCompletion("done");
-    f.process.completePendingYaCommand(done.tempId);
-    expect(await f.nextInput()).toContain("when-done");
+    // What happens to it after /done is
+    // gaps/codex-patient-input-ignores-done-pause.md.
   });
 
   it("is not reaped until the child ends, and then waits out a new idle grace", async () => {

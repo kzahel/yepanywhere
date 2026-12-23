@@ -279,7 +279,7 @@ const promptInput = z
       .enum(["deferred", "patient", "steer"])
       .default("deferred")
       .describe(
-        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits for verified idle plus a short quiet interval, and survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. An idle session receives deferred and steer input at once.",
+        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
       ),
   })
   .strict();

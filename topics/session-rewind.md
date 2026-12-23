@@ -350,13 +350,15 @@ if `m < M` the next iteration starts, else the loop completes.
 
 **Background tasks hold the boundary.** While Claude reports a background
 task still running (a backgrounded command or agent; session crons do not
-count, since they last as long as the process), the session is busy for
-the loop: no countdown runs and no rewind happens. The rewind would stop
-the process and kill the task, and the task's completion notification
-would start a turn the agent needs to see. Once no task remains, the
-window counts from the last progress as usual. The hold is bounded: after
-30 minutes of waiting on background tasks alone (a task that never exits,
-such as a dev server) the boundary proceeds and the rewind stops them.
+count, since they last as long as the process), or a Codex subagent still
+runs (background terminals do not count), the session is busy for the loop:
+no countdown runs and no rewind happens. The rewind would stop the process
+and kill the task or child, and a Claude task's completion notification
+would start a turn the agent needs to see. Once none remains, the window
+counts from the last progress as usual. The hold is bounded: after 30
+minutes of waiting on background work alone (a task that never exits, such
+as a dev server, or a Codex child that is still working) the boundary
+proceeds and the rewind stops it, in patient mode too.
 
 **Why inactivity, not turn counting.** A strict "one assistant turn plus its
 blocking question and answer" boundary requires YA to classify every user

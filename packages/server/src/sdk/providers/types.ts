@@ -546,11 +546,11 @@ export interface AgentSession {
   getProviderRetention?: ProviderRetentionRead;
   /**
    * Reading retention also checks the provider's native settlement evidence
-   * and reports a change through `onProviderRetentionChange` (Antigravity;
-   * Codex only while it retains). A hosted proxy, which answers reads from
-   * its copy, asks its worker to read too.
+   * and reports a change through `onProviderRetentionChange` (Antigravity).
+   * A hosted proxy, which answers reads from its copy, asks its worker to
+   * read too.
    */
-  retentionReadReconciles?: boolean | "while-retained";
+  retentionReadReconciles?: boolean;
   /** No-viewer period retained by a reload-safe runtime owner. */
   getRuntimeUnviewedSince?: () => Date | undefined;
   /**

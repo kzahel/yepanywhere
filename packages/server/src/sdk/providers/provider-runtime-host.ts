@@ -86,7 +86,7 @@ const WORKER_PROTOCOL_VERSION = 1;
 const RUNTIME_OWNER_LOSS_GRACE_MS = 31_000;
 
 interface WorkerCapabilities {
-  retentionReadReconciles?: boolean | "while-retained";
+  retentionReadReconciles?: boolean;
   queueHold?: boolean;
   consumerIdle?: boolean;
   steerConsumptionReported?: boolean;
@@ -1576,12 +1576,10 @@ class HostedAgentSession {
         : {}),
       ...(capabilities.getProviderRetention
         ? {
-            getProviderRetention: (read) =>
-              this.nativeOwner.readRetention(
-                capabilities.retentionReadReconciles,
-                this.providerRetention,
-                read,
-              ),
+            getProviderRetention: (read) => {
+              this.nativeOwner.readRetention(capabilities, read);
+              return this.providerRetention;
+            },
           }
         : {}),
       ...(this.runtime.lifecycleCapabilities?.viewerPresence

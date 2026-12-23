@@ -3,6 +3,7 @@ import {
   type ProviderWorkItem,
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionSnapshot } from "../types.js";
+import { withCodexTimeout } from "./codex-session-state.js";
 import {
   CodexSubagentWork,
   optionalString,
@@ -50,7 +51,7 @@ export class CodexProviderWorkTracker {
 
   constructor(
     private readonly onChange: () => void,
-    /** Sends an app-server request; null while the thread is not ready. */
+    /** Sends an app-server request; no answer while the thread is not ready. */
     private readonly request: (
       method: string,
       params: Record<string, unknown>,
@@ -84,12 +85,6 @@ export class CodexProviderWorkTracker {
     };
   }
 
-  /** The snapshot for a retention read, which also rechecks quiet children. */
-  readSnapshot(): ProviderRetentionSnapshot {
-    this.subagents.reconcileIfDue();
-    return this.getSnapshot();
-  }
-
   /** A new app-server process: the previous one's work died with it. */
   reset(): void {
     this.reconcileGeneration++;
@@ -106,6 +101,14 @@ export class CodexProviderWorkTracker {
     this.subagents.clear();
     this.waits.clear();
     this.changed();
+  }
+
+  /**
+   * The session ended. Its last snapshot stands: a release here would hand
+   * held input to a process that is going away.
+   */
+  close(): void {
+    this.subagents.close();
   }
 
   observe(notification: NotificationLike, threadId: string): void {
@@ -160,6 +163,16 @@ export class CodexProviderWorkTracker {
       this.subagents.observeActivity(
         item,
         isoFromMs(params.startedAtMs) ?? this.now().toISOString(),
+        sessionThreadId,
+        threadId,
+      );
+    } else if (
+      method === "item/completed" &&
+      item.type === "collabAgentToolCall"
+    ) {
+      this.subagents.observeAgentToolCall(
+        item,
+        this.now().toISOString(),
         sessionThreadId,
         threadId,
       );
@@ -249,6 +262,7 @@ export class CodexProviderWorkTracker {
         item,
         this.now().toISOString(),
         threadId,
+        threadId,
       );
     }
     if (this.waits.delete(id) || this.terminals.delete(id)) this.changed();
@@ -267,10 +281,14 @@ export class CodexProviderWorkTracker {
     const knownAtRequest = new Set(this.terminals.keys());
     let response: unknown;
     try {
-      response = await this.request("thread/backgroundTerminals/list", {
-        threadId,
-        limit: PROVIDER_WORK_ITEM_LIMIT,
-      });
+      response = await withCodexTimeout(
+        this.request("thread/backgroundTerminals/list", {
+          threadId,
+          limit: PROVIDER_WORK_ITEM_LIMIT,
+        }),
+        5_000,
+        "Codex background terminal list",
+      );
     } catch {
       response = null;
     }

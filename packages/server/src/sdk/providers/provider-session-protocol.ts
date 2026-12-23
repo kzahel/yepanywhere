@@ -42,7 +42,7 @@ export interface ProviderSessionReadyMetadata {
     probeLiveness: boolean;
     getProviderActivity: boolean;
     getProviderRetention: boolean;
-    retentionReadReconciles?: boolean | "while-retained";
+    retentionReadReconciles?: boolean;
     refreshPromptCache: boolean;
     publishAgentctlSessionId: boolean;
     steer: boolean;

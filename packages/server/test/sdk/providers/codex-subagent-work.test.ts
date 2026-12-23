@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexProviderWorkTracker } from "../../../src/sdk/providers/codex-provider-work.js";
+import { SUBAGENT_CHECK_MS } from "../../../src/sdk/providers/codex-subagent-work.js";
 import {
   activity,
   failed,
@@ -14,8 +15,14 @@ import {
 
 type Frame = { method: string; params: Record<string, unknown> };
 
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-23T10:00:00.000Z") });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 function fixture() {
-  let now = Date.parse("2026-12-23T10:00:00.000Z");
   const onChange = vi.fn();
   /** What `thread/read` answers per thread; a function decides when. */
   const threads = new Map<string, () => Promise<unknown>>();
@@ -23,16 +30,11 @@ function fixture() {
     async (method: string, params: { threadId?: string }) =>
       method === "thread/read" ? await threads.get(params.threadId!)?.() : null,
   );
-  const tracker = new CodexProviderWorkTracker(
-    onChange,
-    request,
-    () => new Date(now),
-  );
+  const tracker = new CodexProviderWorkTracker(onChange, request);
   return {
     tracker,
     onChange,
     threads,
-    advance: (ms: number) => (now += ms),
     reads: () =>
       request.mock.calls.filter(([method]) => method === "thread/read").length,
     observe: (...frames: Frame[]) => {
@@ -44,6 +46,8 @@ function fixture() {
   };
 }
 const reads = (type: string) => async () => ({ thread: { status: { type } } });
+const answered = () => vi.advanceTimersByTimeAsync(0);
+const rootTurnEnds = turnCompleted(ROOT, "root-turn");
 
 describe("Codex subagent retention", () => {
   it("retains from launch, across the parent's turn end, until the child finishes", () => {
@@ -84,7 +88,14 @@ describe("Codex subagent retention", () => {
 
   it.each([
     ["a failure the parent never hears about", failed("child")],
-    ["an interrupt_agent call", activity("interrupted", "child")],
+    [
+      "an interrupt_agent call",
+      [
+        ...activity("interrupted", "child"),
+        status("child", "idle"),
+        turnCompleted("child", "child-turn-1", "interrupted"),
+      ],
+    ],
     [
       "an abort on the child's own thread",
       [turnCompleted("child", "child-turn-1", "interrupted")],
@@ -143,6 +154,24 @@ describe("Codex subagent retention", () => {
     expect(f.retained()).toBe(false);
   });
 
+  it.each([
+    ["completed", activity("completed", "child", { turn: "child-turn-1" })],
+    ["interrupted", activity("interrupted", "child")],
+  ])("keeps a restarted child through a stale %s activity", (_kind, stale) => {
+    const f = fixture();
+    f.observe(...spawned("child"));
+    f.observe(status("child", "idle"), turnCompleted("child", "child-turn-1"));
+    f.onChange.mockClear();
+    // Codex announces the new run before it names the run's turn.
+    f.observe(status("child", "active"), ...stale);
+    expect(f.retained()).toBe(true);
+    f.observe(turnStarted("child", "child-turn-2"), ...stale);
+    expect(f.retained()).toBe(true);
+    expect(f.onChange).toHaveBeenCalledOnce();
+    f.observe(...succeeded("child", "child-turn-2"));
+    expect(f.retained()).toBe(false);
+  });
+
   it("names a child that a resumed session restarts", () => {
     const f = fixture();
     f.observe(status("earlier", "idle"), status("earlier", "active"));
@@ -186,7 +215,30 @@ describe("Codex subagent retention", () => {
     expect(f.retained()).toBe(false);
     f.observe(status("v1-agent", "active"), call("sendInput"));
     expect(f.retained()).toBe(true);
+    // Its thread, not the call, reports the turn that closing it aborted.
     f.observe(call("closeAgent"));
+    expect(f.retained()).toBe(true);
+    f.observe(status("v1-agent", "idle"));
+    expect(f.retained()).toBe(false);
+  });
+
+  it("retains for a v1 agent's own agent", () => {
+    const f = fixture();
+    const spawn = (reporter: string, name: string) =>
+      item("completed", reporter, {
+        type: "collabAgentToolCall",
+        id: `spawn-${name}`,
+        tool: "spawnAgent",
+        status: "completed",
+        receiverThreadIds: [name],
+      });
+    f.observe(spawn("unrelated", "stranger"), spawn(ROOT, "v1-agent"));
+    f.observe(spawn("v1-agent", "v1-nested"), status("v1-nested", "active"));
+    f.observe(status("v1-agent", "active"), ...failed("v1-agent"));
+    expect(f.tracker.getSnapshot().backgroundWork).toMatchObject([
+      { id: "v1-nested", parentId: "v1-agent" },
+    ]);
+    f.observe(...failed("v1-nested"));
     expect(f.retained()).toBe(false);
   });
 
@@ -200,12 +252,12 @@ describe("Codex subagent retention", () => {
     expect(f.retained()).toBe(false);
     f.observe(...spawned("child"));
     answer({ thread: { status: { type: "idle" } } });
-    await Promise.resolve();
+    await answered();
     expect(f.retained()).toBe(true);
   });
 
-  describe("when the child's end was lost", () => {
-    it("releases at the parent's next turn boundary", async () => {
+  describe("when a notification was lost", () => {
+    it("releases ended children at the parent's next turn boundary", async () => {
       const f = fixture();
       f.observe(...spawned("ended"), ...spawned("gone"), ...spawned("busy"));
       f.threads.set("ended", reads("idle"));
@@ -215,32 +267,102 @@ describe("Codex subagent retention", () => {
           jsonRpcCode: -32600,
         });
       });
-      // A timeout says nothing about the child.
+      // Any other failure says nothing about the child.
       f.threads.set("busy", async () => {
-        throw new Error("timed out");
+        throw new Error("overloaded");
       });
-      f.observe(turnCompleted(ROOT, "root-turn"));
-      await vi.waitFor(() => expect(f.running()).toEqual(["busy"]));
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.running()).toEqual(["busy"]);
     });
 
-    it("releases on a later retention read, checking at most once a minute", async () => {
+    it("releases a quiet session on a timer that lives only while it retains", async () => {
       const f = fixture();
       f.observe(...spawned("child"));
       f.threads.set("child", reads("active"));
-      f.observe(turnCompleted(ROOT, "root-turn"));
+      await vi.advanceTimersByTimeAsync(SUBAGENT_CHECK_MS);
       expect(f.reads()).toBe(1);
-      for (let i = 0; i < 5; i++) f.tracker.readSnapshot();
-      expect(f.reads()).toBe(1);
+      expect(f.retained()).toBe(true);
 
+      f.onChange.mockClear();
       f.threads.set("child", reads("idle"));
-      f.advance(60_000);
-      expect(f.tracker.readSnapshot().retained).toBe(true);
-      await vi.waitFor(() => expect(f.retained()).toBe(false));
+      await vi.advanceTimersByTimeAsync(SUBAGENT_CHECK_MS);
       expect(f.reads()).toBe(2);
+      expect(f.retained()).toBe(false);
+      expect(f.onChange).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    });
 
-      f.advance(600_000);
-      f.tracker.readSnapshot();
+    it.each([
+      ["reset", (f: ReturnType<typeof fixture>) => f.tracker.reset()],
+      ["close", (f: ReturnType<typeof fixture>) => f.tracker.close()],
+    ])("stops the timer on %s", (_name, stop) => {
+      const f = fixture();
+      f.observe(...spawned("child"));
+      expect(vi.getTimerCount()).toBe(1);
+      stop(f);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("asks nothing when only the snapshot is read", async () => {
+      const f = fixture();
+      f.observe(...spawned("child"));
+      vi.setSystemTime(Date.now() + 10 * SUBAGENT_CHECK_MS);
+      for (let i = 0; i < 5; i++) f.tracker.getSnapshot();
+      await answered();
+      expect(f.reads()).toBe(0);
+    });
+
+    it("keeps one unanswered request per child", async () => {
+      const f = fixture();
+      f.observe(...spawned("child"));
+      let answer!: (value: unknown) => void;
+      f.threads.set(
+        "child",
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      for (let i = 0; i < 10; i++) f.observe(rootTurnEnds);
+      await vi.advanceTimersByTimeAsync(3 * SUBAGENT_CHECK_MS);
+      expect(f.reads()).toBe(1);
+      answer({ thread: { status: { type: "active" } } });
+      await answered();
+      f.observe(rootTurnEnds);
       expect(f.reads()).toBe(2);
+    });
+
+    it("does not take a new thread's idle for an ending, until it stays idle", async () => {
+      const f = fixture();
+      f.observe(...activity("started", "child"), status("child", "idle"));
+      f.threads.set("child", reads("idle"));
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.reads()).toBe(1);
+      expect(f.retained()).toBe(true);
+      // Every notification of its only run was lost.
+      await vi.advanceTimersByTimeAsync(SUBAGENT_CHECK_MS);
+      expect(f.retained()).toBe(false);
+    });
+
+    it("finds a follow-up whose start was lost, with one check per message", async () => {
+      const f = fixture();
+      f.observe(...spawned("child"), ...succeeded("child"));
+      f.threads.set("child", reads("idle"));
+      // An ordinary message starts nothing.
+      f.observe(...activity("interacted", "child"), rootTurnEnds);
+      await answered();
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.reads()).toBe(1);
+      expect(f.retained()).toBe(false);
+
+      f.threads.set("child", reads("active"));
+      f.observe(...activity("interacted", "child"));
+      expect(f.retained()).toBe(false);
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.running()).toEqual(["child"]);
+      f.observe(...succeeded("child", "child-turn-2"));
+      expect(f.retained()).toBe(false);
     });
 
     it("ignores an answer older than a turn that started meanwhile", async () => {
@@ -251,12 +373,23 @@ describe("Codex subagent retention", () => {
         "child",
         () => new Promise((resolve) => (answer = resolve)),
       );
-      f.observe(turnCompleted(ROOT, "root-turn"));
+      f.observe(rootTurnEnds);
       f.observe(turnStarted("child", "child-turn-2"));
       answer({ thread: { status: { type: "idle" } } });
-      await new Promise((resolve) => setImmediate(resolve));
+      await answered();
       expect(f.retained()).toBe(true);
     });
+  });
+
+  it("forgets the longest settled threads, never a running one", () => {
+    const f = fixture();
+    f.observe(...spawned("outliving"));
+    for (let i = 0; i < 80; i++)
+      f.observe(...spawned(`child-${i}`), ...succeeded(`child-${i}`));
+    expect(f.running()).toEqual(["outliving"]);
+    // A name is remembered with its thread.
+    f.observe(status("child-0", "active"), status("child-79", "active"));
+    expect(f.running()).toEqual(["outliving", "child-79"]);
   });
 
   it("names what wait_agent waits for", () => {

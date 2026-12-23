@@ -17,7 +17,8 @@ creation and catalog selection to configured direct-only providers. Revision
 `2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
 input. Revision `2026-12-23.1` reports `background` for a Codex session whose
 turn ended while a subagent still runs
-([contract](provider-wait-and-background-work.md#contracts)). The API remains alpha and deliberately unstable.
+([completion rule](#session-state-following)). The API remains alpha and
+deliberately unstable.
 
 ## Implemented local read contract
 
@@ -438,6 +439,19 @@ automatic delivery, excluding failed/unconfirmed compaction holds and
 restart-paused items). Waiters can treat `state === "idle"` with
 `queuedInputs > 0` (for example, a `patient` input counting down its quiet
 window or a pre-compaction entry) as pending work rather than settled idle.
+
+Since revision `2026-12-23.1`, a Codex session whose turn ended while a
+subagent still runs reports `state: "background"`, not `idle`:
+
+- To learn that the turn has completed, read the conversation: it settles to
+  `idle` at the turn's end whether or not a child runs. Do not wait for
+  `state === "idle"`.
+- `background` ends when the last child does, which starts no turn by itself.
+  That can take as long as the child's work, so a waiter needs its own limit.
+- `idle` may never be observed: input held for the children starts a turn at
+  their end, and the state goes from `background` straight to `in-turn`.
+- Input sent during `background` starts a turn at once, except `patient`
+  input, which waits for the children.
 
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer

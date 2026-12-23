@@ -91,23 +91,36 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   for the session's own thread only. It also reports the session's running
   subagents, including those a subagent started (with `parentId`), labelled
   with the last segment of their `agent_path`.
-- A Codex child counts as running from its launch until its own thread stops
-  being active, its turn completes, or its thread closes; the parent's
-  `completed` and `interrupted` activities end it too. A `completed` for an
-  earlier turn does not end a child that has started another. Threads that no
-  agent item of the session names are ignored.
+- A Codex child's run starts at its launch or when its own thread turns
+  active, and ends only by evidence for that run: its thread stops being
+  active or closes, or the run's turn completes. The parent's `completed`
+  activity ends it only when it names that turn, so a late one cannot end a
+  restarted child. The parent's `interrupted` is not an ending; the child's
+  thread reports the interrupted turn. The `idle` a new thread reports before
+  its first turn is not one either. Threads that no agent item of the session
+  or of its children names are ignored; v1 agents, nested ones included, are
+  named by the receivers of `collabAgentToolCall`.
 - Codex notifications are observed as they arrive, so a process that exits
   between turns clears immediately. At each `turn/completed` YA reconciles
   once with `thread/backgroundTerminals/list`; an item that ends while that
   request is in flight is not resurrected. A replaced app-server process
   clears the record, because its terminals and subagents died with it.
-- A Codex child whose ending was lost is released by asking Codex for that
-  thread's status (`thread/read` without turns): for every running child at
-  each `turn/completed` of the parent, and on a retention read at most once a
-  minute while a child is listed. The idle reap check reads retention, so a
-  session nobody opens recovers too. A timeout leaves the child running; a
-  thread Codex no longer has is released. A provider-host backend passes
-  these reads to its worker only while the session is retained.
+- A lost ending is found by asking Codex for the child's status
+  (`thread/read` without turns): for every running child at each
+  `turn/completed` of the parent, and every five minutes on one timer that
+  exists only while a child retains the session. The timer belongs to the
+  tracker, so it also runs in a provider-host worker without a backend, and
+  it stops on release, app-server replacement and session end. Reading the
+  snapshot never asks Codex anything, because `thread/read` can open the
+  child's rollout. A child has at most one unanswered request. No answer
+  leaves it running, and a thread Codex no longer has is released. A child
+  that never reported a turn and is still `idle` after a full interval lost
+  its turn's notifications, and is released.
+- A follow-up whose start was lost is found the same way. A parent's message
+  to a settled child (`interacted`, or a v1 agent call) does not mean that it
+  runs, so it only marks the child for one check at the next of these points.
+- The tracker remembers 64 threads beside the running ones and forgets the
+  longest settled first.
 - Antigravity CLI 1.5.x records the root session's ACP execution, schedule, and
   `invoke_subagent` events. Active shell commands and spawned subagents move
   from foreground waits to background work when the prompt settles. Scheduled
@@ -181,11 +194,13 @@ that only display it pass `reconcile: false`; every provider must honor that.
 - Retained work holds only what waits for the agent to be done. On every
   provider, including Codex with a running child:
   - a sent message starts a turn at once, beside the background work;
-  - regular queued input and regular compaction go at the turn end;
+  - regular queued input and regular compaction go at the turn end, or at
+    once when no turn runs, even past a pending `/done`
+    ([gap](../gaps/codex-patient-input-ignores-done-pause.md));
   - patient input waits for the release. Codex then delivers it at once, or
     at the end of a turn that is running; it has no quiet window to add;
   - `/done`, threshold compaction and post-compact replay wait for the
-    release, and a pending `/done` completes before queued input behind it.
+    release, which completes a pending `/done` before it delivers anything.
 - Antigravity retains its owner while observed non-daemon background work is
   active or the resulting root reply is unsettled. Daemons are visible in the
   work list without retaining the owner.

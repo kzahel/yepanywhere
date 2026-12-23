@@ -1,6 +1,6 @@
 {
   "$comment": "Per-file counts of repeating, zero-delay and dropped-handle timers in production source, checked by scripts/check-timer-ownership.mjs. Owned by topics/architecture-mandates.md#timer-ownership. Lower with `pnpm timers:check --record`; a new entry or a higher count needs maintainer approval.",
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "recurring": {
     "packages/client/src/components/EmulatorStream.tsx": {
       "count": 2,
@@ -221,6 +221,11 @@
       "count": 1,
       "kind": "poll",
       "stops": "One output tail poll per Claude process while a Bash call is running, unref'd; cleared when the last tail stops."
+    },
+    "packages/server/src/sdk/providers/codex-subagent-work.ts": {
+      "count": 1,
+      "kind": "poll",
+      "stops": "Five-minute status check of running Codex subagents, for an ending Codex never reported; one unref'd timer per session that exists only while a child retains it. Cleared on release, app-server replacement and session end. Plan 208 step 2 review decision, 2026-12-23."
     },
     "packages/server/src/server-main.ts": {
       "count": 1,

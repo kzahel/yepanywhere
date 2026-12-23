@@ -233,13 +233,7 @@ export class CodexSession {
 
     this.providerWork = new CodexProviderWorkTracker(
       () => this.options.onProviderRetentionChange?.(),
-      async (method, params) =>
-        this.client &&
-        (await withCodexTimeout(
-          this.client.request(method, params),
-          5_000,
-          `Codex ${method}`,
-        )),
+      async (method, params) => await this.client?.request(method, params),
     );
     this.initialActiveClient = new Promise<CodexAppServerClient | null>(
       (resolve) => {
@@ -262,8 +256,7 @@ export class CodexSession {
       queue: this.queue,
       abort: () => this.abort(),
       isProcessAlive: () => this.isProcessAlive(),
-      getProviderRetention: () => this.providerWork.readSnapshot(),
-      retentionReadReconciles: "while-retained",
+      getProviderRetention: () => this.providerWork.getSnapshot(),
       getProviderActivity: () => this.getProviderActivity(),
       get pid() {
         return currentPid();
@@ -788,6 +781,7 @@ export class CodexSession {
     try {
       yield* sessionIterator;
     } finally {
+      this.providerWork.close();
       this.settleInitialActiveClient(null);
       await this.installationLease.release();
     }

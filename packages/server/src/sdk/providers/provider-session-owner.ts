@@ -367,7 +367,7 @@ export class ProviderSessionOwner {
         probeLiveness: Boolean(session.probeLiveness),
         getProviderActivity: Boolean(session.getProviderActivity),
         getProviderRetention: Boolean(session.getProviderRetention),
-        retentionReadReconciles: session.retentionReadReconciles ?? false,
+        retentionReadReconciles: session.retentionReadReconciles === true,
         refreshPromptCache: Boolean(session.refreshPromptCache),
         publishAgentctlSessionId: Boolean(
           session.publishAgentctlSessionId || this.agentctlSessionEnvBridge,
