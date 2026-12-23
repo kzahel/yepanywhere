@@ -122,11 +122,12 @@ remaining text. Omitted result text is `"…"` so it is
 neither empty nor plausible output. A message that would save under 256
 characters stays whole.
 
-A shortened input always keeps text that identifies the call: a command start,
-path, patch file list, search term, or the first 200 characters of an unknown
-tool's text. Otherwise the input stays whole. The client needs it to pair the
-live and saved copies of a Codex call, whose IDs can differ. A long command
-inside a `bash -lc '…'` wrapper stays whole because pairing removes the wrapper.
+The live and saved copies of a Codex call can have different IDs, so a client
+pairs them by their complete normalized input. When that input is shortened,
+the `tool_use` block carries its digest as `_trimmedInput.codexCall`: 128 bits
+of SHA-512 over the same canonical text the client compares. Pairing goes
+through `isSameCodexCall` in `codexCallIdentity.ts`, never through a prefix.
+Digests are computed only for shortened calls and the copies compared to them.
 
 Citation sources and bare-filename link seeds are collected from the untrimmed
 window first, so visible prose HTML equals the full response. Trimming happens
