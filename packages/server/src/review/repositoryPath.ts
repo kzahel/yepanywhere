@@ -55,6 +55,14 @@ export async function repositoryPathIfExists(
   projectPath: string,
   relativePath: string,
 ): Promise<string | null> {
+  return (await resolveRepositoryPath(projectPath, relativePath))?.path ?? null;
+}
+
+/** The same with the resolved root it was judged against, for opening it. */
+export async function resolveRepositoryPath(
+  projectPath: string,
+  relativePath: string,
+): Promise<{ root: string; path: string } | null> {
   const safePath = repositoryRelativePath(relativePath);
   const root = await fs.realpath(projectPath);
   let candidate: string;
@@ -74,5 +82,5 @@ export async function repositoryPathIfExists(
   ) {
     throw new HttpError(400, "Review source escapes the project root");
   }
-  return candidate;
+  return { root, path: candidate };
 }

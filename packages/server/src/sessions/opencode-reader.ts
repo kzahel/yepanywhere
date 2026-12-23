@@ -31,6 +31,7 @@ import {
   type OpenCodeProjectScope,
 } from "./opencode-db-reader.js";
 import {
+  childSessionIdFromStoredTaskPart,
   childSummaryFromDbRow,
   childSummaryFromFileSession,
 } from "./opencode-child-summary.js";
@@ -146,6 +147,7 @@ interface OpenCodeExportSessionInfo {
   directory?: unknown;
   title?: unknown;
   projectID?: unknown;
+  parentID?: unknown;
   model?: unknown;
   time?: {
     created?: unknown;
@@ -394,19 +396,24 @@ export class OpenCodeSessionReader implements ISessionReader {
       afterMessageId,
     );
     if (fromDb || this.closed) return fromDb;
-    return this.loadSessionOutsideDb(sessionId, projectId, afterMessageId);
+    return this.loadSessionOutsideDb(sessionId, projectId, { afterMessageId });
   }
 
+  /** With `childOf`, only when the source read records that parent. */
   private async loadSessionOutsideDb(
     sessionId: string,
     projectId: UrlProjectId,
-    afterMessageId?: string,
+    { afterMessageId, childOf }: { afterMessageId?: string; childOf?: string },
   ): Promise<LoadedSession | null> {
     if (!(await this.mayUseFallback(sessionId))) return null;
 
     const fileSummary = await this.getFileSessionSummary(sessionId, projectId);
     if (this.closed) return null;
     if (fileSummary) {
+      if (childOf) {
+        const stored = await this.readFileSessionJson(sessionId);
+        if (stored?.parentID !== childOf) return null;
+      }
       const messages = await this.loadSessionMessages(
         sessionId,
         afterMessageId,
@@ -425,6 +432,7 @@ export class OpenCodeSessionReader implements ISessionReader {
 
     const exported = await this.loadCliExport(sessionId);
     if (!exported || !this.exportBelongsToProject(exported)) return null;
+    if (childOf && exported.info?.parentID !== childOf) return null;
     const entries = this.exportMessagesToEntries(exported, afterMessageId);
     if (entries.length === 0) return null;
     const summary = this.summaryFromExport(exported, entries, projectId);
@@ -1604,14 +1612,20 @@ export class OpenCodeSessionReader implements ISessionReader {
     if (parentSessionId) {
       if (!(await this.mayUseFallback(parentSessionId))) return null;
       // Parentage is judged in the store the transcript is read from: the
-      // database and the older JSON files can disagree about one id.
-      const children = fromDb
-        ? await this.listDbChildren(parentSessionId)
-        : await this.listFileProviderChildSessions(parentSessionId);
-      if (!children.some((child) => child.id === agentId)) return null;
+      // database, the older JSON files and a CLI export can disagree.
+      if (
+        fromDb &&
+        !(await this.listDbChildren(parentSessionId)).some(
+          (child) => child.id === agentId,
+        )
+      )
+        return null;
     }
     const loaded =
-      fromDb ?? (await this.loadSessionOutsideDb(agentId, projectId));
+      fromDb ??
+      (await this.loadSessionOutsideDb(agentId, projectId, {
+        childOf: parentSessionId,
+      }));
     if (!loaded) return null;
     const session = normalizeSession(loaded);
     return {
@@ -1830,27 +1844,4 @@ function withoutUnfinishedAssistantTail(loaded: LoadedSession): LoadedSession {
       session: { ...loaded.data.session, messages: entries.slice(0, -1) },
     },
   };
-}
-
-function childSessionIdFromStoredTaskPart(
-  part: OpenCodeStoredPart,
-): string | undefined {
-  const metadata = asRecord(asRecord(part.state)?.metadata);
-  const fromMeta =
-    stringFromUnknown(metadata?.sessionId) ??
-    stringFromUnknown(metadata?.session_id);
-  if (fromMeta) return fromMeta;
-  const output = asRecord(part.state)?.output;
-  if (typeof output !== "string") return undefined;
-  return output.match(/session_id:\s*(ses_[A-Za-z0-9]+)/)?.[1];
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function stringFromUnknown(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }

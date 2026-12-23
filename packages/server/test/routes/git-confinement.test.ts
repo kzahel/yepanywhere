@@ -7,6 +7,7 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { once } from "node:events";
@@ -25,6 +26,7 @@ import {
   type Principal,
   PRINCIPAL_VARIABLE,
 } from "../../src/auth/principal.js";
+import { GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES } from "../../src/git/diffPreviewGuards.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createGitBrowseRoutes } from "../../src/routes/git-browse.js";
 import { createGitStatusRoutes } from "../../src/routes/git-status.js";
@@ -220,6 +222,29 @@ describe("working-tree diffs", () => {
       "-text",
       "+changed",
     ]);
+  });
+
+  it("says a file above the ceiling is too large instead of reading it", async () => {
+    const size = GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES + 1;
+    await writeFile(join(repo, "a.txt"), "x\n".repeat(Math.ceil(size / 2)));
+    // Sparse, so it costs no disk.
+    await writeFile(join(repo, "huge.log"), "");
+    await truncate(join(repo, "huge.log"), size);
+    for (const body of [
+      { path: "huge.log", status: "?" },
+      { path: "a.txt", status: "M" },
+      { path: "a.txt", status: "M", againstHead: true },
+    ]) {
+      const response = await app()("/diff", { staged: false, ...body });
+      expect(response.status).toBe(200);
+      expect((await response.json()) as GitDiffResult).toMatchObject({
+        structuredPatch: [],
+        previewSkipped: {
+          reason: "content-too-large",
+          maxTotalBytes: GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
+        },
+      });
+    }
   });
 
   it.skipIf(process.platform === "win32")(

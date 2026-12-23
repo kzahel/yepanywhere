@@ -51,6 +51,22 @@ export async function openProjectRelativeFile(
   relativePath: string,
   hooks: ProjectFileOpenHooks = {},
 ): Promise<OpenedProjectFile | null> {
+  const canonicalRoot = await realpath(projectRoot).catch(() => null);
+  return canonicalRoot === null
+    ? null
+    : openCanonicalRootFile(canonicalRoot, relativePath, hooks);
+}
+
+/**
+ * The same for a root the caller has already resolved and checked the path
+ * against. It is not resolved again, so a root since replaced by a link is
+ * refused rather than followed.
+ */
+export async function openCanonicalRootFile(
+  canonicalRoot: string,
+  relativePath: string,
+  hooks: ProjectFileOpenHooks = {},
+): Promise<OpenedProjectFile | null> {
   const root = descriptorRoot();
   const components = normalizeRelativeComponents(relativePath);
   if (
@@ -68,7 +84,6 @@ export async function openProjectRelativeFile(
     (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
   let current: FileHandle | undefined;
   try {
-    const canonicalRoot = await realpath(projectRoot);
     current = await open(canonicalRoot, openFlags | fsConstants.O_DIRECTORY);
     const rootStats = await current.stat();
     const descriptorStats = await stat(path.join(root, String(current.fd)));

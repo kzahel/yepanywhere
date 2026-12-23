@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createFilesRoutes } from "../../src/routes/files.js";
 import { createMutableFileCacheMetadata } from "../../src/routes/mutable-file-cache.js";
-import { openProjectRelativeFile } from "../../src/utils/projectFileAccess.js";
+import {
+  openCanonicalRootFile,
+  openProjectRelativeFile,
+} from "../../src/utils/projectFileAccess.js";
 
 describe.skipIf(process.platform !== "linux")(
   "descriptor-bound project file access",
@@ -52,6 +55,19 @@ describe.skipIf(process.platform !== "linux")(
       } finally {
         await opened?.handle.close();
       }
+    });
+
+    it("does not resolve again a root its caller has checked", async () => {
+      const outside = path.join(testDir, "outside");
+      await fs.mkdir(outside);
+      await fs.writeFile(path.join(outside, "note.txt"), "outside");
+      await fs.rm(projectRoot, { recursive: true });
+      await fs.symlink(outside, projectRoot, "dir");
+
+      expect(await openCanonicalRootFile(projectRoot, "note.txt")).toBeNull();
+      const followed = await openProjectRelativeFile(projectRoot, "note.txt");
+      expect(followed?.filePath).toBe(path.join(outside, "note.txt"));
+      await followed?.handle.close();
     });
 
     it("rejects a final symlink instead of following it", async () => {

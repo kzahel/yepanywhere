@@ -954,9 +954,14 @@ describe("ProjectQueueScheduler", () => {
       expect(supervisor.resumeCalls).toHaveLength(0);
     });
 
-    it.each([false, true])(
-      "runs a moved session's turn only with a grant where it launches (%s)",
-      async (granted) => {
+    it.each([
+      { granted: false },
+      { granted: true },
+      { granted: false, createdByUser: "alice" },
+      { granted: true, createdByUser: "alice" },
+    ])(
+      "runs a moved session's turn only with a grant where it launches: $granted, started by $createdByUser",
+      async ({ granted, createdByUser }) => {
         const launchDirectory = "/sandboxed/project";
         const grants = grantsFor("new-session");
         if (granted)
@@ -964,6 +969,7 @@ describe("ProjectQueueScheduler", () => {
         await schedulerWith(grants, {
           sandboxLevel: "project-write",
           sandboxProjectPath: launchDirectory,
+          createdByUser,
           workingProjectId: projectId,
           provider: "codex",
         });

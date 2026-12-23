@@ -315,6 +315,51 @@ describe("OpenCodeSessionReader", () => {
     await expect(reader.getSession("ses_cli", projectId)).resolves.toBeNull();
   });
 
+  it("judges a child read from a CLI export by the parent it names", async () => {
+    // The JSON record names a parent but holds no messages, so the transcript
+    // comes from the export.
+    const storageDir = join(testDir, "storage");
+    const put = async (path: string, value: object) => {
+      await mkdir(join(storageDir, path, ".."), { recursive: true });
+      await writeFile(join(storageDir, path), JSON.stringify(value));
+    };
+    await put("project/prj.json", { id: "prj", worktree: projectPath });
+    await put("session/prj/ses_child.json", {
+      id: "ses_child",
+      projectID: "prj",
+      parentID: "ses_stale",
+    });
+    const exportedAs = (parentID?: string) =>
+      makeSpawnMock((args) => {
+        if (args[0] !== "export") return null;
+        const exported = makeExport("ses_child", projectPath);
+        return JSON.stringify({
+          ...exported,
+          info: { ...exported.info, parentID },
+        });
+      });
+    const { OpenCodeSessionReader } = await import(
+      "../../src/sessions/opencode-reader.js"
+    );
+    const opens = async (parentId: string) => {
+      const reader = new OpenCodeSessionReader({
+        storageDir,
+        databasePath,
+        opencodePath: "/fake/opencode",
+        projectPath,
+      });
+      const child = await reader.getAgentSession("ses_child", parentId);
+      reader.close();
+      return child !== null;
+    };
+    spawnMock.mockImplementation(exportedAs("ses_parent"));
+    expect(await opens("ses_parent")).toBe(true);
+    expect(await opens("ses_stale")).toBe(false);
+    spawnMock.mockImplementation(exportedAs());
+    expect(await opens("ses_parent")).toBe(false);
+    expect(await opens("ses_stale")).toBe(false);
+  });
+
   it("nests file-tree parentID children under the parent session", async () => {
     const storageDir = join(testDir, "storage");
     const openCodeProjectId = "prj-file";

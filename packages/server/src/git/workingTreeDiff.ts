@@ -1,4 +1,4 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { relative } from "node:path";
 import type {
   GitDiffPreviewSkipped,
@@ -7,11 +7,15 @@ import type {
 } from "@yep-anywhere/shared";
 import { HttpError } from "../middleware/error-handler.js";
 import {
-  repositoryFilePathIfExists,
   repositoryPathIfExists,
+  resolveRepositoryPath,
 } from "../review/repositoryPath.js";
-import { openProjectRelativeFile } from "../utils/projectFileAccess.js";
-import { readRegularFile } from "../utils/regularFile.js";
+import { openCanonicalRootFile } from "../utils/projectFileAccess.js";
+import {
+  FileTooLargeError,
+  readRegularFile,
+  readRegularHandle,
+} from "../utils/regularFile.js";
 import {
   GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
   GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
@@ -85,24 +89,6 @@ export function workingTreeDiffArgs(
     return ["diff", "HEAD"];
   }
   return staged ? ["diff", "--cached"] : ["diff"];
-}
-
-/** Reject an untracked file before reading only when it exceeds the source ceiling. */
-export async function getUntrackedDiffPreviewSizeSkip(
-  cwd: string,
-  path: string,
-): Promise<GitDiffPreviewSkipped | null> {
-  const resolved = await repositoryFilePathIfExists(cwd, path);
-  if (!resolved) return null;
-  const stats = await stat(resolved);
-  if (stats.size <= GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES) return null;
-
-  return {
-    reason: "content-too-large",
-    totalBytes: stats.size,
-    maxTotalBytes: GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
-    maxLineCharsLimit: GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
-  };
 }
 
 /**
@@ -233,9 +219,9 @@ export async function getFileVersions(
 
 /** An untracked or newly added file; one that has since gone reads as empty. */
 async function readWorktreeFile(cwd: string, path: string): Promise<Buffer> {
-  const resolved = await repositoryFilePathIfExists(cwd, path);
+  const resolved = await resolveRepositoryPath(cwd, path);
   if (!resolved) return Buffer.alloc(0);
-  const content = await readResolvedFile(cwd, resolved);
+  const content = await readResolvedFile(resolved);
   if (!content) throw new HttpError(400, `Cannot read file: ${path}`);
   return content;
 }
@@ -248,33 +234,55 @@ async function readTrackedWorktreeFile(
   cwd: string,
   path: string,
 ): Promise<Buffer> {
-  const resolved = await repositoryPathIfExists(cwd, path);
+  const resolved = await resolveRepositoryPath(cwd, path);
   if (!resolved) return Buffer.alloc(0);
-  return (
-    (await readResolvedFile(cwd, resolved).catch(() => null)) ?? Buffer.alloc(0)
-  );
+  try {
+    return (await readResolvedFile(resolved)) ?? Buffer.alloc(0);
+  } catch (error) {
+    // Empty would render the file as deleted.
+    if (error instanceof FileTooLargeError) throw error;
+    return Buffer.alloc(0);
+  }
 }
 
 /**
  * Read a resolved worktree path if it is a regular file, else null. On Linux
- * each component is opened from its parent's descriptor, so a directory
- * swapped for a link after the containment check is not followed.
+ * each component is opened from its parent's descriptor, starting at the root
+ * the path was judged against, so nothing swapped for a link after the
+ * containment check is followed. Throws `FileTooLargeError` above the ceiling
+ * for diffing a file at all.
  */
-async function readResolvedFile(
-  cwd: string,
-  resolved: string,
-): Promise<Buffer | null> {
-  if (process.platform !== "linux") return readRegularFile(resolved);
-  const opened = await openProjectRelativeFile(
-    cwd,
-    relative(await realpath(cwd), resolved),
-  );
+async function readResolvedFile({
+  root,
+  path,
+}: {
+  root: string;
+  path: string;
+}): Promise<Buffer | null> {
+  if (process.platform !== "linux")
+    return readRegularFile(path, GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES);
+  const opened = await openCanonicalRootFile(root, relative(root, path));
   if (!opened) return null;
   try {
-    return await opened.handle.readFile();
+    return await readRegularHandle(
+      opened.handle,
+      GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
+    );
   } finally {
     await opened.handle.close();
   }
+}
+
+/** What to show instead of a diff of a file above the ceiling. */
+export function fileTooLargeSkip(
+  error: FileTooLargeError,
+): GitDiffPreviewSkipped {
+  return {
+    reason: "content-too-large",
+    totalBytes: error.size,
+    maxTotalBytes: error.maxBytes,
+    maxLineCharsLimit: GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
+  };
 }
 
 /**

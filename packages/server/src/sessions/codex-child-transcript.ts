@@ -1,6 +1,8 @@
 import type { AgentStatus, CodexSessionEntry } from "@yep-anywhere/shared";
 import { getProjectIdentityKey } from "../projects/paths.js";
+import { getCodexRolloutFileIdentity } from "../utils/codexRolloutFiles.js";
 import type { Message } from "../supervisor/types.js";
+import { resolveCodexRolloutLineage } from "./codex-rollout-lineage.js";
 import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
 
 /** Bounds a corrupt or cyclic parent chain. */
@@ -13,7 +15,8 @@ const MAX_CHILD_DEPTH = 32;
  *
  * The child must have run in the parent's project first of all: where the
  * parent started, or where one of its own turns ran, since a session moved to
- * another project spawns children there. Then native parent headers prove
+ * another project spawns children there. Turns a fork inherited say nothing
+ * about where the fork itself has run. Then native parent headers prove
  * descent. A forked thread's copied history names children whose header still
  * names the original parent, and older headers name none; those count when the
  * parent's own history launched the child. No `parentId` means no check.
@@ -23,6 +26,8 @@ export async function findCodexChildFile(
   parentId: string | undefined,
   source: {
     find: (id: string) => Promise<CodexSessionFile | null>;
+    rolloutPath: (rolloutId: string) => Promise<string | null>;
+    /** What the parent's page shows, including what a fork inherited. */
     history: (parent: CodexSessionFile) => Promise<CodexSessionEntry[]>;
     launches: (history: CodexSessionEntry[]) => readonly { agentId: string }[];
   },
@@ -34,9 +39,12 @@ export async function findCodexChildFile(
 
   const childProject = getProjectIdentityKey(child.cwd);
   if (getProjectIdentityKey(parent.cwd) !== childProject) {
-    const ranThere = (await source.history(parent)).some(
+    const history = await source.history(parent);
+    const start = await ownHistoryStart(parent, history, source.rolloutPath);
+    const ranThere = history.some(
       (entry) =>
         entry.type === "turn_context" &&
+        (entry.ordinal ?? 0) >= start &&
         typeof entry.payload.cwd === "string" &&
         getProjectIdentityKey(entry.payload.cwd) === childProject,
     );
@@ -53,6 +61,41 @@ export async function findCodexChildFile(
   if (!child.isSubagent) return null;
   const launched = source.launches(await source.history(parent));
   return launched.some(({ agentId }) => agentId === childId) ? child : null;
+}
+
+/**
+ * The ordinal where a thread's own records begin in the history its page
+ * shows. An older fork copies its source's records without marking where they
+ * end, so none of them can be told to be its own.
+ */
+async function ownHistoryStart(
+  thread: CodexSessionFile,
+  history: readonly CodexSessionEntry[],
+  resolveRolloutPath: (rolloutId: string) => Promise<string | null>,
+): Promise<number> {
+  const header = history[0];
+  if (header?.type !== "session_meta") return Number.POSITIVE_INFINITY;
+  if (header.payload.history_base) {
+    const { segments } = await resolveCodexRolloutLineage({
+      requestedSessionId: thread.id,
+      leafFilePath: thread.filePath,
+      resolveRolloutPath,
+    });
+    let start = Number.POSITIVE_INFINITY;
+    // A reverted thread continues an earlier rollout of its own.
+    for (const segment of segments.reverse()) {
+      const owner =
+        getCodexRolloutFileIdentity(segment.filePath)?.threadId ??
+        segment.rolloutId;
+      if (owner !== thread.id) break;
+      start = segment.startOrdinal;
+    }
+    return start;
+  }
+  if (header.payload.forked_from_id === undefined) return 0;
+  return (
+    header.payload.subagent_history_start_ordinal ?? Number.POSITIVE_INFINITY
+  );
 }
 
 /** A child's page as `getAgentSession` returns it. */

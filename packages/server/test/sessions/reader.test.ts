@@ -1739,6 +1739,64 @@ describe("SessionReader", () => {
       }
     });
 
+    it.runIf(canCreateSymlinks)(
+      "takes no link to another parent's child in the same project",
+      async () => {
+        const theirs = join(testDir, "other", "subagents");
+        const mine = join(testDir, "parent", "subagents");
+        await mkdir(theirs, { recursive: true });
+        await mkdir(mine, { recursive: true });
+        await mkdir(join(testDir, "linked"));
+        const line = `${JSON.stringify({
+          type: "assistant",
+          uuid: "a-1",
+          message: { content: [{ type: "text", text: "theirs" }] },
+        })}\n`;
+        await writeFile(join(theirs, "agent-a.jsonl"), line);
+        await writeFile(
+          join(theirs, "agent-a.meta.json"),
+          JSON.stringify({ toolUseId: "call-a", description: "Theirs" }),
+        );
+        for (const file of ["agent-a.jsonl", "agent-a.meta.json"])
+          await symlink(join(theirs, file), join(mine, file));
+        await symlink(theirs, join(testDir, "linked", "subagents"), "dir");
+        await symlink(join(testDir, "other"), join(testDir, "alias"), "dir");
+        // Its own child, beside metadata that is another's.
+        await writeFile(join(mine, "agent-b.jsonl"), line);
+        await symlink(
+          join(theirs, "agent-a.meta.json"),
+          join(mine, "agent-b.meta.json"),
+        );
+
+        const seen = async (parentId: string) => ({
+          opens:
+            (await reader.getAgentSession("a", parentId)).messages.length > 0,
+          mapped: await reader.getAgentMappings(parentId),
+          listed: (await reader.listProviderChildSessions(parentId)).map(
+            ({ id, title }) => ({ id, title }),
+          ),
+        });
+        expect(await seen("other")).toEqual({
+          opens: true,
+          mapped: [
+            { agentId: "a", toolUseId: "call-a", description: "Theirs" },
+          ],
+          listed: [{ id: "a", title: "Theirs" }],
+        });
+        expect(await seen("parent")).toEqual({
+          opens: false,
+          mapped: [{ agentId: "b", toolUseId: "b" }],
+          listed: [{ id: "b", title: undefined }],
+        });
+        for (const parentId of ["linked", "alias"])
+          expect(await seen(parentId), parentId).toEqual({
+            opens: false,
+            mapped: [],
+            listed: [],
+          });
+      },
+    );
+
     it.each(["", "subagents"])(
       "opens an older child from the shared directory %j only through the session its records name",
       async (layout) => {

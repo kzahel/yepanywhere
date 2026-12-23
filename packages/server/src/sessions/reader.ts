@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { iterateJsonlLines } from "../utils/jsonl.js";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { createClaudeChildSource } from "./claude-child-source.js";
 import type { NativeSessionRef } from "@yep-anywhere/shared";
@@ -584,7 +584,7 @@ export class ClaudeSessionReader implements ISessionReader {
     const mappings: AgentMapping[] = [];
     const seenAgentIds = new Set<string>();
 
-    for (const { dir, needsParent } of this.getAgentDirectories(
+    for (const { dir, needsParent } of await this.getAgentDirectories(
       parentSessionId,
     )) {
       try {
@@ -644,9 +644,10 @@ export class ClaudeSessionReader implements ISessionReader {
     const children: ProviderChildSessionSummary[] = [];
     const seenAgentIds = new Set<string>();
 
-    if (!isAgentId(parentSessionId)) return children;
-    for (const dir of this.allSessionDirs) {
-      const childDir = join(dir, parentSessionId, "subagents");
+    for (const { dir: childDir, needsParent } of await this.getAgentDirectories(
+      parentSessionId,
+    )) {
+      if (needsParent !== undefined) continue;
       let files: string[];
       try {
         files = await readdir(childDir);
@@ -664,9 +665,10 @@ export class ClaudeSessionReader implements ISessionReader {
         const filePath = join(childDir, file);
         try {
           const [fileStat, meta] = await Promise.all([
-            stat(filePath),
+            lstat(filePath),
             this.readAgentMeta(filePath),
           ]);
+          if (!fileStat.isFile()) continue;
           seenAgentIds.add(agentId);
           children.push({
             id: agentId,
@@ -764,49 +766,53 @@ export class ClaudeSessionReader implements ISessionReader {
   }
 
   /**
-   * Candidate directories for provider child transcripts, newest layout first.
-   * A parent's own directory proves whose children it holds. The project-level
-   * directories of older SDK layouts mix every session's, so with a parent
-   * given, a file there counts only when its records name that parent.
+   * Resolved directories for provider child transcripts, newest layout first.
+   * A parent's own directory proves whose children it holds, so a directory
+   * that is itself a link, perhaps to another parent's, is left out. The
+   * project-level directories of older SDK layouts mix every session's, so
+   * with a parent given, a file there counts only when its records name that
+   * parent.
    */
-  private getAgentDirectories(
+  private async getAgentDirectories(
     parentSessionId?: string,
-  ): { dir: string; needsParent?: string }[] {
+  ): Promise<{ dir: string; needsParent?: string }[]> {
     if (parentSessionId !== undefined && !isAgentId(parentSessionId)) return [];
-    const directories = new Map<
-      string,
-      { dir: string; needsParent?: string }
-    >();
-    const add = (dir: string, needsParent?: string) => {
-      if (!directories.has(dir)) directories.set(dir, { dir, needsParent });
-    };
-    for (const dir of this.allSessionDirs) {
-      if (parentSessionId) add(join(dir, parentSessionId, "subagents"));
-      add(join(dir, "subagents"), parentSessionId);
-      add(dir, parentSessionId);
-    }
-    return [...directories.values()];
+    const resolve = (path: string) => realpath(path).catch(() => null);
+    const roots = await Promise.all(this.allSessionDirs.map(resolve));
+    const candidates = [...new Set(roots)].flatMap((root) =>
+      root === null
+        ? []
+        : [
+            ...(parentSessionId
+              ? [{ dir: join(root, parentSessionId, "subagents") }]
+              : []),
+            { dir: join(root, "subagents"), needsParent: parentSessionId },
+            { dir: root, needsParent: parentSessionId },
+          ],
+    );
+    const resolved = await Promise.all(
+      candidates.map(({ dir }) => resolve(dir)),
+    );
+    return candidates.filter(({ dir }, index) => resolved[index] === dir);
   }
 
   /**
    * A child's transcript, newest layout first. Both ids must be single path
-   * segments, and the file must really lie in one of this project's session
-   * directories, so neither an id nor a link reaches another project's. The
-   * content returned is what was checked, read from the resolved path.
+   * segments and the file a regular one, not a link, so neither reaches
+   * another parent's child or another project. The content returned is what
+   * was checked.
    */
   private async readAgentFile(
     agentId: string,
     parentSessionId?: string,
   ): Promise<{ path: string; content: string } | null> {
     if (!isAgentId(agentId)) return null;
-    const resolve = (path: string) => realpath(path).catch(() => null);
-    const roots = await Promise.all(this.allSessionDirs.map(resolve));
-    for (const { dir, needsParent } of this.getAgentDirectories(
+    for (const { dir, needsParent } of await this.getAgentDirectories(
       parentSessionId,
     )) {
-      const path = await resolve(join(dir, `agent-${agentId}.jsonl`));
-      if (!path || !roots.some((root) => root && path.startsWith(root + sep)))
-        continue;
+      const path = join(dir, `agent-${agentId}.jsonl`);
+      const file = await lstat(path).catch(() => null);
+      if (!file?.isFile()) continue;
       const content = (await readRegularFile(path))?.toString("utf8");
       if (content === undefined) continue;
       if (

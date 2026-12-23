@@ -1250,7 +1250,7 @@ export class CodexSessionReader implements ISessionReader {
   ): ReturnType<ISessionReader["getAgentSession"]> {
     const sessionFile = await findCodexChildFile(agentId, parentSessionId, {
       find: (id) => this.findSessionFile(id),
-      // The history its page shows, so a fork's inherited launches count.
+      rolloutPath: (id) => this.findRolloutPathById(id),
       history: async ({ id, filePath }) =>
         (
           await this.readEntries(id, filePath, {

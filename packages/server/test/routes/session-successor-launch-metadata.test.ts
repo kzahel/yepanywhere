@@ -43,7 +43,9 @@ const sandboxedSource = {
   sandboxNetworkFirewall: false,
   sandboxStateKey: "source-sandbox",
   sandboxProjectPath: "/tmp/project-sandbox",
+  // Moved, and reached here through the project its transcript is in.
   workingProjectId: "proj-working",
+  transcriptProjectId: project.id,
   effectiveLaunchSettings: {
     schemaVersion: 1,
     revision: 2,

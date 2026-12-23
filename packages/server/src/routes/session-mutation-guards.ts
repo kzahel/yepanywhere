@@ -4,7 +4,7 @@ import type { Context, Hono } from "hono";
 import { limitedLaunchProject } from "../auth/limitedLaunchDirectory.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import { decodeProjectId } from "../projects/paths.js";
+import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
 import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -79,10 +79,9 @@ export function registerSessionMutationGuards(
  * - A limited user's URL must name the session's own project, as
  *   auth/limitedSessionAccess.ts requires, and they must be able to start
  *   sessions in the directory the successor runs in.
- * - The superuser may use any address the session has had, or a link to its
- *   project. Refused is a session never moved, asked for under a project that
- *   is not its own: nothing should start from a mistaken URL. A sandboxed
- *   source with a recorded project path runs there whatever the URL says.
+ * - The superuser's URL must name a project recorded for the session, or a
+ *   link to one: where it is now, where its transcript or process is, or where
+ *   its sandbox runs. Nothing should start from a mistaken URL.
  */
 export function createSuccessorProjectGuard(
   deps: SessionMutationGuardDeps,
@@ -120,19 +119,20 @@ export function createSuccessorProjectGuard(
       return launchProjectId === projectId ? {} : { launchProjectId };
     }
 
-    if (
-      isOwnProject ||
-      metadata?.transcriptProjectId !== undefined ||
-      (metadata?.sandboxLevel === "project-write" &&
-        metadata.sandboxProjectPath !== undefined) ||
-      (liveOrStored !== undefined && isSameProjectId(projectId, liveOrStored))
-    )
-      return {};
-    const [requested, own] = await Promise.all(
-      [projectId, ownProject].map((id) =>
+    if (isOwnProject) return {};
+    const sandboxPath = metadata?.sandboxProjectPath;
+    const recorded = [
+      ownProject,
+      liveOrStored,
+      metadata?.transcriptProjectId,
+      sandboxPath ? encodeProjectId(sandboxPath) : undefined,
+    ].filter((id): id is UrlProjectId => id !== undefined);
+    if (recorded.some((id) => isSameProjectId(projectId, id))) return {};
+    const [requested, ...targets] = await Promise.all(
+      [projectId, ...recorded].map((id) =>
         realpath(decodeProjectId(id)).catch(() => null),
       ),
     );
-    return requested !== null && requested === own ? {} : refusal();
+    return requested && targets.includes(requested) ? {} : refusal();
   };
 }

@@ -472,7 +472,8 @@ out of reach ([other views still differ](../gaps/source-control-mixes-roots-in-a
 For every principal, a `path` or `origPath` that is absolute or climbs out of
 the project answers 400, and so does a file whose real location, after links,
 is outside it. A link to a file inside the project diffs normally. A FIFO,
-socket or device answers 400 and is never opened.
+socket or device answers 400 and is never opened. A worktree file above 32 MiB
+is not read: the diff says it is too large.
 
 YA runs Git outside any sandbox, while a sandboxed session may write its
 project's `.git/config` and `.git/hooks`. YA's Git commands therefore run no

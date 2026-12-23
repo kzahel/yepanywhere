@@ -85,19 +85,24 @@ describe.each(SUCCESSORS)("%s", (action) => {
     },
   );
 
-  it("takes any address a session has had from the superuser only", async () => {
+  it("takes a moved session's recorded addresses from the superuser only", async () => {
+    const unrelated = encodeProjectId("/work/unrelated");
+    const bob = limited(own, other, unrelated);
     for (const metadata of [
+      // Never sandboxed: `other` is where its transcript lies.
+      { workingProjectId: own, transcriptProjectId: other },
       {
         workingProjectId: own,
         sandboxLevel: "project-write",
-        sandboxProjectPath: "/work/own",
+        sandboxProjectPath: "/work/other",
       },
-      // Moved, never sandboxed: `other` is where its transcript lies.
-      { workingProjectId: own, transcriptProjectId: other },
     ]) {
+      expect(await start(action, own, { metadata })).toBe("proceeds");
       expect(await start(action, other, { metadata })).toBe("proceeds");
-      expect(await start(action, other, { metadata }, LIMITED)).toBe(404);
-      expect(await start(action, own, { metadata }, LIMITED)).toBe("proceeds");
+      expect(await start(action, unrelated, { metadata })).toBe(404);
+      expect(await start(action, own, { metadata }, bob)).toBe("proceeds");
+      expect(await start(action, other, { metadata }, bob)).toBe(404);
+      expect(await start(action, unrelated, { metadata }, bob)).toBe(404);
     }
   });
 

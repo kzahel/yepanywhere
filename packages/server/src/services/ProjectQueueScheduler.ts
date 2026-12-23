@@ -1121,11 +1121,9 @@ export class ProjectQueueScheduler {
           "A queued turn from this user may target only a session in its project or one they started",
         );
       }
-      // A moved session still runs in the directory it was created with.
-      if (
-        !ownSession &&
-        !(await limitedLaunchProject(grants, item.projectId, session))
-      ) {
+      // A moved session still runs in the directory it was created with. Their
+      // own is no exception: the grant there may since have been removed.
+      if (!(await limitedLaunchProject(grants, item.projectId, session))) {
         throw new Error(
           "The target session runs in a project where this user cannot start sessions",
         );

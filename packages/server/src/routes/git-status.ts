@@ -33,13 +33,14 @@ import {
 import {
   getFileVersions,
   getHeadCommit,
-  getUntrackedDiffPreviewSizeSkip,
+  fileTooLargeSkip,
   refuseSpecialWorktreeFile,
   workingTreeDiffArgs,
   workingTreeReviewProjections,
 } from "../git/workingTreeDiff.js";
 import { isLimitedRequest } from "../auth/principal.js";
 import { HttpError } from "../middleware/error-handler.js";
+import { FileTooLargeError } from "../utils/regularFile.js";
 import { repositoryRelativePath } from "../review/repositoryPath.js";
 
 export interface GitStatusDeps {
@@ -656,20 +657,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       if (status !== "D" && (againstHead || !staged)) {
         await refuseSpecialWorktreeFile(project.path, path);
       }
-      const untrackedSizeSkip =
-        status === "?"
-          ? await getUntrackedDiffPreviewSizeSkip(project.path, path)
-          : null;
       timings.preflight = performance.now() - preflightStartedAt;
-      if (untrackedSizeSkip) {
-        recordGitDiffRequestTiming(c, {
-          startedAt,
-          projectId,
-          path,
-          timings,
-        });
-        return c.json(skippedGitDiffResult(untrackedSizeSkip));
-      }
 
       // The comment-anchor projections only read `HEAD`, so they depend on
       // nothing this request computes and need not sit on the critical path.
@@ -751,6 +739,9 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
         path,
         timings,
       });
+      if (err instanceof FileTooLargeError) {
+        return c.json(skippedGitDiffResult(fileTooLargeSkip(err)));
+      }
       const message =
         err instanceof Error ? err.message : "Failed to compute diff";
       return c.json(

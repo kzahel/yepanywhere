@@ -1128,6 +1128,12 @@ describe("Codex subagent sessions", () => {
       // Moved to another project, where a later turn started its child.
       ["moved", {}, [line("turn_context", foreign, now)]],
       ["moved-child", spawned("moved", foreign), []],
+      // An unmarked copy of the moved session's turns, which ran elsewhere.
+      [
+        "copy",
+        { forked_from_id: "moved" },
+        [line("turn_context", foreign, now), launch("moved-child")],
+      ],
     ] as const) {
       await writeRollout(sessionsDir, id, [
         sessionMeta(id, now, extra),
@@ -1160,6 +1166,7 @@ describe("Codex subagent sessions", () => {
         ["foreign-child", "parent"],
         // Its header names the parent, but it ran in another project.
         ["stray", "parent"],
+        ["moved-child", "copy"],
         ["child", "missing"],
       ] as const) {
         expect(

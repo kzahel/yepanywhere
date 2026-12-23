@@ -345,6 +345,57 @@ describe("Codex reference-backed rollout lineage", () => {
     expect(await reader.getAgentSession(CHILD_ID, NESTED_ID)).toBeNull();
   });
 
+  it.each([
+    ["inherited", ROOT_ID, false],
+    ["its own", CHILD_ID, true],
+    ["its own before a revert", ROOT_ID, true],
+  ] as const)(
+    "judges a child's project by the parent's own turns: %s",
+    async (_name, turnOwner, opens) => {
+      const reverted = _name === "its own before a revert";
+      const parentId = reverted ? ROOT_ID : CHILD_ID;
+      const foreign = "/test/elsewhere";
+      const turn = (ordinal: number): PersistedEntry => ({
+        timestamp: "2026-09-03T00:01:00.000Z",
+        ordinal,
+        type: "turn_context",
+        payload: { cwd: foreign, model: "gpt-5" },
+      });
+      const rootPrefix = [
+        sessionMeta({ id: ROOT_ID, ordinal: 0 }),
+        turnOwner === ROOT_ID ? turn(1) : userMessage(1, "Start"),
+      ];
+      await writeFile(rolloutPath(sessionsDir, ROOT_ID), jsonl(rootPrefix));
+      await writeFile(
+        reverted
+          ? replacementRolloutPath(sessionsDir, ROOT_ID, REPLACEMENT_ID)
+          : rolloutPath(sessionsDir, CHILD_ID),
+        jsonl([
+          sessionMeta({
+            id: parentId,
+            ordinal: 2,
+            forkedFromId: reverted ? undefined : ROOT_ID,
+            historyBase: prefixPosition(ROOT_ID, rootPrefix),
+          }),
+          turnOwner === CHILD_ID ? turn(3) : userMessage(3, "Next"),
+        ]),
+      );
+      const agent = sessionMeta({ id: NESTED_ID, ordinal: 0 });
+      Object.assign(agent.payload as object, {
+        cwd: foreign,
+        source: { subagent: { thread_spawn: { parent_thread_id: parentId } } },
+      });
+      await writeFile(rolloutPath(sessionsDir, NESTED_ID), jsonl([agent]));
+      const reader = new CodexSessionReader({
+        sessionsDir,
+        projectPath: PROJECT_PATH,
+      });
+      expect((await reader.getAgentSession(NESTED_ID, parentId)) !== null).toBe(
+        opens,
+      );
+    },
+  );
+
   it.each(["warm", "in-flight", "point-only"] as const)(
     "keeps an observed reverted rollout across a %s native scan",
     async (cacheState) => {
