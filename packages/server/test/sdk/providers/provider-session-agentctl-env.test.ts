@@ -91,4 +91,55 @@ describe("ProviderSessionOwner agentctl session env", () => {
       expect(readAgentctlSessionId(bridge.bashEnvPath)).toBe("canonical-ya-id");
     },
   );
+
+  bashIt("publishes a session's wake pair only to that session", async () => {
+    const readWake = (bashEnvPath: string) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, BASH_ENV: bashEnvPath };
+      delete env.YEP_SESSION_WAKE_URL;
+      delete env.YEP_SESSION_WAKE_TOKEN;
+      return execFileSync(
+        "bash",
+        [
+          "-c",
+          'printf "%s %s" "$YEP_SESSION_WAKE_URL" "$YEP_SESSION_WAKE_TOKEN"',
+        ],
+        { encoding: "utf-8", env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+    };
+    let childEnvironment: (id: string) => Record<string, string> = () => ({});
+    const bridge = createAgentctlSessionEnvBridge();
+    const owner = new ProviderSessionOwner({ runtimeId: "wake-env" });
+    owners.push(owner);
+    await owner.start(async (hooks) => {
+      childEnvironment = (id) => hooks.getBrowserDebugEnvironment(id);
+      return {
+        session: await startFakeProviderSession({ sessionId: "sess-a" }, hooks),
+        agentctlSessionEnvBridge: bridge,
+      };
+    });
+    owner.attach("controller", "generation-one", () => {});
+    const publish = (id: number, args: unknown[]) =>
+      owner.handleControllerRequest("controller", {
+        type: "rpc",
+        id,
+        method: "publishAgentctlSessionId",
+        args,
+      });
+    const wake = {
+      YEP_SESSION_WAKE_URL: "http://127.0.0.1/session-wake/sess-a",
+      YEP_SESSION_WAKE_TOKEN: "token-a",
+    };
+
+    await publish(1, ["sess-a", { ...wake, UNRELATED_SECRET: "no" }]);
+    expect(readWake(bridge.bashEnvPath)).toBe(
+      "http://127.0.0.1/session-wake/sess-a token-a",
+    );
+    // A provider that starts its child after publication reads it here.
+    expect(childEnvironment("sess-a")).toEqual(wake);
+
+    // A fork reports a new id: it must not keep the source's credential.
+    await publish(2, ["sess-b"]);
+    expect(readWake(bridge.bashEnvPath)).toBe(" ");
+    expect(childEnvironment("sess-b")).toEqual({});
+  });
 });

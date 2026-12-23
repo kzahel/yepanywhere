@@ -45,7 +45,10 @@ import {
   getCodexCliVersion,
   isCodexCliAuthenticated,
 } from "../cli-detection.js";
-import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import {
+  stripInheritedSessionWake,
+  stripYaControlPlaneCredentials,
+} from "./env-filter.js";
 import {
   type AppServerModel,
   getFallbackCodexModelsForCliVersion,
@@ -355,9 +358,9 @@ export class CodexProvider implements AgentProvider {
    * Build environment overrides for Codex subprocesses.
    */
   private getCodexEnv(): NodeJS.ProcessEnv {
-    const env = stripYaControlPlaneCredentials(process.env);
-    delete env.YEP_SESSION_WAKE_TOKEN;
-    delete env.YEP_SESSION_WAKE_URL;
+    const env = stripInheritedSessionWake(
+      stripYaControlPlaneCredentials(process.env),
+    );
     if (this.config.baseUrl) {
       env.OPENAI_BASE_URL = this.config.baseUrl;
     }

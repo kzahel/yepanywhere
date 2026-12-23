@@ -97,7 +97,7 @@ server-owned delivery ladder is not the target architecture above.
 - Endpoint: a session-scoped wake route accepting
   `Authorization: Bearer <wake token>` and JSON `{text, source?,
   jobId?}`. Clients never construct the URL: they receive it fully
-  formed in `YEP_SESSION_WAKE_URL` and treat it as opaque, so the
+  formed in `AGENT_SESSION_WAKE_URL` and treat it as opaque, so the
   route's exact path shape stays an implementation detail. Credentials are
   checked before any payload read. The HTTP body has an 8 KiB streamed hard
   limit (with declared length used only for early rejection); text is capped
@@ -122,12 +122,20 @@ server-owned delivery ladder is not the target architecture above.
   - Explicit Kill semantics are unchanged: `autoResumeDisabled` blocks wake
     resume and other automatic process starts, including cold recaps.
 - Env injection: provider children of a supervised session receive
-  `YEP_SESSION_WAKE_URL` and `YEP_SESSION_WAKE_TOKEN` through the same
-  channels that carry `AGENTCTL_SESSION_ID` today — spawn env for
-  Codex, the agentctl `BASH_ENV` bridge for Claude. Injection is
-  unconditional once the server supports the feature; the settings act
+  `AGENT_SESSION_WAKE_URL` and `AGENT_SESSION_WAKE_TOKEN` through the same
+  channels that carry `AGENTCTL_SESSION_ID` today: spawn env for
+  Codex, the agentctl `BASH_ENV` bridge for Claude. The same values are also
+  published as `YEP_SESSION_WAKE_*` for older out-of-repo readers. Injection
+  is unconditional once the server supports the feature; the settings act
   at delivery time. This keeps enabling mid-session working without a
-  process rotation, and the env inert while the feature is off. A plain local
+  process rotation, and the env inert while the feature is off.
+- A session running in the Provider Host gets its pair with the publication of
+  its session id, on first identification and on every reattach, never in
+  launch options. The worker keeps the pair bound to that id, so a fork or
+  replacement id does not inherit it. A worker started by an older build
+  drops the pair until the session's process is replaced. Scopes are defined
+  in [subprocess environment](subprocess-environment.md).
+- A plain local
   HTTP server derives the URL from its live localhost port. Remote executors
   and self-signed-HTTPS servers require `YEP_SESSION_WAKE_BASE_URL` to name an
   HTTP(S) origin the child can reach and trust. Claude remote resumes receive
@@ -145,8 +153,8 @@ The first producer is an `agentctl` plugin (`agentctl_plugins/wake.py`
 in the agentctl repo, summarized in that repo's `topics/agentctl.md`):
 
 - Arms only for agent-level launches (launch depth 0) whose launcher
-  env carries `YEP_SESSION_WAKE_URL`; a `--no-wake` launch flag opts
-  out.
+  env carries `AGENT_SESSION_WAKE_URL` (or the legacy `YEP_` pair); a
+  `--no-wake` launch flag opts out.
 - Fires from `on_finish` in the detached run wrapper — which survives
   agent-session teardown and inherited the launch-time env — so the
   wake happens even when the launching turn is long gone.

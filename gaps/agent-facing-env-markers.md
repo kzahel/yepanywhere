@@ -11,8 +11,8 @@ The current names and collision-resistant replacements are:
 
 | Current output | Canonical output | Semantic reason |
 |---|---|---|
-| `YEP_SESSION_WAKE_URL` | `AGENT_SESSION_WAKE_URL` | Opaque endpoint scoped to the supervised session's wake capability. |
-| `YEP_SESSION_WAKE_TOKEN` | `AGENT_SESSION_WAKE_TOKEN` | Bearer factor paired with that session-specific endpoint. |
+| `YEP_SESSION_WAKE_URL` | `AGENT_SESSION_WAKE_URL` | Opaque endpoint scoped to the supervised session's wake capability. Both names are published (2026-12-23); the legacy one stays until out-of-repo readers move. |
+| `YEP_SESSION_WAKE_TOKEN` | `AGENT_SESSION_WAKE_TOKEN` | Bearer factor paired with that session-specific endpoint. Both names are published (2026-12-23), as above. |
 | `YEP_BROWSER_DEBUG_AGENT_URL` | `AGENT_BROWSER_DEBUG_BROKER_URL` | Names the diagnostic broker role rather than the vague recipient `AGENT`. |
 | `YEP_BROWSER_DEBUG_CALLER_TOKEN` | `AGENT_BROWSER_DEBUG_CALLER_TOKEN` | Preserves the protocol's caller-factor distinction from the separately pasted per-tab grant. |
 | `YEP_CLAUDE_GATEWAY=1` | `AGENT_LAUNCH_ROUTE=claude-gateway` | Route is distinct from the `claude` harness and from the backend implementation. |

@@ -74,6 +74,13 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   can strip it). The agent-side half of this contract — the environment
   outranking an id an agent passes or remembers — is `topics/agentctl.md`
   § Own id: the environment wins, in the `~/agents` helper repo.
+- `AGENT_ENV_SCOPES` in `agentctl-session-env.ts` lists every value published
+  to agent tool shells as `server` or `session` scope. Server-scoped values may
+  cross the provider-host boundary in launch options. Session-scoped values
+  (the agentctl id and the wake pair) cross only with the publication of their
+  session id, and the bridge clears inherited ones, including any restored by
+  an outer launch's `BASH_ENV`. The list is explicit because an `AGENT_*`
+  prefix rule would forward a new credential without deciding its scope.
 - Publish agent-facing markers under the unprefixed `AGENT_` namespace. The
   shared child filter strips arbitrary inherited `YEP_*` / `YA_*` values as YA
   configuration; current wake, browser-debug, Gateway-route, and Copilot-backend
@@ -103,7 +110,8 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   It also records that path in `YEP_ORIGINAL_BASH_ENV` for compatibility,
   sources the captured file, then sources YA's atomically updated session-env
   file. That file publishes `AGENTCTL_SESSION_ID` plus session-scoped outputs.
-  Current builds use the legacy `YEP_*` wake and browser-debug pairs; the
+  Wake values use the canonical `AGENT_*` pair plus a legacy `YEP_*` alias;
+  browser-debug values still use the legacy pair, and the
   reader-first migration to canonical `AGENT_*` pairs is tracked in
   `gaps/agent-facing-env-markers.md`. Tests must cover chaining, quoting, and
   initially known resume ids without depending on the developer's own bridge.

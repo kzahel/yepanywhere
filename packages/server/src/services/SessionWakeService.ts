@@ -95,9 +95,14 @@ export class SessionWakeService {
       `session-wake/${encodeURIComponent(sessionId)}`,
       baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`,
     );
+    const wakeUrl = url.toString();
+    const token = this.tokenForSession(sessionId);
     return {
-      YEP_SESSION_WAKE_URL: url.toString(),
-      YEP_SESSION_WAKE_TOKEN: this.tokenForSession(sessionId),
+      AGENT_SESSION_WAKE_URL: wakeUrl,
+      AGENT_SESSION_WAKE_TOKEN: token,
+      // Older out-of-repo readers know only this pair.
+      YEP_SESSION_WAKE_URL: wakeUrl,
+      YEP_SESSION_WAKE_TOKEN: token,
     };
   }
 

@@ -30,7 +30,10 @@ import type {
   ToolApprovalResult,
   UserMessage,
 } from "../types.js";
-import { pickStaticAgentEnvironment } from "./agentctl-session-env.js";
+import {
+  launchAgentEnvironment,
+  sessionPublicationArgs,
+} from "./agentctl-session-env.js";
 import type {
   AgentSession,
   ProviderName,
@@ -809,20 +812,13 @@ function cloneableOptions(
     hostedNativeOwner: _hostedNativeOwner,
     sessionSandbox: _sessionSandbox,
     instructionReadHistory: _instructionReadHistory,
-    getSessionChildEnv,
+    getSessionChildEnv: _getSessionChildEnv,
     ...cloneable
   } = options;
-  const sessionChildEnv = getSessionChildEnv?.(
-    options.creationRuntime?.identity.sessionId ??
-      options.publicSessionId ??
-      options.resumeSessionId ??
-      "",
-    options.executor,
-  );
   return {
     ...cloneable,
     agentSelf: options.agentSelf ?? agentSelfEnabled(),
-    staticAgentEnvironment: pickStaticAgentEnvironment(sessionChildEnv),
+    staticAgentEnvironment: launchAgentEnvironment(options),
   };
 }
 
@@ -1124,12 +1120,10 @@ class HostedAgentSession {
         options.publicSessionId ??
         options.resumeSessionId;
       if (publicSessionId && options.getSessionChildEnv) {
-        await proxy.rpc("publishAgentctlSessionId", [
-          publicSessionId,
-          pickStaticAgentEnvironment(
-            options.getSessionChildEnv(publicSessionId, options.executor),
-          ),
-        ]);
+        await proxy.rpc(
+          "publishAgentctlSessionId",
+          sessionPublicationArgs(publicSessionId, options),
+        );
       }
       await requestHost("confirmAttach", {
         runtimeId: runtime.runtimeId,
@@ -1758,9 +1752,11 @@ class HostedAgentSession {
         hostedSessionIds.set(this.runtime.runtimeId, sessionId);
         await this.rpc(
           "publishAgentctlSessionId",
-          browserDebugEnvironment === undefined
-            ? [sessionId]
-            : [sessionId, pickStaticAgentEnvironment(browserDebugEnvironment)],
+          sessionPublicationArgs(
+            sessionId,
+            this.options,
+            browserDebugEnvironment,
+          ),
         );
         // The managed host already claimed P before startup; only the worker's
         // scoped evidence may establish N. Public publication is not a bind.

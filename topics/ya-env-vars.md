@@ -205,13 +205,13 @@ once the provider reports its canonical id, before the first user-turn
 tool shells. YA-launched sessions must not require transcript search to
 learn this value.
 
-`YEP_SESSION_WAKE_URL` and `YEP_SESSION_WAKE_TOKEN` are current compatibility
-outputs for canonical `AGENT_SESSION_WAKE_URL` and
-`AGENT_SESSION_WAKE_TOKEN`, not operator inputs. The URL is an opaque,
+`AGENT_SESSION_WAKE_URL` and `AGENT_SESSION_WAKE_TOKEN` are outputs, not
+operator inputs; `YEP_SESSION_WAKE_URL` and `YEP_SESSION_WAKE_TOKEN` carry the
+same values for older readers. The URL is an opaque,
 session-specific POST target; the bearer token authorizes only that session's
 wake route. Both are published beside `AGENTCTL_SESSION_ID` after the canonical
 session id is known and remain inert while wake delivery is disabled. The token
-must never be logged. A YA server launched from such a child shell strips both
+must never be logged. A YA server launched from such a child shell strips all
 markers during config load; they are parent-session capabilities, not config
 to relay into the new server's provider children.
 

@@ -86,7 +86,8 @@ export interface ProviderSessionStartHooks {
   onPermissionModeApplied: (mode: PermissionMode) => void;
   onProviderRetentionChange: () => void;
   shouldEmitLiveDeltas: () => boolean;
-  getBrowserDebugEnvironment: () => Record<string, string>;
+  /** Without a session id, only the server-wide names. */
+  getBrowserDebugEnvironment: (sessionId?: string) => Record<string, string>;
 }
 
 export interface ProviderSessionStartResult {

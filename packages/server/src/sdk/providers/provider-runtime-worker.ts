@@ -214,7 +214,7 @@ async function main(): Promise<void> {
         creation?.sessionId ??
           binding?.sessionId ??
           providerOptions.resumeSessionId,
-        () => ({ ...hooks.getBrowserDebugEnvironment() }),
+        (sessionId) => hooks.getBrowserDebugEnvironment(sessionId),
       );
       copyAgentctlBashEnvInto(process.env, agentctlSessionEnvBridge, {
         sessionId:
@@ -226,9 +226,8 @@ async function main(): Promise<void> {
         const session = await provider.startSession({
           ...providerOptions,
           ...(creation ? { publicSessionId: creation.sessionId } : {}),
-          getSessionChildEnv: () => ({
-            ...hooks.getBrowserDebugEnvironment(),
-          }),
+          getSessionChildEnv: (sessionId) =>
+            hooks.getBrowserDebugEnvironment(sessionId),
           sessionSandbox,
           sessionSandboxOptions: undefined,
           onNativeInputConsumed: creation

@@ -67,6 +67,26 @@ const YA_CONTROL_PLANE_CREDENTIALS = new Set([
   "AGENT_SERVER_TOKEN",
 ]);
 
+/**
+ * Another session's wake capability, present when YA was started from an
+ * agent's shell. Strip it from inherited environments only: a merged child
+ * environment may carry this session's own pair on purpose.
+ */
+const SESSION_WAKE_VARS = [
+  "AGENT_SESSION_WAKE_URL",
+  "AGENT_SESSION_WAKE_TOKEN",
+  "YEP_SESSION_WAKE_URL",
+  "YEP_SESSION_WAKE_TOKEN",
+] as const;
+
+export function stripInheritedSessionWake(
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const stripped = { ...env };
+  for (const name of SESSION_WAKE_VARS) delete stripped[name];
+  return stripped;
+}
+
 /** Remove credentials that authorize YA itself rather than a provider. */
 export function stripYaControlPlaneCredentials(
   env: NodeJS.ProcessEnv,
@@ -141,7 +161,7 @@ export function filterEnvForChildProcess(
 ): Record<string, string | undefined> {
   const filtered: Record<string, string | undefined> = {};
 
-  for (const [key, value] of Object.entries(env)) {
+  for (const [key, value] of Object.entries(stripInheritedSessionWake(env))) {
     if (YA_CONTROL_PLANE_CREDENTIALS.has(key)) {
       continue;
     }

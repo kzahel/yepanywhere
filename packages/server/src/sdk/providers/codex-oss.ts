@@ -60,7 +60,10 @@ import { secretRedactor } from "../../utils/secretRedaction.js";
 import { locateCodexThread } from "../../sessions/codex-thread-locator.js";
 import { readCodexCompleteLaunchSettings } from "../../sessions/codex-launch-settings.js";
 import { ProviderStartupUnavailable } from "./provider-startup-unavailable.js";
-import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import {
+  stripInheritedSessionWake,
+  stripYaControlPlaneCredentials,
+} from "./env-filter.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -841,9 +844,9 @@ export class CodexOSSProvider implements AgentProvider {
         return path;
       },
       getCodexEnv: () => {
-        const env = stripYaControlPlaneCredentials(process.env);
-        delete env.YEP_SESSION_WAKE_TOKEN;
-        delete env.YEP_SESSION_WAKE_URL;
+        const env = stripInheritedSessionWake(
+          stripYaControlPlaneCredentials(process.env),
+        );
         delete env[GATEWAY_API_KEY_ENV];
         if (env.CODEX_HOME === "") delete env.CODEX_HOME;
         if (builtin && serviceBaseUrl) env.CODEX_OSS_BASE_URL = serviceBaseUrl;

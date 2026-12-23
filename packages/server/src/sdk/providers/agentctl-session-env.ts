@@ -4,42 +4,49 @@ import { join } from "node:path";
 import { quoteShellWord } from "../../utils/posixShell.js";
 import { VHOST_ENV_NAMES } from "../../artifacts/vhosts.js";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
+import type { StartSessionOptions } from "./types.js";
 
 const AGENTCTL_SESSION_ID_ENV = "AGENTCTL_SESSION_ID";
 const ORIGINAL_BASH_ENV_ENV = "YEP_ORIGINAL_BASH_ENV";
 /**
- * Session-scoped names the bridge file owns. `extendEnv` drops them from a
- * spawn environment so a reused process cannot inherit a previous session's
- * values; the bridge writes the current ones back for each shell.
+ * Every value YA publishes to agent tool shells, by how far it may travel.
  *
- * `AGENTCTL_SESSION_ID` is here because an inherited one is worse than none:
- * the YA server itself may have been started from an agent's shell, and a
- * provider worker forked from it would otherwise hand that launcher's id to
- * every tool shell of a session that has not reported its own id yet. A tool
- * acting on it edits a live peer's coordination state. No id makes agentctl
- * refuse; a foreign id makes it confidently wrong.
+ * - `session`: valid for one session id. It crosses the provider-host boundary
+ *   only with the publication of that id, never in launch options, and every
+ *   launch clears inherited values. An inherited `AGENTCTL_SESSION_ID` makes
+ *   agentctl confidently edit a live peer's state; an inherited wake pair
+ *   sends this session's results to another one. None is safer than foreign.
+ * - `server`: the same for every session on this server, so it may also travel
+ *   in launch options, before a new session's id is known.
+ *
+ * Names are listed rather than matched by an `AGENT_*` prefix: a prefix would
+ * forward a newly added credential at whatever scope the boundary assumed.
+ * Operator-configured vhost names are the one dynamic addition.
  */
-const SESSION_CHILD_ENV_NAMES = [
-  AGENTCTL_SESSION_ID_ENV,
-  "AGENT_SERVER_URL",
-  "AGENT_ARTIFACT_VIEWER_ORIGIN",
-  "YEP_SESSION_WAKE_URL",
-  "YEP_SESSION_WAKE_TOKEN",
-  "YEP_BROWSER_DEBUG_AGENT_URL",
-  "YEP_BROWSER_DEBUG_CALLER_TOKEN",
-] as const;
-/**
- * The subset whose value is the same for every session on this server, so it
- * survives the provider-runtime-host boundary: the host narrows the computed
- * child environment to these names before handing it to the worker, which has
- * no other way to learn them. Keep this a subset of the names above, and keep
- * genuinely per-session values (the minted wake token and its URL) out of it.
- */
-const STATIC_AGENT_ENV_NAMES = [
-  "AGENT_SERVER_URL",
-  "AGENT_ARTIFACT_VIEWER_ORIGIN",
-  "YEP_BROWSER_DEBUG_AGENT_URL",
-  "YEP_BROWSER_DEBUG_CALLER_TOKEN",
+const AGENT_ENV_SCOPES = {
+  AGENTCTL_SESSION_ID: "session",
+  AGENT_SESSION_WAKE_URL: "session",
+  AGENT_SESSION_WAKE_TOKEN: "session",
+  YEP_SESSION_WAKE_URL: "session",
+  YEP_SESSION_WAKE_TOKEN: "session",
+  AGENT_SERVER_URL: "server",
+  AGENT_ARTIFACT_VIEWER_ORIGIN: "server",
+  YEP_BROWSER_DEBUG_AGENT_URL: "server",
+  YEP_BROWSER_DEBUG_CALLER_TOKEN: "server",
+} as const satisfies Record<string, "session" | "server">;
+
+const SESSION_CHILD_ENV_NAMES = Object.keys(AGENT_ENV_SCOPES);
+const namesInScope = (scope: "session" | "server") =>
+  Object.entries(AGENT_ENV_SCOPES)
+    .filter(([, value]) => value === scope)
+    .map(([name]) => name);
+const STATIC_AGENT_ENV_NAMES = namesInScope("server");
+const PER_SESSION_AGENT_ENV_NAMES = new Set(namesInScope("session"));
+
+/** Canonical pair first; the `YEP_` pair is for older out-of-repo readers. */
+const WAKE_ENV_PAIRS = [
+  ["AGENT_SESSION_WAKE_URL", "AGENT_SESSION_WAKE_TOKEN"],
+  ["YEP_SESSION_WAKE_URL", "YEP_SESSION_WAKE_TOKEN"],
 ] as const;
 
 export interface AgentctlSessionEnvBridge {
@@ -54,11 +61,6 @@ export interface AgentctlSessionEnvBridge {
   ): void;
   cleanup(): void;
 }
-
-const PER_SESSION_AGENT_ENV_NAMES = new Set([
-  "YEP_SESSION_WAKE_URL",
-  "YEP_SESSION_WAKE_TOKEN",
-]);
 
 export function pickStaticAgentEnvironment(
   environment: Record<string, string> | NodeJS.ProcessEnv | undefined,
@@ -91,6 +93,67 @@ export function pickStaticAgentEnvironment(
   if (forwardedNames.length)
     picked[VHOST_ENV_NAMES] = JSON.stringify(forwardedNames);
   return picked;
+}
+
+/**
+ * One session's wake pairs. A URL without its token (or the reverse) cannot
+ * wake anything, so an incomplete pair is dropped whole.
+ */
+export function pickSessionWakeEnvironment(
+  environment: Record<string, string> | undefined,
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const [urlName, tokenName] of WAKE_ENV_PAIRS) {
+    const url = environment?.[urlName];
+    const token = environment?.[tokenName];
+    if (url && token)
+      Object.assign(picked, { [urlName]: url, [tokenName]: token });
+  }
+  return picked;
+}
+
+/**
+ * What may accompany the publication of one known session id: the static
+ * names plus that session's own wake pair. Launch options must keep using
+ * `pickStaticAgentEnvironment`, because the id may still be unknown there.
+ */
+export function pickSessionAgentEnvironment(
+  environment: Record<string, string> | undefined,
+): Record<string, string> {
+  return {
+    ...pickStaticAgentEnvironment(environment),
+    ...pickSessionWakeEnvironment(environment),
+  };
+}
+
+/** Server-scoped values for launch options, where the id may be unknown. */
+export function launchAgentEnvironment(
+  options: StartSessionOptions,
+): Record<string, string> {
+  return pickStaticAgentEnvironment(
+    options.getSessionChildEnv?.(
+      options.creationRuntime?.identity.sessionId ??
+        options.publicSessionId ??
+        options.resumeSessionId ??
+        "",
+      options.executor,
+    ),
+  );
+}
+
+/**
+ * Provider-host RPC arguments that publish one session id. A new session's id
+ * is first known at publication, so its own wake pair is computed here unless
+ * the caller supplies an environment.
+ */
+export function sessionPublicationArgs(
+  sessionId: string,
+  options: Pick<StartSessionOptions, "getSessionChildEnv" | "executor">,
+  environment = options.getSessionChildEnv?.(sessionId, options.executor),
+): [string] | [string, Record<string, string>] {
+  return environment === undefined
+    ? [sessionId]
+    : [sessionId, pickSessionAgentEnvironment(environment)];
 }
 
 export interface AgentctlSessionEnvBridgeOptions {
@@ -135,11 +198,11 @@ export function createAgentctlSessionEnvBridge(
             ? `export ${name}=${quoteShellWord(environment[name])}`
             : `unset ${name}`,
         ),
-        // The canonical session-id file is the only sanctioned source of this
-        // session's id. Clear any inherited value first so a shell that starts
-        // before the provider reports an id reports none, rather than the id of
-        // whatever session launched the server.
-        `unset ${AGENTCTL_SESSION_ID_ENV}`,
+        // The canonical session-id file is the only sanctioned source of
+        // session-scoped values. Clear inherited ones first, including any the
+        // captured startup file just restored from an outer YA launch, so a
+        // shell that starts before the provider reports an id has none.
+        `unset ${[...PER_SESSION_AGENT_ENV_NAMES].join(" ")}`,
         `if [ -r ${quoteShellWord(sessionEnvPath)} ]; then`,
         `  . ${quoteShellWord(sessionEnvPath)}`,
         "fi",
@@ -158,7 +221,7 @@ export function createAgentctlSessionEnvBridge(
     const sessionEnv = {
       [AGENTCTL_SESSION_ID_ENV]: sessionId,
       ...getSessionEnv?.(sessionId),
-      ...pickStaticAgentEnvironment(browserDebugEnvironment),
+      ...pickSessionAgentEnvironment(browserDebugEnvironment),
     };
     writeFileSync(
       tempPath,

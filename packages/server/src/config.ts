@@ -259,6 +259,8 @@ export function loadConfig(): Config {
   // These are parent-session capabilities, never YA server configuration.
   // A server launched from an agent shell must not relay that parent's wake
   // credential into provider children it starts later.
+  delete process.env.AGENT_SESSION_WAKE_TOKEN;
+  delete process.env.AGENT_SESSION_WAKE_URL;
   delete process.env.YEP_SESSION_WAKE_TOKEN;
   delete process.env.YEP_SESSION_WAKE_URL;
   // Harvest private YEP_STT_* values into the private store and strip them from
