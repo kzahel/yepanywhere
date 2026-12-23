@@ -80,6 +80,7 @@ import {
   mergeLocalCommandMessages,
   mergeSessionOverlayMessages,
 } from "../sessions/recap-overlays.js";
+import { confirmCreationFromHistory } from "../sessions/creation-history-evidence.js";
 import {
   creationStatusForSession,
   savedCreationView,
@@ -699,6 +700,12 @@ export function registerSessionDetailRoute(
     if (session && explicitProvider) {
       session = { ...session, provider: explicitProvider };
     }
+    if (session && !publicShare)
+      confirmCreationFromHistory(
+        deps.sessionMetadataService,
+        resolvedIdentity,
+        session.messages,
+      );
     const normalizedMessageCount = session?.messages.length ?? 0;
     const normalizeEndMs = performance.now();
     if (

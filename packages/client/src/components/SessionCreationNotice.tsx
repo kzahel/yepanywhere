@@ -13,12 +13,15 @@ export function SessionCreationNotice({
   creation,
   prompt,
   onRefresh,
+  onStartFresh,
   paused = false,
   transportStatus,
 }: {
   creation?: SessionCreationStatus;
   prompt?: string;
   onRefresh: () => Promise<void>;
+  /** Opens a new-session form holding the saved prompt; sends nothing. */
+  onStartFresh?: (prompt: string) => void;
   paused?: boolean;
   transportStatus?: SourceTransportStatus;
 }) {
@@ -28,6 +31,7 @@ export function SessionCreationNotice({
   const [copyFailed, setCopyFailed] = useState(false);
   const [exhaustedAttempt, setExhaustedAttempt] = useState<string>();
   const attemptId = creation?.attemptId;
+  const [checkedAttempt, setCheckedAttempt] = useState<string>();
   const checksExhausted = !!attemptId && exhaustedAttempt === attemptId;
   const currentAttempt = useRef(attemptId);
   currentAttempt.current = attemptId;
@@ -158,14 +162,28 @@ export function SessionCreationNotice({
               </Button>
             )}
             {(!active || checksExhausted) && (
-              <Button onClick={() => void refresh.current().catch(() => {})}>
+              <Button
+                onClick={async () => {
+                  setCheckedAttempt(undefined);
+                  await refresh.current().catch(() => {});
+                  setCheckedAttempt(attemptId);
+                }}
+              >
                 {t("sessionCreationRefresh")}
+              </Button>
+            )}
+            {prompt && onStartFresh && (
+              <Button onClick={() => onStartFresh(prompt)}>
+                {t("sessionCreationStartFresh")}
               </Button>
             )}
           </>
         }
       >
         <p role="status">{t(label)}</p>
+        {checkedAttempt === attemptId && (
+          <p role="status">{t("sessionCreationStillUnconfirmed")}</p>
+        )}
         {state === "failed" &&
           (creation.failure?.startsWith("router-") ||
             creation.failure === "startup-unavailable") &&

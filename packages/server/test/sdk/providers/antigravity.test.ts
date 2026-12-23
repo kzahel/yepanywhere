@@ -141,6 +141,11 @@ const onLine = line => {
  if(m.method === 'session/prompt') {
   prompt=m.id;
   logStep('USER_INPUT','USER_EXPLICIT',{content:agyClip('<USER_REQUEST>\\n'+m.params.prompt[0].text+'\\n</USER_REQUEST>')});
+  // A model with no output yet: agy logs the input, and titles a new
+  // conversation from it about a second later.
+  if(m.params.prompt[0].text === 'silent') return;
+  if(m.params.prompt[0].text === 'silent titled')
+   return update({sessionUpdate:'session_info_update',title:'Silent work'});
   // An echo of the prompt, which YA ignores (agy 1.5.13 and 1.5.14 send none).
   update({sessionUpdate:'user_message_chunk',content:{type:'text',text:m.params.prompt[0].text}});
   update({sessionUpdate:'usage_update',used:123,size:1048576});
@@ -270,6 +275,89 @@ describe("Antigravity native process boundary", () => {
     },
     // Three real child launches took up to 2.2s under local CPU contention. Earlier full-suite runs exhausted a 1s startup
     // wait before reaching any of the reopen steps.
+    8_000,
+  );
+
+  it.skipIf(process.platform === "win32").each([
+    { message: "silent titled", confirmedBy: "title" },
+    { message: "silent", confirmedBy: "history" },
+  ])(
+    "confirms a startup with no model output from its $confirmedBy",
+    async ({ message, confirmedBy }) => {
+      vi.stubEnv("ENABLED_PROVIDERS", "antigravity");
+      vi.stubEnv("AGY_TEST_LOG_TURNS", "1");
+      const metadata = createTestSessionMetadataService(
+        join(directory, "data"),
+      );
+      await metadata.initialize();
+      const { app, supervisor, disposeSessionReaders } = createApp({
+        provider: new AntigravityProvider(),
+        dataDir: join(directory, "data"),
+        sessionMetadataService: metadata,
+        eventBus: new EventBus(),
+        authDisabled: true,
+        enabledProviders: ["antigravity"],
+      });
+      const projectId = toUrlProjectId(directory);
+      const headers = {
+        "Content-Type": "application/json",
+        "X-Yep-Anywhere": "true",
+      };
+      try {
+        const response = await app.request(
+          `/api/projects/${projectId}/session-creations`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              requestId: `silent-startup-${confirmedBy}`,
+              message,
+              provider: "antigravity",
+              mode: "default",
+            }),
+          },
+        );
+        expect(response.status).toBe(202);
+        const { sessionId } = await response.json();
+        const status = () => metadata.creations.statusForSession(sessionId);
+        if (confirmedBy === "title") {
+          await vi.waitFor(() =>
+            expect(status()).toMatchObject({
+              state: "bound",
+              delivery: "consumed",
+            }),
+          );
+          return;
+        }
+        const brain = join(
+          store,
+          "brain",
+          nativeId,
+          ".system_generated",
+          "logs",
+          "transcript_full.jsonl",
+        );
+        await vi.waitFor(async () =>
+          expect(await readFile(brain, "utf8")).toContain("silent"),
+        );
+        expect(status()?.delivery).not.toBe("consumed");
+        await supervisor.getProcessForSession(sessionId)?.abort();
+        await vi.waitFor(() => expect(status()?.state).toBe("uncertain"));
+        // What Refresh status reads.
+        const refreshed = await app.request(
+          `/api/projects/${projectId}/sessions/${sessionId}/metadata`,
+          { headers },
+        );
+        expect((await refreshed.json()).session.creation).toMatchObject({
+          state: "bound",
+          delivery: "consumed",
+        });
+      } finally {
+        for (const process of supervisor.getAllProcesses())
+          await process.abort();
+        await disposeSessionReaders();
+      }
+    },
     8_000,
   );
 

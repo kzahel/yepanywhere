@@ -807,12 +807,11 @@ function SessionPageContent({
   const effectiveProvider = session?.provider ?? initialProvider;
   const effectiveModel = session?.model ?? initialModel;
   const startNewSessionFromSelection = useCallback(
-    (prefill: string) => {
+    (prefill: string) =>
       startNewSessionWithPrefill(projectId, prefill, {
         provider: effectiveProvider,
         model: effectiveModel,
-      });
-    },
+      }),
     [effectiveModel, effectiveProvider, projectId, startNewSessionWithPrefill],
   );
   const codexPermissionModeChangePending =
@@ -3098,6 +3097,7 @@ function SessionPageContent({
               creation={session?.creation}
               prompt={session?.initialPrompt}
               onRefresh={refreshSessionMetadata}
+              onStartFresh={startNewSessionFromSelection}
               paused={isDomLingerParked}
               transportStatus={sourceTransport.status}
             />

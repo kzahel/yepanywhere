@@ -1155,9 +1155,13 @@ export class AntigravityProvider implements AgentProvider {
           sampler.prepare();
           // A new owner has no earlier turn that could produce this output.
           // Confirm startup on native progress so the first turn can be steered.
+          // `agy` titles a new conversation from its prompt about a second in,
+          // long before a slow model's first output.
           if (
             creatingSession &&
-            (update.sessionUpdate === "agent_message_chunk" ||
+            ((update.sessionUpdate === "session_info_update" &&
+              !!update.title?.trim()) ||
+              update.sessionUpdate === "agent_message_chunk" ||
               update.sessionUpdate === "agent_thought_chunk" ||
               update.sessionUpdate === "tool_call")
           )

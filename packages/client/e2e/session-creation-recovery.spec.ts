@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90_000);
 test.skip(
@@ -205,3 +206,49 @@ for (const hosted of [false, true])
       await owned.close();
     }
   });
+
+test("an unconfirmed startup answers a check and starts fresh with its prompt", async ({
+  browser,
+}) => {
+  const owned = await createCodexCreationFixture(
+    false,
+    false,
+    {},
+    { serveBuiltClient: true },
+  );
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const { receipt, detail } = await admit(owned);
+    await owned.crashServer();
+    await owned.restart();
+    await expect
+      .poll(async () => (await detail()).session.creation.state)
+      .toBe("uncertain");
+    const turns = async () =>
+      (await owned.requests()).filter((r) => r.method === "turn/start").length;
+    const before = await turns();
+    const page = await context.newPage();
+    await page.goto(
+      `${owned.server.baseUrl}/projects/${owned.projectId}/sessions/${receipt.sessionId}`,
+    );
+    await page.getByRole("button", { name: "Refresh status" }).click();
+    await expect(page.getByText("Nothing has changed")).toBeVisible();
+    await page.setViewportSize({ width: 1200, height: 600 });
+    await recordUiCapture(page, "unconfirmed-startup-desktop");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await recordUiCapture(page, "unconfirmed-startup-phone");
+    const opened = context.waitForEvent("page").catch(() => page);
+    await page.getByRole("button", { name: "Start fresh" }).click();
+    const form = await Promise.race([
+      opened,
+      page.waitForURL(/new-session/).then(() => page),
+    ]);
+    await expect(
+      form.locator("textarea[data-new-session-form-textarea]"),
+    ).toHaveValue(body.message);
+    expect(await turns()).toBe(before);
+  } finally {
+    await context.close();
+    await owned.close();
+  }
+});

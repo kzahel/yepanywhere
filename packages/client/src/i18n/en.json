@@ -5658,6 +5658,7 @@
   "sessionCreationSavedPrompt": "Saved prompt",
   "sessionCreationCopyPrompt": "Copy prompt",
   "sessionCreationRefresh": "Refresh status",
+  "sessionCreationStillUnconfirmed": "Checked again. Nothing has changed.",
   "sessionCreationCopyFailed": "Copy failed. You can select the text under Saved prompt.",
   "sessionCreationUnconfirmedRequest": "An earlier request was not confirmed. Check whether it was saved, or start fresh to send something new. Your draft stays here.",
   "sessionCreationCheckSaved": "Check saved session",

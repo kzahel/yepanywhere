@@ -170,3 +170,23 @@ it("releases startup timers when parked and preserves recovery controls for fail
   rerender(view({ ...starting, state: "queued", attemptId: "new-attempt" }));
   expect(container.innerHTML).toBe("");
 });
+
+it("offers a fresh start with the saved prompt and says when a check changed nothing", async () => {
+  const startFresh = vi.fn();
+  render(
+    <SessionCreationNotice
+      creation={{ ...starting, state: "uncertain", delivery: "uncertain" }}
+      prompt="Saved original"
+      onRefresh={async () => {}}
+      onStartFresh={startFresh}
+    />,
+    { wrapper: I18nProvider },
+  );
+  expect(screen.queryByText(/Nothing has changed/)).toBeNull();
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Refresh status" })),
+  );
+  expect(screen.getByText(/Nothing has changed/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
+  expect(startFresh).toHaveBeenCalledExactlyOnceWith("Saved original");
+});

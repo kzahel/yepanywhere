@@ -13,6 +13,11 @@ import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import { augmentPersistedSessionMessages } from "../sessions/persisted-augments.js";
 import {
+  confirmCreationFromHistory,
+  creationAwaitsHistory,
+} from "../sessions/creation-history-evidence.js";
+import { normalizeSession } from "../sessions/normalization.js";
+import {
   mergeProviderChildAgentMappings,
   projectProviderChildren,
   resolveProviderChildSessions,
@@ -280,6 +285,25 @@ export function registerSessionDetailSubresourceRoutes(
       undefined,
       routing.identityLookup,
     );
+    // Only an unsettled startup pays for a history read here.
+    if (
+      sessionSummaryResult &&
+      creationAwaitsHistory(
+        deps.sessionMetadataService,
+        storedIdentityFor(sessionId),
+      )
+    ) {
+      const loaded = await sessionSummaryResult.source.reader.getSession(
+        sessionSummaryResult.nativeSessionId ?? sessionId,
+        transcriptProjectId,
+      );
+      if (loaded)
+        confirmCreationFromHistory(
+          deps.sessionMetadataService,
+          storedIdentityFor(sessionId),
+          normalizeSession(loaded).messages,
+        );
+    }
     const rawSessionSummary = sessionSummaryResult?.summary ?? null;
     const providerUpdatedAt = getEffectiveProviderUpdatedAt(
       rawSessionSummary?.updatedAt ?? "",
