@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trimConversationBodies } from "./conversationBodyTrim.js";
 import { withoutTrimFacts } from "./trimFacts.js";
+import { isThinkingCut } from "./trimmedBody.js";
 
 type Fields = Record<string, unknown>;
 
@@ -176,6 +177,23 @@ describe("trimConversationBodies", () => {
       },
     ];
     expect(trimConversationBodies(window).messages).toBe(window);
+  });
+
+  it("marks a shortened thought itself, however little of it is left", () => {
+    const thought = (id: string, thinking: string, signature?: string) => ({
+      id,
+      role: "assistant",
+      content: [{ type: "thinking", thinking, signature }],
+    });
+    const { messages } = trimConversationBodies([
+      thought("short", `${" ".repeat(350)}Review thought.`),
+      thought("barely", `    ${"a".repeat(77)}`, "s".repeat(500)),
+      thought("whole", "Unchanged.", "s".repeat(500)),
+      thought("newer", "x"),
+      thought("newest", "y"),
+    ]);
+    const cut = messages.map(({ content }) => isThinkingCut(content[0]!));
+    expect(cut).toEqual([true, true, false, false, false]);
   });
 
   it("drops facts and markers that a provider sent", () => {

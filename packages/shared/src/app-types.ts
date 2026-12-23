@@ -79,6 +79,8 @@ export interface AppContentBlock {
   is_error?: boolean;
   /** Facts kept from a result body that a trimmed response left out. */
   _trimmedOutput?: TrimmedToolOutput;
+  /** Set on a thinking block whose text a trimmed response shortened. */
+  _thinkingCut?: true;
   // Allow any additional fields
   [key: string]: unknown;
 }

@@ -132,7 +132,8 @@ successful routine calls are trimmed like any others.
   a later poll's row can quote stays whole, and so does every field a label or
   its tooltip quotes in full. A command is cut only where its preview, the file
   names in it and the skill it reads stay the same.
-- Older thinking text, to its first 80 characters. The block envelope remains
+- Older thinking text, to its first 80 characters, marked on the block with
+  `_thinkingCut`. The block envelope remains
   so counts and IDs match. Provider signatures, which no view reads, go with it
   and with blocks whose text the provider withheld.
 - Highlighting, diff HTML and path links for trimmed bodies. The other blocks of

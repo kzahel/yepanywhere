@@ -5,7 +5,10 @@ import {
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetDeveloperModeForTest } from "../../../hooks/useDeveloperMode";
-import { ensureVersionInfo } from "../../../hooks/useVersion";
+import {
+  ensureVersionInfo,
+  refreshVersionInfo,
+} from "../../../hooks/useVersion";
 import { setConversationViewPreference } from "../../../hooks/useConversationView";
 import {
   asClientSummarySourceKey,
@@ -271,6 +274,34 @@ describe("trimmed requests on the wire", () => {
     expect([a.versionRequests.length, b.versionRequests.length]).toEqual([
       2, 0,
     ]);
+    release();
+    detail.deleteEntry();
+  });
+
+  it("does not settle a 403 with a version asked for before the downgrade", async () => {
+    const a = host(HOST_A);
+    a.answerVersion(SUPPORTED);
+    const { detail, release } = open(HOST_A);
+    detail.applyInitialLoad(await detail.loadDetail(WINDOW));
+    const reload = vi.fn(async () => {});
+    detail.onFullWindowNeeded(reload);
+    let answerOld!: (value: unknown) => void;
+    a.replaceServer(
+      new Promise((resolve) => {
+        answerOld = resolve;
+      }),
+    );
+    const underWay = refreshVersionInfo(HOST_A);
+    await flush();
+    const pending = detail.hydration.hydrate(["a-result"]);
+    await flush();
+    a.replaceServer(unsupported());
+    a.hydration.fail?.(403);
+    await flush();
+    answerOld(SUPPORTED);
+    await underWay;
+    expect(await pending).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
     release();
     detail.deleteEntry();
   });
