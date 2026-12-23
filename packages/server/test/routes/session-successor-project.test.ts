@@ -1,24 +1,40 @@
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LimitedUserGrants, UrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
   type Principal,
   PRINCIPAL_VARIABLE,
 } from "../../src/auth/principal.js";
+import { encodeProjectId } from "../../src/projects/paths.js";
 import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
+import { canCreateSymlinks } from "../utils/symlink-support.js";
 
-const own = toUrlProjectId("/work/own");
-const other = toUrlProjectId("/work/other");
-const LIMITED = { kind: "limited", username: "bob" } as Principal;
+const own = encodeProjectId("/work/own");
+const other = encodeProjectId("/work/other");
+
+const limited = (...newSessionProjects: UrlProjectId[]) =>
+  ({
+    kind: "limited",
+    username: "bob",
+    grants: {
+      newSessionProjects,
+      joinProjects: [],
+      viewProjects: [],
+    } as unknown as LimitedUserGrants,
+  }) as Principal;
+const LIMITED = limited(own, other);
 
 /**
- * Asks for a successor through the URL's project. The project lookup is the
+ * Starts from a session through the URL's project. The project lookup is the
  * first thing past the guard, so its call says whether anything started.
  */
-async function successor(
+async function start(
   action: string,
   urlProject: string,
   source: { metadata?: object; liveProject?: string },
@@ -48,32 +64,89 @@ async function successor(
     `/projects/${urlProject}/sessions/s1/${action}`,
     { method: "POST", body: "{}" },
   );
-  expect(response.status).toBe(404);
-  return getOrCreateProject.mock.calls.length > 0 ? "proceeds" : "refused";
+  if (getOrCreateProject.mock.calls.length > 0) return "proceeds";
+  expect([403, 404]).toContain(response.status);
+  return response.status;
 }
 
-describe.each(["stale-handoff", "fork", "clone"])("%s", (action) => {
+const SUCCESSORS = ["stale-handoff", "fork", "clone"];
+
+describe.each(SUCCESSORS)("%s", (action) => {
   it.each([
     ["pinned", { metadata: { workingProjectId: own } }],
     ["running", { liveProject: own }],
   ])(
     "starts only in the project a %s session belongs to",
     async (_, source) => {
-      expect(await successor(action, own, source)).toBe("proceeds");
-      expect(await successor(action, other, source)).toBe("refused");
+      for (const principal of [undefined, LIMITED]) {
+        expect(await start(action, own, source, principal)).toBe("proceeds");
+        expect(await start(action, other, source, principal)).toBe(404);
+      }
     },
   );
 
-  it("exempts a recorded sandbox project for the superuser only", async () => {
-    const source = {
-      metadata: {
+  it("takes any address a session has had from the superuser only", async () => {
+    for (const metadata of [
+      {
         workingProjectId: own,
         sandboxLevel: "project-write",
         sandboxProjectPath: "/work/own",
       },
+      // Moved, never sandboxed: `other` is where its transcript lies.
+      { workingProjectId: own, transcriptProjectId: other },
+    ]) {
+      expect(await start(action, other, { metadata })).toBe("proceeds");
+      expect(await start(action, other, { metadata }, LIMITED)).toBe(404);
+      expect(await start(action, own, { metadata }, LIMITED)).toBe("proceeds");
+    }
+  });
+
+  it.runIf(canCreateSymlinks)(
+    "takes a link to the project from the superuser only",
+    async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "ya-alias-")));
+      try {
+        await mkdir(join(dir, "project"));
+        await symlink(join(dir, "project"), join(dir, "link"), "dir");
+        const project = encodeProjectId(join(dir, "project"));
+        const link = encodeProjectId(join(dir, "link"));
+        const source = { metadata: { workingProjectId: project } };
+        const bob = limited(project, link);
+        expect(await start(action, link, source)).toBe("proceeds");
+        expect(await start(action, link, source, bob)).toBe(404);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("takes another spelling of the same Windows path from anyone", async () => {
+    const source = {
+      metadata: { workingProjectId: encodeProjectId("C:\\Work\\Own") },
     };
-    expect(await successor(action, other, source)).toBe("proceeds");
-    expect(await successor(action, other, source, LIMITED)).toBe("refused");
-    expect(await successor(action, own, source, LIMITED)).toBe("proceeds");
+    const spelling = encodeProjectId("c:/work/own");
+    const sibling = encodeProjectId("c:/work/owned");
+    const bob = limited(spelling, sibling);
+    for (const principal of [undefined, bob]) {
+      expect(await start(action, spelling, source, principal)).toBe("proceeds");
+      expect(await start(action, sibling, source, principal)).toBe(404);
+    }
   });
 });
+
+it.each([...SUCCESSORS, "resume", "reactivate"])(
+  "%s of a moved sandboxed session needs a grant where it runs",
+  async (action) => {
+    const source = {
+      metadata: {
+        workingProjectId: own,
+        transcriptProjectId: other,
+        sandboxLevel: "project-write",
+        sandboxProjectPath: "/work/other",
+      },
+    };
+    expect(await start(action, own, source)).toBe("proceeds");
+    expect(await start(action, own, source, limited(own))).toBe(403);
+    expect(await start(action, own, source, LIMITED)).toBe("proceeds");
+  },
+);

@@ -1,16 +1,23 @@
+import { realpath } from "node:fs/promises";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Context, Hono } from "hono";
-import { isLimitedRequest } from "../auth/principal.js";
+import { limitedLaunchProject } from "../auth/limitedLaunchDirectory.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { decodeProjectId } from "../projects/paths.js";
+import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import { isTranscriptReadPost } from "./session-hydration-routes.js";
-import { resolveCanonicalProjectRedirect } from "./session-project-routing.js";
 
 export interface SessionMutationGuardDeps {
   supervisor: Pick<Supervisor, "getProcessForSession">;
   sessionMetadataService?: SessionMetadataService;
 }
+
+const LAUNCH_DIRECTORY_REFUSAL = {
+  error: "This session runs in a project where this user cannot start sessions",
+};
 
 /**
  * Refusals ahead of the project-scoped session routes. Register before those
@@ -39,42 +46,93 @@ export function registerSessionMutationGuards(
     }
     await next();
   });
+
+  // Resuming and reactivating start a process in the session's recorded
+  // sandbox directory, like the successors below.
+  for (const action of ["resume", "reactivate"]) {
+    routes.use(
+      `/projects/:projectId/sessions/:sessionId/${action}`,
+      async (c, next) => {
+        const principal = principalFor(c);
+        if (
+          principal.kind === "limited" &&
+          !(await limitedLaunchProject(
+            principal.grants,
+            c.req.param("projectId") as UrlProjectId,
+            deps.sessionMetadataService?.getMetadata?.(
+              c.req.param("sessionId"),
+            ),
+          ))
+        )
+          return c.json(LAUNCH_DIRECTORY_REFUSAL, 403);
+        await next();
+      },
+    );
+  }
 }
 
 /**
- * Refuses a stale-handoff, fork or clone whose URL names a project other than
- * the session's own; returns null when it may proceed. Those launch in the
- * URL's project with the session's history. Reads redirect to the session's
- * project by the same rule; a launch is refused, so a stale or mistaken URL
- * starts nothing.
+ * Judges a stale-handoff, fork or clone, which launch with a session's history,
+ * by the project its URL names. Returns the refusal, or the project to admit a
+ * limited user's launch under when that is not the URL's.
  *
- * A sandboxed source with a recorded project path is exempt for the superuser:
- * its copy runs in that recorded project whatever the URL says. A limited
- * user's URL must match regardless, as auth/limitedSessionAccess.ts requires.
+ * - A limited user's URL must name the session's own project, as
+ *   auth/limitedSessionAccess.ts requires, and they must be able to start
+ *   sessions in the directory the successor runs in.
+ * - The superuser may use any address the session has had, or a link to its
+ *   project. Refused is a session never moved, asked for under a project that
+ *   is not its own: nothing should start from a mistaken URL. A sandboxed
+ *   source with a recorded project path runs there whatever the URL says.
  */
 export function createSuccessorProjectGuard(
   deps: SessionMutationGuardDeps,
   storedIdentityFor: (sessionId: string) => SessionIdentity | undefined,
 ) {
-  return (
+  return async (
     c: Context,
     projectId: UrlProjectId,
     sessionId: string,
-  ): Response | null => {
-    const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
-    const runsInRecordedProject =
-      metadata?.sandboxLevel === "project-write" &&
-      metadata.sandboxProjectPath !== undefined;
-    if (runsInRecordedProject && !isLimitedRequest(c)) return null;
-    const canonical = resolveCanonicalProjectRedirect({
-      requestProjectId: projectId,
-      workingProjectId: metadata?.workingProjectId,
-      activeProcessProjectId:
-        deps.supervisor.getProcessForSession(sessionId)?.projectId ??
-        storedIdentityFor(sessionId)?.projectId,
+  ): Promise<
+    | { refusal: Response }
+    | { refusal?: undefined; launchProjectId?: UrlProjectId }
+  > => {
+    const refusal = () => ({
+      refusal: c.json({ error: "Session not found in this project" }, 404),
     });
-    return canonical
-      ? c.json({ error: "Session not found in this project" }, 404)
-      : null;
+    const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
+    const liveOrStored =
+      deps.supervisor.getProcessForSession(sessionId)?.projectId ??
+      storedIdentityFor(sessionId)?.projectId;
+    const ownProject = metadata?.workingProjectId ?? liveOrStored;
+    const isOwnProject =
+      ownProject === undefined || isSameProjectId(projectId, ownProject);
+
+    const principal = principalFor(c);
+    if (principal.kind === "limited") {
+      if (!isOwnProject) return refusal();
+      const launchProjectId = await limitedLaunchProject(
+        principal.grants,
+        projectId,
+        metadata,
+      );
+      if (!launchProjectId)
+        return { refusal: c.json(LAUNCH_DIRECTORY_REFUSAL, 403) };
+      return launchProjectId === projectId ? {} : { launchProjectId };
+    }
+
+    if (
+      isOwnProject ||
+      metadata?.transcriptProjectId !== undefined ||
+      (metadata?.sandboxLevel === "project-write" &&
+        metadata.sandboxProjectPath !== undefined) ||
+      (liveOrStored !== undefined && isSameProjectId(projectId, liveOrStored))
+    )
+      return {};
+    const [requested, own] = await Promise.all(
+      [projectId, ownProject].map((id) =>
+        realpath(decodeProjectId(id)).catch(() => null),
+      ),
+    );
+    return requested !== null && requested === own ? {} : refusal();
   };
 }

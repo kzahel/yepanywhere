@@ -8,7 +8,8 @@ import {
   type YepMessage,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppResult } from "../../src/app.js";
+import type { Context } from "hono";
+import type { AppOptions, AppResult } from "../../src/app.js";
 import { AuthService } from "../../src/auth/AuthService.js";
 import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
@@ -183,6 +184,12 @@ describe("limited-user session access through the app's session catalog", () => 
       limitedUsersService,
       serverSettingsService,
       sessionMetadataService,
+      // Mounts the upload routes. The answer stands in for the socket.
+      upgradeWebSocket: ((createEvents: (c: Context) => unknown) =>
+        (c: Context) => {
+          createEvents(c);
+          return c.text("upgraded");
+        }) as unknown as AppOptions["upgradeWebSocket"],
     });
   });
 
@@ -432,10 +439,11 @@ describe("limited-user session access through the app's session catalog", () => 
       });
       return { http: http.status, body: await http.text(), socket };
     };
-    const admitted = await upload("bob", limitedCookie);
-    expect(admitted.socket).toBe(true);
-    // This app mounts no upload route, so the policy let it reach the router.
-    expect(admitted.body).toBe("404 Not Found");
+    expect(await upload("bob", limitedCookie)).toEqual({
+      http: 200,
+      body: "upgraded",
+      socket: true,
+    });
 
     expect(await upload("vera", viewerCookie)).toMatchObject({
       http: 403,

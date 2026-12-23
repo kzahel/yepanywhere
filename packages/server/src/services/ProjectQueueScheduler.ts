@@ -30,6 +30,7 @@ import {
   limitExistingSessionLaunch,
   limitQueuedLaunch,
 } from "../auth/limitedLaunchPolicy.js";
+import { limitedLaunchProject } from "../auth/limitedLaunchDirectory.js";
 import { levelFor } from "../auth/limitedUserPolicy.js";
 import { getLogger } from "../logging/logger.js";
 import type { UserMessage } from "../sdk/types.js";
@@ -1118,6 +1119,15 @@ export class ProjectQueueScheduler {
       if (!ownSession && session?.workingProjectId !== item.projectId) {
         throw new Error(
           "A queued turn from this user may target only a session in its project or one they started",
+        );
+      }
+      // A moved session still runs in the directory it was created with.
+      if (
+        !ownSession &&
+        !(await limitedLaunchProject(grants, item.projectId, session))
+      ) {
+        throw new Error(
+          "The target session runs in a project where this user cannot start sessions",
         );
       }
       // The lock is judged against the provider the session actually runs.

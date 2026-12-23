@@ -7,8 +7,8 @@
  * session without an HTTP request, so the two doors judge alike.
  */
 
-import type { LimitedUserGrants, UrlProjectId } from "@yep-anywhere/shared";
-import { decodeProjectId, getProjectIdentityKey } from "../projects/paths.js";
+import type { LimitedUserGrants } from "@yep-anywhere/shared";
+import { isSameProjectId } from "../projects/projectEquivalence.js";
 import {
   type LimitedRouteDecision,
   levelFor,
@@ -26,24 +26,6 @@ const SESSION_NOT_FOUND: LimitedSessionRefusal = {
   body: { error: "Session not found" },
 };
 
-/**
- * Whether a URL's project is the one its session belongs to. Only the id
- * itself counts, plus Windows spellings of one path. A symbolic link to the
- * session's project is another project here: a limited user can write links
- * and retarget one between this check and the launch that would follow it.
- */
-export function isSessionProject(
-  urlProjectId: string,
-  sessionProjectId: string,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  if (urlProjectId === sessionProjectId) return true;
-  if (platform !== "win32") return false;
-  const identity = (id: string) =>
-    getProjectIdentityKey(decodeProjectId(id as UrlProjectId));
-  return identity(urlProjectId) === identity(sessionProjectId);
-}
-
 /** The refusal for this operation, or null when it may proceed. */
 export async function limitedSessionRefusal(
   sessionAccess: Pick<SessionAccessResolver, "resolve" | "isFresh">,
@@ -57,7 +39,7 @@ export async function limitedSessionRefusal(
   if (level === "none" && !ownedByCaller) return SESSION_NOT_FOUND;
   if (
     decision.urlProjectId !== undefined &&
-    !isSessionProject(decision.urlProjectId, facts.projectId)
+    !isSameProjectId(decision.urlProjectId, facts.projectId)
   ) {
     // Handlers read, write and launch in the project the URL names, which
     // the session's grant says nothing about.

@@ -2,6 +2,7 @@ import {
   createTestSessionMetadataService,
   closeTestDiscoveryDatabases,
 } from "../utils/session-metadata-database.js";
+import { encodeProjectId } from "../../src/projects/paths.js";
 import type { SessionCreationStore } from "../../src/sessions/SessionCreationStore.js";
 import { snapshotCreationLaunch } from "../../src/sessions/session-creation-launch.js";
 let admittedCreations: SessionCreationStore;
@@ -952,6 +953,40 @@ describe("ProjectQueueScheduler", () => {
       expect(await failedError()).toMatch(/network firewall/);
       expect(supervisor.resumeCalls).toHaveLength(0);
     });
+
+    it.each([false, true])(
+      "runs a moved session's turn only with a grant where it launches (%s)",
+      async (granted) => {
+        const launchDirectory = "/sandboxed/project";
+        const grants = grantsFor("new-session");
+        if (granted)
+          grants.newSessionProjects.push(encodeProjectId(launchDirectory));
+        await schedulerWith(grants, {
+          sandboxLevel: "project-write",
+          sandboxProjectPath: launchDirectory,
+          workingProjectId: projectId,
+          provider: "codex",
+        });
+        await service.createItem({
+          creationProvenance: { surface: "api" },
+          projectId,
+          projectPath: PROJECT_PATH,
+          createdByUser: "alice",
+          request: {
+            target: { type: "existing-session", sessionId: "session-1" },
+            message: { text: "continue as alice" },
+          },
+        });
+
+        if (granted) {
+          await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
+          expect(supervisor.resumeCalls[0]?.projectPath).toBe(launchDirectory);
+        } else {
+          expect(await failedError()).toMatch(/cannot start sessions/);
+          expect(supervisor.resumeCalls).toHaveLength(0);
+        }
+      },
+    );
 
     it("launches a new session with the firewall on", async () => {
       await schedulerWith(grantsFor("new-session"));

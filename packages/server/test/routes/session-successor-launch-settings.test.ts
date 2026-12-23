@@ -12,6 +12,7 @@ import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
+import { encodeProjectId } from "../../src/projects/paths.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Project } from "../../src/supervisor/types.js";
 
@@ -493,6 +494,62 @@ describe("successor launch settings", () => {
     const settings = startSession.mock.calls[0]?.[3];
     expect(settings).toMatchObject(claudeCompact(60, 300_000));
   });
+
+  it.each([false, true])(
+    "limited handoff of a moved session needs a grant on its launch directory (%s)",
+    async (granted) => {
+      const launchProjectId = encodeProjectId(
+        sandboxedSource.sandboxProjectPath,
+      );
+      const startSession = vi.fn(async () => startedProcess("sess-new"));
+      const app = new Hono<{
+        Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
+      }>();
+      app.use("*", async (c, next) => {
+        c.set(PRINCIPAL_VARIABLE, {
+          kind: "limited",
+          username: "alice",
+          grants: {
+            newSessionProjects: granted
+              ? [project.id, launchProjectId]
+              : [project.id],
+            joinProjects: granted ? [] : [launchProjectId],
+            viewProjects: [],
+            joinStaleOffsetMinutes: 0,
+            lock: {},
+          },
+          switched: false,
+          locked: true,
+          via: "direct",
+        });
+        await next();
+      });
+      app.route(
+        "/",
+        createSessionsRoutes(
+          launchDeps(
+            { ...sandboxedSource, workingProjectId: project.id },
+            { startSession },
+          ),
+        ),
+      );
+
+      const response = await app.request(
+        ...post("stale-handoff", { message: "what is a volcano?" }),
+      );
+
+      if (!granted) {
+        expect(response.status).toBe(403);
+        expect(startSession).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.status).toBe(200);
+      const [projectPath, , , , admission] = startSession.mock
+        .calls[0] as unknown[];
+      expect(projectPath).toBe(sandboxedSource.sandboxProjectPath);
+      expect(admission).toMatchObject({ projectId: launchProjectId });
+    },
+  );
 
   it("limited stale-session handoff applies the user's lock", async () => {
     const startSession = vi.fn(async () => startedProcess("sess-new"));

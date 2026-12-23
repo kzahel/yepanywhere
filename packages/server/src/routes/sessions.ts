@@ -1136,10 +1136,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       ? deps.sessionMetadataService?.identities?.resolveYa(sessionId)
       : undefined;
   registerSessionMutationGuards(routes, deps);
-  const misplacedSuccessor = createSuccessorProjectGuard(
-    deps,
-    storedIdentityFor,
-  );
+  const successorTarget = createSuccessorProjectGuard(deps, storedIdentityFor);
   // Successors of a router-pinned session would launch without its pin and
   // run on the owner's direct provider login; refuse them up front.
   const isRoutedSession = (sessionId: string): boolean =>
@@ -2284,8 +2281,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       if (!isUrlProjectId(projectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
-      const misplaced = misplacedSuccessor(c, projectId, sessionId);
-      if (misplaced) return misplaced;
+      const target = await successorTarget(c, projectId, sessionId);
+      if (target.refusal) return target.refusal;
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(
@@ -2415,7 +2412,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           permissionMode,
           settings,
           {
-            projectId: project.id,
+            projectId: target.launchProjectId ?? project.id,
             creation: creationForRequest(c, body.creationProvenance, {
               continuedFrom: sessionId,
             }),
@@ -3214,8 +3211,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!isUrlProjectId(projectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const misplaced = misplacedSuccessor(c, projectId, sessionId);
-    if (misplaced) return misplaced;
+    const target = await successorTarget(c, projectId, sessionId);
+    if (target.refusal) return target.refusal;
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -4957,8 +4954,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!isUrlProjectId(projectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const misplaced = misplacedSuccessor(c, projectId, sessionId);
-    if (misplaced) return misplaced;
+    const target = await successorTarget(c, projectId, sessionId);
+    if (target.refusal) return target.refusal;
 
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
