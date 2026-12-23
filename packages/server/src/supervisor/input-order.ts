@@ -49,16 +49,17 @@ export class InputOrder {
       .map(([, message]) => message);
   }
 
-  /** A steer is about to be published. */
-  steerSent(id: string): void {
+  /** A steer is about to be published; returns any evicted waiting IDs. */
+  steerSent(id: string): string[] {
     if ((this.providerReports || this.reportedBefore()) && !this.inputs.has(id))
-      this.place(id, { waiting: true, afterSeq: 0, taken: false });
+      return this.place(id, { waiting: true, afterSeq: 0, taken: false });
+    return [];
   }
 
-  /** Keep a steer's echo replayable until its turn ends. */
-  retain(id: string, echo: SDKMessage): void {
+  /** Keep a steer's echo replayable until its turn ends; returns any evicted waiting IDs. */
+  retain(id: string, echo: SDKMessage): string[] {
     this.steerEchoes.set(id, echo);
-    this.bound();
+    return this.bound();
   }
 
   /** The provider took these inputs; returns those not already placed so. */
@@ -134,21 +135,26 @@ export class InputOrder {
     ];
   }
 
-  private place(id: string, input: Placed): void {
+  private place(id: string, input: Placed): string[] {
     this.inputs.delete(id);
     this.inputs.set(id, input);
-    this.bound();
+    return this.bound();
   }
 
   /**
    * An input's place and its retained echo go together, so no echo outlives
    * its place. The oldest goes first, and one still waiting only when all are.
    */
-  private bound(): void {
+  private bound(): string[] {
+    const evictedWaiting: string[] = [];
     for (const kept of [this.inputs, this.steerEchoes])
       while (kept.size > MAX_INPUTS) {
         const ids = [...kept.keys()];
-        this.forget(ids.find((id) => !this.inputs.get(id)?.waiting) ?? ids[0]!);
+        const victim =
+          ids.find((id) => !this.inputs.get(id)?.waiting) ?? ids[0]!;
+        if (this.inputs.get(victim)?.waiting) evictedWaiting.push(victim);
+        this.forget(victim);
       }
+    return evictedWaiting;
   }
 }

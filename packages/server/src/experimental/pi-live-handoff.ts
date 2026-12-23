@@ -155,7 +155,10 @@ export function mergePiLiveRows(
   saved: SavedWindow,
   live: ReadonlyMap<string, LiveRow>,
 ): Message[] {
-  const { predates, boundaryAfter } = placeAroundWindow(saved, live);
+  const { predates, boundaryAfter, boundaryBefore } = placeAroundWindow(
+    saved,
+    live,
+  );
   const known = new Set(saved.messages.flatMap(getMessageIds));
   const unsaved = [...live].filter(
     ([id, row]) => !known.has(id) && !predates(id, row),
@@ -170,9 +173,10 @@ export function mergePiLiveRows(
     const { message } = row;
     if (paired.has(getMessageId(message))) continue;
     const time = liveRowTime(row);
+    const floor = boundaryBefore(id) ?? 0;
     let at = times.length;
     if (!isUserPromptMessage(message))
-      while (at > 0 && times[at - 1]! > time) at--;
+      while (at > floor && times[at - 1]! > time) at--;
     at = Math.min(at, boundaryAfter(id, row) ?? at);
     const rows = before.get(at);
     if (rows) rows.push(message);

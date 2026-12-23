@@ -93,11 +93,15 @@ export function stampClaudeQueueDelivery(
   enqueue: ClaudeSessionEntry,
   removal: QueueRemoval,
   afterId?: string,
+  deliveredOrder?: number,
 ): ClaudeSessionEntry {
   const commandUuid = claudeQueueCommandUuid(removal);
   return {
     ...enqueue,
     ...(afterId && { queueDeliveredAfterId: afterId }),
+    ...(deliveredOrder !== undefined && {
+      queueDeliveredOrder: deliveredOrder,
+    }),
     ...(typeof removal.timestamp === "string" && {
       queueDeliveredAt: removal.timestamp,
     }),

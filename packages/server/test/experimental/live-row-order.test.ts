@@ -1,14 +1,27 @@
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  CODEX_TOOL_CORRELATION_FIELD,
+  createCodexToolCorrelation,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
+import type { CodexSessionEntry } from "@yep-anywhere/shared";
+import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ApiConversation,
   createConversationRead,
 } from "../../src/core-api/conversation.js";
 import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import {
+  codexSavedIds,
+  mergeLiveRows,
+  placeQueuedInputsAtDelivery,
+} from "../../src/experimental/live-rows.js";
+import { mergePiLiveRows } from "../../src/experimental/pi-live-handoff.js";
 import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
+import { codexSavedCopies } from "../../src/sessions/codex-saved-copies.js";
 import { inputTakenNotice } from "../../src/sdk/input-taken.js";
 import type { AgentMessageQueue } from "../../src/sdk/messageQueue.js";
 import {
@@ -801,3 +814,181 @@ it.each([
     expect(view.coverage.earlierOutsideScope).toBe("unknown");
   },
 );
+
+it("does not pair ambiguous concurrent Codex exec calls and reconciles tool use and result separately", () => {
+  const concurrentEntries = [
+    {
+      type: "event_msg",
+      timestamp: time(1),
+      payload: { type: "task_started", turn_id: "turn-1" },
+    },
+    {
+      type: "response_item",
+      timestamp: time(2),
+      payload: {
+        type: "custom_tool_call",
+        name: "exec",
+        call_id: "call-1",
+        input: "exit 1",
+        internal_chat_message_metadata_passthrough: { turn_id: "turn-1" },
+      },
+    },
+    {
+      type: "response_item",
+      timestamp: time(3),
+      payload: {
+        type: "custom_tool_call",
+        name: "exec",
+        call_id: "call-2",
+        input: "echo ok",
+        internal_chat_message_metadata_passthrough: { turn_id: "turn-1" },
+      },
+    },
+    {
+      type: "event_msg",
+      timestamp: time(4),
+      payload: {
+        type: "item_completed",
+        turn_id: "turn-1",
+        item: { type: "CommandExecution", id: "cmd-1" },
+      },
+    },
+  ] as unknown as CodexSessionEntry[];
+  const concurrentCopies = codexSavedCopies(concurrentEntries, []);
+  expect(concurrentCopies.byStreamedToolId.size).toBe(0);
+
+  // When a single open exec call is unambiguous, tool_use and tool_result pair independently.
+  const singleEntries = [
+    concurrentEntries[0]!,
+    concurrentEntries[1]!,
+    concurrentEntries[3]!,
+  ] as CodexSessionEntry[];
+  const singleCopies = codexSavedCopies(singleEntries, []);
+  expect(singleCopies.byStreamedToolId.get("cmd-1")).toBe("call-1");
+  const liveUse: Message = {
+    uuid: "live-use-1",
+    type: "assistant",
+    timestamp: time(2),
+    [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
+      "command_execution",
+      "turn-1",
+      "cmd-1",
+    ),
+  };
+  const liveResult: Message = {
+    uuid: "live-result-1",
+    type: "user",
+    timestamp: time(4),
+    message: {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "cmd-1",
+          content: "boom",
+          is_error: true,
+        },
+      ],
+    },
+    [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
+      "command_execution",
+      "turn-1",
+      "cmd-1",
+    ),
+  };
+  const live = new Map([
+    ["live-use-1", { message: liveUse }],
+    ["live-result-1", { message: liveResult }],
+  ]);
+  const savedIds = codexSavedIds(singleCopies, live);
+  expect(savedIds.get("live-use-1")).toBe("call-1");
+  expect(savedIds.get("live-result-1")).toBe("call-1-result");
+  const merged = mergeLiveRows(
+    {
+      messages: [{ uuid: "call-1", type: "assistant", timestamp: time(2) }],
+      prefixOmitted: false,
+    },
+    live,
+    savedIds,
+  );
+  // Saved tool_use replaces live-use-1; unsaved live-result-1 stays visible and rebinds to call-1.
+  expect(merged.map((m) => m.uuid)).toEqual(["call-1", "live-result-1"]);
+  expect(merged[1]?.message?.content).toEqual([
+    {
+      type: "tool_result",
+      tool_use_id: "call-1",
+      content: "boom",
+      is_error: true,
+    },
+  ]);
+});
+
+it("does not let a later turn's task_started claim an unnamed earlier Codex compaction", () => {
+  const entries = [
+    { type: "compacted", timestamp: time(1), payload: { message: "earlier" } },
+    {
+      type: "event_msg",
+      timestamp: time(2),
+      payload: { type: "task_started", turn_id: "turn-2" },
+    },
+  ] as unknown as CodexSessionEntry[];
+  const copies = codexSavedCopies(entries, [
+    {
+      uuid: "codex-compacted-1",
+      type: "system",
+      subtype: "compact_boundary",
+      timestamp: time(1),
+    },
+  ]);
+  expect(copies.compactionsByTurn.size).toBe(0);
+});
+
+it("keeps a Pi reply observed after a shared compaction boundary after that boundary despite an earlier timestamp", () => {
+  const boundary: Message = {
+    uuid: "compact-1",
+    type: "system",
+    subtype: "compact_boundary",
+    timestamp: time(20),
+  };
+  const replyAfterBoundary: Message = {
+    uuid: "reply-after",
+    type: "assistant",
+    timestamp: time(10),
+    message: { role: "assistant", content: "After compaction" },
+  };
+  const merged = mergePiLiveRows(
+    { messages: [boundary], prefixOmitted: true },
+    new Map([
+      ["compact-1", { message: boundary }],
+      ["reply-after", { message: replyAfterBoundary }],
+    ]),
+  );
+  expect(merged.map((m) => m.uuid)).toEqual(["compact-1", "reply-after"]);
+});
+
+it("orders Claude steers sharing an anchor by their removal order rather than enqueue order", () => {
+  const ordered = placeQueuedInputsAtDelivery([
+    {
+      uuid: "steer-a",
+      type: "user",
+      timestamp: time(1),
+      queueDeliveredAfterId: "anchor",
+      queueDeliveredOrder: 20,
+    },
+    {
+      uuid: "steer-b",
+      type: "user",
+      timestamp: time(2),
+      queueDeliveredAfterId: "anchor",
+      queueDeliveredOrder: 10,
+    },
+    { uuid: "anchor", type: "assistant", timestamp: time(3) },
+    { uuid: "answer", type: "assistant", timestamp: time(5) },
+  ]);
+  expect(ordered.map((m) => m.uuid)).toEqual([
+    "anchor",
+    "steer-b",
+    "steer-a",
+    "answer",
+  ]);
+});

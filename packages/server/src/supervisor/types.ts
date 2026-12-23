@@ -233,6 +233,7 @@ export interface Message {
   queueDeliveredAt?: string;
   /** The last visible row before that delivery, which times cannot settle. */
   queueDeliveredAfterId?: string;
+  queueDeliveredOrder?: number;
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
   /** Structured questions attached to an asynchronous Codex agent message. */

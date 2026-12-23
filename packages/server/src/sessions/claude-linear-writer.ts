@@ -256,6 +256,7 @@ export function extendClaudeLinear(
         pending.record.raw,
         raw,
         continuation.tip,
+        stored.ordinal,
       );
       const ref: ClaudeVisibleRef = {
         raw: delivered,

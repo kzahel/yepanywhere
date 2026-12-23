@@ -29,16 +29,19 @@ it("retires an input's place and its retained echo together", () => {
   expect(order.placement("taken-399")).toBeDefined();
 });
 
-it("bounds pending steers too, and echoes of a provider that never reports", () => {
+it("bounds pending steers too, returning evicted waiting IDs, and bounds echoes of a provider that never reports", () => {
   for (const reports of [true, false]) {
     const order = new InputOrder(() => reports);
+    const evicted: string[] = [];
     for (let i = 0; i < 600; i++) {
-      order.steerSent(`s${i}`);
-      order.retain(`s${i}`, echo(`s${i}`));
+      evicted.push(...order.steerSent(`s${i}`));
+      evicted.push(...order.retain(`s${i}`, echo(`s${i}`)));
     }
     expect(order.steerEchoes.size).toBe(512);
     expect(order.steerEchoes.has("s0")).toBe(false);
     expect(order.placement("s0")).toBeUndefined();
     expect(order.placement("s599")?.waiting).toBe(reports ? true : undefined);
+    expect(evicted.length).toBe(reports ? 88 : 0);
+    if (reports) expect(evicted[0]).toBe("s0");
   }
 });

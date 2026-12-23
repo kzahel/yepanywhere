@@ -3530,7 +3530,8 @@ export class Process {
       this._state.type === "in-turn" && options?.allowSteer !== false
         ? this.steerFn
         : null;
-    if (steerFn && !hidden) this.inputOrder.steerSent(uuid);
+    if (steerFn && !hidden)
+      this.publishInputPlacement(this.inputOrder.steerSent(uuid));
     // Add to history for SSE replay to late-joining clients.
     // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
     // any duplicates when JSONL is later fetched. This is especially important
@@ -3559,9 +3560,8 @@ export class Process {
     }
 
     if (steerFn) {
-      if (!hidden && shouldEmitMessage(sdkMessage)) {
-        this.inputOrder.retain(uuid, sdkMessage);
-      }
+      if (!hidden && shouldEmitMessage(sdkMessage))
+        this.publishInputPlacement(this.inputOrder.retain(uuid, sdkMessage));
       const steerMessage: UserMessage = {
         ...messageWithUuid,
         // Mirror MessageQueue's attachment expansion for steer payloads.

@@ -485,6 +485,7 @@ export class ClaudeSourceIndex {
         pending.record.raw,
         raw,
         this.tip,
+        this.rows.length - 1,
       );
       const ref: ClaudeVisibleRef = {
         raw: queued,
@@ -997,6 +998,7 @@ export class ClaudeSourceIndex {
         for (const key of [
           "queueDeliveredAt",
           "queueDeliveredAfterId",
+          "queueDeliveredOrder",
           "commandUuid",
           "rewoundGroupId",
           "rewoundParentGroupId",

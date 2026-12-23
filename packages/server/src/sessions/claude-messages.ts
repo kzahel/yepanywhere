@@ -269,10 +269,13 @@ function stampQueueDeliveryRows(
         : undefined;
     if (line === undefined) continue;
     const afterId = rows.find((row) => row.lineIndex < line)?.uuid;
-    if (afterId)
-      Object.assign(entry, {
-        raw: { ...entry.raw, queueDeliveredAfterId: afterId },
-      });
+    Object.assign(entry, {
+      raw: {
+        ...entry.raw,
+        ...(afterId ? { queueDeliveredAfterId: afterId } : {}),
+        queueDeliveredOrder: line,
+      },
+    });
   }
 }
 

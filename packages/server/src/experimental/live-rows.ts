@@ -42,8 +42,16 @@ export function codexSavedIds(
     [...copies.compactionsByTurn].map(([turnId, ids]) => [turnId, [...ids]]),
   );
   for (const [id, { message }] of live) {
-    const item = getCodexToolCorrelation(message)?.itemId ?? id;
-    const named = copies.byStreamedId.get(item);
+    const toolItemId = getCodexToolCorrelation(message)?.itemId;
+    if (toolItemId) {
+      const callId = copies.byStreamedToolId.get(toolItemId);
+      if (callId) {
+        if (message.type === "assistant") saved.set(id, callId);
+        else if (message.type === "user") saved.set(id, `${callId}-result`);
+      }
+      continue;
+    }
+    const named = copies.byStreamedId.get(id);
     if (named) saved.set(id, named);
     else if (isCompactBoundary(message))
       // Both forms of a streamed compaction's ID end with its turn's.
@@ -104,6 +112,21 @@ export function placeAroundWindow(
           isCompactBoundary(saved.messages[mark.index]!) &&
           precedes(id, row, mark),
       )?.index,
+    /** Earliest index after any shared compaction that preceded the row live. */
+    boundaryBefore: (id: string) => {
+      const at = place.get(id);
+      if (at === undefined) return undefined;
+      for (let i = marks.length - 1; i >= 0; i--) {
+        const mark = marks[i]!;
+        if (
+          isCompactBoundary(saved.messages[mark.index]!) &&
+          mark.place !== undefined &&
+          at > mark.place
+        )
+          return mark.index + 1;
+      }
+      return undefined;
+    },
   };
 }
 
@@ -113,6 +136,36 @@ export function placeAroundWindow(
  * from before the window is left out with the saved rows around it, and one
  * from before a compaction within the window stays before it.
  */
+function rebindToolResultId(
+  message: Message,
+  fromToolUseId: string,
+  toToolUseId: string,
+): Message {
+  const content = message.message?.content;
+  if (!Array.isArray(content)) return message;
+  let changed = false;
+  const nextContent = content.map((block) => {
+    if (
+      block &&
+      typeof block === "object" &&
+      "type" in block &&
+      block.type === "tool_result" &&
+      "tool_use_id" in block &&
+      block.tool_use_id === fromToolUseId
+    ) {
+      changed = true;
+      return { ...block, tool_use_id: toToolUseId };
+    }
+    return block;
+  });
+  return changed
+    ? {
+        ...message,
+        message: { ...message.message, content: nextContent },
+      }
+    : message;
+}
+
 export function mergeLiveRows(
   saved: SavedWindow,
   live: ReadonlyMap<string, LiveRow>,
@@ -122,11 +175,22 @@ export function mergeLiveRows(
   const { predates, boundaryAfter } = placeAroundWindow(saved, live, savedIds);
   const before = new Map<number, Message[]>();
   for (const [id, row] of live) {
-    if (known.has(savedIds.get(id) ?? id) || predates(id, row)) continue;
+    const mapped = savedIds.get(id);
+    if (known.has(mapped ?? id) || predates(id, row)) continue;
+    let message = row.message;
+    // When a paired Codex exec tool_use is already saved (callId) but its
+    // tool_result (callId-result) is not yet saved, rebind tool_use_id so the
+    // live result (including failures) attaches to the saved call cleanly.
+    const toolItemId = getCodexToolCorrelation(message)?.itemId;
+    if (toolItemId && message.type === "user" && mapped?.endsWith("-result")) {
+      const callId = mapped.slice(0, -"-result".length);
+      if (known.has(callId))
+        message = rebindToolResultId(message, toolItemId, callId);
+    }
     const at = boundaryAfter(id, row) ?? saved.messages.length;
     const rows = before.get(at);
-    if (rows) rows.push(row.message);
-    else before.set(at, [row.message]);
+    if (rows) rows.push(message);
+    else before.set(at, [message]);
   }
   return [
     ...saved.messages.flatMap((message, index) => [
@@ -171,6 +235,14 @@ export function placeQueuedInputsAtDelivery(
     moved.add(message);
     following.set(after, [...(following.get(after) ?? []), message]);
   });
+  const deliveryOrder = (message: Message) =>
+    typeof message.queueDeliveredOrder === "number"
+      ? message.queueDeliveredOrder
+      : Number.POSITIVE_INFINITY;
+  for (const bucket of following.values()) {
+    if (bucket.length > 1)
+      bucket.sort((a, b) => deliveryOrder(a) - deliveryOrder(b));
+  }
   return messages.flatMap((message, index) => [
     ...(moved.has(message) ? [] : [message]),
     ...(following.get(index) ?? []),
