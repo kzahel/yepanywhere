@@ -5,6 +5,12 @@ const documentedExceptions = new Map([
   ["https://github.com/advisories/GHSA-4x64-245j-54h4", "css-what"],
   ["https://github.com/advisories/GHSA-2xp8-p559-r942", "css-what"],
   ["https://github.com/advisories/GHSA-9j36-46c5-8qff", "css-what"],
+  ["https://github.com/advisories/GHSA-42h4-gpjh-8xhf", "domutils"],
+  ["https://github.com/advisories/GHSA-qx47-vpjg-465w", "domutils"],
+  ["https://github.com/advisories/GHSA-f3vc-4w2g-4762", "domutils"],
+  ["https://github.com/advisories/GHSA-5pwf-qwq7-cwxj", "domutils"],
+  ["https://github.com/advisories/GHSA-pvqx-4ghw-x6gp", "domutils"],
+  ["https://github.com/advisories/GHSA-67qx-9g9r-35qr", "domutils"],
 ]);
 const audit = spawnSync("npm", ["audit", "--package-lock-only", "--json"], {
   encoding: "utf8",

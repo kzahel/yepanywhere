@@ -295,6 +295,23 @@ The 2026-10-27 CI repair refreshes the MCP SDK's Express and body-parser
 floor for [comma-array serialization denial of service](https://github.com/advisories/GHSA-6pq8-jhm2-2vcw).
 No new override or audit exclusion is added.
 
+The 2026-12-23 CI audit repair refreshes five edges within their declared
+ranges: `htmlparser2 -> domutils` to 4.1.2
+([nested-document CPU exhaustion](https://github.com/advisories/GHSA-42h4-gpjh-8xhf)
+and five related advisories), `mermaid -> es-toolkit` to 1.53.2
+([`template` option injection](https://github.com/advisories/GHSA-mc5p-3gj7-h877)),
+`sanitize-html` to 2.18.2
+([SMIL `attributeName` bypass](https://github.com/advisories/GHSA-8g6g-w2rq-xcmc)),
+`hono` to 4.13.28
+([ALB `Host` path confusion](https://github.com/advisories/GHSA-fchq-xxfc-3c5m))
+and the pinned development-only `postcss-selector-parser` to 7.1.8
+([quadratic selector parsing](https://github.com/advisories/GHSA-67xj-gfww-g738)).
+`pnpm -r update --depth=Infinity` missed `es-toolkit` and re-resolved unrelated
+jsdom and Babel packages. Temporary exact overrides, installed with
+`--lockfile-only` and then removed with a second such install, moved only these
+packages. No workspace override or exclusion is added; the website's separate
+`domutils` 3.x copy is triaged below.
+
 ### Install-script allowlist
 
 The 2026-10-31 fleet implementation adds exact `jose` 6.2.14 and
@@ -346,6 +363,7 @@ row means removing the ignore. Re-check when the listed trigger fires.
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
 | `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files; no untrusted selectors reach `svgo` or `css-what`, and the workspace graph does not include `css-what`. Patched `css-what >=8.1.0` is outside `svgo@4.1.0` and `css-select@6.0.0`'s `^7.0.0` range. Allowed in `scripts/audit-site-dependencies.mjs` alongside its npm parent findings. | Update `site/package-lock.json` and remove the three `css-what` exceptions once `astro`/`svgo` accepts `css-what >=8.1.0`, or reassess if untrusted inputs reach the website build. |
+| `domutils` CPU, stack and feed-size exhaustion on deeply nested or crafted documents ([GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf), [GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w), [GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762), [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj), [GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp), [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> domutils@3.2.2`, the same one as the `css-what` row: only repository-controlled SVG assets are parsed, and the output is static. Patched `domutils >=4.1.0` is outside `css-select@6.0.0`'s `^3.2.2` range, and no 3.x fix exists. The workspace graph resolves the patched 4.1.2, so these are allowed only in `scripts/audit-site-dependencies.mjs`. | Same as the `css-what` row: remove both groups once `astro`/`svgo` accepts `css-select` 7, or reassess if untrusted inputs reach the website build. |
 
 Anything not on this list is untriaged — treat a new advisory as actionable.
 
