@@ -28,10 +28,12 @@ import {
 import { ToastProvider } from "../../contexts/ToastContext";
 import { I18nProvider } from "../../i18n";
 import type { Message } from "../../types";
+import { mergeJSONLMessages } from "../../lib/mergeMessages";
 import { RenderItemComponent } from "../RenderItemComponent";
 
 const NOW = Date.parse("2026-01-02T10:00:00.000Z");
-const ENCRYPTED = `gAAAAAB${"synthetic-ciphertext_".repeat(20)}`;
+/** The shortest message that Codex can encrypt. */
+const ENCRYPTED = `gAAAAAB${"x".repeat(91)}==`;
 const NO_CALLS = new Map<string, string>();
 const THREAD = "01a2a221-fac1-7701-ba68-7ad04efb7657";
 const OTHER_THREAD = "01a2a221-e1b1-7531-8032-c63559412885";
@@ -42,6 +44,8 @@ interface ChildFacts {
   /** What the live process reports; absent before it first reports. */
   evidence?: ProviderChildEvidence;
   owned?: boolean;
+  /** The server restarts, and nobody knows whether the process runs. */
+  restarting?: boolean;
   processState?: AgentActivity;
   /** The session stream is open. */
   connected?: boolean;
@@ -104,6 +108,7 @@ function transcript(
     childIdByCall = NO_CALLS,
     evidence,
     owned = true,
+    restarting = false,
     processState = "in-turn",
     connected = owned,
   }: ChildFacts = {},
@@ -121,7 +126,14 @@ function transcript(
               <SubagentLaunchProvider
                 providerChildren={providerChildren}
                 transcript={{ messages, childIdByCall }}
-                processId={owned ? "process-1" : null}
+                ownership={
+                  owned
+                    ? { owner: "self", processId: "process-1" }
+                    : {
+                        owner: "none",
+                        ...(restarting && { unconfirmed: true }),
+                      }
+                }
                 streamConnected={connected}
                 processState={processState}
                 sessionLiveness={evidence && reported(evidence)}
@@ -327,6 +339,27 @@ describe("Claude launches", () => {
     expect(row().status).toBe("finished");
   });
 
+  it("keeps a child running while the server restarts under it", () => {
+    const messages = [...background, structuredLaunch];
+    const providerChildren = [summary("child-2", { toolUseId: "toolu_2" })];
+    const view = render(
+      transcript(messages, {
+        providerChildren,
+        evidence: { subagents: [{ id: "child-2", status: "running" }] },
+      }),
+    );
+    expect(row().status).toBe("running");
+    const without: ChildFacts = {
+      providerChildren,
+      owned: false,
+      processState: "idle",
+    };
+    view.rerender(transcript(messages, { ...without, restarting: true }));
+    expect(row().status).toBe("running");
+    view.rerender(transcript(messages, without));
+    expect(row().status).toBe("finished");
+  });
+
   it("reads a live report on a child that no summary lists yet", () => {
     const messages = [...background, structuredLaunch];
     const view = render(
@@ -400,6 +433,29 @@ describe("Claude launches", () => {
     expect(
       shown([notification("completed", -60_000), notification("failed", 0)]),
     ).toBe("failed");
+    // Its time counts, not its place in the list.
+    expect(
+      shown([notification("completed", 0), notification("failed", -60_000)]),
+    ).toBe("completed");
+    // The file's own time can come just after the last record.
+    expect(shown([notification("completed", 0)], { updatedAt: at(900) })).toBe(
+      "completed",
+    );
+    expect(shown([notification("failed", 0)], { updatedAt: at(3_000) })).toBe(
+      "finished",
+    );
+    // A message to the ended child starts a run with its own notification.
+    const resumed: Message = {
+      ...useCall("toolu_3", "SendMessage", { to: "child-2", message: "Go on" }),
+      timestamp: at(500),
+    };
+    expect(shown([notification("failed", 0), resumed])).toBe("finished");
+    expect(
+      shown(
+        [notification("failed", 0), resumed, notification("completed", 9_000)],
+        { updatedAt: at(9_050) },
+      ),
+    ).toBe("completed");
     // Activity after the notification is a new run, whose end is unknown.
     const later = { updatedAt: at(30_000) };
     expect(shown([notification("completed", 0)], later)).toBe("finished");
@@ -409,6 +465,16 @@ describe("Claude launches", () => {
         evidence: { subagents: [{ id: "child-2", status: "running" }] },
       }),
     ).toBe("running");
+  });
+
+  it("recalls that outcome when nothing else names the child", () => {
+    const saved = { ...notified, timestamp: new Date(NOW).toISOString() };
+    const cold: ChildFacts = { owned: false, processState: "idle" };
+    render(transcript([...background, structuredLaunch, saved], cold));
+    expect(row()).toMatchObject({
+      status: "completed",
+      open: openPath("child-2"),
+    });
   });
 
   it("waits for the parent's turn before it calls a child finished", () => {
@@ -459,6 +525,39 @@ describe("Claude launches", () => {
       open: null,
       disclosure: null,
     });
+    expect(row().refusal).toBeTruthy();
+  });
+
+  it.each([
+    ["User rejected tool use", "failed", null],
+    ["Error: Agent type 'missing' not found. Available: Plan", "failed", null],
+    // The child's own record proves that these launched it.
+    ["Error: API Error: 529 Overloaded", "failed", openPath("child-1")],
+    [
+      "[Request interrupted by user for tool use]",
+      "interrupted",
+      openPath("child-1"),
+    ],
+  ])("links %s only to a child that could launch", (text, status, open) => {
+    render(
+      transcript(
+        [
+          foreground,
+          answer("toolu_1", text, { isError: true, toolUseResult: text }),
+        ],
+        {
+          providerChildren: [
+            summary("child-1", {
+              toolUseId: "toolu_1",
+              status: status as "failed",
+            }),
+          ],
+          childIdByCall: new Map([["toolu_1", "child-1"]]),
+          owned: false,
+        },
+      ),
+    );
+    expect(row()).toMatchObject({ status, open });
     expect(row().refusal).toBeTruthy();
   });
 
@@ -535,21 +634,111 @@ describe("Codex launches", () => {
     expect(document.body.innerHTML).not.toContain("gAAAA");
   });
 
-  it("keeps a refused launch apart from an earlier child of its name", () => {
-    render(
-      transcript(
-        [
-          spawn("call_2", "review"),
-          answer("call_2", "agent path `/root/review` already exists"),
+  it("replaces a live launch in place by its saved call", () => {
+    // The live conversion of the child's start; see the server's test of it.
+    const live = (id: string, name: string, thread: string): Message[] => [
+      { ...useCall(id, "spawn_agent", { task_name: name }), uuid: id },
+      {
+        ...answer(id, JSON.stringify({ task_name: `/root/${name}` }), {
+          toolUseResult: { task_name: `/root/${name}`, agent_id: thread },
+        }),
+        uuid: `${id}-result`,
+      },
+    ];
+    const says = (uuid: string): Message => ({
+      uuid,
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: uuid }] },
+    });
+    const streamed = [
+      ...live("call_1", "probe_quick", "thread-1"),
+      says("Both are running."),
+      ...live("call_2", "probe_silent", "thread-2"),
+    ].map((message): Message => ({ ...message, _source: "sdk" }));
+    const facts: ChildFacts = {
+      evidence: {
+        subagents: [
+          { id: "thread-1", status: "completed" },
+          { id: "thread-2", status: "running" },
         ],
-        {
+      },
+    };
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-subagent-launch]")].map(
+        (element) => [
+          element.querySelector("[data-subagent-name]")?.textContent,
+          element.dataset.subagentLaunch,
+          element.querySelector("a")?.getAttribute("href"),
+          element.compareDocumentPosition(
+            screen.getByText("Both are running."),
+          ) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? "before"
+            : "after",
+        ],
+      );
+    const rows = [
+      ["probe_quick", "completed", openPath("thread-1"), "before"],
+      ["probe_silent", "running", openPath("thread-2"), "after"],
+    ];
+    const view = render(transcript(streamed, facts));
+    expect(shown()).toEqual(rows);
+
+    const saved = streamed.map((message): Message => {
+      const [block] = message.message!.content as Array<{ input?: object }>;
+      return block?.input
+        ? {
+            ...message,
+            _source: undefined,
+            message: {
+              ...message.message,
+              content: [
+                { ...block, input: { ...block.input, message: ENCRYPTED } },
+              ],
+            } as Message["message"],
+          }
+        : { ...message, _source: undefined };
+    });
+    const merge = (existing: Message[], incoming: Message[]) =>
+      mergeJSONLMessages(existing, incoming, {
+        skipDagOrdering: true,
+        preserveIncomingOrder: true,
+      }).messages;
+    // The first saved read can end between the two launches.
+    let merged = merge(streamed, saved.slice(0, 3));
+    view.rerender(transcript(merged, facts));
+    expect(shown()).toEqual(rows);
+    merged = merge(merged, saved);
+    expect(merged).toHaveLength(streamed.length);
+    view.rerender(transcript(merged, facts));
+    expect(shown()).toEqual(rows);
+    expect(document.body.innerHTML).not.toContain("gAAAA");
+  });
+
+  it("keeps a refused launch apart from every child", () => {
+    const messages = [
+      spawn("call_2", "review"),
+      answer("call_2", "agent path `/root/review` already exists"),
+    ];
+    // An earlier child has the name, or even a record that names the call.
+    for (const toolUseId of [undefined, "call_2"]) {
+      cleanup();
+      render(
+        transcript(messages, {
           providerChildren: [
-            summary("thread-1", { title: "review", status: "completed" }),
+            summary("thread-1", {
+              title: "review",
+              status: "running",
+              toolUseId,
+            }),
           ],
-        },
-      ),
-    );
-    expect(row()).toMatchObject({ status: "failed", open: null });
+          childIdByCall: toolUseId
+            ? new Map([[toolUseId, "thread-1"]])
+            : undefined,
+        }),
+      );
+      expect(row()).toMatchObject({ status: "failed", open: null });
+      expect(row().refusal).toContain("already exists");
+    }
   });
 
   it("reads a refused launch as failed although Codex does not flag it", () => {
@@ -873,7 +1062,7 @@ it("tells rows nothing while a child only makes progress", () => {
         }),
       ]}
       transcript={{ messages: [], childIdByCall: NO_CALLS }}
-      processId="process-1"
+      ownership={{ owner: "self", processId: "process-1" }}
       streamConnected
       processState="in-turn"
       sessionLiveness={reported({

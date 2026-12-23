@@ -26,14 +26,18 @@ export interface SubagentLaunches {
   childIdByCall: ReadonlyMap<string, string>;
 }
 
-/** A child's last write can reach its file just after its reported end. */
-const TRAILING_WRITE_MS = 5_000;
+/**
+ * Claude saves the notification after the child's last record. The file's own
+ * time came at most 0.1 s later in recorded sessions.
+ */
+const TRAILING_WRITE_MS = 1_000;
 
 /**
  * The live child summaries, plus what a launch row can know without them: the
  * state of a child that only the live record names yet, and the outcome that a
- * saved notification gave. A live report stands, and activity after a
- * notification means that a new run began.
+ * saved notification gave, also for a child that nothing else names after a
+ * load. A live report stands, and activity after a notification means that a
+ * new run began.
  */
 export function childrenWithSavedOutcomes(
   children: ProviderChildSessionSummary[],
@@ -41,14 +45,23 @@ export function childrenWithSavedOutcomes(
   notified: ReadonlyMap<string, NotifiedOutcome>,
 ): ProviderChildSessionSummary[] {
   const listed = new Set(children.map(({ id }) => id));
+  const ended = [...notified].flatMap(([id, { run }]) =>
+    run ? [{ id, toolUseId: run.launched ? run.toolUseId : undefined }] : [],
+  );
   const work = [
     ...(evidence?.foregroundWaits ?? []),
     ...(evidence?.backgroundWork ?? []),
   ].filter(({ kind }) => kind === "subagent");
   const named = [...(evidence?.subagents ?? []), ...work];
-  const unlisted = [...new Set(named.map(({ id }) => id))]
+  const calls = new Map(ended.map(({ id, toolUseId }) => [id, toolUseId]));
+  const unlisted = [...new Set([...named, ...ended].map(({ id }) => id))]
     .filter((id) => !listed.has(id))
-    .map((id) => ({ id, parentSessionId: "", updatedAt: "" }));
+    .map((id) => ({
+      id,
+      parentSessionId: "",
+      updatedAt: "",
+      toolUseId: calls.get(id),
+    }));
   return [...children, ...withProviderChildStatuses(unlisted, evidence)].map(
     (child) => {
       const outcome = child.status ? undefined : notified.get(child.id);

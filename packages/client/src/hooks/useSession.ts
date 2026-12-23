@@ -80,7 +80,11 @@ import {
   useStreamingContent,
 } from "./useStreamingContent";
 import { getStreamingEnabled } from "./useStreamingEnabled";
-import { shouldRefreshSessionMetadata } from "../lib/sessionDetail/sessionMetadataRefresh";
+import { ownershipAfterFailedRead } from "../lib/liveProviderChildren";
+import {
+  mergeSessionMetadataRefresh,
+  shouldRefreshSessionMetadata,
+} from "../lib/sessionDetail/sessionMetadataRefresh";
 
 export type ProcessState = "idle" | "in-turn" | "waiting-input";
 
@@ -945,10 +949,26 @@ export function useSession(
     [],
   );
 
+  // Set below: the message store takes callbacks that use this read.
+  const updateSessionRef = useRef<
+    ReturnType<typeof useSessionMessages>["updateSession"] | null
+  >(null);
+  // One light read of who owns the process and its state. The same answer names
+  // the children, which must not wait behind the process that they belong to.
   const reconcileSessionRuntime = useCallback(
-    async (options?: { ignoreIfLiveSnapshotHandled?: boolean }) => {
+    async (options?: {
+      ignoreIfLiveSnapshotHandled?: boolean;
+      onFailure?: (error: unknown) => void;
+    }) => {
       const snapshotToken = beginRuntimeSnapshot();
-      const data = await api.getSessionMetadata(projectId, sessionId);
+      let data: Awaited<ReturnType<typeof api.getSessionMetadata>>;
+      try {
+        data = await api.getSessionMetadata(projectId, sessionId);
+      } catch (error) {
+        if (!options?.onFailure) throw error;
+        if (isRuntimeSnapshotCurrent(snapshotToken)) options.onFailure(error);
+        return;
+      }
       if (
         options?.ignoreIfLiveSnapshotHandled &&
         hasHandledConnectedEventRef.current
@@ -958,6 +978,9 @@ export function useSession(
       if (!isRuntimeSnapshotCurrent(snapshotToken)) {
         return;
       }
+      updateSessionRef.current?.((prev) =>
+        mergeSessionMetadataRefresh(prev, data.session ?? {}),
+      );
       reportProviderRuntimeStatus(sessionId, data.providerRuntimeStatus);
       setDeferredMessages(data.deferredMessages ?? []);
       const metadataProcessState = parseProcessState(data.processState);
@@ -1106,6 +1129,7 @@ export function useSession(
     onTranscriptReconciled: handleTranscriptReconciled,
     onLoadError: handleLoadError,
   });
+  updateSessionRef.current = updateSession;
 
   // Keep the last server-owned choice through the dormant -> owned transition,
   // before the replacement process's stream publishes its first mode event.
@@ -2123,6 +2147,7 @@ export function useSession(
           eventType: string;
           sessionId?: string;
           providerRuntimeStatus?: ProviderRuntimeStatus;
+          ownership?: SessionStatus;
         };
         noteLifecycleObservation();
         logSessionUiTrace("stream-complete", { sessionId });
@@ -2132,7 +2157,7 @@ export function useSession(
         );
         flushPendingStreamMessage();
         setProcessState("idle");
-        setStatus({ owner: "none" });
+        setStatus(completeData.ownership ?? { owner: "none" });
         setSessionLiveness(null);
         setPendingInputRequest(null);
         throttledFetch();
@@ -2390,51 +2415,17 @@ export function useSession(
   // Handle stream errors by checking if process is still alive
   // If process died (idle timeout), transition to idle state
   // Uses lightweight metadata endpoint to avoid re-fetching all messages
-  const handleStreamError = useCallback(async () => {
-    const snapshotToken = beginRuntimeSnapshot();
-    try {
-      const data = await api.getSessionMetadata(projectId, sessionId);
-      if (!isRuntimeSnapshotCurrent(snapshotToken)) {
-        return;
-      }
-      reportProviderRuntimeStatus(sessionId, data.providerRuntimeStatus);
-      setDeferredMessages(data.deferredMessages ?? []);
-      const metadataProcessState = parseProcessState(data.processState);
-      if (data.ownership.owner !== "self") {
-        setStatus({ owner: "none" });
-        setProcessState("idle");
-        setPendingInputRequest(null);
-        return;
-      }
-      setStatus(data.ownership);
-      if (metadataProcessState) {
-        setProcessState(metadataProcessState);
-        if (
-          metadataProcessState === "waiting-input" &&
-          data.pendingInputRequest
-        ) {
-          setPendingInputRequest(data.pendingInputRequest);
-        } else if (metadataProcessState !== "waiting-input") {
+  const handleStreamError = useCallback(
+    () =>
+      reconcileSessionRuntime({
+        onFailure: (error) => {
+          setStatus((prev) => ownershipAfterFailedRead(prev, error));
+          setProcessState("idle");
           setPendingInputRequest(null);
-        }
-      }
-    } catch {
-      if (!isRuntimeSnapshotCurrent(snapshotToken)) {
-        return;
-      }
-      // If session fetch fails, assume process is dead
-      setStatus({ owner: "none" });
-      setProcessState("idle");
-      setPendingInputRequest(null);
-    }
-  }, [
-    beginRuntimeSnapshot,
-    isRuntimeSnapshotCurrent,
-    projectId,
-    reportProviderRuntimeStatus,
-    sessionId,
-    setDeferredMessages,
-  ]);
+        },
+      }),
+    [reconcileSessionRuntime],
+  );
 
   // Coalesce stream events before they reach React state. A late-join replay
   // or a busy turn on a large transcript otherwise commits once per event;

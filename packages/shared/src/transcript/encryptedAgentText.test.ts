@@ -18,11 +18,23 @@ it.each(["spawn_agent", "send_message", "followup_task"])(
   },
 );
 
+it.each([
+  ["the shortest token", `gAAAAAB${"x".repeat(91)}==`],
+  ["one padding character", `gAAAAAB${"x".repeat(112)}=`],
+  ["no padding", `gAAAAAB${"x".repeat(133)}`],
+])("drops a message of any valid length: %s", (_, message) => {
+  expect(message.length % 4).toBe(0);
+  expect(withoutEncryptedAgentText("send_message", input(message))).toEqual({
+    task_name: "probe",
+  });
+});
+
 it("keeps everything that a reader can read", () => {
   for (const [tool, record] of [
     // Plain text about the prefix, also from providers sharing the tool name.
     ["spawn_agent", input("gAAAA is how a Fernet token starts")],
     ["spawn_agent", input("gAAAA")],
+    ["send_message", input(`Decode ${token} for me`)],
     ["spawn_agent", { description: token, prompt: token }],
     // Codex does not encrypt the message of its older tool.
     ["send_input", input(token)],

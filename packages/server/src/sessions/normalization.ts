@@ -52,7 +52,7 @@ import {
 } from "../codex/compaction-output.js";
 import { convertCodexTaskCompleteError } from "../codex/persisted-errors.js";
 import { codexReasoningText } from "../codex/reasoning-text.js";
-import { formatCodexSubagentActivity } from "../codex/subagentActivity.js";
+import * as subagents from "../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
 import { normalizeGeminiTool } from "../sdk/providers/gemini-tools.js";
@@ -559,8 +559,8 @@ function convertCodexEntries(
         getCodexAsyncAgentMessageItem(entry) !== null;
       const shouldIncludeTaskComplete = entry.payload.type === "task_complete";
       const shouldIncludeTurnAborted = entry.payload.type === "turn_aborted";
-      const shouldIncludeSubagentActivity =
-        entry.payload.type === "sub_agent_activity";
+      const activity = subagents.persistedSubagentActivity(entry);
+      subagents.noteStartedChild(activity, state.toolCallContexts);
       const shouldIncludeContextCompacted =
         entry.payload.type === "context_compacted" &&
         !duplicateContextCompacted;
@@ -574,13 +574,13 @@ function convertCodexEntries(
         shouldIncludeAsyncAgentMessage ||
         shouldIncludeTaskComplete ||
         shouldIncludeTurnAborted ||
-        shouldIncludeSubagentActivity ||
+        activity ||
         shouldIncludeContextCompacted ||
         shouldIncludeExecCommandEnd
       ) {
         const eventMessageIndex = state.messageIndex;
-        // The turn-based completion ID must not renumber later positional IDs.
-        if (!shouldIncludeTaskComplete) {
+        // Rows with their own ID must not renumber later positional IDs.
+        if (!shouldIncludeTaskComplete && !activity?.hasOwnId) {
           state.messageIndex++;
         }
         const msg = convertCodexEventMsg(
@@ -1921,16 +1921,7 @@ function convertCodexEventMsg(
       );
 
     case "sub_agent_activity":
-      return {
-        uuid,
-        type: "system",
-        subtype: "subagent_activity",
-        content: formatCodexSubagentActivity(payload.kind, payload.agent_path),
-        codexSubagentKind: payload.kind,
-        codexSubagentThreadId: payload.agent_thread_id,
-        codexSubagentPath: payload.agent_path,
-        timestamp: entry.timestamp,
-      };
+      return subagents.persistedSubagentNotice(entry, uuid);
 
     case "context_compacted":
       return {
@@ -1943,7 +1934,7 @@ function convertCodexEventMsg(
 
     case "item_completed": {
       const asyncMessage = getCodexAsyncAgentMessageItem(entry);
-      if (!asyncMessage) return null;
+      if (!asyncMessage) return subagents.persistedSubagentNotice(entry, uuid);
       return {
         uuid: asyncMessage.id,
         type: "assistant",

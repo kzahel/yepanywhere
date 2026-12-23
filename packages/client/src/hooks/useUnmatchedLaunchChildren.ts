@@ -9,8 +9,8 @@ import type { Message, SessionMetadata } from "../types";
  * before the summary does.
  *
  * It asks once after a load, and again only when something changed that can
- * change the answer: a new unmatched launch, the end of one, or a child that
- * no call claims. An empty, early or failed answer waits for the next change.
+ * change the answer: an unmatched launch ended, or a child appeared that no
+ * call claims. An empty, early or failed answer waits for the next change.
  */
 export function useUnmatchedLaunchChildren({
   projectId,
@@ -32,6 +32,7 @@ export function useUnmatchedLaunchChildren({
   registerToolUseAgent: (toolUseId: string, agentId: string) => void;
 }): void {
   const askedRef = useRef<string | null>(null);
+  const endedRef = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (!ready || messages.length === 0) return;
     const summarized = new Set(providerChildren?.map((c) => c.toolUseId));
@@ -48,7 +49,14 @@ export function useUnmatchedLaunchChildren({
     const key = JSON.stringify([unmatched, unclaimed]);
     if (askedRef.current === key) return;
     askedRef.current = key;
-    if (unmatched.length === 0 || !(afterLoad || unclaimed.length > 0)) return;
+    const ended = unmatched.flatMap((l) => (l.answered ? [l.toolUseId] : []));
+    const newlyEnded = ended.some((id) => !endedRef.current.has(id));
+    endedRef.current = new Set(ended);
+    if (
+      unmatched.length === 0 ||
+      !(afterLoad || newlyEnded || unclaimed.length > 0)
+    )
+      return;
     void api
       .getAgentMappings(projectId, sessionId)
       .then(({ mappings }) => {

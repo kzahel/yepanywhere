@@ -154,6 +154,7 @@ import {
 import { publishProviderPhaseChange } from "../sessions/session-provider-phase.js";
 import {
   sessionActivityEventFromProcess,
+  sessionOwnershipAfterProcess,
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
 import type {
@@ -6061,11 +6062,10 @@ export class Supervisor {
       }
     }
 
-    // Emit ownership change event (back to none)
     this.emitOwnershipChange(
       process.sessionId,
       process.projectId,
-      sessionOwnershipFromProcess(undefined),
+      sessionOwnershipAfterProcess(process),
     );
 
     // Emit agent activity change to notify clients that this session is no longer running

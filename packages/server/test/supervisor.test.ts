@@ -35,6 +35,7 @@ import {
   type QueueFullResponse,
   Supervisor,
 } from "../src/supervisor/Supervisor.js";
+import { createSessionSubscription } from "../src/subscriptions.js";
 import type { Process } from "../src/supervisor/Process.js";
 import type { QueuedResponse } from "../src/supervisor/WorkerQueue.js";
 import type { UserMessage } from "../src/sdk/types.js";
@@ -6781,6 +6782,55 @@ describe("Supervisor", () => {
       process.notifyQueueProjectionChanged("clearloop");
 
       expect(workerActivityEvents()).toBe(before);
+    });
+
+    it("reports a process it hands over as unconfirmed, and an ended one as none", async () => {
+      const lastOwnership = async (
+        end: (process: Process) => Promise<unknown>,
+      ) => {
+        const eventBus = new EventBus();
+        const events: BusEvent[] = [];
+        eventBus.subscribe((event) => events.push(event));
+        const supervisor = new Supervisor({
+          provider: mockSdk,
+          idleTimeoutMs: 100,
+          eventBus,
+        });
+        mockSdk.addScenario(createMockScenario("sess-123", "Hello!"));
+        const process = await supervisor.startSession("/tmp/test", {
+          text: "hi",
+        });
+        if ("queued" in process || "error" in process)
+          throw new Error("expected a started process");
+        const stream: Array<[string, unknown]> = [];
+        const { cleanup } = createSessionSubscription(
+          process,
+          (type, data) => void stream.push([type, data]),
+        );
+        await end(process);
+        await waitFor(() =>
+          expect(stream.some(([type]) => type === "complete")).toBe(true),
+        );
+        cleanup();
+        const told = events.findLast(
+          (event) => event.type === "session-status-changed",
+        );
+        return [
+          told?.type === "session-status-changed" && told.ownership,
+          stream.findLast(([type]) => type === "complete")?.[1],
+        ];
+      };
+      const handedOver = { owner: "none", unconfirmed: true };
+      expect(
+        await lastOwnership((process) => process.detachForServerReload()),
+      ).toEqual([
+        handedOver,
+        expect.objectContaining({ ownership: handedOver }),
+      ]);
+      expect(await lastOwnership((process) => process.abort())).toEqual([
+        { owner: "none" },
+        expect.objectContaining({ ownership: { owner: "none" } }),
+      ]);
     });
 
     it("emits session-status-changed event when session starts", async () => {

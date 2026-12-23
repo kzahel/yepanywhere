@@ -3087,7 +3087,7 @@ function SessionPageContent({
                 <SubagentLaunchProvider
                   providerChildren={session?.providerChildren}
                   transcript={{ messages, childIdByCall: toolUseToAgent }}
-                  processId={currentOwnedProcessId ?? null}
+                  ownership={status}
                   streamConnected={sessionUpdatesConnected}
                   processState={processState}
                   sessionLiveness={sessionLiveness}

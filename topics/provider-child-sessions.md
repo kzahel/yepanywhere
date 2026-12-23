@@ -273,6 +273,17 @@ entirely and the summaries stand. A summary's own `running` does not outlive
 the process it was read under, and a later resume does not bring it back; a
 new read does.
 
+A server that restarts is not evidence that the process ended. It hands a
+hosted process to the provider host, and reports the ownership `none` with
+`unconfirmed: true`, on the session stream's `complete` event as well. A client
+that gets no answer, or a 502, 503 or 504, marks its own ownership the same way.
+Until the server names a process or says `none` without that mark, the last
+record and the parent's last known turn stand. The server listens again only
+after it has reattached its processes, so its first answer is final. That
+answer carries the ownership and the child summaries together, and the client
+applies both at once. A process that ended is never marked, and settles at
+once.
+
 The session detail and the process list both carry summaries; the response
 received later supplies them. A read whose contents are unchanged is newer all
 the same.
@@ -380,15 +391,27 @@ into its fields.
 The row joins its child by identifiers only: the launch call id in the child's
 summary, else the child id that the result, a live child frame or the
 agent-mapping route names. Two children can share a name, so a name never joins
-them. A Codex result names only the task. Codex writes the call id next to the
-child's thread id when the child starts, which reaches the summary as
-`toolUseId`; until then the row has no Open, and a refused launch never gets
-one.
+them. A Codex answer names only the task, but Codex reports the call id next to
+the child's thread id when the child starts. That reaches the summary as
+`toolUseId`, and the server adds the thread id to the call's result.
+
+A refusal outranks every association: a call that Codex refused, or that was
+declined or invalid in Claude, started no child and never offers Open. A child
+that launched and then failed or was interrupted keeps its link.
+
+Codex streams neither the `spawn_agent` call nor its answer, only the start.
+The live conversion turns the start into that call and answer, under the ids
+that the saved messages have, so the row appears at once and the saved call
+later replaces it in place. The row also makes the other activities redundant:
+YA shows no notice for `started`, `interacted` or `completed`, live or on
+reload. `interrupted` stays a short notice with the child's name.
 
 The client asks the mapping route once after a load if a launch is unmatched,
-and again only when a launch or an unclaimed child appears or an unmatched
-launch ends. An empty or failed answer waits for the next such change. OpenCode
-depends on this, since its summaries name no launch call.
+and again only when an unmatched launch ends or an unclaimed child appears. An
+empty or failed answer waits for the next such change. The lookup and the row
+read a launch's result with the same code, so quoted text cannot pass for a
+child id. OpenCode depends on this route, since its summaries name no launch
+call.
 
 Name and type come from the child summary, then from the call. The status is
 the one [every surface shows](#what-a-client-shows). A row that already joined
@@ -397,8 +420,10 @@ what the call or the saved transcript can say:
 
 - An outcome in the call's own result, such as `completed` or a refusal,
   replaces an unreported or **Finished** status.
-- So does the outcome in a `<task-notification>` that Claude saved in the
-  parent's transcript, unless the child was active again after it.
+- So does the outcome in the latest `<task-notification>` that Claude saved in
+  the parent's transcript, also when only that and the launch name the child.
+  It no longer counts once the parent messaged the child again or the child was
+  active after it. Claude saves it after the child's last record.
 - **Running** while the call is pending and its child is known; **Launching**
   before that.
 - **Launched** once the call returned, while nothing is known of the child: a
@@ -417,7 +442,8 @@ body loads.
 
 Codex encrypts the `message` of `spawn_agent`, `send_message` and
 `followup_task`. The transcript projection drops that argument when it is an
-encrypted token, so no row, tooltip, search, copy or expanded view presents it.
+encrypted token of any length, so no row, tooltip, search, copy or expanded view
+presents it.
 Developer debug data and shared transcripts keep the raw record as before:
 there it is opaque provider ciphertext, not presented as a prompt.
 
@@ -426,7 +452,8 @@ The calls to an existing child, from `send_message` to V1's `close_agent` and
 outcome when it is not the expected one. The past tense needs a call that took
 effect. Codex refuses in plain text without flagging an error, and answers an
 interrupt of a child that had already ended with that child's status; both keep
-the plain verb ("Interrupt") beside the reason.
+the plain verb ("Interrupt") beside the reason. Details such as each agent's
+name in a list or a wait stay in the raw view.
 
 Rows read children through `SubagentLaunchContext`. Its value changes only
 when a row could show something else, not on each liveness update.
@@ -503,7 +530,8 @@ Reloads coalesce to one in-flight read and one follow-up, wait while the tab is
 hidden, and keep the shown transcript on a failed refresh. Watching stops once
 the child settles. A settled child can get another turn: when its summary turns
 to `running` or shows newer activity, the page reads once more and resumes
-watching if the child is live.
+watching if the child is live. If that read fails, it keeps watching until one
+succeeds.
 
 Two single delayed reads cover what no event announces; neither repeats until
 an event asks for another read. The page rereads 3 s after it first sees a

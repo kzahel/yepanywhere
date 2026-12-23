@@ -55,6 +55,12 @@ const PATTERNS: PatternDef[] = [
     label: "Declined",
   },
   {
+    // Claude's structured result beside the longer text below.
+    pattern: /^User rejected tool use/i,
+    classification: "user_rejection",
+    label: "Declined",
+  },
+  {
     pattern: /^Rejected by user/i,
     classification: "user_rejection",
     label: "Declined",

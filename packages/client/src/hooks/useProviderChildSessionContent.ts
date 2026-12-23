@@ -30,7 +30,8 @@ function isLiveStatus(status: AgentSession["status"] | undefined): boolean {
  * reload. Requests coalesce into at most one in-flight read plus one
  * follow-up, wait while the tab is hidden, and stop once the child settles.
  * A settled child can get another turn: its summary then reports it running,
- * or newer activity, which requests a read that resumes all of this.
+ * or newer activity, which resumes all of this until a read that began after
+ * that report succeeds and says otherwise.
  *
  * Two endings cause no event: records written after a child settled, and an
  * unreported child going quiet. Each gets one delayed read, which does not
@@ -62,6 +63,9 @@ export function useProviderChildSessionContent({
     loading: true,
   });
   const [readGeneration, setReadGeneration] = useState(0);
+  // Reports of another turn: how many came, and how many a read has answered.
+  const [resumes, setResumes] = useState({ reported: 0, answered: 0 });
+  const reportedRef = useRef(0);
   const visible = useDocumentVisible();
   const inFlightRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -95,10 +99,17 @@ export function useProviderChildSessionContent({
   useEffect(() => {
     let cancelled = false;
     inFlightRef.current = true;
+    const answers = reportedRef.current;
     void api
       .getAgentSession(projectId, sessionId, agentId)
       .then((content) => {
-        if (!cancelled) setState({ content, error: null, loading: false });
+        if (cancelled) return;
+        setState({ content, error: null, loading: false });
+        setResumes((current) =>
+          current.answered === answers
+            ? current
+            : { ...current, answered: answers },
+        );
       })
       .catch((loadError: unknown) => {
         if (cancelled) return;
@@ -133,7 +144,9 @@ export function useProviderChildSessionContent({
   // Watch while live, and until content arrives: a change can land during the
   // first read, or follow its failure (a Codex rollout not yet flushed).
   const watchForUpdates =
-    state.content === null || isLiveStatus(state.content.status);
+    state.content === null ||
+    isLiveStatus(state.content.status) ||
+    resumes.answered < resumes.reported;
 
   useEffect(() => {
     if (!state.content) return;
@@ -191,7 +204,11 @@ export function useProviderChildSessionContent({
       updatedAt: newer ? childUpdatedAt : (seen.updatedAt ?? childUpdatedAt),
       childRunning,
     };
-    if (resumed || newer) refreshOnEvent();
+    if (!resumed && !newer) return;
+    reportedRef.current += 1;
+    const reported = reportedRef.current;
+    setResumes((current) => ({ ...current, reported }));
+    refreshOnEvent();
   }, [childUpdatedAt, childRunning, refreshOnEvent, watchForUpdates]);
 
   return state;

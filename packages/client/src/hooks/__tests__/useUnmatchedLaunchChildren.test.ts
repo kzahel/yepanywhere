@@ -141,6 +141,36 @@ it("asks again after an early or failed answer, but never on a loop", async () =
   expect(session.child("call_1")).toBe("ses_child");
 });
 
+it("asks once more when a launch ends, without any child summary", async () => {
+  const pending = [launch("call_1")];
+  const session = openSession(pending);
+  await session.change();
+  expect(getAgentMappings).toHaveBeenCalledTimes(1);
+
+  getAgentMappings.mockResolvedValue({
+    mappings: [{ toolUseId: "call_1", agentId: "ses_child" }],
+  });
+  // The answer quotes a field that its row does not read as the child's id.
+  const ended = [
+    ...pending,
+    answer("call_1", 'The route returns {"agent_id": "example"}.'),
+  ];
+  await session.change({ messages: ended });
+  expect(getAgentMappings).toHaveBeenCalledTimes(2);
+  expect(session.child("call_1")).toBe("ses_child");
+  await session.change({ messages: [...ended, text("next")] });
+  expect(getAgentMappings).toHaveBeenCalledTimes(2);
+});
+
+it("does not repeat an empty answer about an ended launch", async () => {
+  const messages = [launch("call_1"), answer("call_1", "Done.")];
+  const session = openSession(messages);
+  await session.change();
+  for (let step = 0; step < 3; step += 1)
+    await session.change({ messages: [...messages, text(`step-${step}`)] });
+  expect(getAgentMappings).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   [
     "its summary names the call",
@@ -148,16 +178,43 @@ it.each([
     child("child-1", { toolUseId: "call_1" }),
   ],
   [
+    "Codex refused it in plain words",
+    [
+      launch("call_1", "spawn_agent"),
+      answer("call_1", "agent path `/root/review` already exists"),
+    ],
+    child("child-1"),
+  ],
+  [
+    "its text answer names the child",
+    [
+      launch("call_1", "Agent"),
+      answer(
+        "call_1",
+        "Async agent launched successfully.\nagentId: child-1 (internal ID)",
+      ),
+    ],
+    child("child-1"),
+  ],
+  [
     "its result names the child",
     [
       launch("call_1", "Agent"),
-      answer("call_1", "Async agent launched", {}, { agentId: "child-1" }),
+      answer(
+        "call_1",
+        "Async agent launched",
+        {},
+        { status: "async_launched", agentId: "child-1" },
+      ),
     ],
     child("child-1"),
   ],
   [
     "it was refused",
-    [launch("call_1"), answer("call_1", "denied", { is_error: true })],
+    [
+      launch("call_1"),
+      answer("call_1", "User rejected tool use", { is_error: true }),
+    ],
     child("child-1"),
   ],
 ])("does not ask about a launch when %s", async (reason, messages, summary) => {

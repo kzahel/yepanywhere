@@ -1,4 +1,5 @@
 import type { CodexSessionEntry } from "@yep-anywhere/shared";
+import { persistedSubagentActivity } from "../codex/subagentActivity.js";
 
 export interface CodexProviderChild {
   id: string;
@@ -10,20 +11,9 @@ export interface CodexProviderChild {
 export function parseCodexStartedChild(
   entry: CodexSessionEntry,
 ): CodexProviderChild | undefined {
-  if (entry.type !== "event_msg" || !isRecord(entry.payload)) return;
-  const payload = entry.payload;
-  const activity =
-    payload.type === "item_completed" &&
-    isRecord(payload.item) &&
-    payload.item.type === "SubAgentActivity"
-      ? payload.item
-      : payload.type === "sub_agent_activity"
-        ? payload
-        : null;
+  const activity = persistedSubagentActivity(entry);
   if (activity?.kind !== "started") return;
-  const toolUseId =
-    stringField(activity, "id") ?? stringField(activity, "event_id");
-  const id = stringField(activity, "agent_thread_id");
+  const { id: toolUseId, childId: id } = activity;
   return toolUseId && id ? { id, toolUseId } : undefined;
 }
 

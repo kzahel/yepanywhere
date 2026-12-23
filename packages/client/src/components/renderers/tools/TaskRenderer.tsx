@@ -5,52 +5,13 @@ import { validateToolResult } from "../../../lib/validateToolResult";
 import { SchemaWarning } from "../../SchemaWarning";
 import { defineTool } from "./defineTool";
 import {
-  type SubagentLaunch,
   SubagentLaunchRequest,
   SubagentLaunchResult,
   SubagentLaunchRow,
-  launchName,
 } from "./SubagentLaunchRow";
+import { launchName, taskLaunch } from "./subagentLaunchCall";
 import { toolDisplayContracts } from "./toolDisplayContracts";
-import type { TaskInput, TaskResult } from "./types";
-
-/** Claude's Task/Agent, and OpenCode's task. */
-function taskLaunch(
-  input: TaskInput | undefined,
-  result?: TaskResult,
-  isError = false,
-): SubagentLaunch {
-  const request: SubagentLaunch = {
-    name: input?.description,
-    prompt: input?.prompt,
-    agentType: input?.subagent_type,
-    model: input?.model,
-  };
-  if (!result) return { ...request, outcome: isError ? "failed" : undefined };
-  const report = "agentId" in result ? result : undefined;
-  const launch: SubagentLaunch = {
-    ...request,
-    agentType: report?.agentType ?? request.agentType,
-    model: report?.resolvedModel ?? request.model,
-    childId: report?.agentId,
-    durationMs: report?.totalDurationMs,
-    tokens: report?.totalTokens,
-  };
-  if (isError) {
-    // A refusal arrives as one text block with the provider's words.
-    const reason = result.content?.find((block) => block.text)?.text;
-    return { ...launch, outcome: "failed", reason };
-  }
-  // A background launch answers at once: nothing is known of its outcome.
-  if (result.status === "async_launched") return launch;
-  return {
-    ...launch,
-    outcome: result.status,
-    answer: result.content?.filter(
-      (block) => block.type !== "text" || block.text?.trim(),
-    ),
-  };
-}
+import type { TaskResult } from "./types";
 
 /** Developer aid: marks a result that no longer matches the SDK's schema. */
 function TaskSchemaWarning({ result }: { result: TaskResult | undefined }) {

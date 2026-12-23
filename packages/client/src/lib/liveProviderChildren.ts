@@ -7,6 +7,7 @@ import {
   type ProviderChildEvidence,
   withProviderChildStatuses,
 } from "@yep-anywhere/shared/provider-child-status";
+import type { SessionStatus } from "../types";
 import { normalizedJsonEqual } from "./clientSummaryEquality";
 import { isReportedLiveness } from "./providerChildStatus";
 
@@ -15,8 +16,32 @@ export interface LiveProviderChildrenInput {
   /** When the response that carried `children` was received. */
   receivedAt: number;
   liveness: SessionLivenessSnapshot | null | undefined;
-  /** The process this server runs for the session; null without one. */
-  processId: string | null;
+  processId: ChildProcessId;
+}
+
+/**
+ * The process this server runs for the session, null without one. Undefined
+ * while the server cannot say: it is restarting or does not answer.
+ */
+export type ChildProcessId = string | null | undefined;
+
+export function childProcessId(status: SessionStatus): ChildProcessId {
+  if (status.owner === "self") return status.processId;
+  return status.owner === "none" && status.unconfirmed ? undefined : null;
+}
+
+/**
+ * The ownership after asking about a process whose stream failed, and getting
+ * an error. A server that is down or still starting says nothing about it.
+ */
+export function ownershipAfterFailedRead(
+  previous: SessionStatus,
+  error: unknown,
+): SessionStatus {
+  if (previous.owner !== "self") return previous;
+  const code = (error as { status?: unknown } | undefined)?.status;
+  const answered = typeof code === "number" && ![502, 503, 504].includes(code);
+  return answered ? { owner: "none" } : { owner: "none", unconfirmed: true };
 }
 
 export interface LiveProviderChildren {
@@ -24,8 +49,11 @@ export interface LiveProviderChildren {
   shown: ProviderChildSessionSummary[];
   summaries: ProviderChildSessionSummary[];
   receivedAt: number;
-  /** The process that ran when `summaries` were received. */
-  summariesProcessId: string | null;
+  /**
+   * The process that ran when `summaries` were received. Undefined for those
+   * received while that was unknown, which are the next known one's.
+   */
+  summariesProcessId: ChildProcessId;
   processId: string | null;
   record: ProviderChildEvidence | undefined;
   /** The process `record` arrived under; null once that process is gone. */
@@ -57,8 +85,9 @@ function withoutRunning(
 /**
  * The open session's children under its live process's record, which is the
  * authority for as long as that process runs. A broken stream does not change
- * that: until it reports again, the last record is still the best evidence. A
- * new process, or none, ends the record for good, and the summaries stand.
+ * that: until it reports again, the last record is still the best evidence.
+ * Nor does a server that restarts or does not answer. A new process, or none,
+ * ends the record for good, and the summaries stand.
  *
  * A record is told from the one before it by the identity of its parsed
  * object, which liveness the client derives from stream activity shares.
@@ -68,8 +97,13 @@ export function nextLiveProviderChildren(
   previous: LiveProviderChildren | undefined,
   input: LiveProviderChildrenInput,
 ): LiveProviderChildren {
-  const { processId, receivedAt } = input;
-  const record = reportedRecord(input.liveness);
+  const { receivedAt } = input;
+  const unknown = input.processId === undefined;
+  const processId = unknown
+    ? (previous?.processId ?? null)
+    : (input.processId as string | null);
+  const record =
+    reportedRecord(input.liveness) ?? (unknown ? previous?.record : undefined);
   const sameSummaries =
     previous !== undefined &&
     previous.receivedAt === receivedAt &&
@@ -77,13 +111,14 @@ export function nextLiveProviderChildren(
   if (
     sameSummaries &&
     previous.processId === processId &&
-    previous.record === record
+    previous.record === record &&
+    (unknown || previous.summariesProcessId !== undefined)
   )
     return previous;
   const summaries = sameSummaries ? previous.summaries : input.children;
-  const summariesProcessId = sameSummaries
-    ? previous.summariesProcessId
-    : processId;
+  const readUnder = sameSummaries ? previous.summariesProcessId : undefined;
+  const summariesProcessId =
+    readUnder === undefined && !unknown ? processId : readUnder;
   const recordProcessId =
     previous?.record === record && previous?.recordProcessId !== processId
       ? null
@@ -91,7 +126,8 @@ export function nextLiveProviderChildren(
   const next =
     record && recordProcessId !== null
       ? withProviderChildStatuses(summaries, record)
-      : processId === null || processId !== summariesProcessId
+      : processId === null ||
+          (summariesProcessId !== undefined && processId !== summariesProcessId)
         ? withoutRunning(summaries)
         : summaries;
   return {

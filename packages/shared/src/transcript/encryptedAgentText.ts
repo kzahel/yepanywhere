@@ -8,10 +8,11 @@ const ENCRYPTED_MESSAGE_TOOLS = new Set([
 ]);
 
 /**
- * One Fernet token: version byte and timestamp give the prefix, and even an
- * empty message has 100 characters. Trimming may have cut it short with "…".
+ * One Fernet token: version byte and timestamp give the prefix, and even the
+ * shortest has 100 characters, two of them padding. Trimming may have cut it
+ * short with "…".
  */
-const FERNET_TOKEN = /^gAAAA[\w-]{95,}={0,2}…?$/;
+const FERNET_TOKEN = /^gAAAA[\w-]{93,}={0,2}…?$/;
 
 /** Repeated projections of one record must return the same input object. */
 const readable = new WeakMap<object, object>();

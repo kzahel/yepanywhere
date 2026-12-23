@@ -1178,6 +1178,91 @@ describe("useSession completion reconciliation", () => {
     expect(result.current.processState).toBe("in-turn");
   });
 
+  it("doubts, but does not deny, the process of a restarting server", async () => {
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", { owner: "self", processId: "proc-1" }),
+    );
+    const doubted = { owner: "none", unconfirmed: true };
+    // The server hands the process to its provider host and says so twice.
+    act(() => {
+      sessionStreamHandler?.({
+        eventType: "complete",
+        sessionId: "sess-1",
+        ownership: doubted,
+      });
+      settleStreamDispatch();
+    });
+    expect(result.current.status).toEqual(doubted);
+    expect(result.current.processState).toBe("idle");
+    act(() => {
+      fileActivityOptions?.onSessionStatusChange?.({
+        type: "session-status-changed",
+        sessionId: "sess-1",
+        projectId: PROJECT_ID,
+        ownership: doubted as never,
+        timestamp: "2026-12-23T16:00:10.000Z",
+      });
+    });
+    // While it stops and starts it refuses every read, or does not answer.
+    for (const error of [
+      Object.assign(new Error("restarting"), { status: 503 }),
+      new TypeError("Failed to fetch"),
+    ]) {
+      apiMocks.getSessionMetadata.mockRejectedValueOnce(error);
+      await act(async () => {
+        await fileActivityOptions?.onReconnect?.();
+      });
+      expect(result.current.status).toEqual(doubted);
+    }
+
+    // It is back: one answer names the new process and its children.
+    const providerChildren = [{ id: "a1", status: "running" }];
+    apiMocks.getSessionMetadata.mockResolvedValueOnce({
+      session: { providerChildren },
+      ownership: { owner: "self", processId: "proc-2" },
+      processState: "in-turn",
+    });
+    updateSession.mockClear();
+    await act(async () => {
+      await fileActivityOptions?.onReconnect?.();
+    });
+    expect(result.current.status).toMatchObject({ processId: "proc-2" });
+    expect(result.current.processState).toBe("in-turn");
+    expect(updateSession.mock.lastCall?.[0]({ id: "sess-1" })).toMatchObject({
+      providerChildren,
+    });
+  });
+
+  it.each([
+    ["does not answer", undefined, { owner: "none", unconfirmed: true }],
+    ["is still starting", 503, { owner: "none", unconfirmed: true }],
+    ["no longer knows the session", 404, { owner: "none" }],
+  ])("reads a broken stream whose server %s", async (_, status, ownership) => {
+    apiMocks.getSessionMetadata.mockRejectedValue(
+      Object.assign(new Error("failed"), { status }),
+    );
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", {
+        owner: "self",
+        processId: "proc-1",
+      }),
+    );
+    await act(async () => {
+      await sessionStreamErrorHandler?.();
+    });
+    expect(result.current.status).toEqual(ownership);
+    // A process known to have ended is not doubted again.
+    act(() => {
+      sessionStreamHandler?.({ eventType: "complete" });
+      settleStreamDispatch();
+    });
+    expect(result.current.status).toEqual({ owner: "none" });
+    await act(async () => {
+      await sessionStreamErrorHandler?.();
+    });
+    expect(result.current.status).toEqual({ owner: "none" });
+  });
+
   it("clears a failed read after transcript recovery", () => {
     const { result } = renderHook(() => useSession(PROJECT_ID, "sess-1"));
     act(() => sessionMessagesOptions?.onLoadError?.(new Error("offline")));

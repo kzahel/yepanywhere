@@ -1055,7 +1055,14 @@ export function thinkingOptionToConfig(
  * - "external": Session is being controlled by an external program
  */
 export type SessionOwnership =
-  | { owner: "none" }
+  | {
+      owner: "none";
+      /**
+       * This server gave the process up, or cannot be asked, but the process
+       * may still run: a restarting server leaves it to its provider host.
+       */
+      unconfirmed?: true;
+    }
   | {
       owner: "self";
       processId: string;

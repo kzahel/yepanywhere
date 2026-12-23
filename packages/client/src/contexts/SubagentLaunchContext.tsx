@@ -4,9 +4,12 @@ import type {
   SessionLivenessSnapshot,
 } from "@yep-anywhere/shared";
 import { type ReactNode, createContext, useContext, useMemo } from "react";
-import { useProviderChildStatuses } from "../hooks/useProviderChildStatuses";
+import {
+  useKnownChildTurn,
+  useProviderChildStatuses,
+} from "../hooks/useProviderChildStatuses";
 import { useLiveProviderChildren } from "../hooks/useSessionSubagents";
-import { currentRecord } from "../lib/liveProviderChildren";
+import { childProcessId, currentRecord } from "../lib/liveProviderChildren";
 import { notifiedChildOutcomes } from "../lib/notifiedChildOutcomes";
 import { providerChildTurn } from "../lib/providerChildStatus";
 import { receivedAt } from "../lib/receivedAt";
@@ -16,7 +19,7 @@ import {
   childrenWithSavedOutcomes,
   findLaunchedChild,
 } from "../lib/subagentLaunch";
-import type { Message } from "../types";
+import type { Message, SessionStatus } from "../types";
 
 const NO_LAUNCHES: SubagentLaunches = {
   children: [],
@@ -34,7 +37,7 @@ const SubagentLaunchContext = createContext<SubagentLaunches>(NO_LAUNCHES);
 export function SubagentLaunchProvider({
   providerChildren = NO_CHILDREN,
   transcript: { messages, childIdByCall },
-  processId,
+  ownership,
   streamConnected,
   processState,
   sessionLiveness,
@@ -47,14 +50,14 @@ export function SubagentLaunchProvider({
     /** Launch call to child id, from child frames and lookups. */
     childIdByCall: ReadonlyMap<string, string>;
   };
-  /** The process this server runs for the session; null without one. */
-  processId: string | null;
+  ownership: SessionStatus;
   /** The session stream is open, so that process can report. */
   streamConnected: boolean;
   processState: AgentActivity | null | undefined;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
   children: ReactNode;
 }) {
+  const processId = childProcessId(ownership);
   const live = useLiveProviderChildren({
     children: providerChildren,
     receivedAt: receivedAt(providerChildren) ?? 0,
@@ -68,15 +71,16 @@ export function SubagentLaunchProvider({
       childrenWithSavedOutcomes(shown, record, notifiedChildOutcomes(messages)),
     [shown, record, messages],
   );
-  const statuses = useProviderChildStatuses(
-    known,
+  const turn = useKnownChildTurn(
+    processId,
     providerChildTurn(processState, sessionLiveness),
   );
+  const statuses = useProviderChildStatuses(known, turn);
   // The session read names the owner but not its turn. Until the stream does,
   // a child that nobody reports on could be running or finished, and its row
   // says only that it was launched.
   const turnUnknown =
-    processId !== null &&
+    Boolean(processId) &&
     !streamConnected &&
     !sessionLiveness &&
     processState === "idle";

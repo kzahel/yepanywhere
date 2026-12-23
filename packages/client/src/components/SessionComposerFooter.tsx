@@ -26,6 +26,7 @@ import { Banner } from "./ui/Banner";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import type { useBtwAsides } from "../hooks/useBtwAsides";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
+import { childProcessId } from "../lib/liveProviderChildren";
 import type { DraftControls } from "../hooks/useDraftPersistence";
 import type { useProject } from "../hooks/useProjects";
 import type { useQuestionAside } from "../hooks/useQuestionAside";
@@ -627,7 +628,7 @@ export function SessionComposerFooter({
           basePath={basePath}
           canStopOwnedProcess={canStopOwnedProcess}
           hidden={Boolean(pendingInputRequest)}
-          processId={status.owner === "self" ? status.processId : null}
+          processId={childProcessId(status)}
           processState={processState}
           projectId={projectId}
           session={session}

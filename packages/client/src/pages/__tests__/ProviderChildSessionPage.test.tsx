@@ -436,6 +436,38 @@ describe("ProviderChildSessionPage", () => {
     expect(reads()).toBe(4);
   });
 
+  it("keeps following a new turn whose first read failed", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    const { rerender } = renderPage();
+    expect(await screen.findByText("Completed")).toBeTruthy();
+    const reads = () => getAgentSession.mock.calls.length;
+
+    getAgentSession.mockRejectedValueOnce(new Error("offline"));
+    const [child] = parentRecord.current!.providerChildren as object[];
+    parentRecord.current = {
+      ...parentRecord.current,
+      providerChildren: [{ ...child, status: "running" }],
+    };
+    rerender();
+    await waitFor(() => expect(reads()).toBe(2));
+    // The old transcript stays, and nothing retries by itself.
+    await act(async () => {});
+    expect(screen.getByText("Completed")).toBeTruthy();
+    expect(reads()).toBe(2);
+
+    getAgentSession.mockResolvedValue(
+      childSession({ status: "running", messages: [] }),
+    );
+    emitChildFileChange();
+    expect(await screen.findByText("Running")).toBeTruthy();
+    getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
+    emitChildFileChange();
+    expect(await screen.findByText("Failed")).toBeTruthy();
+    expect(reads()).toBe(4);
+    emitChildFileChange();
+    expect(reads()).toBe(4);
+  });
+
   it("rechecks a quiet running child once, not on a loop", async () => {
     vi.useFakeTimers();
     try {

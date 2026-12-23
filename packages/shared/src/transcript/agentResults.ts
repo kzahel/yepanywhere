@@ -1,4 +1,4 @@
-import type { ContentBlock } from "./message.js";
+import type { ContentBlock, Message } from "./message.js";
 import { taggedText, withoutTagged } from "./taggedText.js";
 
 const AGENT_ID_RE = /^agentId:\s*(\S+)/m;
@@ -56,6 +56,23 @@ export function parseAgentResultFromText(
   }
 
   return result;
+}
+
+/** The structured form of a tool's result, which its row prefers to the text. */
+export function structuredToolResult(
+  toolName: string,
+  message: Message,
+  block: ContentBlock,
+): unknown {
+  // Handle both camelCase (toolUseResult) and snake_case (tool_use_result) from SDK
+  const structured =
+    message.toolUseResult ??
+    (message as Record<string, unknown>).tool_use_result;
+  // SDK 0.2.76+: Agent tool has no structured tool_use_result.
+  // Parse agentId and usage stats from the text content blocks instead.
+  return !structured && (toolName === "Agent" || toolName === "Task")
+    ? parseAgentResultFromText(block)
+    : structured;
 }
 
 function agentResultText(block: ContentBlock): string {

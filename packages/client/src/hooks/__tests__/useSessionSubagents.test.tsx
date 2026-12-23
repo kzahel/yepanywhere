@@ -647,6 +647,83 @@ describe("useSessionSubagents", () => {
       expect(statuses(result)).toEqual(gone);
     });
 
+    it("keeps the record while the server restarts, until it says who runs", async () => {
+      const children = (status?: "running") =>
+        noteReceived([
+          child("a1", { status }),
+          child("a2", { status }),
+          // Nobody reports on this one; it is judged by the turn.
+          native("a3", -20_000),
+        ]);
+      const live = {
+        ...props,
+        providerChildrenFromSession: children(),
+        sessionLiveness: evidence(
+          "in-turn",
+          ["a1"],
+          [{ id: "a2", status: "failed" }],
+        ),
+      };
+      // The stream completes, the snapshot goes and the turn reads idle.
+      const restarting = {
+        ...live,
+        processId: undefined,
+        processState: "idle" as const,
+        streamConnected: false,
+        sessionLiveness: null,
+      };
+      const before = { a1: "running", a2: "failed", a3: "running" };
+      const start = async () => {
+        const view = render(live);
+        await settle();
+        expect(statuses(view.result)).toEqual(before);
+        view.rerender(restarting);
+        expect(statuses(view.result)).toEqual(before);
+        await settle(15_000);
+        expect(statuses(view.result)).toEqual(before);
+        return view;
+      };
+
+      // The same answer names the reattached process and its children.
+      const { result, rerender } = await start();
+      const back = {
+        ...restarting,
+        processId: "p-next",
+        processState: "in-turn" as const,
+        providerChildrenFromSession: children("running"),
+      };
+      rerender(back);
+      expect(statuses(result)).toEqual({ ...before, a2: "running" });
+      rerender({
+        ...back,
+        streamConnected: true,
+        sessionLiveness: evidence("in-turn", ["a1"]),
+      });
+      expect(statuses(result)).toMatchObject({ a1: "running", a2: "finished" });
+
+      // A child list can arrive before that answer, and is the next process's.
+      const early = await start();
+      const list = {
+        ...restarting,
+        providerChildrenFromSession: children("running"),
+      };
+      early.rerender(list);
+      expect(statuses(early.result)).toEqual(before);
+      early.rerender({ ...list, processId: "p-next" });
+      expect(statuses(early.result)).toMatchObject({
+        a1: "running",
+        a2: "running",
+      });
+
+      // No process survived: everything ends at once, and stays ended.
+      const lost = await start();
+      const gone = { a1: "finished", a2: "finished", a3: "finished" };
+      lost.rerender({ ...restarting, processId: null });
+      expect(statuses(lost.result)).toEqual(gone);
+      lost.rerender(restarting);
+      expect(statuses(lost.result)).toEqual(gone);
+    });
+
     it("keeps the whole record through a break until the stream reports", async () => {
       const summary = noteReceived([
         child("a1", { status: "completed" }),

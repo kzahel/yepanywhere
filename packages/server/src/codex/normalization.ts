@@ -16,6 +16,7 @@ import {
   toToolDisplayActions,
   unwrapCodexShellLauncherCommand,
 } from "./displayActions.js";
+import { type CodexStartedChild, launchResult } from "./subagentActivity.js";
 import { parseCodexWebRunOutput } from "./webRun.js";
 
 export type { CodexReadShellInfo } from "./displayActions.js";
@@ -59,6 +60,8 @@ export interface CodexToolCallContext {
     stdout?: string;
     success: boolean;
   };
+  /** The child that a `spawn_agent` call started. */
+  startedChild?: CodexStartedChild;
 }
 
 export interface NormalizedCodexToolInvocation {
@@ -354,6 +357,8 @@ export function normalizeCodexToolOutputWithContext(
       : context.patchApplyResult.stderr || context.patchApplyResult.stdout;
     if (patchOutput) content = patchOutput;
     isError = !context.patchApplyResult.success;
+  } else if (context?.startedChild) {
+    structured = launchResult(context.startedChild, structured);
   }
 
   return {

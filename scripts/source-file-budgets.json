@@ -31,7 +31,7 @@
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2580
+      "maxLines": 2571
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
       "maxLines": 1553
@@ -115,7 +115,7 @@
       "maxLines": 3680
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2248
+      "maxLines": 2239
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1847

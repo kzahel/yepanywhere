@@ -30,7 +30,7 @@ import {
 import { isClaudeNarrationBlock } from "./narration.js";
 import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
-import { parseAgentResultFromText } from "./agentResults.js";
+import { structuredToolResult } from "./agentResults.js";
 import { withoutEncryptedAgentText } from "./encryptedAgentText.js";
 import { contentBlocksText } from "./slashCommandBodies.js";
 import { trimmedOutputFacts } from "./trimFacts.js";
@@ -985,20 +985,11 @@ function attachToolResult(
     interrupted: isInterruptedProcessResult,
   } = projectToolResultOnce(memo, resultMessage, block, item.toolName, () => {
     // Attach result to existing tool call
-    // Handle both camelCase (toolUseResult) and snake_case (tool_use_result) from SDK
-    let structured =
-      resultMessage.toolUseResult ??
-      (resultMessage as Record<string, unknown>).tool_use_result;
-
-    // SDK 0.2.76+: Agent tool has no structured tool_use_result.
-    // Parse agentId and usage stats from the text content blocks instead.
-    if (
-      !structured &&
-      (item.toolName === "Agent" || item.toolName === "Task")
-    ) {
-      structured = parseAgentResultFromText(block);
-    }
-    structured = normalizeBashFailureResult(item, block, structured);
+    const structured = normalizeBashFailureResult(
+      item,
+      block,
+      structuredToolResult(item.toolName, resultMessage, block),
+    );
     const projectPathLinks = readProjectPathLinkTargets(
       block._projectPathLinks,
     );

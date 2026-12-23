@@ -17,6 +17,7 @@ import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
 import { providerChildSessionHref } from "../lib/providerChildSessions";
 import {
+  type ChildProcessId,
   type LiveProviderChildren,
   type LiveProviderChildrenInput,
   newestProviderChildren,
@@ -31,7 +32,10 @@ import { receivedAt } from "../lib/receivedAt";
 import { groupSessionSubagents } from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
-import { useProviderChildStatuses } from "./useProviderChildStatuses";
+import {
+  useKnownChildTurn,
+  useProviderChildStatuses,
+} from "./useProviderChildStatuses";
 import {
   useCanReadSessionRelationships,
   useSessionRelationships,
@@ -43,8 +47,7 @@ export interface SessionSubagentsOptions {
   basePath: string;
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
-  /** The live provider process this server owns for the session, if any. */
-  processId: string | null;
+  processId: ChildProcessId;
   /** The session stream is open. */
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
@@ -257,12 +260,13 @@ function useNativeSubagents(
     Boolean(sessionLiveness) ||
     processState !== "idle";
   if (turnKnown && !turnReported) setTurnReported(true);
-  const statuses = useProviderChildStatuses(children, {
+  const turn = useKnownChildTurn(options.processId, {
     // An older server's stream may not date the turn; its process list may.
     startedAt: listedTurn?.startedAt,
     ...providerChildTurn(processState, sessionLiveness),
   });
-  const heldBack = options.processId !== null && !turnKnown;
+  const statuses = useProviderChildStatuses(children, turn);
+  const heldBack = Boolean(options.processId) && !turnKnown;
   return useMemo<SessionSubagent[]>(
     () =>
       children.flatMap((child) =>

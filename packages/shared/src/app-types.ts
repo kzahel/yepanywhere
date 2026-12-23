@@ -529,7 +529,15 @@ export function getModelContextWindow(
  * Session ownership - who controls the session.
  */
 export type SessionOwnership =
-  | { owner: "none" } // no active process
+  | {
+      // no active process
+      owner: "none";
+      /**
+       * This server gave the process up, or cannot be asked, but the process
+       * may still run: a restarting server leaves it to its provider host.
+       */
+      unconfirmed?: true;
+    }
   | {
       owner: "self";
       processId: string;

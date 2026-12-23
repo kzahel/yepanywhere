@@ -41,7 +41,7 @@ export function ComposerRails(props: ComposerRailsProps) {
       ) : (
         <ComposerProviderPhaseBar
           {...props}
-          ownsProcess={props.processId !== null}
+          ownsProcess={Boolean(props.processId)}
         />
       )}
     </div>
@@ -64,7 +64,7 @@ function SessionRails(props: ComposerRailsProps) {
     <>
       <ComposerProviderPhaseBar
         {...props}
-        ownsProcess={processId !== null}
+        ownsProcess={Boolean(processId)}
         runningChildren={runningChildren}
       />
       <ComposerSubagentsBar groups={groups} />

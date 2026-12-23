@@ -43,6 +43,15 @@ export function sessionOwnershipFromProcess(
   return options.fallback ?? { owner: "none" };
 }
 
+/** The ownership that this server reports once it let go of a process. */
+export function sessionOwnershipAfterProcess(process: {
+  isDetachingForServerReload?: boolean;
+}): SessionOwnership {
+  return process.isDetachingForServerReload
+    ? { owner: "none", unconfirmed: true }
+    : { owner: "none" };
+}
+
 /** Which kind of answer a waiting session needs: a tool approval or a user question. */
 export function pendingInputTypeFromProcess(
   process: SessionRuntimeProcess | undefined,

@@ -1,11 +1,27 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
 import { useEffect, useMemo, useState } from "react";
+import type { ChildProcessId } from "../lib/liveProviderChildren";
 import {
   type ProviderChildDisplayStatus,
   type ProviderChildTurn,
   providerChildActivityDeadline,
   providerChildDisplayStatus,
 } from "../lib/providerChildStatus";
+
+/**
+ * The parent's turn, for judging a child that nobody reports on. While the
+ * server cannot say whether the process runs, the last known turn stands.
+ */
+export function useKnownChildTurn(
+  processId: ChildProcessId,
+  turn: ProviderChildTurn,
+): ProviderChildTurn {
+  const [known, setKnown] = useState(turn);
+  if (processId === undefined) return known;
+  if (known.inTurn !== turn.inTurn || known.startedAt !== turn.startedAt)
+    setKnown(turn);
+  return turn;
+}
 
 /**
  * Each child's displayed status by id. Only an unknown child that counts as

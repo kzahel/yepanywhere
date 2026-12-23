@@ -10,12 +10,7 @@ import { useRemoteBasePath } from "../../../hooks/useRemoteBasePath";
 import { useI18n } from "../../../i18n";
 import { classifyToolError } from "../../../lib/classifyToolError";
 import { providerChildSessionHref } from "../../../lib/providerChildSessions";
-import {
-  type LaunchOutcome,
-  type LaunchStatus,
-  agentPathName,
-  launchStatus,
-} from "../../../lib/subagentLaunch";
+import { type LaunchStatus, launchStatus } from "../../../lib/subagentLaunch";
 import { ProviderChildStatusBadge } from "../../ProviderChildStatus";
 import { ThinkingIndicator } from "../../ThinkingIndicator";
 import { Badge } from "../../ui/Badge";
@@ -23,46 +18,7 @@ import { ButtonBase, buttonClassName } from "../../ui/Button";
 import { ContentBlockRenderer } from "../ContentBlockRenderer";
 import type { ContentBlock } from "../types";
 import styles from "./SubagentLaunchRow.module.css";
-
-/** What a launch call and its result say, in any provider's spelling. */
-export interface SubagentLaunch {
-  /** The parent's description of the work, or the name it gave the child. */
-  name?: string;
-  /** Codex: the name or path that identifies the child to its parent. */
-  taskName?: string;
-  nickname?: string;
-  prompt?: string;
-  agentType?: string;
-  model?: string;
-  childId?: string;
-  outcome?: LaunchOutcome;
-  durationMs?: number;
-  tokens?: number;
-  /** Why the provider refused or failed the call. */
-  reason?: string;
-  /** The child's final answer, when the call returned it. */
-  answer?: readonly ContentBlock[];
-}
-
-const MAX_PROMPT_TITLE = 140;
-
-function promptTitle(prompt: string | undefined): string | undefined {
-  const text = prompt?.replace(/\s+/g, " ").trim();
-  return text && text.length > MAX_PROMPT_TITLE
-    ? `${text.slice(0, MAX_PROMPT_TITLE - 1)}…`
-    : text;
-}
-
-/** The name a launch gives its child before any summary names it. */
-export function launchName(launch: SubagentLaunch): string | undefined {
-  return (
-    launch.name ||
-    agentPathName(launch.taskName) ||
-    launch.nickname ||
-    launch.agentType ||
-    promptTitle(launch.prompt)
-  );
-}
+import { type SubagentLaunch, launchName } from "./subagentLaunchCall";
 
 /** The child's answer as ordinary transcript prose. */
 export function SubagentAnswer({
@@ -141,7 +97,9 @@ export function SubagentLaunchRow({
   const { t } = useI18n();
   const basePath = useRemoteBasePath();
   const { projectId, sessionId } = useSessionMetadata();
-  const child = useLaunchedChild({ toolUseId, childId: launch.childId });
+  const known = useLaunchedChild({ toolUseId, childId: launch.childId });
+  // Whatever names this call, a refused launch started no child.
+  const child = launch.refused ? undefined : known;
   const [expanded, setExpanded] = useRememberedDisclosureState(
     toolUseId ?? launch.childId ?? "",
     "subagent-answer",

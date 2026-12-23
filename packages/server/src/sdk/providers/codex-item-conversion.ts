@@ -22,7 +22,11 @@ import {
   normalizeCodexToolOutputWithContext,
 } from "../../codex/normalization.js";
 import { codexReasoningText } from "../../codex/reasoning-text.js";
-import { formatCodexSubagentActivity } from "../../codex/subagentActivity.js";
+import {
+  type CodexSubagentActivity,
+  liveLaunchMessages,
+  subagentNotice,
+} from "../../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
 import type { SDKMessage, TimestampedSDKMessage } from "../types.js";
@@ -133,14 +137,7 @@ export type NormalizedThreadItem =
       type: "todo_list";
       items: Array<{ text: string; completed: boolean }>;
     }
-  | {
-      id: string;
-      type: "subagent_activity";
-      kind: string;
-      agentThreadId: string;
-      agentPath: string;
-      text: string;
-    }
+  | ({ type: "subagent_activity" } & CodexSubagentActivity)
   | { id: string; type: "context_compaction" }
   | { id: string; type: "error"; message: string }
   | { id: string; type: "image_view"; path: string };
@@ -347,15 +344,12 @@ export function normalizeThreadItem(
     }
 
     case "sub_agent_activity": {
-      const kind = getOptionalString(itemRecord.kind) ?? "updated";
-      const agentPath = getOptionalString(itemRecord.agentPath) ?? "";
       return {
         id,
         type: "subagent_activity",
-        kind,
-        agentThreadId: getOptionalString(itemRecord.agentThreadId) ?? "",
-        agentPath,
-        text: formatCodexSubagentActivity(kind, agentPath),
+        kind: getOptionalString(itemRecord.kind) ?? "",
+        childId: getOptionalString(itemRecord.agentThreadId) ?? "",
+        path: getOptionalString(itemRecord.agentPath) ?? "",
       };
     }
 
@@ -950,27 +944,27 @@ export function convertItemToSDKMessages(
     }
 
     case "subagent_activity": {
-      const message = withCodexTimestamp(
-        {
-          type: "system",
-          subtype: "subagent_activity",
-          session_id: sessionId,
-          uuid,
-          content: item.text,
-          codexSubagentKind: item.kind,
-          codexSubagentThreadId: item.agentThreadId,
-          codexSubagentPath: item.agentPath,
-        } as SDKMessage,
-        observedAt,
-      );
-      logSdkCorrelationDebug(sessionId, message, {
-        eventKind: "subagent_activity",
-        turnId,
-        itemId: item.id,
-        phase: isComplete ? "completed" : "started",
-        sourceEvent,
+      const notice = subagentNotice(item, turnId);
+      const messages =
+        item.kind === "started"
+          ? liveLaunchMessages(item, isComplete)
+          : notice
+            ? [notice]
+            : [];
+      return messages.map((fields) => {
+        const message = withCodexTimestamp(
+          { ...fields, session_id: sessionId } as SDKMessage,
+          observedAt,
+        );
+        logSdkCorrelationDebug(sessionId, message, {
+          eventKind: "subagent_activity",
+          turnId,
+          itemId: item.id,
+          phase: isComplete ? "completed" : "started",
+          sourceEvent,
+        });
+        return message;
       });
-      return [message];
     }
 
     case "context_compaction": {
