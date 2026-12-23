@@ -1479,7 +1479,19 @@ protocol files had changed.
 
 ## Claude
 
-On 2026-12-21 the exact agent SDK moves to 0.3.354 (npm `latest` and
+On 2026-12-23 the exact agent SDK moves to 0.3.357 (npm `latest`,
+bundling Claude Code 2.1.357) and `@anthropic-ai/sdk` to 1.25.0. No-op:
+all eight SDK typings files are byte-identical to 0.3.354, and with
+`settingSources: []` and no inherited `ANTHROPIC_*`/`CLAUDE_*`
+environment the no-turn handshake returns the same models, efforts and
+commands. The changelog lists only bug fixes for 2.1.355 through 2.1.357.
+API SDK 1.25.0 adds beta resumption, server timeouts and a
+`stop_details` union, which YA does not use. Workspace typecheck, server
+provider tests (1178) and the Claude native scenarios (17) pass. No model
+turn ran, and no 2.1.355+ transcript existed locally to validate.
+Existing provider-host workers must restart to load the SDK.
+
+The previous refresh, 2026-12-21, moved the exact agent SDK to 0.3.354 (npm `latest` and
 `next`, bundling Claude Code 2.1.354) and `@anthropic-ai/sdk` to 1.24.0.
 This is the Opus 5.6 / Sonnet 5.6 release: with `settingSources: []` and
 no inherited `ANTHROPIC_*`/`CLAUDE_*` environment, the no-turn handshake
@@ -2858,9 +2870,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.354` | `latest`/`next` 0.3.354 | Claude Code 2.1.354 |
-| `@anthropic-ai/sdk` | `1.24.0` | `1.24.0` | Claude SDK peer |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.357` | `latest` 0.3.357 | Claude Code 2.1.357 |
+| `@anthropic-ai/sdk` | `1.25.0` | `1.25.0` | Claude SDK peer |
 | `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
 | `@agentclientprotocol/sdk` | `2.13.2` | `2.15.0` | ACP client for Grok/Gemini (not refreshed) |
 
-Claude rows checked 2026-12-21; the others 2026-12-15.
+Claude rows checked 2026-12-23; the others 2026-12-15.
