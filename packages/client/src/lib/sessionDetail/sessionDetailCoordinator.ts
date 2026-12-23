@@ -1,3 +1,4 @@
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../../types";
 import type {
   SessionRouteScrollSnapshot,
@@ -18,6 +19,11 @@ import {
   type ActiveWindowTrimCandidate,
   type ActiveWindowTrimPlanner,
 } from "./activeWindowTrimPolicy";
+import {
+  FULL_DETAIL_VIEW,
+  type ConversationDetailView,
+} from "./conversationDetailView";
+import { MessageHydration } from "./messageHydration";
 import {
   createSessionLoadProgress,
   createSessionLoadProgressForWindow,
@@ -57,6 +63,8 @@ export interface SessionDetailCoordinatorInput {
   entryKey: SessionDetailEntryKeyInput;
   runtime: YaSourceRuntime;
   activeWindowTrim?: SessionDetailActiveWindowTrimRuntime;
+  /** Omitted: windows always load complete. */
+  detailView?: ConversationDetailView;
 }
 
 export interface SessionDetailActiveWindowTrimRuntime {
@@ -188,7 +196,12 @@ const EXPANDED_HISTORY_COURTESY_TURN_TARGET = Math.max(
 export class SessionDetailCoordinator {
   readonly entryKey: SessionDetailEntryKeyInput;
   readonly runtime: YaSourceRuntime;
+  /** Fetches the bodies that trimmed windows left out. */
+  readonly hydration: MessageHydration;
 
+  private readonly detailView: ConversationDetailView;
+  private fullWindowRequired = false;
+  private reloadFullWindow: (() => void) | undefined;
   private readonly streamBuffer = createSessionDetailStreamBuffer();
   private initialLoadComplete = false;
   private initialLoadEpoch = 0;
@@ -208,9 +221,29 @@ export class SessionDetailCoordinator {
     entryKey,
     runtime,
     activeWindowTrim,
+    detailView = FULL_DETAIL_VIEW,
   }: SessionDetailCoordinatorInput) {
     this.entryKey = entryKey;
     this.runtime = runtime;
+    this.detailView = detailView;
+    this.hydration = new MessageHydration({
+      readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
+      mayRequest: () => detailView.mayHydrate(),
+      request: (messageIds, signal) =>
+        runtime.api.hydrateSessionMessages({
+          projectId: entryKey.projectId,
+          sessionId: entryKey.sessionId,
+          messageIds,
+          signal,
+        }),
+      apply: (messages) => {
+        this.dispatch({ type: "hydrateTrimmedMessages", messages });
+      },
+      reloadInFull: () => {
+        this.fullWindowRequired = true;
+        this.reloadFullWindow?.();
+      },
+    });
     this.activeWindowTrimEnabled =
       typeof activeWindowTrim?.enabled === "function"
         ? activeWindowTrim.enabled
@@ -236,6 +269,56 @@ export class SessionDetailCoordinator {
     return this.runtime.sessionDetails.cache;
   }
 
+  /**
+   * Load session detail, trimmed when the reader's view hides the bodies.
+   * Only whole windows and older pages can be: a catch-up joins rows whose
+   * outcome the server cannot judge yet.
+   */
+  loadDetail(input: GetSessionInput): Promise<GetSessionResult> {
+    if (input.afterMessageId) return this.api.getSession(input);
+    if (this.fullWindowRequired) return this.loadFullDetail(input);
+    const trim = this.detailView.shouldTrim();
+    if (typeof trim === "boolean") return this.loadDetailAs(trim, input);
+    return trim.then((resolved) => this.loadDetailAs(resolved, input));
+  }
+
+  private loadDetailAs(
+    trim: boolean,
+    input: GetSessionInput,
+  ): Promise<GetSessionResult> {
+    if (this.fullWindowRequired) return this.loadFullDetail(input);
+    return this.api.getSession(
+      trim ? { ...input, view: "conversation" } : input,
+    );
+  }
+
+  private async loadFullDetail(
+    input: GetSessionInput,
+  ): Promise<GetSessionResult> {
+    const data = await this.api.getSession(input);
+    if (!input.beforeMessageId) this.fullWindowRequired = false;
+    return data;
+  }
+
+  /**
+   * Own how the mounted view replaces its window when hydration cannot
+   * complete it. A request made before the view was listening runs now.
+   */
+  onFullWindowNeeded(reload: () => void): () => void {
+    this.reloadFullWindow = reload;
+    if (this.fullWindowRequired) reload();
+    return () => {
+      if (this.reloadFullWindow === reload) this.reloadFullWindow = undefined;
+    };
+  }
+
+  /** Rows just arrived; a view that shows bodies cannot leave any trimmed. */
+  private completeLoadedBodies(loaded: readonly Message[]): void {
+    if (this.detailView.needsFullBodies() && loaded.some(isBodyTrimmed)) {
+      void this.hydration.hydrateLoaded();
+    }
+  }
+
   beginInitialLoad(
     options: SessionDetailBeginInitialLoadOptions = {},
   ): SessionDetailInitialLoadLifecycle {
@@ -250,6 +333,7 @@ export class SessionDetailCoordinator {
   private resetForInitialLoad(): number {
     this.initialLoadEpoch += 1;
     this.initialLoadComplete = false;
+    this.hydration.reset();
     resetSessionDetailStreamBuffer(this.streamBuffer);
     return this.initialLoadEpoch;
   }
@@ -360,17 +444,30 @@ export class SessionDetailCoordinator {
     if (replaced) {
       this.invalidateActiveWindowStructure();
       this.maybeTrimActiveWindow(false);
+      this.completeLoadedBodies(snapshot.messages);
     }
     return replaced;
   }
 
   resetEntryState(): void {
+    this.hydration.reset();
     this.cache.resetEntryState(this.entryKey);
     this.invalidateActiveWindowStructure();
   }
 
+  /** Hold the entry for a mounted view, following its choice of view. */
   retain(): () => void {
-    return this.cache.retain(this.entryKey);
+    const release = this.cache.retain(this.entryKey);
+    const unsubscribe = this.detailView.subscribe(() => {
+      this.completeLoadedBodies(
+        this.readSelected(selectSessionDetailMessages) ?? [],
+      );
+    });
+    return () => {
+      unsubscribe();
+      this.hydration.reset();
+      release();
+    };
   }
 
   subscribe<T>(
@@ -695,6 +792,7 @@ export class SessionDetailCoordinator {
       messages: data.messages,
       pagination: data.pagination,
     });
+    this.completeLoadedBodies(data.messages);
     const merged = this.readSelected(selectSessionDetailRuntimeSnapshot);
     return {
       messageCount: merged?.messages.length ?? sourceMessageCount,
@@ -870,7 +968,9 @@ export class SessionDetailCoordinator {
       next.messages.length > (previousMessages?.length ?? 0);
     if (change.invalidateStructure) {
       this.invalidateActiveWindowStructure();
+      this.completeLoadedBodies(next.messages);
     } else if (change.structuralMessages) {
+      this.completeLoadedBodies(change.structuralMessages);
       let sawStructural = false;
       let sawUserTurn = false;
       for (const message of change.structuralMessages) {

@@ -167,6 +167,7 @@ function runtime(): YaSourceRuntime {
     api: {
       getSession: vi.fn(),
       getSessionMetadata: vi.fn(),
+      hydrateSessionMessages: vi.fn(),
     },
     summary: summaryRuntime(sourceKey),
     sessionDetails: {

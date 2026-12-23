@@ -11,6 +11,7 @@ import {
   collapseMessageSnapshots,
   getMessageId,
 } from "@yep-anywhere/shared/transcript/message";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import {
   findMessageIndexById,
   mergeJSONLMessages,
@@ -26,6 +27,11 @@ import type {
   SessionDetailAction,
   SessionDetailState,
 } from "./types";
+import {
+  completeTrimmedMessage,
+  hydrateTrimmedMessages,
+  keepLoadedBodies,
+} from "./trimmedBodyMerge";
 import { trimSessionDetailLoadedWindow } from "./trimLoadedWindow";
 
 export function createInitialSessionDetailState(): SessionDetailState {
@@ -127,7 +133,7 @@ function replacePersistedTailForProvider(
   taggedMessages: Message[],
   provider: string | undefined,
 ): Message[] {
-  let messages = taggedMessages;
+  let messages = keepLoadedBodies(previousMessages, taggedMessages);
   for (const previousMessage of previousMessages) {
     if (!isUnconfirmedSelfSend(previousMessage)) {
       continue;
@@ -327,6 +333,11 @@ function applyStreamMessage(
     return messages === state.messages ? state : { ...state, messages };
   }
 
+  // Before every replay short cut below: they discard the incoming copy because
+  // its row is already durable, which says nothing about that row's body.
+  const completed = completeTrimmedMessage(state.messages, incoming);
+  if (completed) return { ...state, messages: completed };
+
   if (isReplay && replayCoveredByPersisted(state, incoming)) {
     return state;
   }
@@ -423,6 +434,8 @@ export function upsertStreamingPlaceholderMessages(
   }
   const existingIdx = findMessageIndexById(messages, messageId);
   if (existingIdx >= 0) {
+    // A trimmed row is already durable; a late partial knows less than it does.
+    if (isBodyTrimmed(messages[existingIdx]!)) return messages;
     const updated = [...messages];
     updated[existingIdx] = streamingMessage;
     return updated;
@@ -630,7 +643,10 @@ function reduceSessionDetailStateUnchecked(
       };
 
     case "loadPersistedTranscript": {
-      const taggedMessages = tagJsonlMessages(action.messages);
+      const taggedMessages = keepLoadedBodies(
+        state.messages,
+        tagJsonlMessages(action.messages),
+      );
       const messages = maybeReconcileApprox(
         taggedMessages,
         action.session.provider,
@@ -829,6 +845,11 @@ function reduceSessionDetailStateUnchecked(
           taggedMessages,
         ),
       };
+    }
+
+    case "hydrateTrimmedMessages": {
+      const messages = hydrateTrimmedMessages(state.messages, action.messages);
+      return messages === state.messages ? state : { ...state, messages };
     }
 
     case "applyFinalMarkdownAugment": {

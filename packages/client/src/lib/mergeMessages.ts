@@ -7,6 +7,7 @@ import {
   messageHasId,
 } from "@yep-anywhere/shared/transcript/message";
 import { parseTimestampMs } from "./messageAge";
+import { mergeTrimmedBodies } from "./sessionDetail/trimmedBodyMerge";
 
 export function findMessageIndexById(
   messages: readonly Message[],
@@ -163,6 +164,7 @@ function pruneSupersededSdkSiblings(
  * - If message only exists from one source, use it
  * - If both exist, use JSONL as base but preserve any SDK-only fields
  * - Warn if SDK has fields that JSONL doesn't (validates our assumption)
+ * - Whichever source wins, a trimmed copy never replaces a complete body
  */
 export function mergeMessage(
   existing: Message | undefined,
@@ -172,7 +174,19 @@ export function mergeMessage(
   if (!existing) {
     return { ...incoming, _source: incomingSource };
   }
+  return mergeTrimmedBodies(
+    existing,
+    incoming,
+    mergeMessageSources(existing, incoming, incomingSource),
+    incomingSource,
+  );
+}
 
+function mergeMessageSources(
+  existing: Message,
+  incoming: Message,
+  incomingSource: "sdk" | "jsonl",
+): Message {
   const existingSource = existing._source ?? "sdk";
 
   // If incoming is JSONL, it's authoritative - use it as base

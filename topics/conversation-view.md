@@ -336,6 +336,52 @@ provider-history rewrite and not deletion.
   position and adds **Follow** to the floating control cluster. Frozen shares
   show the Conversation toggle but no Follow action.
 
+## Trimmed loading (experimental)
+
+Plan: [trimmed session detail](../docs/tactical/199-condensed-session-detail-feed.md).
+Off by default, and invisible when off: requests and responses are the same as
+without it.
+
+The loading layer asks for `view=conversation` only when, at the moment of the
+request, the browser-local developer flag is on, Conversation View is on,
+Workflow tags are off, and the server advertises `condensed-session-detail`. It
+waits for an unresolved version answer only when the other three already hold.
+Only whole windows and older pages are eligible. These always load complete:
+
+- catch-ups after a known message, including the whole window a server sends
+  when it no longer knows that message;
+- older pages read for in-session search, whose rows are outside the loaded
+  transcript, where hydration could not fill them;
+- subagent transcripts, asides, previews and public shares.
+
+A message without its body carries `_bodyTrimmed`. The client then guarantees:
+
+- **Full always wins.** Block content, structured results and the marker come
+  from one copy. A complete copy from the stream, a replay, a catch-up,
+  hydration or the window being replaced is never overwritten by a trimmed one,
+  while the durable row still supplies metadata. A streaming partial, or a live
+  copy with different blocks, does not count as complete.
+- **Trimmed rows are not matched by missing text.** OpenCode's fallback
+  matching compares tool IDs and prose. Codex's live and durable calls pair on
+  the inputs the durable copy kept, which must agree and must include something
+  more specific than the working directory.
+- **Hydration changes bodies only.** It fills rows that are still loaded and
+  still trimmed, by ID, without adding or moving any. Requests hold at most 500
+  IDs, are shared between overlapping groups, and are abandoned when the window
+  is discarded or the session closes. Each group can read its own loading or
+  error state, and asking again retries.
+- **Showing bodies completes them.** Turning Conversation View off, or Workflow
+  tags on, hydrates every loaded message and anything a trimmed request already
+  in flight still brings. Turning the developer flag off only stops new trimmed
+  requests.
+- **Broken windows are replaced.** If a loaded message no longer exists, or the
+  server cannot hydrate, the client reloads the window complete, once, without
+  unmounting the view.
+
+Output that hydration reveals counts as history: a local app URL in it is
+offered in the Apps menu but never opens the pane by itself. While bodies are
+absent, the remembered app is kept rather than cleared.
+
 ## Time and count semantics
 
 The duration is an **elapsed activity span**, never CPU time, focused-work time,

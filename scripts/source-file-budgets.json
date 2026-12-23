@@ -31,10 +31,10 @@
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2738
+      "maxLines": 2709
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
-      "maxLines": 1726
+      "maxLines": 1701
     },
     "packages/client/src/lib/clientSummaryState.ts": {
       "maxLines": 1888

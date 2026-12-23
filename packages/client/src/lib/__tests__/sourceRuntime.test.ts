@@ -70,6 +70,7 @@ function fakeApiClient(): SourceApiClient {
   return {
     getSession: vi.fn(() => Promise.resolve({} as never)),
     getSessionMetadata: vi.fn(() => Promise.resolve({} as never)),
+    hydrateSessionMessages: vi.fn(() => Promise.resolve({} as never)),
   };
 }
 

@@ -1,3 +1,4 @@
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { SessionDetailState } from "./types";
 
 /**
@@ -51,7 +52,9 @@ export function chargeOfObject(value: unknown, measureUncached = true): number {
   if (cached !== undefined) {
     return cached;
   }
-  if (!measureUncached) {
+  // A trimmed row is durable and small, so it is measured rather than charged
+  // the calibrated weight of the body it does not have.
+  if (!measureUncached && !isBodyTrimmed(value)) {
     return FALLBACK_MESSAGE_CHARGE_BYTES;
   }
   const charge = measureObject(value);

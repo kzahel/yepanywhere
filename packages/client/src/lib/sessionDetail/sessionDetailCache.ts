@@ -188,9 +188,10 @@ export class SessionDetailCache {
       return currentState;
     }
 
+    // Hydration restores the bodies the flat per-row charge would hide.
     const approxBytes = estimateStateBytes(
       nextState,
-      isEntryCreatingAction(action),
+      isEntryCreatingAction(action) || action.type === "hydrateTrimmedMessages",
     );
     entry.applyState(nextState, at, options, approxBytes);
     const actionScrollSnapshot =

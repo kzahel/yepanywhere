@@ -19,6 +19,10 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import { logSessionUiTrace } from "../lib/diagnostics/uiTrace";
 import { getContextUsageFromTokenUsageMessage } from "../lib/streamedContextUsage";
+import {
+  type StreamProgressSource,
+  visibleStreamProgressSource,
+} from "../lib/visibleStreamProgress";
 import { createStreamDispatchCoalescer } from "../lib/streamDispatchCoalescer";
 import {
   isBrowserDebugPerformanceRecording,
@@ -220,41 +224,6 @@ function awayRecapEnabled(
     return false;
   }
   return sessionIsLive || mode === "fork";
-}
-
-type StreamProgressSource = "stream_event" | "streamed-assistant";
-
-function hasTextOrThinking(block: unknown): boolean {
-  if (!block || typeof block !== "object") return false;
-  const { text, thinking } = block as Record<string, unknown>;
-  return (
-    (typeof text === "string" && text.length > 0) ||
-    (typeof thinking === "string" && thinking.length > 0)
-  );
-}
-
-function visibleStreamProgressSource(
-  message: Record<string, unknown>,
-): StreamProgressSource | null {
-  if (message.type === "assistant" && message._isStreaming === true) {
-    const content = (message.message as Message["message"] | undefined)
-      ?.content;
-    const visible =
-      typeof content === "string"
-        ? content.length > 0
-        : Array.isArray(content) && content.some(hasTextOrThinking);
-    return visible ? "streamed-assistant" : null;
-  }
-  if (message.type !== "stream_event") return null;
-  const event = message.event as Record<string, unknown> | undefined;
-  if (event?.type === "content_block_delta" && hasTextOrThinking(event.delta))
-    return "stream_event";
-  if (
-    event?.type === "content_block_start" &&
-    hasTextOrThinking(event.content_block)
-  )
-    return "stream_event";
-  return null;
 }
 
 function getKnownStreamPayloadChars(data: Record<string, unknown>): number {
@@ -1133,6 +1102,7 @@ export function useSession(
     updateActiveWindowFollowingBottom,
     restoredFromSnapshot,
     refreshTranscriptTail,
+    messageHydration,
     fetchSessionMetadata,
   } = useSessionMessages({
     projectId,
@@ -2678,6 +2648,7 @@ export function useSession(
     setSessionModel,
     /** Replace the loaded window with the server's projection of the tail. */
     refreshTranscriptTail,
+    messageHydration, // Fetches bodies that trimmed loading left out
     refreshSessionMetadata: fetchSessionMetadata,
     messages,
     agentContent, // Subagent messages keyed by agentId (for Task tool)

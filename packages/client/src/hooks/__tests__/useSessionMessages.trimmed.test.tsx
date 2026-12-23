@@ -1,0 +1,151 @@
+import { SERVER_CAPABILITIES } from "@yep-anywhere/shared";
+import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SourceRuntimeProvider } from "../../contexts/SourceRuntimeContext";
+import {
+  prompt,
+  toolCall,
+  toolResult,
+  trimmingRuntime,
+  TrimmingServer,
+  TRIMMED_SOURCE_KEY,
+} from "../../lib/sessionDetail/__fixtures__/trimmingServer";
+import {
+  applyVersionSnapshot,
+  resetVersionQueryForTests,
+  VERSION_QUERY_KEY,
+} from "../../lib/versionQuery";
+import { setConversationViewPreference } from "../useConversationView";
+import {
+  __resetDeveloperModeForTest,
+  useDeveloperMode,
+} from "../useDeveloperMode";
+import { useSessionMessages } from "../useSessionMessages";
+
+const TURN = [
+  prompt("ask", 0),
+  toolCall("a", 1),
+  toolResult("a", 2),
+  toolCall("b", 3),
+  toolResult("b", 4),
+];
+
+function mount(server: TrimmingServer) {
+  const runtime = trimmingRuntime(server);
+  return renderHook(
+    ({ sessionId }) => useSessionMessages({ projectId: "proj-1", sessionId }),
+    {
+      initialProps: { sessionId: "sess-1" },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SourceRuntimeProvider runtime={runtime}>
+          {children}
+        </SourceRuntimeProvider>
+      ),
+    },
+  );
+}
+
+describe("useSessionMessages with trimmed conversation loading", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setConversationViewPreference(true);
+    const { result } = renderHook(() => useDeveloperMode());
+    act(() => result.current.setTrimmedConversationLoadingEnabled(true));
+    applyVersionSnapshot(
+      {
+        current: "0.15.2",
+        capabilities: [SERVER_CAPABILITIES.condensedSessionDetail.name],
+      } as never,
+      {
+        sourceKey: TRIMMED_SOURCE_KEY,
+        key: VERSION_QUERY_KEY,
+        coverage: {},
+        requestStartedAt: Date.now(),
+      } as never,
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    __resetDeveloperModeForTest();
+    resetVersionQueryForTests();
+    localStorage.clear();
+  });
+
+  it("completes a mounted transcript when Conversation View turns off", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(server.windowRequests[0]?.view).toBe("conversation");
+    expect(result.current.messages.filter(isBodyTrimmed)).toHaveLength(4);
+
+    act(() => setConversationViewPreference(false));
+    await waitFor(() => expect(server.hydrations).toHaveLength(1));
+    await act(async () => server.hydrations[0]?.answer());
+
+    expect(result.current.messages.some(isBodyTrimmed)).toBe(false);
+    expect(result.current.messages.map(getMessageId)).toEqual(
+      TURN.map(getMessageId),
+    );
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("replaces the window in full, still mounted, when messages are gone", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    server.transcript = TURN.slice(0, 3);
+    let hydrated: Promise<boolean> | undefined;
+    act(() => {
+      hydrated = result.current.messageHydration.hydrate(["b-use"]);
+    });
+    await waitFor(() => expect(server.hydrations).toHaveLength(1));
+    await act(async () => server.hydrations[0]?.answer());
+    expect(await hydrated).toBe(false);
+
+    await waitFor(() =>
+      expect(result.current.messages.map(getMessageId)).toEqual([
+        "ask",
+        "a-use",
+        "a-result",
+      ]),
+    );
+    expect(result.current.loading).toBe(false);
+    expect(result.current.messages.some(isBodyTrimmed)).toBe(false);
+    expect(server.windowRequests.map((request) => request.view)).toEqual([
+      "conversation",
+      undefined,
+    ]);
+  });
+
+  it("drops a reply that arrives after switching sessions", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result, rerender } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => {
+      void result.current.messageHydration.hydrate(["a-use"]);
+    });
+    await waitFor(() => expect(server.hydrations).toHaveLength(1));
+
+    rerender({ sessionId: "sess-2" });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(server.hydrations[0]?.signal?.aborted).toBe(true);
+    await act(async () => server.hydrations[0]?.answer());
+
+    expect(result.current.messages.filter(isBodyTrimmed)).toHaveLength(4);
+    expect(result.current.messageHydration.statusOf(["a-use"])).toBe("idle");
+  });
+
+  it("requests search pages complete, since hydration cannot fill them", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const page = await result.current.readOlderSearchPage("b-use");
+    expect(server.windowRequests.at(-1)?.view).toBeUndefined();
+    expect(page.messages.some(isBodyTrimmed)).toBe(false);
+  });
+});

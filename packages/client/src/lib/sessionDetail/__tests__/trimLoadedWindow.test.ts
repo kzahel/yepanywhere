@@ -163,6 +163,35 @@ describe("trimLoadedWindow reducer action", () => {
     expect(trimmed.activeWindowTrimRevision).toBe(1);
   });
 
+  it("keeps unclaimed agent content while a retained body is absent", () => {
+    const start = message("start", "user");
+    const state = loadedState([
+      message("old"),
+      start,
+      { ...taskMessage("task-row", "tool-1"), _bodyTrimmed: true },
+    ]);
+    state.toolUseToAgentEntries = [["tool-old", "agent-old"]];
+    state.agentContent = {
+      "agent-old": agentContent("completed"),
+      "agent-unclaimed": agentContent("completed"),
+    };
+    const reduce = (from: SessionDetailState) =>
+      Object.keys(
+        reduceSessionDetailState(from, {
+          type: "trimLoadedWindow",
+          startMessageId: "start",
+          reason: "user_turn",
+          nowMs: NOW_MS,
+        }).agentContent,
+      );
+
+    expect(reduce(state)).toEqual(["agent-unclaimed"]);
+    const complete = state.messages.map(
+      ({ _bodyTrimmed: _marker, ...row }) => row,
+    );
+    expect(reduce({ ...state, messages: complete })).toEqual([]);
+  });
+
   it("creates loaded-window pagination when none existed", () => {
     const state = {
       ...loadedState([
