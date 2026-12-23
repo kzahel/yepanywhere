@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import { act, fireEvent, render } from "@testing-library/react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -74,6 +76,31 @@ const readCall = (id: string): Message[] => [
   },
 ];
 
+/** A call by any tool, with a result that says exactly this. */
+const call = (
+  id: string,
+  name: string,
+  input: unknown,
+  output: string,
+  second: number,
+): Message[] => [
+  {
+    ...toolCall(id, second),
+    message: {
+      role: "assistant",
+      content: [{ type: "tool_use", id, name, input }],
+    },
+  },
+  {
+    ...toolResult(id, second + 1),
+    toolUseResult: undefined,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, content: output }],
+    },
+  },
+];
+
 const transcript = [
   prompt("ask", 0),
   thinking("old-thought", 1),
@@ -134,6 +161,7 @@ function renderTrimmed(rows: Message[] = transcript) {
     server,
     query,
     queryAll,
+    requested: () => server.hydrations.map(({ ids }) => ids),
     append: (message: Message) => act(async () => append(message)),
     pill: () => query("[data-conversation-activity-summary]")!,
     status: () =>
@@ -270,6 +298,40 @@ describe("MessageList with trimmed messages", () => {
     await click(view.query("[data-absent-body='error'] button")!);
     await view.answer(1);
     expect(view.queryAll("[data-absent-body]")).toEqual([]);
+  });
+
+  it("loads the body of a wait that a shell poll was folded with", async () => {
+    setConversationViewPreference(true);
+    const rows = [
+      prompt("ask", 0),
+      ...call("launch", "Bash", { command: "make all" }, "session_id=7", 1),
+      ...call(
+        "poll",
+        "WriteStdin",
+        { session_id: 7 },
+        "Script running with cell ID 92",
+        3,
+      ),
+      ...call("wait", "wait", { cell_id: "92" }, longText("collected"), 5),
+      assistantMessage("answer", "All done.", "2026-12-23T10:00:09.000Z"),
+    ];
+    expect(trimWindow(rows).filter(isBodyTrimmed).map(getMessageId)).toEqual([
+      "wait-result",
+    ]);
+    const view = renderTrimmed(rows);
+    await click(view.pill());
+    expect(view.requested()).toEqual([["wait-result"]]);
+    expect(view.status()?.textContent).toBe("conversationBodyLoading");
+    expect(
+      view.row("poll").querySelector("[data-absent-body='loading']"),
+    ).not.toBeNull();
+
+    await view.answer(0);
+    expect(view.status()).toBeNull();
+    const row = view.row("poll");
+    expect(row.querySelector("[data-absent-body]")).toBeNull();
+    await click(row.querySelector<HTMLElement>("[data-tool-row] button")!);
+    expect(row.textContent).toContain("collected-399");
   });
 
   it("adds nothing for complete messages", async () => {

@@ -9,6 +9,7 @@ import {
   getCommandResultMeta,
   parseShellToolOutput,
 } from "./shellToolOutput.js";
+import { isBodyTrimmed } from "./trimmedBody.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -667,10 +668,17 @@ export function coalesceDetachedPollContinuations(
         if (wait?.type !== "tool_call") break;
         consumed.add(waitIndex);
         after = waitIndex;
+        const trimmed = wait.sourceMessages.filter(isBodyTrimmed);
         item = {
           ...item,
           status: wait.status,
           toolResult: wait.toolResult,
+          ...(trimmed.length > 0 && {
+            foldedTrimmedMessages: [
+              ...(item.foldedTrimmedMessages ?? []),
+              ...trimmed,
+            ],
+          }),
         };
         cellId =
           wait.toolResult !== undefined

@@ -424,7 +424,8 @@ expanding a loaded turn is instant. A parked session requests nothing.
   call shows its name, its ordinary one-line summary and **Loading…**; a
   thinking block shows only its name, never its shortened text. Neither can be
   opened. An explored group keeps its paths and counts, but a file cannot be
-  opened from it yet, and its raw command details show the same loading row.
+  opened from it yet, and its raw command details show the same loading row. A
+  shell poll shown with the result of a later wait waits for that body.
   Failures, media, questions and other rows the server keeps whole show as
   usual, even when their message is marked trimmed.
 - **Progress sits beside the expanded summary**, from the first frame. A failure

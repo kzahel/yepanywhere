@@ -11,6 +11,7 @@ const NO_IDS: readonly string[] = [];
  */
 function mayLackBody(item: RenderItem): boolean {
   if (item.type === "thinking") return item.signature === undefined;
+  if (item.type === "conversation_activity") return true;
   return (
     item.type === "tool_call" &&
     conversationViewSurfaceReason(item, { mcpAppViews: true }) === "activity"
@@ -22,10 +23,16 @@ function mayLackBody(item: RenderItem): boolean {
  * complete. An activity summary stands for its whole turn once expanded.
  */
 export function absentBodyIds(item: RenderItem): readonly string[] {
-  const needsBodies =
-    item.type === "conversation_activity" ? item.expanded : mayLackBody(item);
-  if (!needsBodies || !item.sourceMessages.some(isBodyTrimmed)) return NO_IDS;
-  return trimmedMessageIds(item.sourceMessages);
+  if (item.type === "conversation_activity" && !item.expanded) return NO_IDS;
+  const folded =
+    "foldedTrimmedMessages" in item ? item.foldedTrimmedMessages : undefined;
+  // Rows of a complete transcript stop here, before they are classified.
+  if (!folded && !item.sourceMessages.some(isBodyTrimmed)) return NO_IDS;
+  if (!mayLackBody(item)) return NO_IDS;
+  const messages = folded
+    ? [...item.sourceMessages, ...folded]
+    : item.sourceMessages;
+  return trimmedMessageIds(messages);
 }
 
 export interface AbsentBodies {
