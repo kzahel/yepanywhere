@@ -58,8 +58,13 @@ For the normal direct `agy` login on macOS and Linux, YA runs
 `agy usage --json` (`agy` 1.5.22 or later) in an empty temporary directory
 with the existing login. The read sends no prompt and leaves the user's CLI
 settings untouched. Concurrent reads, including explicit refreshes, share one
-running probe. The standard 60-second subscription cache applies to the
-normalized snapshot.
+running probe. Reads happen when a view that shows limits opens, never per
+turn, and at most every five minutes unless the user refreshes.
+
+`agy` can wait 10 seconds on a stalled backend call before printing limits it
+already has (1.6.3, 2026-12-23), so YA allows 30 seconds. When a read fails,
+the last reading from the past hour stands in, with its original `fetchedAt`
+and without windows that have since reset.
 
 Gemini, separately metered Gemini models, and the shared Claude and GPT quota
 are scoped to their matching catalog models. Known five-hour and weekly

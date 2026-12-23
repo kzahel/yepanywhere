@@ -83,6 +83,8 @@ import {
   canProbeAntigravityUsage,
   normalizeAntigravityUsage,
   probeAntigravityUsage,
+  type QuotaReading,
+  retainedAntigravityReading,
 } from "./antigravity-usage.js";
 import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
@@ -160,6 +162,7 @@ export class AntigravityProvider implements AgentProvider {
   };
   private catalogRead?: Promise<ModelInfo[]>;
   private catalogStatus: ModelCatalogStatus | undefined;
+  private lastUsageReading?: QuotaReading;
   private usageRead?: {
     command: string;
     result: ReturnType<typeof probeAntigravityUsage>;
@@ -227,7 +230,12 @@ export class AntigravityProvider implements AgentProvider {
       };
     }
     if (this.usageRead.command !== runtime.command) return null;
-    return normalizeAntigravityUsage(await this.usageRead.result, models);
+    const reading = await this.usageRead.result;
+    if (reading) this.lastUsageReading = reading;
+    return normalizeAntigravityUsage(
+      reading ?? retainedAntigravityReading(this.lastUsageReading),
+      models,
+    );
   }
 
   async getNewSessionNamespace(

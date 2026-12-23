@@ -5,8 +5,10 @@ import type {
 import type { AgentProvider } from "../sdk/providers/types.js";
 
 const DEFAULT_TTL_MS = 60_000;
+/** `agy` is asked less often; an explicit refresh still reads at once. */
+const ANTIGRAVITY_TTL_MS = 5 * 60_000;
 
-type UsageProvider = Pick<AgentProvider, "getSubscriptionUsage">;
+type UsageProvider = Pick<AgentProvider, "name" | "getSubscriptionUsage">;
 
 interface UsageState {
   cached?: { value: ProviderSubscriptionUsage | null; expiresAt: number };
@@ -60,10 +62,12 @@ export async function readProviderSubscriptionUsage(
     const value = await request;
     // A newer forced read owns the state once it has replaced this one.
     if (state.pending === request) {
-      state.cached = {
-        value,
-        expiresAt: Date.now() + (options.ttlMs ?? DEFAULT_TTL_MS),
-      };
+      const ttlMs =
+        options.ttlMs ??
+        (value && provider.name === "antigravity"
+          ? ANTIGRAVITY_TTL_MS
+          : DEFAULT_TTL_MS);
+      state.cached = { value, expiresAt: Date.now() + ttlMs };
       if (value) state.lastObserved = value;
     }
     return value;

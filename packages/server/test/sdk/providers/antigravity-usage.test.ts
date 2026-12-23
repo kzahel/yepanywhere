@@ -4,11 +4,24 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createProvidersRoutes } from "../../../src/routes/providers.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
+import { retainedAntigravityReading } from "../../../src/sdk/providers/antigravity-usage.js";
+
+it("lets a reading stand in for failed ones for an hour", () => {
+  const reading = {
+    quota: { "gemini-5h": { remaining_fraction: 0.5 } },
+    fetchedAt: "2026-12-23T00:00:00.000Z",
+  };
+  const at = (time: string) =>
+    retainedAntigravityReading(reading, Date.parse(time));
+  expect(at("2026-12-23T00:59:00Z")).toEqual(reading);
+  expect(at("2026-12-23T01:01:00Z")).toBeNull();
+});
 
 const agy = `#!/usr/bin/env node
 const { appendFileSync } = require('node:fs');
 if (process.stdin.isTTY || process.argv.slice(2).join(' ') !== 'usage --json') process.exit(1);
 if (process.env.AGENT_YA_V0_AUTHORIZATION) process.exit(2);
+if (process.env.AGY_TEST_FAIL) process.exit(3);
 appendFileSync(process.env.AGY_TEST_RUNS, process.pid + '\\n');
 console.log(JSON.stringify({
   status: 'SUCCESS',
@@ -110,6 +123,12 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
       const pids = (await readFile(runs, "utf8")).trim().split("\n");
       expect(pids).toHaveLength(1);
       expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
+
+      // The Gemini window reset long ago, so only the others can stand in.
+      vi.stubEnv("AGY_TEST_FAIL", "1");
+      const failed = await (await routes.request(`${url}?refresh=1`)).json();
+      expect(failed.usage.fetchedAt).toBe(results[0].usage.fetchedAt);
+      expect(failed.usage.windows).toEqual(results[0].usage.windows.slice(1));
 
       vi.stubEnv("CLOUD_CODE_URL", "http://127.0.0.1:8421");
       expect(await (await routes.request(`${url}?refresh=1`)).json()).toEqual({

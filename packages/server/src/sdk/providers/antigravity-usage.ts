@@ -43,12 +43,20 @@ const BUCKETS = QUOTA_FAMILIES.flatMap((family) =>
   })),
 );
 
-interface QuotaReading {
+export interface QuotaReading {
   quota: Record<string, { remaining_fraction: number; reset_time?: string }>;
   fetchedAt: string;
 }
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * `agy` waits up to 10 s on a stalled backend call before it prints limits it
+ * already has, so a shorter deadline loses every reading while that lasts.
+ */
+const READ_TIMEOUT_MS = 30_000;
+/** How long a reading may stand in for later reads that fail. */
+const RETAIN_READING_MS = 60 * 60_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -125,7 +133,7 @@ export async function probeAntigravityUsage(
         AGY_CLI_DISABLE_AUTO_UPDATE: "1",
         BROWSER: "/usr/bin/false",
       },
-      timeout: 8_000,
+      timeout: READ_TIMEOUT_MS,
       killSignal: "SIGKILL",
       maxBuffer: 256 * 1024,
     });
@@ -135,6 +143,24 @@ export async function probeAntigravityUsage(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/** A recent reading without the windows that have reset since it was made. */
+export function retainedAntigravityReading(
+  reading: QuotaReading | undefined,
+  now = Date.now(),
+): QuotaReading | null {
+  if (!reading || now - Date.parse(reading.fetchedAt) > RETAIN_READING_MS)
+    return null;
+  return {
+    ...reading,
+    quota: Object.fromEntries(
+      Object.entries(reading.quota).filter(([, { reset_time }]) => {
+        const reset = Date.parse(reset_time ?? "");
+        return !(reset > 0 && reset <= now);
+      }),
+    ),
+  };
 }
 
 export function normalizeAntigravityUsage(
