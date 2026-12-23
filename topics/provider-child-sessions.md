@@ -411,9 +411,17 @@ the child's thread id when the child starts. That reaches the summary as
 model that Codex reports there too, which the row shows when the call names
 none.
 
-A refusal outranks every association: a call that Codex refused, or that was
-declined or invalid in Claude, started no child and never offers Open. A child
-that launched and then failed or was interrupted keeps its link.
+A child's own record that names the launch call proves that the call started:
+the row then takes its status from the child and keeps Open, whatever the call's
+result says. Without such a record a refusal outranks every association: a call
+that Codex refused, or that was declined or invalid in Claude, started no child
+and never offers Open. A child that launched and then failed or was interrupted
+keeps its link.
+
+Claude answers a call that was stopped while it ran with the words of a declined
+one ("User rejected tool use"). Only the full text of the answer adds that "this
+call was stopped while running". Such a launch reads **Interrupted**, not
+declined, also when no child is known.
 
 Codex streams neither the `spawn_agent` call nor its answer, only the start.
 The live conversion turns the start into that call and answer, under the ids

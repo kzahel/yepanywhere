@@ -587,7 +587,6 @@ describe("Claude launches", () => {
   it.each([
     ["User rejected tool use", "failed", null],
     ["Error: Agent type 'missing' not found. Available: Plan", "failed", null],
-    // The child's own record proves that these launched it.
     ["Error: API Error: 529 Overloaded", "failed", openPath("child-1")],
     [
       "[Request interrupted by user for tool use]",
@@ -602,11 +601,9 @@ describe("Claude launches", () => {
           answer("toolu_1", text, { isError: true, toolUseResult: text }),
         ],
         {
+          // The child's own record names no call.
           providerChildren: [
-            summary("child-1", {
-              toolUseId: "toolu_1",
-              status: status as "failed",
-            }),
+            summary("child-1", { status: status as "failed" }),
           ],
           childIdByCall: new Map([["toolu_1", "child-1"]]),
           owned: false,
@@ -616,6 +613,97 @@ describe("Claude launches", () => {
     expect(row()).toMatchObject({ status, open });
     expect(row().refusal).toBeTruthy();
   });
+
+  // Claude's words for a refused call, and what it adds for a running one.
+  const REFUSED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+  const STOPPED = `${REFUSED} Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written. No permission prompt was involved. Work it started elsewhere (a remote command, a background process) may still be running, so check before starting the same work again. The instruction to stop and wait still stands.`;
+  const structured = "User rejected tool use";
+  /** The same answer as saved, as streamed, and streamed without a copy. */
+  const forms = (text: string): Array<[string, Message]> => {
+    const bare = answer("toolu_1", text, { isError: true });
+    return [
+      ["saved", { ...bare, toolUseResult: structured }],
+      ["live", { ...bare, tool_use_result: structured } as Message],
+      ["live, text only", bare],
+    ];
+  };
+  const stop: Message = {
+    uuid: "stop",
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        { type: "text", text: "[Request interrupted by user for tool use]" },
+      ],
+    },
+  };
+
+  it.each(forms(STOPPED))(
+    "reads a stopped launch as interrupted, %s",
+    (_, stopped) => {
+      const messages = [foreground, stopped, stop];
+      const view = render(transcript(messages));
+      expect(row()).toMatchObject({
+        status: "interrupted",
+        open: null,
+        refusal: undefined,
+      });
+      expect(row().text).not.toMatch(/declined|rejected/i);
+
+      // The child's own record decides as soon as there is one.
+      const at = (extra: Partial<ProviderChildSessionSummary>) =>
+        transcript(messages, {
+          providerChildren: [
+            summary("child-1", { toolUseId: "toolu_1", ...extra }),
+          ],
+          owned: false,
+        });
+      for (const [extra, status] of [
+        [{}, "interrupted"],
+        [{ settled: true }, "interrupted"],
+        [{ status: "interrupted" }, "interrupted"],
+        [{ status: "completed" }, "completed"],
+      ] as const) {
+        view.rerender(at(extra));
+        expect(row()).toMatchObject({ status, open: openPath("child-1") });
+        expect(row().text).not.toMatch(/declined|rejected/i);
+      }
+    },
+  );
+
+  it.each(forms(REFUSED))(
+    "keeps a refused launch declined, %s",
+    (_, refused) => {
+      const messages = [foreground, refused, stop];
+      const view = render(transcript(messages));
+      const declined = { status: "failed", open: null };
+      expect(row()).toMatchObject(declined);
+      expect(row().text).toContain("Declined");
+      // Another call's child changes nothing.
+      view.rerender(
+        transcript(messages, {
+          providerChildren: [summary("child-1", { toolUseId: "toolu_9" })],
+        }),
+      );
+      expect(row()).toMatchObject(declined);
+      expect(row().text).toContain("Declined");
+      // Older versions stop a running call without the correction.
+      view.rerender(
+        transcript(messages, {
+          providerChildren: [
+            summary("child-1", { toolUseId: "toolu_1", status: "interrupted" }),
+          ],
+        }),
+      );
+      expect(row()).toMatchObject({
+        status: "interrupted",
+        open: openPath("child-1"),
+        refusal: undefined,
+      });
+      expect(row().text).not.toContain("Declined");
+    },
+  );
 
   it.each([
     ["a finished launch", [foreground, completed], "Benchmark the parser"],
@@ -781,21 +869,18 @@ describe("Codex launches", () => {
       spawn("call_2", "review"),
       answer("call_2", "agent path `/root/review` already exists"),
     ];
-    // An earlier child has the name, or even a record that names the call.
-    for (const toolUseId of [undefined, "call_2"]) {
+    // An earlier child has the name, or a lookup even matched the call.
+    for (const childIdByCall of [
+      undefined,
+      new Map([["call_2", "thread-1"]]),
+    ]) {
       cleanup();
       render(
         transcript(messages, {
           providerChildren: [
-            summary("thread-1", {
-              title: "review",
-              status: "running",
-              toolUseId,
-            }),
+            summary("thread-1", { title: "review", status: "running" }),
           ],
-          childIdByCall: toolUseId
-            ? new Map([[toolUseId, "thread-1"]])
-            : undefined,
+          childIdByCall,
         }),
       );
       expect(row()).toMatchObject({ status: "failed", open: null });

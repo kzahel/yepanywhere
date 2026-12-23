@@ -123,7 +123,7 @@ export type LaunchStatus =
   | "unavailable";
 
 /** What the launch call's own result says about the child. */
-export type LaunchOutcome = "completed" | "failed" | "timeout";
+export type LaunchOutcome = "completed" | "failed" | "interrupted" | "timeout";
 
 /**
  * A report on the child outranks the launch call's result, and only positive

@@ -1,3 +1,4 @@
+import { wasStoppedWhileRunning } from "@yep-anywhere/shared/transcript/agentResults";
 import type { z } from "zod";
 import { classifyToolError } from "../../../lib/classifyToolError";
 import { type LaunchOutcome, agentPathName } from "../../../lib/subagentLaunch";
@@ -53,18 +54,35 @@ export function launchName(launch: SubagentLaunch): string | undefined {
   );
 }
 
+function declinesLaunch(reason = ""): boolean {
+  const { classification, label } = classifyToolError(reason);
+  return (
+    (classification === "user_rejection" && label !== "Interrupted") ||
+    // The classifier also guesses a declined call from any short sentence.
+    /^The user doesn't want to/.test(reason)
+  );
+}
+
 /**
  * Whether an error came before the launch. An interruption or a provider
  * failure can end a child that ran, and its own record then still names it.
  */
 function refusesLaunch(reason = ""): boolean {
-  const { classification, label } = classifyToolError(reason);
   return (
-    classification === "validation_error" ||
-    (classification === "user_rejection" && label !== "Interrupted") ||
-    // The classifier also guesses a declined call from any short sentence.
-    /^The user doesn't want to/.test(reason)
+    declinesLaunch(reason) ||
+    classifyToolError(reason).classification === "validation_error"
   );
+}
+
+/**
+ * A launch whose child's own record names the call, so it did start. Claude
+ * stops a running call with the words of a declined one.
+ */
+export function startedLaunch(launch: SubagentLaunch): SubagentLaunch {
+  if (!launch.refused) return launch;
+  return declinesLaunch(launch.reason)
+    ? { ...launch, refused: false, outcome: "interrupted", reason: undefined }
+    : { ...launch, refused: false };
 }
 
 /** Claude's Task/Agent, and OpenCode's task. */
@@ -92,6 +110,9 @@ export function taskLaunch(
   if (isError) {
     // A refusal arrives as one text block with the provider's words.
     const reason = result.content?.find((block) => block.text)?.text;
+    // Its words tell the agent to stop; they give the reader no reason.
+    if (reason && wasStoppedWhileRunning(reason))
+      return { ...launch, outcome: "interrupted" };
     return {
       ...launch,
       outcome: "failed",

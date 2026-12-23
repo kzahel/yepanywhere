@@ -58,6 +58,14 @@ export function parseAgentResultFromText(
   return result;
 }
 
+/**
+ * Claude answers a call that was stopped while it ran with the text of a
+ * refused one, and corrects itself only further on in that text.
+ */
+export function wasStoppedWhileRunning(text: string): boolean {
+  return /\bthis call was stopped while running\b/.test(text);
+}
+
 /** The structured form of a tool's result, which its row prefers to the text. */
 export function structuredToolResult(
   toolName: string,
@@ -68,10 +76,13 @@ export function structuredToolResult(
   const structured =
     message.toolUseResult ??
     (message as Record<string, unknown>).tool_use_result;
+  if (toolName !== "Agent" && toolName !== "Task") return structured;
   // SDK 0.2.76+: Agent tool has no structured tool_use_result.
   // Parse agentId and usage stats from the text content blocks instead.
-  return !structured && (toolName === "Agent" || toolName === "Task")
-    ? parseAgentResultFromText(block)
+  if (!structured) return parseAgentResultFromText(block);
+  // The structured copy says only "User rejected tool use".
+  return block.is_error && wasStoppedWhileRunning(agentResultText(block))
+    ? undefined
     : structured;
 }
 

@@ -18,7 +18,11 @@ import { ButtonBase, buttonClassName } from "../../ui/Button";
 import { ContentBlockRenderer } from "../ContentBlockRenderer";
 import type { ContentBlock } from "../types";
 import styles from "./SubagentLaunchRow.module.css";
-import { type SubagentLaunch, launchName } from "./subagentLaunchCall";
+import {
+  type SubagentLaunch,
+  launchName,
+  startedLaunch,
+} from "./subagentLaunchCall";
 
 /** The child's answer as ordinary transcript prose. */
 export function SubagentAnswer({
@@ -84,7 +88,7 @@ function LaunchStatusBadge({ status }: { status: LaunchStatus }) {
  * and for a refused launch, from the call itself.
  */
 export function SubagentLaunchRow({
-  launch,
+  launch: call,
   status: callStatus,
   toolUseId,
   extra,
@@ -97,8 +101,10 @@ export function SubagentLaunchRow({
   const { t } = useI18n();
   const basePath = useRemoteBasePath();
   const { projectId, sessionId } = useSessionMetadata();
-  const known = useLaunchedChild({ toolUseId, childId: launch.childId });
-  // Whatever names this call, a refused launch started no child.
+  const known = useLaunchedChild({ toolUseId, childId: call.childId });
+  // Only a child's own record that names this call proves that it started.
+  const launch =
+    toolUseId && known?.toolUseId === toolUseId ? startedLaunch(call) : call;
   const child = launch.refused ? undefined : known;
   const [expanded, setExpanded] = useRememberedDisclosureState(
     toolUseId ?? launch.childId ?? "",
