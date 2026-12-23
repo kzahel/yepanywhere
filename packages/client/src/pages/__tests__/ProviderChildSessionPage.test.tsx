@@ -329,4 +329,71 @@ describe("ProviderChildSessionPage", () => {
     emitChildFileChange();
     expect(getAgentSession).toHaveBeenCalledTimes(3);
   });
+
+  it("settles without a final transcript row, then reads once more", async () => {
+    vi.useFakeTimers();
+    try {
+      const tick = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      getAgentSession.mockResolvedValueOnce(
+        childSession({ status: "running", messages: [] }),
+      );
+      renderPage();
+      await tick(0);
+      expect(screen.getByText("Running")).toBeTruthy();
+
+      // The provider reports the child's end; its file never changes.
+      getAgentSession.mockResolvedValueOnce(
+        childSession({ status: "failed", messages: [] }),
+      );
+      act(() => {
+        activityBus.emitLocal("session-provider-phase-changed", {
+          type: "session-provider-phase-changed",
+          sessionId: "sess-1",
+          projectId: "proj-1",
+          providerPhase: { phase: "generating" },
+          timestamp: new Date().toISOString(),
+        } as never);
+      });
+      await tick(0);
+      expect(screen.queryByText("Running")).toBeNull();
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+
+      // A last row that trailed the report, with no event to announce it.
+      getAgentSession.mockResolvedValue(
+        childSession({
+          status: "failed",
+          messages: [assistantMessage("last", "Ran out of budget")],
+        }),
+      );
+      await tick(5_000);
+      expect(screen.getByText("Ran out of budget")).toBeTruthy();
+      await tick(60 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks a quiet running child once, not on a loop", async () => {
+    vi.useFakeTimers();
+    try {
+      const tick = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      getAgentSession.mockResolvedValue(
+        childSession({ status: "running", messages: [] }),
+      );
+      renderPage();
+      await tick(3 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(1);
+      await tick(60 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

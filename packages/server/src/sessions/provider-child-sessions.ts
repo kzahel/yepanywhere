@@ -178,14 +178,7 @@ export async function attachProviderChildSessions<
   project: Project,
   deps: ProviderResolutionDeps,
   mode: ProviderChildLookupMode,
-  catalog: ProviderProjectCatalog | undefined,
-  processes:
-    | {
-        getProcessForSession(
-          sessionId: string,
-        ): ProviderChildStatusProcess | undefined;
-      }
-    | undefined,
+  catalog?: ProviderProjectCatalog,
 ): Promise<Array<T & { providerChildren?: ProviderChildSessionSummary[] }>> {
   if (sessions.length === 0) {
     return sessions;
@@ -263,7 +256,7 @@ export async function attachProviderChildSessions<
               : undefined,
           ),
           session.id,
-          processes?.getProcessForSession(session.id),
+          undefined,
         );
         if (
           children?.length ||

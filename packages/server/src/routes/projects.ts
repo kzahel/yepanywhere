@@ -49,6 +49,7 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
 import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { withRowChildStatuses } from "../sessions/provider-child-status.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
@@ -1095,10 +1096,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       providerResolutionDeps(deps),
       "accepted-or-cheap",
       providerCatalog,
-      deps.supervisor,
     );
 
-    return c.json({ sessions: withChildren });
+    return c.json({
+      sessions: withRowChildStatuses(withChildren, deps.supervisor),
+    });
   });
 
   return routes;

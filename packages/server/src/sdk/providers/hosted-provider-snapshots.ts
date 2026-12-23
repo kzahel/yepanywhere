@@ -40,7 +40,6 @@ export function reviveRetention(
     lastUpdatedAt: value?.lastUpdatedAt ? new Date(value.lastUpdatedAt) : null,
     backgroundWork: normalizeProviderWorkItems(value?.backgroundWork),
     foregroundWaits: normalizeProviderWorkItems(value?.foregroundWaits),
-    // Undefined from a worker that predates it: no lifecycle evidence.
     subagents: normalizeProviderSubagentStates(value?.subagents),
   };
 }

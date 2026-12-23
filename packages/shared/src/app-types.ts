@@ -981,15 +981,14 @@ export interface ProviderChildSessionSummary {
   updatedAt: string;
   /**
    * Live overlay from the owning process's provider record, never persisted.
-   * Absent when that record does not say: check `settled` before falling back
-   * to inferring activity from `updatedAt`.
+   * Absent when that record does not name this child.
    */
   status?: ProviderChildStatus;
   /**
-   * Set only without `status`: the provider reports subagent lifecycle and
-   * this child is not running, but how it ended is unknown. When both are
-   * absent there is no evidence (an older server, an unowned session, or a
-   * provider that does not report this child's lifecycle).
+   * Set only without `status`: the provider reported that this child stopped,
+   * but not how. When both are absent nothing is known (an older server, an
+   * unowned session, or work from before the record began), and the client
+   * infers activity from `updatedAt`.
    */
   settled?: true;
 }

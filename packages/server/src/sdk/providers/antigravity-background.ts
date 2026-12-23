@@ -150,6 +150,8 @@ export class AntigravityBackground {
       }
       return false;
     }
+    // Running again, so an earlier end no longer holds, even untracked.
+    this.subagentStates.forget(childId);
     if (this.active.size >= PROVIDER_WORK_ITEM_LIMIT) {
       return false;
     }
@@ -166,7 +168,6 @@ export class AntigravityBackground {
         },
       ]) ?? [];
     if (!item) return false;
-    this.subagentStates.forget(childId);
     this.active.set(key, {
       item,
       detached: !inTurn,
@@ -178,14 +179,6 @@ export class AntigravityBackground {
     this.lastUpdatedAt = new Date(nowMs);
     if (options.notify !== false) this.changed?.();
     return true;
-  }
-
-  /**
-   * A complete walk of the native summaries found every running child, so a
-   * child that is not tracked is not running.
-   */
-  subagentsDiscovered(): boolean {
-    return this.subagentStates.markReporting();
   }
 
   hasActiveSubagents(): boolean {
@@ -276,6 +269,8 @@ export class AntigravityBackground {
         // An idle child finished its run, but nothing says how it went.
         if (status.killed)
           this.subagentStates.set(work.subagentId, "interrupted");
+        else if (status.status === "CASCADE_RUN_STATUS_IDLE")
+          this.subagentStates.set(work.subagentId, "settled");
         this.active.delete(key);
         changed = true;
       }

@@ -72,10 +72,8 @@ export interface SessionProviderRetentionSnapshot {
   /** Waits the active turn is blocked on: sleeps, foreground commands. */
   foregroundWaits?: ProviderWorkItem[];
   /**
-   * Latest reported state of this process's subagents. Present, even when
-   * empty, once the provider is known to report subagent lifecycle: a direct
-   * child that neither this nor the work lists name is then not running.
-   * Read it through `providerChildStatus`.
+   * Latest reported state of this process's subagents, bounded. A child that
+   * it does not name is unknown. Read it through `providerChildStatus`.
    */
   subagents?: ProviderSubagentState[];
 }

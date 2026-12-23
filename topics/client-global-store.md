@@ -159,8 +159,8 @@ temporarily replacing it with the first page. Windows beyond the server's
 carries one, and `useGlobalSessionsFeed` replays it as `knownGeneration`
 to skip transferring cached rows when the server reports `unchanged`.
 The list's clock advances on
-anything that can change a rendered row, including metadata, unread state, and
-ownership, which the catalog's row-oriented generation does not cover. Do not
+anything that can change a rendered row, including metadata, unread state,
+ownership, and provider child states, which the catalog's row-oriented generation does not cover. Do not
 conflate the two or persist one under the other's key.
 
 A collection feed validates when its first client retainer becomes active and

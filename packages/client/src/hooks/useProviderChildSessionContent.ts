@@ -11,6 +11,11 @@ export interface ProviderChildSessionContentState {
   loading: boolean;
 }
 
+/** The child's last records can reach its file after its reported end. */
+const SETTLED_REREAD_MS = 3_000;
+/** Just past the server's window for an unfinished, unreported child. */
+const QUIET_REREAD_MS = 3 * 60_000 + 5_000;
+
 function isLiveStatus(status: AgentSession["status"] | undefined): boolean {
   return status === "running" || status === "pending";
 }
@@ -20,10 +25,14 @@ function isLiveStatus(status: AgentSession["status"] | undefined): boolean {
  * keeps it current while the child is live.
  *
  * Freshness is event-driven: while the child reports running or pending, a
- * change to its native file, the parent's process or session state, a stream
- * reconnect, or a newer child summary timestamp requests one reload. Requests
- * coalesce into at most one in-flight read plus one follow-up, wait while the
- * tab is hidden, and stop entirely once the child settles. No timer is owned.
+ * change to its native file, the parent's process, provider work or session
+ * state, a stream reconnect, or a newer child summary timestamp requests one
+ * reload. Requests coalesce into at most one in-flight read plus one
+ * follow-up, wait while the tab is hidden, and stop once the child settles.
+ *
+ * Two endings cause no event: records written after a child settled, and an
+ * unreported child going quiet. Each gets one delayed read, which does not
+ * repeat until an event has requested another.
  *
  * Callers key the owning component by the child identity, so a different
  * child starts from an empty state rather than showing the previous one.
@@ -68,6 +77,13 @@ export function useProviderChildSessionContent({
     dirtyRef.current = true;
     flush();
   }, [flush]);
+
+  // The delayed read already made since the last event.
+  const delayedReadRef = useRef<"quiet" | "settled" | null>(null);
+  const refreshOnEvent = useCallback(() => {
+    delayedReadRef.current = null;
+    requestRefresh();
+  }, [requestRefresh]);
 
   // `readGeneration` is the request that this effect performs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each generation is one read
@@ -116,9 +132,23 @@ export function useProviderChildSessionContent({
     (state.content === null && state.error !== null);
 
   useEffect(() => {
+    if (!state.content) return;
+    const kind = isLiveStatus(state.content.status) ? "quiet" : "settled";
+    if (delayedReadRef.current === kind) return;
+    const timer = setTimeout(
+      () => {
+        delayedReadRef.current = kind;
+        requestRefresh();
+      },
+      kind === "quiet" ? QUIET_REREAD_MS : SETTLED_REREAD_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [requestRefresh, state.content]);
+
+  useEffect(() => {
     if (!watchForUpdates) return;
     const forParent = (event: { sessionId: string }) => {
-      if (event.sessionId === sessionId) requestRefresh();
+      if (event.sessionId === sessionId) refreshOnEvent();
     };
     const unsubscribers = [
       activityBus.on("file-change", (event) => {
@@ -127,25 +157,27 @@ export function useProviderChildSessionContent({
             event.fileType === "session") &&
           (event.path.includes(agentId) || event.relativePath.includes(agentId))
         ) {
-          requestRefresh();
+          refreshOnEvent();
         }
       }),
       activityBus.on("process-state-changed", forParent),
+      activityBus.on("session-provider-phase-changed", forParent),
+      activityBus.on("session-status-changed", forParent),
       activityBus.on("session-updated", forParent),
-      activityBus.on("reconnect", requestRefresh),
-      activityBus.on("refresh", requestRefresh),
+      activityBus.on("reconnect", refreshOnEvent),
+      activityBus.on("refresh", refreshOnEvent),
     ];
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe();
     };
-  }, [agentId, requestRefresh, sessionId, watchForUpdates]);
+  }, [agentId, refreshOnEvent, sessionId, watchForUpdates]);
 
   const seenChildUpdatedAtRef = useRef(childUpdatedAt);
   useEffect(() => {
     if (seenChildUpdatedAtRef.current === childUpdatedAt) return;
     seenChildUpdatedAtRef.current = childUpdatedAt;
-    if (watchForUpdates) requestRefresh();
-  }, [childUpdatedAt, requestRefresh, watchForUpdates]);
+    if (watchForUpdates) refreshOnEvent();
+  }, [childUpdatedAt, refreshOnEvent, watchForUpdates]);
 
   return state;
 }

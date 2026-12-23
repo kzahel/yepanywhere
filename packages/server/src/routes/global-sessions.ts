@@ -49,6 +49,7 @@ import type { ProjectScanner } from "../projects/scanner.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
 import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { withRowChildStatuses } from "../sessions/provider-child-status.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import {
   readsCreatedSessionParents,
@@ -661,6 +662,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     // conditional read is answered `changed`. Stamping the response with the
     // post-walk value would certify rows the response does not contain.
     const generation = collectionGeneration.current;
+    const clientToken = collectionGeneration.clientToken;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
       return c.body(
         sharedJsonBody(
@@ -694,11 +696,11 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     );
     if (
       !afterCursor &&
-      collectionGeneration.matches(knownGeneration, generation)
+      collectionGeneration.matches(knownGeneration, clientToken)
     ) {
       const unchanged: GlobalSessionsUnchangedResponse = {
         unchanged: true,
-        generation,
+        generation: clientToken,
       };
       return c.json(unchanged);
     }
@@ -715,11 +717,13 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       accessibleProjectIds,
       generation,
     });
-    // The shared walk is principal-neutral; creators attach per request.
+    // The shared walk is principal-neutral and its generation ignores live
+    // child state; creators and child statuses attach per request.
     return c.json({
       ...walked,
+      generation: clientToken,
       sessions: withCreatedSessionParents(
-        walked.sessions,
+        withRowChildStatuses(walked.sessions, deps.supervisor),
         deps.providerChildRelationships,
         principalFor(c),
       ),
@@ -991,7 +995,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           resolutionDeps,
           "accepted-or-cheap",
           providerCatalog,
-          deps.supervisor,
         )),
       );
     }

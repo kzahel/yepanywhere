@@ -437,8 +437,9 @@ export class AntigravityProvider implements AgentProvider {
         command === "compact" && controls.compact
           ? controls.compact(argument)
           : { handled: false },
-      getProviderRetention: () => {
-        controls.reconcileSubagents?.({ silent: true });
+      getProviderRetention: (read) => {
+        if (read?.reconcile !== false)
+          controls.reconcileSubagents?.({ silent: true });
         return background.snapshot();
       },
       retentionReadReconciles: true,

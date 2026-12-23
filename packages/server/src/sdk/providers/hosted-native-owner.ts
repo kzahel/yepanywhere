@@ -86,10 +86,14 @@ export class HostedNativeOwnerSync {
   /**
    * Passes a retention read on to the worker, one at a time, when its
    * provider settles evidence on a read; a change it finds arrives as a
-   * retention notice.
+   * retention notice. A read with `reconcile: false` only displays this copy.
    */
-  readRetention(reconciles: boolean | undefined): void {
-    if (!reconciles || this.retentionRead || this.closed()) return;
+  readRetention(
+    worker: { retentionReadReconciles?: boolean },
+    read?: { reconcile?: boolean },
+  ): void {
+    if (!worker.retentionReadReconciles || read?.reconcile === false) return;
+    if (this.retentionRead || this.closed()) return;
     this.retentionRead = this.rpc("readProviderRetention")
       .catch(() => undefined)
       .finally(() => {

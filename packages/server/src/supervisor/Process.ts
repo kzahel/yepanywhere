@@ -99,6 +99,7 @@ import type {
   ProviderActivitySnapshot,
   ProviderCommandResult,
   ProviderLivenessProbeResult,
+  ProviderRetentionRead,
   ProviderRetentionSnapshot,
   SDKMessage,
   TimestampedSDKMessage,
@@ -470,7 +471,7 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   /** Passive raw provider/app-server event cadence, when available. */
   getProviderActivityFn?: () => ProviderActivitySnapshot;
   /** Provider-owned work that should retain an otherwise idle process. */
-  getProviderRetentionFn?: () => ProviderRetentionSnapshot;
+  getProviderRetentionFn?: ProviderRetentionRead;
   /** No-viewer period retained by a reload-safe runtime owner. */
   getRuntimeUnviewedSinceFn?: () => Date | undefined;
   /** Publish first/last viewer transitions to a reload-safe runtime owner. */
@@ -761,8 +762,7 @@ export class Process {
   /** Provider-specific active liveness probe, when available. */
   private probeLivenessFn: (() => Promise<ProviderLivenessProbeResult>) | null;
   private getProviderActivityFn: (() => ProviderActivitySnapshot) | null;
-  private getProviderRetentionFn: (() => ProviderRetentionSnapshot) | null =
-    null;
+  private getProviderRetentionFn: ProviderRetentionRead | null = null;
   /** Null until the first change, so that change always counts as a flip. */
   private lastPublishedProviderRetained: boolean | null = null;
   private refreshPromptCacheFn:
@@ -1301,12 +1301,11 @@ export class Process {
     });
   }
 
-  getProviderRetentionSnapshot(): ProviderRetentionSnapshot {
+  getProviderRetentionSnapshot(
+    ...read: Parameters<ProviderRetentionRead>
+  ): ProviderRetentionSnapshot {
     return (
-      this.getProviderRetentionFn?.() ?? {
-        retained: false,
-        reasons: [],
-      }
+      this.getProviderRetentionFn?.(...read) ?? { retained: false, reasons: [] }
     );
   }
 

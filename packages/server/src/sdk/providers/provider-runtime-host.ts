@@ -1697,10 +1697,8 @@ class HostedAgentSession {
         : {}),
       ...(capabilities.getProviderRetention
         ? {
-            getProviderRetention: () => {
-              this.nativeOwner.readRetention(
-                capabilities.retentionReadReconciles,
-              );
+            getProviderRetention: (read) => {
+              this.nativeOwner.readRetention(capabilities, read);
               return this.providerRetention;
             },
           }

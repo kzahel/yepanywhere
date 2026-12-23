@@ -1428,10 +1428,10 @@ describe("Antigravity subagent transcript, links, reader, and background retenti
       ),
     ).toBe(true);
     expect(bg.snapshot().retained).toBe(false);
-    // Before a complete walk, an untracked child may still be running.
-    expect(bg.snapshot().subagents).toBeUndefined();
-    bg.subagentsDiscovered();
-    expect(bg.snapshot().subagents).toEqual([]);
+    // Idle says that it stopped, not how.
+    expect(bg.snapshot().subagents).toEqual([
+      { id: CHILD_ID, status: "settled" },
+    ]);
 
     bg.trackSubagent(GRANDCHILD_ID, "Killed Helper", "self", false, {
       seenInSummaries: true,
@@ -1453,13 +1453,16 @@ describe("Antigravity subagent transcript, links, reader, and background retenti
       ),
     ).toBe(true);
     expect(bg.snapshot().retained).toBe(false);
-    expect(bg.snapshot().subagents).toMatchObject([
+    expect(bg.snapshot().subagents).toEqual([
+      { id: CHILD_ID, status: "settled" },
       { id: GRANDCHILD_ID, status: "interrupted" },
     ]);
 
     // Given more work, it is running again.
     bg.trackSubagent(GRANDCHILD_ID, "Killed Helper", "self", false, {});
-    expect(bg.snapshot().subagents).toEqual([]);
+    expect(bg.snapshot().subagents).toEqual([
+      { id: CHILD_ID, status: "settled" },
+    ]);
   });
 
   it("reads verified children from their logs, says when one has no log, and blocks unauthorized UUIDs, starting no agy", async () => {

@@ -77,7 +77,6 @@ import type {
   TurnSteerResponse,
 } from "./codex-protocol/index.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
-import { CodexChildLifecycle } from "./codex-child-lifecycle.js";
 import { CodexProviderWorkTracker } from "./codex-provider-work.js";
 import {
   type CodexThreadResumeParamsForRequest,
@@ -174,7 +173,6 @@ export class CodexSession {
   private readonly installationLease: ProviderInstallationLease;
   private readonly abortController: AbortController;
   private readonly providerWork: CodexProviderWorkTracker;
-  private readonly childLifecycle = new CodexChildLifecycle();
   private readonly iterator: AsyncIterableIterator<SDKMessage>;
   /**
    * The spawned app-server, published before it connects: abort closes it,
@@ -271,10 +269,7 @@ export class CodexSession {
       queue: this.queue,
       abort: () => this.abort(),
       isProcessAlive: () => this.isProcessAlive(),
-      getProviderRetention: () => ({
-        ...this.providerWork.getSnapshot(),
-        subagents: this.childLifecycle.snapshot(),
-      }),
+      getProviderRetention: () => this.providerWork.getSnapshot(),
       getProviderActivity: () => this.getProviderActivity(),
       get pid() {
         return currentPid();
@@ -321,18 +316,10 @@ export class CodexSession {
   private publishAppServer(appServer: CodexAppServerClient): void {
     if (appServer !== this.appServer) {
       this.appServer?.setNotificationObserver(null);
-      this.childLifecycle.reset();
       this.providerWork.reset();
-      appServer.setNotificationObserver((notification) => {
-        const { threadId } = this.runtimeState;
-        // First, so a work change publishes the child's new state with it.
-        const childChanged = this.childLifecycle.observe(
-          notification,
-          threadId,
-        );
-        this.providerWork.observe(notification, threadId);
-        if (childChanged) this.options.onProviderRetentionChange?.();
-      });
+      appServer.setNotificationObserver((notification) =>
+        this.providerWork.observe(notification, this.runtimeState.threadId),
+      );
       this.client = null;
     }
     this.appServer = appServer;

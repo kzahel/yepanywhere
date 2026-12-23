@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { MessageQueue } from "../../../src/sdk/messageQueue.js";
-import type { SDKMessage } from "../../../src/sdk/types.js";
+import type {
+  ProviderRetentionSnapshot,
+  SDKMessage,
+} from "../../../src/sdk/types.js";
 import { createAgentctlSessionEnvBridge } from "../../../src/sdk/providers/agentctl-session-env.js";
 import { parseCreationRuntimeIdentity } from "../../../src/sdk/providers/creation-runtime-identity.js";
 import { ProviderSessionOwner } from "../../../src/sdk/providers/provider-session-owner.js";
@@ -413,4 +416,54 @@ it("Codex ignores fabricated user echoes and retains exact native RPC acknowledg
   expect(() => f.nativeAck("codex-native", creation.initialInputId)).toThrow(
     "no longer live",
   );
+});
+
+it("replays buffered events with the snapshots that hold at reattach", async () => {
+  const events = new PassThrough({ objectMode: true });
+  const child = (status: "running" | "interrupted") => ({
+    retained: status === "running",
+    reasons: [],
+    subagents: [{ id: "agent-1", status }],
+  });
+  let retention: ProviderRetentionSnapshot = child("running");
+  let changed!: () => void;
+  const owner = new ProviderSessionOwner({
+    runtimeId: "owned-runtime",
+    emitSupervisor: () => {},
+  });
+  await owner.start(async (hooks) => {
+    changed = hooks.onProviderRetentionChange;
+    return {
+      session: {
+        iterator: events[
+          Symbol.asyncIterator
+        ]() as AsyncIterableIterator<SDKMessage>,
+        queue: new MessageQueue(),
+        abort: () => void events.destroy(),
+        getProviderRetention: () => retention,
+      },
+      agentctlSessionEnvBridge:
+        createAgentctlSessionEnvBridge("public-session"),
+    };
+  });
+  cleanups.push(() => owner.shutdown("test complete"));
+  type Sent = { type: string; providerRetention?: ProviderRetentionSnapshot };
+  const first: Sent[] = [];
+  owner.attach("first", "controller-one", (sent) => first.push(sent as Sent));
+  owner.begin();
+  events.write({ type: "assistant", session_id: "native-session" });
+  await expect
+    .poll(() => first.find(({ type }) => type === "event")?.providerRetention)
+    .toEqual(child("running"));
+
+  // The child dies while no server is attached, with no further message.
+  owner.detach("first");
+  retention = child("interrupted");
+  changed();
+
+  const second: Sent[] = [];
+  owner.attach("second", "controller-two", (sent) => second.push(sent as Sent));
+  expect(second.map(({ type }) => type)).toEqual(["attached", "event"]);
+  for (const sent of second)
+    expect(sent.providerRetention).toEqual(child("interrupted"));
 });

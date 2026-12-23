@@ -111,32 +111,33 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
 
 ### Subagent states
 
-`providerRetention.subagents` lists the latest state of the subagents a process
-launched: the native child id, `running`, `completed`, `failed` or
-`interrupted`, and when YA observed it. It supplements the work lists, which
-drop a child as soon as it ends.
-
-Presence is a claim: a record with this list, even an empty one, reports every
-direct child that is running, in the list or as a `subagent` work item. A
-provider therefore omits it until that is true.
+`providerRetention.subagents` lists the latest state of subagents the process
+reported on: the native child id and `running`, `completed`, `failed`,
+`interrupted`, or `settled` when the provider said that the child stopped but
+not how. It supplements the work lists, which drop a child as soon as it ends.
 [Provider child sessions](provider-child-sessions.md#status-contract) derives
-child status from it. The list holds 32 entries, ended children leaving first;
-a full list claims nothing about a child it does not name.
+child status from it.
 
-- **Claude** publishes it from the session's `init` on CLI 2.1.296 or later, or
-  from the first recorded subagent outcome. Outcomes come from `task_updated`
-  and `task_notification` for `local_agent` tasks; `killed` and `stopped` are
-  `interrupted`. A new run clears the previous outcome, and a late frame from
-  an older `run_id` is ignored. Running children stay on the work lists.
-- **Codex** publishes it from the root thread's first turn on this app-server.
-  A child's own `turn/started` and `turn/completed` frames are the authority.
-  The parent's `subAgentActivity` items cover only children whose turns are
-  not on the connection: a failed child emits no activity, and a finished
-  child given more work emits no second `started`. Replacing the app-server
-  drops running children and keeps outcomes.
-- **Antigravity** publishes it after one complete walk of
-  `conversation_summaries.db`. A killed child is `interrupted`. An idle child
-  has finished, but the summaries do not say how it went, so it has no entry.
+An entry is evidence; a missing entry or list is not. The list holds 32
+entries. Ended children leave first, and a child that left is unknown again.
+
+- **Claude** keeps a child `running` from its launch or resume until that run
+  ends, across a move from foreground to background. Outcomes come from
+  `task_updated` and `task_notification` for `local_agent` tasks; `killed` and
+  `stopped` are `interrupted`. A frame with a `run_id` older than the child's
+  current run is ignored here and in the work lists, so a late notification
+  cannot end a resumed child. A child that leaves the background list, or was
+  still in the foreground when the turn ended, without a reported end is
+  unknown.
+- **Codex** does not publish the list yet; a running child has only its work
+  item, and an ended one is unknown. Plan 208 step 2's per-thread tracker
+  supplies it.
+- **Antigravity** reads `conversation_summaries.db`. A running child has its
+  work item, a killed child is `interrupted`, and an idle child is `settled`,
+  because the summaries do not say how it went.
+
+A read of the record can start native reconciliation (Antigravity). Callers
+that only display it pass `reconcile: false`; every provider must honor that.
 
 ## Contracts
 
@@ -170,9 +171,11 @@ a full list claims nothing about a child it does not name.
   A provider snapshot change that moves it publishes
   `session-provider-phase-changed`, a row-only event that carries no
   activity and drives no turn, idle, queue or webhook work. The inbox
-  refetches on it; the session-collection generation ignores it because the
-  inbox computes the phase per request. A row-level "no output for a while"
-  state would need a timer and is not shown.
+  refetches on it. It does not invalidate the shared session-collection walk,
+  because rows take the phase and child states per request, but it advances
+  the token that conditional collection reads compare. The event also fires
+  when a subagent's state changes without moving the phase. A row-level "no
+  output for a while" state would need a timer and is not shown.
 - Inbox shows the pulsing dot for `generating`, an orange ring and pill
   naming the first foreground wait for `waiting`, and a gray ring and pill
   for `background`. Pills lead with elapsed time or the wake time so

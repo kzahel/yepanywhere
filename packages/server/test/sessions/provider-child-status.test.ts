@@ -1,7 +1,6 @@
 import type { AgentStatus } from "@yep-anywhere/shared";
 import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
-import { describe, expect, it } from "vitest";
-import { reviveRetention } from "../../src/sdk/providers/hosted-provider-snapshots.js";
+import { describe, expect, it, vi } from "vitest";
 import type { ProviderRetentionSnapshot } from "../../src/sdk/types.js";
 import {
   overlayProviderChildStatuses,
@@ -10,116 +9,93 @@ import {
 } from "../../src/sessions/provider-child-status.js";
 
 const NOW = Date.parse("2026-12-23T10:00:00.000Z");
-const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const process = (
-  retention: Partial<ProviderRetentionSnapshot>,
+  status?: ProviderSubagentState["status"],
   overrides: Partial<ProviderChildStatusProcess> = {},
 ): ProviderChildStatusProcess => ({
   state: { type: "in-turn" },
   isProcessAlive: true,
-  getProviderRetentionSnapshot: () =>
-    ({
-      retained: false,
-      reasons: [],
-      ...retention,
-    }) as ProviderRetentionSnapshot,
+  getProviderRetentionSnapshot: (): ProviderRetentionSnapshot => ({
+    retained: false,
+    reasons: [],
+    subagents: status && [{ id: "child", status }],
+  }),
   ...overrides,
 });
-const ended = (
-  status: ProviderSubagentState["status"],
-  ms: number,
-): ProviderSubagentState[] => [{ id: "child", status, at: ago(ms) }];
+const terminated = { state: { type: "terminated" } };
 
 describe("providerChildPageStatus", () => {
   const page = (
     transcriptStatus: AgentStatus,
     owner: ProviderChildStatusProcess | undefined,
-    { isExternal = false, recordAge = 60 * 60_000 } = {},
+    recordAgeMs = 60 * 60_000,
   ) =>
     providerChildPageStatus(
       {
         id: "child",
         transcriptStatus,
-        messages: [{ timestamp: ago(recordAge) }, {}],
+        messages: [
+          { timestamp: new Date(NOW - recordAgeMs).toISOString() },
+          {},
+        ],
       },
-      { process: owner, isExternal },
+      owner,
       NOW,
     );
 
-  it("does not leave a child that died mid-turn running", () => {
-    expect(page("running", process({ subagents: [] }))).toBe("interrupted");
-    expect(
-      page("running", process({ subagents: ended("failed", 60_000) })),
-    ).toBe("failed");
-  });
-
-  it("keeps following until the final records reach the file", () => {
-    const owner = process({ subagents: ended("completed", 1_000) });
-    expect(page("running", owner)).toBe("running");
-    expect(page("completed", owner)).toBe("completed");
+  it("takes the live end at once, whatever the transcript suggests", () => {
+    expect(page("running", process("failed"), 0)).toBe("failed");
+    expect(page("running", process("settled"), 0)).toBe("interrupted");
+    expect(page("completed", process("settled"))).toBe("completed");
   });
 
   it("reports a resumed child as running over its finished transcript", () => {
-    expect(page("completed", process({ subagents: ended("running", 0) }))).toBe(
-      "running",
-    );
+    expect(page("completed", process("running"))).toBe("running");
   });
 
-  it("uses the transcript when the owner reports no lifecycle", () => {
-    expect(page("running", process({}))).toBe("running");
-    // The last record of a dead process still lists the work it held.
-    expect(
-      page(
-        "completed",
-        process(
-          { subagents: ended("running", 0) },
-          { state: { type: "terminated" } },
-        ),
-      ),
-    ).toBe("completed");
+  it("trusts an unreported transcript during a live turn", () => {
+    expect(page("running", process())).toBe("running");
+    const idle = process(undefined, { state: { type: "idle" } });
+    expect(page("running", idle)).toBe("interrupted");
+    expect(page("running", idle, 30_000)).toBe("running");
   });
 
-  it("settles an unowned child once its transcript goes quiet", () => {
-    expect(page("running", undefined)).toBe("interrupted");
-    expect(page("running", undefined, { recordAge: 30_000 })).toBe("running");
-    expect(page("running", undefined, { isExternal: true })).toBe("running");
-    expect(page("completed", undefined)).toBe("completed");
+  it("treats a terminated owner like none", () => {
+    // Its last record still lists the work that died with it.
+    for (const owner of [undefined, process("running", terminated)]) {
+      expect(page("running", owner)).toBe("interrupted");
+      expect(page("running", owner, 30_000)).toBe("running");
+      expect(page("completed", owner)).toBe("completed");
+    }
   });
 });
 
 describe("overlayProviderChildStatuses", () => {
   const children = [
-    { id: "child", parentSessionId: "parent", updatedAt: ago(0) },
+    {
+      id: "child",
+      parentSessionId: "parent",
+      updatedAt: new Date(NOW).toISOString(),
+    },
   ];
 
   it("claims nothing without a live owning process", () => {
-    const retention = { subagents: ended("running", 0) };
-    expect(overlayProviderChildStatuses(children, undefined)).toBe(children);
-    expect(
-      overlayProviderChildStatuses(
-        children,
-        process(retention, { isProcessAlive: false }),
-      ),
-    ).toBe(children);
-    expect(
-      overlayProviderChildStatuses(children, process(retention)),
-    ).toMatchObject([{ id: "child", status: "running" }]);
+    for (const owner of [
+      undefined,
+      process("running", { isProcessAlive: false }),
+      process("running", terminated),
+    ])
+      expect(overlayProviderChildStatuses(children, owner)).toBe(children);
   });
 
-  it("tells a reattached worker's empty record from an older worker's", () => {
-    // The host sends snapshots as JSON.
-    const revive = (value: Partial<ProviderRetentionSnapshot>) =>
-      reviveRetention(
-        JSON.parse(JSON.stringify({ retained: false, reasons: [], ...value })),
-      );
-    expect(overlayProviderChildStatuses(children, process(revive({})))).toBe(
-      children,
-    );
+  it("reads the record without starting native reconciliation", () => {
+    const read = vi.fn(process("running").getProviderRetentionSnapshot!);
     expect(
       overlayProviderChildStatuses(
         children,
-        process(revive({ subagents: [] })),
+        process(undefined, { getProviderRetentionSnapshot: read }),
       ),
-    ).toMatchObject([{ settled: true }]);
+    ).toMatchObject([{ status: "running" }]);
+    expect(read.mock.calls).toEqual([[{ reconcile: false }]]);
   });
 });

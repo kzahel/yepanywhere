@@ -41,7 +41,7 @@ const NON_COLLECTION_EVENT_TYPES: ReadonlySet<BusEvent["type"]> = new Set([
   "worker-activity-changed",
   "cache-miss-billing",
   "cache-miss-billing-expected-expiry",
-  // Inbox computes the phase per request, outside the shared walk.
+  // Phases and child states are read per request, outside the shared walk.
   "session-provider-phase-changed",
 ]);
 
@@ -57,6 +57,7 @@ export function busEventChangesSessionCollection(event: BusEvent): boolean {
  */
 export class SessionCollectionGeneration {
   private generation = 1;
+  private liveChanges = 0;
   private readonly unsubscribe: (() => void) | null;
   private observedControlVersion: number | undefined;
   private controlVersionObserved = false;
@@ -69,6 +70,8 @@ export class SessionCollectionGeneration {
       eventBus?.subscribe((event) => {
         if (busEventChangesSessionCollection(event)) {
           this.generation += 1;
+        } else if (event.type === "session-provider-phase-changed") {
+          this.liveChanges += 1;
         }
       }) ?? null;
   }
@@ -86,13 +89,21 @@ export class SessionCollectionGeneration {
   }
 
   /**
+   * The token for a client's rows. It also advances when a provider reported
+   * new work or child states: those overlay a shared walk that still holds.
+   */
+  get clientToken(): number {
+    return this.current + this.liveChanges;
+  }
+
+  /**
    * Whether a client holding `known` still holds the current collection.
    *
    * A non-finite, non-positive, or future value is never a match. A future
    * value means the server restarted and rewound its counter, so the client's
    * token refers to a generation this process never produced.
    */
-  matches(known: number | undefined, captured = this.current): boolean {
+  matches(known: number | undefined, captured = this.clientToken): boolean {
     if (known === undefined || !Number.isInteger(known) || known <= 0) {
       return false;
     }

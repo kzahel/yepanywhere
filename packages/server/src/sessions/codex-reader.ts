@@ -1259,7 +1259,7 @@ export class CodexSessionReader implements ISessionReader {
         purpose: "subagent",
         cache: true,
       });
-    const entries = ownCodexChildEntries(rollout, sessionFile);
+    const entries = ownCodexChildEntries(rollout, agentId);
     if (entries.length === 0) return null;
 
     const metaEntry = entries.find((e) => e.type === "session_meta") as

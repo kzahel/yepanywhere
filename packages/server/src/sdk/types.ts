@@ -202,6 +202,14 @@ export interface ProviderRetentionSnapshot {
   subagents?: ProviderSubagentState[];
 }
 
+/**
+ * Read a provider's retention snapshot. Unless `reconcile` is false, a read
+ * may also check native settlement evidence.
+ */
+export type ProviderRetentionRead = (options?: {
+  reconcile?: boolean;
+}) => ProviderRetentionSnapshot;
+
 export interface ProviderCommandOutput {
   /** Collapsed local-command row label. */
   summary: string;

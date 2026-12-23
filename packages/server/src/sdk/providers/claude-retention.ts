@@ -151,14 +151,12 @@ export class ClaudeProviderRetentionTracker {
   private stopHookTasks = new Map<string, StopHookTask>();
   private sessionCrons: ProviderWorkItem[] = [];
   private readonly foregroundTaskIds = new Set<string>();
-  private readonly childLifecycle: ClaudeChildLifecycle;
+  private readonly childLifecycle = new ClaudeChildLifecycle();
 
   constructor(
     private readonly onChange?: () => void,
     private readonly now: () => Date = () => new Date(),
-  ) {
-    this.childLifecycle = new ClaudeChildLifecycle(now);
-  }
+  ) {}
 
   getSnapshot(): ProviderRetentionSnapshot {
     const reasons: string[] = [];
@@ -283,6 +281,8 @@ export class ClaudeProviderRetentionTracker {
   }
 
   observeMessage(message: SDKMessage): void {
+    // An earlier run's end must not touch the run that replaced it.
+    if (this.childLifecycle.isLate(message)) return;
     // First, so a work change publishes the child's new state with it.
     if (!this.childLifecycle.observe(message)) {
       this.observeWork(message);
@@ -480,7 +480,8 @@ export class ClaudeProviderRetentionTracker {
       if (info) info.isBackgrounded = true;
     }
     if (
-      patch.is_backgrounded === true ||
+      // With levels, the wait stands until the next one lists the task.
+      (patch.is_backgrounded === true && !this.backgroundTaskSnapshotSeen) ||
       (typeof patch.status === "string" &&
         TERMINAL_TASK_STATUSES.has(patch.status))
     ) {

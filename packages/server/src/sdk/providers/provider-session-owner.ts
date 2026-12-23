@@ -64,8 +64,6 @@ interface BufferedEvent {
   sequence: number;
   message: SDKMessage;
   bytes: number;
-  providerActivity: ProviderActivitySnapshot;
-  providerRetention: ProviderRetentionSnapshot;
 }
 
 interface PendingApproval {
@@ -472,8 +470,10 @@ export class ProviderSessionOwner {
         type: "event",
         sequence: event.sequence,
         message: event.message,
-        providerActivity: event.providerActivity,
-        providerRetention: event.providerRetention,
+        // Each event replaces the backend's snapshots, so a replayed one
+        // carries what holds now rather than when it was buffered.
+        providerActivity: this.providerActivity,
+        providerRetention: this.providerRetention,
       });
     }
     for (const approval of this.pendingApprovals.values()) {
@@ -699,8 +699,6 @@ export class ProviderSessionOwner {
       sequence,
       message,
       bytes,
-      providerActivity: this.providerActivity,
-      providerRetention: this.providerRetention,
     };
     this.pruneSupersededSnapshot(message, event);
     this.events.push(event);

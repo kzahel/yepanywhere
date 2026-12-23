@@ -239,7 +239,7 @@ describe("Codex provider child route contract", () => {
       getProviderRetentionSnapshot: () => ({
         retained: false,
         reasons: [],
-        subagents: [{ id: childId, status: "running", at: now }],
+        subagents: [{ id: childId, status: "running" }],
       }),
     };
     expect(await childStatus()).toBe("running");

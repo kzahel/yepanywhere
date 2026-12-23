@@ -34,7 +34,7 @@ import type {
   ProviderActivitySnapshot,
   ProviderCommandResult,
   ProviderLivenessProbeResult,
-  ProviderRetentionSnapshot,
+  ProviderRetentionRead,
   SDKMessage,
   UserMessage,
 } from "../types.js";
@@ -543,7 +543,7 @@ export interface AgentSession {
   /** Passive raw provider/app-server event cadence, when available. */
   getProviderActivity?: () => ProviderActivitySnapshot;
   /** Provider-owned work that should retain an otherwise idle process. */
-  getProviderRetention?: () => ProviderRetentionSnapshot;
+  getProviderRetention?: ProviderRetentionRead;
   /**
    * Reading retention also checks the provider's native settlement evidence
    * and reports a change through `onProviderRetentionChange` (Antigravity).

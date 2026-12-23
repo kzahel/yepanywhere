@@ -1,6 +1,5 @@
 import type { ProviderChildSessionSummary } from "./app-types.js";
 import type { SessionProviderRetentionSnapshot } from "./session-liveness.js";
-import { PROVIDER_WORK_ITEM_LIMIT } from "./session-liveness.js";
 
 /** What a provider-launched child is doing, or how its latest run ended. */
 export type ProviderChildStatus =
@@ -13,26 +12,18 @@ export type ProviderChildStatus =
 export interface ProviderSubagentState {
   /** The provider-native child id, as on `ProviderChildSessionSummary.id`. */
   id: string;
-  status: ProviderChildStatus;
-  /** ISO time YA observed the state. */
-  at: string;
+  /** `settled`: reported to have stopped, without saying how. */
+  status: ProviderChildStatus | "settled";
 }
 
 /** States kept per process. Ended children leave first. */
 export const PROVIDER_SUBAGENT_STATE_LIMIT = 32;
 
-const STATUSES: ReadonlySet<unknown> = new Set<ProviderChildStatus>([
-  "running",
-  "completed",
-  "failed",
-  "interrupted",
-]);
+const STATUSES: ReadonlySet<unknown> = new Set<ProviderSubagentState["status"]>(
+  ["running", "completed", "failed", "interrupted", "settled"],
+);
 
-/**
- * Validate and bound subagent states crossing a process or wire boundary.
- * Returns undefined when the input is not a list, which means the provider
- * (or an older worker) reports no subagent lifecycle.
- */
+/** Validate and bound subagent states crossing a process or wire boundary. */
 export function normalizeProviderSubagentStates(
   value: unknown,
 ): ProviderSubagentState[] | undefined {
@@ -45,11 +36,10 @@ export function normalizeProviderSubagentStates(
       typeof raw?.id !== "string" ||
       !raw.id ||
       raw.id.length > 512 ||
-      !STATUSES.has(raw.status) ||
-      typeof raw.at !== "string"
+      !STATUSES.has(raw.status)
     )
       continue;
-    states.push({ id: raw.id, status: raw.status!, at: raw.at });
+    states.push({ id: raw.id, status: raw.status! });
   }
   return states;
 }
@@ -66,35 +56,26 @@ export type ProviderChildStatusFields = Pick<
 >;
 
 /**
- * A child's status according to its parent's live provider process.
- *
- * - `{ status }`: the provider reported it.
- * - `{ settled: true }`: the provider reports subagent lifecycle and this
- *   child is not running, but how it ended is unknown.
- * - `{}`: no evidence. The process reports no lifecycle (yet), its record is
- *   full, or the child is nested and only its own parent hears about it.
+ * What its parent's live provider process says about a child: the state it
+ * reported, else running while a work item names the child. A child nothing
+ * names is unknown (`{}`), never finished: a record can start late, miss a
+ * frame or drop an entry.
  */
 export function providerChildStatus(
-  child: Pick<ProviderChildSessionSummary, "id" | "spawnDepth">,
+  childId: string,
   evidence: ProviderChildEvidence,
 ): ProviderChildStatusFields {
-  const { subagents, backgroundWork = [], foregroundWaits = [] } = evidence;
   // A reported end precedes the work item's removal, so it wins.
-  const reported = subagents?.find(({ id }) => id === child.id);
-  if (reported) return { status: reported.status };
-  const isChild = (item: { id: string; kind: string }) =>
-    item.kind === "subagent" && item.id === child.id;
-  if (foregroundWaits.some(isChild) || backgroundWork.some(isChild))
-    return { status: "running" };
-  if (
-    !subagents ||
-    subagents.length >= PROVIDER_SUBAGENT_STATE_LIMIT ||
-    backgroundWork.length + foregroundWaits.length >=
-      PROVIDER_WORK_ITEM_LIMIT ||
-    (child.spawnDepth ?? 1) > 1
+  const reported = evidence.subagents?.find(({ id }) => id === childId);
+  if (reported)
+    return reported.status === "settled"
+      ? { settled: true }
+      : { status: reported.status };
+  return [evidence.foregroundWaits, evidence.backgroundWork].some((items) =>
+    items?.some(({ id, kind }) => kind === "subagent" && id === childId),
   )
-    return {};
-  return { settled: true };
+    ? { status: "running" }
+    : {};
 }
 
 /**
@@ -109,7 +90,7 @@ export function withProviderChildStatuses(
   if (!evidence) return children;
   let changed = false;
   const next = children.map((child) => {
-    const live = providerChildStatus(child, evidence);
+    const live = providerChildStatus(child.id, evidence);
     if (child.status === live.status && child.settled === live.settled)
       return child;
     changed = true;

@@ -140,6 +140,19 @@ describe("session provider phase", () => {
     ).toEqual([{ phase: "background", work: [devServer, reminder] }]);
     expect(f.count("process-state-changed")).toBe(beforeRetained + 1);
 
+    // A child's end moves no phase during a turn, but its page needs a wake.
+    const agent = { id: "agent-1", status: "running" as const };
+    const held = {
+      retained: true,
+      reasons: ["bg"],
+      backgroundWork: [devServer],
+    };
+    f.report({ ...held, subagents: [agent] });
+    expect(f.report({ ...held, subagents: [agent] })).toEqual([]);
+    expect(
+      f.report({ ...held, subagents: [{ ...agent, status: "failed" }] }),
+    ).toHaveLength(1);
+
     expect(f.report({})).toEqual([null]);
     expect(f.count("process-state-changed")).toBe(beforeRetained + 2);
     expect(sessionProviderPhaseFromProcess(f.process)).toBeUndefined();

@@ -77,8 +77,7 @@ function serializeProviderRetention(
     ...(snapshot.foregroundWaits?.length
       ? { foregroundWaits: snapshot.foregroundWaits }
       : {}),
-    // An empty list still says that lifecycle is reported.
-    ...(snapshot.subagents ? { subagents: snapshot.subagents } : {}),
+    ...(snapshot.subagents?.length ? { subagents: snapshot.subagents } : {}),
   };
 }
 

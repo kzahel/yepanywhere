@@ -26,7 +26,6 @@ export interface CodexSessionFile {
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
-  historyStartOrdinal?: number;
 }
 
 export function isNewerCodexSessionFile(

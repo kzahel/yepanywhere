@@ -20,8 +20,7 @@ export const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
 
 /**
  * Raise when `childDisplayMetadata` reads more of a child's header, so
- * indexed headers are read again once: 3 added the agent path and the start
- * of the child's own history.
+ * indexed headers are read again once: 3 added the agent path.
  */
 const CHILD_METADATA_VERSION = 3;
 
@@ -37,7 +36,6 @@ export interface CodexRolloutDiscoveryMetadata {
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
-  historyStartOrdinal?: number;
 }
 
 export interface CodexDiscoveredSession {
@@ -55,7 +53,6 @@ export interface CodexDiscoveredSession {
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
-  historyStartOrdinal?: number;
 }
 
 export interface CodexRolloutDiscoveryStats {
@@ -279,7 +276,6 @@ export async function readCodexSessionFile(
       agentNickname: session.agentNickname,
       agentRole: session.agentRole,
       spawnDepth: session.spawnDepth,
-      historyStartOrdinal: session.historyStartOrdinal,
     };
   } catch {
     return null;
@@ -393,7 +389,6 @@ function toDiscoveredSession(
     agentNickname: metadata.agentNickname,
     agentRole: metadata.agentRole,
     spawnDepth: metadata.spawnDepth,
-    historyStartOrdinal: metadata.historyStartOrdinal,
   };
 }
 
@@ -444,7 +439,6 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     spawn?.agent_role ??
     spawn?.agent_type;
   const depth = spawn?.depth;
-  const historyStart = meta.subagent_history_start_ordinal;
   return {
     ...(typeof path === "string" ? { agentPath: path.slice(0, 1024) } : {}),
     ...(typeof nickname === "string"
@@ -453,11 +447,6 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     ...(typeof role === "string" ? { agentRole: role.slice(0, 256) } : {}),
     ...(typeof depth === "number" && Number.isSafeInteger(depth) && depth >= 0
       ? { spawnDepth: depth }
-      : {}),
-    ...(typeof historyStart === "number" &&
-    Number.isSafeInteger(historyStart) &&
-    historyStart >= 0
-      ? { historyStartOrdinal: historyStart }
       : {}),
   };
 }

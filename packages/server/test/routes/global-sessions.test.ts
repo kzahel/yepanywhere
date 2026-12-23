@@ -460,6 +460,67 @@ describe("Global Sessions Routes", () => {
       expect(vi.mocked(mockScanner.listProjects).mock.calls).toHaveLength(1);
     });
 
+    it("shows a child's current state over a shared walk", async () => {
+      const eventBus = new EventBus();
+      setUpOneSession(eventBus);
+      let status: "running" | "completed" = "running";
+      const read = vi.fn(() => ({
+        retained: false,
+        reasons: [],
+        subagents: [{ id: "agent-1", status }],
+      }));
+      const routes = createGlobalSessionsRoutes(
+        getDeps({
+          eventBus,
+          readerFactory: (project) => ({
+            ...mockReaderFactory(project),
+            listProviderChildSessions: async () => [
+              {
+                id: "agent-1",
+                parentSessionId: "sess1",
+                updatedAt: minutesAgo(1),
+              },
+            ],
+          }),
+          supervisor: {
+            getProcessForSession: () => ({
+              id: "process-1",
+              state: { type: "in-turn" },
+              permissionMode: "default",
+              modeVersion: 1,
+              getPendingInputRequest: () => null,
+              getProviderRetentionSnapshot: read,
+            }),
+          } as unknown as Supervisor,
+        }),
+      );
+      const childStatus = (read: GlobalSessionsResponse) =>
+        read.sessions[0]?.providerChildren?.[0]?.status;
+
+      const first = await readCollection(routes);
+      expect(childStatus(first)).toBe("running");
+      status = "completed";
+      expect(childStatus(await readCollection(routes))).toBe("completed");
+
+      // A client that holds the earlier rows is told they changed.
+      eventBus.emit({
+        type: "session-provider-phase-changed",
+        sessionId: "sess1",
+        projectId: "proj1" as UrlProjectId,
+        providerPhase: null,
+        timestamp: new Date().toISOString(),
+      });
+      const known = `?knownGeneration=${first.generation}`;
+      const second = await readCollection(routes, known);
+      expect(second.unchanged).toBeUndefined();
+      expect(childStatus(second)).toBe("completed");
+      expect(vi.mocked(mockScanner.listProjects).mock.calls).toHaveLength(1);
+      // Listing rows must not start native reconciliation.
+      expect(read.mock.calls).not.toHaveLength(0);
+      for (const call of read.mock.calls)
+        expect(call).toEqual([{ reconcile: false }]);
+    });
+
     it("re-walks a herd that arrives after the collection changed", async () => {
       const eventBus = new EventBus();
       const routes = setUpOneSession(eventBus);
