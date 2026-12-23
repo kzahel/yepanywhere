@@ -146,6 +146,11 @@ it("reads saved/failed sessions through authorized APIs without a native project
         pendingInputRequest: null,
       });
       expect(saved.body.transcriptSnapshotUpdatedAt).toBe("");
+      expect(saved.body).not.toHaveProperty("view");
+      expect((await read(alice, "?view=conversation")).body).toEqual({
+        ...saved.body,
+        view: "conversation",
+      });
       expect(
         (await read(alice, "/metadata")).body.session.routerBinding,
       ).toEqual(routerBinding);

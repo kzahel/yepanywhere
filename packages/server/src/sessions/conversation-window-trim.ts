@@ -162,8 +162,10 @@ function collectFilenameSeeds(
  */
 export function trimConversationWindow(
   window: readonly Message[],
+  /** Collected from the window as its complete response would render it. */
+  collectedCitations?: CitationRenderOptions,
 ): TrimmedConversationWindow {
-  const citations = citationOptionsForMessages(window);
+  const citations = citationOptionsForMessages(window, collectedCitations);
   const trimmed = trimConversationBodies(window, {
     keepNewestMs: LIVE_EDGE_MS,
     hasPendingMedia: (message) =>
@@ -190,7 +192,8 @@ export function trimConversationWindow(
     messages,
     citations,
     hiddenBlocks,
-    filenameSeeds: collectFilenameSeeds(window, hiddenBlocks),
+    filenameSeeds:
+      hiddenBlocks.size > 0 ? collectFilenameSeeds(window, hiddenBlocks) : [],
   };
 }
 

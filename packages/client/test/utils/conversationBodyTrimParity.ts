@@ -2,7 +2,6 @@ import { expect } from "vitest";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type {
-  ConversationRecentActivity,
   RenderItem,
   ToolCallItem,
 } from "@yep-anywhere/shared/transcript/items";
@@ -18,7 +17,12 @@ import {
   buildSessionDetailRenderItems,
   getDisplayRenderItems,
 } from "../../src/lib/sessionDetail/renderItems";
-import { sessionToolUrls } from "../../src/lib/sessionVhostApps";
+import {
+  type SessionAppConfig,
+  sessionToolUrls,
+  sessionVhostApp,
+  unmappedLoopbackPorts,
+} from "../../src/lib/sessionVhostApps";
 import type { Message } from "../../src/types";
 
 /**
@@ -61,14 +65,6 @@ function sources(item: RenderItem) {
   ]);
 }
 
-/** An activity preview is one clipped line, so only its start is on screen. */
-function shownActivities(activities?: readonly ConversationRecentActivity[]) {
-  return activities?.map(({ preview, ...activity }) => ({
-    ...activity,
-    preview: preview?.slice(0, 300),
-  }));
-}
-
 /** Everything a row shows. A revealed activity row reloads its own body. */
 function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   if (revealed.has(item.id)) {
@@ -85,12 +81,6 @@ function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   }
   return {
     ...item,
-    ...(item.type === "conversation_activity"
-      ? {
-          recentActivities: shownActivities(item.recentActivities),
-          tooltipActivities: shownActivities(item.tooltipActivities),
-        }
-      : {}),
     sourceMessages: sources(item),
   };
 }
@@ -153,7 +143,7 @@ export function conversationViews(messages: Message[], provider: string) {
           ? [
               {
                 id: item.id,
-                activities: shownActivities(row.tooltipActivities),
+                activities: row.tooltipActivities,
               },
             ]
           : [],
@@ -170,6 +160,32 @@ export function toolCall(items: readonly RenderItem[], id: string) {
   );
   if (!item) throw new Error(`No tool call ${id}`);
   return item;
+}
+
+/** The links `SessionAppLinks` shows when every port is a session app. */
+export function shownAppLinks(
+  message: Message,
+): [url: string, label: string][] {
+  const urls = sessionToolUrls(message);
+  const links = new Map<string, string>();
+  for (const raw of urls) {
+    const app = sessionVhostApp(
+      raw,
+      {
+        vhostPublicRoot: "apps.example.org",
+        sessionApps: Object.fromEntries(
+          unmappedLoopbackPorts(urls, undefined).map((port) => [
+            port,
+            { name: `app-${port}`, accessToken: "token" },
+          ]),
+        ),
+      } as SessionAppConfig,
+      "https://ya.example.org/",
+      "public",
+    );
+    if (app) links.set(app.url, app.label);
+  }
+  return [...links];
 }
 
 /** Trim a normalized window and require the same Conversation View from it. */
@@ -197,10 +213,11 @@ export async function expectSameConversationView<T extends object>(
   ]);
   // App links appear under a summary whose activity is still folded.
   reduced.forEach((message, index) => {
-    const links = sessionToolUrls(full[index] as Message);
-    expect(sessionToolUrls(message)).toEqual(
-      isBodyTrimmed(message) ? [...new Set(links)] : links,
+    const complete = full[index] as Message;
+    expect(new Set(sessionToolUrls(message))).toEqual(
+      new Set(sessionToolUrls(complete)),
     );
+    expect(shownAppLinks(message)).toEqual(shownAppLinks(complete));
   });
   const expected = conversationViews(full, provider);
   const actual = conversationViews(reduced, provider);

@@ -52,7 +52,7 @@ export function toolCall(callId: string, second = 0): Message {
           type: "tool_use",
           id: callId,
           name: "Bash",
-          input: { command: `run ${longText(callId)}` },
+          input: { command: `make && run ${longText(callId)}` },
         },
       ],
     },

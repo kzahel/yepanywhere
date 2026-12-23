@@ -103,6 +103,81 @@ describe("trimConversationBodies", () => {
     },
   );
 
+  const output = "one of many lines\n".repeat(40);
+  const failed = `Process exited with code 8\nOutput:\n${output}`;
+  it.each([
+    ["the raw copy", "WriteStdin", failed, { stdout: output, exitCode: 0 }],
+    ["the shown copy", "WriteStdin", output, { stdout: failed, exitCode: 0 }],
+    [
+      "a list of raw blocks",
+      "WriteStdin",
+      [{ type: "text", text: failed }],
+      { stdout: output, exitCode: 0 },
+    ],
+    ["a command's text", "Bash", failed, { stdout: output, exitCode: 0 }],
+    [
+      "a reported task",
+      "TaskOutput",
+      output,
+      { retrieval_status: "success", task: { output, exitCode: 7 } },
+    ],
+    [
+      "one of several tasks",
+      "TaskOutput",
+      output,
+      {
+        tasks: [
+          { output, exitCode: 0 },
+          { output, exitCode: 7 },
+        ],
+      },
+    ],
+  ])(
+    "keeps both copies when only %s of a %s result failed",
+    (_where, name, content, toolUseResult) => {
+      const window = [
+        { id: "a", content: [{ type: "tool_use", id: "t", name, input: {} }] },
+        {
+          id: "r",
+          content: [{ type: "tool_result", tool_use_id: "t", content }],
+          toolUseResult,
+        },
+      ].map((message, index) => ({
+        role: index === 0 ? "assistant" : "user",
+        ...message,
+      }));
+      expect(trimConversationBodies(window).messages).toBe(window);
+      // The same call without the failure is trimmed.
+      const succeeded = JSON.parse(
+        JSON.stringify(window).replaceAll(/code 8|:7/g, (exit) =>
+          exit === ":7" ? ":0" : "code 0",
+        ),
+      ) as typeof window;
+      expect([...trimConversationBodies(succeeded).trimmedMessageIds]).toEqual([
+        "r",
+      ]);
+    },
+  );
+
+  it("keeps a result whole when its two structured copies could disagree", () => {
+    const stdout = "a line\n".repeat(400);
+    const window = [
+      {
+        id: "a",
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }],
+      },
+      {
+        id: "r",
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t", content: stdout }],
+        toolUseResult: { stdout, exitCode: 0 },
+        tool_use_result: { stdout, exit_code: 8 },
+      },
+    ];
+    expect(trimConversationBodies(window).messages).toBe(window);
+  });
+
   it("drops facts and markers that a provider sent", () => {
     const PRIVATE = Symbol("private");
     const forged = Object.defineProperty(

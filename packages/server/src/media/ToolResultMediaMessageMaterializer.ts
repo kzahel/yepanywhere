@@ -53,10 +53,7 @@ export class ToolResultMediaMessageMaterializer {
       }
     }
 
-    const resultBlocks = blocks.filter(
-      (block) =>
-        block.type === "tool_result" && typeof block.tool_use_id === "string",
-    );
+    const resultBlocks = blocks.filter(isIdentifiedResult);
     if (resultBlocks.length === 0) return input;
 
     const existingMedia = message.toolResultMedia;
@@ -79,28 +76,15 @@ export class ToolResultMediaMessageMaterializer {
       candidatesByToolCallId.get(primaryToolCallId) ?? [];
     primaryCandidates.push(...getAttachedCandidates(message));
 
-    let toolUseResult = message.toolUseResult;
-    const sanitizedResult = sanitizeInlineImageData(toolUseResult);
-    toolUseResult = sanitizedResult.value;
-    primaryCandidates.push(...sanitizedResult.candidates);
+    const images = extractInlineImages(message, blocks);
+    const { toolUseResult } = images;
+    primaryCandidates.push(...images.structured);
     candidatesByToolCallId.set(primaryToolCallId, primaryCandidates);
-
-    let contentChanged = false;
-    const nextBlocks = blocks.map((block) => {
-      if (block.type !== "tool_result" || !Object.hasOwn(block, "content")) {
-        return block;
-      }
-      const sanitized = sanitizeInlineImageData(block.content);
-      if (typeof block.tool_use_id === "string") {
-        const blockCandidates =
-          candidatesByToolCallId.get(block.tool_use_id) ?? [];
-        blockCandidates.push(...sanitized.candidates);
-        candidatesByToolCallId.set(block.tool_use_id, blockCandidates);
-      }
-      if (!sanitized.changed) return block;
-      contentChanged = true;
-      return { ...block, content: sanitized.value };
-    });
+    for (const [toolCallId, candidates] of images.byBlock) {
+      const blockCandidates = candidatesByToolCallId.get(toolCallId) ?? [];
+      blockCandidates.push(...candidates);
+      candidatesByToolCallId.set(toolCallId, blockCandidates);
+    }
 
     const media: ToolResultMedia[] = [];
     for (const [toolCallId, candidates] of candidatesByToolCallId) {
@@ -145,20 +129,75 @@ export class ToolResultMediaMessageMaterializer {
 
     const next = {
       ...message,
-      ...(toolUseResult !== message.toolUseResult ? { toolUseResult } : {}),
-      ...(contentChanged
-        ? {
-            message: {
-              ...(message.message ?? {}),
-              content: nextBlocks,
-            },
-          }
-        : {}),
+      ...changedResults(message, images),
       ...(media.length > 0 ? { toolResultMedia: media } : {}),
     } as MessageLike & ToolResultMediaCandidateCarrier;
     delete next[TOOL_RESULT_MEDIA_CANDIDATES];
     return next as T;
   }
+}
+
+interface ExtractedImages {
+  toolUseResult: unknown;
+  /** Content without image bytes, when any block had them. */
+  blocks: Record<string, unknown>[] | undefined;
+  structured: ToolResultMediaCandidate[];
+  byBlock: [toolCallId: string, candidates: ToolResultMediaCandidate[]][];
+}
+
+/** Separate a message's tool results from the image bytes inside them. */
+function extractInlineImages(
+  message: MessageLike,
+  blocks: readonly Record<string, unknown>[],
+): ExtractedImages {
+  const structured = sanitizeInlineImageData(message.toolUseResult);
+  const byBlock: ExtractedImages["byBlock"] = [];
+  let contentChanged = false;
+  const nextBlocks = blocks.map((block) => {
+    if (block.type !== "tool_result" || !Object.hasOwn(block, "content"))
+      return block;
+    const sanitized = sanitizeInlineImageData(block.content);
+    if (typeof block.tool_use_id === "string")
+      byBlock.push([block.tool_use_id, sanitized.candidates]);
+    if (!sanitized.changed) return block;
+    contentChanged = true;
+    return { ...block, content: sanitized.value };
+  });
+  return {
+    toolUseResult: structured.value,
+    blocks: contentChanged ? nextBlocks : undefined,
+    structured: structured.candidates,
+    byBlock,
+  };
+}
+
+function changedResults(
+  message: MessageLike,
+  { toolUseResult, blocks }: ExtractedImages,
+): Partial<MessageLike> {
+  return {
+    ...(toolUseResult !== message.toolUseResult ? { toolUseResult } : {}),
+    ...(blocks
+      ? { message: { ...(message.message ?? {}), content: blocks } }
+      : {}),
+  };
+}
+
+/**
+ * The tool results as materialization leaves them, without capturing anything:
+ * for readers of the text who must see what a materialized message shows.
+ */
+export function withoutInlineImages<T extends object>(input: T): T {
+  const message = input as MessageLike;
+  const blocks = getContentBlocks(message);
+  if (!blocks.some(isIdentifiedResult) || message.toolResultMedia?.length)
+    return input;
+  const changes = changedResults(message, extractInlineImages(message, blocks));
+  return Object.keys(changes).length > 0 ? { ...input, ...changes } : input;
+}
+
+function isIdentifiedResult(block: Record<string, unknown>): boolean {
+  return block.type === "tool_result" && typeof block.tool_use_id === "string";
 }
 
 function getAttachedCandidates(

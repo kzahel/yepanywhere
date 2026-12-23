@@ -124,7 +124,8 @@ describe("Codex calls whose live and saved IDs differ", () => {
   };
 
   it("reconciles every call a stream can replay as complete windows do", async () => {
-    const long = (end: string) => `cat ${longText("shared")} ${longText(end)}`;
+    const long = (end: string) =>
+      `make && cat ${longText("shared")} ${longText(end)}`;
     const saved = [
       ...command("call_old", long("old"), "old", 1, 2),
       later,

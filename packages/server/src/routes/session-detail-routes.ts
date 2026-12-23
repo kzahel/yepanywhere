@@ -426,6 +426,7 @@ export function registerSessionDetailRoute(
           ...saved,
           messages: [],
           transcriptSnapshotUpdatedAt: "",
+          ...(trimmedView ? { view: trimmedView } : {}),
         });
     }
     const project = routing.workingProject;
@@ -797,6 +798,7 @@ export function registerSessionDetailRoute(
             ...saved,
             messages: [],
             transcriptSnapshotUpdatedAt: "",
+            ...(trimmedView ? { view: trimmedView } : {}),
           });
       }
       const canonicalProjectId = resolvedIdentity

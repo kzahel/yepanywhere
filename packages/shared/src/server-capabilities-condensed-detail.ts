@@ -26,6 +26,7 @@ export const condensedSessionDetail = {
       "messages",
       "messages[]._bodyTrimmed",
       "missingIds",
+      "searchLimitReached",
     ],
   },
   lifecycle: {

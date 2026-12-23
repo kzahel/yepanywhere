@@ -25,6 +25,7 @@ import {
   body,
   bodyTags,
   expectSameConversationView,
+  shownAppLinks,
   toolCall,
 } from "./utils/conversationBodyTrimParity";
 
@@ -389,7 +390,7 @@ describe("conversation body trimming", () => {
         status: "completed",
       },
       output("event", body("event-failure")),
-      start("long", `echo ${"long ".repeat(800)}<<long-command>>`),
+      start("long", `make && echo ${"long ".repeat(800)}<<long-command>>`),
       output("long", exited(0, "long-output")),
       {
         type: "custom_tool_call",
@@ -571,6 +572,45 @@ describe("conversation body trimming", () => {
         "detached-chunk",
       ].sort(),
     );
+  });
+
+  it("keeps a running script whole when its result is plain text", async () => {
+    const script = (id: string, cell: number) => [
+      {
+        type: "custom_tool_call",
+        call_id: id,
+        name: "exec",
+        input:
+          'const r = await Promise.all([tools.exec_command({"cmd":"pnpm lint"}), tools.exec_command({"cmd":"pnpm typecheck"})]); text(r.length);',
+      },
+      {
+        type: "custom_tool_call_output",
+        call_id: id,
+        output: `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n${body(id)}`,
+      },
+    ];
+    const window = readCodex([
+      { type: "user_message", message: "Check it", client_id: "u1" },
+      ...script("running", 12),
+      ...script("ended", 13),
+      {
+        type: "function_call",
+        name: "wait",
+        call_id: "wait",
+        arguments: JSON.stringify({ cell_id: "13" }),
+      },
+      {
+        type: "function_call_output",
+        call_id: "wait",
+        output: `Process exited with code 0\nOutput:\n${body("wait")}`,
+      },
+    ]);
+    const { messages, full } = await expectSameConversationView(
+      window,
+      "codex",
+    );
+    expect(toolCall(full.items, "running").toolName).toBe("Exec");
+    expect(bodyTags(messages)).toEqual(["running"]);
   });
 
   it("never takes a provider's own fields for trim facts", async () => {
@@ -989,6 +1029,31 @@ describe("conversation body trimming", () => {
     ]);
   });
 
+  it("names an app by its last announced address, in its first place", async () => {
+    const other = "http://localhost:3002/";
+    const [name, address] = [
+      "http://localhost:3001/",
+      "http://127.0.0.1:3001/",
+    ];
+    const window = await readClaude([
+      user("Serve it"),
+      ...call(
+        "serve",
+        "Bash",
+        { command: "pnpm dev" },
+        [name, other, address, name, name, body("log"), name].join("\n"),
+      ),
+    ]);
+    const { messages } = await expectSameConversationView(window, "claude");
+    expect(bodyTags(messages)).toEqual([]);
+    const trimmed = messages.at(-1) as Message;
+    expect(sessionToolUrls(trimmed)).toEqual([name, other, address, name]);
+    expect(shownAppLinks(trimmed).map(([, label]) => label)).toEqual([
+      "localhost:3001",
+      "localhost:3002",
+    ]);
+  });
+
   it("keeps whole whatever is not known to have finished before the live edge", () => {
     const row = (
       uuid: string,
@@ -1006,7 +1071,7 @@ describe("conversation body trimming", () => {
       row(
         `${id}-use`,
         started,
-        use(id, "Bash", { command: `run ${body(id)}` }),
+        use(id, "Bash", { command: `make && run ${body(id)}` }),
       ),
       row(`${id}-result`, finished, result(id, body(`${id}-out`))),
     ];

@@ -166,9 +166,20 @@ Provider-reader cache objects are never mutated.
 `POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate`
 
 - Request `{ messageIds: string[] }`, at most 500 IDs. Response
-  `{ messages, missingIds }`, with messages equal to their full-window form.
+  `{ messages, missingIds }`, with messages equal to their form in the full
+  response for the page they are on.
+- The reader fills only the omitted blocks. Visible blocks it already shows, and
+  their HTML, stay as they are: a citation can resolve differently on another
+  page than in the reader's window. The request carries no window context.
 - A read, authorized exactly like session detail. It changes no session state.
 - `missingIds` reports messages that no longer exist, such as after a rewind.
+  With `searchLimitReached: true` the search ended early instead, and they may
+  still exist. Either way the client reloads the window in full, once.
+- Two searches run at a time per server and 16 wait; a further request gets
+  `429` and offers retry. Each request is limited in pages, rows and copied text,
+  and stops when its client leaves. The
+  [topic](../../topics/conversation-view.md#what-the-server-sends) has the exact
+  limits and what the client does for each answer.
 
 ## Client behavior
 
@@ -265,20 +276,32 @@ rules match session detail, and rewound IDs are reported missing.
 Session detail and hydration share one reader, one window cut and one response
 projection (`routes/session-detail-source.ts`, `session-detail-window.ts`,
 `session-detail-projection.ts`), so a hydrated message is built by the code that
-builds the full one. Two points differ from the plan above:
+builds the full one. Three points differ from the plan above:
 
 - **Bodies are skipped per block, not per message.** One message can hold a
   trimmed call beside a failed one or prose, which must still be rendered.
 - **Bare filenames needed a small lookup** instead of none, as described under
-  [What is trimmed](#what-is-trimmed).
+  [What is trimmed](#what-is-trimmed). It covers one page. A path that only an
+  older page's omitted output names links a newer page's filename once the older
+  message is hydrated
+  ([accepted gap](../../gaps/project-path-basename-alias-pagination-seam.md)).
+- **Hydration uses the context of the page, not of the reader's window,** so its
+  prose is not authoritative. Step 3 must merge omitted blocks only.
 
 On a synthetic 3,280-message window with 25 MB of command output, stored twice
 as providers do, reading citations and filenames added about 10 ms to the
-trimmer, and about 70 ms when every output line was a file path.
+trimmer, and about 70 ms when every output line was a file path. Reading
+citations without inline image bytes added about 15 ms more.
 
-Left for step 5: hydrating very old messages reads every newer page first, one
-after another. Measure it before deciding whether the client should send a page
-hint.
+An independent review on 2026-12-23 moved the limits on concurrent hydration
+work from step 5 into this step. Default responses were compared once with the
+commit before this step: 48 session-detail responses from Claude, Codex,
+Antigravity, Pi and a live process, including older pages, catch-ups, full
+history and share reads, had the same status, headers and bytes apart from
+timing values.
+
+Left for step 5: hydrating old messages reads every newer page first, one after
+another. Measure it before deciding whether the client should send a page hint.
 
 ### 3 - Client loading, merging and hydration state
 

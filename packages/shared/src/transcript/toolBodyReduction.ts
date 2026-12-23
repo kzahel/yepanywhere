@@ -27,8 +27,8 @@ import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 const MAX_KEPT_TEXT = 200;
 /** Labels that bound a command or typed input keep far less than this. */
 const MAX_COMMAND_TEXT = 1000;
-/** Activity names are one clipped line, so only their start must match. */
-const COMMAND_PREVIEW_CHARS = 300;
+/** Tooltips quote less than this of a command. */
+const COMMAND_TOOLTIP_CHARS = 300;
 /** Fields a result with no known labels may keep before it is emptied. */
 const MAX_UNKNOWN_TOOL_CHARS = 2000;
 /** Below this, a body is not worth a hydration request. */
@@ -197,13 +197,13 @@ function reduceCommand(command: string): string {
   const full = getDisplayBashCommandFromInput({ command });
   const cut = getDisplayBashCommandFromInput({ command: reduced });
   if (
-    full.slice(0, COMMAND_PREVIEW_CHARS) !== cut.slice(0, COMMAND_PREVIEW_CHARS)
+    full.slice(0, COMMAND_TOOLTIP_CHARS) !== cut.slice(0, COMMAND_TOOLTIP_CHARS)
   )
     return command;
-  // Paths are shown by their names, so a cut path would name another file and
-  // several long ones can bring the cut within the preview.
-  return compactCommandActivityPreview(full).slice(0, COMMAND_PREVIEW_CHARS) ===
-    compactCommandActivityPreview(cut).slice(0, COMMAND_PREVIEW_CHARS)
+  // A row clips its preview by width alone, so all of it must match. It ends
+  // with the command's first real step; later steps and their output can go.
+  return compactCommandActivityPreview(full) ===
+    compactCommandActivityPreview(cut)
     ? reduced
     : command;
 }
@@ -288,40 +288,86 @@ export function shellPollReadings(
   };
 }
 
+/** The result itself and every task it reports on. */
+function resultReports(structured: unknown): Record<string, unknown>[] {
+  const record = asRecord(structured);
+  const tasks: unknown[] = Array.isArray(record?.tasks) ? record.tasks : [];
+  return [record, record?.task, ...tasks].filter(isRecord);
+}
+
+function textReportsNonzeroExit(value: unknown): boolean {
+  const parts =
+    decodeCodeModeOutput(value)?.parts ??
+    (typeof value === "string" ? [{ kind: "text" as const, text: value }] : []);
+  return parts.some((part) =>
+    part.kind === "command-output"
+      ? !!part.exitCode
+      : !!parseShellToolOutput(part.text, { bareExitCodeIsEnvelope: true })
+          .exitCode,
+  );
+}
+
+/**
+ * Whether any copy of the result, or any task it reports on, has a nonzero
+ * exit. A zero elsewhere proves nothing: the copies can disagree.
+ */
+function reportsNonzeroExit(
+  structured: unknown,
+  content: ContentBlock["content"],
+): boolean {
+  const reports = resultReports(structured);
+  return (
+    reports.some((report) =>
+      [
+        getCommandResultMeta(report).exitCode,
+        report.exitCode,
+        report.exit_code,
+      ].some((code) => typeof code === "number" && code !== 0),
+    ) ||
+    [
+      ...new Set([
+        content,
+        structured,
+        ...reports.flatMap(({ stdout, content: text, output }) => [
+          stdout,
+          text,
+          output,
+        ]),
+      ]),
+    ].some(textReportsNonzeroExit)
+  );
+}
+
 /** Failure a provider reports only inside the result, not as `is_error`. */
 export function toolResultReportsFailure(
-  item: ToolCallItem,
-  poll?: ShellPollReadings,
+  structuredCopies: readonly unknown[],
+  content: ContentBlock["content"],
 ): boolean {
-  const { content = "", structured } = item.toolResult ?? {};
-  const record = asRecord(structured);
-  if (record) {
-    if (record.interrupted === true || record.success === false) return true;
-    const statuses = [record.status, asRecord(record.task)?.status];
-    if (
-      statuses.some(
-        (status) =>
-          status === "failed" || status === "error" || status === "timeout",
-      )
-    )
-      return true;
-  }
-  const { exitCode } = getCommandResultMeta(structured);
-  if (exitCode !== undefined) return exitCode !== 0;
-  if (poll)
-    return [poll.shown, poll.content].some(
-      (reading) =>
-        !!reading && (reading.failedExitCodes.length > 0 || !!reading.exitCode),
-    );
-  const canonical = canonicalizeToolName(item.toolName);
-  if (canonical === "Exec")
-    return !!decodeCodeModeOutput(structured ?? content)?.parts.some(
-      (part) => part.kind === "command-output" && !!part.exitCode,
-    );
-  if (canonical !== "Bash") return false;
-  return [structured, content].some(
-    (text) => typeof text === "string" && !!parseShellToolOutput(text).exitCode,
+  return structuredCopies.some(
+    (structured) =>
+      resultReports(structured).some(
+        ({ interrupted, success, status }) =>
+          interrupted === true ||
+          success === false ||
+          status === "failed" ||
+          status === "error" ||
+          status === "timeout",
+      ) || reportsNonzeroExit(structured, content),
   );
+}
+
+/**
+ * Each distinct URL where it first and last appears. Spellings of one app share
+ * a link, which takes its place from the first and its label from the last.
+ */
+function firstAndLast(urls: readonly string[]): string[] {
+  const last = new Map(urls.map((url, index) => [url, index]));
+  const seen = new Set<string>();
+  return urls.filter((url, index) => {
+    const isFirst = !seen.has(url);
+    seen.add(url);
+    return isFirst || last.get(url) === index;
+  });
 }
 
 export interface ReducedToolResult {
@@ -374,7 +420,7 @@ export function reduceToolResult(
       );
   }
 
-  const appUrls = [...new Set(localAppUrls(block.content))];
+  const appUrls = firstAndLast(localAppUrls(block.content));
   if (appUrls.length > 0) facts.appUrls = appUrls;
 
   const counted = new Set(fields?.counted);

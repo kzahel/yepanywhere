@@ -16,6 +16,7 @@ import {
   pruneTaskListSnapshotsToLatest,
 } from "../augments/task-list-augments.js";
 import { interruptionText } from "../codex/turn-interruption.js";
+import { withoutInlineImages } from "../media/ToolResultMediaMessageMaterializer.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { SDKMessage } from "../sdk/types.js";
@@ -52,6 +53,8 @@ export interface SessionDetailProjectionContext {
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>;
   augmentDelayMs?: number;
+  /** Aborted when named messages are no longer wanted; the work then throws. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -73,12 +76,15 @@ export interface ProjectedSessionMessages {
   trim?: { durationMs: number; trimmedMessages: number };
 }
 
-function trimForConversation(window: readonly Message[]): {
+function trimForConversation(
+  window: readonly Message[],
+  citations: () => CitationRenderOptions,
+): {
   window: TrimmedConversationWindow;
   trim: NonNullable<ProjectedSessionMessages["trim"]>;
 } {
   const startMs = performance.now();
-  const trimmed = trimConversationWindow(window);
+  const trimmed = trimConversationWindow(window, citations());
   return {
     window: trimmed,
     trim: {
@@ -105,6 +111,7 @@ async function augmentForReader(
   const { trimmed } = source;
   const pathIndex = await tryClaimProjectPathIndex(context.projectPath);
   try {
+    context.signal?.throwIfAborted();
     const visible = trimmed
       ? withoutHiddenBlocks(messages, trimmed.hiddenBlocks)
       : messages;
@@ -149,6 +156,20 @@ function mediaMaterializer(context: SessionDetailProjectionContext) {
       });
 }
 
+/**
+ * What the window cites, read from the text its complete response renders. The
+ * scan is bounded per message, so where images are captured their bytes must be
+ * gone first or they use up the bound.
+ */
+function windowCitations(
+  window: readonly Message[],
+  imagesCaptured: boolean,
+): CitationRenderOptions {
+  return citationOptionsForMessages(
+    imagesCaptured ? window.map(withoutInlineImages) : window,
+  );
+}
+
 /** The result handles name the file of the call, which another row may hold. */
 function callsOnly(message: Message): Message | undefined {
   const calls = getMessageContent(
@@ -179,6 +200,7 @@ async function projectNamedMessages(
     source === "durable" ? mediaMaterializer(context) : undefined;
   const picked: Message[] = [];
   for (const [index, message] of page.entries()) {
+    context.signal?.throwIfAborted();
     if (selected.has(index)) {
       picked.push((await materializer?.materializeMessage(message)) ?? message);
       continue;
@@ -186,6 +208,7 @@ async function projectNamedMessages(
     const calls = materializer && callsOnly(message);
     if (calls) await materializer.materializeMessage(calls);
   }
+  context.signal?.throwIfAborted();
   const detached = detachSessionMessageProjection(picked);
   projectDeliveredTurnSenders(detached, context.turnSenders);
   if (source === "durable" && isClaudeSdkProviderName(context.provider))
@@ -194,7 +217,7 @@ async function projectNamedMessages(
       latestTaskListSnapshotToolUseId([...page]),
     );
   await augmentForReader(detached, context, {
-    citations: citationOptionsForMessages(page),
+    citations: windowCitations(page, materializer !== undefined),
   });
   const projected = [...page];
   positions.forEach((position, index) => {
@@ -225,14 +248,18 @@ export async function projectDurableSessionMessages(
         "durable",
       ),
     };
+  const materializer = mediaMaterializer(context);
   const trimmed =
-    selection === "conversation" ? trimForConversation(window) : undefined;
+    selection === "conversation"
+      ? trimForConversation(window, () =>
+          windowCitations(window, materializer !== undefined),
+        )
+      : undefined;
   let messages = trimmed?.window.messages ?? (window as Message[]);
   // Normalization carries sanitized inline image bytes as private symbol
   // metadata. Consume those candidates before generic response detachment,
   // which intentionally retains only serializable fields. The materializer
   // is copy-on-write and does not mutate provider-reader cache objects.
-  const materializer = mediaMaterializer(context);
   if (materializer) messages = await materializer.materializeMessages(messages);
   messages = detachSessionMessageProjection(messages);
   projectDeliveredTurnSenders(messages, context.turnSenders);

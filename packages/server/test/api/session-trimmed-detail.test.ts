@@ -3,13 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MessageHydration } from "../../../client/src/lib/sessionDetail/messageHydration.js";
 import { applyRecentProjectPathLinks } from "../../../client/src/lib/recentProjectPathLinks.js";
 import { conversationViews } from "../../../client/test/utils/conversationBodyTrimParity.js";
 import type { AppResult } from "../../src/app.js";
 import { highlightWorker } from "../../src/highlighting/highlight-worker-host.js";
+import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
+import {
+  drainServerRequests,
+  fenceServerWritesForRestart,
+} from "../../src/server-restart-control.js";
 import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import { getProjectPathIndex } from "../../src/projects/projectPathIndex.js";
+import { HYDRATION_BUDGET } from "../../src/routes/session-hydration-routes.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import type { Message } from "../../src/supervisor/types.js";
@@ -21,6 +29,8 @@ import {
   createTestSessionMetadataService,
 } from "../utils/session-metadata-database.js";
 import {
+  claudeFixtureFile,
+  longBody,
   pngData,
   SEGMENTS,
   sourceFile,
@@ -103,17 +113,68 @@ async function request(query = ""): Promise<Response> {
 const detail = async (query = "") =>
   (await (await request(query)).json()) as Detail;
 
-const post = (body: unknown) =>
+const post = (body: unknown, signal?: AbortSignal) =>
   instance.app.request(`${url}/messages/hydrate`, {
     method: "POST",
     headers: HEADERS,
     body: typeof body === "string" ? body : JSON.stringify(body),
+    signal,
   });
+interface Hydrated {
+  messages: Row[];
+  missingIds: string[];
+  searchLimitReached?: boolean;
+}
 async function hydrate(messageIds: string[]) {
   const response = await post({ messageIds });
   expect(response.status).toBe(200);
-  return (await response.json()) as { messages: Row[]; missingIds: string[] };
+  return (await response.json()) as Hydrated;
 }
+
+/**
+ * Continue the Claude fixture, a minute per row like the rest of it; a row is
+ * `[uuid, type, content, fields]`.
+ */
+async function appendClaude(
+  parentUuid: string,
+  rows: [string, "user" | "assistant" | "compact", unknown, object?][],
+): Promise<void> {
+  let parent = parentUuid;
+  const lines = rows.map(([uuid, type, content, fields], index) => {
+    const line = {
+      uuid,
+      parentUuid: type === "compact" ? null : parent,
+      cwd: stores.projectPath,
+      sessionId: TRIM_FIXTURE_IDS.claude,
+      timestamp: new Date(Date.UTC(2026, 11, 2, 0, index)).toISOString(),
+      ...(type === "compact"
+        ? {
+            type: "system",
+            subtype: "compact_boundary",
+            logicalParentUuid: parent,
+            content: "Conversation compacted",
+          }
+        : { type, message: { role: type, content } }),
+      ...fields,
+    };
+    parent = uuid;
+    return `${JSON.stringify(line)}\n`;
+  });
+  await appendFile(claudeFixtureFile(stores), lines.join(""));
+}
+const editCall = (id: string) => ({
+  type: "tool_use",
+  id,
+  name: "Edit",
+  input: {
+    file_path: sourceFile(4),
+    old_string: longBody(4),
+    new_string: longBody(4, 121),
+  },
+});
+const editResult = (id: string) => [
+  { type: "tool_result", tool_use_id: id, content: "Updated." },
+];
 
 const idOf = (row: Row) => String(row.uuid ?? row.id);
 const trimmedIds = (rows: Row[]) =>
@@ -220,9 +281,10 @@ describe.each(PROVIDERS)("trimmed %s session detail", (provider) => {
     });
     // Rows that were never trimmed can be named too, and unknown ones cannot.
     const rows = full.toReversed().flatMap((page) => page.messages);
-    const all = await hydrate([...rows.map(idOf), "rewound-away"]);
-    expect(all.missingIds).toEqual(["rewound-away"]);
-    expect(all.messages).toEqual(rows);
+    expect(await hydrate([...rows.map(idOf), "never-existed"])).toEqual({
+      messages: rows,
+      missingIds: ["never-existed"],
+    });
   });
 
   it("does no rendering or file lookup for a trimmed body", async () => {
@@ -265,11 +327,441 @@ describe("trimmed session detail requests", () => {
       "?afterMessageId=gone",
       "?publicShare=1&fullHistory=1",
       "?publicShare=1",
-    ])
-      expect(
-        await (await request(`${query}&view=conversation`)).text(),
-        query,
-      ).toBe(await (await request(query)).text());
+    ]) {
+      const asked = await request(`${query}&view=conversation`);
+      const text = await asked.text();
+      expect(text, query).toBe(await (await request(query)).text());
+      expect(text, query).not.toContain("_bodyTrimmed");
+      expect(JSON.parse(text), query).not.toHaveProperty("view");
+      expect(asked.headers.get("Server-Timing"), query).not.toContain("trim");
+    }
+  });
+
+  it("cites a source that followed a large image in the same result", async () => {
+    await open("claude");
+    // Longer than the text one message may be searched for citations.
+    const data = Buffer.alloc(3.3 * 1024 * 1024, 7).toString("base64");
+    const image = {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data },
+    };
+    const page = `Later notes (https://example.com/later)\n\u3010turn9search0\u3011\n`;
+    await appendClaude("reply-4", [
+      ["ask-later", "user", "And later?"],
+      [
+        "look-use",
+        "assistant",
+        [{ type: "tool_use", id: "look", name: "WebFetch", input: {} }],
+      ],
+      [
+        "look-result",
+        "user",
+        [
+          {
+            type: "tool_result",
+            tool_use_id: "look",
+            content: [image, { type: "text", text: page }],
+          },
+        ],
+      ],
+      [
+        "later",
+        "assistant",
+        [
+          {
+            type: "text",
+            text: "Later.\uE200cite\uE202turn9search0\uE201",
+          },
+          editCall("later-edit"),
+        ],
+      ],
+      ["later-result", "user", editResult("later-edit")],
+      // The live edge, which is never trimmed, ends before these.
+      ["ask-more", "user", "And more?"],
+      ["idle", "assistant", "No."],
+      ["thanks", "user", "Thanks"],
+    ]);
+    const later = (rows: Row[]) => rows.find((row) => row.uuid === "later")!;
+    const prose = (row: Row) =>
+      (row.message!.content as { type: string }[]).find(
+        (block) => block.type === "text",
+      );
+    const full = later((await detail()).messages);
+    expect(JSON.stringify(prose(full))).toContain("https://example.com/later");
+    const trimmed = later((await detail("?view=conversation")).messages);
+    expect(trimmed._bodyTrimmed).toBe(true);
+    expect(prose(trimmed)).toEqual(prose(full));
+    expect((await hydrate(["later"])).messages).toEqual([full]);
+  });
+
+  it("links an older page's filename again once that page is hydrated", async () => {
+    await open("claude");
+    // Only the oldest page's command output says where this file is.
+    await appendClaude("reply-4", [
+      ["ask-old", "user", "And the first one?"],
+      ["old-name", "assistant", [{ type: "text", text: "In unnamed-0.ts." }]],
+    ]);
+    const history = async (query: string) =>
+      (await pages(query)).toReversed().flatMap((page) => page.messages);
+    const linked = (rows: Row[]) =>
+      JSON.stringify(proseLinks(rows, "claude")).includes(unnamedFile(0));
+    const trimmed = await history("&view=conversation");
+    expect(linked(await history(""))).toBe(true);
+    // Accepted: gaps/project-path-basename-alias-pagination-seam.md.
+    expect(linked(trimmed)).toBe(false);
+    const bodies = new Map(
+      (await hydrate(["bash-0-result"])).messages.map((row) => [
+        idOf(row),
+        row,
+      ]),
+    );
+    expect(linked(trimmed.map((row) => bodies.get(idOf(row)) ?? row))).toBe(
+      true,
+    );
+  });
+
+  it("reports messages a rewind removed as missing", async () => {
+    await open("pi");
+    const before = trimmedIds((await detail("?view=conversation")).messages);
+    // Pi branches in place: the new prompt follows an earlier row, and what
+    // came after that row is no longer part of the conversation.
+    await appendFile(
+      join(stores.pi, "--project--", `session_${TRIM_FIXTURE_IDS.pi}.jsonl`),
+      `${JSON.stringify({
+        type: "message",
+        id: "again",
+        parentId: "bash-4-result",
+        timestamp: "2026-12-01T01:00:00.000Z",
+        message: { role: "user", content: "Try that again" },
+      })}\n`,
+    );
+    const left = (await detail()).messages;
+    const kept = before.filter((id) => named(left, [id]).length > 0);
+    expect(kept).toContain("pi-tool-result-bash-4");
+    const gone = before.filter((id) => !kept.includes(id));
+    expect(gone).toContain("pi-tool-result-fetch-4");
+    expect(await hydrate(before)).toEqual({
+      messages: named(left, kept),
+      missingIds: gone,
+    });
+  });
+
+  it("hydrates what a rewind in YA set aside", async () => {
+    await open("claude");
+    const before = trimmedIds((await detail("?view=conversation")).messages);
+    const record = {
+      id: "rewind",
+      at: "2026-12-01T01:00:00.000Z",
+      cutMessageId: "compact-4",
+      cutTurnIndex: 4,
+      droppedFromMessageId: "prompt-4",
+      droppedThroughMessageId: "reply-4",
+      droppedTurnCount: 1,
+      reason: "clear" as const,
+    };
+    await metadata.addRewindRecord(TRIM_FIXTURE_IDS.claude, record, {
+      recordId: record.id,
+      cutMessageId: record.cutMessageId,
+    });
+    await appendClaude("compact-4", [["again", "user", "Try that again"]]);
+    const full = (await detail()).messages;
+    const trimmed = (await detail("?view=conversation")).messages;
+    expect(trimmed.map(idOf)).toEqual(full.map(idOf));
+    const aside = named(full, before).filter((row) => row.rewoundGroupId);
+    expect(aside.map(idOf)).toContain("edit-4-use");
+    // Rows loaded before the rewind are the same rows now, in a group.
+    expect(await hydrate(before)).toEqual({
+      messages: named(full, before),
+      missingIds: [],
+    });
+  });
+
+  it("finds messages while the session grows between page reads", async () => {
+    await open("claude");
+    const newest = await detail("?view=conversation");
+    const oldest = (await pages("&view=conversation")).at(-1)!;
+    const grow = (n: number, parent: string) =>
+      appendClaude(parent, [
+        [`grown-compact-${n}`, "compact", ""],
+        [`grown-${n}`, "assistant", [editCall(`grown-edit-${n}`)]],
+        [`grown-${n}-result`, "user", editResult(`grown-edit-${n}`)],
+      ]);
+    await grow(0, "reply-4");
+    // The cursor the reader was given before the session grew.
+    const older = await detail(
+      `?tailCompactions=2&view=conversation&beforeMessageId=${newest.pagination!.truncatedBeforeMessageId}`,
+    );
+    const ids = [newest, older, oldest].flatMap((page) =>
+      trimmedIds(page.messages),
+    );
+    const getSession = ClaudeSessionReader.prototype.getSession;
+    let reads = 0;
+    vi.spyOn(ClaudeSessionReader.prototype, "getSession").mockImplementation(
+      async function (this: ClaudeSessionReader, ...args) {
+        const loaded = await getSession.apply(this, args);
+        reads += 1;
+        if (reads < 3) await grow(reads, `grown-${reads - 1}-result`);
+        return loaded;
+      },
+    );
+    const hydrated = await hydrate(ids);
+    expect(reads).toBe(3);
+    const rows = (await pages(""))
+      .toReversed()
+      .flatMap((page) => page.messages);
+    expect(hydrated).toEqual({ messages: named(rows, ids), missingIds: [] });
+  });
+
+  describe("hydration limits", () => {
+    const budget = { ...HYDRATION_BUDGET };
+    afterEach(() => {
+      Object.assign(HYDRATION_BUDGET, budget);
+    });
+
+    /** The loading layer a mounted session uses, over real responses. */
+    function clientHydration(rows: Row[]) {
+      const reloads = vi.fn();
+      const requests = vi.fn(async (ids: readonly string[]) => {
+        const response = await post({ messageIds: ids });
+        if (!response.ok)
+          throw Object.assign(new Error("API"), { status: response.status });
+        return (await response.json()) as Hydrated;
+      });
+      return {
+        reloads,
+        requests,
+        hydration: new MessageHydration({
+          isOpen: () => true,
+          pendingFullReload: () => undefined,
+          readMessages: () => rows as never,
+          mayRequest: () => true,
+          request: requests as never,
+          apply: () => {},
+          reloadInFull: reloads,
+        }),
+      };
+    }
+
+    it.each([
+      ["pages", 1],
+      ["rows", 1],
+      ["characters", 5_000],
+    ] as const)(
+      "says when its %s ended the search, and the client reloads once",
+      async (limit, value) => {
+        await open("claude");
+        const trimmed = (await pages("&view=conversation"))
+          .toReversed()
+          .flatMap((page) => page.messages);
+        const ids = trimmedIds(trimmed);
+        const recent = ["bash-4-use"];
+        const full = (await detail()).messages;
+        HYDRATION_BUDGET[limit] = value;
+        // The newest page is always searched, whatever its size.
+        expect(await hydrate(recent)).toEqual({
+          messages: named(full, recent),
+          missingIds: [],
+        });
+        const partial = await hydrate(ids);
+        expect(partial.searchLimitReached).toBe(true);
+        expect(partial.messages).toEqual(
+          limit === "characters"
+            ? []
+            : full.filter((row) => ids.includes(idOf(row))),
+        );
+        expect(partial.missingIds).toEqual(
+          ids.filter((id) => !named(partial.messages, [id]).length),
+        );
+        const client = clientHydration(trimmed);
+        expect(await client.hydration.hydrate(ids)).toBe(false);
+        expect(client.requests).toHaveBeenCalledTimes(1);
+        expect(client.reloads).toHaveBeenCalledTimes(1);
+        // The reloaded window has nothing left to ask for.
+        const reloaded = clientHydration(full);
+        expect(await reloaded.hydration.hydrateLoaded()).toBe(true);
+        expect(reloaded.requests).not.toHaveBeenCalled();
+      },
+    );
+
+    it("searches an older page only within the rows that are left", async () => {
+      await open("claude");
+      const [newest, older] = await pages("");
+      const [recent, old] = ["bash-4-use", "bash-1-use"];
+      expect(named(older!.messages, [old!])).toHaveLength(1);
+      HYDRATION_BUDGET.rows = newest!.messages.length + 1;
+      expect(await hydrate([recent!, old!])).toEqual({
+        messages: named(newest!.messages, [recent!]),
+        missingIds: [old],
+        searchLimitReached: true,
+      });
+    });
+
+    it("does not call a message gone when Pi branches between two reads", async () => {
+      await open("pi");
+      const trimmed = (await pages("&view=conversation"))
+        .toReversed()
+        .flatMap((page) => page.messages);
+      const wanted = "pi-tool-result-bash-0";
+      const getSession = PiSessionReader.prototype.getSession;
+      const branch = JSON.stringify({
+        type: "message",
+        id: "again",
+        parentId: "bash-1-result",
+        timestamp: "2026-12-01T01:00:00.000Z",
+        message: { role: "user", content: "Try that again" },
+      });
+      const read = vi
+        .spyOn(PiSessionReader.prototype, "getSession")
+        .mockImplementationOnce(async function (
+          this: PiSessionReader,
+          ...args
+        ) {
+          const loaded = await getSession.apply(this, args);
+          await appendFile(
+            join(
+              stores.pi,
+              "--project--",
+              `session_${TRIM_FIXTURE_IDS.pi}.jsonl`,
+            ),
+            `${branch}\n`,
+          );
+          return loaded;
+        });
+      const client = clientHydration(trimmed);
+      expect(await client.hydration.hydrate([wanted])).toBe(false);
+      expect(await client.requests.mock.results[0]!.value).toEqual({
+        messages: [],
+        missingIds: [wanted],
+        searchLimitReached: true,
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.requests).toHaveBeenCalledTimes(1);
+      expect(client.reloads).toHaveBeenCalledTimes(1);
+      const left = (await detail("?fullHistory=1")).messages;
+      expect(await hydrate([wanted])).toEqual({
+        messages: named(left, [wanted]),
+        missingIds: [],
+      });
+      expect(named(left, [wanted])).toHaveLength(1);
+    });
+
+    it("captures and renders nothing more once its client has left", async () => {
+      await open("claude");
+      const started = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const store = ToolResultMediaStore.prototype;
+      const original = store.capture;
+      const capture = vi
+        .spyOn(store, "capture")
+        .mockImplementation(async function (
+          this: ToolResultMediaStore,
+          ...args
+        ) {
+          started.resolve();
+          await gate.promise;
+          return original.apply(this, args);
+        });
+      const highlight = vi.spyOn(highlightWorker, "highlight");
+      const leaving = new AbortController();
+      let settled = false;
+      const response = Promise.resolve(
+        post(
+          { messageIds: ["image-3-result", "image-4-result", "edit-4-use"] },
+          leaving.signal,
+        ),
+      ).finally(() => {
+        settled = true;
+      });
+      await started.promise;
+      leaving.abort();
+      await new Promise(setImmediate);
+      // The slot stays taken until the capture under way has ended.
+      expect(settled).toBe(false);
+      gate.resolve();
+      expect((await response).status).toBe(499);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(highlight).not.toHaveBeenCalled();
+    });
+
+    it("does not hold up a safe restart", async () => {
+      await open("claude");
+      const getSession = ClaudeSessionReader.prototype.getSession;
+      const gate = Promise.withResolvers<void>();
+      const read = vi
+        .spyOn(ClaudeSessionReader.prototype, "getSession")
+        .mockImplementation(async function (
+          this: ClaudeSessionReader,
+          ...args
+        ) {
+          await gate.promise;
+          return getSession.apply(this, args);
+        });
+      const response = hydrate(["edit-4-use"]);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      const release = fenceServerWritesForRestart();
+      try {
+        expect(release).toBeTypeOf("function");
+        expect(await drainServerRequests()).toBe(true);
+      } finally {
+        release?.();
+        gate.resolve();
+      }
+      expect((await response).messages).toHaveLength(1);
+    });
+
+    it("searches for two requests at a time and refuses a long queue", async () => {
+      await open("claude");
+      const trimmed = (await detail("?view=conversation")).messages;
+      const getSession = ClaudeSessionReader.prototype.getSession;
+      const gate = Promise.withResolvers<void>();
+      const read = vi
+        .spyOn(ClaudeSessionReader.prototype, "getSession")
+        .mockImplementation(async function (
+          this: ClaudeSessionReader,
+          ...args
+        ) {
+          await gate.promise;
+          return getSession.apply(this, args);
+        });
+      const highlight = vi.spyOn(highlightWorker, "highlight");
+      const ask = (signal?: AbortSignal) =>
+        post({ messageIds: ["edit-4-use"] }, signal);
+      const leaving = new AbortController();
+      const running = [ask(leaving.signal), ask()];
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      const quitting = new AbortController();
+      const waiting = [
+        ask(quitting.signal),
+        ...Array.from({ length: 6 }, () => ask()),
+      ];
+      await vi.waitFor(async () => expect((await ask()).status).toBe(429));
+
+      const client = clientHydration(trimmed);
+      expect(await client.hydration.hydrate(["edit-4-use"])).toBe(false);
+      expect(client.requests).toHaveBeenCalledTimes(1);
+      expect(client.reloads).not.toHaveBeenCalled();
+      expect(client.hydration.statusOf(["edit-4-use"])).toBe("error");
+
+      // One that leaves the queue makes room and never reads.
+      quitting.abort();
+      expect((await waiting[0]!).status).toBe(499);
+      waiting.push(ask());
+      expect(read).toHaveBeenCalledTimes(2);
+      // One that leaves during its read copies and renders nothing.
+      leaving.abort();
+      gate.resolve();
+      expect((await running[0]!).status).toBe(499);
+      const answered = await Promise.all([running[1]!, ...waiting.slice(1)]);
+      expect(answered.map((response) => response.status)).toEqual(
+        answered.map(() => 200),
+      );
+      expect(read).toHaveBeenCalledTimes(9);
+      expect(highlight.mock.calls.length).toBeLessThanOrEqual(
+        answered.length * 2,
+      );
+      expect((await ask(AbortSignal.abort())).status).toBe(499);
+      expect(read).toHaveBeenCalledTimes(9);
+    });
   });
 
   it("gives hydrated messages the records YA keeps for the session", async () => {

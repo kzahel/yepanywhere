@@ -414,10 +414,15 @@ found or not, or with `publicShare=1`.
 - Every message keeps its position and fields except the omitted bodies. A
   message without `_bodyTrimmed` equals its copy in a complete response.
 - Visible prose equals the complete response: citations are collected before
-  trimming. Paths that a later bare filename needs
+  trimming, from tool results without their inline image bytes, as a complete
+  response reads them. Paths that a later bare filename needs
   ([basename aliases](project-path-links.md#recent-basename-aliases)) stay
   annotated on the trimmed command or result. No other path in a trimmed body is
   looked up, and no diff or highlighting is produced for it.
+- A path that only an older page's omitted output names is not carried to a
+  newer page, so with basename aliases on, a bare filename there can lack the
+  link two complete pages would give it. Hydrating the older message restores
+  it ([accepted](../gaps/project-path-basename-alias-pagination-seam.md)).
 - Trimming happens before images are captured, messages are copied and prose is
   rendered. A provider reader's cached messages are never changed.
 - Messages near the live edge stay whole: those not followed by a later message
@@ -433,12 +438,44 @@ that session detail gives them. It follows the same project redirects and is
 authorized as a read ([limited users](limited-users.md#delivery-v1--settings--users)).
 It changes no session state.
 
-The route finds messages by reading the same bounded pages session detail
-serves, newest first, until it has them all, for at most 64 pages. IDs it did
-not find, including any beyond that limit, are in `missingIds`, and the client
-then reloads in full. Citations and the latest task list are those of the page a
-message is on, so they can differ from a window that was cut elsewhere, such as
-one narrowed by `tailTurns`.
+**The reader's copy of a visible block is authoritative.** A hydrated message is
+complete, but the reader takes from it only the blocks and structured results
+that were omitted, and keeps the visible blocks already loaded with their
+rendered HTML. Citations and the latest task list in the answer are those of the
+page a message is on, which can be cut elsewhere than the reader's window, such
+as one narrowed by `tailTurns`: the same citation ID can then name another
+source or none. The request does not describe the reader's window.
+
+The route reads the same bounded pages session detail serves, newest first,
+until it has every message. The work is bounded:
+
+- **Per server,** two requests search at a time and 16 wait in order. One user
+  holds at most 9 of those places, so others can still queue. Another request is
+  refused with `429` before any provider read, project lookup included.
+- **Per request,** the search ends after 32 pages, before searching a page that
+  passes 50,000 rows, or before copying one that takes the named messages past
+  32 Mi characters. The rows of the newest page are always searched.
+- A request whose client has left gives up its place in the queue. Once started,
+  it stops before the next page is read, the next image captured, or anything is
+  copied or rendered (`499`). It keeps its slot until work under way has ended.
+- To a safe restart it is a read: it does not hold the restart up. Closing the
+  server's readers ends queued and running requests (`503`).
+
+| Answer | Meaning | What the client does |
+| --- | --- | --- |
+| `200`, `missingIds` empty | every message is complete | fills them |
+| `200` with `missingIds` | the whole history was searched; those messages are gone, for instance after a rewind outside YA | reloads the window complete, once |
+| `200` with `missingIds` and `searchLimitReached: true` | the search stopped at a limit, or a branch change between two reads removed its place in the history; those messages may still exist | the same single reload |
+| `429`, or `503` while the server restarts | no answer | marks the group failed and offers retry; no reload and no automatic retry |
+| `404`, `405`, `501` | no such session or route | reloads the window complete, once |
+
+The reload cannot repeat by itself: a complete window has nothing to hydrate.
+Messages further back than the search limit are then no longer loaded, and
+become available again when the reader loads older pages.
+
+A rewind made in YA does not remove messages. They move to a rewound group,
+keep their IDs and can be hydrated. A live message can also go missing when the
+provider saves it under another ID.
 
 ## Time and count semantics
 
