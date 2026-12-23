@@ -122,10 +122,12 @@ describe("Git execution", () => {
       "-c",
       "core.fsmonitor=false",
       "-c",
-      "core.hooksPath=/dev/null",
+      "log.showSignature=false",
     ];
+    const noHooks = ["-c", "core.hooksPath=/dev/null"];
     expect(buildGitProcessArgs(["clone", "source", "destination"])).toEqual([
       ...invariants,
+      ...noHooks,
       "clone",
       "source",
       "destination",
@@ -133,18 +135,26 @@ describe("Git execution", () => {
 
     await runGit("/project", ["status", "--porcelain=v2"]);
     await runGitBytes("/project", ["show", "HEAD:file"]);
+    await runGit("/project", ["push"], { allowRepoHooks: true });
 
     expect(execFileMock).toHaveBeenNthCalledWith(
       1,
       "git",
-      [...invariants, "-C", "/project", "status", "--porcelain=v2"],
+      [...invariants, ...noHooks, "-C", "/project", "status", "--porcelain=v2"],
       expect.any(Object),
       expect.any(Function),
     );
     expect(execFileMock).toHaveBeenNthCalledWith(
       2,
       "git",
-      [...invariants, "-C", "/project", "show", "HEAD:file"],
+      [...invariants, ...noHooks, "-C", "/project", "show", "HEAD:file"],
+      expect.any(Object),
+      expect.any(Function),
+    );
+    expect(execFileMock).toHaveBeenNthCalledWith(
+      3,
+      "git",
+      [...invariants, "-C", "/project", "push"],
       expect.any(Object),
       expect.any(Function),
     );

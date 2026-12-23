@@ -46,10 +46,16 @@ async function hasCommitIdentity(cwd: string): Promise<boolean> {
   }
 }
 
-/** Initializes only a newly allocated directory, retaining the host's commit identity. */
+/**
+ * Initializes only a newly allocated directory, retaining the host's commit
+ * identity. `allowRepoHooks` is for the superuser's own project.
+ */
 export async function initializeProjectGit(
   projectPath: string,
-  trackFiles = false,
+  {
+    trackFiles = false,
+    allowRepoHooks,
+  }: { trackFiles?: boolean; allowRepoHooks: boolean },
 ): Promise<void> {
   await runGit(projectPath, ["init"]);
   if (trackFiles) await runGit(projectPath, ["add", "--all"]);
@@ -57,7 +63,10 @@ export async function initializeProjectGit(
   await runGit(
     projectPath,
     ["commit", "--allow-empty", "-m", INITIAL_COMMIT_MESSAGE],
-    identified ? undefined : { env: { ...FALLBACK_COMMIT_IDENTITY } },
+    {
+      allowRepoHooks,
+      ...(identified ? {} : { env: { ...FALLBACK_COMMIT_IDENTITY } }),
+    },
   );
 }
 
@@ -235,7 +244,7 @@ export async function ensureProjectDirectory(
       options.initializeGit !== false &&
       (await fs.readdir(projectPath)).length === 0
     ) {
-      return initializeNewProjectGit(projectPath, { kind: "exists" });
+      return initializeNewProjectGit(projectPath, options, { kind: "exists" });
     }
     return { kind: "exists" };
   }
@@ -305,15 +314,19 @@ export async function ensureProjectDirectory(
   }
 
   if (options.initializeGit === false) return { kind: "created" };
-  return initializeNewProjectGit(projectPath, { kind: "created" });
+  return initializeNewProjectGit(projectPath, options, { kind: "created" });
 }
 
 async function initializeNewProjectGit(
   projectPath: string,
+  { projectRoot }: { projectRoot?: string },
   success: ProjectDirectoryOutcome,
 ): Promise<ProjectDirectoryOutcome> {
   try {
-    await initializeProjectGit(projectPath);
+    // Only a limited user's creation is held to a root.
+    await initializeProjectGit(projectPath, {
+      allowRepoHooks: projectRoot === undefined,
+    });
   } catch (error) {
     // The directory exists and is the user's now; leaving it without a
     // repository is better than deleting a path we just handed them.

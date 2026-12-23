@@ -17,28 +17,49 @@ export const GIT_DECODE_PATHS_ARGS = ["-c", "core.quotePath=false"];
 export const GIT_NO_EXTERNAL_DIFF_ARGS = ["--no-ext-diff", "--no-textconv"];
 
 /**
- * A repository's own config must not make the server run programs: a
- * sandboxed session can write `.git/config` and `.git/hooks`, and these
- * commands run outside its sandbox. This includes the owner's Pull and Push,
- * which therefore run no repository hooks.
+ * Reading a repository must not make the server run programs its own config
+ * names: a sandboxed session can write `.git/config` and `.git/hooks`, and
+ * these commands run outside its sandbox. `log.showSignature` would run the
+ * configured signature verifier for every commit a history read prints.
  */
 const GIT_HOST_SAFETY_ARGS = [
   "-c",
   "core.fsmonitor=false",
   "-c",
-  "core.hooksPath=/dev/null",
+  "log.showSignature=false",
 ];
+const GIT_NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null"];
+
+export interface GitProcessOptions {
+  /**
+   * Run the repository's hooks. Only for the superuser's own pull, push and
+   * commit, where the repository's checks and Git LFS depend on them.
+   */
+  allowRepoHooks?: boolean;
+}
 
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
 
 /** Add the process-wide Git invariants to arbitrary Git arguments. */
-export function buildGitProcessArgs(args: readonly string[]): string[] {
-  return ["--no-optional-locks", ...GIT_HOST_SAFETY_ARGS, ...args];
+export function buildGitProcessArgs(
+  args: readonly string[],
+  options?: GitProcessOptions,
+): string[] {
+  return [
+    "--no-optional-locks",
+    ...GIT_HOST_SAFETY_ARGS,
+    ...(options?.allowRepoHooks ? [] : GIT_NO_HOOKS_ARGS),
+    ...args,
+  ];
 }
 
 /** Build Git arguments scoped to one working tree without optional locks. */
-export function buildGitArgs(cwd: string, args: readonly string[]): string[] {
-  return buildGitProcessArgs(["-C", cwd, ...args]);
+export function buildGitArgs(
+  cwd: string,
+  args: readonly string[],
+  options?: GitProcessOptions,
+): string[] {
+  return buildGitProcessArgs(["-C", cwd, ...args], options);
 }
 
 /**
@@ -62,13 +83,13 @@ export async function runGit(
     maxBuffer?: number;
     input?: string;
     env?: NodeJS.ProcessEnv;
-  },
+  } & GitProcessOptions,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const timeout = options?.timeout ?? 10_000;
     const child = execFile(
       "git",
-      buildGitArgs(cwd, args),
+      buildGitArgs(cwd, args, options),
       {
         maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout,

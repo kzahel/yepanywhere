@@ -61,7 +61,9 @@ export async function repositoryPathIfExists(
   try {
     candidate = await fs.realpath(path.resolve(root, safePath));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    const { code } = error as NodeJS.ErrnoException;
+    // ENOTDIR: a parent directory was replaced by a file.
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
   const fromRoot = path.relative(root, candidate);

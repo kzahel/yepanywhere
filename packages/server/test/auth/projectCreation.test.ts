@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decideLimitedRoute } from "../../src/auth/limitedUserPolicy.js";
 import {
   INITIAL_COMMIT_MESSAGE,
@@ -238,6 +238,34 @@ describe("ensureProjectDirectory", () => {
     ]);
     expect(files.trim()).toBe("");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "runs the host's commit hooks for the superuser's project only",
+    async () => {
+      // `git init` copies these into every repository it makes.
+      const hooks = path.join(dir, "template", "hooks");
+      await fs.mkdir(hooks, { recursive: true });
+      await fs.writeFile(
+        path.join(hooks, "post-commit"),
+        "#!/bin/sh\ntouch ran-hook\n",
+        { mode: 0o755 },
+      );
+      vi.stubEnv("GIT_TEMPLATE_DIR", path.join(dir, "template"));
+      try {
+        const ranHook = async (name: string, projectRoot?: string) => {
+          const target = path.join(dir, name);
+          expect(
+            await ensureProjectDirectory(target, { create: true, projectRoot }),
+          ).toEqual({ kind: "created" });
+          return (await fs.readdir(target)).includes("ran-hook");
+        };
+        expect(await ranHook("superuser")).toBe(true);
+        expect(await ranHook("limited", dir)).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it("creates a plain folder when the caller declines Git", async () => {
     const target = path.join(dir, "plain");

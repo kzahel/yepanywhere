@@ -34,6 +34,7 @@ import {
   getFileVersions,
   getHeadCommit,
   getUntrackedDiffPreviewSizeSkip,
+  refuseSpecialWorktreeFile,
   workingTreeDiffArgs,
   workingTreeReviewProjections,
 } from "../git/workingTreeDiff.js";
@@ -446,6 +447,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       await runGit(project.path, ["pull", "--ff-only"], {
         timeout: 60_000,
         disableTerminalPrompt: true,
+        allowRepoHooks: true,
       });
       const commitsAdvanced = await countHeadAdvance(
         project.path,
@@ -532,6 +534,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       const pushResult = await runGit(project.path, pushArgs, {
         timeout: 60_000,
         disableTerminalPrompt: true,
+        allowRepoHooks: true,
       });
       const pushStatus: GitPushResult["status"] = status.upstream
         ? isPushAlreadyUpToDateOutput(pushResult)
@@ -650,6 +653,9 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
 
     try {
       const preflightStartedAt = performance.now();
+      if (status !== "D" && (againstHead || !staged)) {
+        await refuseSpecialWorktreeFile(project.path, path);
+      }
       const untrackedSizeSkip =
         status === "?"
           ? await getUntrackedDiffPreviewSizeSkip(project.path, path)

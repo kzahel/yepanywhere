@@ -272,7 +272,10 @@ export class TemplateCreationService {
           throw new Error(
             "Template setup did not produce a contained starter index.html",
           );
-        await initializeProjectGit(canonicalTarget, true);
+        await initializeProjectGit(canonicalTarget, {
+          trackFiles: true,
+          allowRepoHooks: !actions.ownerUsername,
+        });
         await phase("registering");
         controller.signal.throwIfAborted();
         await actions.authorize?.(canonicalTarget);

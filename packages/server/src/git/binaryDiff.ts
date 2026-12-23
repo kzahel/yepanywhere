@@ -28,7 +28,7 @@ export async function gitDiffReportsBinary(
     "-z",
     ...rest,
     "--",
-    path,
+    `:(literal)${path}`,
   ]);
   return numstatReportsBinary(stdout);
 }

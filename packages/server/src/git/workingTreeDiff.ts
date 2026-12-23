@@ -1,13 +1,17 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { relative } from "node:path";
 import type {
   GitDiffPreviewSkipped,
   GitDiffResult,
   ReviewSourceProjection,
 } from "@yep-anywhere/shared";
+import { HttpError } from "../middleware/error-handler.js";
 import {
   repositoryFilePathIfExists,
   repositoryPathIfExists,
 } from "../review/repositoryPath.js";
+import { openProjectRelativeFile } from "../utils/projectFileAccess.js";
+import { readRegularFile } from "../utils/regularFile.js";
 import {
   GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
   GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
@@ -16,9 +20,9 @@ import { GIT_NO_EXTERNAL_DIFF_ARGS, runGit, runGitBytes } from "./gitExec.js";
 
 /**
  * The two sides of one working-tree file's diff, for `POST /git/diff`.
- * Every worktree read resolves through the repository path boundary, so
- * neither the request's path nor a symlink in the tree reaches a file
- * outside the project.
+ * Both sides resolve the path from the project's directory. Every worktree read
+ * goes through the repository path boundary, so neither the request's path nor
+ * a symlink in the tree reaches a file outside the project.
  */
 
 export async function getHeadCommit(
@@ -101,6 +105,16 @@ export async function getUntrackedDiffPreviewSizeSkip(
   };
 }
 
+/**
+ * One blob at a revision, or in the index for `""`. The `./` makes Git read
+ * the path from the project's directory, where the worktree side reads it. A
+ * bare path starts at the repository's top level, which for a project in a
+ * subfolder names a sibling's file.
+ */
+function atRevision(revision: string, path: string): string {
+  return `${revision}:./${path}`;
+}
+
 /** `git show HEAD:path` can exceed runGit's 1 MB default for large files. */
 const AGAINST_HEAD_SHOW_MAX_BUFFER = 16 * 1024 * 1024;
 
@@ -124,7 +138,7 @@ export async function getFileVersions(
         ? Promise.resolve(Buffer.alloc(0))
         : runGitBytes(
             cwd,
-            ["show", ...GIT_NO_EXTERNAL_DIFF_ARGS, `HEAD:${oldPath}`],
+            ["show", ...GIT_NO_EXTERNAL_DIFF_ARGS, atRevision("HEAD", oldPath)],
             {
               maxBuffer: AGAINST_HEAD_SHOW_MAX_BUFFER,
             },
@@ -161,7 +175,7 @@ export async function getFileVersions(
       const { stdout } = await runGitBytes(cwd, [
         "show",
         ...GIT_NO_EXTERNAL_DIFF_ARGS,
-        `:${path}`,
+        atRevision("", path),
       ]);
       return { oldContent: Buffer.alloc(0), newContent: stdout };
     }
@@ -172,7 +186,7 @@ export async function getFileVersions(
 
   // Deleted
   if (status === "D") {
-    const ref = staged ? `HEAD:${path}` : `:${path}`;
+    const ref = staged ? atRevision("HEAD", path) : atRevision("", path);
     const { stdout } = await runGitBytes(cwd, [
       "show",
       ...GIT_NO_EXTERNAL_DIFF_ARGS,
@@ -188,24 +202,30 @@ export async function getFileVersions(
       runGitBytes(cwd, [
         "show",
         ...GIT_NO_EXTERNAL_DIFF_ARGS,
-        `HEAD:${path}`,
+        atRevision("HEAD", path),
       ]).catch(() => ({
         stdout: Buffer.alloc(0),
         stderr: Buffer.alloc(0),
       })),
-      runGitBytes(cwd, ["show", ...GIT_NO_EXTERNAL_DIFF_ARGS, `:${path}`]),
+      runGitBytes(cwd, [
+        "show",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
+        atRevision("", path),
+      ]),
     ]);
     return { oldContent: oldResult.stdout, newContent: newResult.stdout };
   }
 
   // Unstaged: compare index to working tree
   const [oldResult, newContent] = await Promise.all([
-    runGitBytes(cwd, ["show", ...GIT_NO_EXTERNAL_DIFF_ARGS, `:${path}`]).catch(
-      () => ({
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-      }),
-    ),
+    runGitBytes(cwd, [
+      "show",
+      ...GIT_NO_EXTERNAL_DIFF_ARGS,
+      atRevision("", path),
+    ]).catch(() => ({
+      stdout: Buffer.alloc(0),
+      stderr: Buffer.alloc(0),
+    })),
     readTrackedWorktreeFile(cwd, path),
   ]);
   return { oldContent: oldResult.stdout, newContent };
@@ -214,7 +234,10 @@ export async function getFileVersions(
 /** An untracked or newly added file; one that has since gone reads as empty. */
 async function readWorktreeFile(cwd: string, path: string): Promise<Buffer> {
   const resolved = await repositoryFilePathIfExists(cwd, path);
-  return resolved ? readFile(resolved) : Buffer.alloc(0);
+  if (!resolved) return Buffer.alloc(0);
+  const content = await readResolvedFile(cwd, resolved);
+  if (!content) throw new HttpError(400, `Cannot read file: ${path}`);
+  return content;
 }
 
 /**
@@ -227,5 +250,44 @@ async function readTrackedWorktreeFile(
 ): Promise<Buffer> {
   const resolved = await repositoryPathIfExists(cwd, path);
   if (!resolved) return Buffer.alloc(0);
-  return readFile(resolved).catch(() => Buffer.alloc(0));
+  return (
+    (await readResolvedFile(cwd, resolved).catch(() => null)) ?? Buffer.alloc(0)
+  );
+}
+
+/**
+ * Read a resolved worktree path if it is a regular file, else null. On Linux
+ * each component is opened from its parent's descriptor, so a directory
+ * swapped for a link after the containment check is not followed.
+ */
+async function readResolvedFile(
+  cwd: string,
+  resolved: string,
+): Promise<Buffer | null> {
+  if (process.platform !== "linux") return readRegularFile(resolved);
+  const opened = await openProjectRelativeFile(
+    cwd,
+    relative(await realpath(cwd), resolved),
+  );
+  if (!opened) return null;
+  try {
+    return await opened.handle.readFile();
+  } finally {
+    await opened.handle.close();
+  }
+}
+
+/**
+ * Answer 400 for a FIFO, socket or device before Git or a read opens it. A
+ * directory passes: a submodule is one.
+ */
+export async function refuseSpecialWorktreeFile(
+  cwd: string,
+  path: string,
+): Promise<void> {
+  const resolved = await repositoryPathIfExists(cwd, path);
+  if (!resolved) return;
+  const stats = await lstat(resolved);
+  if (!stats.isFile() && !stats.isDirectory())
+    throw new HttpError(400, `Not a regular file: ${path}`);
 }

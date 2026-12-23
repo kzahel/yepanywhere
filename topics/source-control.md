@@ -465,17 +465,25 @@ checkout root outside any project remains possible future work.
 
 ### Repository confinement
 
-A working-tree diff names files by repository-relative path. For every
-principal, a `path` or `origPath` that is absolute or climbs out of the
-repository answers 400, and so does a file whose real location, after links, is
-outside it. A link to a file inside the repository diffs normally.
+A working-tree diff names files relative to the project's directory, and reads
+both sides from there: the worktree file, and the `HEAD` or index version. When
+the project is a subfolder of a repository, a file elsewhere in it is therefore
+out of reach ([other views still differ](../gaps/source-control-mixes-roots-in-a-subfolder-project.md)).
+For every principal, a `path` or `origPath` that is absolute or climbs out of
+the project answers 400, and so does a file whose real location, after links,
+is outside it. A link to a file inside the project diffs normally. A FIFO,
+socket or device answers 400 and is never opened.
 
 YA runs Git outside any sandbox, while a sandboxed session may write its
 project's `.git/config` and `.git/hooks`. YA's Git commands therefore run no
-repository hooks and no `core.fsmonitor` program, and views of changes, history
-and blame run no external diff or textconv program. This includes the owner's
-Pull and Push: a pre-push check does not run there, and Git LFS, whose upload is
-a pre-push hook, needs a push from a terminal. The programs still reachable are
+repository hooks and no `core.fsmonitor` program, verify no commit signatures,
+and run no external diff or textconv program for views of changes, history and
+blame.
+
+Hooks run in three places, all started by the superuser: Pull, Push, and the
+first commit of a project they create. A pre-push check and Git LFS, whose
+upload is a pre-push hook, work there. These hooks run outside any sandbox,
+including one a sandboxed session wrote. The programs still reachable are
 [recorded as a gap](../gaps/git-reads-run-repository-configured-programs.md).
 
 ### Optional live project worktree ownership
