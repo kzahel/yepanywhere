@@ -342,23 +342,23 @@ export function collectAllToolResultIds(
 }
 
 /**
- * Find orphaned tool_use blocks on the active branch.
+ * Find orphaned tool_use blocks among the shown conversation rows.
  *
  * A tool_use is orphaned if its ID doesn't have a matching tool_result
  * anywhere in the session. This happens when a process is killed while
  * waiting for tool approval or during tool execution.
  *
- * @param activeBranch - The active conversation branch (tool_uses to check)
+ * @param shownNodes - The active branch and the sibling branches kept with it
  * @param allToolResultIds - Pre-built Set of all tool_result IDs from the entire session
  */
 export function findOrphanedToolUses(
-  activeBranch: DagNode[],
+  shownNodes: DagNode[],
   allToolResultIds: Set<string>,
 ): Set<string> {
   const toolUseIds = new Set<string>();
 
-  // Collect tool_use IDs from active branch
-  for (const node of activeBranch) {
+  // Collect tool_use IDs from the shown rows
+  for (const node of shownNodes) {
     const content = getMessageContent(node.raw);
     if (!Array.isArray(content)) continue;
 
@@ -472,16 +472,37 @@ export function findSiblingToolResults(
   return siblingResults;
 }
 
+/** The API response that an assistant row is one part of. */
+function getResponseId(
+  raw: ClaudeSessionEntry | undefined,
+): string | undefined {
+  if (raw?.type !== "assistant") return undefined;
+  const id = (raw.message as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+/** A user row that carries text rather than tool results. */
+function isPrompt(raw: ClaudeSessionEntry): boolean {
+  if (raw.type !== "user") return false;
+  const content = getMessageContent(raw);
+  return !(
+    Array.isArray(content) &&
+    content.some(
+      (block) => typeof block !== "string" && block.type === "tool_result",
+    )
+  );
+}
+
 /** A complete sibling branch that contains tool_use/tool_result pairs,
- * or conversation rows orphaned by provider bookkeeping (see
- * findSiblingToolBranches). */
+ * conversation rows orphaned by provider bookkeeping, or the rest of a
+ * response (see findSiblingToolBranches). */
 export interface SiblingToolBranch {
   /** UUID of the node on active branch where this branch diverges */
   branchPoint: string;
   /** All nodes in this branch (including tool_use and tool_result messages) */
   nodes: DagNode[];
   /** Tool use IDs in this branch that have matching results
-   * (empty for bookkeeping-orphaned conversation branches) */
+   * (empty when none has, as while parallel calls still run) */
   completedToolUseIds: string[];
 }
 
@@ -514,6 +535,12 @@ export interface SiblingToolBranch {
  * through a `system` row (bookkeeping), not through a user-authored row. A
  * deliberate rewind/fork continues through a `user` row, and its abandoned
  * branch stays hidden unless the existing completed-tool rule applies.
+ *
+ * Finally it returns the rest of one response. Claude writes each part as its
+ * own row under the same `message.id`, so while parallel calls run, the first
+ * result makes the calls after it a branch without any result. Parts of one
+ * response are never alternatives, unless a prompt was written after an
+ * earlier part, which is a rewind into the response.
  *
  * @param activeBranch - The active conversation branch
  * @param allMessages - All raw messages from the session
@@ -552,14 +579,14 @@ export function findSiblingToolBranches(
   // Collect all tool_result IDs for checking if tool_uses are completed
   const allToolResultIds = collectAllToolResultIds(allMessages);
 
-  // Map each active-branch node to its successor's row type, to recognize
-  // forks where the conversation continued through a bookkeeping row
-  const activeSuccessorTypeByUuid = new Map<string, string>();
+  // Map each active-branch node to its successor, to recognize forks where
+  // the conversation continued through a bookkeeping row or a prompt
+  const activeSuccessorByUuid = new Map<string, ClaudeSessionEntry>();
   for (let i = 0; i + 1 < activeBranch.length; i++) {
     const node = activeBranch[i];
     const successor = activeBranch[i + 1];
     if (node && successor) {
-      activeSuccessorTypeByUuid.set(node.uuid, successor.raw.type);
+      activeSuccessorByUuid.set(node.uuid, successor.raw);
     }
   }
 
@@ -630,12 +657,23 @@ export function findSiblingToolBranches(
     // Include branches that have at least one completed tool_use, or
     // conversation rows the provider orphaned behind a bookkeeping fork
     // (active branch continues through a system row, not a user-authored
-    // row — see the function doc)
+    // row — see the function doc), or the rest of the response that the
+    // branch point belongs to
+    const successor = activeSuccessorByUuid.get(branchPoint);
     const orphanedByBookkeeping =
-      activeSuccessorTypeByUuid.get(branchPoint) === "system" &&
+      successor?.type === "system" &&
       subtreeNodes.some((node) => CONVERSATION_TYPES.has(node.raw.type));
+    const responseId = getResponseId(nodeMap.get(branchPoint)?.raw);
+    const continuesResponse =
+      responseId !== undefined &&
+      responseId === getResponseId(nodeMap.get(startUuid)?.raw) &&
+      !(successor && isPrompt(successor));
 
-    if (completedToolUseIds.length > 0 || orphanedByBookkeeping) {
+    if (
+      completedToolUseIds.length > 0 ||
+      orphanedByBookkeeping ||
+      continuesResponse
+    ) {
       // Sort nodes by lineIndex for consistent ordering
       subtreeNodes.sort((a, b) => a.lineIndex - b.lineIndex);
       siblingBranches.push({

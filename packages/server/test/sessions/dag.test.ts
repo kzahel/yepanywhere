@@ -960,6 +960,88 @@ describe("findSiblingToolResults", () => {
     expect(siblingBranches[0]?.completedToolUseIds).toContain("task-2-id");
     expect(siblingBranches[0]?.completedToolUseIds).toContain("task-3-id");
   });
+
+  describe("with calls that have no result yet", () => {
+    const at = (second: number) =>
+      new Date(Date.UTC(2026, 11, 23, 15, 24, second)).toISOString();
+    const call = (
+      uuid: string,
+      parentUuid: string,
+      second: number,
+      response = "response-1",
+    ): RawSessionMessage => ({
+      type: "assistant",
+      uuid,
+      parentUuid,
+      timestamp: at(second),
+      message: {
+        id: response,
+        content: [{ type: "tool_use", id: `id-${uuid}`, name: "Agent" }],
+      },
+    });
+    const result = (of: string, second: number): RawSessionMessage => ({
+      type: "user",
+      uuid: `result-${of}`,
+      parentUuid: of,
+      timestamp: at(second),
+      message: { content: [{ type: "tool_result", tool_use_id: `id-${of}` }] },
+    });
+    const prompt = (
+      uuid: string,
+      parentUuid: string | null,
+      second: number,
+    ): RawSessionMessage => ({
+      type: "user",
+      uuid,
+      parentUuid,
+      timestamp: at(second),
+      message: { content: "Go on" },
+    });
+    const kept = (messages: RawSessionMessage[]) => {
+      const { activeBranch } = buildDag(messages);
+      return {
+        active: activeBranch.map(({ uuid }) => uuid),
+        siblings: findSiblingToolBranches(activeBranch, messages).map(
+          ({ nodes }) => nodes.map(({ uuid }) => uuid),
+        ),
+      };
+    };
+    const launches = [
+      prompt("ask", null, 0),
+      call("one", "ask", 1),
+      call("two", "one", 2),
+      call("three", "two", 3),
+    ];
+
+    it("keeps the rest of a response while its parallel calls run", () => {
+      expect(kept([...launches, result("one", 9)])).toEqual({
+        active: ["ask", "one", "result-one"],
+        siblings: [["two", "three"]],
+      });
+      expect(kept([...launches, result("one", 9), result("two", 20)])).toEqual({
+        active: ["ask", "one", "two", "result-two"],
+        siblings: [["three"]],
+      });
+    });
+
+    it("hides an abandoned call of another response", () => {
+      expect(
+        kept([
+          prompt("ask", null, 0),
+          call("one", "ask", 1),
+          call("abandoned", "one", 2, "response-2"),
+          result("one", 9),
+        ]),
+      ).toEqual({ active: ["ask", "one", "result-one"], siblings: [] });
+    });
+
+    it("hides the rest of a response that a prompt rewound into", () => {
+      expect(kept([...launches, prompt("again", "one", 9)])).toEqual({
+        active: ["ask", "one", "again"],
+        siblings: [],
+      });
+    });
+  });
 });
 
 describe("progress messages", () => {

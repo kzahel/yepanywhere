@@ -8,6 +8,7 @@ import {
   messageHasId,
   type Message as TranscriptMessage,
 } from "@yep-anywhere/shared/transcript/message";
+import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { SessionReader } from "../../src/sessions/reader.js";
 import { claudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
 import { ClaudeProjectionChangedError } from "../../src/sessions/claude-source-index.js";
@@ -240,6 +241,65 @@ it("matches branch changes, dead tool work, connectors, progress and timestamp-t
     jsonl([user("rewind", "u1"), answer("rewind-answer", "rewind")]),
   );
   await parity();
+});
+it("shows every parallel launch while some still run, in launch order", async () => {
+  // Claude writes one response as chained rows and each result off its call.
+  const launch = (uuid: string, parent: string) => {
+    const entry = answer(uuid, parent, [
+      { type: "tool_use", id: `call-${uuid}`, name: "Agent", input: {} },
+    ]);
+    return { ...entry, message: { ...entry.message, id: "response-1" } };
+  };
+  const result = (of: string) =>
+    row("user", `result-${of}`, of, {
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: `call-${of}`, content: "Done" },
+        ],
+      },
+    });
+  const calls = (messages: TranscriptMessage[], running: boolean) =>
+    compileTranscriptProjection(messages, {
+      ...(running ? { activeToolApproval: true } : {}),
+    }).flatMap((item) =>
+      item.type === "tool_call" ? [`${item.id} ${item.status}`] : [],
+    );
+  await writeFile(
+    file,
+    jsonl([
+      user("ask", null),
+      launch("one", "ask"),
+      launch("two", "one"),
+      launch("three", "two"),
+    ]),
+  );
+  await parity();
+  await appendFile(file, jsonl([result("one")]));
+  const first = await parity();
+  expect(calls(first.actual, true)).toEqual([
+    "call-one complete",
+    "call-two pending",
+    "call-three pending",
+  ]);
+  // Without a process they are as lost as an unfinished call on the branch.
+  expect(calls(first.actual, false)).toEqual([
+    "call-one complete",
+    "call-two incomplete",
+    "call-three incomplete",
+  ]);
+  await appendFile(file, jsonl([result("three")]));
+  expect(calls((await parity()).actual, true)).toEqual([
+    "call-one complete",
+    "call-two pending",
+    "call-three complete",
+  ]);
+  await appendFile(file, jsonl([result("two"), answer("end", "result-two")]));
+  expect(calls((await parity()).actual, false)).toEqual([
+    "call-one complete",
+    "call-two complete",
+    "call-three complete",
+  ]);
 });
 it("preserves queue IDs, late delivery and full turn ordinals", async () => {
   await writeFile(

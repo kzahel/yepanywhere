@@ -347,8 +347,12 @@ export function collectVisibleClaudeEntries(
   const { activeBranch } = buildDag(rawMessages);
   const activeBranchUuids = new Set(activeBranch.map((node) => node.uuid));
   const allToolResultIds = collectAllToolResultIds(rawMessages);
+  const siblingBranches = findSiblingToolBranches(activeBranch, rawMessages);
   const orphanedToolUses = includeOrphans
-    ? findOrphanedToolUses(activeBranch, allToolResultIds)
+    ? findOrphanedToolUses(
+        [...activeBranch, ...siblingBranches.flatMap(({ nodes }) => nodes)],
+        allToolResultIds,
+      )
     : new Set<string>();
 
   const lineIndexByUuid = new Map<string, number>();
@@ -440,7 +444,7 @@ export function collectVisibleClaudeEntries(
     );
   }
 
-  for (const branch of findSiblingToolBranches(activeBranch, rawMessages)) {
+  for (const branch of siblingBranches) {
     for (const node of branch.nodes) {
       pushExtra(branch.branchPoint, node.raw, fileLine(node.lineIndex));
     }

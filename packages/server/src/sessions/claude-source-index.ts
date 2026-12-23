@@ -301,7 +301,14 @@ export class ClaudeSourceIndex {
           }
         : {}),
       ...(raw.type === "user" || raw.type === "assistant"
-        ? { message: { role: raw.type, content } }
+        ? {
+            message: {
+              role: raw.type,
+              content,
+              // Names the response, whose parts are kept together.
+              ...(raw.type === "assistant" ? { id: raw.message?.id } : {}),
+            },
+          }
         : {}),
     } as ClaudeSessionEntry;
   }
