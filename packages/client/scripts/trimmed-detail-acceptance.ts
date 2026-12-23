@@ -468,6 +468,8 @@ async function main(): Promise<void> {
         windowMessages: fact.windowMessages,
         loadedMessages: fact.loadedMessages,
         pages: fact.pages,
+        thoughtsCut: fact.thoughtsCut,
+        outputsTrimmed: fact.outputsTrimmed,
         full: await summarize("full"),
         trimmed: await summarize("trimmed"),
         hydration: {

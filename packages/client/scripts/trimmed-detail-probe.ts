@@ -34,6 +34,15 @@ function difference(left: unknown, right: unknown, path = ""): string | null {
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
+/** What only a trimmed response carries. None may survive hydration. */
+const MARKERS = new Set(["_bodyTrimmed", "_trimmedOutput", "_thinkingCut"]);
+const withoutMarkers = (value: unknown) =>
+  JSON.parse(
+    JSON.stringify(value, (key, field: unknown) =>
+      MARKERS.has(key) ? undefined : field,
+    ),
+  ) as unknown;
+
 const probe = {
   /** Public, or the minifier drops it along with the memory being measured. */
   held: undefined as unknown,
@@ -66,11 +75,11 @@ const probe = {
       ? [messages, buildSessionDetailRenderItems({ messages, provider })]
       : messages;
   },
-  /** Null when both loads show the same Conversation View. */
+  /** Null when both loads show the same Conversation View, markers aside. */
   compareViews(full: string[], trimmed: string[], provider: string) {
     const [a, b] = [full, trimmed].map((pages) => {
       const { views, labels } = conversationViews(messagesOf(pages), provider);
-      return plain({ views, labels });
+      return withoutMarkers({ views, labels });
     });
     return difference(a, b);
   },

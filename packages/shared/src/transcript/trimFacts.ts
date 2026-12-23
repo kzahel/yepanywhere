@@ -32,9 +32,10 @@ function withoutBlockFacts(content: unknown): unknown {
   let changed = false;
   const next = content.map((block) => {
     if (!block || typeof block !== "object") return block;
-    if (!("_trimmedOutput" in block)) return block;
+    if (!("_trimmedOutput" in block) && !("_thinkingCut" in block))
+      return block;
     changed = true;
-    const { _trimmedOutput: _output, ...rest } = block;
+    const { _trimmedOutput: _output, _thinkingCut: _cut, ...rest } = block;
     return rest;
   });
   return changed ? next : content;

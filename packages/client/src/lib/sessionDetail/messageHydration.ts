@@ -192,9 +192,11 @@ export class MessageHydration {
     window: AbortSignal,
   ): Promise<BatchOutcome> {
     await turn.catch(() => {});
+    const previous = await previousOfDemand;
+    // The window can close during either wait.
     if (window.aborted) return "replaced";
     // The rest of a demand would fail the same way.
-    if ((await previousOfDemand) === "failed") {
+    if (previous === "failed") {
       this.settle(queued, queued);
       return "failed";
     }

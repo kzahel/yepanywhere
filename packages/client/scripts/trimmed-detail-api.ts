@@ -44,6 +44,9 @@ export interface SessionFacts {
   pages: number;
   loadedMessages: number;
   windowMessages: number;
+  /** Blocks a trimmed load marks, to show that the comparison met them. */
+  thoughtsCut: number;
+  outputsTrimmed: number;
   problems: string[];
 }
 
@@ -132,7 +135,11 @@ export async function checkSession(
   const [fullPages, trimmedPages] = [parsed.full, parsed.trimmed].map((texts) =>
     texts.map((text) => JSON.parse(text) as Detail),
   ) as [Detail[], Detail[]];
-  if (full.some((text) => text.includes("_bodyTrimmed")))
+  if (
+    full.some((text) =>
+      /"(?:_bodyTrimmed|_trimmedOutput|_thinkingCut)"/.test(text),
+    )
+  )
     problems.push("a complete response carries trim markers");
   if (trimmedPages.some(({ view }) => view !== "conversation"))
     problems.push("a trimmed response does not say so");
@@ -172,6 +179,7 @@ export async function checkSession(
   if (filled.transcript)
     problems.push(`hydrated transcript: ${filled.transcript}`);
 
+  const count = (marker: string) => trimmed.join().split(marker).length - 1;
   const newest = trimmedPages.at(-1)!.messages;
   const lastTurn = newest.slice(
     Math.max(0, newest.map(isPrompt).lastIndexOf(true)),
@@ -185,6 +193,8 @@ export async function checkSession(
     pages: trimmedPages.length,
     loadedMessages: trimmedPages.flatMap(({ messages }) => messages).length,
     windowMessages: newest.length,
+    thoughtsCut: count('"_thinkingCut":true'),
+    outputsTrimmed: count('"_trimmedOutput":'),
     problems,
   };
 }

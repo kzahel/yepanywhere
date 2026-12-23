@@ -318,7 +318,11 @@ function trimThinking(
     text.length - thinking.length + (block.signature?.length ?? 0);
   if (omitted < MIN_OMITTED_CHARS) return;
   const { signature: _signature, ...rest } = block;
-  changes.blocks.set(block, { ...rest, thinking });
+  changes.blocks.set(block, {
+    ...rest,
+    thinking,
+    ...(thinking === text ? {} : { _thinkingCut: true as const }),
+  });
 }
 
 function planMessage(message: Message, plan: TrimPlan): MessageChanges {

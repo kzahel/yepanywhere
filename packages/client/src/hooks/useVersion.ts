@@ -12,6 +12,7 @@ import { type VersionInfo, api } from "../api/client";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
   ensureClientQuery,
+  invalidateClientQuery,
   type ClientQueryCoverage,
   type ClientQueryRequestContext,
 } from "../lib/clientQueryController";
@@ -84,6 +85,8 @@ export async function ensureVersionInfo(
 export async function refreshVersionInfo(
   sourceKey: ClientSummarySourceKey,
 ): Promise<void> {
+  // A read under way may have been answered before the server changed.
+  invalidateClientQuery(sourceKey, VERSION_QUERY_KEY);
   try {
     await ensureClientQuery<VersionInfo>({
       sourceKey,

@@ -19,15 +19,10 @@ export function isBodyTrimmed(message: object): boolean {
 }
 
 /**
- * Whether trimming shortened this thinking block. The marker is the message's,
- * and a message can be marked for another block while a thought in it is whole.
+ * Whether trimming shortened this thinking block. It is marked itself because
+ * its message can be marked for another block while the thought is whole, and
+ * a cut one can be too short to tell.
  */
-export function isThinkingCut({ thinking, signature }: ContentBlock): boolean {
-  return (
-    signature === undefined &&
-    thinking?.endsWith(OMITTED_TEXT) === true &&
-    thinking.length <= KEPT_THINKING_CHARS + OMITTED_TEXT.length &&
-    // One less when the cut would have split a surrogate pair.
-    thinking.length >= KEPT_THINKING_CHARS
-  );
+export function isThinkingCut(block: ContentBlock): boolean {
+  return block._thinkingCut === true;
 }
