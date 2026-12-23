@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CodexSessionEntry,
+  getCodexToolCorrelation,
   type OpenCodeSessionEntry,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
@@ -16,7 +17,18 @@ import {
   projectAntigravityLog,
 } from "../../server/src/sessions/antigravity-log-projection";
 import { normalizeSession } from "../../server/src/sessions/normalization";
+import {
+  codexCallIdentity,
+  isSameCodexCall,
+} from "@yep-anywhere/shared/transcript/codexCallIdentity";
+import { reconcileCodexToolMessages } from "../src/lib/codexToolReconciliation";
+import { buildSessionDetailRenderItems } from "../src/lib/sessionDetail/renderItems";
+import type { Message } from "../src/types";
 import { sessionToolUrls } from "../src/lib/sessionVhostApps";
+import {
+  convertNotificationToSDKMessages,
+  createLiveEventState,
+} from "../../server/src/sdk/providers/codex-live-event-conversion";
 import { ClaudeSessionReader } from "../../server/src/sessions/reader";
 import type { LoadedSession } from "../../server/src/sessions/types";
 import type { Message as ServerMessage } from "../../server/src/supervisor/types";
@@ -843,42 +855,95 @@ describe("conversation body trimming", () => {
     ]);
   });
 
-  it("leaves every trimmed Codex call identifiable to its live copy", async () => {
-    const wrapped = `/bin/zsh -lc '${"echo wrapped; ".repeat(100)}'`;
-    const window = readCodex([
-      { type: "user_message", message: "Go", client_id: "u1" },
-      ...[
-        ["script", { code: body("script-input") }],
-        ["batch", { steps: [{ run: body("batch-input") }] }],
-        ["wide", { a: "alpha ".repeat(30), b: "beta ".repeat(500) }],
-        [
-          "exec_command",
-          { cmd: wrapped, workdir: `/repo/${"deep/".repeat(60)}` },
-        ],
-      ].flatMap(([name, input]) => [
+  it("pairs a trimmed saved Codex call with its complete live copy", async () => {
+    const turn = "turn-1";
+    const cwd = "/repo";
+    const script = `node build.mjs ${"--flag value ".repeat(200)}`;
+    // Alike far beyond the kept start, so only the complete input tells them
+    // apart.
+    const commands = [`${script}--target one`, `${script}--target two`];
+    const saved = readCodex([
+      { type: "user_message", message: "Build", client_id: "u1" },
+      ...commands.flatMap((cmd, index) => [
         {
           type: "function_call",
-          name,
-          call_id: `call-${name}`,
-          arguments: JSON.stringify(input),
+          name: "exec_command",
+          call_id: `saved-${index}`,
+          arguments: JSON.stringify({ cmd, workdir: cwd }),
+          internal_chat_message_metadata_passthrough: { turn_id: turn },
         },
         {
           type: "function_call_output",
-          call_id: `call-${name}`,
-          output: body(`${name}-output`),
+          call_id: `saved-${index}`,
+          output: body(`output-${index}`),
+          internal_chat_message_metadata_passthrough: { turn_id: turn },
         },
       ]),
     ]);
-    // The shared helper requires identifying text in each shortened input.
-    const outcome = await expectSameConversationView(window, "codex");
-    // An input that is all one nested list has nothing short to keep.
-    expect(bodyTags(outcome.messages)).toEqual(["batch-input"]);
-    const input = (name: string) =>
-      toolCall(outcome.trimmed.items, `call-${name}`).toolInput;
-    expect(input("script")).toEqual({
-      code: `${body("script-input").slice(0, 200)}…`,
+    const live = commands.map((command, index) => {
+      const [use] = convertNotificationToSDKMessages(
+        {
+          method: "item/completed",
+          params: {
+            threadId: "thread",
+            turnId: turn,
+            item: {
+              id: `live-${index}`,
+              type: "commandExecution",
+              command: `/bin/zsh -lc '${command}'`,
+              cwd,
+              status: "completed",
+              aggregatedOutput: "ok",
+              exitCode: 0,
+            },
+          },
+        },
+        "thread",
+        new Map(),
+        createLiveEventState(),
+      );
+      const message = { ...use } as unknown as Message;
+      // The converter stamps the present; this turn is in the past.
+      return {
+        ...message,
+        timestamp: at(1 + index * 2),
+        _codexToolCorrelation: {
+          ...getCodexToolCorrelation(message),
+          startedAt: at(1 + index * 2),
+        },
+      };
     });
-    expect(input("exec_command")).toMatchObject({ command: wrapped });
+    const { messages, trimmedMessageIds } = await expectSameConversationView(
+      saved,
+      "codex",
+    );
+    expect(trimmedMessageIds).toContain("saved-0");
+    const received = JSON.parse(JSON.stringify(messages)) as Message[];
+    const identity = (message: Message | undefined) => {
+      const content = message?.message?.content;
+      const block = Array.isArray(content) ? content[0] : undefined;
+      const found = message && block && codexCallIdentity(message, block);
+      if (!found) throw new Error("No Codex call identity");
+      return found;
+    };
+    const matches = [0, 1].map((index) =>
+      live.map((message) =>
+        isSameCodexCall(
+          identity(message),
+          identity(received.find(({ uuid }) => uuid === `saved-${index}`)),
+        ),
+      ),
+    );
+    expect(matches).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    const merged = reconcileCodexToolMessages([...live, ...received]);
+    const calls = buildSessionDetailRenderItems({
+      messages: merged,
+      provider: "codex",
+    }).filter((item) => item.type === "tool_call");
+    expect(calls.map(({ id }) => id)).toEqual(["saved-0", "saved-1"]);
   });
 
   it("empties a result with no known label however its bulk is spread", async () => {

@@ -1,4 +1,6 @@
+import { getCodexToolCorrelation } from "../codex-tool-correlation.js";
 import { isRecord } from "../plain-record.js";
+import { codexCallDigest, codexCallIdentity } from "./codexCallIdentity.js";
 import { conversationViewSurfaceReason } from "./conversationSurface.js";
 import type { RenderItem, ToolCallItem } from "./items.js";
 import { getMessageId, type ContentBlock, type Message } from "./message.js";
@@ -277,7 +279,17 @@ function planMessage(message: Message, plan: TrimPlan): MessageChanges {
         call.linksPolls,
       );
       if (omittedChars === 0) return;
-      changes.blocks.set(block, { ...block, input });
+      // A client pairs the live and saved copies of a Codex call, whose IDs
+      // can differ, by the complete input.
+      const identity = codexCallIdentity(message, block);
+      if (!identity && getCodexToolCorrelation(message)) return;
+      changes.blocks.set(block, {
+        ...block,
+        input,
+        ...(identity
+          ? { _trimmedInput: { codexCall: codexCallDigest(identity) } }
+          : {}),
+      });
       if (message.toolUse?.id === block.id)
         changes.fields.toolUse = { ...message.toolUse, input };
     }
