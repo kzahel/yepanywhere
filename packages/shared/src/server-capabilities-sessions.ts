@@ -1,3 +1,4 @@
+import { condensedSessionDetail } from "./server-capabilities-condensed-detail.js";
 import { inboxHierarchy } from "./server-capabilities-inbox-hierarchy.js";
 import { sessionLabels } from "./server-capabilities-session-labels.js";
 import { ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-antigravity.js";
@@ -6,6 +7,7 @@ import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const SESSIONS_SERVER_CAPABILITIES = {
+  condensedSessionDetail,
   sidebarSessionSnapshot: {
     id: CAPABILITY_ID_ALLOCATIONS.sidebarSessionSnapshot.id,
     name: "sidebar-session-snapshot",

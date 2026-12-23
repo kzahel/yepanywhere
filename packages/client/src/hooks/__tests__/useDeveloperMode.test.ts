@@ -6,6 +6,7 @@ import { UI_KEYS } from "../../lib/storageKeys";
 import {
   __resetDeveloperModeForTest,
   getRemoteLogCollectionEnabled,
+  getTrimmedConversationLoadingEnabled,
   useDeveloperMode,
 } from "../useDeveloperMode";
 
@@ -27,6 +28,31 @@ describe("useDeveloperMode", () => {
     expect(result.current.retainRejectedSrpSessions).toBe(false);
     expect(result.current.remoteLogCollectionEnabled).toBe(false);
     expect(getRemoteLogCollectionEnabled()).toBe(false);
+  });
+
+  it("keeps trimmed conversation loading off for settings stored before it existed", () => {
+    const { result } = renderHook(() => useDeveloperMode());
+    const storeFromAnotherTab = (settings: object) =>
+      act(() => {
+        localStorage.setItem(UI_KEYS.developerMode, JSON.stringify(settings));
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: UI_KEYS.developerMode }),
+        );
+      });
+
+    storeFromAnotherTab({ showConnectionBars: true });
+    expect(result.current.showConnectionBars).toBe(true);
+    expect(result.current.trimmedConversationLoadingEnabled).toBe(false);
+
+    storeFromAnotherTab({ trimmedConversationLoadingEnabled: "yes" });
+    expect(getTrimmedConversationLoadingEnabled()).toBe(false);
+
+    act(() => result.current.setTrimmedConversationLoadingEnabled(true));
+    act(() => result.current.setRelayDebugEnabled(true));
+    expect(getTrimmedConversationLoadingEnabled()).toBe(true);
+    expect(
+      JSON.parse(localStorage.getItem(UI_KEYS.developerMode) ?? "{}"),
+    ).toMatchObject({ trimmedConversationLoadingEnabled: true });
   });
 
   it("persists and publishes the relay debug setting", () => {

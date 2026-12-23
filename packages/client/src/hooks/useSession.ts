@@ -1,5 +1,4 @@
 import {
-  type ContextUsage,
   type ProviderName,
   type ProviderRuntimeStatus,
   type RecapMode,
@@ -19,6 +18,11 @@ import { api } from "../api/client";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import { logSessionUiTrace } from "../lib/diagnostics/uiTrace";
+import { getContextUsageFromTokenUsageMessage } from "../lib/streamedContextUsage";
+import {
+  type StreamProgressSource,
+  visibleStreamProgressSource,
+} from "../lib/visibleStreamProgress";
 import { createStreamDispatchCoalescer } from "../lib/streamDispatchCoalescer";
 import {
   isBrowserDebugPerformanceRecording,
@@ -222,41 +226,6 @@ function awayRecapEnabled(
   return sessionIsLive || mode === "fork";
 }
 
-type StreamProgressSource = "stream_event" | "streamed-assistant";
-
-function hasTextOrThinking(block: unknown): boolean {
-  if (!block || typeof block !== "object") return false;
-  const { text, thinking } = block as Record<string, unknown>;
-  return (
-    (typeof text === "string" && text.length > 0) ||
-    (typeof thinking === "string" && thinking.length > 0)
-  );
-}
-
-function visibleStreamProgressSource(
-  message: Record<string, unknown>,
-): StreamProgressSource | null {
-  if (message.type === "assistant" && message._isStreaming === true) {
-    const content = (message.message as Message["message"] | undefined)
-      ?.content;
-    const visible =
-      typeof content === "string"
-        ? content.length > 0
-        : Array.isArray(content) && content.some(hasTextOrThinking);
-    return visible ? "streamed-assistant" : null;
-  }
-  if (message.type !== "stream_event") return null;
-  const event = message.event as Record<string, unknown> | undefined;
-  if (event?.type === "content_block_delta" && hasTextOrThinking(event.delta))
-    return "stream_event";
-  if (
-    event?.type === "content_block_start" &&
-    hasTextOrThinking(event.content_block)
-  )
-    return "stream_event";
-  return null;
-}
-
 function getKnownStreamPayloadChars(data: Record<string, unknown>): number {
   if (typeof data.html === "string") return data.html.length;
   if (typeof data.suggestion === "string") return data.suggestion.length;
@@ -270,51 +239,6 @@ function getKnownStreamPayloadChars(data: Record<string, unknown>): number {
     return deltaRecord.thinking.length;
   }
   return 0;
-}
-
-function getContextUsageFromTokenUsageMessage(
-  message: Record<string, unknown>,
-  fallbackModel?: string,
-  fallbackProvider?: ProviderName,
-): ContextUsage | undefined {
-  const usage =
-    message.usage && typeof message.usage === "object"
-      ? (message.usage as Record<string, unknown>)
-      : null;
-  const inputTokens =
-    usage && typeof usage.input_tokens === "number" ? usage.input_tokens : null;
-  if (inputTokens === null) {
-    return undefined;
-  }
-
-  const outputTokens =
-    usage && typeof usage.output_tokens === "number"
-      ? usage.output_tokens
-      : undefined;
-  const cacheReadTokens =
-    usage && typeof usage.cached_input_tokens === "number"
-      ? usage.cached_input_tokens
-      : undefined;
-
-  const contextWindowCandidate =
-    message.model_context_window &&
-    typeof message.model_context_window === "number" &&
-    Number.isFinite(message.model_context_window)
-      ? message.model_context_window
-      : getModelContextWindow(fallbackModel, fallbackProvider);
-  const contextWindow =
-    contextWindowCandidate > 0 ? contextWindowCandidate : undefined;
-
-  return {
-    inputTokens,
-    percentage:
-      contextWindow && contextWindow > 0
-        ? (inputTokens / contextWindow) * 100
-        : 0,
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-  };
 }
 
 function parseProcessState(value: unknown): ProcessState | null {
@@ -1178,6 +1102,7 @@ export function useSession(
     updateActiveWindowFollowingBottom,
     restoredFromSnapshot,
     refreshTranscriptTail,
+    messageHydration,
     fetchSessionMetadata,
   } = useSessionMessages({
     projectId,
@@ -2723,6 +2648,7 @@ export function useSession(
     setSessionModel,
     /** Replace the loaded window with the server's projection of the tail. */
     refreshTranscriptTail,
+    messageHydration, // Fetches bodies that trimmed loading left out
     refreshSessionMetadata: fetchSessionMetadata,
     messages,
     agentContent, // Subagent messages keyed by agentId (for Task tool)

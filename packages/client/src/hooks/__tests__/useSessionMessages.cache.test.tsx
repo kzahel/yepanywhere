@@ -195,6 +195,7 @@ function fakeRuntime(sourceKey: string, messageId: string): YaSourceRuntime {
     api: {
       getSession: vi.fn(async () => sessionResponse(messageId)),
       getSessionMetadata: vi.fn(),
+      hydrateSessionMessages: vi.fn(),
     },
     summary: fakeSummaryRuntime(runtimeSourceKey),
     sessionDetails: {

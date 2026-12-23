@@ -1,6 +1,7 @@
 import type { PaginationInfo } from "../../api/client";
 import type { Message } from "../../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import { findMessageIndexById } from "../mergeMessages";
 import { parseTimestampMs } from "../messageAge";
 import {
@@ -138,6 +139,14 @@ function collectReachableTranscriptReferences(
   for (const [agentId, content] of Object.entries(agentContent)) {
     if (isActiveAgentStatus(content.status)) {
       references.agentIds.add(agentId);
+    }
+  }
+  if (retainedMessages.some(isBodyTrimmed)) {
+    // The body that names an agent may be absent, so one that no tool call
+    // claims cannot be proven unreachable.
+    const claimed = new Set(toolUseToAgentEntries.map(([, id]) => id));
+    for (const agentId of Object.keys(agentContent)) {
+      if (!claimed.has(agentId)) references.agentIds.add(agentId);
     }
   }
 

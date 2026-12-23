@@ -121,6 +121,11 @@ export type SessionDetailAction =
       pagination?: PaginationInfo;
     }
   | {
+      /** Complete copies of loaded messages; fills trimmed rows in place. */
+      type: "hydrateTrimmedMessages";
+      messages: Message[];
+    }
+  | {
       type: "applyFinalMarkdownAugment";
       messageId: string;
       augment: MarkdownAugment;

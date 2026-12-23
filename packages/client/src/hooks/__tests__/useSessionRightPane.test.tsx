@@ -87,6 +87,39 @@ describe("session right pane lifecycle", () => {
     });
     expect(result.current.selected?.url).toContain("/review");
   });
+  it("treats output that hydration reveals as history, not a new app", () => {
+    localStorage.setItem(UI_KEYS.sessionRightPane, "true");
+    const saved = `${SESSION_APPS_KEY_PREFIX}trimmed`;
+    invalidateLocalStorageValues();
+    const complete = { ...output("review"), uuid: "old-app" };
+    const trimmed: Message = {
+      uuid: "old-app",
+      content: [{ type: "tool_result", content: "" }],
+      _bodyTrimmed: true,
+    };
+    renderHook(() =>
+      useSessionRightPane("trimmed", [complete], config, true, "trimmed"),
+    ).unmount();
+    const remembered = localStorage.getItem(saved);
+    expect(remembered).toContain("/review");
+
+    const { result, rerender } = renderHook(
+      ({ messages }) =>
+        useSessionRightPane("trimmed", messages, config, true, "trimmed"),
+      { initialProps: { messages: [trimmed] } },
+    );
+    expect(result.current.apps).toHaveLength(0);
+    // An absent body is not evidence that the session has no app.
+    expect(localStorage.getItem(saved)).toBe(remembered);
+
+    rerender({ messages: [complete] });
+    expect(result.current.apps).toHaveLength(1);
+    expect(result.current.selected).toBeUndefined();
+    rerender({
+      messages: [complete, { ...output("fresh"), uuid: "fresh-app" }],
+    });
+    expect(result.current.selected?.url).toContain("/fresh");
+  });
   it("auto-opens a fresh artifact without vhosts and does not open older history", async () => {
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");
     invalidateLocalStorageValues();

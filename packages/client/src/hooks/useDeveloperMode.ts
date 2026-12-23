@@ -10,6 +10,8 @@ interface DeveloperModeSettings {
   /** Show connection status bars (green/orange/red) */
   showConnectionBars: boolean;
   retainRejectedSrpSessions: boolean;
+  /** Load session detail without the bodies Conversation View hides */
+  trimmedConversationLoadingEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: DeveloperModeSettings = {
@@ -17,6 +19,7 @@ const DEFAULT_SETTINGS: DeveloperModeSettings = {
   remoteLogCollectionEnabled: false,
   showConnectionBars: false,
   retainRejectedSrpSessions: false,
+  trimmedConversationLoadingEnabled: false,
 };
 
 function getBrowserLocalStorage(): Storage | null {
@@ -35,6 +38,8 @@ function normalizeSettings(raw: unknown): DeveloperModeSettings {
   const parsed = raw as Partial<DeveloperModeSettings>;
   return {
     retainRejectedSrpSessions: parsed.retainRejectedSrpSessions === true,
+    trimmedConversationLoadingEnabled:
+      parsed.trimmedConversationLoadingEnabled === true,
     relayDebugEnabled:
       parsed.relayDebugEnabled ?? DEFAULT_SETTINGS.relayDebugEnabled,
     remoteLogCollectionEnabled:
@@ -141,7 +146,20 @@ export function useDeveloperMode() {
     });
   }, []);
 
+  const setTrimmedConversationLoadingEnabled = useCallback(
+    (enabled: boolean) => {
+      updateSettings({
+        ...currentSettings,
+        trimmedConversationLoadingEnabled: enabled,
+      });
+    },
+    [],
+  );
+
   return {
+    trimmedConversationLoadingEnabled:
+      settings.trimmedConversationLoadingEnabled,
+    setTrimmedConversationLoadingEnabled,
     relayDebugEnabled: settings.relayDebugEnabled,
     setRelayDebugEnabled,
     remoteLogCollectionEnabled: settings.remoteLogCollectionEnabled,
@@ -167,6 +185,11 @@ export function getRelayDebugEnabled(): boolean {
  */
 export function getRemoteLogCollectionEnabled(): boolean {
   return currentSettings.remoteLogCollectionEnabled;
+}
+
+/** Read at request time by the session-detail loading layer. */
+export function getTrimmedConversationLoadingEnabled(): boolean {
+  return currentSettings.trimmedConversationLoadingEnabled;
 }
 
 /**

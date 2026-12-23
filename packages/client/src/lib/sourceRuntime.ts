@@ -53,6 +53,8 @@ import {
 interface GetSessionBaseInput {
   projectId: string;
   sessionId: string;
+  /** Leave out the bodies Conversation View hides; see conversationDetailView. */
+  view?: "conversation";
 }
 
 interface GetSessionBounds {
@@ -100,11 +102,25 @@ export type GetSessionMetadataResult = Awaited<
   ReturnType<typeof api.getSessionMetadata>
 >;
 
+export interface HydrateSessionMessagesInput {
+  projectId: string;
+  sessionId: string;
+  messageIds: readonly string[];
+  signal?: AbortSignal;
+}
+
+export type HydrateSessionMessagesResult = Awaited<
+  ReturnType<typeof api.hydrateSessionMessages>
+>;
+
 export interface SourceApiClient {
   getSession(input: GetSessionInput): Promise<GetSessionResult>;
   getSessionMetadata(
     input: GetSessionMetadataInput,
   ): Promise<GetSessionMetadataResult>;
+  hydrateSessionMessages(
+    input: HydrateSessionMessagesInput,
+  ): Promise<HydrateSessionMessagesResult>;
 }
 
 export interface SessionDetailRuntime {
@@ -256,6 +272,7 @@ const currentSourceApiClient: SourceApiClient = {
           ? { tailTurns: input.tailTurns }
           : {}),
         ...(input.tailFrom ? { tailFrom: input.tailFrom } : {}),
+        ...(input.view ? { view: input.view } : {}),
       });
     }
 
@@ -270,6 +287,7 @@ const currentSourceApiClient: SourceApiClient = {
           tailFrom?: string;
           fullHistory?: boolean;
           fullHistoryReason?: string;
+          view?: "conversation";
         }
       | undefined;
     const hasAfterMessageId = Boolean(afterMessageId);
@@ -295,6 +313,7 @@ const currentSourceApiClient: SourceApiClient = {
         beforeMessageId,
         tailTurns,
         tailFrom,
+        ...(input.view ? { view: input.view } : {}),
       };
     }
     if (!options) {
@@ -304,6 +323,8 @@ const currentSourceApiClient: SourceApiClient = {
   },
   getSessionMetadata: ({ projectId, sessionId }) =>
     api.getSessionMetadata(projectId, sessionId),
+  hydrateSessionMessages: ({ projectId, sessionId, messageIds, signal }) =>
+    api.hydrateSessionMessages(projectId, sessionId, messageIds, signal),
 };
 
 const currentSessionDetailRuntime: SessionDetailRuntime = {

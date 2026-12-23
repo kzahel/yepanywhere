@@ -155,9 +155,18 @@ never mutated.
   and expanding again needs no request.
 - **Turning Conversation View off** hydrates every loaded trimmed message in
   batches and makes later loads full. Turning it on again reuses what is loaded.
+  Turning Workflow tags on does the same, for the reason in condition 4. The
+  loading layer follows both preferences itself, so no view has to ask.
+- **Search pages** load full. In-session search shows older pages without adding
+  them to the transcript, so hydration could not fill their rows.
+- **Unknown server support** is resolved before the first window, but only when
+  the other three conditions hold.
 - **Turning the developer flag off** stops new trimmed requests. Already loaded
   trimmed messages can still be hydrated.
 - **Missing messages** cause a clean full window reload.
+- **Local app links** are read from tool output, under activity summaries and in
+  the Apps menu. They are missing until hydration unless the trimmer keeps
+  results that contain a local URL. Step 5 must settle which.
 - Other consumers of loaded messages must either work with trimmed bodies or
   hydrate what they need; none may present trimmed text as complete.
 
@@ -226,7 +235,9 @@ missing IDs, and an older server receiving no new request.
 
 Add the setting and connect turn expansion and the view toggle to hydration.
 Focused browser tests cover expansion, retry, view switching, scroll anchoring,
-sequential typing during hydration, and desktop and phone captures.
+sequential typing during hydration, and desktop and phone captures. Hydration
+after the view toggle already happens in the loading layer; this step shows its
+progress and offers retry.
 
 ### 5 - Isolated acceptance and measurement
 

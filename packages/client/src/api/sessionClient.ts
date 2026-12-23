@@ -73,6 +73,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         tailFrom?: string;
         fullHistory?: boolean;
         fullHistoryReason?: string;
+        view?: "conversation";
       },
     ) => {
       const params = new URLSearchParams();
@@ -87,6 +88,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
       if (options?.fullHistory) params.set("fullHistory", "1");
       if (options?.fullHistoryReason)
         params.set("fullHistoryReason", options.fullHistoryReason);
+      if (options?.view) params.set("view", options.view);
       const qs = params.toString();
       return fetchJSON<{
         session: SessionMetadata;
@@ -98,8 +100,22 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         slashCommands?: SlashCommand[] | null;
         deferredMessages?: DeferredQueueMessage[];
         pagination?: PaginationInfo;
+        /** Present when bodies Conversation View hides were left out. */
+        view?: "conversation";
       }>(`/projects/${projectId}/sessions/${sessionId}${qs ? `?${qs}` : ""}`);
     },
+
+    /** Complete copies of messages a trimmed window carried without bodies. */
+    hydrateSessionMessages: (
+      projectId: string,
+      sessionId: string,
+      messageIds: readonly string[],
+      signal?: AbortSignal,
+    ) =>
+      fetchJSON<{ messages: Message[]; missingIds: string[] }>(
+        `/projects/${projectId}/sessions/${sessionId}/messages/hydrate`,
+        { method: "POST", body: JSON.stringify({ messageIds }), signal },
+      ),
 
     getSessionMetadata: (projectId: string, sessionId: string) =>
       fetchJSON<SessionMetadataResponse>(

@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  condensedSessionDetail: {
+    id: 175,
+    direction: "server",
+    name: "condensed-session-detail",
+    introducedIn: "0.15.2",
+  },
   gatewayServiceApiKey: {
     id: 174,
     direction: "server",
