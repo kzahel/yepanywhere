@@ -59,12 +59,37 @@ For the normal direct `agy` login on macOS and Linux, YA runs
 with the existing login. The read sends no prompt and leaves the user's CLI
 settings untouched. Concurrent reads, including explicit refreshes, share one
 running probe. Reads happen when a view that shows limits opens, never per
-turn, and at most every five minutes unless the user refreshes.
+turn, and at most hourly unless the user refreshes; after a failed read YA
+waits 15 minutes (2026-12-23). Once YA has a reading, a view never waits for
+the next one: it gets the estimate below while the read runs in the
+background. Only the first read and an explicit refresh are waited for.
 
 `agy` can wait 10 seconds on a stalled backend call before printing limits it
-already has (1.6.3, 2026-12-23), so YA allows 30 seconds. When a read fails,
-the last reading from the past hour stands in, with its original `fetchedAt`
-and without windows that have since reset.
+already has (1.6.3, 2026-12-23), so YA allows 30 seconds.
+
+### Estimates between readings
+
+For a day after a reading, YA adds the usage it can see in the token counts
+`agy` logs for each model step. A window moved this way has `estimated: true`
+and shows as `~77%`; `fetchedAt` stays the time of the reading.
+
+- A step costs its uncached input tokens, plus 0.1 per cached input token and
+  6 per output token. The rate is the weekly percentage at the reading divided
+  by the cost logged since that week began. It needs 2% used and 20 steps. The
+  last measured rate carries into a new week.
+- The five-hour window uses its own rate once 5% used, otherwise four times the
+  weekly rate.
+- After a window resets, its estimate restarts from zero without a reset time,
+  because only `agy` knows the next one. A window with no measured rate stays
+  as read, or is omitted once it has reset.
+- The log sweep runs in the background and rereads only appended bytes. A view
+  waits at most half a second for it. It covers every direct `agy` session on
+  the host; use on other machines appears only at the next reading (2026-12-23).
+
+The weights and the 4:1 ratio were fitted on one account on 2026-12-23, where
+the rate for a week of 1,729 steps and for the next ten minutes agreed within
+1%. Nearly all steps were Gemini 4 Neon, so models priced differently within
+one quota may be misestimated until the next reading.
 
 Gemini, separately metered Gemini models, and the shared Claude and GPT quota
 are scoped to their matching catalog models. Known five-hour and weekly
@@ -82,7 +107,7 @@ launching. Each provider has a `status`; only `observed` describes capacity.
 | Provider | Reading |
 | --- | --- |
 | Claude, Codex | Read on request, then shared with the UI's 60-second cache |
-| Antigravity | Never queried for an API caller (2026-12-23). Reports the last reading the UI made since server start, with its `observedAt`, or `not-observed` |
+| Antigravity | Never queried for an API caller (2026-12-23). Reports the last reading the UI made since server start, with its `observedAt` and any estimated windows marked `estimated`, or `not-observed` |
 | Others | `unsupported` |
 
 A window's percentages describe the previous window once its `resetsAt` has

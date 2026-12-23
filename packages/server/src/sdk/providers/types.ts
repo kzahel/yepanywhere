@@ -804,6 +804,14 @@ export interface AgentProvider {
   ): Promise<ProviderSubscriptionUsage | null>;
 
   /**
+   * Bring an earlier reading up to date from local evidence, without asking
+   * the provider. Its presence makes reads rare: see the usage reader.
+   */
+  estimateSubscriptionUsage?(
+    observed: ProviderSubscriptionUsage,
+  ): Promise<ProviderSubscriptionUsage | null>;
+
+  /**
    * Server-maintained choices users may opt into separately from the primary
    * provider catalog. Absence means the provider has no such settings surface.
    */

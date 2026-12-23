@@ -10,7 +10,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 
-const QUOTA_FAMILIES = [
+export const ANTIGRAVITY_QUOTA_FAMILIES = [
   {
     bucket: "gemini",
     label: "Gemini",
@@ -35,7 +35,7 @@ const QUOTA_FAMILIES = [
 ] as const;
 
 const WINDOWS = { "5h": 300, weekly: 10_080 } as const;
-const BUCKETS = QUOTA_FAMILIES.flatMap((family) =>
+const BUCKETS = ANTIGRAVITY_QUOTA_FAMILIES.flatMap((family) =>
   Object.entries(WINDOWS).map(([window, minutes]) => ({
     ...family,
     id: `${family.bucket}-${window}`,
@@ -43,7 +43,7 @@ const BUCKETS = QUOTA_FAMILIES.flatMap((family) =>
   })),
 );
 
-export interface QuotaReading {
+interface QuotaReading {
   quota: Record<string, { remaining_fraction: number; reset_time?: string }>;
   fetchedAt: string;
 }
@@ -55,8 +55,6 @@ const execFileAsync = promisify(execFile);
  * already has, so a shorter deadline loses every reading while that lasts.
  */
 const READ_TIMEOUT_MS = 30_000;
-/** How long a reading may stand in for later reads that fail. */
-const RETAIN_READING_MS = 60 * 60_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -143,24 +141,6 @@ export async function probeAntigravityUsage(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-}
-
-/** A recent reading without the windows that have reset since it was made. */
-export function retainedAntigravityReading(
-  reading: QuotaReading | undefined,
-  now = Date.now(),
-): QuotaReading | null {
-  if (!reading || now - Date.parse(reading.fetchedAt) > RETAIN_READING_MS)
-    return null;
-  return {
-    ...reading,
-    quota: Object.fromEntries(
-      Object.entries(reading.quota).filter(([, { reset_time }]) => {
-        const reset = Date.parse(reset_time ?? "");
-        return !(reset > 0 && reset <= now);
-      }),
-    ),
-  };
 }
 
 export function normalizeAntigravityUsage(

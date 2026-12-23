@@ -39,7 +39,7 @@ export const providerUsageSchema = z.object({
         .enum(["live", "last-observed"])
         .optional()
         .describe(
-          "live: read for this request or within the last minute. last-observed: the latest reading YA made for its own UI, of any age.",
+          "live: read for this request or within the last minute. last-observed: the latest reading YA made for its own UI, of any age; windows marked estimated are brought up to now.",
         ),
       observedAt: z.string().optional(),
       windows: z
@@ -47,6 +47,12 @@ export const providerUsageSchema = z.object({
           z.object({
             id: z.string(),
             ...usageWindowFields,
+            estimated: z
+              .literal(true)
+              .optional()
+              .describe(
+                "Projected from local token counts since observedAt, not reported by the provider.",
+              ),
             label: z.string().optional(),
             models: z
               .array(z.string())
@@ -81,6 +87,7 @@ function observed(
       remainingPercent: Math.max(0, 100 - window.usedPercent),
       windowMinutes: window.windowDurationMinutes,
       resetsAt: window.resetsAt,
+      estimated: window.estimated,
       ...(scope.type === "models"
         ? { label: scope.label, models: scope.modelIds }
         : { category: scope.category }),
@@ -92,7 +99,7 @@ async function readItem(
   provider: ApiUsageProvider,
 ): Promise<Omit<UsageItem, "provider">> {
   if (OBSERVED_PROVIDERS.has(provider.name)) {
-    const last = lastObservedSubscriptionUsage(provider);
+    const last = await lastObservedSubscriptionUsage(provider);
     return last ? observed(last, "last-observed") : { status: "not-observed" };
   }
   if (!LIVE_PROVIDERS.has(provider.name)) return { status: "unsupported" };

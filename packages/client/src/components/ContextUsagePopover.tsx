@@ -4,6 +4,7 @@ import {
   type ProviderSubscriptionUsage,
   type ProviderSubscriptionUsageWindow,
 } from "@yep-anywhere/shared";
+import { formatUsedPercent } from "../lib/formatUsedPercent";
 import type { ContextBreakdownState } from "../hooks/useContextBreakdown";
 import { useI18n } from "../i18n";
 import type { ContextUsage } from "../types";
@@ -119,7 +120,7 @@ function SubscriptionUsageWindowRow({
         </span>
         <strong>
           {t("subscriptionUsagePercent", {
-            percent: Math.round(window.usedPercent),
+            percent: formatUsedPercent(window),
           })}
         </strong>
       </div>
@@ -217,7 +218,7 @@ function SubscriptionUsageSection({
               {usage.ordinaryUsageAllowed === true && binding.usedPercent >= 100
                 ? t("subscriptionUsageAllowed")
                 : t("subscriptionUsageCompact", {
-                    percent: Math.round(binding.usedPercent),
+                    percent: formatUsedPercent(binding),
                   })}
             </div>
           )}

@@ -6,6 +6,7 @@ import {
   getMostUsedSubscriptionUsageWindow,
   type ProviderName,
 } from "@yep-anywhere/shared";
+import { formatUsedPercent } from "../lib/formatUsedPercent";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useContextBreakdown } from "../hooks/useContextBreakdown";
 import { useProviderSubscriptionUsage } from "../hooks/useProviderSubscriptionUsage";
@@ -210,7 +211,7 @@ function InteractiveContextThresholdQuickEdit({
     canInspectUsage && bindingUsageWindow
       ? t("subscriptionUsageContextAria", {
           contextPercent: Math.round(usage.percentage),
-          usagePercent: Math.round(bindingUsageWindow.usedPercent),
+          usagePercent: formatUsedPercent(bindingUsageWindow),
         })
       : t("contextTokenUsageAria", {
           contextPercent: Math.round(usage.percentage),

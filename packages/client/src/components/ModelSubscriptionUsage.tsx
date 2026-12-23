@@ -2,6 +2,7 @@ import {
   getMostUsedSubscriptionUsageWindow,
   type ProviderSubscriptionUsage,
 } from "@yep-anywhere/shared";
+import { formatUsedPercent } from "../lib/formatUsedPercent";
 import { useI18n } from "../i18n";
 import { Badge } from "./ui/Badge";
 
@@ -24,12 +25,10 @@ export function ModelSubscriptionUsage({
     );
   }
   const tone = percent >= 90 ? "danger" : percent >= 75 ? "warning" : "neutral";
+  const shown = { percent: formatUsedPercent(bindingWindow) };
   return (
-    <Badge
-      tone={tone}
-      tooltip={t("subscriptionUsageCompactTitle", { percent })}
-    >
-      {t("subscriptionUsageCompact", { percent })}
+    <Badge tone={tone} tooltip={t("subscriptionUsageCompactTitle", shown)}>
+      {t("subscriptionUsageCompact", shown)}
     </Badge>
   );
 }

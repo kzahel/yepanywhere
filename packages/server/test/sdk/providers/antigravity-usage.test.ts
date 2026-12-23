@@ -4,18 +4,6 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createProvidersRoutes } from "../../../src/routes/providers.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
-import { retainedAntigravityReading } from "../../../src/sdk/providers/antigravity-usage.js";
-
-it("lets a reading stand in for failed ones for an hour", () => {
-  const reading = {
-    quota: { "gemini-5h": { remaining_fraction: 0.5 } },
-    fetchedAt: "2026-12-23T00:00:00.000Z",
-  };
-  const at = (time: string) =>
-    retainedAntigravityReading(reading, Date.parse(time));
-  expect(at("2026-12-23T00:59:00Z")).toEqual(reading);
-  expect(at("2026-12-23T01:01:00Z")).toBeNull();
-});
 
 const agy = `#!/usr/bin/env node
 const { appendFileSync } = require('node:fs');
@@ -46,6 +34,7 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
       await writeFile(executable, agy, { mode: 0o755 });
       vi.stubEnv("ANTIGRAVITY_ACP_PATH", executable);
       vi.stubEnv("AGY_TEST_RUNS", runs);
+      vi.stubEnv("HOME", directory);
       vi.stubEnv("AGENT_YA_V0_AUTHORIZATION", "test-private-credential");
       for (const key of [
         "CLOUD_CODE_URL",
@@ -119,12 +108,13 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
       });
       expect(results[1]).toEqual(results[0]);
       expect(results[2]).toEqual(results[0]);
-      expect(await (await routes.request(url)).json()).toEqual(results[0]);
+      // The Gemini window reset long ago, so later views leave it out.
+      const later = await (await routes.request(url)).json();
+      expect(later.usage.windows).toEqual(results[0].usage.windows.slice(1));
       const pids = (await readFile(runs, "utf8")).trim().split("\n");
       expect(pids).toHaveLength(1);
       expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
 
-      // The Gemini window reset long ago, so only the others can stand in.
       vi.stubEnv("AGY_TEST_FAIL", "1");
       const failed = await (await routes.request(`${url}?refresh=1`)).json();
       expect(failed.usage.fetchedAt).toBe(results[0].usage.fetchedAt);

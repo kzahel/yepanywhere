@@ -83,9 +83,11 @@ import {
   canProbeAntigravityUsage,
   normalizeAntigravityUsage,
   probeAntigravityUsage,
-  type QuotaReading,
-  retainedAntigravityReading,
 } from "./antigravity-usage.js";
+import {
+  AntigravityTokenLedger,
+  AntigravityUsageEstimator,
+} from "./antigravity-usage-estimate.js";
 import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
 import {
@@ -162,7 +164,11 @@ export class AntigravityProvider implements AgentProvider {
   };
   private catalogRead?: Promise<ModelInfo[]>;
   private catalogStatus: ModelCatalogStatus | undefined;
-  private lastUsageReading?: QuotaReading;
+  private readonly usageEstimator = new AntigravityUsageEstimator(
+    new AntigravityTokenLedger(() =>
+      join(dirname(antigravitySessionsDir()), "brain"),
+    ),
+  );
   private usageRead?: {
     command: string;
     result: ReturnType<typeof probeAntigravityUsage>;
@@ -219,6 +225,7 @@ export class AntigravityProvider implements AgentProvider {
     const runtime = await findAntigravityRuntime();
     if (runtime?.args.length !== 1) return null;
 
+    this.usageEstimator.prepare();
     if (!this.usageRead) {
       this.usageRead = {
         command: runtime.command,
@@ -230,12 +237,14 @@ export class AntigravityProvider implements AgentProvider {
       };
     }
     if (this.usageRead.command !== runtime.command) return null;
-    const reading = await this.usageRead.result;
-    if (reading) this.lastUsageReading = reading;
-    return normalizeAntigravityUsage(
-      reading ?? retainedAntigravityReading(this.lastUsageReading),
-      models,
-    );
+    return normalizeAntigravityUsage(await this.usageRead.result, models);
+  }
+
+  async estimateSubscriptionUsage(
+    observed: ProviderSubscriptionUsage,
+  ): Promise<ProviderSubscriptionUsage | null> {
+    if (!canProbeAntigravityUsage()) return null;
+    return this.usageEstimator.estimate(observed);
   }
 
   async getNewSessionNamespace(

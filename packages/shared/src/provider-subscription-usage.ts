@@ -25,6 +25,8 @@ export interface ProviderSubscriptionUsageWindow {
   windowDurationMinutes?: number;
   /** ISO 8601 reset timestamp when the provider reports one. */
   resetsAt?: string;
+  /** YA projected `usedPercent` past the reading made at `fetchedAt`. */
+  estimated?: true;
   scope: ProviderSubscriptionUsageScope;
 }
 
