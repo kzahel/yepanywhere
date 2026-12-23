@@ -15,7 +15,16 @@ I stopped that run and restored the original main ref and configuration;
 the original index and working files were preserved. Verification then used
 private Git metadata and no inherited repository-routing overrides.
 
-The immediate mistake was in the verification invocation. Defensive fixture
+On 2026-12-23 an ordinary `git push` from a linked worktree did the same. Git sets
+`GIT_DIR` for hooks run from a linked worktree, and `.husky/pre-push` runs the
+server tests, so the fixtures set `core.bare = true` and a test `user` identity in
+the shared `.git/config`. Git in the main checkout then failed with "this
+operation must be run in a work tree" until `core.bare` was set back and the
+identity was removed; no ref or commit changed. Clearing these variables in
+`scripts/run-with-safe-home.js`, which starts the test runs, would stop this for
+every fixture at once.
+
+The immediate mistake in November was in the verification invocation. Defensive fixture
 isolation should also remove repository-routing variables before every Git
 subprocess, including initialization and configuration, through a shared helper.
 An integration check should poison those variables and prove an outside
