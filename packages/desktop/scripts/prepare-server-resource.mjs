@@ -41,6 +41,20 @@ if (
   throw new Error(`Refusing unexpected desktop resource path: ${resourceDir}`);
 }
 
+/**
+ * Type checking the client needs more than 2 GB, where Node's default heap
+ * stops on 7 GB macOS runners. A caller's own limit wins. The npm bundle's
+ * build does the same in `scripts/build-bundle.ts`.
+ */
+function buildEnv() {
+  const inherited = process.env.NODE_OPTIONS ?? "";
+  if (/--max[-_]old[-_]space[-_]size/.test(inherited)) return process.env;
+  return {
+    ...process.env,
+    NODE_OPTIONS: `${inherited} --max-old-space-size=4096`.trim(),
+  };
+}
+
 function runPnpm(args, cwd = rootDir) {
   const pnpmCli = process.env.npm_execpath;
   if (!pnpmCli) {
@@ -48,6 +62,7 @@ function runPnpm(args, cwd = rootDir) {
   }
   const result = spawnSync(process.execPath, [pnpmCli, ...args], {
     cwd,
+    env: buildEnv(),
     stdio: "inherit",
   });
   if (result.status !== 0) {
