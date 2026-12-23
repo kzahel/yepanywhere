@@ -120,7 +120,9 @@ describe("folder listing route", () => {
     const limited = createApp({
       principal: { kind: "limited", username: "guest" } as unknown as Principal,
     });
-    expect((await limited(outsideDir)).status).toBe(403);
+    for (const hostPath of [outsideDir, "~", "C:\\secrets"]) {
+      expect((await limited(hostPath)).status).toBe(403);
+    }
     const superuser = createApp({ principal: { kind: "superuser" } });
     const listing = (await (
       await superuser(outsideDir)

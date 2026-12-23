@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,10 @@ import { RemoteSessionService } from "../../src/remote-access/RemoteSessionServi
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { createApp } from "../setup/create-app.js";
+import {
+  canonicalizeProjectPath,
+  encodeProjectId,
+} from "../../src/projects/paths.js";
 
 /**
  * A limited user's logins end with the logout, password, and account that
@@ -27,6 +31,8 @@ describe("limited-user logins through the users routes", () => {
   let remoteSessions: RemoteSessionService;
   let serverSettingsService: ServerSettingsService;
   let superuserCookie: string;
+  let grantedProject: string;
+  let privateProject: string;
 
   const relaySession = (username: string) =>
     remoteSessions.createSession(username, new Uint8Array(32));
@@ -62,6 +68,27 @@ describe("limited-user logins through the users routes", () => {
       },
     });
 
+  /** A project the scanner finds through its Claude history. */
+  const writeProject = async (name: string): Promise<string> => {
+    await mkdir(join(testDir, name), { recursive: true });
+    const project = canonicalizeProjectPath(
+      await realpath(join(testDir, name)),
+    );
+    await writeFile(join(project, "notes.txt"), `${name} notes`);
+    const history = join(
+      testDir,
+      "claude",
+      "localhost",
+      project.replace(/[/\\:]/g, "-"),
+    );
+    await mkdir(history, { recursive: true });
+    await writeFile(
+      join(history, `sess-${name}.jsonl`),
+      `${JSON.stringify({ type: "user", cwd: project, message: { content: "Hello" } })}\n`,
+    );
+    return project;
+  };
+
   beforeEach(async () => {
     testDir = join(tmpdir(), `limited-user-logins-${randomUUID()}`);
     const dataDir = join(testDir, "data");
@@ -84,6 +111,9 @@ describe("limited-user logins through the users routes", () => {
     await serverSettingsService.initialize();
     await serverSettingsService.updateSettings({ limitedUsersEnabled: true });
 
+    grantedProject = await writeProject("granted");
+    privateProject = await writeProject("private");
+
     instance = createApp({
       provider: new ScriptedClaudeProvider(),
       dataDir,
@@ -100,6 +130,29 @@ describe("limited-user logins through the users routes", () => {
     remoteSessions.shutdown();
     await instance.disposeSessionReaders();
     await rm(testDir, { recursive: true, force: true });
+  });
+
+  it("confines a project view grant to that project's own files", async () => {
+    const grantedId = encodeProjectId(grantedProject);
+    await limitedUsers.update("bob", { viewProjects: [grantedId] });
+    const bob = `${SESSION_COOKIE_NAME}=${await cookieSession("bob")}`;
+    const read = (cookie: string, route: string, path: string) =>
+      instance.app.request(
+        `/api/projects/${grantedId}/${route}?path=${encodeURIComponent(path)}`,
+        { headers: { Cookie: cookie, "X-Yep-Anywhere": "true" } },
+      );
+
+    const secret = join(privateProject, "notes.txt");
+    for (const route of ["files", "files/raw"]) {
+      const own = await read(bob, route, "notes.txt");
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("granted notes");
+      const refused = await read(bob, route, secret);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: "Superuser required" });
+      // The file-access policy itself would serve this path.
+      expect((await read(superuserCookie, route, secret)).status).toBe(200);
+    }
   });
 
   it("tells a signed-out login page whether a named login can succeed", async () => {

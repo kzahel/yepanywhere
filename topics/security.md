@@ -139,9 +139,14 @@ The following are refused outright:
 - host administration and settings writes, plus the secrets and host inventory
   in the settings document;
 - devices, public shares, operator app links and host-wide artifact grants;
-- absolute-path file reads, file editing and bang commands;
+- absolute-path file reads, file editing and bang commands, including an
+  absolute, `~` or drive-prefixed path given to a granted project's file,
+  raw-file or folder routes, whatever the file-access policy allows;
 - Issues & PRs; and
 - remote-access and connection inventory.
+
+File previews and tool-commentary rendering never look up host paths for a
+limited user: a bare path that became a link would reveal that the file exists.
 
 A `/api/ws` socket acts for its whole lifetime as the login that opened it.
 Its tunneled requests receive the same decisions as direct requests. A

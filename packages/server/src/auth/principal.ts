@@ -14,6 +14,7 @@
 
 import * as crypto from "node:crypto";
 import type { LimitedUserGrants } from "@yep-anywhere/shared";
+import type { Context } from "hono";
 
 export const ACTING_USER_COOKIE = "yep-anywhere-acting-user";
 
@@ -49,6 +50,17 @@ export const DIRECT_LOGIN_VARIABLE = "yaDirectLoginUsername";
 
 export function isLimited(principal: Principal): principal is LimitedPrincipal {
   return principal.kind === "limited";
+}
+
+/**
+ * Whether a request acts for anyone but the superuser. No principal means no
+ * principal middleware ran, as on a public share's own files instance, whose
+ * authority is its share grant; that is not a limited user.
+ */
+export function isLimitedRequest(c: Context): boolean {
+  // Routers that do not declare the variable still receive it at runtime.
+  const principal = c.get(PRINCIPAL_VARIABLE as never) as Principal | undefined;
+  return principal !== undefined && principal.kind !== "superuser";
 }
 
 /**

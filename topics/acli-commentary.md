@@ -192,8 +192,10 @@ provider-to-DOM pipeline has linear total cost.
 `POST /api/projects/:projectId/tool-commentary/render` accepts a strict
 `{texts: string[]}` body, at most 32 nonempty strings and 64 KiB of request
 bytes. Its ordered `{html: string[]}` response uses the existing cached
-assistant Markdown renderer and project-path index. At most four requests
-render concurrently per server app. Oversized requests return 413, malformed
+assistant Markdown renderer and project-path index. Bare host paths are looked
+up and linked only for the superuser: a limited user picks the text, so a link
+would disclose which host files exist. At most four requests render
+concurrently per server app. Oversized requests return 413, malformed
 bodies 400, and overload 503. The client sends bounded sequential batches per
 output stream and aborts them on unmount. Failed rendering retains the affected
 original records and reports the failure; it never strips unseen commentary.

@@ -7,6 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { renderMarkdownToHtml } from "../augments/markdown-augments.js";
 import type { SafeMarkdownRenderOptions } from "../augments/safe-markdown.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { resolveProjectPath } from "./projectParam.js";
@@ -48,7 +49,11 @@ export function createToolCommentaryRoutes(deps: {
               projectId: c.req.param("projectId"),
               projectPath,
               ...(index ? { index } : {}),
-              resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths,
+              // The caller chooses the text, so linking its host paths would
+              // answer whether any host file exists.
+              ...(isLimitedRequest(c)
+                ? {}
+                : { resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths }),
             },
           };
           const html: string[] = [];

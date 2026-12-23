@@ -26,8 +26,8 @@ import {
   isUrlProjectId,
   type PatchHunk,
 } from "@yep-anywhere/shared";
-import { Hono } from "hono";
-import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
+import { type Context, Hono } from "hono";
+import { isLimitedRequest } from "../auth/principal.js";
 import { computeEditAugment } from "../augments/edit-augments.js";
 import { renderMarkdownFilePreview } from "../augments/markdown-file-preview.js";
 import { highlightFile } from "../highlighting/index.js";
@@ -780,13 +780,28 @@ async function isSniffedTextFile(
   }
 }
 
+/** Whether a normalized, home-expanded path names the host, not the project. */
+function isNormalizedHostPath(normalized: string): boolean {
+  return isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized);
+}
+
+/** Host paths are the superuser's alone, whatever the file-access policy. */
+function refusesHostPath(c: Context, requestedPath: string): boolean {
+  return (
+    isLimitedRequest(c) &&
+    isNormalizedHostPath(normalize(expandHomePath(requestedPath)))
+  );
+}
+
 /**
  * Validate and resolve a file path for authenticated project file APIs.
  *
  * Relative paths stay project-contained and symlink-safe. Absolute and
  * home-relative paths are intentionally allowed here because the authenticated
- * YA operator can already inspect host files through provider actions. Public
- * share file routes use separate share-scoped resolution.
+ * YA operator can already inspect host files through provider actions. A
+ * limited user's project grant is no such authority: routes must refuse their
+ * host paths (`refusesHostPath`) before calling this. Public share file routes
+ * use separate share-scoped resolution.
  */
 async function resolveFilePath(
   projectRoot: string,
@@ -796,7 +811,7 @@ async function resolveFilePath(
   // Normalize the path to handle . and ..
   const normalized = normalize(expandHomePath(relativePath));
 
-  if (isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized)) {
+  if (isNormalizedHostPath(normalized)) {
     const resolved =
       (await realpath(normalized).catch(() => null)) ?? normalized;
     // When a file-access policy is configured, absolute/`~` paths must fall
@@ -946,7 +961,7 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
    * GET /api/projects/:projectId/files
    * Get file metadata and content.
    * Query params:
-   *   - path: relative path to file (required)
+   *   - path: project-relative path (required); a host path is the superuser's
    *   - highlight: if "true", include syntax-highlighted HTML
    */
   routes.get("/:projectId/files", async (c) => {
@@ -969,6 +984,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     if (!relativePath) {
       return c.json({ error: "Missing path parameter" }, 400);
     }
+    if (!deps.strictProjectFileAccess && refusesHostPath(c, relativePath)) {
+      return c.json({ error: "Superuser required" }, 403);
+    }
 
     const project = await deps.scanner.getProject(projectId, {
       allowStaleSnapshot: true,
@@ -978,6 +996,11 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     }
 
     const projectRoot = project.path;
+    // Linking a host path tells the reader that file exists.
+    const hostLinkPolicy =
+      deps.strictProjectFileAccess || isLimitedRequest(c)
+        ? undefined
+        : pathPolicy;
 
     let filePath: string;
     let stats: Stats;
@@ -1122,16 +1145,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
                     projectPath: projectRoot,
                     index: pathIndex,
                     knownAbsoluteFilePaths:
-                      deps.strictProjectFileAccess === true
-                        ? undefined
-                        : pathPolicy?.findKnownAllowedFilePaths,
+                      hostLinkPolicy?.findKnownAllowedFilePaths,
                     pathDiscovery: "known-only",
                     selfAbsolutePath: filePath,
                     selfRelativePath: relativePath,
                     resolveAbsoluteFilePaths:
-                      deps.strictProjectFileAccess === true
-                        ? undefined
-                        : pathPolicy?.findAllowedFilePaths,
+                      hostLinkPolicy?.findAllowedFilePaths,
                   },
                 );
               } finally {
@@ -1174,14 +1193,10 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
                         projectPath: projectRoot,
                         index: previewPathIndex,
                         knownAbsoluteFilePaths:
-                          deps.strictProjectFileAccess === true
-                            ? undefined
-                            : pathPolicy?.findKnownAllowedFilePaths,
+                          hostLinkPolicy?.findKnownAllowedFilePaths,
                         pathDiscovery: "known-only",
                         resolveAbsoluteFilePaths:
-                          deps.strictProjectFileAccess === true
-                            ? undefined
-                            : pathPolicy?.findAllowedFilePaths,
+                          hostLinkPolicy?.findAllowedFilePaths,
                       },
                     },
                     previewStartLine,
@@ -1213,10 +1228,7 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
           html: deferredPathDiscoveryHtml,
           projectId,
           projectPath: projectRoot,
-          resolveAbsoluteFilePaths:
-            deps.strictProjectFileAccess === true
-              ? undefined
-              : pathPolicy?.findAllowedFilePaths,
+          resolveAbsoluteFilePaths: hostLinkPolicy?.findAllowedFilePaths,
           selfAbsolutePath: filePath,
           selfRelativePath: relativePath,
         });
@@ -1231,7 +1243,7 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
    * GET /api/projects/:projectId/files/raw
    * Get raw file content with appropriate Content-Type.
    * Query params:
-   *   - path: relative path to file (required)
+   *   - path: project-relative path (required); a host path is the superuser's
    *   - download: if "true", set Content-Disposition to attachment
    */
   routes.get("/:projectId/files/raw", async (c) => {
@@ -1245,6 +1257,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
 
     if (!relativePath) {
       return c.json({ error: "Missing path parameter" }, 400);
+    }
+    if (!deps.strictProjectFileAccess && refusesHostPath(c, relativePath)) {
+      return c.json({ error: "Superuser required" }, 403);
     }
 
     const project = await deps.scanner.getProject(projectId, {
@@ -1336,15 +1351,8 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
       return c.json({ error: "Folder listing is unavailable" }, 404);
     }
     const folderPath = requested === "" ? "." : requested;
-    const normalized = normalize(expandHomePath(folderPath));
-    if (isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized)) {
-      // This router is untyped; the principal middleware sets the variable.
-      const principal = c.get(PRINCIPAL_VARIABLE as never) as
-        | Principal
-        | undefined;
-      if (principal && principal.kind !== "superuser") {
-        return c.json({ error: "Superuser required" }, 403);
-      }
+    if (refusesHostPath(c, folderPath)) {
+      return c.json({ error: "Superuser required" }, 403);
     }
     const project = await deps.scanner.getProject(projectId, {
       allowStaleSnapshot: true,

@@ -1,8 +1,14 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  PRINCIPAL_VARIABLE,
+  type Principal,
+  SUPERUSER,
+} from "../../src/auth/principal.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createToolCommentaryRoutes } from "../../src/routes/tool-commentary.js";
 
@@ -48,6 +54,43 @@ describe("tool commentary rendering", () => {
     expect(html[0]).toContain("report.md");
     expect(html[1]).not.toContain("<script>");
     expect(html[1]).toContain("plot.png");
+  });
+
+  it("looks up host paths in the text for the superuser only", async () => {
+    const outside = join(directory, "outside.txt");
+    await writeFile(outside, "secret");
+    const project = join(directory, "project");
+    await mkdir(project);
+    const id = toUrlProjectId(project);
+    const commentary = createToolCommentaryRoutes({
+      scanner: {
+        getProject: async (key: string) =>
+          key === id ? { path: project } : null,
+      } as ProjectScanner,
+      resolveAbsoluteFilePaths: async (paths) =>
+        new Set(paths.filter((path) => path === outside)),
+    });
+    const render = async (principal: Principal) => {
+      const app = new Hono();
+      app.use("*", async (c, next) => {
+        c.set(PRINCIPAL_VARIABLE as never, principal as never);
+        await next();
+      });
+      app.route("/", commentary);
+      const response = await app.request(`/${id}/tool-commentary/render`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ texts: [`Wrote ${outside} today`] }),
+      });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { html: string[] }).html[0];
+    };
+
+    // The superuser goes first, so a shared render cache cannot leak the link.
+    expect(await render(SUPERUSER)).toContain("<a ");
+    const limited = await render({ kind: "limited" } as Principal);
+    expect(limited).toContain(outside);
+    expect(limited).not.toContain("<a ");
   });
 
   it("rejects malformed and oversized requests", async () => {
