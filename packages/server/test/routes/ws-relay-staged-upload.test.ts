@@ -9,10 +9,14 @@ import type {
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  draftStagingOwnerForConnection,
+  hostPathResolverForConnection,
+} from "../../src/routes/ws-connection-identity.js";
+import type { RemoteAccessService } from "../../src/remote-access/index.js";
+import {
   type RelayUploadState,
   cleanupUploads,
   createConnectionState,
-  draftStagingOwnerForConnection,
   handleStagedUploadStart,
   handleUploadChunk,
   handleUploadEnd,
@@ -195,5 +199,21 @@ describe("WS relay staged uploads", () => {
         "alice",
       ),
     ).toBe("alice");
+
+    // The same identities decide whose live transcript may look up host files.
+    const resolveAbsoluteFilePaths = async () => new Set<string>();
+    const resolver = (state: ReturnType<typeof connection>) =>
+      hostPathResolverForConnection(state, {
+        remoteAccessService: {
+          getUsername: () => "owner",
+        } as RemoteAccessService,
+        resolveAbsoluteFilePaths,
+      });
+    expect(resolver(connection("owner", true))).toBe(resolveAbsoluteFilePaths);
+    expect(resolver(connection(null, false))).toBe(resolveAbsoluteFilePaths);
+    expect(resolver(connection("alice", true))).toBeUndefined();
+    expect(
+      resolver({ ...connection(null, false), directLoginUsername: "alice" }),
+    ).toBeUndefined();
   });
 });

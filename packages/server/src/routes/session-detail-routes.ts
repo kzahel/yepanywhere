@@ -1,4 +1,5 @@
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
@@ -348,6 +349,9 @@ export function registerSessionDetailRoute(
     const sessionId = c.req.param("sessionId");
     const afterMessageId = c.req.query("afterMessageId");
     const publicShare = c.req.query("publicShare") === "1";
+    const resolveAbsoluteFilePaths = isLimitedRequest(c)
+      ? undefined
+      : deps.resolveAbsoluteFilePaths;
     const fullHistory = c.req.query("fullHistory") === "1";
     const fullHistoryReason = c.req.query("fullHistoryReason");
     const tailCompactionsParam = c.req.query("tailCompactions");
@@ -645,7 +649,7 @@ export function registerSessionDetailRoute(
       publicShare,
       turnSenders,
       toolResultMediaStore: deps.toolResultMediaStore,
-      resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths,
+      resolveAbsoluteFilePaths,
       augmentDelayMs: deps.persistedAugmentDelayMs,
     });
 

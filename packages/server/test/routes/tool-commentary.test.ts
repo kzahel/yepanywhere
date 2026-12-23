@@ -70,7 +70,7 @@ describe("tool commentary rendering", () => {
       resolveAbsoluteFilePaths: async (paths) =>
         new Set(paths.filter((path) => path === outside)),
     });
-    const render = async (principal: Principal) => {
+    const render = async (principal: Principal, text: string) => {
       const app = new Hono();
       app.use("*", async (c, next) => {
         c.set(PRINCIPAL_VARIABLE as never, principal as never);
@@ -80,17 +80,28 @@ describe("tool commentary rendering", () => {
       const response = await app.request(`/${id}/tool-commentary/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ texts: [`Wrote ${outside} today`] }),
+        body: JSON.stringify({ texts: [text] }),
       });
       expect(response.status).toBe(200);
       return ((await response.json()) as { html: string[] }).html[0];
     };
 
     // The superuser goes first, so a shared render cache cannot leak the link.
-    expect(await render(SUPERUSER)).toContain("<a ");
-    const limited = await render({ kind: "limited" } as Principal);
+    const limitedUser = { kind: "limited" } as Principal;
+    const mention = `Wrote ${outside} today`;
+    expect(await render(SUPERUSER, mention)).toContain("<a ");
+    const limited = await render(limitedUser, mention);
     expect(limited).toContain(outside);
     expect(limited).not.toContain("<a ");
+
+    // An extensionless image is looked up to find its extension.
+    const images = `![a](../pic) ![b](${join(directory, "pic")}) ![c](own)`;
+    await writeFile(join(project, "own.png"), "png");
+    const before = await render(limitedUser, images);
+    await writeFile(join(directory, "pic.png"), "png");
+    expect(await render(SUPERUSER, images)).toContain("pic.png");
+    expect(await render(limitedUser, images)).toBe(before);
+    expect(before).toContain("own.png");
   });
 
   it("rejects malformed and oversized requests", async () => {

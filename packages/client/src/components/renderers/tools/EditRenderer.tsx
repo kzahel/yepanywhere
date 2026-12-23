@@ -57,11 +57,8 @@ import {
 import { makeDisplayPath } from "../../../lib/text";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import { ActivityDetailModal } from "../../ActivityDetailModal";
-import {
-  FilePathLink,
-  FileVersionControlLinks,
-  getProjectViewerFilePath,
-} from "../../FilePathLink";
+import { FilePathLink, FileVersionControlLinks } from "../../FilePathLink";
+import { getProjectViewerFilePath } from "../../../lib/projectViewerFilePath";
 import { SchemaWarning } from "../../SchemaWarning";
 import { Badge } from "../../ui/Badge";
 import { SourceFileHeaderActions } from "../../SourceFileHeaderActions";

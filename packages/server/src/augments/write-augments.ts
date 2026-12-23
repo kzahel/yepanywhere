@@ -7,6 +7,7 @@
 
 import { dirname, extname } from "node:path";
 import { highlightFile } from "../highlighting/index.js";
+import type { HostPathLookupOptions } from "./host-path-lookups.js";
 import { renderMarkdownToHtml } from "./markdown-augments.js";
 
 /**
@@ -47,6 +48,7 @@ function isMarkdownFile(filePath: string): boolean {
  */
 export async function computeWriteAugment(
   input: WriteInput,
+  lookup: HostPathLookupOptions = {},
 ): Promise<WriteAugmentResult | null> {
   const { file_path, content } = input;
 
@@ -66,6 +68,7 @@ export async function computeWriteAugment(
   if (isMarkdownFile(file_path)) {
     try {
       augmentResult.renderedMarkdownHtml = await renderMarkdownToHtml(content, {
+        ...lookup,
         localFileBasePath: dirname(file_path),
         quartoMarkdown: extname(file_path).toLowerCase() === ".qmd",
       });

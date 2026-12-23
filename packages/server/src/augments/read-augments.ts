@@ -13,6 +13,7 @@
 
 import { dirname } from "node:path";
 import { highlightFile } from "../highlighting/index.js";
+import type { HostPathLookupOptions } from "./host-path-lookups.js";
 import { renderSafeMarkdown } from "./safe-markdown.js";
 
 /**
@@ -54,6 +55,7 @@ function isMarkdownFile(filePath: string): boolean {
 async function renderMarkdown(
   content: string,
   filePath: string,
+  lookup: HostPathLookupOptions,
 ): Promise<string> {
   // Strip line numbers from content (format: "   123\t" prefix)
   const contentWithoutLineNumbers = content
@@ -66,6 +68,7 @@ async function renderMarkdown(
     .join("\n");
 
   return renderSafeMarkdown(contentWithoutLineNumbers, {
+    ...lookup,
     localFileBasePath: dirname(filePath),
     quartoMarkdown: filePath.toLowerCase().endsWith(".qmd"),
   });
@@ -79,6 +82,7 @@ async function renderMarkdown(
  */
 export async function computeReadAugment(
   input: ReadAugmentInput,
+  lookup: HostPathLookupOptions = {},
 ): Promise<ReadAugmentResult | null> {
   const { file_path, content } = input;
 
@@ -91,7 +95,7 @@ export async function computeReadAugment(
   // For markdown files, also render the content to HTML
   let renderedMarkdownHtml: string | undefined;
   if (isMarkdownFile(file_path)) {
-    renderedMarkdownHtml = await renderMarkdown(content, file_path);
+    renderedMarkdownHtml = await renderMarkdown(content, file_path, lookup);
   }
 
   return {

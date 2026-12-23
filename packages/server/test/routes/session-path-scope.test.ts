@@ -141,6 +141,27 @@ describe("session-scoped local files", () => {
     expect(sandboxed.status).not.toBe(200);
   });
 
+  it("resolves extensionless images for a limited user only in that scope", async () => {
+    const { scope, outside, projectPath } = await fixture();
+    const doc = join(projectPath, "doc.md");
+    await writeFile(doc, "![a](../outside/photo) ![b](plot)\n");
+    await writeFile(join(outside, "photo.png"), "png");
+    await writeFile(join(projectPath, "plot.png"), "png");
+    const preview = async (principal: Principal | undefined) => {
+      const response = await app(scope, principal).request(
+        `/api/sessions/plain/local-file?render=1&path=${encodeURIComponent(doc)}`,
+      );
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const full = await preview(undefined);
+    expect(full).toContain("photo.png");
+    expect(full).toContain("plot.png");
+    const confined = await preview(limited);
+    expect(confined).not.toContain("photo.png");
+    expect(confined).toContain("plot.png");
+  });
+
   it("leaves an unsandboxed session's paths as they are", async () => {
     const { scope } = await fixture();
     const response = await app(scope, undefined).request(

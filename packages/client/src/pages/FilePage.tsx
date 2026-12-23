@@ -8,6 +8,7 @@ import { GlossaryProjectBoundary } from "../contexts/GlossaryContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { useNavigationLayout } from "../layouts";
+import { getProjectViewerFilePath } from "../lib/projectViewerFilePath";
 
 /**
  * FilePage - Standalone page for viewing files.
@@ -70,7 +71,7 @@ export function FilePage() {
         <div className={filePageStyles.content}>
           <FileViewer
             projectId={projectId}
-            filePath={filePath}
+            filePath={getProjectViewerFilePath(projectId, filePath)}
             lineNumber={lineNumber}
             lineEnd={lineEnd}
             viewMode={viewMode}

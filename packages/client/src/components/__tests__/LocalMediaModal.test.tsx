@@ -848,6 +848,36 @@ describe("LocalFileModal project paths", () => {
     );
   });
 
+  it("names a file in its project relatively, however the link spelled it", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL) =>
+        new Response("<h1>Project preview</h1>", {
+          headers: { "Content-Type": "text/html" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const projectId = toUrlProjectId("/work/project");
+
+    // The server refuses a limited user any absolute path.
+    render(
+      <I18nProvider>
+        <LocalFileModal
+          resource={{
+            kind: "project-file",
+            path: "/work/project/research/paper.html",
+            projectId,
+          }}
+          onClose={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      `/api/projects/${projectId}/files/raw?path=research%2Fpaper.html`,
+    );
+  });
+
   it("requests Markdown source or rendered preview from the existing route", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

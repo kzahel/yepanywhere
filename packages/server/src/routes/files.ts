@@ -1,5 +1,6 @@
 import { createReadStream, type Dirent, type Stats } from "node:fs";
 import {
+  lstat,
   open,
   readdir,
   readFile,
@@ -71,6 +72,7 @@ export interface FilesDeps {
 
 type LocalResourcePathPolicy = ReturnType<typeof createLocalResourcePathPolicy>;
 const OUTSIDE_ALLOWED_FOLDERS = Symbol("outside allowed folders");
+const FILE_NOT_FOUND = Symbol("file not found");
 const OUTSIDE_ALLOWED_FOLDERS_MESSAGE = "Path is outside allowed folders";
 
 /** Maximum text file size to include content inline (100MB) */
@@ -807,7 +809,9 @@ async function resolveFilePath(
   projectRoot: string,
   relativePath: string,
   pathPolicy?: LocalResourcePathPolicy,
-): Promise<string | null | typeof OUTSIDE_ALLOWED_FOLDERS> {
+): Promise<
+  string | null | typeof OUTSIDE_ALLOWED_FOLDERS | typeof FILE_NOT_FOUND
+> {
   // Normalize the path to handle . and ..
   const normalized = normalize(expandHomePath(relativePath));
 
@@ -849,19 +853,21 @@ async function resolveFilePath(
     return null;
   }
 
-  const realResolved = await realpath(resolved).catch(() => null);
-  if (!realResolved) {
-    return resolved;
-  }
-
   // The lexical check above blocks ordinary traversal. This second check is
   // the security boundary for symlinks inside a project; keeping it here keeps
-  // the file API simple while allowing normal in-project symlinks.
-  if (!isPathInsideDirectory(realResolved, realRoot)) {
-    return null;
+  // the file API simple while allowing normal in-project symlinks. A missing
+  // path is judged by its nearest existing ancestor, and a link that resolves
+  // to nothing is refused like one that escapes, so that no answer tells
+  // whether a file outside the project exists.
+  for (let path = resolved; ; path = dirname(path)) {
+    const real = await realpath(path).catch(() => null);
+    if (real) {
+      if (!isPathInsideDirectory(real, realRoot)) return null;
+      return path === resolved ? real : FILE_NOT_FOUND;
+    }
+    if (path === normalizedRoot) return FILE_NOT_FOUND;
+    if (await lstat(path).catch(() => null)) return null;
   }
-
-  return realResolved;
 }
 
 /** Most entries one folder listing returns; the rest are reported truncated. */
@@ -870,14 +876,20 @@ const MAX_FOLDER_LISTING_ENTRIES = 2000;
 /**
  * One listed entry, classified after following a symlink so a linked folder
  * reads as a folder. Whether the target may be opened is decided again when it
- * is listed or read, by the same containment check as any other path.
+ * is listed or read, by the same containment check as any other path. With a
+ * `confinedRoot`, a link leaving it says nothing about its target.
  */
 async function describeFolderEntry(
   folder: string,
   name: string,
+  confinedRoot?: string,
 ): Promise<FolderEntry> {
   try {
-    const stats = await stat(join(folder, name));
+    const target = await realpath(join(folder, name));
+    if (confinedRoot && !isPathInsideDirectory(target, confinedRoot)) {
+      return { name, kind: "other" };
+    }
+    const stats = await stat(target);
     const modifiedAt = Math.round(stats.mtimeMs);
     if (stats.isDirectory()) return { name, kind: "folder", modifiedAt };
     if (stats.isFile()) {
@@ -1019,6 +1031,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         relativePath,
         pathPolicy,
       );
+      if (resolved === FILE_NOT_FOUND) {
+        return c.json({ error: "File not found" }, 404);
+      }
       if (typeof resolved !== "string") {
         const error =
           resolved === OUTSIDE_ALLOWED_FOLDERS
@@ -1288,6 +1303,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         relativePath,
         pathPolicy,
       );
+      if (resolved === FILE_NOT_FOUND) {
+        return c.json({ error: "File not found" }, 404);
+      }
       if (typeof resolved !== "string") {
         const error =
           resolved === OUTSIDE_ALLOWED_FOLDERS
@@ -1333,9 +1351,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
    * GET /api/projects/:projectId/files/list?path=<folder>
    * The direct children of one folder, for the File Viewer's path segments.
    * Resolution and containment are the file read's: a relative folder stays
-   * inside the project, `""` names its root. A host path outside the project
-   * is the superuser's alone, as for the Working Tree browser's `root=`
-   * listing. A share-scoped instance never lists: a public file grant names
+   * inside the project, `""` names its root. Any host path, even one inside
+   * the project, is the superuser's alone, as for the Working Tree browser's
+   * `root=` listing. A share-scoped instance never lists: a public file grant names
    * files, not folders.
    */
   routes.get("/:projectId/files/list", async (c) => {
@@ -1361,6 +1379,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
       return c.json({ error: "Project not found" }, 404);
     }
     const folder = await resolveFilePath(project.path, folderPath, pathPolicy);
+    if (folder === FILE_NOT_FOUND) {
+      return c.json({ error: "Folder not found" }, 404);
+    }
     if (typeof folder !== "string") {
       const error =
         folder === OUTSIDE_ALLOWED_FOLDERS
@@ -1368,8 +1389,10 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
           : "Invalid folder path";
       return c.json({ error }, 400);
     }
+    let confinedRoot: string | undefined;
     let dirents: Dirent[];
     try {
+      if (isLimitedRequest(c)) confinedRoot = await realpath(project.path);
       dirents = await readdir(folder, { withFileTypes: true });
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOTDIR"
@@ -1380,7 +1403,9 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     const entries = await Promise.all(
       dirents
         .slice(0, MAX_FOLDER_LISTING_ENTRIES)
-        .map((dirent) => describeFolderEntry(folder, dirent.name)),
+        .map((dirent) =>
+          describeFolderEntry(folder, dirent.name, confinedRoot),
+        ),
     );
     const response: FolderListingResponse = {
       path: requested,

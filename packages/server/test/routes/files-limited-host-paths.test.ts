@@ -8,7 +8,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FileContentResponse, toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  type FileContentResponse,
+  type FolderListingResponse,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -84,18 +88,22 @@ describe("host paths on the project file routes", () => {
         join(root, "outside", "missing.txt"),
         "~/secret.txt",
         "C:\\secret.txt",
+        // Even its own file: the client names those relatively.
+        join(projectDir, "notes.md"),
       ]) {
         const refused = await get(LIMITED, route, path);
         expect(refused.status, path).toBe(403);
         expect(await refused.json()).toEqual({ error: "Superuser required" });
       }
-      expect(
-        (await get(LIMITED, route, outsideFile, "&metadata=only")).status,
-      ).toBe(403);
       expect((await get(LIMITED, route, "escape/secret.txt")).status).toBe(400);
       expect((await get(LIMITED, route, "notes.md")).status).toBe(200);
     },
   );
+
+  it("refuses a limited user's freshness probe of a host path", async () => {
+    const probe = await get(LIMITED, "files", outsideFile, "&metadata=only");
+    expect(probe.status).toBe(403);
+  });
 
   it.each(["files", "files/raw"])(
     "serves %s host paths to the superuser and to a share's own instance",
@@ -109,29 +117,83 @@ describe("host paths on the project file routes", () => {
     },
   );
 
-  it("does not tell a limited user which host paths in a file exist", async () => {
+  it("neither looks up host paths in a limited user's file nor links known ones", async () => {
+    const otherFile = join(root, "outside", "other.txt");
+    await writeFile(otherFile, "other");
+    await writeFile(join(projectDir, "other.md"), `See ${otherFile} there\n`);
+    const preview = async (principal: Principal, path: string) => {
+      const response = await get(principal, "files", path, "&highlight=true");
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as FileContentResponse;
+      return `${body.highlightedHtml}${body.renderedMarkdownHtml}`;
+    };
+
+    // A read links only host paths already looked up, then looks up the rest
+    // once it has answered. So the superuser's lookup of another file, queued
+    // after any the limited read made, marks when that one would be done.
+    await preview(LIMITED, "notes.md");
+    await vi.waitFor(async () =>
+      expect(await preview(SUPERUSER, "other.md")).toContain("<a "),
+    );
+    expect(await preview(SUPERUSER, "notes.md")).not.toContain("<a ");
+
+    const limited = await preview(LIMITED, "other.md");
+    expect(limited).toContain("other.txt");
+    expect(limited).not.toContain("<a ");
+  });
+
+  it("does not resolve an extensionless image outside a limited user's project", async () => {
+    await writeFile(
+      join(projectDir, "images.md"),
+      `![a](../outside/pic) ![b](${join(root, "outside", "pic")})\n`,
+    );
     const preview = async (principal: Principal) => {
       const response = await get(
         principal,
         "files",
-        "notes.md",
+        "images.md",
         "&highlight=true",
       );
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as FileContentResponse;
-      return [body.highlightedHtml, body.renderedMarkdownHtml];
+      return ((await response.json()) as FileContentResponse)
+        .renderedMarkdownHtml;
     };
 
-    // Discovery follows the response, so the superuser's links come on a
-    // later read; by then the policy knows the file exists.
-    await vi.waitFor(async () => {
-      for (const html of await preview(SUPERUSER)) {
-        expect(html).toContain("<a ");
-      }
+    const before = await preview(LIMITED);
+    await writeFile(join(root, "outside", "pic.png"), "png");
+    // The superuser goes first, so a shared render cache would show here.
+    expect(await preview(SUPERUSER)).toContain("pic.png");
+    expect(await preview(LIMITED)).toBe(before);
+  });
+
+  it("tells a limited user nothing about where an escaping link leads", async () => {
+    await symlink(outsideFile, join(projectDir, "linked.txt"));
+    await symlink(join(root, "gone.txt"), join(projectDir, "dangling.txt"));
+    const list = async (principal: Principal) => {
+      const response = await get(principal, "files/list", "");
+      const { entries } = (await response.json()) as FolderListingResponse;
+      return Object.fromEntries(entries.map((entry) => [entry.name, entry]));
+    };
+    const limited = await list(LIMITED);
+    for (const name of ["escape", "linked.txt", "dangling.txt"]) {
+      expect(limited[name]).toEqual({ name, kind: "other" });
+    }
+    expect(limited["notes.md"]?.kind).toBe("file");
+    expect((await list(SUPERUSER))["linked.txt"]).toMatchObject({
+      kind: "file",
+      size: 6,
     });
-    for (const html of await preview(LIMITED)) {
-      expect(html).toContain("secret.txt");
-      expect(html).not.toContain("<a ");
+
+    // The same answer whether or not the outside file exists.
+    for (const route of ["files", "files/raw", "files/list"]) {
+      for (const path of [
+        "escape/secret.txt",
+        "escape/missing.txt",
+        "linked.txt",
+        "dangling.txt",
+      ]) {
+        expect((await get(LIMITED, route, path)).status, path).toBe(400);
+      }
+      expect((await get(LIMITED, route, "missing.txt")).status).toBe(404);
     }
   });
 });

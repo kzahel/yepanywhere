@@ -7,6 +7,10 @@ import {
   parseRawEditPatch,
 } from "./edit-raw-patch.js";
 import {
+  type HostPathLookupOptions,
+  hostPathLookupRoots,
+} from "./host-path-lookups.js";
+import {
   augmentTextBlocks,
   renderMarkdownToHtml,
 } from "./markdown-augments.js";
@@ -145,6 +149,7 @@ export async function augmentEditToolUsesInMessage(
 export async function augmentWriteToolUsesInMessage(
   message: Record<string, unknown>,
   onError?: FinalizedMessageAugmentErrorHandler,
+  lookup?: HostPathLookupOptions,
 ): Promise<void> {
   if (message.type !== "assistant") return;
 
@@ -172,10 +177,13 @@ export async function augmentWriteToolUsesInMessage(
     }
 
     try {
-      const augment = await computeWriteAugment({
-        file_path: input.file_path,
-        content: input.content,
-      });
+      const augment = await computeWriteAugment(
+        {
+          file_path: input.file_path,
+          content: input.content,
+        },
+        lookup,
+      );
       if (!augment) continue;
       input._highlightedContentHtml = augment.highlightedHtml;
       input._highlightedLanguage = augment.language;
@@ -192,6 +200,7 @@ export async function augmentWriteToolUsesInMessage(
 export async function augmentExitPlanModeAndReadResultsInMessage(
   message: Record<string, unknown>,
   onError?: FinalizedMessageAugmentErrorHandler,
+  lookup?: HostPathLookupOptions,
 ): Promise<void> {
   if (message.type === "assistant") {
     const content = getMessageContent(message);
@@ -210,7 +219,7 @@ export async function augmentExitPlanModeAndReadResultsInMessage(
         .input as ExitPlanModeInput;
       if (!input?.plan || input._renderedHtml) continue;
       try {
-        input._renderedHtml = await renderMarkdownToHtml(input.plan);
+        input._renderedHtml = await renderMarkdownToHtml(input.plan, lookup);
       } catch (error) {
         reportError(onError, error, "Failed to render ExitPlanMode plan HTML");
       }
@@ -225,7 +234,7 @@ export async function augmentExitPlanModeAndReadResultsInMessage(
     | undefined;
   if (result?.plan && !result._renderedHtml) {
     try {
-      result._renderedHtml = await renderMarkdownToHtml(result.plan);
+      result._renderedHtml = await renderMarkdownToHtml(result.plan, lookup);
     } catch (error) {
       reportError(
         onError,
@@ -246,10 +255,13 @@ export async function augmentExitPlanModeAndReadResultsInMessage(
   }
 
   try {
-    const augment = await computeReadAugment({
-      file_path: readResult.file.filePath,
-      content: readResult.file.content,
-    });
+    const augment = await computeReadAugment(
+      {
+        file_path: readResult.file.filePath,
+        content: readResult.file.content,
+      },
+      lookup,
+    );
     if (!augment) return;
     readResult._highlightedContentHtml = augment.highlightedHtml;
     readResult._highlightedLanguage = augment.language;
@@ -366,13 +378,21 @@ export async function augmentFinalizedMessage(
   options: FinalizedMessageAugmentOptions = {},
 ): Promise<void> {
   const { signal } = options;
+  // Tool previews render with no project context, so they need telling.
+  const lookup = {
+    lookupRoots: hostPathLookupRoots(options.safeMarkdownOptions),
+  };
   await augmentEditToolUsesInMessage(message, options.onError);
   if (signal?.aborted) return;
-  await augmentWriteToolUsesInMessage(message, options.onError);
+  await augmentWriteToolUsesInMessage(message, options.onError, lookup);
   if (signal?.aborted) return;
   await augmentTextBlocks([message], options.safeMarkdownOptions);
   if (signal?.aborted) return;
-  await augmentExitPlanModeAndReadResultsInMessage(message, options.onError);
+  await augmentExitPlanModeAndReadResultsInMessage(
+    message,
+    options.onError,
+    lookup,
+  );
   if (signal?.aborted) return;
   await augmentProjectPathLinksInMessage(message, options.safeMarkdownOptions);
 }

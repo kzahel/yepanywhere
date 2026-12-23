@@ -24,10 +24,10 @@ import type {
   StreamingList,
 } from "./block-detector.js";
 import { normalizeCodeBlockLanguage } from "./code-language.js";
+import { MEDIA_EXTENSIONS } from "./markdown-media-types.js";
 import {
   getLocalPathExtension,
   isLocalFilePath,
-  MEDIA_EXTENSIONS,
   renderLocalFileLink,
   renderLocalMediaLink,
   renderSafeMarkdown,

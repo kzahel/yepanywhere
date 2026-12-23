@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import {
   type ProviderName,
@@ -180,7 +181,9 @@ export function registerSessionDetailSubresourceRoutes(
             projectId: routing.workingProjectId,
             projectPath: routing.workingProject.path,
             ...(pathIndex ? { index: pathIndex } : {}),
-            resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths,
+            resolveAbsoluteFilePaths: isLimitedRequest(c)
+              ? undefined
+              : deps.resolveAbsoluteFilePaths,
           },
         });
       } finally {

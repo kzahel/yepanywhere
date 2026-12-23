@@ -145,8 +145,11 @@ The following are refused outright:
 - Issues & PRs; and
 - remote-access and connection inventory.
 
-File previews and tool-commentary rendering never look up host paths for a
-limited user: a bare path that became a link would reveal that the file exists.
+Rendering never looks up a path outside the project for a limited user: a bare
+path that became a link, or an extensionless image that gained its extension,
+would reveal that the file exists. This holds for file previews, persisted and
+live transcripts, and tool commentary. A folder listing likewise shows a link
+that leaves the project with neither its target's kind, size nor date.
 
 A `/api/ws` socket acts for its whole lifetime as the login that opened it.
 Its tunneled requests receive the same decisions as direct requests. A

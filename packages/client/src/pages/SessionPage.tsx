@@ -154,10 +154,8 @@ import type {
 } from "../lib/commentAnchors";
 import { recentProjectFileMentions } from "../lib/recentProjectPathLinks";
 import { buildProjectFileViewUrl } from "../components/FileDiffViewLinks";
-import {
-  getProjectViewerFilePath,
-  presentProjectFileViewer,
-} from "../components/FilePathLink";
+import { presentProjectFileViewer } from "../components/FilePathLink";
+import { getProjectViewerFilePath } from "../lib/projectViewerFilePath";
 import { draftTextIsAccountedFor } from "../lib/draftSendReconcile";
 import { useSession } from "../hooks/useSession";
 import { useI18n } from "../i18n";

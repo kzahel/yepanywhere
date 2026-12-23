@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
 import { parseLineColumn } from "@yep-anywhere/shared";
 import { type Context, Hono } from "hono";
+import { isLimitedRequest } from "../auth/principal.js";
 import { renderMarkdownFilePreview } from "../augments/markdown-file-preview.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
@@ -483,6 +484,9 @@ export function createLocalFileHandler(deps: LocalFileDeps) {
           markdown,
           {
             localFileBasePath: dirname(resolvedPath),
+            ...(scoped && isLimitedRequest(c)
+              ? { lookupRoots: await requestPolicy.getAllowedPaths() }
+              : {}),
             localHomePaths: true,
             inlineLocalImages: true,
             quartoMarkdown: extname(resolvedPath).toLowerCase() === ".qmd",

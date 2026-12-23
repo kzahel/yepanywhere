@@ -21,6 +21,10 @@ import MarkdownIt, {
 } from "markdown-it";
 import sanitizeHtml from "sanitize-html";
 import type { CitationRenderOptions } from "./citation-sources.js";
+import {
+  type HostPathLookupOptions,
+  mayLookUpPath,
+} from "./host-path-lookups.js";
 import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
 import {
@@ -28,6 +32,12 @@ import {
   isWindowsDriveAbsolutePath,
 } from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
+import {
+  EXTENSIONLESS_IMAGE_CANDIDATES,
+  IMAGE_EXTENSIONS,
+  localMediaType,
+  MEDIA_EXTENSIONS,
+} from "./markdown-media-types.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
 import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
@@ -45,57 +55,11 @@ import {
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const ALLOWED_IMAGE_PROTOCOLS = new Set(["http:", "https:"]);
 
-const IMAGE_EXTENSIONS = new Set([
-  "apng",
-  "avif",
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "bmp",
-  "ico",
-  "tiff",
-  "tif",
-  "svg",
-]);
-
-const EXTENSIONLESS_IMAGE_CANDIDATES = [
-  "svg",
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "gif",
-] as const;
-
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "avi", "mkv", "ogv"]);
-
-const AUDIO_EXTENSIONS = new Set([
-  "wav",
-  "mp3",
-  "ogg",
-  "oga",
-  "opus",
-  "m4a",
-  "aac",
-  "flac",
-]);
-
-const MEDIA_EXTENSIONS = new Set([
-  ...IMAGE_EXTENSIONS,
-  ...VIDEO_EXTENSIONS,
-  ...AUDIO_EXTENSIONS,
-]);
-
-function localMediaType(ext: string): LocalResourceMediaType {
-  if (VIDEO_EXTENSIONS.has(ext)) return "video";
-  if (AUDIO_EXTENSIONS.has(ext)) return "audio";
-  return "image";
-}
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "qmd"]);
 
-export interface SafeMarkdownRenderOptions extends CitationRenderOptions {
+export interface SafeMarkdownRenderOptions
+  extends CitationRenderOptions,
+    HostPathLookupOptions {
   /**
    * Directory that relative local markdown links are resolved against.
    *
@@ -635,7 +599,10 @@ function projectFileExists(
 function localMarkdownImageExists(absolutePath: string): boolean {
   const projectOptions = activeRenderOptions.projectFileLinks;
   if (!projectOptions) {
-    return defaultProjectFileExists(absolutePath);
+    return (
+      mayLookUpPath(absolutePath, activeRenderOptions) &&
+      defaultProjectFileExists(absolutePath)
+    );
   }
 
   const flavor = getProjectPathFlavor(projectOptions.projectPath);
@@ -646,6 +613,7 @@ function localMarkdownImageExists(absolutePath: string): boolean {
   );
   const normalizedPath = resolveProjectPath(absolutePath, "", flavor);
   if (!isPathInsideProject(normalizedPath, projectRoot, flavor)) {
+    if (!mayLookUpPath(normalizedPath, activeRenderOptions)) return false;
     projectOptions.onUnversionedLookup?.();
     return defaultProjectFileExists(normalizedPath);
   }
@@ -1818,14 +1786,11 @@ export function renderSafeMarkdown(
 
 export {
   getExtension as getLocalPathExtension,
-  IMAGE_EXTENSIONS,
   isLocalFilePath,
   localFileApiUrl,
   localMediaApiUrl,
   localResourceDataAttributes,
-  MEDIA_EXTENSIONS,
   renderLocalFileLink,
   renderLocalFileLinkOpen,
   renderLocalMediaLink,
-  VIDEO_EXTENSIONS,
 };

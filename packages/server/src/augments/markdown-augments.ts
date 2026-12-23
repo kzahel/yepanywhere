@@ -24,6 +24,7 @@ import {
   type ProjectPathLinkOptions,
   resolveShapedPaths,
 } from "./project-path-links.js";
+import { hostPathLookupRoots } from "./host-path-lookups.js";
 import {
   collectMarkdownHeadingSlugs,
   type SafeMarkdownRenderOptions,
@@ -100,6 +101,7 @@ function markdownCacheKey(
     options?.siteRelativeReferences ?? false,
     options?.documentAnchors ?? null,
     [...(options?.citationSources ?? [])],
+    hostPathLookupRoots(options) ?? null,
     projectLinks?.projectId ?? null,
     projectLinks?.projectPath ?? null,
     projectLinks?.pathDiscovery ?? "resolve",

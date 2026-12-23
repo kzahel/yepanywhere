@@ -125,6 +125,11 @@ import {
   handleSrpResumeInit,
 } from "./ws-srp-handlers.js";
 import {
+  authenticatedConnectionIdentity,
+  draftStagingOwnerForConnection,
+  hostPathResolverForConnection,
+} from "./ws-connection-identity.js";
+import {
   type WsTransportAuthState,
   hasEstablishedSrpTransport,
   tryLockWsConnectionMode,
@@ -455,40 +460,6 @@ export interface RelayHandlerDeps {
   resolveAbsoluteFilePaths?: (
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>;
-}
-
-/**
- * The identity whose grants govern what this socket may subscribe to: the
- * SRP identity once its proof established the transport, else the direct
- * login bound at upgrade. Null means the superuser. An `srp_hello` identity
- * that is still awaiting proof counts for nothing.
- */
-export function authenticatedConnectionIdentity(
-  connState: ConnectionState,
-): string | null {
-  if (hasEstablishedSrpTransport(connState)) return connState.username;
-  return connState.directLoginUsername;
-}
-
-/**
- * The account whose draft-staging store this socket's uploads enter: the
- * limited username, or null for the superuser. The owner's relay identity is
- * the superuser, exactly as the tunneled routes resolve it, so a draft staged
- * here is the one those routes validate, materialize, and queue.
- */
-export function draftStagingOwnerForConnection(
-  connState: ConnectionState,
-  superuserIdentity: string | null,
-): string | null {
-  const identity = authenticatedConnectionIdentity(connState);
-  if (
-    identity !== null &&
-    hasEstablishedSrpTransport(connState) &&
-    identity === superuserIdentity
-  ) {
-    return null;
-  }
-  return identity;
 }
 
 /**
@@ -2819,7 +2790,7 @@ export async function handleMessage(
           deps.connectedBrowsers,
           deps.browserProfileService,
           () => ws.close(4004, "Legacy browser profile revoked"),
-          deps.resolveAbsoluteFilePaths,
+          hostPathResolverForConnection(connState, deps),
           deps.conversationSubscriptions,
           deps.activityEventForIdentity
             ? (event) =>

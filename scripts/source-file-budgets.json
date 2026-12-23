@@ -55,7 +55,7 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3515
+      "maxLines": 3513
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1730
@@ -64,7 +64,7 @@
       "maxLines": 4325
     },
     "packages/server/src/augments/safe-markdown.ts": {
-      "maxLines": 1831
+      "maxLines": 1796
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
       "maxLines": 2396
@@ -85,7 +85,7 @@
       "maxLines": 5179
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 3009
+      "maxLines": 2980
     },
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2392

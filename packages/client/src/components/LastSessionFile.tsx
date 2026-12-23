@@ -19,10 +19,8 @@ import {
 } from "../lib/sessionViewerController";
 import { readReloadedSessionFile } from "../lib/sessionViewerReload";
 import { buildProjectFileViewUrl } from "./FileDiffViewLinks";
-import {
-  getProjectViewerFilePath,
-  presentProjectFileViewer,
-} from "./FilePathLink";
+import { presentProjectFileViewer } from "./FilePathLink";
+import { getProjectViewerFilePath } from "../lib/projectViewerFilePath";
 import { IconButton } from "./ui/Button";
 import styles from "./LastSessionFile.module.css";
 

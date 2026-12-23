@@ -1,9 +1,5 @@
 import modalStyles from "./ui/Modal.module.css";
-import {
-  fromUrlProjectId,
-  isUrlProjectId,
-  type GitFileDiffMode,
-} from "@yep-anywhere/shared";
+import type { GitFileDiffMode } from "@yep-anywhere/shared";
 import {
   memo,
   useCallback,
@@ -55,13 +51,13 @@ import {
   trackReloadedSessionFile,
 } from "../lib/sessionViewerReload";
 import {
+  getProjectPath,
+  getProjectViewerFilePath,
+} from "../lib/projectViewerFilePath";
+import {
   getAbsoluteFilePath,
   getPathBasename,
   getProjectRelativeFilePath,
-  getProjectRelativePath,
-  isHomeRelativePath,
-  normalizePathSeparators,
-  stripTrailingPathSeparators,
 } from "../lib/text";
 import {
   FileViewer,
@@ -197,37 +193,6 @@ interface FilePathLinkProps {
   showCopyButton?: boolean;
   /** Whether to append source-control affordances after the path. */
   showVersionControlLinks?: boolean;
-}
-
-function getProjectPath(projectId: string): string | null {
-  if (!isUrlProjectId(projectId)) {
-    return null;
-  }
-  try {
-    const projectPath = fromUrlProjectId(projectId);
-    return stripTrailingPathSeparators(projectPath);
-  } catch {
-    return null;
-  }
-}
-
-export function getProjectViewerFilePath(
-  projectId: string,
-  filePath: string,
-): string {
-  if (isHomeRelativePath(filePath)) return filePath;
-  const projectPath = getProjectPath(projectId);
-  const projectRelativePath = getProjectRelativePath(filePath, projectPath);
-  if (projectRelativePath !== null) {
-    return projectRelativePath;
-  }
-
-  const normalizedPath = normalizePathSeparators(filePath);
-  const isAbsolutePath =
-    normalizedPath.startsWith("/") || /^[a-zA-Z]:\//.test(normalizedPath);
-  return !isAbsolutePath && filePath.includes("\\")
-    ? normalizePathSeparators(filePath)
-    : filePath;
 }
 
 function formatLineSuffix(lineNumber?: number, lineEnd?: number): string {

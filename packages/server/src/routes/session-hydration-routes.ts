@@ -1,6 +1,7 @@
 import { type UrlProjectId, isUrlProjectId } from "@yep-anywhere/shared";
 import type { Context, Hono } from "hono";
 import { actingUsername, principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { mergeSessionOverlayMessages } from "../sessions/recap-overlays.js";
 import { savedCreationView } from "../sessions/session-creation-view.js";
@@ -234,7 +235,9 @@ export function registerSessionHydrationRoute(
         publicShare: false,
       },
       toolResultMediaStore: deps.toolResultMediaStore,
-      resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths,
+      resolveAbsoluteFilePaths: isLimitedRequest(c)
+        ? undefined
+        : deps.resolveAbsoluteFilePaths,
       signal,
     });
     const recaps = service?.getRecapMessages?.(sessionId) ?? [];
