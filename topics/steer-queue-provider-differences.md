@@ -371,7 +371,9 @@ rejects every tool call that has not started, including one waiting behind a
 running command: Claude reads "Command aborted before execution" or "The user
 doesn't want to take this action right now. STOP what you are doing". YA
 therefore uses `now` only while no main-turn tool call is outstanding, where it
-cuts the reply short. Otherwise the steer goes as `next` with the same
+cuts the reply short. A call is outstanding from the moment Claude starts
+writing it (the streamed `tool_use` block start), so a steer neither discards a
+half-written command nor cancels it in the gap before launch. Otherwise the steer goes as `next` with the same
 backgrounding, which was as prompt in the probes and cancelled nothing
 (maintainer direction 2026-12-23: steering must not interrupt Claude's
 commands).

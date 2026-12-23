@@ -104,6 +104,21 @@ export class ClaudeSteerBackgroundController {
       return;
     }
 
+    // A call counts from its first streamed byte: `now` would discard a command
+    // Claude is still writing, or cancel it in the gap before it starts.
+    if (message.type === "stream_event") {
+      const event = message.event as
+        | { type?: string; content_block?: { type?: string; id?: unknown } }
+        | undefined;
+      if (
+        event?.type === "content_block_start" &&
+        event.content_block?.type === "tool_use" &&
+        typeof event.content_block.id === "string"
+      )
+        this.unsettledTools.add(event.content_block.id);
+      return;
+    }
+
     if (message.type === "assistant") {
       for (const block of messageContent(message)) {
         const input =

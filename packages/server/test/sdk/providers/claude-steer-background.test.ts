@@ -48,6 +48,14 @@ describe("ClaudeSteerBackgroundController", () => {
         }),
       ).priority;
     expect(priority()).toBe("now");
+    controller.observe({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        content_block: { type: "tool_use", id: "running", name: "Bash" },
+      },
+    } as SDKMessage);
+    expect(priority()).toBe("next");
     controller.observe(
       assistantTools([
         { id: "running", name: "Bash", input: { command: "sleep 30" } },
