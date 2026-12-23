@@ -193,6 +193,11 @@ or failed refreshes cannot apply a stale choice. **Close review** only closes
 the details and preserves all drafts.
 
 Save failures offer **Retry** without implicitly accepting a conflicting version.
+A network or server failure shows its notice only after automatic retries have
+kept failing for fifteen seconds. Before 2026-12-23 one dropped request showed
+"Sync is waiting" over the composer until the ten-second retry succeeded,
+reported about hourly in ordinary use. Refused requests and browser-storage
+failures, which do not heal alone, still show at once.
 HTTP 400, 403, 404, 413 and 422 responses pause automatic slot retries; unchanged
 invalid payloads and missing/inaccessible contexts cannot recover by polling.
 Local text remains available with the existing failure notice and **Retry**.

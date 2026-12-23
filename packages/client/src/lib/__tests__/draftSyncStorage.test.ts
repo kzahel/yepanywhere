@@ -185,6 +185,47 @@ it.each([400, 403, 404, 413, 422])(
     expect(s.fetch).toHaveBeenCalledTimes(2);
   },
 );
+/** Fails draft reads while `failure` is set; index and change polls succeed. */
+async function readsFailing(s: ReturnType<typeof server>) {
+  const control: { failure?: Error } = {};
+  const real = s.fetch.getMockImplementation()!;
+  s.fetch.mockImplementation(async (...args) => {
+    if (control.failure && args[0] === "/drafts/read") throw control.failure;
+    return real(...args);
+  });
+  const c = client(s);
+  c.start();
+  await c.refresh();
+  c.observe(key);
+  return { c, control, errors: () => draftSyncPending().map((d) => d.error) };
+}
+it("shows a sync failure only once automatic retries keep failing", async () => {
+  const s = server();
+  const { c, control, errors } = await readsFailing(s);
+  control.failure = new Error("offline");
+  c.edit(key, raw("Keep my draft"));
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(c.register(key)!.error).toBe("sync");
+  expect(errors()).toEqual([]);
+  control.failure = undefined;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(s.get().payload.fields.text).toBe("Keep my draft");
+  expect(errors()).toEqual([]);
+
+  control.failure = new Error("offline");
+  c.edit(key, raw("Keep my longer draft"));
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(errors()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(errors()).toEqual(["sync"]);
+});
+it("shows a refused draft request at once", async () => {
+  const { c, control, errors } = await readsFailing(server());
+  control.failure = Object.assign(new Error("Rejected"), { status: 403 });
+  c.edit(key, raw("Keep my draft"));
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(errors()).toEqual(["sync"]);
+});
 it("retains the retry pause for an inactive empty slot", async () => {
   const s = server();
   s.fetch.mockRejectedValue(
@@ -312,6 +353,7 @@ it("typing under a sync notice refreshes the text it previews", () => {
   c.edit(key, raw(""));
   const entry = c.register(key)!;
   entry.error = "sync";
+  entry.failurePersists = true;
   const seen: string[] = [];
   const listener = () =>
     seen.push(

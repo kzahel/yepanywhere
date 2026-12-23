@@ -46,7 +46,7 @@
       "maxLines": 2081
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
-      "maxLines": 1729
+      "maxLines": 1695
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
       "maxLines": 1883
@@ -97,7 +97,7 @@
       "maxLines": 1933
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
-      "maxLines": 1865
+      "maxLines": 1861
     },
     "packages/server/src/server-main.ts": {
       "maxLines": 1741

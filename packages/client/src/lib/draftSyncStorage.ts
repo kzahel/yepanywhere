@@ -24,6 +24,12 @@ import {
   draftAsyncQuestionSource,
   draftPhysicalStorageKey as physical,
 } from "./draftAccountStorage";
+import {
+  installForegroundClaim,
+  siblingForeground,
+  uninstallForegroundClaim,
+} from "./draftForegroundClaim";
+import { noteSyncAttempt, syncErrorVisible } from "./draftSyncFailure";
 import { deferSiblingDraftSave, SIBLING_EDIT_MS } from "./draftSiblingSave";
 import type { SourceTransport } from "./transport/types";
 import { generateUUID } from "./uuid";
@@ -60,14 +66,16 @@ interface Entry {
   error?: string;
   /** A rejected request needs changed input, restored access, or explicit retry. */
   rejectedStatus?: number;
+  /** When the current unbroken run of failed syncs began. */
+  failingSince?: number;
+  /** That run has outlasted the automatic retries a brief outage needs. */
+  failurePersists?: boolean;
   submissionTask?: Promise<void>;
   waitForSync?: Promise<void>;
   confirmations?: number;
   /** When a sibling tab last wrote this draft's text. */
   siblingEditAt?: number;
 }
-const FOREGROUND_KEY = "draft-sync-foreground";
-const TAB_ID = generateUUID();
 const clients = new Map<string, DraftSyncClient>();
 let currentSource = "local";
 const listeners = new Map<string, Set<() => void>>();
@@ -391,52 +399,6 @@ export function cancelCapturedDraftSubmission(
   const address = draftAddress(captured.key);
   if (address) clients.get(address.source)?.cancelCapturedSubmission(captured);
 }
-/**
- * The tab holding the window focus claims it in the storage its siblings
- * share, so a background tab can tell that someone may be typing there.
- */
-function claimForeground(): void {
-  try {
-    localStorage.setItem(FOREGROUND_KEY, TAB_ID);
-  } catch {
-    /* Without storage there are no siblings to protect. */
-  }
-}
-function releaseForeground(): void {
-  try {
-    if (localStorage.getItem(FOREGROUND_KEY) === TAB_ID)
-      localStorage.removeItem(FOREGROUND_KEY);
-  } catch {
-    /* Without storage there are no siblings to protect. */
-  }
-}
-let foregroundClaimInstalled = false;
-function installForegroundClaim(): void {
-  if (foregroundClaimInstalled) return;
-  foregroundClaimInstalled = true;
-  if (document.hasFocus()) claimForeground();
-  window.addEventListener("focus", claimForeground);
-  window.addEventListener("blur", releaseForeground);
-  window.addEventListener("pagehide", releaseForeground);
-}
-function uninstallForegroundClaim(): void {
-  if (!foregroundClaimInstalled) return;
-  foregroundClaimInstalled = false;
-  window.removeEventListener("focus", claimForeground);
-  window.removeEventListener("blur", releaseForeground);
-  window.removeEventListener("pagehide", releaseForeground);
-  releaseForeground();
-}
-/** True while another tab sharing this origin's storage holds the focus. */
-function siblingForeground(): boolean {
-  if (document.hasFocus()) return false;
-  try {
-    const tab = localStorage.getItem(FOREGROUND_KEY);
-    return !!tab && tab !== TAB_ID;
-  } catch {
-    return false;
-  }
-}
 /** A composer in a window without focus is not being typed in. */
 function editing(key: string): boolean {
   if (!document.hasFocus()) return false;
@@ -516,12 +478,12 @@ export function draftSyncPending(source?: string): PendingDraft[] {
           (e) =>
             e.error === "local" ||
             (!e.saved.discard &&
-              (conflicting(e) || e.error || e.needsRecovery)),
+              (conflicting(e) || syncErrorVisible(e) || e.needsRecovery)),
         )
         .map((e) => ({
           key: e.key,
           slot: e.address.slot,
-          error: e.error,
+          error: syncErrorVisible(e) ? e.error : undefined,
           recovery: !!e.needsRecovery,
           local: payload(e.address, e.saved.raw),
           remote: e.remote?.snapshot,
@@ -786,6 +748,7 @@ export class DraftSyncClient {
     });
     e.firstDirty = 0;
     let readSucceeded = false;
+    let failed = false;
     try {
       let read = await this.post<DraftRead>("read", { slot: e.address.slot });
       readSucceeded = true;
@@ -939,7 +902,9 @@ export class DraftSyncClient {
         this.schedule(e, 3000);
       status();
     } catch (error) {
+      failed = true;
       if (!this.stopped && e.saved === saved) {
+        noteSyncAttempt(e, failed);
         const httpStatus =
           error instanceof Error && "status" in error
             ? error.status
@@ -964,6 +929,7 @@ export class DraftSyncClient {
         this.schedule(e, 10_000);
       }
     } finally {
+      if (!failed) noteSyncAttempt(e, failed);
       e.running = false;
       e.waitForSync = undefined;
       finishSync();

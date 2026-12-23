@@ -204,12 +204,16 @@ test("older servers keep local drafts and receive no draft-sync requests", async
 test("a waiting-sync notice dismisses and reviews without touching the composer", async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   api.store.deleteOwner("");
   await page.route("**/api/drafts/read", (route) => route.abort());
   await page.goto(`${base}e2e/fixtures/draft-sync.html`);
   const input = page.getByRole("textbox", { name: "Prompt" });
   await input.pressSequentially("Keep this paragraph", { delay: 20 });
-  await expect(page.getByRole("status")).toContainText("Sync is waiting");
+  // Shown only after the automatic retries keep failing.
+  await expect(page.getByRole("status")).toContainText("Sync is waiting", {
+    timeout: 40_000,
+  });
   await page.getByRole("button", { name: "Review draft changes" }).click();
   // The preview follows typing; it once read "Empty draft" over typed text.
   await expect(page.getByRole("status")).toContainText("Keep this paragraph");
