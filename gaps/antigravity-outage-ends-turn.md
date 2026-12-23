@@ -40,6 +40,12 @@ scheduled monitoring loops. Direct `agy` has nearly the same finite ceiling
     `POST /v1internal:streamGenerateContent?alt=sse` calls open past **194 s
     (>3 min)** without timing out; a 10 s hold succeeded cleanly once `200`
     SSE arrived.
+  - **Silent stream, `agy` 1.6.2 and 1.6.3 (2026-12-23):** during partial
+    stalls of `daily-cloudcode-pa.googleapis.com`, `agy` logged `stream idle
+    timeout (5m0s)` and retried after 4 s, 16 times that morning in ACP and
+    TUI logs. Until then a new session shows its prompt and no reply, and YA
+    shows no reason. Session opening has its own retry
+    ([Antigravity](../topics/antigravity.md)); a prompted turn does not.
   - `agy acp` exposes no `MAX_RETRIES`-style flag or env override.
 - By contrast, Claude launches set `CLAUDE_CODE_RETRY_WATCHDOG=1` and
   `CLAUDE_CODE_MAX_RETRIES=2147483647` in

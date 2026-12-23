@@ -83,10 +83,7 @@ export async function resumeAntigravitySession(options: {
       "Antigravity log not readable; resuming without showing earlier history",
     );
   if (!options.authorize()) return null;
-  const setup = await runtime.call<AntigravitySessionSetup>(
-    "session/resume",
-    params,
-  );
+  const setup = await runtime.openSession("session/resume", params);
   if (point.status !== "known")
     return {
       setup: setup ?? {},

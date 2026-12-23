@@ -223,6 +223,17 @@ one fails explicitly before mutating active session state. A coalesced, short-li
 blank probe checks readiness without sending a model prompt, then removes only
 its proven scratch session files.
 
+`agy` makes several backend calls before it answers `session/new` or
+`session/resume`, and an unanswered one hangs that process. On 2026-12-23
+about one HTTPS request in twenty to `daily-cloudcode-pa.googleapis.com`
+connected and then received nothing, which hung 4 of 16 bare `agy` 1.6.3
+launches; other Google hosts did not stall. YA therefore allows an open 5, 5,
+10 and then 30 seconds, each in a new process started after the previous one
+exited. Opening sends no prompt, so a repeat cannot repeat work. An `agy` that
+answers with an error is not retried. When the readiness probe exhausts its
+attempts, the catalog falls back and names the unanswered service, but the
+provider is not reported signed out and a launch still makes its own attempts.
+
 YA's Ask, Edit, Auto and Plan select the native `default`, `accept-edits`,
 `auto` and `plan` modes. Over ACP, `agy` 1.5.13 and 1.5.14 offer `default`,
 `accept-edits` and `plan` (observed 2026-11-22); 1.5.18 adds `auto`, described

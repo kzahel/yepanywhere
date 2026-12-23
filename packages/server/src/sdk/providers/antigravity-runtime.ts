@@ -12,6 +12,7 @@ import {
   signalProcessTree,
   terminateWindowsProcessTree,
 } from "../../utils/processTree.js";
+import { getLogger } from "../../logging/logger.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   AntigravityVersionError,
@@ -319,6 +320,31 @@ export async function findAntigravityRuntime(): Promise<AntigravityRuntimeComman
 /** A JSON-RPC error response: the runtime is an ACP peer. */
 class AcpErrorResponse extends Error {}
 
+/** The runtime was still connected and had not answered in time. */
+class AntigravityCallTimeout extends Error {}
+
+/** `agy` never finished opening a session: its backend did not answer. */
+export class AntigravityOpenStalled extends Error {}
+
+/**
+ * How long each launch may take to open a session. `agy` makes several
+ * backend calls first and sets no deadline on them, so one unanswered call
+ * hangs that process for good, while a new process usually opens in about a
+ * second. The total stays under the 60 seconds a caller waits for a provider
+ * session ID.
+ */
+const DEFAULT_OPEN_LIMITS_MS: readonly number[] = [
+  5_000, 5_000, 10_000, 30_000,
+];
+let openLimitsMs = DEFAULT_OPEN_LIMITS_MS;
+
+/** Test hook: override the per-launch limits; no argument restores them. */
+export function setAntigravityOpenLimitsForTests(
+  override: readonly number[] = DEFAULT_OPEN_LIMITS_MS,
+): void {
+  openLimitsMs = override;
+}
+
 // A one-second taskkill deadline expired during a loaded Windows test run.
 // The shared Stop verifier allows five seconds for the whole abort.
 const WINDOWS_STOP_TIMEOUT_MS = 3_000;
@@ -373,15 +399,8 @@ export class AntigravityRuntime {
   private readonly cancelled = new AbortController();
   private versionProbe?: Promise<unknown>;
   // Requests from the runtime awaiting YA's answer; closed with the connection.
-  private readonly permissions = new AntigravityPermissionRequests(
-    (id, reply) => {
-      if (this.alive && !this.stopped)
-        this.send({ jsonrpc: "2.0", id, ...reply });
-    },
-    () => this.onPermission,
-    MAX_PENDING_PERMISSIONS,
-    () => this.onElicitation,
-  );
+  private permissions = this.createPermissions();
+  private launch?: Parameters<AntigravityRuntime["connect"]>;
   onUpdate?: (update: AntigravityUpdate, sessionId: string) => void;
   /** `signal` aborts when the request ends before YA answers it. */
   onPermission?: (
@@ -397,9 +416,22 @@ export class AntigravityRuntime {
   /** When a frame last crossed the pipe either way (`Date.now()`). */
   lastActivityMs = 0;
 
+  private createPermissions(): AntigravityPermissionRequests {
+    return new AntigravityPermissionRequests(
+      (id, reply) => {
+        if (this.alive && !this.stopped)
+          this.send({ jsonrpc: "2.0", id, ...reply });
+      },
+      () => this.onPermission,
+      MAX_PENDING_PERMISSIONS,
+      () => this.onElicitation,
+    );
+  }
+
   get pid(): number | undefined {
     return this.child?.pid;
   }
+  /** The current process's exit; `openSession` may replace the process. */
   get closed(): Promise<void> {
     return this.exited;
   }
@@ -423,6 +455,7 @@ export class AntigravityRuntime {
   ): Promise<void> {
     if (this.child || this.stopped)
       throw new Error("Antigravity runtime is closed");
+    this.launch = [command, cwd, args, launchEnvironment];
     const spawnEnv: NodeJS.ProcessEnv = {
       ...stripYaControlPlaneCredentials(process.env),
     };
@@ -529,6 +562,47 @@ export class AntigravityRuntime {
     this.canAppendSystemPrompt =
       initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt
         ?.append === true;
+  }
+
+  /**
+   * Opens a session, replacing a process whose backend calls stall. Opening
+   * sends no prompt, and the stalled process has exited before the next one
+   * starts, so repeating it cannot repeat work.
+   */
+  async openSession(
+    method: "session/new" | "session/resume",
+    params: unknown,
+  ): Promise<AntigravitySessionSetup> {
+    // Stopping a process clears its handlers; the next one needs them.
+    const { onUpdate, onPermission, onElicitation } = this;
+    for (const [index, limitMs] of openLimitsMs.entries()) {
+      try {
+        return await this.call<AntigravitySessionSetup>(
+          method,
+          params,
+          limitMs,
+        );
+      } catch (error) {
+        if (!(error instanceof AntigravityCallTimeout)) throw error;
+        getLogger().warn(
+          { method, limitMs, attempt: index + 1, of: openLimitsMs.length },
+          "Antigravity backend did not answer while opening a session",
+        );
+      }
+      if (index + 1 === openLimitsMs.length) break;
+      await this.shutdown();
+      if (this.cancelled.signal.aborted)
+        throw new Error("Antigravity runtime closed");
+      this.child = undefined;
+      this.stopping = undefined;
+      this.stopped = false;
+      this.permissions = this.createPermissions();
+      Object.assign(this, { onUpdate, onPermission, onElicitation });
+      await this.connect(...this.launch!);
+    }
+    throw new AntigravityOpenStalled(
+      `Google's Antigravity service did not answer agy's ${method} after ${openLimitsMs.length} attempts; try again shortly`,
+    );
   }
 
   private send(value: unknown): void {
@@ -649,7 +723,9 @@ export class AntigravityRuntime {
         if (timeoutMs > 0)
           timer = setTimeout(() => {
             this.settle(id);
-            reject(new Error(`Antigravity ${method} timed out`));
+            reject(
+              new AntigravityCallTimeout(`Antigravity ${method} timed out`),
+            );
             void this.shutdown().catch(() => {});
           }, timeoutMs);
         try {

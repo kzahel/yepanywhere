@@ -34,6 +34,7 @@ import {
 } from "./model-catalog-status.js";
 import { ownAntigravitySession } from "./antigravity-owners.js";
 import {
+  AntigravityOpenStalled,
   AntigravityRuntime,
   antigravityRoutedHomeDir,
   antigravityRoutedSessionsDir,
@@ -44,7 +45,6 @@ import {
   pinAntigravityLaunchToScope,
   resolveAntigravityRuntime,
   type AntigravityConfigOption,
-  type AntigravitySessionSetup,
   type AntigravityUpdate,
 } from "./antigravity-runtime.js";
 import { prepareAntigravityRoutedProfile } from "./antigravity-routed-profile.js";
@@ -156,6 +156,7 @@ export class AntigravityProvider implements AgentProvider {
     models: ModelInfo[];
     error?: string;
     unsupportedVersion?: boolean;
+    stalled?: boolean;
   };
   private catalogRead?: Promise<ModelInfo[]>;
   private catalogStatus: ModelCatalogStatus | undefined;
@@ -183,7 +184,9 @@ export class AntigravityProvider implements AgentProvider {
         enabled: false,
         unavailableReason: this.catalog.error,
       };
-    const authenticated = !this.catalog?.error;
+    // A backend that did not answer says nothing about the login, so it must
+    // not refuse a launch, which makes its own attempts.
+    const authenticated = !this.catalog?.error || !!this.catalog.stalled;
     return { installed: true, authenticated, enabled: authenticated };
   }
   getModelCatalogStatus(): ModelCatalogStatus | undefined {
@@ -288,13 +291,14 @@ export class AntigravityProvider implements AgentProvider {
     let models: ModelInfo[] = [ANTIGRAVITY_DEFAULT_MODEL];
     let error: string | undefined;
     let unsupportedVersion = false;
+    let stalled = false;
     try {
       const command = await findAntigravityRuntime();
       if (!command)
         throw new Error("Install Google's Antigravity CLI (agy) first");
       probeSessionsDir = antigravityRuntimeStoreDir(command);
       await runtime.connect(command.command, cwd, command.args);
-      const setup = await runtime.call<AntigravitySessionSetup>("session/new", {
+      const setup = await runtime.openSession("session/new", {
         cwd,
         mcpServers: [],
       });
@@ -305,6 +309,7 @@ export class AntigravityProvider implements AgentProvider {
       this.catalogStatus = liveModelCatalog();
     } catch (cause) {
       unsupportedVersion = cause instanceof AntigravityVersionError;
+      stalled = cause instanceof AntigravityOpenStalled;
       error = modelCatalogError(cause);
       this.catalogStatus = fallbackModelCatalog(error);
     } finally {
@@ -339,6 +344,7 @@ export class AntigravityProvider implements AgentProvider {
       models,
       error,
       unsupportedVersion,
+      stalled,
     };
     return models;
   }
@@ -625,11 +631,6 @@ export class AntigravityProvider implements AgentProvider {
         ],
         pinned.env,
       );
-      void runtime.closed.then(() => {
-        // agy is gone: release its port now, not when the consumer next reads.
-        void bridgeRef.current?.close();
-        stop();
-      });
       if (options.agentApiInstructions && !runtime.canAppendSystemPrompt)
         throw new Error(
           "This agy runtime does not support native Agent API instructions",
@@ -689,13 +690,16 @@ export class AntigravityProvider implements AgentProvider {
             authorize: () => !signal.aborted,
           })
         : {
-            setup: await runtime.call<AntigravitySessionSetup>(
-              "session/new",
-              setupParams,
-            ),
+            setup: await runtime.openSession("session/new", setupParams),
             boundary: EMPTY_ANTIGRAVITY_LOG,
           };
       if (!opened) return;
+      // Watched only now: opening may replace a stalled process.
+      void runtime.closed.then(() => {
+        // agy is gone: release its port now, not when the consumer next reads.
+        void bridgeRef.current?.close();
+        stop();
+      });
       const { setup, boundary } = opened;
       // A failed resume is terminal; never create a fresh native conversation.
       const id = parseNativeSessionId(

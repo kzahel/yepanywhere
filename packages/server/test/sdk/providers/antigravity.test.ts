@@ -24,7 +24,10 @@ import {
 import { parseYaSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { createProvidersRoutes } from "../../../src/routes/providers.js";
 import { AntigravityProvider } from "../../../src/sdk/providers/antigravity.js";
-import { AntigravityRuntime } from "../../../src/sdk/providers/antigravity-runtime.js";
+import {
+  AntigravityRuntime,
+  setAntigravityOpenLimitsForTests,
+} from "../../../src/sdk/providers/antigravity-runtime.js";
 import { AntigravitySubagentTracker } from "../../../src/sdk/providers/antigravity-subagent-tracker.js";
 import {
   antigravityLiveHistory,
@@ -128,6 +131,9 @@ const onLine = line => {
  if(m.method === 'initialize') {
   return reply(m.id,{protocolVersion:1,agentInfo:{version:'${nativeVersion}'}});
  }
+ // AGY_TEST_STALL_OPENS: that many opens are never answered.
+ if((m.method === 'session/new' || m.method === 'session/resume') &&
+  fs.readFileSync(process.env.AGY_TEST_LOG,'utf8').split('\\n').filter(line => line === m.method).length <= Number(process.env.AGY_TEST_STALL_OPENS)) return;
  if(m.method === 'session/new') {
   fs.mkdirSync(root,{recursive:true});
   fs.writeFileSync(path.join(root,id+'.db'),'native fixture');
@@ -250,11 +256,81 @@ describe("Antigravity native process boundary", () => {
     vi.stubEnv("ANTIGRAVITY_ACP_PATH", executable);
     vi.stubEnv("AGY_TEST_LOG", log);
   });
+  const nativeCalls = async () =>
+    (await readFile(log, "utf8")).trim().split("\n");
+
+  it.each([undefined, nativeId])(
+    "replaces a process that stalls opening a session (resume %s)",
+    async (resumeSessionId) => {
+      vi.stubEnv("AGY_TEST_STALL_OPENS", "1");
+      setAntigravityOpenLimitsForTests([1_000, 20_000]);
+      const session = await new AntigravityProvider().startSession({
+        cwd: directory,
+        initialMessage: { text: "hello" },
+        ...(resumeSessionId ? { resumeSessionId } : {}),
+      });
+      const messages: SDKMessage[] = [];
+      try {
+        for await (const message of session.iterator) {
+          messages.push(message);
+          if (message.type === "result" || message.type === "error") break;
+        }
+      } finally {
+        await session.abort();
+      }
+      expect(messages.at(-1)).toMatchObject({
+        type: "result",
+        session_id: nativeId,
+      });
+      const open = resumeSessionId ? "session/resume" : "session/new";
+      const calls = await nativeCalls();
+      expect(calls.filter((call) => call === open)).toHaveLength(2);
+      expect(calls.filter((call) => call === "session/prompt")).toHaveLength(1);
+    },
+  );
+
+  it("does not report a stalled backend as signed out", async () => {
+    vi.stubEnv("AGY_TEST_STALL_OPENS", "9");
+    setAntigravityOpenLimitsForTests([300, 300]);
+    const provider = new AntigravityProvider();
+    expect(await provider.getAuthStatus()).toEqual({
+      installed: true,
+      authenticated: true,
+      enabled: true,
+    });
+    expect(provider.getModelCatalogStatus()).toMatchObject({
+      source: "fallback",
+      error: expect.stringContaining("did not answer"),
+    });
+  });
+
+  it("stops retrying a stalled open once the session is aborted", async () => {
+    vi.stubEnv("AGY_TEST_STALL_OPENS", "9");
+    setAntigravityOpenLimitsForTests([20_000, 20_000]);
+    const session = await new AntigravityProvider().startSession({
+      cwd: directory,
+      initialMessage: { text: "hello" },
+    });
+    const drained = (async () => {
+      for await (const _ of session.iterator);
+    })();
+    await vi.waitFor(async () =>
+      expect(await nativeCalls()).toContain("session/new"),
+    );
+    await session.abort();
+    await drained;
+    expect(session.isProcessAlive?.()).toBe(false);
+    expect(
+      (await nativeCalls()).filter((call) => call === "initialize"),
+    ).toHaveLength(1);
+  });
+
   /** Spies a test installs on shared prototypes, restored after it. */
   const spies: Array<{ mockRestore(): void }> = [];
   afterEach(async () => {
     for (const spy of spies.splice(0)) spy.mockRestore();
     setAntigravityLiveLimitsForTests();
+    setAntigravityOpenLimitsForTests();
     await admissionFinished;
     admissionFinished = undefined;
     closeTestDiscoveryDatabases();
