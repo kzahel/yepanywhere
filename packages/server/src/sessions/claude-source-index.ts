@@ -82,6 +82,29 @@ function blocks(row: ClaudeSessionEntry): Record<string, unknown>[] {
       )
     : [];
 }
+
+/**
+ * Whether a queued input was delivered at or after a window's first row. Its
+ * position decides; times serve only when the row it followed is unknown.
+ */
+export function deliveredFrom(
+  first: ClaudeVisibleRef | undefined,
+  positionOf: (id: string) => number | undefined,
+): (ref: ClaudeVisibleRef) => boolean {
+  const start = Date.parse(first ? timestamp(first.raw) : "");
+  return ({ raw }) => {
+    const { queueDeliveredAt, queueDeliveredAfterId } = raw as {
+      queueDeliveredAt?: string;
+      queueDeliveredAfterId?: string;
+    };
+    const after = queueDeliveredAfterId
+      ? positionOf(queueDeliveredAfterId)
+      : undefined;
+    return first && after !== undefined
+      ? after >= first.position
+      : Date.parse(queueDeliveredAt ?? "") > start;
+  };
+}
 /** Metadata/source offsets own history; decoded payload is retained only for the served window. */
 export class ClaudeSourceIndex {
   rows: ClaudeSessionEntry[] = [];
@@ -458,7 +481,11 @@ export class ClaudeSourceIndex {
         this.dirty = true;
         return;
       }
-      const queued = stampClaudeQueueDelivery(pending.record.raw, raw);
+      const queued = stampClaudeQueueDelivery(
+        pending.record.raw,
+        raw,
+        this.tip,
+      );
       const ref: ClaudeVisibleRef = {
         raw: queued,
         record: pending.record,
@@ -759,6 +786,7 @@ export class ClaudeSourceIndex {
       generation: number;
       afterMessageId?: string;
       beforeMessageId?: string;
+      includeLateDeliveries?: boolean;
       rewindRecords?: readonly SessionRewindRecord[];
       maxBytes?: number;
       fence?: TranscriptAppendFence;
@@ -846,6 +874,17 @@ export class ClaudeSourceIndex {
           : [];
         selected = [...late, ...selected];
       }
+    } else if (request.includeLateDeliveries && !before) {
+      const late = deliveredFrom(
+        this.visible[start],
+        (id) => this.byId.get(id)?.position,
+      );
+      selected = [
+        ...this.visible
+          .slice(0, start)
+          .filter((ref) => ref.raw.type === "queue-operation" && late(ref)),
+        ...selected,
+      ];
     }
     if (
       this.retainedBytes +
@@ -957,6 +996,7 @@ export class ClaudeSourceIndex {
         if (ref.turn !== undefined) message.turnIndex = ref.turn;
         for (const key of [
           "queueDeliveredAt",
+          "queueDeliveredAfterId",
           "commandUuid",
           "rewoundGroupId",
           "rewoundParentGroupId",

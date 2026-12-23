@@ -4,7 +4,7 @@ import {
   buildNonHumanUserTurn,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
-import { InputOrder, type InputPlacement } from "./input-order.js";
+import { hasTempId, InputOrder, type InputPlacement } from "./input-order.js";
 import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
 import {
   buildAntigravityTerminalStatus,
@@ -703,7 +703,9 @@ export class Process {
   private lastReplaySeq = 0;
 
   /** Retained steer echoes, and where the provider took each input. */
-  private readonly inputOrder = new InputOrder();
+  private readonly inputOrder = new InputOrder(
+    () => this.messageQueue.reportsTakenInputs === true,
+  );
 
   /** Accumulated streaming text for catch-up when clients connect mid-stream */
   private _streamingText = "";
@@ -3558,7 +3560,7 @@ export class Process {
 
     if (steerFn) {
       if (!hidden && shouldEmitMessage(sdkMessage)) {
-        this.inputOrder.steerEchoes.set(uuid, sdkMessage);
+        this.inputOrder.retain(uuid, sdkMessage);
       }
       const steerMessage: UserMessage = {
         ...messageWithUuid,
@@ -4087,32 +4089,16 @@ export class Process {
       }
     }
 
-    this.removeBufferedEchoByTempId(tempId);
+    const echoed = this.getMessageHistory().filter((message) =>
+      hasTempId(message, tempId),
+    );
+    const kept = (message: SDKMessage) => !echoed.includes(message);
+    this.currentBucket = this.currentBucket.filter(kept);
+    this.previousBucket = this.previousBucket.filter(kept);
+    const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
+    for (const id of ids) this.inputOrder.forget(id);
+    this.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
     return true;
-  }
-
-  private sdkMessageMatchesTempId(
-    message: SDKMessage,
-    tempId: string,
-  ): boolean {
-    const messageTempId = message.tempId;
-    if (messageTempId === tempId) {
-      return true;
-    }
-    const tempIds = message.tempIds;
-    return Array.isArray(tempIds) && tempIds.includes(tempId);
-  }
-
-  private removeBufferedEchoByTempId(tempId: string): void {
-    this.currentBucket = this.currentBucket.filter(
-      (message) => !this.sdkMessageMatchesTempId(message, tempId),
-    );
-    this.previousBucket = this.previousBucket.filter(
-      (message) => !this.sdkMessageMatchesTempId(message, tempId),
-    );
-    for (const [uuid, message] of this.inputOrder.steerEchoes)
-      if (this.sdkMessageMatchesTempId(message, tempId))
-        this.inputOrder.forget(uuid);
   }
 
   private releaseActiveSteerEchoes(): void {
@@ -4961,6 +4947,11 @@ export class Process {
         while (this.localNoticePublication) {
           await this.localNoticePublication;
         }
+        this.publishInputPlacement(
+          this.inputOrder.taken(takenInputIds(message), this.lastReplaySeq),
+        );
+        // YA's own notice says nothing about provider activity.
+        if (isInputTakenNotice(message)) continue;
         const receivedAt = new Date();
         if (
           message.type === "system" &&
@@ -4983,11 +4974,6 @@ export class Process {
           this.supportedCommandsCache =
             message.slash_command_inventory as SlashCommand[];
         }
-
-        this.publishInputPlacement(
-          this.inputOrder.taken(takenInputIds(message), this.lastReplaySeq),
-        );
-        if (isInputTakenNotice(message)) continue;
 
         // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
         const isProviderUserTurn =

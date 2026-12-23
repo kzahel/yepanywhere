@@ -88,13 +88,16 @@ export function takePendingClaudeQueue<T>(
   return match > 0 ? pending.splice(match, 1)[0] : pending.shift();
 }
 
+/** `afterId` is the last visible row written before the removal, if known. */
 export function stampClaudeQueueDelivery(
   enqueue: ClaudeSessionEntry,
   removal: QueueRemoval,
+  afterId?: string,
 ): ClaudeSessionEntry {
   const commandUuid = claudeQueueCommandUuid(removal);
   return {
     ...enqueue,
+    ...(afterId && { queueDeliveredAfterId: afterId }),
     ...(typeof removal.timestamp === "string" && {
       queueDeliveredAt: removal.timestamp,
     }),

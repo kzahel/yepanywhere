@@ -418,7 +418,7 @@ it("serves only a supported exact live owner before catalog materialization and 
     unwatch = vi.fn();
   const process = {
     sessionId: "s",
-    provider: "codex",
+    provider: "codex" as const,
     state: { type: "idle" as const, since: new Date() },
     registerViewer: () => releaseViewer,
     subscribe: () => off,
@@ -468,7 +468,7 @@ it("serves only a supported exact live owner before catalog materialization and 
   expect(unwatch).toHaveBeenCalledTimes(1);
   retained = undefined;
   for (const wrong of [
-    { ...process, provider: "pi" },
+    { ...process, provider: "pi" as const },
     { ...process, sessionId: "other" },
   ]) {
     const source = await createConversationSource({

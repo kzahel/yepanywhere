@@ -7,6 +7,7 @@ import {
 import type { SessionIndexService } from "../indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import { codexSavedCopies } from "../sessions/codex-saved-copies.js";
 import { normalizeSession } from "../sessions/normalization.js";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { selectConversationWindow } from "../sessions/conversation-window.js";
@@ -110,16 +111,17 @@ export function createProviderConversationSource(
         undefined,
         {
           tailCompactions: compactions,
+          includeLateDeliveries: true,
           rewindRecords,
           ...(summaryHint ? { summaryHint } : {}),
         },
       );
       signal.throwIfAborted();
       if (!loaded) throw new Error("Conversation native source unavailable");
+      const messages = normalizeSession(loaded, { rewindRecords })
+        .messages as Message[];
       const window = selectConversationWindow(
-        placeQueuedInputsAtDelivery(
-          normalizeSession(loaded, { rewindRecords }).messages as Message[],
-        ),
+        placeQueuedInputsAtDelivery(messages),
         {
           tailCompactions: compactions,
           maxBytes: MAX_PROJECTION_INPUT_BYTES,
@@ -144,6 +146,15 @@ export function createProviderConversationSource(
         activity: "unknown",
         pendingRequests: [],
         ...window,
+        ...(loaded.data.provider === "codex" ||
+        loaded.data.provider === "codex-oss"
+          ? {
+              codexCopies: codexSavedCopies(
+                loaded.data.session.entries,
+                messages,
+              ),
+            }
+          : {}),
         sourceCoverage: {
           ...window.sourceCoverage,
           complete: byteCut

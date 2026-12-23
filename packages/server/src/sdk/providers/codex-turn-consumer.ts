@@ -6,6 +6,7 @@
 
 import { getCodexToolCorrelation } from "@yep-anywhere/shared";
 import { isCodexBackgroundProcessOutput } from "../../codex/normalization.js";
+import { isInputTakenNotice } from "../input-taken.js";
 import { logSDKMessage } from "../messageLogger.js";
 import { interruptionText } from "../../codex/turn-interruption.js";
 import type { SDKMessage } from "../types.js";
@@ -643,7 +644,10 @@ export async function* consumeCodexTurn(
         msg.interruptSource = request.source;
         msg.content = interruptionText(msg.content, request.source);
       }
-      failureTrace.lastEmittedMessage = describeSDKMessageForFailureTrace(msg);
+      // An input notice is internal; error rows publish this trace.
+      if (!isInputTakenNotice(msg))
+        failureTrace.lastEmittedMessage =
+          describeSDKMessageForFailureTrace(msg);
       yield msg;
     }
 

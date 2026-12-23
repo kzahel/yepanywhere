@@ -16,6 +16,7 @@ import type {
 import {
   ClaudeSourceIndex,
   ClaudeProjectionChangedError,
+  deliveredFrom,
   type ClaudeDurableState,
   type ClaudeStoredRecord,
   type ClaudeVisibleRef,
@@ -29,7 +30,7 @@ import {
 } from "./transcript-ingestion.js";
 
 // Bump when skeleton, selector, converter, summary or task semantics change.
-const FORMAT = 2;
+const FORMAT = 3;
 const BUILD_LEASE_MS = 60_000;
 interface SourceVersion {
   dev: number;
@@ -971,6 +972,27 @@ export class ClaudeDurableIndexStore {
           ))
             if (!collect(ref)) return null;
         }
+      } else if (request.includeLateDeliveries && !request.beforeMessageId) {
+        const late = deliveredFrom(at(start), (id) => lookup(id)?.position);
+        const queued = new Map<number, ClaudeVisibleRef>();
+        const rows = this.sql(
+          "SELECT record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_id WHERE generation=? AND message_id>=? AND message_id<? AND position<?",
+        ).all<{ record: string }>(
+          generation,
+          '"queue-operation-',
+          '"queue-operation.',
+          start,
+        );
+        for (const ref of [
+          ...rows.map((row) => decode(row)!),
+          ...(overlay?.update.visible ?? []),
+        ])
+          if (ref.position < start && ref.raw.type === "queue-operation")
+            queued.set(ref.position, ref);
+        for (const ref of [...queued.values()].sort(
+          (a, b) => a.position - b.position,
+        ))
+          if (late(ref) && !collect(ref)) return null;
       }
       for (let from = start; from < end; from += 256) {
         const through = Math.min(end, from + 256);

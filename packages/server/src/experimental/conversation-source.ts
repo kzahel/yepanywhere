@@ -17,7 +17,14 @@ import {
   type ConversationInput,
 } from "./conversation-projection.js";
 import type { OpenConversationSource } from "./conversation-subscriptions.js";
-import { type LiveRow, mergeLiveRows } from "./live-rows.js";
+import {
+  codexSavedIds,
+  isCompactBoundary,
+  type LiveRow,
+  mergeLiveRows,
+} from "./live-rows.js";
+import type { CodexSavedCopies } from "../sessions/codex-saved-copies.js";
+import { providerCatalogFamily } from "../sessions/provider-catalog-family.js";
 import { mergePiLiveRows, replacedBySettledPiFile } from "./pi-live-handoff.js";
 
 export interface ConversationSourceDependencies {
@@ -32,7 +39,7 @@ export interface ConversationSourceDependencies {
         Process,
         "state" | "subscribe" | "registerViewer" | "getMessageHistory"
       > & {
-        provider?: string;
+        provider?: Process["provider"];
         sessionId?: string;
         isRetainingProviderWork?: Process["isRetainingProviderWork"];
         getInputOrderedHistory?: Process["getInputOrderedHistory"];
@@ -46,7 +53,7 @@ export interface ConversationSourceDependencies {
     row: Readonly<SessionCatalogRow> & { nativeSessionId?: string },
     compactions: number,
     signal: AbortSignal,
-  ): Promise<ConversationInput>;
+  ): Promise<ConversationInput & { codexCopies?: CodexSavedCopies }>;
   /**
    * Whether the conversation's live owner recorded this row and then let
    * it leave its memory (an Antigravity owner's move or cap): the durable
@@ -82,6 +89,7 @@ export function createConversationSource(
       | (Readonly<SessionCatalogRow> & { nativeSessionId?: string })
       | undefined;
     let baseline: ConversationInput | undefined;
+    let codexCopies: CodexSavedCopies | undefined;
     let dirty = true;
     let durableRevision = 0;
     let process: ReturnType<ConversationSourceDependencies["getProcess"]>;
@@ -121,6 +129,12 @@ export function createConversationSource(
       live.delete(id);
       live.set(id, { ...entry, waiting: false, placedAt });
     };
+    const remove = (id: string) => {
+      liveBytes -= live.get(id)?.bytes ?? 0;
+      live.delete(id);
+    };
+    const savedIds = () =>
+      codexCopies ? codexSavedIds(codexCopies, liveRows()) : undefined;
     const drop = () => {
       failed = true;
       dirty = true;
@@ -220,6 +234,9 @@ export function createConversationSource(
           for (const id of event.ids)
             place(id, next.getInputPlacement?.(id)?.placedAt);
           invalidate();
+        } else if (event.type === "inputs-cancelled") {
+          for (const id of event.ids) remove(id);
+          invalidate();
         } else if (
           event.type === "liveness-update" &&
           next.provider === "antigravity"
@@ -230,6 +247,10 @@ export function createConversationSource(
         ) {
           if (event.type === "terminated" && next.provider === "antigravity")
             ownerChanged = true;
+          // `Process` stops tracking the oldest inputs past its bound.
+          if (next.state.type === "idle")
+            for (const [id, row] of [...live])
+              if (row.waiting && !next.getInputPlacement?.(id)) place(id);
           dirty = true;
           durableRevision++;
           invalidate();
@@ -243,8 +264,16 @@ export function createConversationSource(
         }
       };
       for (const message of next.getInputOrderedHistory?.() ??
-        next.getMessageHistory())
+        next.getMessageHistory()) {
+        // The replay's order wins over where an earlier owner's rows stood.
+        const id = message.uuid ?? "";
+        const held = live.get(id);
+        if (held) {
+          live.delete(id);
+          live.set(id, held);
+        }
         add(message as Record<string, unknown>);
+      }
     };
     const changed = () => {
       dirty = true;
@@ -305,7 +334,8 @@ export function createConversationSource(
             if (
               !process ||
               process.sessionId !== sessionId ||
-              !supports(process.provider)
+              !process.provider ||
+              !supports(providerCatalogFamily(process.provider))
             )
               throw new Error("Conversation source not found");
           } else {
@@ -332,7 +362,9 @@ export function createConversationSource(
             !process ||
             process.state.type === "idle" ||
             process.state.type === "terminated";
-          const result = deps.readWindow
+          const loaded: ConversationInput & {
+            codexCopies?: CodexSavedCopies;
+          } = deps.readWindow
             ? await deps.readWindow(row, compactions, readSignal)
             : await (deps.readFile ?? readConversationFile)({
                 path: row.location.path,
@@ -343,12 +375,14 @@ export function createConversationSource(
                   ? (id) => deps.resolveRolloutPath!(row!, id)
                   : undefined,
               });
+          const { codexCopies: copies, ...result } = loaded;
           readSignal.throwIfAborted();
           signal.throwIfAborted();
           // An Antigravity owner that attached during the read wrote nothing
           // the read can hold beyond its boundary; its rows join from here.
           if (row.catalogFamily === "antigravity") attachProcess();
           baseline = { ...result, sessionId };
+          codexCopies = copies;
           if (settledAtReadStart && observedRevision === durableRevision) {
             liveLimits.clear();
             liveOmittedPrefix = false;
@@ -359,10 +393,7 @@ export function createConversationSource(
               savedWindow(result),
               liveRows(),
             )) {
-              const entry = live.get(id)!;
-              if (entry !== liveAtReadStart.get(id)) continue;
-              liveBytes -= entry.bytes;
-              live.delete(id);
+              if (live.get(id) === liveAtReadStart.get(id)) remove(id);
             }
           }
           if (row.catalogFamily === "antigravity") {
@@ -377,21 +408,20 @@ export function createConversationSource(
                 (entry === liveAtReadStart.get(id) &&
                   !read.has(id) &&
                   entry.owner !== ownerToken)
-              ) {
-                liveBytes -= entry.bytes;
-                live.delete(id);
-              }
+              )
+                remove(id);
           }
-          for (const id of result.messages.flatMap(getMessageIds)) {
-            const previous = live.get(id);
-            if (
-              previous &&
-              previous === liveAtReadStart.get(id) &&
-              process?.state.type !== "in-turn"
-            ) {
-              liveBytes -= previous.bytes;
-              live.delete(id);
-            }
+          if (process?.state.type !== "in-turn") {
+            const saved = new Set(result.messages.flatMap(getMessageIds));
+            const ids = savedIds();
+            for (const [id, entry] of [...live])
+              if (
+                saved.has(ids?.get(id) ?? id) &&
+                entry === liveAtReadStart.get(id) &&
+                // Its place tells which of the remaining rows precede it.
+                !isCompactBoundary(entry.message)
+              )
+                remove(id);
           }
           if (
             failed &&
@@ -427,11 +457,7 @@ export function createConversationSource(
         const messages =
           row?.catalogFamily === "pi"
             ? mergePiLiveRows(savedWindow(durable), liveRows())
-            : mergeLiveRows(
-                savedWindow(durable),
-                liveRows(),
-                row?.catalogFamily === "codex",
-              );
+            : mergeLiveRows(savedWindow(durable), liveRows(), savedIds());
         const state = process?.state;
         const waiting = state?.type === "waiting-input";
         const background =

@@ -63,6 +63,8 @@ export interface AgentMessageQueue {
   subscribeYielded?(listener: (messages: UserMessage[]) => void): () => void;
   /** Positive bounded API-input evidence; false never proves nondelivery. */
   hasYieldedApiInput?(id: string): boolean;
+  /** This provider reported taking an input to an earlier server. */
+  readonly reportsTakenInputs?: boolean;
   readonly depth: number;
 }
 

@@ -1,6 +1,10 @@
 import type { SDKMessage } from "../sdk/types.js";
 
-const MAX_PLACED_INPUTS = 512;
+const MAX_INPUTS = 512;
+
+export const hasTempId = (message: SDKMessage, tempId: string): boolean =>
+  message.tempId === tempId ||
+  (Array.isArray(message.tempIds) && message.tempIds.includes(tempId));
 
 /** Where an input's echo belongs among the provider's output. */
 export interface InputPlacement {
@@ -33,6 +37,9 @@ export class InputOrder {
   private readonly inputs = new Map<string, Placed>();
   private providerReports = false;
 
+  /** `reportedBefore`: an earlier server saw this provider take an input. */
+  constructor(private readonly reportedBefore = () => false) {}
+
   /** Steer echoes that have left the ordinary replay buckets. */
   expiredSteerEchoes(buffered: readonly SDKMessage[]): SDKMessage[] {
     if (this.steerEchoes.size === 0) return [];
@@ -44,8 +51,14 @@ export class InputOrder {
 
   /** A steer is about to be published. */
   steerSent(id: string): void {
-    if (this.providerReports && !this.inputs.has(id))
+    if ((this.providerReports || this.reportedBefore()) && !this.inputs.has(id))
       this.place(id, { waiting: true, afterSeq: 0, taken: false });
+  }
+
+  /** Keep a steer's echo replayable until its turn ends. */
+  retain(id: string, echo: SDKMessage): void {
+    this.steerEchoes.set(id, echo);
+    this.bound();
   }
 
   /** The provider took these inputs; returns those not already placed so. */
@@ -124,7 +137,18 @@ export class InputOrder {
   private place(id: string, input: Placed): void {
     this.inputs.delete(id);
     this.inputs.set(id, input);
-    if (this.inputs.size > MAX_PLACED_INPUTS)
-      this.inputs.delete(this.inputs.keys().next().value!);
+    this.bound();
+  }
+
+  /**
+   * An input's place and its retained echo go together, so no echo outlives
+   * its place. The oldest goes first, and one still waiting only when all are.
+   */
+  private bound(): void {
+    for (const kept of [this.inputs, this.steerEchoes])
+      while (kept.size > MAX_INPUTS) {
+        const ids = [...kept.keys()];
+        this.forget(ids.find((id) => !this.inputs.get(id)?.waiting) ?? ids[0]!);
+      }
   }
 }

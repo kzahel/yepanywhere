@@ -299,7 +299,9 @@ viewport.
 The echo is published, and replayed to the web client, where the steer was sent.
 When a provider reports in its output that a turn took an input, `Process` emits
 `inputs-placed` and `getInputOrderedHistory()` puts the echo there; the adapter's
-notice itself is never published. v0 conversation reads
+notice itself is never published and does not count as provider activity.
+Cancelling a queued input emits `inputs-cancelled`. Both events are internal: no
+web client receives them. v0 conversation reads
 [use that order](http-api-v0.md#compact-conversation-reads).
 
 `sent` is server acceptance, not proof that the provider consumed the message.

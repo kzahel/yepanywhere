@@ -10,6 +10,7 @@ import type { ProviderSessionReadyMetadata } from "./provider-session-protocol.j
 export class HostedMessageQueue implements AgentMessageQueue {
   private pending: UserMessage[] = [];
   private remoteDepth: number;
+  reportsTakenInputs = false;
   private yieldedListeners = new Set<(messages: UserMessage[]) => void>();
   private readonly apiInputs = new Set<string>();
   private readonly nativeSteers = new Map<string, UserMessage>();
@@ -82,6 +83,12 @@ export class HostedMessageQueue implements AgentMessageQueue {
     this.pending = this.pending.filter((message) => !removed.includes(message));
     this.send({ type: "removeQueued", tempId });
     return removed;
+  }
+
+  /** Take over what the worker knew before this controller attached. */
+  applyAttached(state: Record<string, unknown>): void {
+    this.updateDepth(Number(state.queueDepth ?? 0));
+    this.reportsTakenInputs = state.reportsTakenInputs === true;
   }
 
   updateDepth(depth: number): void {

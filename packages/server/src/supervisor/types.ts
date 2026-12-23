@@ -231,6 +231,8 @@ export interface Message {
    * (sessions/pagination.ts).
    */
   queueDeliveredAt?: string;
+  /** The last visible row before that delivery, which times cannot settle. */
+  queueDeliveredAfterId?: string;
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
   /** Structured questions attached to an asynchronous Codex agent message. */
@@ -333,6 +335,8 @@ export type ProcessEvent =
   | { type: "message"; message: SDKMessage }
   /** These inputs' echoes belong after everything published so far. */
   | { type: "inputs-placed"; ids: string[] }
+  /** These inputs were cancelled before the provider took them. Internal. */
+  | { type: "inputs-cancelled"; ids: string[] }
   | { type: "user-turn-accepted"; startedAtMs: number }
   | {
       type: "provider-turn-started";

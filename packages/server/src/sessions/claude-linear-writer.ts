@@ -252,7 +252,11 @@ export function extendClaudeLinear(
         }
         visible.set(ref.position, ref);
       }
-      const delivered = stampClaudeQueueDelivery(pending.record.raw, raw);
+      const delivered = stampClaudeQueueDelivery(
+        pending.record.raw,
+        raw,
+        continuation.tip,
+      );
       const ref: ClaudeVisibleRef = {
         raw: delivered,
         record: pending.record,

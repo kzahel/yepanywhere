@@ -1278,7 +1278,7 @@ class HostedAgentSession {
     }
     this.providerAlive = message.providerAlive !== false;
     this.activeProviderTurn = message.activeProviderTurn === true;
-    this.queue.updateDepth(Number(message.queueDepth ?? 0));
+    this.queue.applyAttached(message);
     this.providerActivity = reviveActivity(
       message.providerActivity as ProviderActivitySnapshot | undefined,
     );

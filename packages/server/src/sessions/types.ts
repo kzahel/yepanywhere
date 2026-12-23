@@ -107,6 +107,11 @@ export interface GetSessionOptions {
   rewindRecords?: readonly import("@yep-anywhere/shared").SessionRewindRecord[];
   /** Bound a provider-native detail read to this many recent compactions. */
   tailCompactions?: number;
+  /**
+   * Also return Claude inputs queued before the `tailCompactions` window and
+   * delivered inside it. They come first, where they were queued.
+   */
+  includeLateDeliveries?: boolean;
   /** Narrow the provider history window to recent user turns. */
   tailTurns?: number;
   /** Bound an older-page read to source content before this normalized id. */

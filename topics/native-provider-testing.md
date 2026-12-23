@@ -798,7 +798,8 @@ change must run the all-provider suite as well as these distinct launch shapes.
 
 `native-steer-order.test.ts` steers Claude, Codex and Pi while a reply is being
 written, and reads the session through v0 working, settled and stopped. It fails
-if an executable stops reporting when a turn took a steer
+if an executable stops reporting when a turn took a steer, or if Codex stops
+recording the IDs it streams compactions and code-mode commands under
 ([contract](http-api-v0.md#compact-conversation-reads)).
 
 The added `native-input-identity.spec.ts` runs in the separate full-app browser

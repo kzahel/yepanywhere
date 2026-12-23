@@ -2,6 +2,7 @@ import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { randomUUID } from "node:crypto";
 import { AgentApiControllerClient } from "../../agent-api/controller-client.js";
 import type { PermissionMode } from "@yep-anywhere/shared";
+import { takenInputIds } from "../input-taken.js";
 import type { AgentMessageQueue, MessageQueue } from "../messageQueue.js";
 import { WorkerNativeOwner } from "./provider-session-native-owner.js";
 import type {
@@ -121,6 +122,7 @@ export class ProviderSessionOwner {
     () => this.attachedController,
   );
   private queueDepth = 0;
+  private reportsTakenInputs = false;
   private providerAlive = true;
   private providerActivity: ProviderActivitySnapshot = {};
   private providerRetention: ProviderRetentionSnapshot = {
@@ -576,6 +578,7 @@ export class ProviderSessionOwner {
       acknowledgedSequence: this.acknowledgedSequence,
       activeProviderTurn: this.activeProviderTurn,
       queueDepth: this.queueDepth,
+      reportsTakenInputs: this.reportsTakenInputs,
       providerAlive: this.providerAlive,
       providerActivity: this.providerActivity,
       providerRetention: this.providerRetention,
@@ -671,6 +674,7 @@ export class ProviderSessionOwner {
     }
     if (message.type === "system" && message.subtype === "init")
       this.steering = parseProviderSteeringState(message.steering);
+    if (takenInputIds(message).length > 0) this.reportsTakenInputs = true;
     const sequence = ++this.sequence;
     const bytes = Buffer.byteLength(JSON.stringify(message));
     const event: BufferedEvent = {

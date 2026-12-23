@@ -195,15 +195,19 @@ function hasQueueOperationContent(raw: ClaudeSessionEntry): boolean {
   return Array.isArray(raw.content) && raw.content.length > 0;
 }
 
+interface HistoricalQueueEntry {
+  lineIndex: number;
+  raw: ClaudeSessionEntry;
+  /** The line that removed it from the queue: where the turn took it. */
+  deliveredLine: number;
+}
+
 function collectHistoricalQueueEntries(
   rawMessages: ClaudeSessionEntry[],
-): Array<{ lineIndex: number; raw: ClaudeSessionEntry }> {
+): HistoricalQueueEntry[] {
   const pendingEnqueues: Array<{ lineIndex: number; raw: ClaudeSessionEntry }> =
     [];
-  const historicalEntries: Array<{
-    lineIndex: number;
-    raw: ClaudeSessionEntry;
-  }> = [];
+  const historicalEntries: HistoricalQueueEntry[] = [];
 
   for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
     const raw = rawMessages[lineIndex];
@@ -234,12 +238,42 @@ function collectHistoricalQueueEntries(
         historicalEntries.push({
           lineIndex: nextEntry.lineIndex,
           raw: stampClaudeQueueDelivery(nextEntry.raw, raw),
+          deliveredLine: lineIndex,
         });
       }
     }
   }
 
   return historicalEntries;
+}
+
+/** Name the visible row each queued input was delivered after. */
+function stampQueueDeliveryRows(
+  entries: Array<{ lineIndex: number; raw: ClaudeSessionEntry }>,
+  queued: readonly HistoricalQueueEntry[],
+): void {
+  if (queued.length === 0) return;
+  const deliveredLines = new Map(
+    queued.map((entry) => [entry.lineIndex, entry.deliveredLine]),
+  );
+  const rows = entries
+    .flatMap(({ lineIndex, raw }) => {
+      const uuid = getEntryUuid(raw);
+      return uuid ? [{ lineIndex, uuid }] : [];
+    })
+    .sort((left, right) => right.lineIndex - left.lineIndex);
+  for (const entry of entries) {
+    const line =
+      entry.raw.type === "queue-operation"
+        ? deliveredLines.get(entry.lineIndex)
+        : undefined;
+    if (line === undefined) continue;
+    const afterId = rows.find((row) => row.lineIndex < line)?.uuid;
+    if (afterId)
+      Object.assign(entry, {
+        raw: { ...entry.raw, queueDeliveredAfterId: afterId },
+      });
+  }
 }
 
 function insertEntryByLineIndex(
@@ -518,6 +552,7 @@ export function collectVisibleClaudeEntries(
     if (!appended) continue;
     insertEntryByLineIndex(entries, appended);
   }
+  stampQueueDeliveryRows(entries, historicalQueueEntries);
 
   return {
     entries: entries.map((entry) => entry.raw),

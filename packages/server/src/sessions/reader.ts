@@ -382,6 +382,7 @@ export class ClaudeSessionReader implements ISessionReader {
             generation: indexed.sourceGeneration!,
             afterMessageId,
             beforeMessageId: _options.beforeMessageId,
+            includeLateDeliveries: _options.includeLateDeliveries,
             rewindRecords: _options.rewindRecords,
             maxBytes: this.transcriptCache.budgetBytes(),
             fence: indexed.appendFence,

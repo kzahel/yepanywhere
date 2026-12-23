@@ -1,4 +1,5 @@
 import { getCodexToolCorrelation } from "@yep-anywhere/shared";
+import type { CodexSavedCopies } from "../sessions/codex-saved-copies.js";
 import {
   getMessageId,
   getMessageIds,
@@ -20,9 +21,6 @@ export interface LiveRow {
   placedAt?: number;
 }
 
-/** Codex writes a compaction to its rollout, then reports it. */
-const CODEX_BOUNDARY_REPORT_MS = 5000;
-
 export const rowTime = (message: Message) =>
   Date.parse(String(message.timestamp));
 
@@ -32,45 +30,80 @@ export const liveRowTime = (row: LiveRow) =>
 export const isCompactBoundary = (message: Message) =>
   message.type === "system" && message.subtype === "compact_boundary";
 
-/** Whether a live row comes from the history a saved window left out. */
-export function predatesWindow(saved: SavedWindow) {
-  const first = saved.messages[0];
-  const start = saved.prefixOmitted && first ? rowTime(first) : Number.NaN;
-  // An equal or unreadable time proves nothing, so the row stays.
-  return (row: LiveRow) => !row.waiting && liveRowTime(row) < start;
-}
+/** The saved row's ID for each live row Codex saves under another one. */
+export type SavedIds = ReadonlyMap<string, string>;
 
-/** Index of the first saved compaction after a live row, if one followed it. */
-export function followingBoundary(messages: readonly Message[]) {
-  const boundaries = messages.flatMap((message, index) =>
-    isCompactBoundary(message) ? [{ index, time: rowTime(message) }] : [],
+export function codexSavedIds(
+  copies: CodexSavedCopies,
+  live: ReadonlyMap<string, LiveRow>,
+): SavedIds {
+  const saved = new Map<string, string>();
+  const unnamed = new Map(
+    [...copies.compactionsByTurn].map(([turnId, ids]) => [turnId, [...ids]]),
   );
-  return (row: LiveRow) =>
-    row.waiting
-      ? undefined
-      : boundaries.find(({ time }) => time > liveRowTime(row))?.index;
+  for (const [id, { message }] of live) {
+    const item = getCodexToolCorrelation(message)?.itemId ?? id;
+    const named = copies.byStreamedId.get(item);
+    if (named) saved.set(id, named);
+    else if (isCompactBoundary(message))
+      // Both forms of a streamed compaction's ID end with its turn's.
+      for (const [turnId, ids] of unnamed)
+        if (id.endsWith(`-${turnId}`) && ids.length > 0) {
+          saved.set(id, ids.shift()!);
+          break;
+        }
+  }
+  return saved;
 }
 
 /**
- * Codex reports a compaction, and a command run from code mode, under other
- * IDs than it saves them. Its rollout holds both before anything later, so one
- * no newer than the last saved row is already there.
+ * Where live rows fall around a saved window and its compactions. A compaction
+ * the live rows hold too decides by its place among them; only for one they do
+ * not hold are times compared, where an equal or unreadable time proves
+ * nothing and the row stays after it.
  */
-function savedByCodexUnderAnotherId(saved: readonly Message[]) {
-  const times = saved.map(rowTime).filter(Number.isFinite);
-  const last = times.reduce((a, b) => Math.max(a, b), Number.NEGATIVE_INFINITY);
-  const boundaries = saved.filter(isCompactBoundary).map(rowTime);
-  return ({ message }: LiveRow) => {
-    const time = rowTime(message);
-    const boundary = isCompactBoundary(message);
-    if (!boundary && !getCodexToolCorrelation(message)) return false;
-    return (
-      time <= last ||
-      (boundary &&
-        boundaries.some(
-          (at) => at <= time && time - at <= CODEX_BOUNDARY_REPORT_MS,
-        ))
-    );
+export function placeAroundWindow(
+  saved: SavedWindow,
+  live: ReadonlyMap<string, LiveRow>,
+  savedIds: SavedIds = new Map(),
+) {
+  const place = new Map([...live.keys()].map((id, index) => [id, index]));
+  const boundaryPlace = new Map(
+    [...live].flatMap(([id, { message }], index) =>
+      isCompactBoundary(message) ? [[savedIds.get(id) ?? id, index]] : [],
+    ),
+  );
+  const marks = saved.messages.flatMap((message, index) =>
+    index === 0 || isCompactBoundary(message)
+      ? [
+          {
+            index,
+            time: rowTime(message),
+            place: boundaryPlace.get(getMessageId(message)),
+          },
+        ]
+      : [],
+  );
+  // Codex can save one compaction as adjacent rows and stream only one.
+  for (let at = marks.length - 2; at >= 0; at--)
+    if (marks[at]!.index + 1 === marks[at + 1]!.index)
+      marks[at]!.place ??= marks[at + 1]!.place;
+  const precedes = (id: string, row: LiveRow, mark: (typeof marks)[number]) =>
+    !row.waiting &&
+    (mark.place === undefined
+      ? liveRowTime(row) < mark.time
+      : place.get(id)! < mark.place);
+  return {
+    /** Whether the row is from the history the window left out. */
+    predates: (id: string, row: LiveRow) =>
+      saved.prefixOmitted && !!marks[0] && precedes(id, row, marks[0]),
+    /** Index of the first saved compaction after the row, if one followed. */
+    boundaryAfter: (id: string, row: LiveRow) =>
+      marks.find(
+        (mark) =>
+          isCompactBoundary(saved.messages[mark.index]!) &&
+          precedes(id, row, mark),
+      )?.index,
   };
 }
 
@@ -83,18 +116,14 @@ function savedByCodexUnderAnotherId(saved: readonly Message[]) {
 export function mergeLiveRows(
   saved: SavedWindow,
   live: ReadonlyMap<string, LiveRow>,
-  codex: boolean,
+  savedIds: SavedIds = new Map(),
 ): Message[] {
   const known = new Set(saved.messages.flatMap(getMessageIds));
-  const predates = predatesWindow(saved);
-  const boundaryAfter = followingBoundary(saved.messages);
-  const renamed = codex
-    ? savedByCodexUnderAnotherId(saved.messages)
-    : () => false;
+  const { predates, boundaryAfter } = placeAroundWindow(saved, live, savedIds);
   const before = new Map<number, Message[]>();
   for (const [id, row] of live) {
-    if (known.has(id) || predates(row) || renamed(row)) continue;
-    const at = boundaryAfter(row) ?? saved.messages.length;
+    if (known.has(savedIds.get(id) ?? id) || predates(id, row)) continue;
+    const at = boundaryAfter(id, row) ?? saved.messages.length;
     const rows = before.get(at);
     if (rows) rows.push(row.message);
     else before.set(at, [row.message]);
@@ -112,25 +141,38 @@ export function mergeLiveRows(
 }
 
 /**
- * Claude saves an input sent into a running turn where it was queued, with the
- * time the turn took it. Moves it there: what came between does not answer it.
+ * Claude saves an input sent into a running turn where it was queued. Moves it
+ * to where the turn took it: what came between does not answer it. That is
+ * after the row it was delivered behind, or by time if that row is not here.
  */
 export function placeQueuedInputsAtDelivery(
   messages: readonly Message[],
 ): Message[] {
-  const deliveredAt = (message: Message) =>
-    Date.parse(String(message.queueDeliveredAt));
-  const placed: Message[] = [];
-  let queued: Message[] = [];
-  for (const message of messages) {
-    if (Number.isFinite(deliveredAt(message))) {
-      queued.push(message);
-      continue;
+  const indexes = new Map(
+    messages.map((message, index) => [getMessageId(message), index]),
+  );
+  const isQueued = (message: Message) =>
+    message.queueDeliveredAt !== undefined ||
+    message.queueDeliveredAfterId !== undefined;
+  const following = new Map<number, Message[]>();
+  const moved = new Set<Message>();
+  messages.forEach((message, index) => {
+    if (!isQueued(message)) return;
+    let after = indexes.get(String(message.queueDeliveredAfterId));
+    if (after === undefined) {
+      const deliveredAt = Date.parse(String(message.queueDeliveredAt));
+      if (!Number.isFinite(deliveredAt)) return;
+      const next = messages.findIndex(
+        (row, at) => at > index && !isQueued(row) && rowTime(row) > deliveredAt,
+      );
+      after = (next < 0 ? messages.length : next) - 1;
     }
-    const time = rowTime(message);
-    placed.push(...queued.filter((input) => deliveredAt(input) < time));
-    queued = queued.filter((input) => !(deliveredAt(input) < time));
-    placed.push(message);
-  }
-  return [...placed, ...queued];
+    if (after <= index) return;
+    moved.add(message);
+    following.set(after, [...(following.get(after) ?? []), message]);
+  });
+  return messages.flatMap((message, index) => [
+    ...(moved.has(message) ? [] : [message]),
+    ...(following.get(index) ?? []),
+  ]);
 }

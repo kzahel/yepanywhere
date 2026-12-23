@@ -10,13 +10,18 @@ import {
 import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
 import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
 import { inputTakenNotice } from "../../src/sdk/input-taken.js";
+import type { AgentMessageQueue } from "../../src/sdk/messageQueue.js";
 import {
   convertNotificationToSDKMessages,
   createLiveEventState,
 } from "../../src/sdk/providers/codex-live-event-conversion.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
+import { DurableClaudeSourceIndex } from "../../src/sessions/claude-durable-index.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import { createClaudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
+import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
+import { createSessionSubscription } from "../../src/subscriptions.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import {
   createControllableIterator,
@@ -205,7 +210,13 @@ const pi: Provider = {
 const providers = { claude, codex, pi };
 type ProviderName = keyof typeof providers;
 
-async function session(name: ProviderName) {
+/** `running` names a provider sharing the family whose file is not there yet. */
+async function session(
+  name: ProviderName,
+  running?: ProviderName | "codex-oss" | "claude-gateway",
+  reader = providers[name].reader(dir, "/test"),
+  queue: AgentMessageQueue = new MessageQueue(),
+) {
   const provider = providers[name];
   const path = join(dir, provider.file);
   await mkdir(join(path, ".."), { recursive: true });
@@ -218,33 +229,35 @@ async function session(name: ProviderName) {
     projectPath: "/test",
     projectId: toUrlProjectId("/test"),
     sessionId,
-    provider: name,
+    provider: running ?? name,
     idleTimeoutMs: 600_000,
-    queue: new MessageQueue(),
-    steerFn: async () => true,
+    queue,
+    steerFn: async ({ text }) => text !== "Refused",
   });
   const events: ProcessEvent[] = [];
   process.subscribe((event) => {
     events.push(event);
   });
-  const reader = provider.reader(dir, "/test");
   let owner: Process | undefined = process;
   const subscriptions = new ConversationSubscriptions(
     createProviderConversationSource({
       readerFactory: () => reader,
-      resolve: async () => ({
-        sessionId,
-        nativeStorageScope: dir,
-        catalogFamily: name,
-        storeKey: dir,
-        projectId: toUrlProjectId("/test"),
-        projectPath: "/test",
-        projectIdentityKey: "/test",
-        updatedAt: time(0),
-        fidelity: "tail",
-        sourceVersion: "fixture",
-        location: { kind: "file", path },
-      }),
+      resolve: async () =>
+        running
+          ? undefined
+          : {
+              sessionId,
+              nativeStorageScope: dir,
+              catalogFamily: name,
+              storeKey: dir,
+              projectId: toUrlProjectId("/test"),
+              projectPath: "/test",
+              projectIdentityKey: "/test",
+              updatedAt: time(0),
+              fidelity: "tail",
+              sourceVersion: "fixture",
+              location: { kind: "file", path },
+            },
       getProcess: () => owner,
       watch: () => () => {},
     }),
@@ -281,8 +294,11 @@ async function session(name: ProviderName) {
       process.queueMessage({ uuid: id, text }, { allowSteer: false });
       await opened.emit(...provider.taken(id));
     },
+    take: (id: string) => {
+      for (const message of provider.taken(id)) native.push(message);
+    },
     steer: (id: string, text: string) =>
-      process.queueMessage({ uuid: id, text }),
+      process.queueMessage({ uuid: id, tempId: `temp-${id}`, text }),
     /** Keeps the source open, so rows stay in memory across a read. */
     observe: () =>
       new Promise<void>((resolve) => {
@@ -487,6 +503,15 @@ it("keeps arrival order for a provider that never reports taking an input", asyn
   expect(turns(await s.read())).toEqual(["Start", "Steer", "> Reply"]);
 });
 
+it("holds the first steer after a server reattaches to a reporting provider", async () => {
+  const queue = Object.assign(new MessageQueue(), { reportsTakenInputs: true });
+  const s = await session("codex", undefined, undefined, queue);
+  await s.save(...codex.user("p1", 0, "Start"));
+  s.steer("s1", "Steer");
+  await s.reply("a1", 2, "In flight");
+  expect(turns(await s.read())).toEqual(["Start", "> In flight", "Steer"]);
+});
+
 it("keeps new live rows that share the boundary's time or cannot be read", async () => {
   const s = await session("claude");
   await s.save(
@@ -521,54 +546,258 @@ it("keeps a steer still waiting across a compaction", async () => {
   expect(turns(await s.read("1"))).toEqual(["Steer", "> Changed"]);
 });
 
+/** Codex records the ID it streams an item under once the item completes. */
+const recorded = (second: number, item: object) => ({
+  type: "event_msg",
+  timestamp: time(second),
+  payload: { type: "item_completed", turn_id: "turn", item },
+});
+const boundary = (uuid: string, second: number): SDKMessage => ({
+  type: "system",
+  subtype: "compact_boundary",
+  uuid,
+  timestamp: time(second),
+});
+const toolCount = (view: ApiConversation) =>
+  view.messages
+    .flatMap(({ content }) => content)
+    .reduce(
+      (total, part) => total + (part.kind === "activity" ? part.toolCount : 0),
+      0,
+    );
+const command = (id: string) =>
+  ["item/started", "item/completed"].flatMap((method) =>
+    codexItem(method, {
+      type: "commandExecution",
+      id,
+      command: "npm test",
+      status: method === "item/started" ? "inProgress" : "completed",
+      aggregatedOutput: "ok",
+      exitCode: 0,
+    }),
+  );
+const execCall = (id: string, second: number) => ({
+  type: "response_item",
+  timestamp: time(second),
+  payload: {
+    type: "custom_tool_call",
+    name: "exec",
+    call_id: id,
+    input: 'await tools.exec_command({cmd: "npm test"});',
+    internal_chat_message_metadata_passthrough: { turn_id: "turn" },
+  },
+});
+
 it("shows a Codex compaction and code-mode command once under either ID", async () => {
   const s = await session("codex");
-  await s.save(...codex.user("p1", 1, "Old prompt"), ...codex.compaction(5));
-  // Codex reports the boundary just after it writes it, under its own ID.
-  await s.emit({
-    type: "system",
-    subtype: "compact_boundary",
-    uuid: "compact-turn",
-    timestamp: time(6),
-  });
-  const command = {
-    type: "commandExecution",
-    id: "exec-1",
-    command: "npm test",
-    status: "completed",
-    aggregatedOutput: "ok",
-    exitCode: 0,
-  };
-  at(8);
-  await s.emit(
-    ...codexItem("item/started", { ...command, status: "inProgress" }),
-    ...codexItem("item/completed", command),
+  await s.save(
+    ...codex.user("p1", 1, "Old prompt"),
+    ...codex.compaction(5),
+    recorded(5, { type: "ContextCompaction", id: "compact" }),
   );
+  // Codex reports the boundary after it writes it, under its own ID.
+  await s.emit(boundary("compact-turn", 6));
+  at(8);
+  await s.emit(...command("exec-1"));
   await s.save(
     ...codex.user("p2", 7, "New prompt"),
-    ...[
-      {
-        type: "function_call",
-        name: "shell_command",
-        call_id: "call-1",
-        arguments: '{"command":"npm test"}',
-      },
-      { type: "function_call_output", call_id: "call-1", output: "ok" },
-    ].map((payload) => ({
-      type: "response_item",
-      timestamp: time(8),
-      payload,
-    })),
+    execCall("call-1", 8),
+    recorded(8, { type: "CommandExecution", id: "exec-1" }),
   );
   await s.reply("a2", 9, "New answer");
   // Counted twice, the boundary would leave the prompt before the window.
   const view = await s.read("1");
   expect(turns(view)).toEqual(["New prompt", "> New answer"]);
-  expect(
-    view.messages.flatMap(({ content }) =>
-      content.flatMap((part) =>
-        part.kind === "activity" ? [part.toolCount] : [],
-      ),
-    ),
-  ).toEqual([1]);
+  expect(toolCount(view)).toBe(1);
 });
+
+it("keeps a live Codex command beside an unrelated later saved row", async () => {
+  const s = await session("codex");
+  at(2);
+  await s.emit(...command("exec-1"));
+  await s.save(
+    ...codex.user("p1", 1, "Prompt"),
+    execCall("call-other", 2),
+    recorded(2, { type: "CommandExecution", id: "exec-other" }),
+    ...codex.assistant("a1", 3, "Later"),
+  );
+  expect(toolCount(await s.read())).toBe(2);
+});
+
+it("pairs a Codex compaction with one of its own turn, never just a near one", async () => {
+  const s = await session("codex");
+  const turn = (turn_id: string, second: number) => ({
+    type: "event_msg",
+    timestamp: time(second),
+    payload: {
+      type: "task_started",
+      turn_id,
+      model_context_window: 1000,
+      collaboration_mode_kind: "default",
+    },
+  });
+  // No recorded item ID, as from an older Codex: the turn still names it.
+  await s.save(
+    ...codex.user("p1", 1, "First"),
+    turn("one", 4),
+    ...codex.compaction(5),
+    ...codex.assistant("a1", 6, "Kept"),
+  );
+  await s.emit(boundary("codex-compaction-one", 6));
+  expect(turns(await s.read("1"))).toEqual(["> Kept"]);
+  // A second compaction 2 s later is new, and starts a window of its own.
+  await s.emit(boundary("codex-compaction-two", 7));
+  await s.reply("a2", 8, "Newest");
+  expect(turns(await s.read("1"))).toEqual(["> Newest"]);
+});
+
+describe("a Claude steer queued before a compaction and taken after it", () => {
+  const history = (removal: object) => [
+    ...claude.user("p1", 1, "Old prompt"),
+    claude.queue!(2, "Steer"),
+    ...claude.assistant("a1", 3, "Old answer"),
+    ...claude.compaction(5),
+    ...claude.assistant("a2", 6, "Still working"),
+    { ...claude.steer("s1", 6, "Steer")[0], ...removal },
+    // The same moment as the delivery: only the file's order tells.
+    ...claude.assistant("a3", 6, "Changed"),
+  ];
+  const recent = ["> Still working", "Steer", "> Changed"];
+
+  it.each([
+    ["the same time as its answer", {}],
+    ["no time", { timestamp: undefined }],
+    ["a time before the compaction", { timestamp: time(1) }],
+  ])("shows with its answer when its delivery has %s", async (_, removal) => {
+    const database = openCacheDatabase({ dataDir: join(dir, "profile") });
+    const cache = createClaudeTranscriptCache(database);
+    const indexed = vi.spyOn(DurableClaudeSourceIndex.prototype, "window");
+    try {
+      const s = await session(
+        "claude",
+        undefined,
+        new ClaudeSessionReader({ sessionDir: dir, transcriptCache: cache }),
+      );
+      const rows = history(removal);
+      // Indexed whole, then in parts, then as a delta on the saved index.
+      await s.save(...rows.slice(0, 5));
+      s.detach();
+      expect(turns(await s.read("1"))).toEqual(["> Still working"]);
+      await s.save(...rows.slice(5));
+      expect(turns(await s.read("1"))).toEqual(recent);
+      expect(turns(await s.read("2"))).toEqual([
+        "Old prompt",
+        "> Old answer | Still working",
+        "Steer",
+        "> Changed",
+      ]);
+      await s.save(...claude.assistant("a4", 7, "Done"));
+      expect(turns(await s.read("1"))).toEqual([
+        ...recent.slice(0, 2),
+        "> Changed | Done",
+      ]);
+      expect(indexed).toHaveBeenCalled();
+    } finally {
+      indexed.mockRestore();
+      await cache.close();
+      database.close();
+    }
+  });
+
+  it("stays out of a later window", async () => {
+    const s = await session("claude");
+    await s.save(...history({}), ...claude.compaction(8));
+    await s.save(...claude.user("p9", 9, "Newest"));
+    s.detach();
+    expect(turns(await s.read("1"))).toEqual(["Newest"]);
+  });
+});
+
+it("drops a cancelled steer from an open source and tells no web client", async () => {
+  const s = await session("codex");
+  await s.save(...codex.user("p1", 0, "Start"));
+  await s.prompt("p1", "Start");
+  await s.observe();
+  const emitted: unknown[] = [];
+  const web = createSessionSubscription(s.process, (...args) => {
+    emitted.push(args);
+  });
+  s.steer("s1", "Refused");
+  // The refused steer waits in the queue, where it can be cancelled.
+  await vi.waitFor(() => expect(s.process.queueDepth).toBe(1));
+  expect(turns(await s.read())).toEqual(["Start", "Refused"]);
+  expect(s.process.cancelUnconfirmedSteerMessage("temp-s1")).toBe(true);
+  expect(turns(await s.read())).toEqual(["Start"]);
+  expect(
+    s.process.getInputOrderedHistory().map(({ uuid }) => uuid),
+  ).not.toContain("s1");
+  web.cleanup();
+  expect(JSON.stringify(emitted)).toContain("Refused");
+  expect(JSON.stringify(emitted)).not.toContain("inputs-");
+});
+
+it("does not count an input notice as provider activity", async () => {
+  const s = await session("codex");
+  await s.reply("a1", 1, "Hello");
+  const before = s.process.lastProviderMessageTime;
+  at(30);
+  s.process.queueMessage({ uuid: "p1", text: "Hi" }, { allowSteer: false });
+  s.take("p1");
+  await vi.waitFor(() =>
+    expect(s.process.getInputPlacement("p1")?.waiting).toBe(false),
+  );
+  expect(s.process.lastProviderMessageTime).toEqual(before);
+});
+
+it.each([
+  ["the same time", time(5)],
+  ["a later time", time(9)],
+  ["no readable time", "unreadable"],
+])(
+  "leaves a row before a live compaction out when it has %s",
+  async (_, timestamp) => {
+    for (const name of ["claude", "codex"] as const) {
+      parent = null;
+      const s = await session(name);
+      const { provider: p } = s;
+      const say = (uuid: string, text: string, stamp: string) =>
+        s.emit({
+          type: "assistant",
+          uuid,
+          timestamp: stamp,
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        });
+      await s.save(...p.user("p1", 1, "Old prompt"), ...p.compaction(5));
+      if (name === "codex")
+        await s.save(recorded(5, { type: "ContextCompaction", id: "compact" }));
+      await say("old", "Before", timestamp);
+      await s.emit(boundary(name === "codex" ? "compact-turn" : "boundary", 5));
+      // A skewed clock must not hide what followed the compaction either.
+      await say("new", "After", time(4));
+      await s.observe();
+      expect(turns(await s.read("1"))).toEqual(["> After"]);
+      // Settling removes saved rows from memory, but not that evidence.
+      await s.emit({ type: "result", session_id: sessionId });
+      expect(turns(await s.read("1"))).toEqual(["> After"]);
+      expect(turns(await s.read("2"))).toEqual([
+        "Old prompt",
+        "> Before | After",
+      ]);
+    }
+  },
+);
+
+it.each([
+  ["codex", "codex-oss"],
+  ["claude", "claude-gateway"],
+] as const)(
+  "reads a new %s-family %s session before its file is known",
+  async (name, running) => {
+    const s = await session(name, running);
+    await s.prompt("p1", "Hello");
+    await s.reply("a1", 1, "Hi");
+    const view = await s.read();
+    expect(turns(view)).toEqual(["Hello", "> Hi"]);
+    expect(view.coverage.earlierOutsideScope).toBe("unknown");
+  },
+);

@@ -335,12 +335,21 @@ Rows are in conversation order, live and saved:
 - A steer shows where the provider took it, not where it was sent. Until then it
   stays last, and a reply already on its way belongs to the prompt before it. A
   steer still waiting when its turn ends precedes the next turn. Claude, Codex
-  and Pi report taking an input; until a provider has reported one, steers keep
-  the place where they were sent. Antigravity
+  and Pi report taking an input; until a session's provider has reported one, to
+  this server or to the one before a reload, steers keep the place where they
+  were sent. Antigravity
   [never does](../gaps/v0-live-rows-keep-arrival-order.md).
+- A steer queued before a compaction and taken after it belongs to the window
+  after it. The place where Claude recorded the delivery decides, not its time.
+- A cancelled steer leaves an open read or follow as it leaves a new one.
 - A live row from before the requested compaction window is left out with the
-  saved rows around it. A row whose time equals the window's start or cannot be
-  read is kept, as is a steer still waiting.
+  saved rows around it. When the live rows hold that compaction too, their order
+  decides. Otherwise times do, and a row whose time equals the window's start or
+  cannot be read is kept, as is a steer still waiting.
+- Codex streams compactions and code-mode commands under IDs its saved rows do
+  not use. A live one is replaced only by the saved row its rollout ties to that
+  ID, or, for a compaction with no recorded ID, one from the same turn. Any other
+  stays visible.
 
 This fixes the experimental reader's retained-input refusal for long sessions;
 it does not promise bounded disk I/O for every history. Reader fallbacks, SQL
