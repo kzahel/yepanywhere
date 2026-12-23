@@ -184,13 +184,14 @@ function planTrim<T>(
     memo,
   );
   const resultCounts = new Map<string, number>();
+  const contents = new Map<string, ContentBlock["content"]>();
   const mediaToolIds = new Set<string>();
   messages.forEach((message, index) => {
-    const ids = contentBlocks(message).flatMap((block) =>
-      block.type === "tool_result" && block.tool_use_id
-        ? [block.tool_use_id]
-        : [],
-    );
+    const ids = contentBlocks(message).flatMap((block) => {
+      if (block.type !== "tool_result" || !block.tool_use_id) return [];
+      contents.set(block.tool_use_id, block.content);
+      return [block.tool_use_id];
+    });
     if (ids.length === 0) return;
     for (const id of ids) resultCounts.set(id, (resultCounts.get(id) ?? 0) + 1);
     if (mediaIsPending(message, sources[index] as T, hasPendingMedia))
@@ -203,8 +204,8 @@ function planTrim<T>(
   for (const item of items) {
     if (!isRoutineCompletedCall(item, resultCounts, mediaToolIds)) continue;
     if (running.has(item.id)) continue;
+    if (toolResultReportsFailure(item, contents.get(item.id))) continue;
     const poll = shellPollReadings(item);
-    if (toolResultReportsFailure(item, poll)) continue;
     // Its row is later shown with the outcome of the wait that finished it,
     // which may be a failure.
     if (extractDetachedPoll(item, memo)) continue;
