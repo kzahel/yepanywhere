@@ -157,7 +157,7 @@ for (const hosted of [false, true])
     }
   });
 
-test("OpenCode owner loss before native HTTP confirmation retains saved input without replay", async () => {
+test("OpenCode owner loss before native HTTP confirmation settles from the stored prompt without replay", async () => {
   const owned = await createOpenCodeCreationFixture(false);
   try {
     const body = {
@@ -186,11 +186,9 @@ test("OpenCode owner loss before native HTTP confirmation retains saved input wi
     const d = await (await owned.request(path)).json();
     expect(d.session.id).toBe(receipt.sessionId);
     expect(d.session.initialPrompt).toBe(body.message);
-    expect(d.session.creation.delivery).toBe("uncertain");
-    expect(
-      (await owned.request(path + "/resume", { message: "must refuse" }))
-        .status,
-    ).toBe(409);
+    // The native store kept the prompt, which proves delivery. The Pi case
+    // covers an owner lost before the prompt was stored.
+    expect(d.session.creation.delivery).toBe("consumed");
     expect(
       (
         await owned.request(

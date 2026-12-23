@@ -226,7 +226,11 @@ describe("working-tree diffs", () => {
 
   it("says a file above the ceiling is too large instead of reading it", async () => {
     const size = GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES + 1;
-    await writeFile(join(repo, "a.txt"), "x\n".repeat(Math.ceil(size / 2)));
+    // Long lines: Git takes seconds to diff millions of short ones.
+    await writeFile(
+      join(repo, "a.txt"),
+      `${"x".repeat(99)}\n`.repeat(Math.ceil(size / 100)),
+    );
     // Sparse, so it costs no disk.
     await writeFile(join(repo, "huge.log"), "");
     await truncate(join(repo, "huge.log"), size);

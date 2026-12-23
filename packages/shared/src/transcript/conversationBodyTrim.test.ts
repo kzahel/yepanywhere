@@ -102,6 +102,10 @@ describe("trimConversationBodies", () => {
       }
       expect(slow).toEqual([]);
     },
+    // The 500 ms limit above is the subject; this only bounds the sum. CI took
+    // 2,379-4,933 ms when it passed and over the 5,000 ms default in run
+    // 51333527051, so allow 3x that.
+    15_000,
   );
 
   const output = "one of many lines\n".repeat(40);

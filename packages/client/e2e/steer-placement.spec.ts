@@ -115,7 +115,10 @@ test("shows steers above the reply that answers them", async ({
 
   // The timing pills share the age pill's right edge.
   const right = async (selector: string) => {
-    const box = (await page.locator(selector).last().boundingBox())!;
+    const pill = page.locator(selector).last();
+    // Age pills render after the steer timing on a reload.
+    await expect(pill).toBeVisible();
+    const box = (await pill.boundingBox())!;
     return box.x + box.width;
   };
   const expectAligned = async () =>

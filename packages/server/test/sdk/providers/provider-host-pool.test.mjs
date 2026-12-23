@@ -360,7 +360,9 @@ describe.skipIf(process.platform !== "linux")(
       await stopRollingProviderHosts(root, project);
       expect(existsSync(join(root, slot))).toBe(false);
       expect(existsSync(base.controlSocketPath)).toBe(true);
-    });
+      // Spawns a detached host and two workers. CI took 3,078 ms in one run
+      // and passed the 5,000 ms default in run 51372221927; this is 3x that.
+    }, 15_000);
 
     it("keeps healthy reattach independent, pins wrapper resources and bounds two populated stale hosts", async () => {
       const paths = resolveRollingSlotPaths(root, "r-11111111");

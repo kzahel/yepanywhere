@@ -122,8 +122,9 @@ createInterface({ input: process.stdin })
       if (q.type !== "prompt") return reply(q);
       if (process.env.YEP_E2E_PI_REFUSE === "1")
         return reply(q, undefined, false);
-      put("user", q.message);
+      // Pi stores the prompt once preflight accepts it, not on receipt.
       await ready(".ack");
+      put("user", q.message);
       reply(q, { disposition: "started" });
       send({ type: "agent_start" });
       await ready(".reply");

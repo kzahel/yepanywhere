@@ -61,6 +61,11 @@ function gatedSource(bytes: Buffer) {
   return { read, started: started.promise, release: () => gate.resolve() };
 }
 
+/** Whole seconds: `utimes` passes a double, which can lose a millisecond. */
+function hoursAgo(hours: number): Date {
+  return new Date((Math.floor(Date.now() / 1000) - hours * 60 * 60) * 1000);
+}
+
 describe("render queue and cache reads", () => {
   let dir: string | undefined;
   async function service() {
@@ -168,7 +173,7 @@ describe("render queue and cache reads", () => {
     const name = `${thumb!.etag.slice(1, -1)}.webp`;
     const path = join(dir, "cache", "media-thumbs", name);
     // Due for an mtime refresh.
-    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const old = hoursAgo(2);
     await utimes(path, old, old);
     const reopened = new MediaThumbnailService(dir);
     await reopened.stats();
@@ -322,7 +327,7 @@ describe("render queue and cache reads", () => {
       "media-thumbs",
       `${thumb!.etag.slice(1, -1)}.webp`,
     );
-    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const old = hoursAgo(2);
     await utimes(path, old, old);
 
     const reopened = new MediaThumbnailService(dir);
