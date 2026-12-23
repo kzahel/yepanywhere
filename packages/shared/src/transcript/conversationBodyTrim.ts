@@ -62,6 +62,11 @@ export interface TrimConversationBodiesOptions<T> {
    * URLs, image blocks, image tools and captured media are recognized here.
    */
   hasPendingMedia?: (message: T) => boolean;
+  /**
+   * Leave whole what a live stream may still deliver again: anything not known
+   * to have finished this long before the window's newest message.
+   */
+  keepNewestMs?: number;
 }
 
 export interface TrimmedConversationBodies<T> {
@@ -105,6 +110,33 @@ function mediaIsPending<T>(
   );
 }
 
+/**
+ * The messages that were final `keepNewestMs` before the window's newest one.
+ *
+ * A provider can stamp a result with the start of its message, however long the
+ * call ran, so a message's own time does not show when it was finished. A later
+ * message with a later time does. Without that evidence it counts as recent.
+ */
+function settledMessages(
+  messages: readonly Message[],
+  keepNewestMs: number | undefined,
+): (message: Message) => boolean {
+  if (keepNewestMs === undefined) return () => true;
+  const settled = new Set<Message>();
+  let latestSettledMs = Number.NEGATIVE_INFINITY;
+  let cutoffMs: number | undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index] as Message;
+    const writtenMs = Date.parse(message.timestamp ?? "");
+    if (Number.isNaN(writtenMs)) continue;
+    cutoffMs ??= writtenMs - keepNewestMs;
+    if (writtenMs < latestSettledMs) settled.add(message);
+    if (writtenMs <= cutoffMs)
+      latestSettledMs = Math.max(latestSettledMs, writtenMs);
+  }
+  return (message) => settled.has(message);
+}
+
 interface TrimPlan {
   memo: TranscriptProjectionMemo;
   tools: Map<string, { item: ToolCallItem; linksPolls: boolean }>;
@@ -114,7 +146,7 @@ interface TrimPlan {
 function isRoutineCompletedCall(
   item: RenderItem,
   resultCounts: ReadonlyMap<string, number>,
-  mediaToolIds: ReadonlySet<string>,
+  wholeToolIds: ReadonlySet<string>,
 ): item is ToolCallItem {
   return (
     item.type === "tool_call" &&
@@ -122,7 +154,7 @@ function isRoutineCompletedCall(
     item.toolResult !== undefined &&
     // Repeated results decide the status in order, so each must stay readable.
     resultCounts.get(item.id) === 1 &&
-    !mediaToolIds.has(item.id) &&
+    !wholeToolIds.has(item.id) &&
     !item.mcpApp &&
     !isWholeTool(item.toolName) &&
     !toolResultReportsFailure(item) &&
@@ -161,6 +193,7 @@ function planTrim<T>(
   messages: Message[],
   sources: readonly T[],
   hasPendingMedia: ((message: T) => boolean) | undefined,
+  isSettled: (message: Message) => boolean,
 ): TrimPlan {
   const memo = createTranscriptProjectionMemo();
   // Pairing, status and failure come from the projection the view itself uses.
@@ -171,7 +204,7 @@ function planTrim<T>(
     memo,
   );
   const resultCounts = new Map<string, number>();
-  const mediaToolIds = new Set<string>();
+  const wholeToolIds = new Set<string>();
   messages.forEach((message, index) => {
     const ids = contentBlocks(message).flatMap((block) =>
       block.type === "tool_result" && block.tool_use_id
@@ -180,13 +213,16 @@ function planTrim<T>(
     );
     if (ids.length === 0) return;
     for (const id of ids) resultCounts.set(id, (resultCounts.get(id) ?? 0) + 1);
-    if (mediaIsPending(message, sources[index] as T, hasPendingMedia))
-      for (const id of ids) mediaToolIds.add(id);
+    if (
+      !isSettled(message) ||
+      mediaIsPending(message, sources[index] as T, hasPendingMedia)
+    )
+      for (const id of ids) wholeToolIds.add(id);
   });
 
   const tools: TrimPlan["tools"] = new Map();
   for (const item of items) {
-    if (!isRoutineCompletedCall(item, resultCounts, mediaToolIds)) continue;
+    if (!isRoutineCompletedCall(item, resultCounts, wholeToolIds)) continue;
     // Its row is later shown with the outcome of the wait that finished it,
     // which may be a failure.
     if (extractDetachedPoll(item, memo)) continue;
@@ -358,12 +394,13 @@ export function trimConversationBodies<T extends object>(
   options: TrimConversationBodiesOptions<T> = {},
 ): TrimmedConversationBodies<T> {
   const messages = window as readonly object[] as Message[];
-  const plan = planTrim(messages, window, options.hasPendingMedia);
+  const isSettled = settledMessages(messages, options.keepNewestMs);
+  const plan = planTrim(messages, window, options.hasPendingMedia, isSettled);
   const trimmedMessageIds = new Set<string>();
   const next = messages.map((message) => {
     // Without an ID the complete message could never be requested.
     const id = getMessageId(message);
-    if (!id) return message;
+    if (!id || !isSettled(message)) return message;
     const changes = planMessage(message, plan);
     if (changes.blocks.size === 0) return message;
     trimmedMessageIds.add(id);

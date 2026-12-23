@@ -73,15 +73,12 @@ export interface ProjectedSessionMessages {
   trim?: { durationMs: number; trimmedMessages: number };
 }
 
-function trimForConversation(
-  window: readonly Message[],
-  options?: Parameters<typeof trimConversationWindow>[1],
-): {
+function trimForConversation(window: readonly Message[]): {
   window: TrimmedConversationWindow;
   trim: NonNullable<ProjectedSessionMessages["trim"]>;
 } {
   const startMs = performance.now();
-  const trimmed = trimConversationWindow(window, options);
+  const trimmed = trimConversationWindow(window);
   return {
     window: trimmed,
     trim: {
@@ -256,14 +253,15 @@ export async function projectDurableSessionMessages(
 /**
  * The same for a process whose transcript the provider has not written yet.
  * Its history stays provider-owned replay state, so presentation fields are
- * computed on a detached copy here as well.
+ * computed on a detached copy here as well. The stream delivers every one of
+ * these messages again, so no view of them is trimmed.
  */
 export async function projectLiveSessionMessages(
   history: SDKMessage[],
   context: SessionDetailProjectionContext,
   selection: SessionDetailSelection,
 ): Promise<ProjectedSessionMessages> {
-  if (selection === "full") {
+  if (typeof selection === "string") {
     const messages = sdkMessagesToClientMessages(structuredClone(history));
     projectDeliveredTurnSenders(messages, context.turnSenders);
     if (isClaudeSdkProviderName(context.provider))
@@ -274,18 +272,9 @@ export async function projectLiveSessionMessages(
   let window = sdkMessagesToClientMessages(history);
   if (isClaudeSdkProviderName(context.provider))
     window = projectTaskListSnapshots(window);
-  if (selection !== "conversation")
-    return {
-      messages: await projectNamedMessages(window, selection, context, "live"),
-    };
-  // Without a provider ID the row gets a new one on every read.
-  const { window: trimmed, trim } = trimForConversation(window, {
-    canHydrate: (message) => typeof message.uuid === "string",
-  });
-  const messages = detachSessionMessageProjection(trimmed.messages);
-  projectDeliveredTurnSenders(messages, context.turnSenders);
-  await augmentForReader(messages, context, { trimmed });
-  return { messages, trim };
+  return {
+    messages: await projectNamedMessages(window, selection, context, "live"),
+  };
 }
 
 /** Add the YA-owned rows and interrupt sources that belong to this window. */

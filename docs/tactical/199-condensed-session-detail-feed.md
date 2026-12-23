@@ -98,9 +98,22 @@ bodies from.
   group because a reader can reveal any set of groups.
 - Messages without an ID, such as OpenCode's live tool messages, because they
   could never be hydrated.
+- **The live edge:** anything not known to have finished two minutes before the
+  window's newest message, and every message of a session whose transcript the
+  provider has not written yet.
 
-These exemptions apply equally to the active turn. Its completed successful
-routine calls are trimmed like any others.
+The live edge exists because a stream can bring its own copy of a recent call,
+sometimes under another ID, and recognizing it takes both complete copies. A
+stream replays about 30 seconds of output, and copies pair within 10 seconds of
+their start times, so older messages never meet a live copy. Finished means
+that a later message with a later time follows: some providers stamp a result
+with the start of its message, so its own time does not show how long the call
+ran. A message without a time stays whole. The rule compares times from one
+transcript only, so a difference between two clocks does not affect it. It also
+applies to the end of each older page, which costs little and needs no exception.
+
+These exemptions apply equally to the active turn. Its older completed
+successful routine calls are trimmed like any others.
 
 ### What is trimmed
 

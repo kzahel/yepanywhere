@@ -103,7 +103,7 @@ function routesFor(
   });
 }
 
-it("trims and hydrates a process whose transcript does not exist yet", async () => {
+it("keeps a process whose transcript does not exist yet whole, and hydrates it", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_796_083_200_000 });
   try {
     const history = liveHistory();
@@ -122,15 +122,8 @@ it("trims and hydrates a process whose transcript does not exist yet", async () 
 
     expect(full.view).toBeUndefined();
     expect(trimmed.view).toBe("conversation");
-    const lost = trimmed.messages.filter((row) => row._bodyTrimmed);
-    // Rows without a provider ID are renumbered on every read, so nothing
-    // could ask for their bodies again.
-    expect(lost.map((row) => row.uuid)).toEqual(["saved-use", "saved-result"]);
-    expect(JSON.stringify(lost)).not.toContain("saved output line\nsaved");
-    expect(trimmed.messages.filter((row) => !row._bodyTrimmed)).toEqual(
-      full.messages.filter((row) => !String(row.uuid).startsWith("saved")),
-    );
-    expect(JSON.stringify(trimmed.messages)).toContain("_taskSnapshot");
+    // The stream replays every one of these rows, so none may be shortened.
+    expect(trimmed.messages).toEqual(full.messages);
 
     const named = full.messages.filter((row) => row.uuid);
     const response = await routes.request(`${url}/messages/hydrate`, {

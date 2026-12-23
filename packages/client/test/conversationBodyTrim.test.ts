@@ -946,6 +946,69 @@ describe("conversation body trimming", () => {
     expect(calls.map(({ id }) => id)).toEqual(["saved-0", "saved-1"]);
   });
 
+  it("keeps whole whatever is not known to have finished before the live edge", () => {
+    const row = (
+      uuid: string,
+      second: number | undefined,
+      ...content: Block[]
+    ) => ({
+      uuid,
+      type: content[0]?.type === "tool_result" ? "user" : "assistant",
+      ...(second === undefined
+        ? {}
+        : { timestamp: new Date(START + second * 1000).toISOString() }),
+      message: { content },
+    });
+    const command = (id: string, started?: number, finished?: number) => [
+      row(
+        `${id}-use`,
+        started,
+        use(id, "Bash", { command: `run ${body(id)}` }),
+      ),
+      row(`${id}-result`, finished, result(id, body(`${id}-out`))),
+    ];
+    const lost = (rows: object[], keepNewestMs?: number) => [
+      ...trimConversationBodies(rows, { keepNewestMs }).trimmedMessageIds,
+    ];
+    const both = (...ids: string[]) =>
+      ids.flatMap((id) => [`${id}-use`, `${id}-result`]);
+
+    const session = [
+      row("thought", 0, thinking("thought")),
+      ...command("old", 1, 2),
+      // Started long ago, and finished just now.
+      ...command("long", 3, 290),
+      ...command("untimed"),
+      ...command("steady", 100, 170),
+      row("reply", 175, text("Working")),
+      ...command("recent", 181, 182),
+      row("thought-2", 298, thinking("thought-2")),
+      row("thought-3", 300, thinking("thought-3")),
+    ];
+    expect(lost(session)).toEqual([
+      "thought",
+      ...both("old", "long", "untimed", "steady", "recent"),
+    ]);
+    expect(lost(session, 120_000)).toEqual([
+      "thought",
+      ...both("old", "steady"),
+    ]);
+
+    // OpenCode stamps results with the start of their message, so parallel
+    // calls prove nothing about each other until the next message follows.
+    const parallel = [
+      ...command("before", 0, 0),
+      ...command("one", 10, 10),
+      ...command("two", 10, 10),
+    ];
+    const next = (second: number) => row("next", second, text("Next"));
+    expect(lost([...parallel, next(400)], 120_000)).toEqual(both("before"));
+    expect(lost([...parallel, next(200), next(400)], 120_000)).toEqual(
+      both("before", "one", "two"),
+    );
+    expect(lost(command("untimed"), 120_000)).toEqual([]);
+  });
+
   it("empties a result with no known label however its bulk is spread", async () => {
     const fields = Object.fromEntries(
       Array.from({ length: 60 }, (_, index) => [

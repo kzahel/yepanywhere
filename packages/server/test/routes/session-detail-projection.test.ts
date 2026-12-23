@@ -51,6 +51,7 @@ function mixedMessages(): Message[] {
     {
       type: "assistant",
       uuid: "mixed",
+      timestamp: "2026-12-01T00:00:00.000Z",
       message: {
         role: "assistant",
         content: [
@@ -64,11 +65,18 @@ function mixedMessages(): Message[] {
     {
       type: "user",
       uuid: "results",
+      timestamp: "2026-12-01T00:00:01.000Z",
       message: {
         role: "user",
         content: [result("done", false), result("failed", true)],
       },
     },
+    ...["00:01:00", "00:05:00"].map((time) => ({
+      type: "assistant",
+      uuid: `later-${time}`,
+      timestamp: `2026-12-01T${time}.000Z`,
+      message: { role: "assistant", content: [{ type: "text", text: "…" }] },
+    })),
   ] as Message[]);
 }
 
@@ -81,10 +89,9 @@ it("renders everything a partly trimmed message still shows", async () => {
   ]);
   expect(full.trim).toBeUndefined();
   expect(trimmed.trim).toMatchObject({ trimmedMessages: 1 });
-  expect(trimmed.messages.map((row) => row._bodyTrimmed)).toEqual([
-    true,
-    undefined,
-  ]);
+  expect(
+    trimmed.messages.flatMap((row) => (row._bodyTrimmed ? [row.uuid] : [])),
+  ).toEqual(["mixed"]);
   const blocks = (row: Message | undefined) =>
     row?.message?.content as Array<Record<string, unknown>>;
   const [intro, done, failed, outcome] = blocks(trimmed.messages[0]);

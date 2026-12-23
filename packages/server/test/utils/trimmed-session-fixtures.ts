@@ -57,8 +57,9 @@ export const reply = (segment: number) =>
 const failedBody = (segment: number) =>
   `assertion failed\n`.repeat(segment + 40);
 
+/** Rows a minute apart, so only the last few are near the live edge. */
 const at = (step: number) =>
-  new Date(Date.UTC(2026, 11, 1, 0, 0, step)).toISOString();
+  new Date(Date.UTC(2026, 11, 1, 0, step)).toISOString();
 const jsonl = (rows: readonly object[]) =>
   `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
 const longThought = (segment: number) =>

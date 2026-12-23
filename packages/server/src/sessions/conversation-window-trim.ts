@@ -38,6 +38,15 @@ interface FilenameSeeds {
   tokens: string[];
 }
 
+/**
+ * A reader's live stream can bring its own copy of a recent call, which some
+ * providers give another ID. Pairing the two needs both complete, so nothing a
+ * stream may still deliver is trimmed: it replays up to 30 s of output
+ * (`PROCESS_REPLAY_RETENTION_MS`), and the client pairs starts up to 10 s
+ * apart. The rest covers a window read well after its stream was opened.
+ */
+export const LIVE_EDGE_MS = 120_000;
+
 export interface TrimmedConversationWindow {
   messages: Message[];
   /** Citation facts of the complete window, for the prose that stays. */
@@ -153,13 +162,10 @@ function collectFilenameSeeds(
  */
 export function trimConversationWindow(
   window: readonly Message[],
-  options: {
-    /** Whether a later request can name this message. Default: every one. */
-    canHydrate?: (message: Message) => boolean;
-  } = {},
 ): TrimmedConversationWindow {
   const citations = citationOptionsForMessages(window);
   const trimmed = trimConversationBodies(window, {
+    keepNewestMs: LIVE_EDGE_MS,
     hasPendingMedia: (message) =>
       !!(message as ToolResultMediaCandidateCarrier)[
         TOOL_RESULT_MEDIA_CANDIDATES
@@ -169,7 +175,6 @@ export function trimConversationWindow(
   const messages = window.map((message, index) => {
     const next = trimmed[index];
     if (!next || next === message) return message;
-    if (options.canHydrate && !options.canHydrate(message)) return message;
     const before = blocksOf(message);
     hiddenBlocks.set(
       index,

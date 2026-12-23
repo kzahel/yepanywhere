@@ -412,8 +412,10 @@ found or not, or with `publicShare=1`.
   looked up, and no diff or highlighting is produced for it.
 - Trimming happens before images are captured, messages are copied and prose is
   rendered. A provider reader's cached messages are never changed.
-- A session whose provider has not written a transcript yet is trimmed too. Its
-  rows without a provider ID stay whole, because their ID changes on every read.
+- Messages near the live edge stay whole: those not followed by a later message
+  that is itself at least two minutes older than the newest one. A live stream
+  may still deliver its own copy of them. For the same reason a session whose
+  provider has not written a transcript yet is not trimmed at all.
 
 `POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate` takes
 `{ messageIds }`, 1 to 500 IDs of at most 512 characters in a body of at most
