@@ -382,6 +382,41 @@ Output that hydration reveals counts as history: a local app URL in it is
 offered in the Apps menu but never opens the pane by itself. While bodies are
 absent, the remembered app is kept rather than cleared.
 
+### What the server sends
+
+`view=conversation` on session detail trims initial windows, explicit
+`fullHistory` windows and `beforeMessageId` pages, and the response then reports
+`view: "conversation"`, even when nothing in it was worth trimming. Any other
+value means the complete response. So does a request with `afterMessageId`,
+found or not, or with `publicShare=1`.
+
+- Every message keeps its position and fields except the omitted bodies. A
+  message without `_bodyTrimmed` equals its copy in a complete response.
+- Visible prose equals the complete response: citations are collected before
+  trimming. Paths that a later bare filename needs
+  ([basename aliases](project-path-links.md#recent-basename-aliases)) stay
+  annotated on the trimmed command or result. No other path in a trimmed body is
+  looked up, and no diff or highlighting is produced for it.
+- Trimming happens before images are captured, messages are copied and prose is
+  rendered. A provider reader's cached messages are never changed.
+- A session whose provider has not written a transcript yet is trimmed too. Its
+  rows without a provider ID stay whole, because their ID changes on every read.
+
+`POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate` takes
+`{ messageIds }`, 1 to 500 IDs of at most 512 characters in a body of at most
+512 KiB, and returns `{ messages, missingIds }`. Messages come in transcript
+order, complete, with the media handles, links, sender and interruption source
+that session detail gives them. It follows the same project redirects and is
+authorized as a read ([limited users](limited-users.md#delivery-v1--settings--users)).
+It changes no session state.
+
+The route finds messages by reading the same bounded pages session detail
+serves, newest first, until it has them all, for at most 64 pages. IDs it did
+not find, including any beyond that limit, are in `missingIds`, and the client
+then reloads in full. Citations and the latest task list are those of the page a
+message is on, so they can differ from a window that was cut elsewhere, such as
+one narrowed by `tailTurns`.
+
 ## Time and count semantics
 
 The duration is an **elapsed activity span**, never CPU time, focused-work time,

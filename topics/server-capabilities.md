@@ -471,7 +471,8 @@ See [router policy](agent-auth-router.md#most-remaining-and-admission-refresh).
 `_bodyTrimmed` marker and the hydration route, because a client may only discard
 bodies it can fetch back. It is optional rather than version-implied while the
 feature is an experiment, so no 90-day clock runs. Without it the client sends
-no `view` and never calls the route. See
+no `view` and never calls the route. Every server with both routes advertises
+it; the developer flag that uses it is the client's. See
 [trimmed loading](conversation-view.md#trimmed-loading-experimental).
 
 ### New Session bundle negotiation

@@ -445,7 +445,13 @@ export function decideLimitedRoute(
       const sessionId = decodeSegment(sessionScoped[1] as string);
       if (sessionId === null) return { kind: "deny" };
       const action = (sessionScoped[3] ?? "").split("/")[0] ?? "";
-      if (isRead) {
+      if (
+        isRead ||
+        // Returns complete copies of messages the reader's own session detail
+        // read may already return. It is a POST only for its list of IDs, so
+        // unlike the other `messages` actions it starts no turn.
+        (method === "POST" && sessionScoped[3] === "messages/hydrate")
+      ) {
         return { kind: "session", sessionId, required: "view" };
       }
       return sessionMutationDecision(sessionId, action, method);

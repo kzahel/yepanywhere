@@ -553,6 +553,10 @@ not replace the remembered full-path target. The browser derives this during
 ordered replay, so stable servers need no new field or capability. Public
 shares remain excluded from authenticated project-file links.
 
+A [trimmed window](conversation-view.md#what-the-server-sends) omits the tool
+output these paths came from, so the server keeps the links that a later bare
+filename in the same window needs. This changes no result here.
+
 The table covers only the currently loaded semantic transcript window. An
 unloaded full-path link immediately above the older-page seam cannot seed a
 basename below it; `gaps/project-path-basename-alias-pagination-seam.md` records

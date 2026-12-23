@@ -5,7 +5,9 @@ import type {
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/index.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { projectTaskListSnapshots } from "../augments/task-list-augments.js";
 import { BoundSessionReads } from "../sessions/bound-session-reader.js";
+import { normalizeSession } from "../sessions/normalization.js";
 import {
   getSessionSources,
   resolveLegacySessionSource,
@@ -20,7 +22,8 @@ import type {
   ISessionReader,
   LoadedSession,
 } from "../sessions/types.js";
-import type { Project } from "../supervisor/types.js";
+import type { Process } from "../supervisor/Process.js";
+import type { Project, Session } from "../supervisor/types.js";
 import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
 import {
   type SessionProviderResolutionDeps,
@@ -165,4 +168,65 @@ export function createProviderSessionLoader(
   };
 
   return loadProviderSession;
+}
+
+export type ProviderSessionLoader = ReturnType<
+  typeof createProviderSessionLoader
+>;
+
+/** The provider a saved session names, if any. */
+export function savedSessionProvider(
+  service: SessionMetadataService | undefined,
+  sessionId: string,
+  lookup: SessionIdentityLookup,
+): ProviderName | undefined {
+  return (
+    (lookup.kind === "stored" ? lookup.identity.provider : undefined) ??
+    (service?.getProvider(sessionId) as ProviderName | undefined)
+  );
+}
+
+/** Read options that follow from the session's state, not from the request. */
+export function sessionStateReadOptions(
+  sessionId: string,
+  process: Process | undefined,
+  wasEverOwned: boolean,
+  service: SessionMetadataService | undefined,
+): GetSessionOptions {
+  const rewindRecords = service?.getRewindRecords?.(sessionId);
+  return {
+    ...(rewindRecords?.length ? { rewindRecords } : {}),
+    // Only include orphaned tool info if:
+    // 1. We previously owned this session (not external)
+    // 2. No active process (tools aren't potentially in progress)
+    // When we own the session, tools without results might be pending approval
+    includeOrphans: wasEverOwned && !process,
+    ...(process?.state.type === "in-turn" ||
+    process?.state.type === "waiting-input"
+      ? { ownedTurnInProgress: true }
+      : {}),
+  };
+}
+
+/** One provider read as normalized messages, under the session's provider. */
+export function normalizeLoadedSession(
+  loaded: LoadedSession,
+  sessionId: string,
+  service: SessionMetadataService | undefined,
+  provider: ProviderName | undefined,
+): Session {
+  const session = normalizeSession(loaded, {
+    rewindRecords: service?.getRewindRecords?.(sessionId),
+  });
+  return provider ? { ...session, provider } : session;
+}
+
+/** Task lists fold over the whole read, so add them before cutting a window. */
+export function withTaskListSnapshots(
+  session: Session,
+  loaded: LoadedSession,
+): Session {
+  return isClaudeSdkProviderName(session.provider) && !loaded.projectedMessages
+    ? { ...session, messages: projectTaskListSnapshots(session.messages) }
+    : session;
 }

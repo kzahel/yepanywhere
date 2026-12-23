@@ -150,6 +150,7 @@ import {
 import { messageId } from "./session-message-id.js";
 import { sdkMessagesToClientMessages } from "./session-sdk-history.js";
 import { registerSessionDetailRoute } from "./session-detail-routes.js";
+import { isTranscriptReadPost } from "./session-hydration-routes.js";
 import { registerSessionDetailSubresourceRoutes } from "./session-detail-subresource-routes.js";
 import { registerSessionMetadataRoutes } from "./session-metadata-routes.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
@@ -1134,8 +1135,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   // Historical executor labels are read-only. Never turn a retired remote
   // session into a local writer through resume, clone, fork or another action.
   routes.use("/projects/:projectId/sessions/:sessionId/*", async (c, next) => {
-    // Preview refresh only reads the retained transcript; execution stays blocked.
-    if (c.req.method === "POST" && !c.req.path.endsWith("/refresh-preview")) {
+    if (c.req.method === "POST" && !isTranscriptReadPost(c.req.path)) {
       const sessionId = c.req.param("sessionId");
       const executor =
         deps.sessionMetadataService?.getMetadata?.(sessionId)?.executor ??
