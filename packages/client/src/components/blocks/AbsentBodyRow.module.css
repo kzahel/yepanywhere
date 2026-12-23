@@ -1,0 +1,83 @@
+.row {
+  position: relative;
+}
+
+.header {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 20px;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: var(--font-size-base);
+  text-align: left;
+}
+
+.header[aria-disabled] {
+  cursor: default;
+}
+
+.header:not([aria-disabled]):hover {
+  background: var(--bg-hover);
+}
+
+.summary {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  flex: none;
+  color: var(--text-dimmed);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.error .state {
+  color: var(--text-secondary);
+}
+
+.retry {
+  text-decoration: underline;
+}
+
+/* Beside an activity summary or under a group header. */
+.status {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 4px 0 8px;
+  color: var(--text-dimmed);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.failure {
+  color: var(--text-secondary);
+}
+
+.groupStatus {
+  display: flex;
+  margin: 2px 0 2px 10px;
+}
+
+/* The row keeps one height in every state, so a failure moves nothing. */
+@media (pointer: coarse) {
+  .header {
+    min-height: 36px;
+    align-items: center;
+  }
+}
+
+@media (width <= 600px) {
+  .status {
+    min-height: 34px;
+  }
+}

@@ -340,7 +340,9 @@ provider-history rewrite and not deletion.
 
 Plan: [trimmed session detail](../docs/tactical/199-condensed-session-detail-feed.md).
 Off by default, and invisible when off: requests and responses are the same as
-without it.
+without it. **Settings > Development > Trimmed conversation loading** turns it
+on for this browser. The setting says when the current server does not support
+it; sessions then load complete, and the choice stays for other hosts.
 
 The loading layer asks for `view=conversation` only when, at the moment of the
 request, the browser-local developer flag is on, Conversation View is on,
@@ -402,6 +404,42 @@ hydration. Only finished, saved output is trimmed, so an app it names counts as
 history even once hydrated: it is offered but never opens the pane by itself.
 Trimmed results also keep the agent they name, so removing old rows from the
 loaded window keeps and drops subagent transcripts as it does for full rows.
+
+### Rows without their body
+
+Every trimmed row on screen gets its body requested. That one rule covers
+expanding a turn, rows that load older or a reload adds to an expanded turn,
+search opening one, and turning Conversation View off. A collapsed turn requests
+nothing, a turn without trimmed rows sends no request, and collapsing and
+expanding a loaded turn is instant. A parked session requests nothing.
+
+- **An absent body never looks complete or empty.** Until it arrives, a tool
+  call shows its name, its ordinary one-line summary and **Loading…**; a
+  thinking block shows only its name, never its shortened text. Neither can be
+  opened. An explored group keeps its paths and counts, but a file cannot be
+  opened from it yet, and its raw command details show the same loading row.
+  Failures, media, questions and other rows the server keeps whole show as
+  usual, even when their message is marked trimmed.
+- **Progress sits beside the expanded summary**, from the first frame. A failure
+  replaces it with **Couldn't load** and **Retry**. Each affected row and group
+  offers the same, since a turn can be taller than the screen and the full view
+  has no summary. Retry asks for every failed body on screen. A failure stays
+  until then, or until the turn is collapsed: expanding it again asks again.
+- **Late bodies do not move the reader.** Following the tail continues. After a
+  disclosure its anchor holds, in the same commit, through loading, failure and
+  arrival. Otherwise the first visible prose stays where it is, or the first
+  complete row where no prose is visible; rows after it can still grow. The
+  position is measured when the bodies render, so a scroll made while they were
+  loading counts.
+- **Keyboard and assistive technology.** One polite status region announces
+  loading, loaded and failed, once for the whole view. Focus stays on the summary
+  through expansion, on a row through its retry and into its complete form, and
+  moves to the summary when its Retry button goes away. On touch screens a
+  pending row has one height in every state, large enough to tap.
+
+In-session search looks only at text that has arrived, so it cannot find a word
+inside a trimmed body in the loaded window. Older pages read for search are
+complete.
 
 ### What the server sends
 

@@ -1,0 +1,293 @@
+// @vitest-environment jsdom
+
+import { act, fireEvent, render } from "@testing-library/react";
+import { type ReactNode, useMemo, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { SchemaValidationProvider } from "../../contexts/SchemaValidationContext";
+import { ToastProvider } from "../../contexts/ToastContext";
+import { setConversationViewPreference } from "../../hooks/useConversationView";
+import {
+  TrimmingServer,
+  longText,
+  prompt,
+  thinking,
+  toolCall,
+  toolResult,
+  trimWindow,
+} from "../../lib/sessionDetail/__fixtures__/trimmingServer";
+import { MessageHydration } from "../../lib/sessionDetail/messageHydration";
+import { hydrateTrimmedMessages } from "../../lib/sessionDetail/trimmedBodyMerge";
+import { FakeSourceTransport } from "../../lib/transport";
+import type { Message } from "../../types";
+import {
+  assistantMessage,
+  installMessageListTestEnvironment,
+} from "./MessageList.test-support";
+import { MessageList } from "../MessageList";
+
+installMessageListTestEnvironment();
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <ToastProvider>
+      <SchemaValidationProvider>{children}</SchemaValidationProvider>
+    </ToastProvider>
+  );
+}
+
+const failedCall = (id: string): Message[] => {
+  const result = toolResult(id, 5);
+  const content = result.message?.content;
+  if (Array.isArray(content) && typeof content[0] === "object") {
+    Object.assign(content[0], { is_error: true });
+  }
+  return [toolCall(id, 5), result];
+};
+
+const readCall = (id: string): Message[] => [
+  {
+    ...toolCall(id, 6),
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id,
+          name: "Read",
+          input: { file_path: `/repo/src/${id}.ts` },
+        },
+      ],
+    },
+  },
+  {
+    ...toolResult(id, 6),
+    toolUseResult: {
+      type: "text",
+      file: {
+        filePath: `/repo/src/${id}.ts`,
+        content: longText(`${id}-file`),
+        numLines: 1,
+        startLine: 1,
+        totalLines: 1,
+      },
+    },
+  },
+];
+
+const transcript = [
+  prompt("ask", 0),
+  thinking("old-thought", 1),
+  toolCall("build", 2),
+  toolResult("build", 3),
+  ...failedCall("broken"),
+  ...readCall("one"),
+  ...readCall("two"),
+  thinking("thought-2", 7),
+  thinking("thought-3", 8),
+  assistantMessage("answer", "All done.", "2026-12-23T10:00:09.000Z"),
+];
+
+function renderTrimmed(rows: Message[] = transcript) {
+  const server = new TrimmingServer(rows);
+  let append!: (message: Message) => void;
+  function Harness() {
+    const [messages, setMessages] = useState(() => trimWindow(rows));
+    const latest = useMemo(() => ({ messages }), []);
+    latest.messages = messages;
+    append = (message) => setMessages((current) => [...current, message]);
+    const hydration = useMemo(
+      () =>
+        new MessageHydration({
+          isOpen: () => true,
+          pendingFullReload: () => undefined,
+          readMessages: () => latest.messages,
+          mayRequest: () => true,
+          request: (messageIds) =>
+            server.hydrateSessionMessages({
+              projectId: "p",
+              sessionId: "s",
+              messageIds: [...messageIds],
+              transport: new FakeSourceTransport(),
+            }),
+          apply: (complete) => {
+            latest.messages = hydrateTrimmedMessages(latest.messages, complete);
+            setMessages(latest.messages);
+          },
+          reloadInFull: vi.fn(),
+        }),
+      [latest],
+    );
+    return (
+      <Providers>
+        <MessageList messages={messages} messageHydration={hydration} />
+      </Providers>
+    );
+  }
+  const view = render(<Harness />);
+  const query = (selector: string) =>
+    view.container.querySelector<HTMLElement>(selector);
+  const queryAll = (selector: string) => [
+    ...view.container.querySelectorAll<HTMLElement>(selector),
+  ];
+  return {
+    ...view,
+    server,
+    query,
+    queryAll,
+    append: (message: Message) => act(async () => append(message)),
+    pill: () => query("[data-conversation-activity-summary]")!,
+    status: () =>
+      query("[data-conversation-activity-row] [data-absent-bodies-status]"),
+    groupStatus: () =>
+      query("[data-explored-group] [data-absent-bodies-status]"),
+    announcement: () => query("[data-absent-bodies-announcement]")?.textContent,
+    row: (id: string) => query(`[data-render-id="${id}"]`)!,
+    settle: () => act(async () => {}),
+    answer: (call: number) =>
+      act(async () => server.hydrations[call]?.answer()),
+    fail: (call: number) =>
+      act(async () => server.hydrations[call]?.fail(new Error("offline"))),
+  };
+}
+
+const click = (element: HTMLElement) =>
+  act(async () => {
+    fireEvent.click(element);
+  });
+
+describe("MessageList with trimmed messages", () => {
+  it("loads a turn once when it is expanded, and never shows it as complete before", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed();
+    await view.settle();
+    expect(view.server.hydrations).toHaveLength(0);
+    expect(view.status()).toBeNull();
+    expect(view.announcement()).toBe("");
+
+    view.pill().focus();
+    await click(view.pill());
+    expect(view.server.hydrations).toHaveLength(1);
+    expect(view.status()?.textContent).toBe("conversationBodyLoading");
+    expect(view.announcement()).toBe("conversationBodiesAnnounceLoading");
+
+    // Known facts are shown, and each row says that the rest is on its way.
+    const build = view.row("build");
+    expect(build.textContent).toContain("run build-0");
+    expect(build.querySelector("[data-absent-body='loading']")).not.toBeNull();
+    expect(build.querySelector("[data-tool-row]")).toBeNull();
+    expect(view.query("details[data-thinking-block]")?.textContent).toContain(
+      "thought-2-thought-0",
+    );
+    // A failure is always complete, although its command message may not be.
+    expect(view.row("broken").querySelector("[data-tool-row]")).not.toBeNull();
+    // A read opens its content in a modal, which has nothing to show yet.
+    expect(view.groupStatus()?.textContent).toBe("conversationBodyLoading");
+    const reads = view.queryAll("[data-explored-entry]");
+    expect(reads.map((entry) => entry.textContent)).toEqual([
+      expect.stringContaining("one.ts"),
+      expect.stringContaining("two.ts"),
+    ]);
+    expect(view.query("[data-explored-entry] button")).toBeNull();
+
+    await view.answer(0);
+    expect(view.queryAll("[data-absent-body]")).toEqual([]);
+    expect(view.status()).toBeNull();
+    expect(view.announcement()).toBe("conversationBodiesAnnounceLoaded");
+    expect(view.row("build").querySelector("[data-tool-row]")).not.toBeNull();
+    expect(view.query("[data-explored-entry] button")).not.toBeNull();
+    expect(document.activeElement).toBe(view.pill());
+
+    await click(view.pill());
+    await click(view.pill());
+    expect(view.queryAll("[data-absent-body]")).toEqual([]);
+    expect(view.server.hydrations).toHaveLength(1);
+  });
+
+  it("reports a failure on the turn and its rows, and retries from either", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed();
+    await click(view.pill());
+    await view.fail(0);
+    expect(view.announcement()).toBe("conversationBodiesAnnounceFailed");
+    const failedRow = view.row("build").querySelector("button")!;
+    expect(failedRow.textContent).toContain("conversationBodiesFailed");
+
+    const retry = view.status()!.querySelector<HTMLElement>("button")!;
+    retry.focus();
+    await click(retry);
+    expect(view.status()?.textContent).toBe("conversationBodyLoading");
+    expect(document.activeElement).toBe(view.pill());
+    await view.fail(1);
+
+    // From a row, focus stays on that row through to its complete form.
+    failedRow.focus();
+    await click(failedRow);
+    expect(document.activeElement).toBe(failedRow);
+    expect(failedRow.getAttribute("aria-disabled")).toBe("true");
+    await click(failedRow);
+    expect(view.server.hydrations).toHaveLength(3);
+    await view.answer(2);
+    expect(view.queryAll("[data-absent-body]")).toEqual([]);
+    expect(view.row("build").contains(document.activeElement)).toBe(true);
+  });
+
+  it("completes a turn that gains trimmed rows while it is expanded", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed();
+    await click(view.pill());
+    await view.answer(0);
+
+    const [call, result] = trimWindow([
+      toolCall("late", 9),
+      toolResult("late", 9),
+    ]) as [Message, Message];
+    view.server.transcript = [
+      ...transcript,
+      toolCall("late", 9),
+      toolResult("late", 9),
+    ];
+    await view.append(call);
+    await view.append(result);
+    await view.settle();
+    const requested = view.server.hydrations.slice(1);
+    expect(new Set(requested.flatMap(({ ids }) => ids))).toEqual(
+      new Set(["late-use", "late-result"]),
+    );
+    for (const pending of requested) await act(async () => pending.answer());
+    expect(view.queryAll("[data-absent-body]")).toEqual([]);
+  });
+
+  it("shows pending rows and loads them when Conversation View is off", async () => {
+    setConversationViewPreference(false);
+    const view = renderTrimmed();
+    await view.settle();
+    expect(view.pill()).toBeNull();
+    expect(view.server.hydrations).toHaveLength(1);
+    expect(
+      view.row("build").querySelector("[data-absent-body]"),
+    ).not.toBeNull();
+    await view.fail(0);
+    await click(view.query("[data-absent-body='error'] button")!);
+    await view.answer(1);
+    expect(view.queryAll("[data-absent-body]")).toEqual([]);
+  });
+
+  it("adds nothing for complete messages", async () => {
+    setConversationViewPreference(true);
+    const view = render(
+      <Providers>
+        <MessageList messages={transcript} />
+      </Providers>,
+    );
+    await click(
+      view.container.querySelector<HTMLElement>(
+        "[data-conversation-activity-summary]",
+      )!,
+    );
+    expect(
+      view.container.querySelector(
+        "[data-absent-body], [data-absent-bodies-status], [data-absent-bodies-announcement]",
+      ),
+    ).toBeNull();
+  });
+});

@@ -5406,3 +5406,19 @@ and cuts history the same way:
 No behavior, call order or timing position changes. Tier 1: server typecheck,
 exact-file lint and format, and the compact-tail, session, Codex-compact and
 public-share route tests. Tier 2 follows with the feature wiring.
+
+## 2026-12-23 — Transcript timeline entries and streaming callbacks
+
+Make room for the expansion wiring of
+[plan 199](199-condensed-session-detail-feed.md) step 4:
+
+- `UserTimelineEntry` and `AssistantTimelineEntry`, with their props and row
+  types, `MessageList.tsx` -> `components/TranscriptTimelineEntries.tsx`. Both
+  were already memoized, module-level components.
+- The memoized streaming-markdown callback object, `SessionPage.tsx` ->
+  `hooks/useStreamingMarkdownCallbacks.ts`, called where it stood, so the hook
+  order is unchanged.
+
+`MessageList.tsx` goes from 5,506 to 5,273 lines and `SessionPage.tsx` from
+3,533 to 3,513. The budgets are recorded by the wiring commit that follows,
+since a budget recorded here would refuse it. No behavior changes.

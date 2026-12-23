@@ -108,10 +108,8 @@ import { SessionLivenessProvider } from "../contexts/SessionLivenessContext";
 import { ProjectPathLinkSettingsProvider } from "../contexts/ProjectPathLinkSettingsContext";
 import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import {
-  StreamingMarkdownProvider,
-  useStreamingMarkdownContext,
-} from "../contexts/StreamingMarkdownContext";
+import { StreamingMarkdownProvider } from "../contexts/StreamingMarkdownContext";
+import { useStreamingMarkdownCallbacks } from "../hooks/useStreamingMarkdownCallbacks";
 import { useToastContext } from "../contexts/ToastContext";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
@@ -161,10 +159,7 @@ import {
   presentProjectFileViewer,
 } from "../components/FilePathLink";
 import { draftTextIsAccountedFor } from "../lib/draftSendReconcile";
-import {
-  type StreamingMarkdownCallbacks,
-  useSession,
-} from "../hooks/useSession";
+import { useSession } from "../hooks/useSession";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { toBrowserAppHref } from "../lib/appHref";
@@ -555,22 +550,7 @@ function SessionPageContent({
     [updateClientTailParams],
   );
 
-  // Get streaming markdown context for server-rendered markdown streaming
-  const streamingMarkdownContext = useStreamingMarkdownContext();
-
-  // Memoize the callbacks object to avoid recreating on every render
-  const streamingMarkdownCallbacks = useMemo<
-    StreamingMarkdownCallbacks | undefined
-  >(() => {
-    if (!streamingMarkdownContext) return undefined;
-    return {
-      onAugment: streamingMarkdownContext.dispatchAugment,
-      onPending: streamingMarkdownContext.dispatchPending,
-      onStreamEnd: streamingMarkdownContext.dispatchStreamEnd,
-      setCurrentMessageId: streamingMarkdownContext.setCurrentMessageId,
-      captureHtml: streamingMarkdownContext.captureStreamingHtml,
-    };
-  }, [streamingMarkdownContext]);
+  const streamingMarkdownCallbacks = useStreamingMarkdownCallbacks();
 
   const {
     session,
@@ -616,6 +596,7 @@ function SessionPageContent({
     loadingOlder,
     olderLoadContinuationRequired,
     loadOlderMessages,
+    messageHydration,
     readOlderSearchPage,
     initialScrollSnapshot,
     updateRouteScrollSnapshot,
@@ -3162,6 +3143,7 @@ function SessionPageContent({
                           transcriptDisplayObjects={
                             session?.transcriptDisplayObjects
                           }
+                          messageHydration={messageHydration}
                           provider={effectiveProvider}
                           isProcessing={
                             sessionActivityUi.showProcessingIndicator

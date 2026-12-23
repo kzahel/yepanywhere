@@ -136,6 +136,36 @@ export function getFirstVisibleRenderAnchor(
   return null;
 }
 
+const PROSE_ROW_TYPES = new Set(["text", "user_prompt"]);
+
+/**
+ * The row to hold still while missing bodies arrive around it. Rows between
+ * two visible ones can grow, so only one of those can stay. That is the first
+ * visible prose, which is what can be read while tool rows are still loading;
+ * then the first row that is not itself about to be replaced.
+ */
+export function findReadingAnchor(
+  messageList: HTMLDivElement,
+  scrollContainer: HTMLElement,
+): VisibleRenderAnchor | null {
+  const viewport = scrollContainer.getBoundingClientRect();
+  let complete: VisibleRenderAnchor | null = null;
+  let first: VisibleRenderAnchor | null = null;
+  for (const row of messageList.querySelectorAll<HTMLElement>(
+    "[data-render-id]",
+  )) {
+    const id = getRowRenderId(row);
+    const rect = row.getBoundingClientRect();
+    if (!id || rect.bottom <= viewport.top) continue;
+    if (rect.top >= viewport.bottom) break;
+    const anchor = { id, topOffset: rect.top - viewport.top };
+    if (PROSE_ROW_TYPES.has(row.dataset.renderType ?? "")) return anchor;
+    first ??= anchor;
+    if (!row.querySelector("[data-absent-body]")) complete ??= anchor;
+  }
+  return complete ?? first;
+}
+
 function findNearestTimestampedRenderRow(
   messageList: HTMLDivElement,
   timestampMs: number | undefined,

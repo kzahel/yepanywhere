@@ -29,6 +29,7 @@ import type {
   ExplorationParent,
   ExplorationProjection,
 } from "../../lib/sessionDetail/explorationProjection";
+import { absentBodyIds } from "../../lib/sessionDetail/trimmedRows";
 import { makeDisplayPath } from "../../lib/text";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import { MessageAge } from "../MessageAge";
@@ -42,6 +43,11 @@ import type { RenderContext } from "../renderers/types";
 import { SessionFilePathLink } from "../SessionFilePathLink";
 import { getToolSummary } from "../tools/summaries";
 import { ButtonBase } from "../ui/Button";
+import {
+  AbsentBodiesFailure,
+  AbsentBodiesLoading,
+  AbsentBodyRow,
+} from "./AbsentBodyRow";
 import { ToolCallRow } from "./ToolCallRow";
 
 const exploredStatusClasses: Readonly<Record<string, string | undefined>> = {
@@ -104,6 +110,8 @@ function renderEntrySummary(
     (kind === "read" || kind === "search") &&
     isComplete &&
     displayKind === "rich" &&
+    // An interactive summary opens the content, which is not here yet.
+    absentBodyIds(item).length === 0 &&
     toolRegistry.hasInteractiveSummary(item.toolName)
   ) {
     const summary = toolRegistry.renderInteractiveSummary(
@@ -192,6 +200,10 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
     () => collectExploredImages(projection.parents),
     [projection.parents],
   );
+  const absentIds = useMemo(
+    () => projection.parents.flatMap((parent) => absentBodyIds(parent.item)),
+    [projection.parents],
+  );
   const bodyId = `${accessibilityId}-body`;
   const intrinsicHeight = estimateExplorationGroupHeightPx({
     detailRowCount: rawParents.length,
@@ -268,6 +280,7 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
             >
               {countLabel}
             </span>
+            {expanded && <AbsentBodiesLoading messageIds={absentIds} />}
             <span
               className={rowsStyles.expandChevron}
               data-expand-chevron
@@ -276,6 +289,7 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
               {expanded ? "▾" : "▸"}
             </span>
           </ButtonBase>
+          {expanded && <AbsentBodiesFailure messageIds={absentIds} inGroup />}
           {expanded && (
             <div
               className={styles.exploredGroupBody}
@@ -370,14 +384,18 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
                         data-explored-parent-raw
                         id={rawDetailsId}
                       >
-                        <ToolCallRow
-                          id={parent.item.id}
-                          toolName={parent.item.toolName}
-                          toolInput={parent.item.toolInput}
-                          toolResult={parent.item.toolResult}
-                          status={parent.item.status}
-                          sessionProvider={sessionProvider}
-                        />
+                        {absentBodyIds(parent.item).length > 0 ? (
+                          <AbsentBodyRow item={parent.item} />
+                        ) : (
+                          <ToolCallRow
+                            id={parent.item.id}
+                            toolName={parent.item.toolName}
+                            toolInput={parent.item.toolInput}
+                            toolResult={parent.item.toolResult}
+                            status={parent.item.status}
+                            sessionProvider={sessionProvider}
+                          />
+                        )}
                       </div>
                     )}
                   </div>

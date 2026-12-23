@@ -68,6 +68,7 @@ import { useI18n } from "../i18n";
 import { MessageFollowButton } from "./MessageFollowButton";
 import { createRememberedDisclosureStateRegistry } from "../contexts/RememberedDisclosureStateContext";
 import { SessionMediaGalleryProvider } from "../contexts/SessionMediaGalleryContext";
+import { TrimmedRowsProvider } from "../contexts/TrimmedRowsContext";
 import { QuoteReplyProvider } from "../contexts/QuoteReplyContext";
 import type {
   ComposerDraftSignal,
@@ -119,10 +120,12 @@ import {
 } from "../lib/sessionViewerController";
 import {
   findFallbackRenderAnchorRow,
+  findReadingAnchor,
   findRenderRow,
   getFirstVisibleRenderAnchor,
   restoreScrollToAnchorRow,
 } from "../lib/scrollAnchors";
+import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
 import {
   buildComposerTailDisplayRows,
   type ComposerTailLanePosition,
@@ -170,14 +173,16 @@ import type {
 import { AttachmentChip } from "./AttachmentChip";
 import { useSessionViewerSessionId } from "./SessionManagedViewer";
 import { BtwAsideTranscript } from "./BtwAsidePane";
-import { ExploredToolGroup } from "./blocks/ExploredToolGroup";
 import { MessageAge } from "./MessageAge";
 import { ProcessingIndicator } from "./ProcessingIndicator";
 import type { BangCommandHandlers } from "./BangCommandDisplayObject";
 import { RenderItemComponent } from "./RenderItemComponent";
 import { useWorkflowTags } from "../hooks/useWorkflowTags";
 import { useWorkflowSchemaFiles } from "../hooks/useWorkflowSchemaFiles";
-import { AssistantTurnImageGallery } from "./TurnImageGallery";
+import {
+  AssistantTimelineEntry,
+  UserTimelineEntry,
+} from "./TranscriptTimelineEntries";
 import {
   UserTurnNavigator,
   type UserTurnNavAnchor,
@@ -603,6 +608,8 @@ function getDeferredMessageStatus({
 interface Props {
   messages: Message[];
   transcriptDisplayObjects?: readonly TranscriptDisplayObject[];
+  /** Fetches the bodies that trimmed loading left out of `messages`. */
+  messageHydration?: MessageHydration;
   provider?: string;
   isStreaming?: boolean;
   isProcessing?: boolean;
@@ -1080,244 +1087,10 @@ function QueuedMessageActions({
   );
 }
 
-type UserTimelineDisplayRow = Extract<
-  TimelineEntryDisplayRow,
-  { kind: "user" }
->;
-type AssistantTimelineDisplayRow = Extract<
-  TimelineEntryDisplayRow,
-  { kind: "assistant" }
->;
-
-interface UserTimelineEntryProps {
-  row: UserTimelineDisplayRow;
-  isStreaming: boolean;
-  sessionProvider?: string;
-  latestCorrectablePromptId?: string;
-  latestCorrectablePromptContent?: string;
-  onCorrectLatestUserMessage?: (messageId: string, content: string) => void;
-  onCancelUnconfirmedUserMessage?: (tempId: string) => void;
-  onTrimBeforeUserMessage?: (messageId: string) => void;
-  onForkBeforeUserMessage?: (messageId: string) => void;
-  onForkAfterUserMessage?: (messageId: string) => void;
-  onForkAfterSummaryUserMessage?: (messageId: string) => void;
-  canForkBeforePrompt: (messageId: string) => boolean;
-  forkAfterUserMessageDisabled: boolean;
-  noopToggleThinkingExpanded: () => void;
-  promptActionsDisabled: boolean;
-}
-
-const UserTimelineEntry = memo(function UserTimelineEntry({
-  row,
-  isStreaming,
-  sessionProvider,
-  latestCorrectablePromptId,
-  latestCorrectablePromptContent,
-  onCorrectLatestUserMessage,
-  onCancelUnconfirmedUserMessage,
-  onTrimBeforeUserMessage,
-  onForkBeforeUserMessage,
-  onForkAfterUserMessage,
-  onForkAfterSummaryUserMessage,
-  canForkBeforePrompt,
-  forkAfterUserMessageDisabled,
-  noopToggleThinkingExpanded,
-  promptActionsDisabled,
-}: UserTimelineEntryProps) {
-  const { item } = row;
-  return (
-    <RenderItemComponent
-      item={item}
-      isStreaming={isStreaming}
-      thinkingExpanded={false}
-      toggleThinkingExpanded={noopToggleThinkingExpanded}
-      sessionProvider={sessionProvider}
-      onCorrectUserPrompt={
-        row.isLatestCorrectable &&
-        latestCorrectablePromptId &&
-        latestCorrectablePromptContent !== undefined
-          ? () =>
-              onCorrectLatestUserMessage?.(
-                latestCorrectablePromptId,
-                latestCorrectablePromptContent,
-              )
-          : undefined
-      }
-      onCancelUnconfirmedUserPrompt={onCancelUnconfirmedUserMessage}
-      onTrimBeforeUserPrompt={
-        onTrimBeforeUserMessage &&
-        row.allowsPromptActions &&
-        !promptActionsDisabled
-          ? () => onTrimBeforeUserMessage(item.id)
-          : undefined
-      }
-      onForkBeforeUserPrompt={
-        onForkBeforeUserMessage &&
-        row.allowsPromptActions &&
-        !promptActionsDisabled &&
-        canForkBeforePrompt(item.id)
-          ? () => onForkBeforeUserMessage(item.id)
-          : undefined
-      }
-      onForkAfterUserPrompt={
-        onForkAfterUserMessage &&
-        row.allowsPromptActions &&
-        !promptActionsDisabled
-          ? () => onForkAfterUserMessage(item.id)
-          : undefined
-      }
-      onForkAfterSummaryUserPrompt={
-        onForkAfterSummaryUserMessage &&
-        row.allowsPromptActions &&
-        !promptActionsDisabled
-          ? () => onForkAfterSummaryUserMessage(item.id)
-          : undefined
-      }
-      forkAfterUserPromptDisabled={forkAfterUserMessageDisabled}
-      staleNowMs={row.staleNowMs}
-    />
-  );
-});
-
-interface AssistantTimelineEntryProps {
-  row: AssistantTimelineDisplayRow;
-  isStreaming: boolean;
-  sessionProvider?: string;
-  getThinkingItemExpanded: (item: RenderItem) => boolean;
-  toggleThinkingItemExpanded: (item: RenderItem) => void;
-  noopToggleThinkingExpanded: () => void;
-  onTrimBeforeUserMessage?: (messageId: string) => void;
-  onForkBeforeUserMessage?: (messageId: string) => void;
-  onForkAfterUserMessage?: (messageId: string) => void;
-  onForkAfterSummaryUserMessage?: (messageId: string) => void;
-  canForkBeforePrompt: (messageId: string) => boolean;
-  forkAfterUserMessageDisabled: boolean;
-  handleQuoteTextBlock: (anchor: CommentAnchor) => void;
-  alwaysShowQuoteCircles: boolean;
-  paragraphQuoteCirclesEnabled: boolean;
-  onToggleConversationActivity: (itemId: string) => void;
-  widerConversationActivityPreviews: boolean;
-  collapsedConversationThinkingPreviewSlots: ReadonlySet<ConversationThinkingPreviewSlot>;
-  onToggleConversationThinkingPreview: (
-    slot: ConversationThinkingPreviewSlot,
-  ) => void;
-  onDismissConversationThinkingPreview: (
-    slot: ConversationThinkingPreviewSlot,
-  ) => void;
-  promptActionDisabledIds: ReadonlySet<string>;
-}
-
-const AssistantTimelineEntry = memo(function AssistantTimelineEntry({
-  row,
-  isStreaming,
-  sessionProvider,
-  getThinkingItemExpanded,
-  toggleThinkingItemExpanded,
-  noopToggleThinkingExpanded,
-  onTrimBeforeUserMessage,
-  onForkBeforeUserMessage,
-  onForkAfterUserMessage,
-  onForkAfterSummaryUserMessage,
-  canForkBeforePrompt,
-  forkAfterUserMessageDisabled,
-  handleQuoteTextBlock,
-  alwaysShowQuoteCircles,
-  paragraphQuoteCirclesEnabled,
-  onToggleConversationActivity,
-  widerConversationActivityPreviews,
-  collapsedConversationThinkingPreviewSlots,
-  onToggleConversationThinkingPreview,
-  onDismissConversationThinkingPreview,
-  promptActionDisabledIds,
-}: AssistantTimelineEntryProps) {
-  return (
-    <AssistantTurnImageGallery items={row.group.items}>
-      {row.rows.map((assistantRow) => {
-        if (assistantRow.kind === "explored") {
-          return (
-            <ExploredToolGroup
-              key={assistantRow.id}
-              id={assistantRow.id}
-              projection={assistantRow.projection}
-              sessionProvider={sessionProvider}
-              staleNowMs={assistantRow.staleNowMs}
-            />
-          );
-        }
-
-        const { item } = assistantRow;
-        return (
-          <RenderItemComponent
-            key={item.id}
-            item={item}
-            isStreaming={isStreaming}
-            thinkingExpanded={getThinkingItemExpanded(item)}
-            toggleThinkingExpanded={
-              assistantRow.allowsThinkingToggle
-                ? () => toggleThinkingItemExpanded(item)
-                : noopToggleThinkingExpanded
-            }
-            sessionProvider={sessionProvider}
-            onTrimBeforeUserPrompt={
-              onTrimBeforeUserMessage &&
-              assistantRow.allowsPromptActions &&
-              !promptActionDisabledIds.has(item.id)
-                ? () => onTrimBeforeUserMessage(item.id)
-                : undefined
-            }
-            onForkBeforeUserPrompt={
-              onForkBeforeUserMessage &&
-              assistantRow.allowsPromptActions &&
-              !promptActionDisabledIds.has(item.id) &&
-              canForkBeforePrompt(item.id)
-                ? () => onForkBeforeUserMessage(item.id)
-                : undefined
-            }
-            onForkAfterUserPrompt={
-              onForkAfterUserMessage &&
-              assistantRow.allowsPromptActions &&
-              !promptActionDisabledIds.has(item.id)
-                ? () => onForkAfterUserMessage(item.id)
-                : undefined
-            }
-            onForkAfterSummaryUserPrompt={
-              onForkAfterSummaryUserMessage &&
-              assistantRow.allowsPromptActions &&
-              !promptActionDisabledIds.has(item.id)
-                ? () => onForkAfterSummaryUserMessage(item.id)
-                : undefined
-            }
-            forkAfterUserPromptDisabled={forkAfterUserMessageDisabled}
-            onQuoteTextBlock={
-              assistantRow.allowsTextQuote ? handleQuoteTextBlock : undefined
-            }
-            alwaysShowQuoteCircle={alwaysShowQuoteCircles}
-            paragraphQuoteCirclesEnabled={paragraphQuoteCirclesEnabled}
-            staleNowMs={assistantRow.staleNowMs}
-            thinkingDurationMs={assistantRow.thinkingDurationMs}
-            onToggleConversationActivity={onToggleConversationActivity}
-            widerConversationActivityPreviews={
-              widerConversationActivityPreviews
-            }
-            collapsedConversationThinkingPreviewSlots={
-              collapsedConversationThinkingPreviewSlots
-            }
-            onToggleConversationThinkingPreview={
-              onToggleConversationThinkingPreview
-            }
-            onDismissConversationThinkingPreview={
-              onDismissConversationThinkingPreview
-            }
-          />
-        );
-      })}
-    </AssistantTurnImageGallery>
-  );
-});
-
 export const MessageList = memo(function MessageList({
   messages,
   transcriptDisplayObjects = EMPTY_TRANSCRIPT_DISPLAY_OBJECTS,
+  messageHydration,
   provider,
   isStreaming = false,
   isProcessing = false,
@@ -3105,6 +2878,38 @@ export const MessageList = memo(function MessageList({
     [scrollToBottom],
   );
 
+  // Late bodies must not move what is being read. Following the tail and a
+  // pending restore already decide the position. A held disclosure does too,
+  // but has to apply in the commit: rows that shrink can leave the browser
+  // clamped to the bottom, which would read as the reader returning to follow.
+  const captureReadingPosition = useCallback(() => {
+    const messageList = containerRef.current;
+    const scrollContainer = messageList?.parentElement;
+    if (
+      !messageList ||
+      !scrollContainer ||
+      shouldAutoScrollRef.current ||
+      pendingInitialScrollRestoreRef.current ||
+      heightChangeRestoreFramesRef.current.size > 0
+    ) {
+      return null;
+    }
+    if (disclosureHeightChangeRestoreRef.current)
+      return disclosureHeightChangeRestoreRef.current;
+    const anchor = findReadingAnchor(messageList, scrollContainer);
+    if (!anchor) return null;
+    return () => {
+      const row = findRenderRow(messageList, anchor.id);
+      if (!row) return;
+      isProgrammaticScrollRef.current = true;
+      restoreScrollToAnchorRow(scrollContainer, row, anchor.topOffset);
+      lastHeightRef.current = scrollContainer.scrollHeight;
+      requestAnimationFrame(() => {
+        isProgrammaticScrollRef.current = false;
+      });
+    };
+  }, []);
+
   useEffect(
     () =>
       subscribeConversationViewPreference(() => {
@@ -4707,7 +4512,7 @@ export const MessageList = memo(function MessageList({
         onClick={handleFollowClick}
       />
     ) : null;
-  return createElement(
+  const transcript = createElement(
     SessionMediaGalleryProvider,
     {
       registry: rememberedDisclosureStateRegistry,
@@ -5502,5 +5307,15 @@ export const MessageList = memo(function MessageList({
         </div>
       </QuoteReplyProvider>
     </SessionRewindProvider>,
+  );
+  return (
+    <TrimmedRowsProvider
+      items={displayRenderItems}
+      hydration={messageHydration}
+      paused={inert}
+      captureReadingPosition={captureReadingPosition}
+    >
+      {transcript}
+    </TrimmedRowsProvider>
   );
 });
