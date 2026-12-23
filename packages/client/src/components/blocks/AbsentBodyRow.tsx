@@ -139,6 +139,30 @@ export function AbsentBodiesLoading({
   );
 }
 
+/** Retry can go away on its own; focus then returns to its disclosure. */
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    const disclosure = button
+      ?.closest("[data-absent-bodies-status]")
+      ?.parentElement?.querySelector("button");
+    return () => {
+      if (document.activeElement !== button) return;
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return;
+        disclosure?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  return (
+    <Button ref={ref} size="small" onClick={onRetry}>
+      {t("conversationBodiesRetry")}
+    </Button>
+  );
+}
+
 /**
  * The failure of such a disclosure, with Retry. Render it after the control
  * that opens the disclosure, which takes focus when Retry goes away.
@@ -156,20 +180,7 @@ export function AbsentBodiesFailure({
       data-absent-bodies-status="error"
     >
       {t("conversationBodiesFailed")}
-      {retry && (
-        <Button
-          size="small"
-          onClick={(event) => {
-            event.currentTarget
-              .closest("[data-absent-bodies-status]")
-              ?.parentElement?.querySelector("button")
-              ?.focus({ preventScroll: true });
-            retry();
-          }}
-        >
-          {t("conversationBodiesRetry")}
-        </Button>
-      )}
+      {retry && <RetryButton onRetry={retry} />}
     </div>
   );
 }

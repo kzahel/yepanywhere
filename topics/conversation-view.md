@@ -443,8 +443,9 @@ expanding a loaded turn is instant. A parked session requests nothing.
 - **Keyboard and assistive technology.** One polite status region announces
   loading, loaded and failed, once for the whole view. Focus stays on the summary
   through expansion, on a row through its retry and into its complete form, and
-  moves to the summary when its Retry button goes away. On touch screens a
-  pending row has one height in every state, large enough to tap.
+  moves to the owning summary or group whenever its focused Retry button goes
+  away, whether it was pressed or not. On touch screens a pending row has one
+  height in every state, large enough to tap.
 
 In-session search looks only at text that has arrived, so it cannot find a word
 inside a trimmed body in the loaded window. Older pages read for search are

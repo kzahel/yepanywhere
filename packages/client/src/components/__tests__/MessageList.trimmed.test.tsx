@@ -421,6 +421,20 @@ describe("MessageList with trimmed messages", () => {
     expect(view.row("mixed-use-0").textContent).toContain("Signed and whole.");
   });
 
+  it("returns focus to the summary when Retry goes away by itself", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed();
+    await click(view.pill());
+    await view.fail(0);
+    view.status()!.querySelector<HTMLElement>("button")!.focus();
+
+    const [late] = trimWindow([toolCall("late", 9), toolResult("late", 9)]);
+    await view.append(late!);
+    await view.settle();
+    expect(view.status()?.textContent).toBe("conversationBodyLoading");
+    expect(document.activeElement).toBe(view.pill());
+  });
+
   it("adds nothing for complete messages", async () => {
     setConversationViewPreference(true);
     const view = render(
