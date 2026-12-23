@@ -17,7 +17,12 @@ import { gitDiffReportsBinary } from "../git/binaryDiff.js";
 import { skippedBinaryGitDiffResult } from "../git/diffPreviewGuards.js";
 import { buildGitDiffResultFromBytes } from "../git/diffResult.js";
 import { buildGitFileChanges } from "../git/fileChanges.js";
-import { GIT_DECODE_PATHS_ARGS, runGit, runGitBytes } from "../git/gitExec.js";
+import {
+  GIT_DECODE_PATHS_ARGS,
+  GIT_NO_EXTERNAL_DIFF_ARGS,
+  runGit,
+  runGitBytes,
+} from "../git/gitExec.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { resolveProjectPath } from "./projectParam.js";
@@ -409,14 +414,25 @@ async function getCommitDetail(
   sha: string,
 ): Promise<GitCommitDetail> {
   const [meta, nameStatus, numstat] = await Promise.all([
-    runGit(cwd, ["show", "-s", `--format=${COMMIT_DETAIL_FORMAT}`, sha], {
-      maxBuffer: BROWSE_MAX_BUFFER,
-    }),
+    runGit(
+      cwd,
+      [
+        "show",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
+        "-s",
+        `--format=${COMMIT_DETAIL_FORMAT}`,
+        sha,
+      ],
+      {
+        maxBuffer: BROWSE_MAX_BUFFER,
+      },
+    ),
     runGit(
       cwd,
       [
         ...GIT_DECODE_PATHS_ARGS,
         "diff-tree",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
         "--no-commit-id",
         "--name-status",
         "-z",
@@ -432,6 +448,7 @@ async function getCommitDetail(
       [
         ...GIT_DECODE_PATHS_ARGS,
         "diff-tree",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
         "--no-commit-id",
         "--numstat",
         "-z",
@@ -496,9 +513,13 @@ async function getCommitFileVersions(
 /** `git show <rev>:<path>`, resolving to "" when the object is absent. */
 async function showAt(cwd: string, spec: string): Promise<Uint8Array> {
   try {
-    const { stdout } = await runGitBytes(cwd, ["show", spec], {
-      maxBuffer: BROWSE_MAX_BUFFER,
-    });
+    const { stdout } = await runGitBytes(
+      cwd,
+      ["show", ...GIT_NO_EXTERNAL_DIFF_ARGS, spec],
+      {
+        maxBuffer: BROWSE_MAX_BUFFER,
+      },
+    );
     return stdout;
   } catch {
     return Buffer.alloc(0);
@@ -553,6 +574,7 @@ async function searchCommitDelta(
     cwd,
     [
       "log",
+      ...GIT_NO_EXTERNAL_DIFF_ARGS,
       `-G${query}`,
       "--regexp-ignore-case",
       "-n",
@@ -608,7 +630,7 @@ async function showCommitSearchRecords(
     [
       ...GIT_DECODE_PATHS_ARGS,
       "show",
-      "--no-ext-diff",
+      ...GIT_NO_EXTERNAL_DIFF_ARGS,
       "--no-color",
       "--no-renames",
       "--unified=0",

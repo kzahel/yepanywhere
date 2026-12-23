@@ -1,4 +1,8 @@
-import { GIT_DECODE_PATHS_ARGS, runGit } from "./gitExec.js";
+import {
+  GIT_DECODE_PATHS_ARGS,
+  GIT_NO_EXTERNAL_DIFF_ARGS,
+  runGit,
+} from "./gitExec.js";
 
 /**
  * Ask Git whether the exact selected projection is binary.
@@ -19,6 +23,7 @@ export async function gitDiffReportsBinary(
   const { stdout } = await runGit(cwd, [
     ...GIT_DECODE_PATHS_ARGS,
     subcommand,
+    ...GIT_NO_EXTERNAL_DIFF_ARGS,
     "--numstat",
     "-z",
     ...rest,

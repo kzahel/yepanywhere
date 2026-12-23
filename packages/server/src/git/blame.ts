@@ -5,7 +5,11 @@ import { highlightFile } from "../highlighting/index.js";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { getGitAuthorIdentity, getGitAuthorPalette } from "./authorPalette.js";
-import { GIT_DECODE_PATHS_ARGS, runGit } from "./gitExec.js";
+import {
+  GIT_DECODE_PATHS_ARGS,
+  GIT_NO_EXTERNAL_DIFF_ARGS,
+  runGit,
+} from "./gitExec.js";
 import { readHeadSha } from "./headSha.js";
 
 /**
@@ -86,6 +90,7 @@ export async function getBlame(
   const args = [
     ...GIT_DECODE_PATHS_ARGS,
     "blame",
+    ...GIT_NO_EXTERNAL_DIFF_ARGS,
     "--porcelain",
     ...(rev ? [rev] : []),
     "--",

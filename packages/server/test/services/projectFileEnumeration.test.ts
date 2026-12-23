@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
+import { buildGitArgs } from "../../src/git/gitExec.js";
 import { enumerateProjectFiles } from "../../src/services/projectFileEnumeration.js";
 
 const spawn = vi.hoisted(() => vi.fn());
@@ -44,7 +45,7 @@ it("kills enumeration immediately at the consumer limit and waits for child clos
   await task;
   expect(spawn).toHaveBeenCalledWith(
     "git",
-    ["--no-optional-locks", "-C", "/project", "ls-files", "-z"],
+    buildGitArgs("/project", ["ls-files", "-z"]),
     expect.objectContaining({ stdio: ["ignore", "pipe", "pipe"] }),
   );
 });

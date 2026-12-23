@@ -9,11 +9,31 @@ const execFileAsync = promisify(execFile);
  */
 export const GIT_DECODE_PATHS_ARGS = ["-c", "core.quotePath=false"];
 
+/**
+ * Pass to `diff`, `diff-tree`, `show`, `log -G` and `blame` so viewing changes
+ * or history never runs the repository's `diff.external`,
+ * `diff.<driver>.command` or `diff.<driver>.textconv` programs.
+ */
+export const GIT_NO_EXTERNAL_DIFF_ARGS = ["--no-ext-diff", "--no-textconv"];
+
+/**
+ * A repository's own config must not make the server run programs: a
+ * sandboxed session can write `.git/config` and `.git/hooks`, and these
+ * commands run outside its sandbox. This includes the owner's Pull and Push,
+ * which therefore run no repository hooks.
+ */
+const GIT_HOST_SAFETY_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+];
+
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
 
-/** Add the process-wide Source Control invariant to arbitrary Git arguments. */
+/** Add the process-wide Git invariants to arbitrary Git arguments. */
 export function buildGitProcessArgs(args: readonly string[]): string[] {
-  return ["--no-optional-locks", ...args];
+  return ["--no-optional-locks", ...GIT_HOST_SAFETY_ARGS, ...args];
 }
 
 /** Build Git arguments scoped to one working tree without optional locks. */
@@ -22,8 +42,8 @@ export function buildGitArgs(cwd: string, args: readonly string[]): string[] {
 }
 
 /**
- * Run `git --no-optional-locks -C <cwd> <args>` and resolve its
- * `{ stdout, stderr }`. The shared git exec primitive disables opportunistic
+ * Run `git <args>` in `cwd` under the {@link buildGitProcessArgs} invariants
+ * and resolve its `{ stdout, stderr }`. The shared git exec primitive disables opportunistic
  * index refreshes and maintenance so observation never briefly locks a
  * project against concurrent user or agent Git work. Explicit mutations still
  * take their required locks. No shell — args are passed as an array, so there

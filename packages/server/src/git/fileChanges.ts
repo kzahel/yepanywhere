@@ -1,5 +1,9 @@
 import type { GitFileChange } from "@yep-anywhere/shared";
-import { GIT_DECODE_PATHS_ARGS, runGit } from "./gitExec.js";
+import {
+  GIT_DECODE_PATHS_ARGS,
+  GIT_NO_EXTERNAL_DIFF_ARGS,
+  runGit,
+} from "./gitExec.js";
 
 interface NameStatusEntry {
   status: string;
@@ -37,7 +41,12 @@ export async function readGitDiffFileChanges(
   revisions: readonly string[],
   options?: { maxBuffer?: number; paths?: readonly string[] },
 ): Promise<GitFileChange[]> {
-  const args = [...GIT_DECODE_PATHS_ARGS, "diff", "--no-ext-diff", "-M"];
+  const args = [
+    ...GIT_DECODE_PATHS_ARGS,
+    "diff",
+    ...GIT_NO_EXTERNAL_DIFF_ARGS,
+    "-M",
+  ];
   const pathspecs = options?.paths?.map((path) => `:(literal)${path}`) ?? [];
   const runOptions = options?.maxBuffer
     ? { maxBuffer: options.maxBuffer }

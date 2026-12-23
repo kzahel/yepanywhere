@@ -104,7 +104,7 @@ describe("Git execution", () => {
     vi.resetModules();
   });
 
-  it("disables optional locks for text and binary commands", async () => {
+  it("applies the process-wide invariants to text and binary commands", async () => {
     execFileMock.mockImplementation(
       (
         _command: string,
@@ -117,8 +117,15 @@ describe("Git execution", () => {
       "../../src/git/gitExec.js"
     );
 
-    expect(buildGitProcessArgs(["clone", "source", "destination"])).toEqual([
+    const invariants = [
       "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+    ];
+    expect(buildGitProcessArgs(["clone", "source", "destination"])).toEqual([
+      ...invariants,
       "clone",
       "source",
       "destination",
@@ -130,14 +137,14 @@ describe("Git execution", () => {
     expect(execFileMock).toHaveBeenNthCalledWith(
       1,
       "git",
-      ["--no-optional-locks", "-C", "/project", "status", "--porcelain=v2"],
+      [...invariants, "-C", "/project", "status", "--porcelain=v2"],
       expect.any(Object),
       expect.any(Function),
     );
     expect(execFileMock).toHaveBeenNthCalledWith(
       2,
       "git",
-      ["--no-optional-locks", "-C", "/project", "show", "HEAD:file"],
+      [...invariants, "-C", "/project", "show", "HEAD:file"],
       expect.any(Object),
       expect.any(Function),
     );

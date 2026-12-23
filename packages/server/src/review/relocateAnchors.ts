@@ -188,7 +188,15 @@ async function blameSha(
   try {
     const { stdout } = await runGit(
       projectPath,
-      ["blame", "-L", `${line},${line}`, "--porcelain", "--", path],
+      [
+        "blame",
+        "--no-textconv",
+        "-L",
+        `${line},${line}`,
+        "--porcelain",
+        "--",
+        path,
+      ],
       { timeout: 5000 },
     );
     const sha = stdout.split(/\s/u)[0] ?? "";

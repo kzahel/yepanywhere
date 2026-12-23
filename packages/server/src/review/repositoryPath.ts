@@ -43,6 +43,18 @@ export async function repositoryFilePathIfExists(
   projectPath: string,
   relativePath: string,
 ): Promise<string | null> {
+  const candidate = await repositoryPathIfExists(projectPath, relativePath);
+  if (candidate && !(await fs.stat(candidate)).isFile()) {
+    throw new HttpError(400, `Review source is not a file: ${relativePath}`);
+  }
+  return candidate;
+}
+
+/** The same boundary for any entry, such as a submodule's directory. */
+export async function repositoryPathIfExists(
+  projectPath: string,
+  relativePath: string,
+): Promise<string | null> {
   const safePath = repositoryRelativePath(relativePath);
   const root = await fs.realpath(projectPath);
   let candidate: string;
@@ -59,10 +71,6 @@ export async function repositoryFilePathIfExists(
     path.isAbsolute(fromRoot)
   ) {
     throw new HttpError(400, "Review source escapes the project root");
-  }
-  const stat = await fs.stat(candidate);
-  if (!stat.isFile()) {
-    throw new HttpError(400, `Review source is not a file: ${safePath}`);
   }
   return candidate;
 }

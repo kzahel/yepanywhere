@@ -463,6 +463,21 @@ Git runs in that directory with its own configuration, exactly as for a
 project checkout. A full Source Control view (history, Changes) for a
 checkout root outside any project remains possible future work.
 
+### Repository confinement
+
+A working-tree diff names files by repository-relative path. For every
+principal, a `path` or `origPath` that is absolute or climbs out of the
+repository answers 400, and so does a file whose real location, after links, is
+outside it. A link to a file inside the repository diffs normally.
+
+YA runs Git outside any sandbox, while a sandboxed session may write its
+project's `.git/config` and `.git/hooks`. YA's Git commands therefore run no
+repository hooks and no `core.fsmonitor` program, and views of changes, history
+and blame run no external diff or textconv program. This includes the owner's
+Pull and Push: a pre-push check does not run there, and Git LFS, whose upload is
+a pre-push hook, needs a push from a terminal. The programs still reachable are
+[recorded as a gap](../gaps/git-reads-run-repository-configured-programs.md).
+
 ### Optional live project worktree ownership
 
 Live monitoring is an experimental server-wide Source Control option with a
