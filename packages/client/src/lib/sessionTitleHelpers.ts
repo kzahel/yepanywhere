@@ -28,7 +28,7 @@ export function resolveSessionPageTitle({
   const sessionTitle = getSessionDisplayTitle(session);
   const headerAutoTitle =
     !session?.customTitle && session?.fullTitle
-      ? sanitizeSessionTitle(session.fullTitle).slice(0, 600).trimEnd()
+      ? sanitizeSessionTitle(session.fullTitle).slice(0, 600).trimEnd() || null
       : null;
   const displayTitle =
     localCustomTitle ??
