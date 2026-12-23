@@ -34,6 +34,38 @@ function toolResult(toolUseId: string): SDKMessage {
 }
 
 describe("ClaudeSteerBackgroundController", () => {
+  it("uses the now lane only while no tool call could be cancelled", () => {
+    const controller = new ClaudeSteerBackgroundController({
+      settings: { allowRegex: ".*", denyRegex: "" },
+      backgroundTask: async () => true,
+    });
+    const priority = () =>
+      prepareClaudeInput(
+        controller.withoutToolCancellation({
+          text: "also consider this",
+          uuid: "steer-1",
+          metadata: { deliveryIntent: "steer", steerNow: true },
+        }),
+      ).priority;
+    expect(priority()).toBe("now");
+    controller.observe(
+      assistantTools([
+        { id: "running", name: "Bash", input: { command: "sleep 30" } },
+        { id: "waiting", name: "Edit", input: {} },
+      ]),
+    );
+    expect(priority()).toBe("next");
+    controller.observe(toolResult("running"));
+    expect(priority()).toBe("next");
+    controller.observe(toolResult("waiting"));
+    expect(priority()).toBe("now");
+    controller.observe(
+      assistantTools([{ id: "lost", name: "Bash", input: { command: "x" } }]),
+    );
+    controller.observe({ type: "result" } as SDKMessage);
+    expect(priority()).toBe("now");
+  });
+
   it.each([true, false])(
     "backgrounds the running Bash once Claude's queue sends a steer (now: %s)",
     async (steerNow) => {

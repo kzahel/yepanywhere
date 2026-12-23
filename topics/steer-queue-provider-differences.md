@@ -366,11 +366,15 @@ each steer to set its priority, while the wait for the steer to reach the SDK
 compared objects. It now matches by uuid. Probes through YA's Claude provider
 (SDK 0.3.354, steers sent 5 and 15 seconds into a Bash call that had started)
 backgrounded the command within about two seconds in the `now` lane, answered,
-and let the command finish. A `now` steer that arrives before Claude has started
-the command cancels that call instead: the result reads "Command aborted before
-execution", nothing has run, and Claude is told so. The SDK alone does this,
-without the background request. An ordinary `next` steer
-waited and then backgrounded it.
+and let the command finish. Sent alone, the SDK's `now` lane also
+rejects every tool call that has not started, including one waiting behind a
+running command: Claude reads "Command aborted before execution" or "The user
+doesn't want to take this action right now. STOP what you are doing". YA
+therefore uses `now` only while no main-turn tool call is outstanding, where it
+cuts the reply short. Otherwise the steer goes as `next` with the same
+backgrounding, which was as prompt in the probes and cancelled nothing
+(maintainer direction 2026-12-23: steering must not interrupt Claude's
+commands).
 
 The server setting `claudeSteerBackgroundBash` owns the concurrency policy for
 new Claude processes. Both expressions match the whole raw

@@ -77,6 +77,8 @@ function messageContent(message: SDKMessage) {
  * its synthetic tool_result will later confirm the same transition.
  */
 export class ClaudeSteerBackgroundController {
+  /** Main-turn tool calls of any kind that have no result yet. */
+  private readonly unsettledTools = new Set<string>();
   private readonly foregroundBash = new Map<string, ForegroundBash>();
   private readonly backgroundInFlight = new Map<string, Promise<void>>();
   private readonly matchesCommand: (command: string) => boolean;
@@ -97,6 +99,10 @@ export class ClaudeSteerBackgroundController {
 
   observe(message: SDKMessage): void {
     if (message.parent_tool_use_id) return;
+    if (message.type === "result") {
+      this.unsettledTools.clear();
+      return;
+    }
 
     if (message.type === "assistant") {
       for (const block of messageContent(message)) {
@@ -105,6 +111,8 @@ export class ClaudeSteerBackgroundController {
             ? (block.input as Record<string, unknown>)
             : null;
         const command = input?.command;
+        if (block.type === "tool_use" && typeof block.id === "string")
+          this.unsettledTools.add(block.id);
         if (
           block.type === "tool_use" &&
           block.name === "Bash" &&
@@ -126,10 +134,23 @@ export class ClaudeSteerBackgroundController {
           block.type === "tool_result" &&
           typeof block.tool_use_id === "string"
         ) {
+          this.unsettledTools.delete(block.tool_use_id);
           this.foregroundBash.delete(block.tool_use_id);
         }
       }
     }
+  }
+
+  /**
+   * Claude's `now` lane rejects every tool call that has not started, telling
+   * Claude the user declined it. Keep `now` for cutting a reply short; while
+   * tool calls are outstanding, `next` plus backgrounding is as prompt and
+   * cancels nothing.
+   */
+  withoutToolCancellation(steer: UserMessage): UserMessage {
+    if (!steer.metadata?.steerNow || this.unsettledTools.size === 0)
+      return steer;
+    return { ...steer, metadata: { ...steer.metadata, steerNow: undefined } };
   }
 
   /** Backgrounds eligible calls once a steer has reached the SDK. */

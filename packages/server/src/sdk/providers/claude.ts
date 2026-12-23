@@ -1995,7 +1995,7 @@ export class ClaudeProvider implements AgentProvider {
           message,
           abortController.signal,
         );
-        queue.push(message);
+        queue.push(steerBackgroundController.withoutToolCancellation(message));
         void steerBackgroundController
           .backgroundAfter(yielded)
           .catch((error) => {
