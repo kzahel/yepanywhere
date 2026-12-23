@@ -79,10 +79,15 @@ copyFileSync(
   join(serverTargetDir, "highlighting/highlight-worker.mjs"),
 );
 
-copyFileSync(
-  join(serverSourceDir, "storage/provider-sqlite-worker.mjs"),
-  join(serverTargetDir, "storage/provider-sqlite-worker.mjs"),
-);
+for (const name of [
+  "provider-sqlite-worker.mjs",
+  "codex-thread-index-seed.mjs",
+]) {
+  copyFileSync(
+    join(serverSourceDir, "storage", name),
+    join(serverTargetDir, "storage", name),
+  );
+}
 
 for (const name of ["rendez-activity.mjs", "rendez-protocol.mjs"]) {
   copyFileSync(

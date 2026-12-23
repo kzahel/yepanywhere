@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   rm,
@@ -9,11 +11,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
   filterCodexConfigToml,
   prepareCodexBootHome,
 } from "../../../src/sdk/providers/codex-boot-home.js";
+import { closeProviderSqliteWorker } from "../../../src/storage/provider-sqlite-worker-host.js";
+import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 
 const scratch = await mkdtemp(join(tmpdir(), "ya-codex-boot-home-"));
 afterAll(() => rm(scratch, { recursive: true }));
@@ -95,6 +99,111 @@ describe("Codex boot homes", () => {
     expect(
       await readFile(join(home, "sessions", "rollout.jsonl"), "utf8"),
     ).toBe("{}");
+  });
+});
+
+describe("Codex boot home thread index", () => {
+  afterEach(closeProviderSqliteWorker);
+
+  const SCHEMA = `PRAGMA journal_mode = WAL;
+    CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+    CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY);
+    CREATE TABLE backfill_state (id INTEGER PRIMARY KEY, status TEXT NOT NULL,
+      last_watermark TEXT, last_success_at INTEGER, updated_at INTEGER NOT NULL);
+    CREATE TABLE remote_control_enrollments (server_id TEXT);`;
+
+  function writeIndex(
+    home: string,
+    status: string,
+    titles: [string, string][],
+  ) {
+    const db = openSqliteOrThrow(join(home, "state_5.sqlite"));
+    db.exec(SCHEMA);
+    db.cached("INSERT INTO backfill_state VALUES (1, ?, NULL, NULL, 1)").run(
+      status,
+    );
+    for (const row of titles)
+      db.cached("INSERT INTO threads VALUES (?, ?)").run(...row);
+    db.exec("INSERT INTO remote_control_enrollments VALUES ('private')");
+    // Left open: the operator's own Codex usually holds uncheckpointed rows.
+    return db;
+  }
+
+  function readIndex(home: string) {
+    const db = openSqliteOrThrow(join(home, "state_5.sqlite"));
+    try {
+      return {
+        status: db
+          .cached("SELECT status FROM backfill_state")
+          .get<{ status: string }>()?.status,
+        threads: db
+          .cached("SELECT id, title FROM threads ORDER BY id")
+          .all<{ id: string; title: string }>()
+          .map((row) => [row.id, row.title]),
+        enrollments: db.cached("SELECT * FROM remote_control_enrollments").all()
+          .length,
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  const launch = (operator: string, homeRoot: string) =>
+    prepareCodexBootHome(
+      { source: { text: "" }, apiClient: "c", homeRoot },
+      operator,
+    );
+
+  it("starts new homes with the finished index and no private rows, even when launched together", async () => {
+    const operator = await operatorHome("index-new");
+    const db = writeIndex(operator, "complete", [["a", "A"]]);
+    const homeRoot = join(scratch, "index-new", "boot-homes");
+    const [home] = await Promise.all([
+      launch(operator, homeRoot),
+      launch(operator, homeRoot),
+    ]);
+    db.close();
+    expect(readIndex(home)).toEqual({
+      status: "complete",
+      threads: [["a", "A"]],
+      enrollments: 0,
+    });
+    expect(
+      (await readdir(home)).filter((name) => name.startsWith(".thread-index")),
+    ).toEqual([]);
+  });
+
+  it("finishes an interrupted index in place, keeping its rows", async () => {
+    const operator = await operatorHome("index-interrupted");
+    const homeRoot = join(scratch, "index-interrupted", "boot-homes");
+    const home = await launch(operator, homeRoot);
+    const own = writeIndex(home, "running", [["a", "own"]]);
+    const db = writeIndex(operator, "complete", [
+      ["a", "operator"],
+      ["b", "B"],
+    ]);
+    await launch(operator, homeRoot);
+    db.close();
+    own.close();
+    expect(readIndex(home)).toEqual({
+      status: "complete",
+      threads: [
+        ["a", "own"],
+        ["b", "B"],
+      ],
+      enrollments: 1,
+    });
+  });
+
+  it("leaves indexing to Codex when the operator's index is unfinished or unreadable", async () => {
+    const operator = await operatorHome("index-unusable");
+    const homeRoot = join(scratch, "index-unusable", "boot-homes");
+    writeIndex(operator, "running", [["a", "A"]]).close();
+    const home = await launch(operator, homeRoot);
+    expect(existsSync(join(home, "state_5.sqlite"))).toBe(false);
+    await writeFile(join(operator, "state_6.sqlite"), "not a database");
+    expect(await launch(operator, homeRoot)).toBe(home);
+    expect(existsSync(join(home, "state_6.sqlite"))).toBe(false);
   });
 });
 

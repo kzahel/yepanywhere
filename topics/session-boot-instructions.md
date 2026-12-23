@@ -138,12 +138,36 @@ At every launch YA refreshes the home's carried entries, then starts Codex:
 | `sessions/` | Symlink to the operator's rollout directory |
 | `AGENTS.md`, `hooks.json` | Never created |
 | `skills/` | Never created by YA; Codex installs its own built-in skills there |
+| `state_*.sqlite` | Codex's thread index, [seeded](#codex-thread-index) when missing or unfinished |
 | History, logs, memories, caches | Private to the home, created by Codex |
 
 Rollouts land in the operator's own `sessions/`, so a boot session's native
 storage scope, transcript readers, resume and fork checks are those of any
 other Codex session. A link whose place holds a real directory fails the
 launch instead of being replaced, since that directory may hold rollouts.
+
+### Codex thread index
+
+Before a new home answers `initialize`, Codex indexes every rollout under
+`sessions/` into `state_<n>.sqlite`. That link reaches the operator's whole
+rollout tree, so the work can outlast YA's launch deadline: over 90 seconds
+for 1,950 rollouts (13 GB) on Codex 0.180.0. The launch then ended as
+`launch_uncertain` and left the index unfinished for the next one.
+
+The operator's own finished index already describes those rollouts, so at each
+launch YA checks the home's index and, unless it is finished:
+
+- With no index, YA installs a snapshot of the operator's. The snapshot keeps
+  the thread, spawn-edge and migration tables and drops every other row, so
+  remote-control enrollments, read receipts and the like stay private.
+- With an unfinished index, YA adds the missing threads in place and marks it
+  finished. Rows the home already has win. The file is never replaced, because
+  another Codex process may have it open.
+
+The copy runs on the provider SQLite worker, off the server's event loop. If
+the operator has no finished index, or seeding fails (logged as a warning),
+Codex builds the index itself as before and a large tree can still exceed the
+deadline.
 
 ## Carried configuration
 

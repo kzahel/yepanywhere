@@ -123,7 +123,16 @@ type AntigravityErrorRequest = { scope: string; conversationId: string } & (
     }
 );
 
+/** Copies the operator's finished Codex thread index into a YA boot home. */
+export interface ProviderSqliteCodexSeedThreadIndexRequest {
+  op: "codex.seedThreadIndex";
+  operatorHome: string;
+  home: string;
+  snapshotPath: string;
+}
+
 export type ProviderSqliteRequest =
+  | ProviderSqliteCodexSeedThreadIndexRequest
   | AntigravityTrackerRequest
   | AntigravityErrorRequest
   | ProviderSqliteQueryRequest

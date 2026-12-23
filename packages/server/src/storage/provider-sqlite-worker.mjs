@@ -1,5 +1,5 @@
 /**
- * Dedicated worker thread for read-only provider-owned SQLite databases
+ * Dedicated worker thread for reading provider-owned SQLite databases
  * (Antigravity summaries and conversation databases, Codex `state_5.sqlite` /
  * `thread_history_1.sqlite`, OpenCode `opencode.db`).
  *
@@ -9,6 +9,8 @@
  * network filesystem locks and scans off the server's main event loop while
  * preserving synchronous single-snapshot and scope-verification invariants
  * inside each request.
+ *
+ * The one write is `codex.seedThreadIndex`, into a boot home YA made.
  *
  * Plain JavaScript using only Node/Bun built-ins so it runs unchanged from
  * `src/` under Vitest/tsx and from `dist/` under Node, Bun, and Desktop
@@ -21,6 +23,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
+import { seedCodexThreadIndex } from "./codex-thread-index-seed.mjs";
 
 const MAX_OPEN_HANDLES = 16;
 const MAX_STATEMENTS_PER_HANDLE = 32;
@@ -63,6 +66,25 @@ function loadReadOnlyDriver() {
     cachedDriver = undefined;
   }
   return cachedDriver;
+}
+
+function openWritable(filePath) {
+  if (process.versions.bun) {
+    const { Database } = requireBuiltin("bun:sqlite");
+    return new Database(filePath, {
+      create: false,
+      strict: true,
+      readwrite: true,
+    });
+  }
+  const { DatabaseSync } = requireBuiltin("node:sqlite");
+  return new DatabaseSync(filePath);
+}
+
+function handleCodexSeedThreadIndex(req) {
+  const openReadOnly = loadReadOnlyDriver();
+  if (!openReadOnly) throw new Error("SQLite is unavailable");
+  return seedCodexThreadIndex(req, { openReadOnly, openWritable });
 }
 
 /** LRU map of physical path -> cached read-only handle + statement cache. */
@@ -1269,6 +1291,8 @@ function handleRequest(req) {
       return runSingleQuery(req);
     case "batchQuery":
       return runBatchQuery(req);
+    case "codex.seedThreadIndex":
+      return handleCodexSeedThreadIndex(req);
     case "antigravity.errorRanges":
     case "antigravity.latestError":
       return readAntigravityErrors(req);
