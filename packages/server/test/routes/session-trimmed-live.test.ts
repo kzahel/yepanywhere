@@ -1,5 +1,8 @@
 import { toUrlProjectId } from "@yep-anywhere/shared";
-import { expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import { PRINCIPAL_VARIABLE } from "../../src/auth/principal.js";
+import { BoundedAdmission } from "../../src/lib/boundedAdmission.js";
 import {
   createSessionsRoutes,
   type SessionsDeps,
@@ -59,6 +62,7 @@ function liveHistory() {
 function routesFor(
   history: object[],
   getSession: ISessionReader["getSession"],
+  deps: Partial<SessionsDeps> = {},
 ) {
   const process = {
     id: "proc-1",
@@ -103,6 +107,7 @@ function routesFor(
         },
       ],
     } as unknown as SessionsDeps["sessionMetadataService"],
+    ...deps,
   });
 }
 
@@ -206,5 +211,113 @@ it("hydrates live messages from the transcript once the provider saved it", asyn
   expect(await response.json()).toEqual({
     messages: durable.filter((row) => row.uuid === "saved-use"),
     missingIds: ["saved-result"],
+  });
+});
+
+describe("hydration admission", () => {
+  /** Routes whose provider reads wait, for viewers named by a header. */
+  function held() {
+    const gate = Promise.withResolvers<void>();
+    const readers = new AbortController();
+    const getSession = vi.fn(async () => {
+      await gate.promise;
+      return null;
+    });
+    // Resolving the session's project can itself read provider history.
+    const resolve = vi.fn(async (id: string) => ({
+      id,
+      path: "/tmp/ya-trimmed-live",
+      name: "live",
+      sessionDir: "/tmp/ya-trimmed-live/none",
+      provider: "claude",
+    }));
+    const app = new Hono<{ Variables: Record<string, unknown> }>();
+    app.use("*", async (c, next) => {
+      c.set(PRINCIPAL_VARIABLE, {
+        kind: "limited",
+        username: c.req.header("Viewer"),
+      });
+      await next();
+    });
+    app.route(
+      "/",
+      routesFor(liveHistory(), getSession, {
+        signal: readers.signal,
+        scanner: {
+          getOrCreateProject: resolve,
+        } as unknown as SessionsDeps["scanner"],
+      }),
+    );
+    const ask = async (viewer: string, signal?: AbortSignal) =>
+      (
+        await app.request(
+          `/projects/${toUrlProjectId("/tmp/ya-trimmed-live")}/sessions/sess-1/messages/hydrate`,
+          {
+            method: "POST",
+            headers: { Viewer: viewer },
+            body: JSON.stringify({ messageIds: ["saved-use"] }),
+            signal,
+          },
+        )
+      ).status;
+    return { gate, readers, getSession, resolve, ask };
+  }
+  const nine = (ask: () => Promise<number>) =>
+    Array.from({ length: 9 }, () => ask());
+
+  it("keeps places for other viewers and refuses before reading anything", async () => {
+    const { gate, getSession, resolve, ask } = held();
+    const first = nine(() => ask("ann"));
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    expect(await ask("ann")).toBe(429);
+    const second = nine(() => ask("ben"));
+    await new Promise(setImmediate);
+    expect(await ask("cat")).toBe(429);
+    // Only the two that hold a slot resolved a project.
+    expect(resolve).toHaveBeenCalledTimes(2);
+    gate.resolve();
+    expect(new Set(await Promise.all([...first, ...second]))).toEqual(
+      new Set([200]),
+    );
+    expect(await ask("ann")).toBe(200);
+  });
+
+  it("ends queued requests when the server closes its readers", async () => {
+    const { gate, readers, getSession, resolve, ask } = held();
+    const running = [ask("ann"), ask("ann")];
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    const queued = [ask("ann"), ask("ben")];
+    await new Promise(setImmediate);
+    readers.abort();
+    // Both the queued ones, now, and the running ones once their read ends.
+    expect(await Promise.all(queued)).toEqual([503, 503]);
+    gate.resolve();
+    expect(await Promise.all(running)).toEqual([503, 503]);
+    expect(await ask("ann")).toBe(503);
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing for a client that leaves as its turn comes", async () => {
+    const { gate, resolve, ask } = held();
+    gate.resolve();
+    const leaving = new AbortController();
+    const acquire = BoundedAdmission.prototype.acquire;
+    const handoff = vi
+      .spyOn(BoundedAdmission.prototype, "acquire")
+      .mockImplementationOnce(async function (this: BoundedAdmission, ...args) {
+        const slot = await acquire.apply(this, args);
+        leaving.abort();
+        return slot;
+      });
+    try {
+      expect(await ask("ann", leaving.signal)).toBe(499);
+      expect(resolve).not.toHaveBeenCalled();
+      // It gave its slot and its place back.
+      expect(await Promise.all(nine(() => ask("ann")))).toEqual(
+        Array.from({ length: 9 }, () => 200),
+      );
+    } finally {
+      handoff.mockRestore();
+    }
   });
 });

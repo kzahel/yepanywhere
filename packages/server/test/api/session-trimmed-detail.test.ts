@@ -8,10 +8,16 @@ import { applyRecentProjectPathLinks } from "../../../client/src/lib/recentProje
 import { conversationViews } from "../../../client/test/utils/conversationBodyTrimParity.js";
 import type { AppResult } from "../../src/app.js";
 import { highlightWorker } from "../../src/highlighting/highlight-worker-host.js";
+import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
+import {
+  drainServerRequests,
+  fenceServerWritesForRestart,
+} from "../../src/server-restart-control.js";
 import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import { getProjectPathIndex } from "../../src/projects/projectPathIndex.js";
 import { HYDRATION_BUDGET } from "../../src/routes/session-hydration-routes.js";
+import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import type { Message } from "../../src/supervisor/types.js";
@@ -568,6 +574,132 @@ describe("trimmed session detail requests", () => {
       },
     );
 
+    it("searches an older page only within the rows that are left", async () => {
+      await open("claude");
+      const [newest, older] = await pages("");
+      const [recent, old] = ["bash-4-use", "bash-1-use"];
+      expect(named(older!.messages, [old!])).toHaveLength(1);
+      HYDRATION_BUDGET.rows = newest!.messages.length + 1;
+      expect(await hydrate([recent!, old!])).toEqual({
+        messages: named(newest!.messages, [recent!]),
+        missingIds: [old],
+        searchLimitReached: true,
+      });
+    });
+
+    it("does not call a message gone when Pi branches between two reads", async () => {
+      await open("pi");
+      const trimmed = (await pages("&view=conversation"))
+        .toReversed()
+        .flatMap((page) => page.messages);
+      const wanted = "pi-tool-result-bash-0";
+      const getSession = PiSessionReader.prototype.getSession;
+      const branch = JSON.stringify({
+        type: "message",
+        id: "again",
+        parentId: "bash-1-result",
+        timestamp: "2026-12-01T01:00:00.000Z",
+        message: { role: "user", content: "Try that again" },
+      });
+      const read = vi
+        .spyOn(PiSessionReader.prototype, "getSession")
+        .mockImplementationOnce(async function (
+          this: PiSessionReader,
+          ...args
+        ) {
+          const loaded = await getSession.apply(this, args);
+          await appendFile(
+            join(
+              stores.pi,
+              "--project--",
+              `session_${TRIM_FIXTURE_IDS.pi}.jsonl`,
+            ),
+            `${branch}\n`,
+          );
+          return loaded;
+        });
+      const client = clientHydration(trimmed);
+      expect(await client.hydration.hydrate([wanted])).toBe(false);
+      expect(await client.requests.mock.results[0]!.value).toEqual({
+        messages: [],
+        missingIds: [wanted],
+        searchLimitReached: true,
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.requests).toHaveBeenCalledTimes(1);
+      expect(client.reloads).toHaveBeenCalledTimes(1);
+      const left = (await detail("?fullHistory=1")).messages;
+      expect(await hydrate([wanted])).toEqual({
+        messages: named(left, [wanted]),
+        missingIds: [],
+      });
+      expect(named(left, [wanted])).toHaveLength(1);
+    });
+
+    it("captures and renders nothing more once its client has left", async () => {
+      await open("claude");
+      const started = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const store = ToolResultMediaStore.prototype;
+      const original = store.capture;
+      const capture = vi
+        .spyOn(store, "capture")
+        .mockImplementation(async function (
+          this: ToolResultMediaStore,
+          ...args
+        ) {
+          started.resolve();
+          await gate.promise;
+          return original.apply(this, args);
+        });
+      const highlight = vi.spyOn(highlightWorker, "highlight");
+      const leaving = new AbortController();
+      let settled = false;
+      const response = Promise.resolve(
+        post(
+          { messageIds: ["image-3-result", "image-4-result", "edit-4-use"] },
+          leaving.signal,
+        ),
+      ).finally(() => {
+        settled = true;
+      });
+      await started.promise;
+      leaving.abort();
+      await new Promise(setImmediate);
+      // The slot stays taken until the capture under way has ended.
+      expect(settled).toBe(false);
+      gate.resolve();
+      expect((await response).status).toBe(499);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(highlight).not.toHaveBeenCalled();
+    });
+
+    it("does not hold up a safe restart", async () => {
+      await open("claude");
+      const getSession = ClaudeSessionReader.prototype.getSession;
+      const gate = Promise.withResolvers<void>();
+      const read = vi
+        .spyOn(ClaudeSessionReader.prototype, "getSession")
+        .mockImplementation(async function (
+          this: ClaudeSessionReader,
+          ...args
+        ) {
+          await gate.promise;
+          return getSession.apply(this, args);
+        });
+      const response = hydrate(["edit-4-use"]);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      const release = fenceServerWritesForRestart();
+      try {
+        expect(release).toBeTypeOf("function");
+        expect(await drainServerRequests()).toBe(true);
+      } finally {
+        release?.();
+        gate.resolve();
+      }
+      expect((await response).messages).toHaveLength(1);
+    });
+
     it("searches for two requests at a time and refuses a long queue", async () => {
       await open("claude");
       const trimmed = (await detail("?view=conversation")).messages;
@@ -591,7 +723,7 @@ describe("trimmed session detail requests", () => {
       const quitting = new AbortController();
       const waiting = [
         ask(quitting.signal),
-        ...Array.from({ length: 15 }, () => ask()),
+        ...Array.from({ length: 6 }, () => ask()),
       ];
       await vi.waitFor(async () => expect((await ask()).status).toBe(429));
 
@@ -614,12 +746,12 @@ describe("trimmed session detail requests", () => {
       expect(answered.map((response) => response.status)).toEqual(
         answered.map(() => 200),
       );
-      expect(read).toHaveBeenCalledTimes(18);
+      expect(read).toHaveBeenCalledTimes(9);
       expect(highlight.mock.calls.length).toBeLessThanOrEqual(
         answered.length * 2,
       );
       expect((await ask(AbortSignal.abort())).status).toBe(499);
-      expect(read).toHaveBeenCalledTimes(18);
+      expect(read).toHaveBeenCalledTimes(9);
     });
   });
 

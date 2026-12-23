@@ -53,6 +53,8 @@ export interface SessionDetailProjectionContext {
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>;
   augmentDelayMs?: number;
+  /** Aborted when named messages are no longer wanted; the work then throws. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -109,6 +111,7 @@ async function augmentForReader(
   const { trimmed } = source;
   const pathIndex = await tryClaimProjectPathIndex(context.projectPath);
   try {
+    context.signal?.throwIfAborted();
     const visible = trimmed
       ? withoutHiddenBlocks(messages, trimmed.hiddenBlocks)
       : messages;
@@ -197,6 +200,7 @@ async function projectNamedMessages(
     source === "durable" ? mediaMaterializer(context) : undefined;
   const picked: Message[] = [];
   for (const [index, message] of page.entries()) {
+    context.signal?.throwIfAborted();
     if (selected.has(index)) {
       picked.push((await materializer?.materializeMessage(message)) ?? message);
       continue;
@@ -204,6 +208,7 @@ async function projectNamedMessages(
     const calls = materializer && callsOnly(message);
     if (calls) await materializer.materializeMessage(calls);
   }
+  context.signal?.throwIfAborted();
   const detached = detachSessionMessageProjection(picked);
   projectDeliveredTurnSenders(detached, context.turnSenders);
   if (source === "durable" && isClaudeSdkProviderName(context.provider))

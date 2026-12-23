@@ -61,6 +61,10 @@ export function admitServerRequest(
   return releaseWrite;
 }
 
+/** A POST only because it names many messages; it reads as session detail does. */
+const MESSAGE_HYDRATION =
+  /^\/api\/projects\/[^/]+\/sessions\/[^/]+\/messages\/hydrate$/;
+
 export const serverAdmissionMiddleware: import("hono").MiddlewareHandler =
   async (c, next) => {
     // The safe-restart controller may wait for admitted writes, so its own
@@ -68,6 +72,7 @@ export const serverAdmissionMiddleware: import("hono").MiddlewareHandler =
     const mutating =
       c.req.path !== "/api/dev/safe-restart" &&
       c.req.path !== "/api/speech/backends/restart" &&
+      !(c.req.method === "POST" && MESSAGE_HYDRATION.test(c.req.path)) &&
       !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
     const release = admitServerRequest(mutating);
     if (!release) return c.json({ error: "Server is restarting" }, 503);

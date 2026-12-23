@@ -426,20 +426,24 @@ source or none. The request does not describe the reader's window.
 The route reads the same bounded pages session detail serves, newest first,
 until it has every message. The work is bounded:
 
-- **Per server,** two requests search at a time and 16 wait in order. Another is
-  refused with `429` and does no work.
-- **Per request,** the search ends after 32 pages or 50,000 rows, or before
-  copying a page that takes the named messages past 32 Mi characters. The newest
-  page is always searched, whatever its size.
+- **Per server,** two requests search at a time and 16 wait in order. One user
+  holds at most 9 of those places, so others can still queue. Another request is
+  refused with `429` before any provider read, project lookup included.
+- **Per request,** the search ends after 32 pages, before searching a page that
+  passes 50,000 rows, or before copying one that takes the named messages past
+  32 Mi characters. The rows of the newest page are always searched.
 - A request whose client has left gives up its place in the queue. Once started,
-  it stops before the next page is read, copied or rendered (`499`).
+  it stops before the next page is read, the next image captured, or anything is
+  copied or rendered (`499`). It keeps its slot until work under way has ended.
+- To a safe restart it is a read: it does not hold the restart up. Closing the
+  server's readers ends queued and running requests (`503`).
 
 | Answer | Meaning | What the client does |
 | --- | --- | --- |
 | `200`, `missingIds` empty | every message is complete | fills them |
 | `200` with `missingIds` | the whole history was searched; those messages are gone, for instance after a rewind outside YA | reloads the window complete, once |
-| `200` with `missingIds` and `searchLimitReached: true` | the search stopped early; those messages may still exist | the same reload; asking again would stop at the same place |
-| `429`, or `503` while the server restarts | nothing was read | marks the group failed and offers retry; no reload and no automatic retry |
+| `200` with `missingIds` and `searchLimitReached: true` | the search stopped at a limit, or a branch change between two reads removed its place in the history; those messages may still exist | the same single reload |
+| `429`, or `503` while the server restarts | no answer | marks the group failed and offers retry; no reload and no automatic retry |
 | `404`, `405`, `501` | no such session or route | reloads the window complete, once |
 
 The reload cannot repeat by itself: a complete window has nothing to hydrate.
