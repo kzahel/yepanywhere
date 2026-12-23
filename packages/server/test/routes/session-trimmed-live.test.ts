@@ -2,6 +2,8 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { PRINCIPAL_VARIABLE } from "../../src/auth/principal.js";
+import { augmentTextBlocks } from "../../src/augments/markdown-augments.js";
+import { computeWriteAugment } from "../../src/augments/write-augments.js";
 import { BoundedAdmission } from "../../src/lib/boundedAdmission.js";
 import {
   createSessionsRoutes,
@@ -12,6 +14,9 @@ import type {
   LoadedSession,
 } from "../../src/sessions/types.js";
 import type { Message } from "../../src/supervisor/types.js";
+
+vi.mock("../../src/augments/markdown-augments.js", { spy: true });
+vi.mock("../../src/augments/write-augments.js", { spy: true });
 
 const body = (tag: string) => `${`${tag} output line\n`.repeat(80)}`;
 
@@ -235,14 +240,18 @@ describe("hydration admission", () => {
         } as unknown as SessionsDeps["scanner"],
       }),
     );
-    const ask = async (viewer: string, signal?: AbortSignal) =>
+    const ask = async (
+      viewer: string,
+      signal?: AbortSignal,
+      messageIds = ["saved-use"],
+    ) =>
       (
         await app.request(
           `/projects/${toUrlProjectId("/tmp/ya-trimmed-live")}/sessions/sess-1/messages/hydrate`,
           {
             method: "POST",
             headers: { Viewer: viewer },
-            body: JSON.stringify({ messageIds: ["saved-use"] }),
+            body: JSON.stringify({ messageIds }),
             signal,
           },
         )
@@ -282,6 +291,31 @@ describe("hydration admission", () => {
     expect(await Promise.all(running)).toEqual([503, 503]);
     expect(await ask("ann")).toBe(503);
     expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not answer as complete what readers closed while rendering", async () => {
+    const { gate, readers, ask } = held();
+    gate.resolve();
+    const rendering = Promise.withResolvers<null>();
+    vi.mocked(augmentTextBlocks).mockClear();
+    vi.mocked(computeWriteAugment).mockImplementationOnce(() => {
+      readers.abort();
+      return rendering.promise;
+    });
+    let status: number | undefined;
+    // The reply could stop at once, but the write is still being rendered.
+    const answer = ask("ann", undefined, ["saved-use", "reply"]).then(
+      (value) => {
+        status = value;
+      },
+    );
+    await vi.waitFor(() => expect(readers.signal.aborted).toBe(true));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+    expect(status).toBeUndefined();
+    rendering.resolve(null);
+    await answer;
+    expect(status).toBe(503);
+    expect(augmentTextBlocks).not.toHaveBeenCalled();
   });
 
   it("does nothing for a client that leaves as its turn comes", async () => {

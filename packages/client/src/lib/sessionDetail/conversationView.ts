@@ -397,6 +397,14 @@ export function projectConversationView(
       hiddenItems,
       group.items,
     );
+    let foldedTrimmedMessages: ConversationActivityItem["foldedTrimmedMessages"];
+    const sourceMessages = hiddenItems.flatMap((item) => {
+      if (item.type === "tool_call" && item.foldedTrimmedMessages) {
+        foldedTrimmedMessages ??= [];
+        foldedTrimmedMessages.push(...item.foldedTrimmedMessages);
+      }
+      return item.sourceMessages;
+    });
     const summary: ConversationActivityItem = {
       type: "conversation_activity",
       id: summaryId,
@@ -425,7 +433,8 @@ export function projectConversationView(
       tooltipActivities: getRecentActivities(hiddenItems, null),
       startedAtMs,
       endedAtMs: isActive ? nowMs : endedAtMs,
-      sourceMessages: hiddenItems.flatMap((item) => item.sourceMessages),
+      sourceMessages,
+      ...(foldedTrimmedMessages && { foldedTrimmedMessages }),
     };
 
     return [

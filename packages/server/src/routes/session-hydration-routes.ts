@@ -198,12 +198,14 @@ export function registerSessionHydrationRoute(
       identityLookup,
     );
     const missing = new Set(messageIds);
-    const answer = (messages: Message[], searchLimitReached = false) =>
-      c.json({
+    const answer = (messages: Message[], searchLimitReached = false) => {
+      signal.throwIfAborted();
+      return c.json({
         messages,
         missingIds: messageIds.filter((id) => missing.has(id)),
         ...(searchLimitReached ? { searchLimitReached } : {}),
       });
+    };
     // Session detail shows a created session without a transcript as empty.
     if (
       identityLookup.kind === "stored" &&
@@ -353,6 +355,7 @@ export function registerSessionHydrationRoute(
       sessionId,
       projectId,
     );
+    signal.throwIfAborted();
     return canonicalProjectId
       ? redirectTo(canonicalProjectId)
       : c.json({ error: "Session not found" }, 404);

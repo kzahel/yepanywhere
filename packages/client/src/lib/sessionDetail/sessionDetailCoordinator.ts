@@ -250,14 +250,23 @@ export class SessionDetailCoordinator {
       pendingFullReload: () => this.fullReload,
       readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
       mayRequest: () => detailView.mayHydrate(),
-      request: (messageIds, signal) =>
-        runtime.api.hydrateSessionMessages({
-          projectId: entryKey.projectId,
-          sessionId: entryKey.sessionId,
-          messageIds,
-          transport: runtime.transport,
-          signal,
-        }),
+      request: async (messageIds, signal) => {
+        try {
+          return await runtime.api.hydrateSessionMessages({
+            projectId: entryKey.projectId,
+            sessionId: entryKey.sessionId,
+            messageIds,
+            transport: runtime.transport,
+            signal,
+          });
+        } catch (error) {
+          // An older server refuses a read-only user every session POST before
+          // it looks for the route, so only its version tells a downgrade.
+          if ((error as { status?: unknown } | null)?.status === 403)
+            await detailView.refreshSupport();
+          throw error;
+        }
+      },
       apply: (messages) => {
         this.dispatch({ type: "hydrateTrimmedMessages", messages });
       },
@@ -267,6 +276,9 @@ export class SessionDetailCoordinator {
         this.startFullReload();
       },
     });
+    // A cached window is on screen before anything loads.
+    if (this.readSelected(selectSessionDetailMessages)?.some(isBodyTrimmed))
+      this.hydration.noteTrimmedRows();
     this.activeWindowTrimEnabled =
       typeof activeWindowTrim?.enabled === "function"
         ? activeWindowTrim.enabled
@@ -399,7 +411,11 @@ export class SessionDetailCoordinator {
   private completeLoadedBodies(loaded: readonly Message[]): void {
     if (!loaded.some(isBodyTrimmed)) return;
     this.trims = true;
-    if (this.detailView.needsFullBodies()) void this.hydration.hydrateLoaded();
+    this.hydration.noteTrimmedRows();
+    if (this.detailView.needsFullBodies())
+      void this.hydration.hydrateLoaded(() =>
+        this.detailView.needsFullBodies(),
+      );
   }
 
   beginInitialLoad(
@@ -555,6 +571,7 @@ export class SessionDetailCoordinator {
       this.window = new AbortController();
     }
     const unsubscribe = this.detailView.subscribe(() => {
+      if (!this.hydration.hasSeenTrimmedRows()) return;
       this.completeLoadedBodies(
         this.readSelected(selectSessionDetailMessages) ?? [],
       );

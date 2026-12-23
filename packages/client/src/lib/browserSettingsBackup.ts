@@ -48,6 +48,7 @@ export const NON_PORTABLE_BROWSER_SETTINGS_KEYS = [
   UI_KEYS.emulatorQuality,
   UI_KEYS.emulatorAdaptiveFps,
   UI_KEYS.attachmentUploadQuality,
+  UI_KEYS.trimmedConversationLoading,
   BROWSER_LOCAL_KEYS.speechMethod,
   BROWSER_LOCAL_KEYS.grokSpeechAudio,
   BROWSER_LOCAL_KEYS.parakeetSpeechModel,

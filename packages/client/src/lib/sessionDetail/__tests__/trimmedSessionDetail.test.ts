@@ -42,13 +42,9 @@ function advertise(...capabilities: string[]): void {
 }
 
 function setDeveloperFlag(enabled: boolean): void {
-  localStorage.setItem(
-    UI_KEYS.developerMode,
-    JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
-  );
-  window.dispatchEvent(
-    new StorageEvent("storage", { key: UI_KEYS.developerMode }),
-  );
+  const key = UI_KEYS.trimmedConversationLoading;
+  localStorage.setItem(key, String(enabled));
+  window.dispatchEvent(new StorageEvent("storage", { key }));
 }
 
 async function flush(): Promise<void> {
@@ -324,6 +320,46 @@ describe("an OpenCode call whose saved copy is read after its live one", () => {
   });
 });
 
+function manyCalls(count: number): Message[] {
+  const calls = Array.from({ length: count }, (_, index) => [
+    toolCall(`c${index}`, index),
+    toolResult(`c${index}`, index),
+  ]);
+  return [prompt("ask"), ...calls.flat()];
+}
+
+describe("noticing trimmed rows", () => {
+  it("stays off for complete windows and starts with the first trimmed row", async () => {
+    const server = new TrimmingServer(TURN);
+    const session = open(server);
+    const { hydration } = session.detail;
+    const noticed = vi.fn();
+    hydration.subscribe(noticed);
+    session.detail.applyIncrementalRefresh(
+      await session.detail.loadFullDetail(WINDOW),
+      {},
+    );
+    session.detail.applyStreamMessage(prompt("next", 9));
+    expect(hydration.hasSeenTrimmedRows()).toBe(false);
+    expect(noticed).not.toHaveBeenCalled();
+
+    session.detail.applyFullTailReconciliation({
+      ...server.window(WINDOW),
+      messages: trimWindow([...TURN, toolCall("c", 8), toolResult("c", 9)]),
+    });
+    expect(hydration.hasSeenTrimmedRows()).toBe(true);
+    expect(noticed).toHaveBeenCalled();
+  });
+
+  it("knows a cached window from its first render", async () => {
+    const session = open(new TrimmingServer(TURN));
+    await session.load();
+    const { entryKey, runtime } = session.detail;
+    const reopened = createSessionDetailCoordinator({ entryKey, runtime });
+    expect(reopened.hydration.hasSeenTrimmedRows()).toBe(true);
+  });
+});
+
 describe("hydration", () => {
   it("fills only the named group, in place, sharing concurrent requests", async () => {
     const server = new TrimmingServer(TURN);
@@ -334,15 +370,16 @@ describe("hydration", () => {
     const second = hydration.hydrate(["a-result", "b-use"]);
 
     await flush();
-    expect(server.hydrations.map((call) => call.ids)).toEqual([
-      ["a-use", "a-result"],
-      ["b-use"],
-    ]);
+    const requested = () => server.hydrations.map((call) => call.ids);
+    expect(requested()).toEqual([["a-use", "a-result"]]);
     expect(hydration.statusOf(["a-use"])).toBe("loading");
+    expect(hydration.statusOf(["b-use"])).toBe("loading");
     expect(hydration.statusOf(["b-result"])).toBe("idle");
 
-    server.hydrations[1]?.answer();
     server.hydrations[0]?.answer();
+    await flush();
+    expect(requested()).toEqual([["a-use", "a-result"], ["b-use"]]);
+    server.hydrations[1]?.answer();
     expect(await Promise.all([first, second])).toEqual([true, true]);
     expect(session.trimmed()).toEqual(["think", "b-result"]);
     expect(session.ids()).toEqual(TURN.map(getMessageId));
@@ -440,12 +477,68 @@ describe("hydration", () => {
     expect(hydration.statusOf(["a-use"])).toBe("idle");
   });
 
+  it("has one request under way, and a failure stays with its own turn", async () => {
+    const server = new TrimmingServer(manyCalls(12));
+    const session = open(server);
+    await session.load();
+    const { hydration } = session.detail;
+    const turns = Array.from({ length: 12 }, (_, index) =>
+      hydration.hydrate([`c${index}-use`, `c${index}-result`]),
+    );
+    for (let index = 0; index < 12; index += 1) {
+      await flush();
+      expect(server.hydrations).toHaveLength(index + 1);
+      if (index === 3) server.hydrations[index]?.fail(new Error("offline"));
+      else server.hydrations[index]?.answer();
+    }
+    expect(await Promise.all(turns)).toEqual(
+      turns.map((_, index) => index !== 3),
+    );
+    expect(session.trimmed()).toEqual(["c3-use", "c3-result"]);
+  });
+
+  it("sends a waiting batch only for what is still wanted at its turn", async () => {
+    const server = new TrimmingServer(manyCalls(601));
+    const session = open(server);
+    await session.load();
+    const { hydration } = session.detail;
+    let shown = true;
+    const all = hydration.hydrate(session.trimmed(), () => shown);
+    await flush();
+    const other = hydration.hydrate(["c600-use"]);
+    shown = false;
+    server.hydrations[0]?.answer();
+    await flush();
+    // One waiting batch is empty now, and the last keeps what another wants.
+    server.hydrations[1]?.answer();
+    expect(await all).toBe(false);
+    expect(await other).toBe(true);
+    expect(server.hydrations.map((call) => call.ids.length)).toEqual([500, 1]);
+    // What was given up is neither loading nor failed.
+    expect(hydration.statusOf(session.trimmed())).toBe("idle");
+
+    shown = true;
+    const again = hydration.hydrate(["c599-use"], () => shown);
+    await flush();
+    server.hydrations.at(-1)?.answer();
+    expect(await again).toBe(true);
+  });
+
+  it("stops completing the window when the view hides bodies again", async () => {
+    const server = new TrimmingServer(manyCalls(300));
+    const session = open(server);
+    await session.load();
+    setConversationViewPreference(false);
+    await flush();
+    setConversationViewPreference(true);
+    server.hydrations[0]?.answer();
+    await flush();
+    expect(server.hydrations).toHaveLength(1);
+    expect(session.trimmed()).toHaveLength(100);
+  });
+
   it("splits a long turn into batches the server accepts", async () => {
-    const calls = Array.from({ length: 601 }, (_, index) => [
-      toolCall(`c${index}`, index),
-      toolResult(`c${index}`, index),
-    ]).flat();
-    const server = new TrimmingServer([prompt("ask"), ...calls]);
+    const server = new TrimmingServer(manyCalls(601));
     const session = open(server);
     await session.load();
     const all = session.detail.hydration.hydrateLoaded();

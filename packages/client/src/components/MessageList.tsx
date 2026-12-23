@@ -5310,7 +5310,7 @@ export const MessageList = memo(function MessageList({
   );
   return (
     <TrimmedRowsProvider
-      items={displayRenderItems}
+      entries={progressiveTimelineEntries}
       hydration={messageHydration}
       paused={inert}
       captureReadingPosition={captureReadingPosition}

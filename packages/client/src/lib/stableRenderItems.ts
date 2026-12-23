@@ -1,7 +1,9 @@
 import type {
+  ConversationActivityItem,
   ConversationRecentActivity,
   ConversationThinkingPreview,
   RenderItem,
+  ToolCallItem,
 } from "@yep-anywhere/shared/transcript/items";
 import { readProjectPathLinkTargets } from "@yep-anywhere/shared/transcript/projectPathLinks";
 
@@ -26,6 +28,17 @@ function sameArrayItems<T>(
 
 function sameSourceMessages(previous: RenderItem, next: RenderItem): boolean {
   return sameArrayItems(previous.sourceMessages, next.sourceMessages);
+}
+
+type FoldingItem = ConversationActivityItem | ToolCallItem;
+
+/** Hydrating a folded call replaces its messages, not the row's own. */
+function sameFoldedMessages(previous: FoldingItem, next: FoldingItem): boolean {
+  return sameOptionalArrayItems(
+    previous.foldedTrimmedMessages,
+    next.foldedTrimmedMessages,
+    Object.is,
+  );
 }
 
 function sameOptionalArrayItems<T>(
@@ -131,6 +144,7 @@ export function canReuseRenderItem(
       return (
         next.type === "tool_call" &&
         previous.toolName === next.toolName &&
+        sameFoldedMessages(previous, next) &&
         previous.status === next.status &&
         sameProjectPathLinks(
           toolInputProjectPathLinks(previous.toolInput),
@@ -180,6 +194,7 @@ export function canReuseRenderItem(
         previous.activityCount === next.activityCount &&
         previous.active === next.active &&
         previous.expanded === next.expanded &&
+        sameFoldedMessages(previous, next) &&
         previous.hasFollowingConversationText ===
           next.hasFollowingConversationText &&
         sameOptionalArrayItems(

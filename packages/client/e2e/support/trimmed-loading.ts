@@ -10,8 +10,8 @@ export const ABSENT_BODIES =
 export async function setTrimmedLoading(page: Page, enabled: boolean) {
   await page.addInitScript((enabled) => {
     localStorage.setItem(
-      "yep-anywhere-developer-mode",
-      JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
+      "yep-anywhere-trimmed-conversation-loading",
+      String(enabled),
     );
   }, enabled);
 }

@@ -3,11 +3,15 @@ import { RevealedBodies } from "../revealedBodies";
 
 /** Hydration whose every answer the test decides. */
 class ManualHydration {
-  readonly calls: { ids: string[]; answer: (complete: boolean) => void }[] = [];
+  readonly calls: {
+    ids: string[];
+    wanted: () => string[];
+    answer: (complete: boolean) => void;
+  }[] = [];
   readonly failed = new Set<string>();
   readonly inFlight = new Set<string>();
 
-  hydrate = (ids: Iterable<string>) => {
+  hydrate = (ids: Iterable<string>, wants = (_id: string) => true) => {
     const requested = [...ids];
     if (requested.length === 0) return Promise.resolve(true);
     for (const id of requested) {
@@ -15,7 +19,11 @@ class ManualHydration {
       this.inFlight.add(id);
     }
     return new Promise<boolean>((resolve) => {
-      this.calls.push({ ids: requested, answer: resolve });
+      this.calls.push({
+        ids: requested,
+        wanted: () => requested.filter(wants),
+        answer: resolve,
+      });
     });
   };
 
@@ -116,6 +124,20 @@ describe("RevealedBodies", () => {
     await reveal();
     await hydration.settle(1);
     expect(bodies.phase()).toBe("idle");
+  });
+
+  it("wants a body only while it is revealed, and lets its newest request report", async () => {
+    const { hydration, bodies, reveal } = setup();
+    await reveal("a", "b");
+    await reveal("b");
+    expect(hydration.calls[0]?.wanted()).toEqual(["b"]);
+    await reveal("a", "b");
+    // The first request answers for "b" alone, although "a" is back.
+    expect(hydration.calls[0]?.wanted()).toEqual(["b"]);
+    expect(hydration.calls[1]?.wanted()).toEqual(["a"]);
+    await hydration.settle(0, ["a", "b"]);
+    expect(bodies.statusOf(["b"])).toBe("error");
+    expect(bodies.statusOf(["a"])).toBe("loading");
   });
 
   it("reports bodies that render before their request does", async () => {

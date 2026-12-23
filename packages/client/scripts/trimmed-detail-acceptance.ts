@@ -252,6 +252,8 @@ async function main(): Promise<void> {
   writeFileSync(marker, "");
 
   let server: YaServerProcess | undefined;
+  // A signal can arrive while a server starts, before there is one to stop.
+  let starting: Promise<YaServerProcess> | undefined;
   let browser: Browser | undefined;
   let cleaning: Promise<void> | undefined;
   const buildAbort = new AbortController();
@@ -261,13 +263,16 @@ async function main(): Promise<void> {
       buildAbort.abort();
       await clientBuild.catch(() => {});
       await browser?.close().catch(() => {});
+      server = (await starting?.catch(() => undefined)) ?? server;
       if (server) await disposeYaServerProcess(server);
       rmSync(root, { recursive: true, force: true });
     })());
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => {
       log(`stopping on ${signal}`);
-      void cleanup().finally(() => process.exit(1));
+      cleanup()
+        .catch((error: unknown) => log(`cleanup failed: ${String(error)}`))
+        .finally(() => process.exit(1));
     });
 
   const problems: string[] = [];
@@ -338,7 +343,7 @@ async function main(): Promise<void> {
     }
     const probeBuild = buildProbe();
     probeBuild.catch(() => {});
-    server = await startYaServerProcess({
+    starting = startYaServerProcess({
       label: "trimmed detail acceptance",
       standalone: {},
       profilePaths: paths,
@@ -350,10 +355,17 @@ async function main(): Promise<void> {
       },
       startupDeadline: Date.now() + 60_000,
     });
+    server = await starting;
     serverPids.push(server.process.pid!);
     const projectId = toUrlProjectId(projectPath);
     const api = new DetailApi(server.baseUrl, projectId);
-    browser = await chromium.launch({ chromiumSandbox: true });
+    browser = await chromium.launch({
+      chromiumSandbox: true,
+      // Playwright's own handlers exit before the server has been stopped.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
     const context = await browser.newContext();
     // Client modules read localStorage, which needs a document with an origin.
     await context.route("**/*", (route) =>
@@ -399,7 +411,8 @@ async function main(): Promise<void> {
     const samples = new Map<string, ServerSample[]>();
     const hydration = new Map<string, { newest: number[]; oldest: number[] }>();
     for (let round = 0; round < profile.rounds; round += 1) {
-      server = await restartYaServerProcess(server);
+      starting = restartYaServerProcess(server);
+      server = await starting;
       serverPids.push(server.process.pid!);
       log(`restart ${round + 1}`);
       for (const mode of ["full", "trimmed"] as const)

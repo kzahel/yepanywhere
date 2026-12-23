@@ -5,11 +5,12 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useSyncExternalStore,
 } from "react";
-import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
+import type {
+  ConversationActivityItem,
+  RenderItem,
+} from "@yep-anywhere/shared/transcript/items";
 import { useI18n } from "../i18n";
 import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
 import {
@@ -17,15 +18,33 @@ import {
   type RevealPhase,
   RevealedBodies,
 } from "../lib/sessionDetail/revealedBodies";
+import type { RenderTimelineEntry } from "../lib/sessionDetail/timeline";
 import {
   type AbsentBodies,
   NO_ABSENT_BODIES,
+  absentBodyIds,
   collectAbsentBodies,
 } from "../lib/sessionDetail/trimmedRows";
 import styles from "./TrimmedRowsContext.module.css";
 
-const TrimmedRowsContext = createContext<RevealedBodies | null>(null);
+interface TrimmedRows {
+  bodies: RevealedBodies | null;
+  /**
+   * Whether this view ever loaded a trimmed row. Before that, nothing may look
+   * through a turn or the transcript for them: both can be long, and they
+   * change with every stream update.
+   */
+  seen: boolean;
+}
+
+const TrimmedRowsContext = createContext<TrimmedRows>({
+  bodies: null,
+  seen: false,
+});
 const subscribeToNothing = () => () => {};
+const never = () => false;
+const NO_ITEMS: readonly RenderItem[] = [];
+const NO_IDS: readonly string[] = [];
 const idlePhase = (): RevealPhase => "idle";
 
 /** Status of a row's missing bodies, or null when none is missing. */
@@ -33,7 +52,7 @@ export function useAbsentBodies(messageIds: readonly string[]): {
   status: AbsentBodyStatus | null;
   retry?: () => void;
 } {
-  const bodies = useContext(TrimmedRowsContext);
+  const { bodies } = useContext(TrimmedRowsContext);
   const absent = messageIds.length > 0;
   const status = useSyncExternalStore(
     absent && bodies ? bodies.subscribe : subscribeToNothing,
@@ -46,11 +65,19 @@ export function useAbsentBodies(messageIds: readonly string[]): {
   return { status, retry: bodies?.retry };
 }
 
+/** The trimmed messages that an activity summary's turn still needs. */
+export function useAbsentTurnBodyIds(
+  item: ConversationActivityItem,
+): readonly string[] {
+  const { seen } = useContext(TrimmedRowsContext);
+  return useMemo(() => (seen ? absentBodyIds(item) : NO_IDS), [item, seen]);
+}
+
 interface PlaceKeeperProps {
   absent: AbsentBodies;
   items: readonly RenderItem[];
   phase: RevealPhase;
-  /** False until something trimmed was loaded: then nothing here applies. */
+  /** False until something trimmed was loaded: before that nothing applies. */
   active: boolean;
   captureReadingPosition: () => (() => void) | null;
   children: ReactNode;
@@ -120,19 +147,22 @@ class PlaceKeeper extends Component<PlaceKeeperProps> {
 }
 
 /**
- * Keeps the promise that no displayed row stays without its body: requests
+ * Keeps the promise that no revealed row stays without its body: requests
  * what is missing, tells rows how that is going, and holds the reading
  * position when bodies land. Without trimmed messages it renders nothing.
  */
 export function TrimmedRowsProvider({
-  items,
+  entries,
   hydration,
   paused = false,
   captureReadingPosition,
   children,
 }: {
-  /** The rows on screen, as projected for the current view. */
-  items: readonly RenderItem[];
+  /**
+   * The timeline as revealed so far: without turns that search filters out or
+   * that the first render has not reached yet.
+   */
+  entries: readonly RenderTimelineEntry[];
   hydration?: MessageHydration;
   /** A parked view neither requests nor remembers failures. */
   paused?: boolean;
@@ -141,9 +171,23 @@ export function TrimmedRowsProvider({
   children: ReactNode;
 }) {
   const { t } = useI18n();
+  const seen = useSyncExternalStore(
+    hydration?.subscribe ?? subscribeToNothing,
+    hydration?.hasSeenTrimmedRows ?? never,
+  );
   const bodies = useMemo(
     () => (hydration ? new RevealedBodies(hydration) : null),
     [hydration],
+  );
+  const context = useMemo(() => ({ bodies, seen }), [bodies, seen]);
+  const items = useMemo(
+    () =>
+      seen
+        ? entries.flatMap((entry) =>
+            entry.kind === "turn" ? entry.group.items : [],
+          )
+        : NO_ITEMS,
+    [entries, seen],
   );
   const absent = useMemo(() => collectAbsentBodies(items), [items]);
   useEffect(() => {
@@ -153,12 +197,6 @@ export function TrimmedRowsProvider({
     bodies?.subscribe ?? subscribeToNothing,
     bodies?.phase ?? idlePhase,
   );
-  // A live region has to exist before it changes, and to outlive the last
-  // trimmed row to say that the bodies arrived.
-  const hadTrimmed = useRef(false);
-  hadTrimmed.current ||= items.some((item) =>
-    item.sourceMessages.some(isBodyTrimmed),
-  );
   const announcement = {
     idle: "",
     loading: t("conversationBodiesAnnounceLoading"),
@@ -166,8 +204,10 @@ export function TrimmedRowsProvider({
     error: t("conversationBodiesAnnounceFailed"),
   }[phase];
   return (
-    <TrimmedRowsContext.Provider value={bodies}>
-      {hadTrimmed.current && (
+    <TrimmedRowsContext.Provider value={context}>
+      {/* A live region has to exist before it changes, and to outlive the last
+          trimmed row to say that the bodies arrived. */}
+      {seen && (
         <span
           className={styles.srOnly}
           role="status"
@@ -177,7 +217,7 @@ export function TrimmedRowsProvider({
         </span>
       )}
       <PlaceKeeper
-        active={hadTrimmed.current}
+        active={seen}
         absent={absent}
         items={items}
         phase={phase}

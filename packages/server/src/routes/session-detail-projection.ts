@@ -126,7 +126,7 @@ async function augmentForReader(
         },
         ...(trimmed?.citations ?? source.citations),
       },
-      { delayMs: source.delayMs },
+      { delayMs: source.delayMs, signal: context.signal },
     );
     if (trimmed) {
       keepPromptLinks(messages, visible);

@@ -7,7 +7,7 @@ import {
   getTrimmedConversationLoadingEnabled,
   subscribeDeveloperMode,
 } from "../../hooks/useDeveloperMode";
-import { ensureVersionInfo } from "../../hooks/useVersion";
+import { ensureVersionInfo, refreshVersionInfo } from "../../hooks/useVersion";
 import {
   getWorkflowTagsEnabled,
   subscribeWorkflowTagsEnabled,
@@ -31,6 +31,8 @@ export interface ConversationDetailView {
   needsFullBodies(): boolean;
   /** False only when this server is known not to offer hydration. */
   mayHydrate(): boolean;
+  /** Ask the server again whether it offers hydration. */
+  refreshSupport(): Promise<void>;
   /** Called when `needsFullBodies` may have changed. */
   subscribe(listener: () => void): () => void;
 }
@@ -40,6 +42,7 @@ export const FULL_DETAIL_VIEW: ConversationDetailView = {
   shouldTrim: () => false,
   needsFullBodies: () => false,
   mayHydrate: () => true,
+  refreshSupport: async () => {},
   subscribe: () => () => {},
 };
 
@@ -100,6 +103,7 @@ export function createConversationDetailView(
       const version = readVersionInfo(sourceKey);
       return !version || serverHasCapability(version, CAPABILITY);
     },
+    refreshSupport: () => refreshVersionInfo(sourceKey),
     subscribe: subscribeReader,
   };
 }

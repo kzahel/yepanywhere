@@ -31,6 +31,8 @@ export type FinalizedMessageAugmentErrorHandler = (
 export interface FinalizedMessageAugmentOptions {
   onError?: FinalizedMessageAugmentErrorHandler;
   safeMarkdownOptions?: SafeMarkdownRenderOptions;
+  /** Once aborted, no further phase starts and the message stays incomplete. */
+  signal?: AbortSignal;
 }
 
 function reportError(
@@ -363,10 +365,15 @@ export async function augmentFinalizedMessage(
   message: Record<string, unknown>,
   options: FinalizedMessageAugmentOptions = {},
 ): Promise<void> {
+  const { signal } = options;
   await augmentEditToolUsesInMessage(message, options.onError);
+  if (signal?.aborted) return;
   await augmentWriteToolUsesInMessage(message, options.onError);
+  if (signal?.aborted) return;
   await augmentTextBlocks([message], options.safeMarkdownOptions);
+  if (signal?.aborted) return;
   await augmentExitPlanModeAndReadResultsInMessage(message, options.onError);
+  if (signal?.aborted) return;
   await augmentProjectPathLinksInMessage(message, options.safeMarkdownOptions);
 }
 
