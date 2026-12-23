@@ -426,8 +426,9 @@ expanding a loaded turn is instant. A parked session requests nothing.
   opened. An explored group keeps its paths and counts, but a file cannot be
   opened from it yet, and its raw command details show the same loading row. A
   shell poll shown with the result of a later wait waits for that body.
-  Failures, media, questions and other rows the server keeps whole show as
-  usual, even when their message is marked trimmed.
+  Failures, media, questions, whole thoughts and other rows the server keeps
+  whole show as usual, even when their message is marked trimmed for something
+  else.
 - **Progress sits beside the expanded summary**, from the first frame. A failure
   replaces it with **Couldn't load** and **Retry**. Each affected row and group
   offers the same, since a turn can be taller than the screen and the full view

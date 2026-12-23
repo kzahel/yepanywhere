@@ -1,16 +1,31 @@
-import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
+import type {
+  RenderItem,
+  ThinkingItem,
+} from "@yep-anywhere/shared/transcript/items";
 import { conversationViewSurfaceReason } from "@yep-anywhere/shared/transcript/conversationSurface";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
+import {
+  isBodyTrimmed,
+  isThinkingCut,
+} from "@yep-anywhere/shared/transcript/trimmedBody";
 import { trimmedMessageIds } from "./trimmedBodyMerge";
 
 const NO_IDS: readonly string[] = [];
+
+function isShownThinkingCut(item: ThinkingItem): boolean {
+  const message = item.sourceMessages[0];
+  const content = message?.message?.content ?? message?.content;
+  const block = Array.isArray(content)
+    ? content[item.sourceBlockIndex]
+    : undefined;
+  return block !== undefined && isThinkingCut(block);
+}
 
 /**
  * Could the trimmer have left out what this row shows? One message can hold a
  * trimmed call beside prose, a failure or a question, and those stay whole.
  */
 function mayLackBody(item: RenderItem): boolean {
-  if (item.type === "thinking") return item.signature === undefined;
+  if (item.type === "thinking") return isShownThinkingCut(item);
   if (item.type === "conversation_activity") return true;
   return (
     item.type === "tool_call" &&

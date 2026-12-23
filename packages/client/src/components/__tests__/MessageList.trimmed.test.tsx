@@ -20,7 +20,7 @@ import {
 import { MessageHydration } from "../../lib/sessionDetail/messageHydration";
 import { hydrateTrimmedMessages } from "../../lib/sessionDetail/trimmedBodyMerge";
 import { FakeSourceTransport } from "../../lib/transport";
-import type { Message } from "../../types";
+import type { ContentBlock, Message } from "../../types";
 import {
   assistantMessage,
   installMessageListTestEnvironment,
@@ -100,6 +100,11 @@ const call = (
     },
   },
 ];
+
+const blocksOf = (message: Message): ContentBlock[] => {
+  const content = message.message?.content;
+  return Array.isArray(content) ? (content as ContentBlock[]) : [];
+};
 
 const transcript = [
   prompt("ask", 0),
@@ -332,6 +337,43 @@ describe("MessageList with trimmed messages", () => {
     expect(row.querySelector("[data-absent-body]")).toBeNull();
     await click(row.querySelector<HTMLElement>("[data-tool-row] button")!);
     expect(row.textContent).toContain("collected-399");
+  });
+
+  it("shows a whole thought although its message lacks another body", async () => {
+    setConversationViewPreference(true);
+    const old = toolCall("mixed", 1);
+    const thought = (text: string, signature?: string): ContentBlock => ({
+      type: "thinking",
+      thinking: text,
+      ...(signature ? { signature } : {}),
+    });
+    const content = [
+      thought("Signed and whole.", "s".repeat(40)),
+      thought("Short, never signed."),
+      thought(longText("cut")),
+      ...blocksOf(old),
+    ];
+    const rows = [
+      prompt("ask", 0),
+      { ...old, message: { role: "assistant" as const, content } },
+      toolResult("mixed", 2),
+      thinking("thought-2", 7),
+      thinking("thought-3", 8),
+      assistantMessage("answer", "All done.", "2026-12-23T10:00:09.000Z"),
+    ];
+    const view = renderTrimmed(rows);
+    await click(view.pill());
+    expect(view.requested()[0]).toContain("mixed-use");
+    const absent = (index: number) =>
+      view.row(`mixed-use-${index}`).querySelector("[data-absent-body]");
+    expect([0, 1, 2].map((index) => absent(index) !== null)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    await view.fail(0);
+    expect(absent(0)).toBeNull();
+    expect(view.row("mixed-use-0").textContent).toContain("Signed and whole.");
   });
 
   it("adds nothing for complete messages", async () => {
