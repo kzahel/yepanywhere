@@ -26,12 +26,6 @@ import {
   mayStatPaths,
 } from "./host-path-lookups.js";
 import { installCodexDirectives } from "./codex-directives.js";
-import {
-  EXTENSIONLESS_IMAGE_CANDIDATES,
-  IMAGE_EXTENSIONS,
-  localMediaType,
-  MEDIA_EXTENSIONS,
-} from "./local-media-types.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
 import {
   decodeMarkdownDestinationPath,
@@ -48,6 +42,7 @@ export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
 import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
 import { sourceLineStartOffsets } from "./source-lines.js";
+import { renderTaskListItems } from "./markdown-task-list-items.js";
 import { MATHML_LAYOUT_ATTRIBUTES, MATHML_TAGS } from "./mathml-allowlist.js";
 import { installTableMathPipes } from "./table-math-pipes.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
@@ -1530,38 +1525,6 @@ function renderTableCellOpen(
     if (alignment) token.attrSet("align", alignment);
   }
   return renderer.renderToken(tokens, index, options);
-}
-
-function renderTaskListItems(state: StateCore): void {
-  const pendingItems: boolean[] = [];
-  for (const token of state.tokens) {
-    if (token.type === "list_item_open") {
-      pendingItems.push(true);
-      continue;
-    }
-    if (token.type === "list_item_close") {
-      pendingItems.pop();
-      continue;
-    }
-    if (
-      token.type !== "inline" ||
-      pendingItems.length === 0 ||
-      !pendingItems[pendingItems.length - 1]
-    ) {
-      continue;
-    }
-
-    pendingItems[pendingItems.length - 1] = false;
-    const first = token.children?.[0];
-    if (first?.type !== "text") continue;
-    const match = /^\[([ xX])\]\s+/.exec(first.content);
-    if (!match) continue;
-
-    first.content = first.content.slice(match[0].length);
-    const checkbox = new state.Token("html_inline", "", 0);
-    checkbox.content = `<input${match[1]?.toLowerCase() === "x" ? ' checked=""' : ""} disabled="" type="checkbox"> `;
-    token.children?.unshift(checkbox);
-  }
 }
 
 const markdownRenderer = new MarkdownIt({
