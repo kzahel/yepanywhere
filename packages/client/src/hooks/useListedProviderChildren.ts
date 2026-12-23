@@ -25,8 +25,7 @@ export function useListedProviderChildren(): (session: ListedSession) => {
     for (const process of processes) live.set(process.sessionId, process);
     const bySessionId = new Map<string, ProcessInfo>();
     for (const process of [...terminatedProcesses, ...processes])
-      if (process.providerChildren?.length)
-        bySessionId.set(process.sessionId, process);
+      if (process.providerChildren) bySessionId.set(process.sessionId, process);
     return { live, bySessionId };
   }, [processes, terminatedProcesses]);
   return useCallback(

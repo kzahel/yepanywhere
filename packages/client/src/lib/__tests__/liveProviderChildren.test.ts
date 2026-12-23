@@ -8,7 +8,10 @@ import {
   applySessionCollectionUpdated,
   createEmptyClientSummaryState,
 } from "../clientSummaryState";
-import { newestProviderChildren } from "../liveProviderChildren";
+import {
+  newestProviderChildren,
+  providerChildrenAfterPhase,
+} from "../liveProviderChildren";
 import { sessionCollectionRecordToGlobalSessionItem } from "../sessionCollectionRecords";
 
 const child = (
@@ -107,12 +110,52 @@ describe("newestProviderChildren", () => {
     expect(status(state)).toBe("completed");
   });
 
-  it("keeps known children when the newer source lists none", () => {
-    expect(newestProviderChildren(row(20, []), process, 10)).toHaveLength(1);
+  it("lets an empty list win when it is the later one, and an absent one never", () => {
+    expect(newestProviderChildren(row(20, []), process, 10)).toEqual([]);
     expect(
       newestProviderChildren(row(10), { providerChildren: [] }, 20),
+    ).toEqual([]);
+    expect(
+      newestProviderChildren(row(20), { providerChildren: [] }, 10),
     ).toHaveLength(1);
+    expect(newestProviderChildren(row(10), {}, 20)).toHaveLength(1);
+    expect(newestProviderChildren({}, process, 10)).toHaveLength(1);
     expect(newestProviderChildren(undefined, undefined, 1)).toBeUndefined();
+  });
+});
+
+describe("providerChildrenAfterPhase", () => {
+  const work = (id: string) => ({
+    id,
+    kind: "subagent" as const,
+    label: id,
+    source: "claude:task_started",
+  });
+  const children = [
+    { ...child("running"), id: "a1" },
+    { ...child("running"), id: "a2" },
+    { ...child("failed"), id: "a3" },
+  ];
+  const statuses = (...args: Parameters<typeof providerChildrenAfterPhase>) =>
+    providerChildrenAfterPhase(...args).map(({ status }) => status);
+
+  it("drops running once the turn is over and no held work names the child", () => {
+    expect(statuses(children, null)).toEqual([undefined, undefined, "failed"]);
+    expect(
+      statuses(children, { phase: "background", work: [work("a2")] }),
+    ).toEqual([undefined, "running", "failed"]);
+  });
+
+  it("leaves the list alone when the event cannot show an end", () => {
+    for (const phase of [
+      { phase: "generating" },
+      { phase: "waiting", work: [work("a2")] },
+      { phase: "background" },
+      { phase: "background", work: [work("a2")], workCount: 5 },
+    ] as const)
+      expect(providerChildrenAfterPhase(children, { ...phase } as never)).toBe(
+        children,
+      );
   });
 });
 

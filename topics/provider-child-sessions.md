@@ -226,7 +226,8 @@ lifecycle evidence and for unowned sessions:
 - A child whose last activity precedes the turn is not revived by it. The turn
   start is the time of the last state change in server-reported liveness. It is
   not used after an approval, which changes the state in the middle of a turn;
-  then only the three minutes apply.
+  then only the three minutes apply. A stream without liveness (an older
+  server) takes the time from the process list, when that has it.
 - One timeout per surface ends the window. A reported status arms none.
 
 The open session overlays its liveness stream on its children, so a change
@@ -234,14 +235,36 @@ shows without a session or process read. Only server-reported liveness is
 evidence; liveness the client infers from stream activity is not. Until the
 stream connects, the summary's own status stands, which keeps a reload from
 passing through another state. A session read names the owner but not its turn,
-so a page load with a recently active child of unknown status shows no rail
-until the stream or the process list tells. When that process ends, `running` from an
-earlier summary is dropped and a later resume does not bring it back.
+so on a page load a child of unknown status has no row until the stream opens.
+Children with a reported status do not wait for it.
+
+The record belongs to one process and one connection. Within them it is the
+authority. When the stream breaks, the process is replaced or the server no
+longer owns the session, the record is dropped until the stream reports again.
+The summaries then stand, with two corrections until newer ones arrive:
+
+- An end the record had reported is kept. Child state changes do not refresh
+  the session detail, so its summary can still say `running`.
+- `running` is dropped when the process it was read under is gone, and a later
+  resume does not bring it back.
+
+The session detail and the process list both carry summaries; the one received
+later supplies them.
 
 Lists have no liveness stream. A child state change refreshes the session's row
 but not the process list, so a row and the process list each keep the time they
 were read and the newer one supplies the children. Neither source is requested
-again for this.
+again for this. In both places a present list counts even when it is empty; an
+absent one is unknown. A collection stream republishes its whole window when one
+row changes. Only the rows in that update count as read then, so a window
+holding an older copy of a session cannot bring its children back.
+
+A session outside every loaded window has only the process list. Its
+`session-provider-phase-changed` event then drops `running` from a child when
+the event shows that the turn is over and its complete list of held work does
+not name the child. During a turn the event names no children, so an ended child
+of such a session keeps `running` on Agents until the turn changes state
+([gap](../gaps/agents-child-outcome-outside-loaded-windows.md)).
 
 Each status is a word, or a mark with that word for screen readers. Color never
 carries it alone. `ProviderChildStatus.tsx` owns the words and the badge.
@@ -342,9 +365,10 @@ and directly in the expanded rail when all work has ended.
 
 The collapsed header counts every row once and leaves out zeros: "1 active ·
 1 failed · 1 interrupted · 2 finished". Finished includes completed children and
-idle v0 sessions. A child changing state never changes the height of the rail.
-The [provider phase bar](provider-wait-and-background-work.md#contracts)
-above it leaves out work that the rail lists.
+idle v0 sessions. A single active row shows its title instead and names its
+status for screen readers. A child changing state never changes the height of
+the rail. The [provider phase bar](provider-wait-and-background-work.md#contracts)
+above it leaves out work that the rail shows as running.
 
 Rows link to the child's own session. Native rows use the parent-scoped
 read-only page. A v0 child opens its ordinary session, whose header has a

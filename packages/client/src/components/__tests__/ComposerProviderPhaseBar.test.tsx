@@ -332,7 +332,7 @@ describe("deriveComposerProviderPhase", () => {
     expect(phase?.phase).toBe("background");
   });
 
-  describe("beside a rail that lists native subagents", () => {
+  describe("beside a rail that shows native subagents running", () => {
     const claudeChild = {
       id: "a1b2c3d4e5f6a7b8c",
       toolUseId: "toolu_01launch",
@@ -354,14 +354,11 @@ describe("deriveComposerProviderPhase", () => {
     };
     const derive = (
       state: SessionLivenessSnapshot["state"],
-      work: Pick<
-        NonNullable<SessionLivenessSnapshot["providerRetention"]>,
-        "foregroundWaits" | "backgroundWork"
-      >,
-      listedChildren = [claudeChild, codexChild] as {
-        id: string;
-        toolUseId?: string;
-      }[],
+      work: Partial<NonNullable<SessionLivenessSnapshot["providerRetention"]>>,
+      runningChildren: { id: string; toolUseId?: string }[] = [
+        claudeChild,
+        codexChild,
+      ],
       renderItems: RenderItem[] = [],
     ) =>
       deriveComposerProviderPhase({
@@ -372,21 +369,13 @@ describe("deriveComposerProviderPhase", () => {
         ownsProcess: true,
         canStopOwnedProcess: true,
         items: renderItems,
-        listedChildren,
+        runningChildren,
       });
 
-    it("says nothing when listed children are the only work", () => {
+    it("says nothing when children shown running are the only work", () => {
       const background = { backgroundWork: [childWork(claudeChild.id)] };
       expect(derive("in-turn", background)).toBeNull();
       expect(derive("idle", background)).toBeNull();
-      expect(
-        derive("in-turn", {
-          foregroundWaits: [codexWait],
-          backgroundWork: [childWork(codexChild.id)],
-        }),
-      ).toBeNull();
-      // Nor does it fall back to guessing from the transcript.
-      expect(derive("in-turn", background, undefined, items)).toBeNull();
     });
 
     it("still names every other wait and background item", () => {
@@ -398,44 +387,82 @@ describe("deriveComposerProviderPhase", () => {
       expect(derive("idle", { backgroundWork: both })?.work).toEqual([
         devEnvWait,
       ]);
-      // A wait on children leaves the terminal that also runs.
-      expect(
-        derive("in-turn", {
-          foregroundWaits: [codexWait],
-          backgroundWork: [devEnvWait],
-        }),
-      ).toEqual({ phase: "background", work: [devEnvWait] });
       expect(derive("in-turn", { foregroundWaits: both })?.work).toEqual([
         devEnvWait,
       ]);
-    });
-
-    it("keeps a child the rail does not list, and work with no items", () => {
-      const unlisted = childWork("a-not-discovered-yet");
-      expect(derive("in-turn", { backgroundWork: [unlisted] })?.work).toEqual([
-        unlisted,
-      ]);
-      expect(derive("in-turn", { foregroundWaits: [codexWait] }, [])).toEqual({
-        phase: "waiting",
-        work: [codexWait],
-      });
       expect(derive("idle", { backgroundWork: [] })).toEqual({
         phase: "background",
         work: [],
       });
     });
 
-    it("leaves out a listed child's pending launch call", () => {
-      const launch: RenderItem = {
+    it("keeps work whose child the rail does not show running", () => {
+      // Finished in the rail, or not discovered yet: only a running row counts.
+      const work = childWork(claudeChild.id);
+      expect(
+        derive("in-turn", { backgroundWork: [work] }, [codexChild])?.work,
+      ).toEqual([work]);
+      expect(derive("idle", { backgroundWork: [work] }, [])?.work).toEqual([
+        work,
+      ]);
+    });
+
+    it("leaves out a wait that names no child only when the rail shows them all", () => {
+      const running = childWork(codexChild.id);
+      const waits = { foregroundWaits: [codexWait] };
+      const waiting = { phase: "waiting", work: [codexWait] };
+      expect(
+        derive("in-turn", { ...waits, backgroundWork: [running] }),
+      ).toBeNull();
+      expect(
+        derive("in-turn", { ...waits, backgroundWork: [running, devEnvWait] }),
+      ).toEqual({ phase: "background", work: [devEnvWait] });
+
+      // The record names no child, so the wait may be for one nobody lists.
+      expect(derive("in-turn", waits)).toEqual(waiting);
+      expect(
+        derive("in-turn", { ...waits, backgroundWork: [devEnvWait] }),
+      ).toEqual(waiting);
+      // Every row in the rail is finished.
+      expect(
+        derive("in-turn", { ...waits, backgroundWork: [running] }, [])?.work,
+      ).toEqual([codexWait]);
+      // One child of two is missing from the rail, as an item or as a state.
+      const nested = childWork("nested");
+      expect(
+        derive("in-turn", { ...waits, backgroundWork: [running, nested] })
+          ?.work,
+      ).toEqual([codexWait]);
+      expect(
+        derive("in-turn", {
+          ...waits,
+          backgroundWork: [running],
+          subagents: [{ id: "nested", status: "running" }],
+        })?.work,
+      ).toEqual([codexWait]);
+    });
+
+    it("leaves out a running child's pending launch call, not another tool", () => {
+      const pendingCall = (id: string, toolName: string): RenderItem => ({
         type: "tool_call",
-        id: claudeChild.toolUseId,
-        toolName: "Task",
+        id,
+        toolName,
         toolInput: { description: "Check the retry path" },
         status: "pending",
         sourceMessages: [{ type: "assistant", timestamp: iso(-40_000) }],
-      };
+      });
+      const launch = pendingCall(claudeChild.toolUseId, "Task");
       expect(derive("in-turn", {}, undefined, [launch])).toBeNull();
       expect(derive("in-turn", {}, [], [launch])?.work).toHaveLength(1);
+      // The rail covers the reported child but says nothing about the tool.
+      expect(
+        derive(
+          "in-turn",
+          { backgroundWork: [childWork(claudeChild.id)] },
+          undefined,
+          [launch, pendingCall("toolu_other", "Write")],
+        )?.work.map(({ id }) => id),
+      ).toEqual(["toolu_other"]);
     });
   });
 });

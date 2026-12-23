@@ -13,7 +13,10 @@ import {
 import { getProvider } from "../providers/registry";
 import styles from "./ComposerSubagentsBar.module.css";
 import { ProviderBadge } from "./ProviderBadge";
-import { PROVIDER_CHILD_STATUS_LABELS } from "./ProviderChildStatus";
+import {
+  PROVIDER_CHILD_STATUS_LABELS,
+  SpokenStatus,
+} from "./ProviderChildStatus";
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
@@ -61,6 +64,9 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
   const total = active.length + inactive.length;
   const single = total === 1 ? active[0] : undefined;
   const title = single?.title ?? t("composerSubagent");
+  // An approval has its own badge; the mark alone carries any other status.
+  const singleStatus =
+    single && !single.pendingInputType && t(STATUS_LABELS[single.status]);
   const label =
     running && total === 1 ? t("composerSubagent") : t("composerSubagents");
   const countText = (counts: readonly SubagentCount[]) =>
@@ -107,6 +113,7 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
             </span>
           )}
         </Badge>
+        {singleStatus && <SpokenStatus>{singleStatus}</SpokenStatus>}
         {approvalCount > 0 && (
           <Badge tone="info" size="small">
             {t(

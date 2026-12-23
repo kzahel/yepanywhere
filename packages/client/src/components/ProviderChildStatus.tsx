@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type { ProviderChildDisplayStatus } from "../lib/providerChildStatus";
 import styles from "./ProviderChildStatus.module.css";
@@ -13,18 +14,19 @@ export const PROVIDER_CHILD_STATUS_LABELS = {
   finished: "providerChildFinished",
 } as const satisfies Record<ProviderChildDisplayStatus, string>;
 
-/** The status for screen readers only, beside a mark that shows it. */
+/** Words for screen readers only, beside a mark that shows the same. */
+export function SpokenStatus({ children }: { children: ReactNode }) {
+  return <span className={styles.spokenOnly}>{children}</span>;
+}
+
+/** A child's status, for screen readers only. */
 export function SpokenProviderChildStatus({
   status,
 }: {
   status: ProviderChildDisplayStatus;
 }) {
   const { t } = useI18n();
-  return (
-    <span className={styles.spokenOnly}>
-      {t(PROVIDER_CHILD_STATUS_LABELS[status])}
-    </span>
-  );
+  return <SpokenStatus>{t(PROVIDER_CHILD_STATUS_LABELS[status])}</SpokenStatus>;
 }
 
 /**

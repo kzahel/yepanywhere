@@ -7,10 +7,12 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   activityBus,
   type SessionMetadataChangedEvent,
+  type SessionProviderPhaseEvent,
 } from "../lib/activityBus";
 import { createClientQueryKey } from "../lib/clientQueryController";
 import type { ClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { isRemoteClient } from "../lib/connection";
+import { providerChildrenAfterPhase } from "../lib/liveProviderChildren";
 import type {
   AgentActivity,
   ContextUsage,
@@ -145,30 +147,26 @@ function acceptProcessSnapshot(
   return true;
 }
 
-function patchProcessSnapshotTitle(
+/** `patch` returns its argument when it has nothing to change. */
+function patchProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
   sessionId: string,
-  title: string | null | undefined,
+  patch: (process: ProcessInfo) => ProcessInfo,
 ): boolean {
-  if (title === undefined) {
-    return false;
-  }
-
   const current = processSnapshotsBySource.get(sourceKey);
   if (!current) {
     return false;
   }
 
   let changed = false;
-  const patch = (process: ProcessInfo): ProcessInfo => {
-    if (process.sessionId !== sessionId || process.sessionTitle === title) {
-      return process;
-    }
-    changed = true;
-    return { ...process, sessionTitle: title };
+  const patchSession = (process: ProcessInfo): ProcessInfo => {
+    if (process.sessionId !== sessionId) return process;
+    const patched = patch(process);
+    changed ||= patched !== process;
+    return patched;
   };
-  const processes = current.processes.map(patch);
-  const terminatedProcesses = current.terminatedProcesses.map(patch);
+  const processes = current.processes.map(patchSession);
+  const terminatedProcesses = current.terminatedProcesses.map(patchSession);
 
   if (!changed) {
     return false;
@@ -256,15 +254,36 @@ function useProcessListQuery(
 
   useEffect(() => {
     const handleMetadataChange = (event: SessionMetadataChangedEvent) => {
-      patchProcessSnapshotTitle(sourceKey, event.sessionId, event.title);
+      const { title } = event;
+      if (title === undefined) return;
+      patchProcessSnapshot(sourceKey, event.sessionId, (process) =>
+        process.sessionTitle === title
+          ? process
+          : { ...process, sessionTitle: title },
+      );
+    };
+    const handleProviderPhase = (event: SessionProviderPhaseEvent) => {
+      patchProcessSnapshot(sourceKey, event.sessionId, (process) => {
+        const children = process.providerChildren;
+        const next =
+          children && providerChildrenAfterPhase(children, event.providerPhase);
+        return next === children
+          ? process
+          : { ...process, providerChildren: next };
+      });
     };
     const unsubscribeMetadata = activityBus.on(
       "session-metadata-changed",
       handleMetadataChange,
     );
+    const unsubscribePhase = activityBus.on(
+      "session-provider-phase-changed",
+      handleProviderPhase,
+    );
 
     return () => {
       unsubscribeMetadata();
+      unsubscribePhase();
     };
   }, [sourceKey]);
 

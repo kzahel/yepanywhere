@@ -15,18 +15,18 @@ import {
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
+import { providerChildSessionHref } from "../lib/providerChildSessions";
 import {
-  firstDefinedProviderChildren,
-  providerChildSessionHref,
-} from "../lib/providerChildSessions";
-import {
-  liveProviderChildEvidence,
-  liveProviderChildren,
+  type LiveProviderChildrenInput,
+  newestProviderChildren,
+  nextLiveProviderChildren,
 } from "../lib/liveProviderChildren";
 import {
   type ProviderChildDisplayStatus,
+  type ProviderChildTurn,
   providerChildTurn,
 } from "../lib/providerChildStatus";
+import { noteReceived } from "../lib/receivedAt";
 import { groupSessionSubagents } from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
@@ -42,8 +42,10 @@ export interface SessionSubagentsOptions {
   basePath: string;
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
-  /** This server owns the session's live provider process. */
-  ownsProcess: boolean;
+  /** The live provider process this server owns for the session, if any. */
+  processId: string | null;
+  /** The session stream is open. */
+  streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
 }
 
@@ -136,6 +138,7 @@ interface LivePhaseEntry {
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
+const NO_CHILDREN: ProviderChildSessionSummary[] = [];
 
 function createdSubagent(
   id: string,
@@ -223,70 +226,64 @@ function createdSubagent(
 
 /** The session's native children under what its live process reports. */
 function useLiveProviderChildren(
-  children: ProviderChildSessionSummary[],
-  { ownsProcess, sessionLiveness }: SessionSubagentsOptions,
+  input: LiveProviderChildrenInput,
 ): ProviderChildSessionSummary[] {
-  const evidence = liveProviderChildEvidence(sessionLiveness, ownsProcess);
-  const [hadEvidence, setHadEvidence] = useState(false);
-  if (evidence && !hadEvidence) setHadEvidence(true);
-  const current = liveProviderChildren(
-    children,
-    evidence,
-    hadEvidence && !evidence,
+  const [state, setState] = useState(() =>
+    nextLiveProviderChildren(undefined, input),
   );
-  // Liveness repeats every few seconds; equal children keep their identity.
-  const [stable, setStable] = useState(current);
-  if (stable === current || normalizedJsonEqual(stable, current)) return stable;
-  setStable(current);
-  return current;
+  const next = nextLiveProviderChildren(state, input);
+  if (next !== state) setState(next);
+  return next.shown;
 }
 
 /**
- * Rows for the native children, and whether the rail must wait to name them.
- * The session read says who owns the process but not whether it is in a turn,
- * so until the stream or the process list does, a recently active child that
- * nothing reports on could be running or finished.
+ * Rows for the native children. The session read says who owns the process
+ * but not whether it is in a turn. Until the stream does, a child that nobody
+ * reports on could be running or finished, so it has no row yet; the others
+ * do not wait for it.
  */
 function useNativeSubagents(
   children: readonly ProviderChildSessionSummary[],
-  listedActivity: AgentActivity | undefined,
+  listedTurn: ProviderChildTurn | undefined,
   options: SessionSubagentsOptions,
-): { rows: SessionSubagent[]; undecided: boolean } {
+): SessionSubagent[] {
   const { basePath, projectId, sessionId, processState, sessionLiveness } =
     options;
-  const activity =
-    options.ownsProcess && !sessionLiveness && processState === "idle"
-      ? listedActivity
-      : processState;
-  const turnKnown = activity !== undefined;
-  const statuses = useProviderChildStatuses(
-    children,
-    turnKnown ? providerChildTurn(activity, sessionLiveness) : { inTurn: true },
-  );
-  const undecided =
-    !turnKnown &&
-    children.some(
-      ({ id, status }) => !status && statuses.get(id) === "running",
-    );
-  const rows = useMemo<SessionSubagent[]>(
+  const [turnReported, setTurnReported] = useState(false);
+  const turnKnown =
+    turnReported ||
+    options.streamConnected ||
+    Boolean(sessionLiveness) ||
+    processState !== "idle";
+  if (turnKnown && !turnReported) setTurnReported(true);
+  const statuses = useProviderChildStatuses(children, {
+    // An older server's stream may not date the turn; its process list may.
+    startedAt: listedTurn?.startedAt,
+    ...providerChildTurn(processState, sessionLiveness),
+  });
+  const heldBack = options.processId !== null && !turnKnown;
+  return useMemo<SessionSubagent[]>(
     () =>
-      children.map((child) => ({
-        kind: "provider_child",
-        id: child.id,
-        href: providerChildSessionHref(
-          basePath,
-          projectId,
-          sessionId,
-          child.id,
-        ),
-        title: child.title || child.agentType,
-        agentType: child.agentType,
-        updatedAt: child.updatedAt,
-        status: statuses.get(child.id) ?? "finished",
-      })),
-    [basePath, children, projectId, sessionId, statuses],
+      children.flatMap((child) =>
+        heldBack && !child.status && !child.settled
+          ? []
+          : {
+              kind: "provider_child",
+              id: child.id,
+              href: providerChildSessionHref(
+                basePath,
+                projectId,
+                sessionId,
+                child.id,
+              ),
+              title: child.title || child.agentType,
+              agentType: child.agentType,
+              updatedAt: child.updatedAt,
+              status: statuses.get(child.id) ?? "finished",
+            },
+      ),
+    [basePath, children, heldBack, projectId, sessionId, statuses],
   );
-  return { rows, undecided };
 }
 
 export function useSessionSubagents(options: SessionSubagentsOptions) {
@@ -359,6 +356,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       processes: ReadonlyMap<string, ProcessInfo>,
       observedAt: number | undefined,
     ) => {
+      const listed = processes.get(sessionId);
       const created: SessionSubagent[] = [];
       for (const id of children.ids) {
         const row = createdSubagent(
@@ -374,15 +372,18 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       }
       return {
         created,
-        // Undefined until the process list has loaded.
-        listedActivity:
-          observedAt === undefined
-            ? undefined
-            : (processes.get(sessionId)?.state ?? ("idle" as const)),
-        native: firstDefinedProviderChildren(
-          processes.get(sessionId)?.providerChildren,
-          providerChildrenFromSession,
-        ),
+        listedTurn: providerChildTurn(listed?.state, listed?.liveness),
+        native:
+          newestProviderChildren(
+            providerChildrenFromSession && {
+              providerChildren: providerChildrenFromSession,
+              providerChildrenObservedAt: noteReceived(
+                providerChildrenFromSession,
+              ),
+            },
+            listed,
+            observedAt,
+          ) ?? NO_CHILDREN,
       };
     },
     [
@@ -394,23 +395,27 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       providerChildrenFromSession,
     ],
   );
-  const { created, listedActivity, native } = useSelectedProcesses(
+  const { created, listedTurn, native } = useSelectedProcesses(
     select,
     normalizedJsonEqual,
   );
-  const nativeChildren = useLiveProviderChildren(native, options);
-  const { rows: nativeRows, undecided } = useNativeSubagents(
-    nativeChildren,
-    listedActivity,
-    options,
-  );
-  return useMemo(
-    () => ({
-      groups: groupSessionSubagents(
-        undecided ? [] : [...created, ...nativeRows],
+  const nativeChildren = useLiveProviderChildren({
+    children: native,
+    liveness: options.sessionLiveness,
+    processId: options.processId,
+    streamConnected: options.streamConnected,
+  });
+  const nativeRows = useNativeSubagents(nativeChildren, listedTurn, options);
+  return useMemo(() => {
+    const running = new Set(
+      nativeRows.flatMap(({ id, status }) =>
+        status === "running" ? [id] : [],
       ),
-      nativeChildren,
-    }),
-    [created, nativeChildren, nativeRows, undecided],
-  );
+    );
+    return {
+      groups: groupSessionSubagents([...created, ...nativeRows]),
+      /** The native children with a row that says they are running. */
+      runningChildren: nativeChildren.filter(({ id }) => running.has(id)),
+    };
+  }, [created, nativeChildren, nativeRows]);
 }

@@ -111,9 +111,7 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { StreamingMarkdownProvider } from "../contexts/StreamingMarkdownContext";
 import { useStreamingMarkdownCallbacks } from "../hooks/useStreamingMarkdownCallbacks";
 import { useToastContext } from "../contexts/ToastContext";
-import { useActivityBusState } from "../hooks/useActivityBusState";
 import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
-import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useComposerBeacon } from "../hooks/useComposerBeacon";
 import { useTranscriptComposerFocus } from "../hooks/useTranscriptComposerFocus";
@@ -194,7 +192,6 @@ import {
   sessionResumeOverrides,
   stoppedSessionPermissionMode,
 } from "../lib/sessionResumeSettings";
-import { getSessionConnectionBarStatus } from "../lib/sessionConnectionBar";
 import { getCachedWebTranscriptProjection } from "../lib/webTranscriptProjection";
 import { createPendingElsewhereDismissKey } from "../lib/sessionUiStorageKeys";
 import { parseCodexConfigAck } from "../lib/sessionCodexConfigAck";
@@ -694,7 +691,6 @@ function SessionPageContent({
       : null;
 
   // Developer mode settings
-  const { showConnectionBars } = useDeveloperMode();
   const { generatedTitleLength } = useGeneratedTitleLength();
   const { generatedTitleEnabled } = useGeneratedTitleEnabled();
   const { settings: serverSettings } = useServerSettings();
@@ -765,22 +761,8 @@ function SessionPageContent({
     projectQueueItemCount,
   });
 
-  // Session connection bar state for active session update streams
-  const { connectionState } = useActivityBusState();
   const hasSessionUpdateStream =
     status.owner === "self" || status.owner === "external";
-
-  // Always compute the real connection state. We only hide the bar behind
-  // developer mode for connected/idle states; a disconnected state is
-  // always shown so users can see when the live pipe is broken (e.g. dropped
-  // SSH tunnel, relay issue, etc.).
-  const sessionConnectionStatus = getSessionConnectionBarStatus({
-    hasSessionUpdateStream,
-    sessionUpdatesConnected,
-    sessionUpdatesResubscribing,
-    showConnectionBars,
-    transportReconnecting: connectionState === "reconnecting",
-  });
 
   // Effective provider/model for immediate display before session data loads
   const effectiveProvider = session?.provider ?? initialProvider;
@@ -3390,11 +3372,12 @@ function SessionPageContent({
             questionAside={questionAside}
             questionAsidesEnabled={questionAsidesEnabled}
             session={session}
-            sessionConnectionStatus={sessionConnectionStatus}
             sessionDraftKey={sessionDraftKey}
             sessionDraftReference={sessionDraftReference}
             sessionId={sessionId}
             sessionLiveness={sessionLiveness}
+            sessionUpdatesConnected={sessionUpdatesConnected}
+            sessionUpdatesResubscribing={sessionUpdatesResubscribing}
             setApprovalCollapsed={setApprovalCollapsed}
             setComposerAttachments={setComposerAttachments}
             setCreationRecovery={setCreationRecovery}

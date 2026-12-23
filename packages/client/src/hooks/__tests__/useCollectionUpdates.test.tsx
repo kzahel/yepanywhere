@@ -30,6 +30,11 @@ import {
   retainQueryRevalidation,
 } from "../../lib/clientQueryRevalidation";
 
+import type { GlobalSessionsResponse } from "../../api/client";
+import {
+  applyGlobalSessionsCollectionSnapshot,
+  createEmptyClientSummaryState,
+} from "../../lib/clientSummaryState";
 import { asClientSummarySourceKey } from "../../lib/clientSummarySourceKey";
 
 const version = vi.hoisted(() => ({
@@ -873,6 +878,93 @@ it("selects initial loading/error presentation while a completed catalog refresh
       false,
       3,
     );
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("dates only the rows a delta read, so another window cannot bring back their children", async () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    const { runtime, requests } = fixture("stream-child-freshness");
+    let state = createEmptyClientSummaryState();
+    const starredPath = "/sessions?limit=20&starred=true";
+    const useWindow = (key: string, query: string, rows: number) =>
+      useCollectionUpdates<GlobalSessionsResponse>({
+        runtime,
+        key,
+        path: query,
+        rows,
+        enabled: true,
+        applySnapshot: ({ sessions, hasMore }, { requestStartedAt }) => {
+          state = applyGlobalSessionsCollectionSnapshot(
+            state,
+            {
+              query: { scope: "global-sessions", starred: key === "starred" },
+              sessions,
+              hasMore,
+            },
+            requestStartedAt,
+          );
+        },
+        fallback: () => {},
+      });
+    renderHook(() => {
+      useWindow("recent", path, 100);
+      useWindow("starred", starredPath, 20);
+    });
+    await flush(() => expect(requests).toHaveLength(1));
+    const row = (id: string, title: string, status?: string) => ({
+      id,
+      title,
+      projectId: "p",
+      providerChildren: status
+        ? [{ id: "a1", parentSessionId: id, updatedAt: "2026-12-23", status }]
+        : [],
+    });
+    const view = (...sessions: object[]) =>
+      collectionView({ sessions, hasMore: false });
+    const record = (id: string) => state.sessions.entities.get(id);
+    const parentStatus = () =>
+      record("parent")?.providerChildren?.map(({ status }) => status);
+    const recent = [
+      view(row("parent", "Parent", "running"), row("quiet", "Quiet", "failed")),
+      view(
+        row("parent", "Parent", "completed"),
+        row("quiet", "Quiet", "failed"),
+      ),
+      view(row("parent", "Parent"), row("quiet", "Quiet", "failed")),
+    ];
+    const starred = [
+      view(row("parent", "Parent", "running"), row("other", "Other")),
+      view(row("parent", "Parent", "running"), row("other", "Renamed")),
+    ];
+    requests[0]!.sendMany([
+      diffCollectionView(path, 1, undefined, recent[0]!)!,
+      diffCollectionView(starredPath, 1, undefined, starred[0]!)!,
+    ]);
+    await flush(() => expect(record("other")?.title).toBe("Other"));
+
+    now = 2_000;
+    requests[0]!.send(diffCollectionView(path, 2, recent[0], recent[1]!)!);
+    await flush(() => expect(parentStatus()).toEqual(["completed"]));
+    expect(record("parent")?.providerChildrenObservedAt).toBe(2_000);
+    expect(record("quiet")?.providerChildrenObservedAt).toBe(1_000);
+
+    // The starred window still holds the parent as it read it before.
+    now = 3_000;
+    requests[0]!.send(
+      diffCollectionView(starredPath, 2, starred[0], starred[1]!)!,
+    );
+    await flush(() => expect(record("other")?.title).toBe("Renamed"));
+    expect(parentStatus()).toEqual(["completed"]);
+
+    // A row read again without children says there are none.
+    now = 4_000;
+    requests[0]!.send(diffCollectionView(path, 3, recent[1], recent[2]!)!);
+    await flush(() => expect(parentStatus()).toEqual([]));
+    expect(record("parent")?.providerChildrenObservedAt).toBe(4_000);
   } finally {
     clock.mockRestore();
   }

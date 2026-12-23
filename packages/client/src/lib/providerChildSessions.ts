@@ -17,17 +17,6 @@ export function providerChildTitle(
   return child.title || child.agentType || fallback;
 }
 
-export function firstDefinedProviderChildren(
-  ...sources: Array<ProviderChildSessionSummary[] | undefined>
-): ProviderChildSessionSummary[] {
-  for (const source of sources) {
-    if (source) {
-      return source;
-    }
-  }
-  return [];
-}
-
 export function latestProviderChildUpdatedAt(
   children: readonly ProviderChildSessionSummary[],
 ): string | undefined {

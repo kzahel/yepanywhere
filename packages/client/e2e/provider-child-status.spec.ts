@@ -144,7 +144,9 @@ test("a child's end and a child outliving the turn show at once", async ({
                 { id: "a2socket", status: "running" },
               ],
             },
-        { quietSeconds: 40 },
+        // The frame that reports an end is output, so the turn is not quiet
+        // while the ended child's work item is still there.
+        { quietSeconds: typed.length === 6 || typed.length === 7 ? 0 : 40 },
       );
       report(session, current);
     },
@@ -190,6 +192,52 @@ test("a child's end and a child outliving the turn show at once", async ({
   await expect(rows.getByRole("link", { name: /^Check/ })).toContainText(
     "Completed",
   );
+
+  // The session read still says both run. Losing and regaining the stream
+  // must not show that in between.
+  const subscribes = session.subscribes();
+  session.dropConnection();
+  await expect.poll(session.subscribes).toBeGreaterThan(subscribes);
+  await page.waitForTimeout(500);
+  await expect(rail(page)).toHaveText(/1 failed · 1 finished$/);
+  expect((await railTexts(page)).slice(2)).toEqual([
+    "Subagents1 failed · 1 finished",
+  ]);
+});
+
+test("a server whose stream has no liveness dates the turn by its process list", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(60_000);
+  await recordRailTexts(page);
+  const providerChildren = [
+    nativeChild("a1retry", RETRY, { updatedAt: ago(20) }),
+    // Recent, but from the turn before this one.
+    nativeChild("a2socket", SOCKET, { updatedAt: ago(90) }),
+  ];
+  let listed = liveness("in-turn", {}, { turnStartedSecondsAgo: 60 });
+  await listSessionWithChildren(page, () => ({
+    providerChildren,
+    liveness: listed,
+  }));
+  const session = await openSessionPage(page, baseURL, {
+    owner: "self",
+    processState: "in-turn",
+    messages: twoTurns,
+    session: { providerChildren },
+  });
+  await expect(rail(page)).toHaveText(/1 active · 1 finished$/);
+  await expect(phaseBar(page)).toHaveCount(0);
+
+  listed = liveness("idle");
+  session.emit("status", { sessionId, state: "idle" });
+  await expect(rail(page)).toHaveText(/2 finished$/);
+  // The list may be read after the stream: until then the turn has no date.
+  expect((await railTexts(page)).slice(-2)).toEqual([
+    "Subagents1 active · 1 finished",
+    "Subagents2 finished",
+  ]);
 });
 
 test("an older server's children use recent activity, for their own turn only", async ({

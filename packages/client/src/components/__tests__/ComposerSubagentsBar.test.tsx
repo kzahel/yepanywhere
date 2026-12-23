@@ -96,10 +96,22 @@ describe("ComposerSubagentsBar", () => {
 
   it("summarizes a single active worker with provider, title and age", () => {
     renderRail(v0);
-    const summary = screen.getByRole("button", {
+    let summary = screen.getByRole("button", {
       name: /Subagent Codex · Review cache race · 1m/,
     });
     expect(summary.getAttribute("aria-expanded")).toBe("false");
+    // The mark is decorative, so the collapsed name says the status too.
+    expect(summary.textContent).toContain("Generating");
+    cleanup();
+    renderRail({ ...native, status: "running" });
+    expect(
+      screen.getByRole("button", {
+        name: /^Subagent Survey test coverage ?Running$/,
+      }),
+    ).toBeTruthy();
+    cleanup();
+    renderRail(v0);
+    summary = screen.getByRole("button", { name: /^Subagent Codex/ });
     fireEvent.click(summary);
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     const region = screen.getByRole("region", { name: "Subagents" });

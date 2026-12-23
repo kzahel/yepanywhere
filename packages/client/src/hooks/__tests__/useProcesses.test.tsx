@@ -221,6 +221,47 @@ describe("useProcesses", () => {
     expect(mocks.fetchJSON).toHaveBeenCalledTimes(1);
   });
 
+  it("stops calling a child running after its phase event, without refetching", async () => {
+    const running = (id: string) => ({
+      id,
+      parentSessionId: "session-1",
+      updatedAt: STARTED_AT,
+      status: "running" as const,
+    });
+    mocks.fetchJSON.mockResolvedValue(
+      processesResponse([
+        processInfo("session-1", {
+          providerChildren: [running("a1"), running("a2")],
+        }),
+        processInfo("session-2", { providerChildren: [running("b1")] }),
+      ]),
+    );
+    const hook = renderHook(() => useProcesses());
+    await settle();
+    const statuses = () =>
+      hook.result.current.processes.map(({ providerChildren }) =>
+        providerChildren?.map(({ status }) => status),
+      );
+    const phase = (providerPhase: object | null) =>
+      act(() =>
+        mocks.activityBus.emit("session-provider-phase-changed", {
+          type: "session-provider-phase-changed",
+          sessionId: "session-1",
+          projectId: "project-1",
+          providerPhase,
+          timestamp: STARTED_AT,
+        }),
+      );
+    phase({ phase: "background", work: [{ id: "a2", kind: "subagent" }] });
+    expect(statuses()).toEqual([[undefined, "running"], ["running"]]);
+    phase(null);
+    expect(statuses()).toEqual([[undefined, undefined], ["running"]]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(mocks.fetchJSON).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for remote connection readiness before fetching", async () => {
     mocks.isRemoteClient.mockReturnValue(true);
     mocks.remoteState.connection = null;

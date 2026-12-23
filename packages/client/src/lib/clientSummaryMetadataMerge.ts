@@ -8,6 +8,7 @@ import type {
   SessionCollectionObservationSource,
   SessionCollectionRecord,
 } from "./clientSummaryCollections";
+import { receivedAt } from "./receivedAt";
 import { NO_OBSERVATION } from "./sessionRecordRemapMerge";
 
 // Each session reducer entry point names whether it is applying a fuller row
@@ -50,20 +51,25 @@ export function canApplyObservedField<T>(
   return nextValue !== undefined && (isFresh || currentValue === undefined);
 }
 
-/** Children keep their own freshness, for comparison with the process list. */
+/**
+ * Children keep their own freshness, for comparison with the process list. A
+ * collection delta repeats rows it did not read, so those keep the time they
+ * were received.
+ */
 export function observedProviderChildren(
   record: Pick<
     SessionCollectionRecord,
     "providerChildren" | "providerChildrenObservedAt"
   >,
   providerChildren: SessionCollectionRecord["providerChildren"],
-  { observedAt }: SessionCollectionObservation,
+  observation: SessionCollectionObservation,
 ): Pick<
   SessionCollectionRecord,
   "providerChildren" | "providerChildrenObservedAt"
 > {
-  return providerChildren !== undefined &&
-    observedAt >= (record.providerChildrenObservedAt ?? NO_OBSERVATION)
+  if (providerChildren === undefined) return {};
+  const observedAt = receivedAt(providerChildren) ?? observation.observedAt;
+  return observedAt >= (record.providerChildrenObservedAt ?? NO_OBSERVATION)
     ? { providerChildren, providerChildrenObservedAt: observedAt }
     : {};
 }

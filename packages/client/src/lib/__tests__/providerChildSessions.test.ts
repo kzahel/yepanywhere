@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  firstDefinedProviderChildren,
   latestProviderChildUpdatedAt,
   providerChildActivityLevels,
   providerChildSessionHref,
@@ -21,11 +20,6 @@ describe("providerChildSessions helpers", () => {
     expect(providerChildSessionHref("", "proj-1", "sess-1", "agent/1")).toBe(
       "/projects/proj-1/sessions/sess-1/agents/agent%2F1",
     );
-  });
-
-  it("prefers a defined live list over session metadata", () => {
-    expect(firstDefinedProviderChildren(undefined, [child])).toEqual([child]);
-    expect(firstDefinedProviderChildren([], [child])).toEqual([]);
   });
 
   it("reads the newest activity and the best name", () => {

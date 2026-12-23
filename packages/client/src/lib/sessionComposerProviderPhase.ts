@@ -4,6 +4,7 @@ import {
   type ProviderWorkItem,
   type SessionLivenessSnapshot,
   type SessionProviderPhase,
+  type SessionProviderRetentionSnapshot,
 } from "@yep-anywhere/shared";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import { parseTimestampMs } from "./sessionQuietStatus";
@@ -21,32 +22,46 @@ export interface ComposerProviderPhaseInput {
   ownsProcess: boolean;
   canStopOwnedProcess: boolean;
   items: readonly RenderItem[];
-  /** Native subagents the rail below the bar lists. */
-  listedChildren?: readonly ListedChild[];
+  /** Native subagents that the rail below the bar shows as running now. */
+  runningChildren?: readonly RunningChild[];
 }
 
-type ListedChild = Pick<ProviderChildSessionSummary, "id" | "toolUseId">;
+type RunningChild = Pick<ProviderChildSessionSummary, "id" | "toolUseId">;
+
+/** Codex's `wait_agent` call, which names no child. */
+const isAnonymousWait = ({ providerType }: ProviderWorkItem) =>
+  /(^|\.)wait_agent$/.test(providerType ?? "");
 
 /**
- * Work the subagents rail does not already show. A listed child stays out
- * after its end is reported too: the report precedes its work item's removal,
- * and the bar would appear for that moment. A Codex `wait_agent` call names no
- * child, so it counts as the listed children's while there are any.
+ * Drops work that the subagents rail shows as running, matched by child id or
+ * by the call that launched the child. A wait that names no child is dropped
+ * only when the record's subagent work is known and the rail shows all of it
+ * running. In doubt the work stays: shown twice is better than nowhere.
  */
-function unlistedWork(
-  work: ProviderWorkItem[],
-  listedChildren: readonly ListedChild[],
-): ProviderWorkItem[] {
-  if (!listedChildren.length) return work;
-  const listed = new Set<string>();
-  for (const { id, toolUseId } of listedChildren) {
-    listed.add(id);
-    if (toolUseId) listed.add(toolUseId);
+function workBesideRail(
+  runningChildren: readonly RunningChild[],
+  retention: SessionProviderRetentionSnapshot | undefined,
+): (work: ProviderWorkItem[]) => ProviderWorkItem[] {
+  if (!runningChildren.length) return (work) => work;
+  const running = new Set<string>();
+  for (const { id, toolUseId } of runningChildren) {
+    running.add(id);
+    if (toolUseId) running.add(toolUseId);
   }
-  return work.filter(
-    ({ id, providerType }) =>
-      !listed.has(id) && !/(^|\.)wait_agent$/.test(providerType ?? ""),
-  );
+  const subagents = [
+    ...(retention?.foregroundWaits ?? []),
+    ...(retention?.backgroundWork ?? []),
+  ].filter((item) => item.kind === "subagent" && !isAnonymousWait(item));
+  const railHasAll =
+    subagents.length > 0 &&
+    subagents.every(({ id }) => running.has(id)) &&
+    (retention?.subagents ?? []).every(
+      ({ id, status }) => status !== "running" || running.has(id),
+    );
+  return (work) =>
+    work.filter((item) =>
+      isAnonymousWait(item) ? !railHasAll : !running.has(item.id),
+    );
 }
 
 /** Source tag for work inferred from the transcript, not reported by YA. */
@@ -140,22 +155,21 @@ export function deriveComposerProviderPhase({
   ownsProcess,
   canStopOwnedProcess,
   items,
-  listedChildren = [],
+  runningChildren = [],
 }: ComposerProviderPhaseInput): ComposerProviderPhase | null {
   if (!ownsProcess) return null;
   const retention = liveness?.providerRetention;
   const waits = retention?.foregroundWaits ?? [];
   const background = retention?.backgroundWork ?? [];
+  const besideRail = workBesideRail(runningChildren, retention);
   if (liveness?.state === "in-turn") {
-    const otherWaits = unlistedWork(waits, listedChildren);
+    const otherWaits = besideRail(waits);
     if (otherWaits.length) return phaseWithWork("waiting", otherWaits);
-    const otherBackground = unlistedWork(background, listedChildren);
+    const otherBackground = besideRail(background);
     if (otherBackground.length)
       return phaseWithWork("background", otherBackground);
-    // Everything reported is in the rail; do not guess at more.
-    if (waits.length || background.length) return null;
   } else if (liveness?.state === "idle" && retention?.retained) {
-    const otherBackground = unlistedWork(background, listedChildren);
+    const otherBackground = besideRail(background);
     return background.length && !otherBackground.length
       ? null
       : phaseWithWork("background", otherBackground);
@@ -167,9 +181,8 @@ export function deriveComposerProviderPhase({
   ) {
     return null;
   }
-  const pending = unlistedWork(
+  const pending = besideRail(
     pendingToolWork(items, parseTimestampMs(liveness?.lastStateChangeAt)),
-    listedChildren,
   );
   return pending.length ? phaseWithWork("waiting", pending) : null;
 }

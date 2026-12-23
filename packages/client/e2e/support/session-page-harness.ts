@@ -118,6 +118,7 @@ export async function openSessionPage(
   let subscribes = 0;
   let sessionLoads = 0;
   let deferredMessages = options.deferredMessages ?? [];
+  let dropConnection: (() => void) | undefined;
   let send: ((eventType: string, data: object) => void) | undefined;
   let processState =
     options.owner === "self" ? (options.processState ?? "idle") : "idle";
@@ -178,6 +179,7 @@ export async function openSessionPage(
   );
   await page.routeWebSocket("**/api/ws", (socket) => {
     const upstream = socket.connectToServer();
+    dropConnection = () => socket.close();
     socket.onMessage((message) => {
       const request =
         typeof message === "string"
@@ -270,6 +272,10 @@ export async function openSessionPage(
       page.getByRole("status").filter({ hasText: text }),
     /** Sends a session stream event on the current subscription. */
     emit: (eventType: string, data: object) => send?.(eventType, data),
+    /** Breaks the page's live connection; it reconnects by itself. */
+    dropConnection: () => dropConnection?.(),
+    /** How often the page has subscribed to the session's stream. */
+    subscribes: () => subscribes,
     setDeferredMessages: (next: unknown[]) => {
       deferredMessages = next;
     },

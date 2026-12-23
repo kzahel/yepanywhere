@@ -23,7 +23,9 @@ import { QuestionAsideCard } from "./QuestionAsideCard";
 import { ToolApprovalPanel } from "./ToolApprovalPanel";
 import { isSessionCreationPending } from "@yep-anywhere/shared";
 import { Banner } from "./ui/Banner";
+import { useActivityBusState } from "../hooks/useActivityBusState";
 import type { useBtwAsides } from "../hooks/useBtwAsides";
+import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import type { DraftControls } from "../hooks/useDraftPersistence";
 import type { useProject } from "../hooks/useProjects";
 import type { useQuestionAside } from "../hooks/useQuestionAside";
@@ -41,7 +43,7 @@ import type { ClientSummarySourceKey } from "../lib/clientSourceIdentity";
 import type { useProviderRuntimeStatusForSession } from "../lib/clientSummaryStore";
 import type { DraftTextChangeMetadata } from "../lib/commentAnchors";
 import type { ComposerAttachment } from "../lib/sessionComposerAttachments";
-import type { SessionConnectionBarStatus } from "../lib/sessionConnectionBar";
+import { getSessionConnectionBarStatus } from "../lib/sessionConnectionBar";
 import type { SessionModelConfig } from "../lib/sessionModelConfig";
 import type { TranscriptPositionStore } from "../lib/transcriptPositionStore";
 import type { SourceTransport } from "../lib/transport/types";
@@ -212,7 +214,6 @@ export interface SessionComposerFooterProps {
     typeof useQuestionAsideSetting
   >["questionAsidesEnabled"];
   session: ReturnType<typeof useSession>["session"];
-  sessionConnectionStatus: SessionConnectionBarStatus;
   sessionDraftKey: string;
   sessionDraftReference: {
     sourceKey: ClientSummarySourceKey;
@@ -220,6 +221,8 @@ export interface SessionComposerFooterProps {
   };
   sessionId: string;
   sessionLiveness: ReturnType<typeof useSession>["sessionLiveness"];
+  sessionUpdatesConnected: boolean;
+  sessionUpdatesResubscribing: boolean;
   setApprovalCollapsed: Dispatch<SetStateAction<boolean>>;
   setComposerAttachments: (
     updater:
@@ -356,11 +359,12 @@ export function SessionComposerFooter({
   questionAside,
   questionAsidesEnabled,
   session,
-  sessionConnectionStatus,
   sessionDraftKey,
   sessionDraftReference,
   sessionId,
   sessionLiveness,
+  sessionUpdatesConnected,
+  sessionUpdatesResubscribing,
   setApprovalCollapsed,
   setComposerAttachments,
   setCreationRecovery,
@@ -395,6 +399,19 @@ export function SessionComposerFooter({
     !mainComposerForAside && !forkSummaryDraft,
   );
   const footerClassName = `${styles.input} ${chromeSessionComposerFooterStyles["session-input"]}`;
+  // The real connection state is always computed. Developer settings hide the
+  // bar only while connected or idle: a broken live pipe (a dropped SSH tunnel
+  // or relay) always shows.
+  const { showConnectionBars } = useDeveloperMode();
+  const { connectionState } = useActivityBusState();
+  const sessionConnectionStatus = getSessionConnectionBarStatus({
+    hasSessionUpdateStream:
+      status.owner === "self" || status.owner === "external",
+    sessionUpdatesConnected,
+    sessionUpdatesResubscribing,
+    showConnectionBars,
+    transportReconnecting: connectionState === "reconnecting",
+  });
   const showHardwareKeyNotice =
     session &&
     !pendingInputRequest &&
@@ -610,12 +627,13 @@ export function SessionComposerFooter({
           basePath={basePath}
           canStopOwnedProcess={canStopOwnedProcess}
           hidden={Boolean(pendingInputRequest)}
-          ownsProcess={status.owner === "self"}
+          processId={status.owner === "self" ? status.processId : null}
           processState={processState}
           projectId={projectId}
           session={session}
           sessionId={actualSessionId}
           sessionLiveness={sessionLiveness}
+          streamConnected={sessionUpdatesConnected}
         />
 
         {/* No pending approval: show full message input */}

@@ -1,4 +1,5 @@
 import { collectionDisplayChanged } from "./collectionDisplay";
+import { noteReceived } from "./receivedAt";
 import {
   applyCollectionUpdate,
   type CollectionUpdate,
@@ -336,6 +337,9 @@ class CollectionUpdateOwner {
             this.entries.get(entry.key) !== entry
           )
             return;
+          // The publish below repeats the whole window; only these rows were read.
+          for (const [, { providerChildren }] of update.upserts)
+            if (Array.isArray(providerChildren)) noteReceived(providerChildren);
           const decoded = applyCollectionUpdate(entry.decoded, update);
           if (
             collectionDisplayChanged(

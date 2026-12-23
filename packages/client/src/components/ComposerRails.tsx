@@ -11,10 +11,18 @@ import styles from "./ComposerRails.module.css";
 import { ComposerSubagentsBar } from "./ComposerSubagentsBar";
 
 interface ComposerRailsProps
-  extends Omit<ComposerProviderPhaseBarProps, "listedChildren">,
+  extends Omit<
+      ComposerProviderPhaseBarProps,
+      "ownsProcess" | "runningChildren"
+    >,
     Pick<
       SessionSubagentsOptions,
-      "basePath" | "processState" | "projectId" | "sessionId"
+      | "basePath"
+      | "processId"
+      | "processState"
+      | "projectId"
+      | "sessionId"
+      | "streamConnected"
     > {
   /** The loaded session; the subagents rail waits for it. */
   session: { providerChildren?: ProviderChildSessionSummary[] } | null;
@@ -23,7 +31,7 @@ interface ComposerRailsProps
 /**
  * The rows above the composer: what the provider waits on or holds, then the
  * session's subagents. One read of the subagents feeds both, so the first
- * never repeats a child the second lists.
+ * leaves out exactly the children the second shows running.
  */
 export function ComposerRails(props: ComposerRailsProps) {
   return (
@@ -31,26 +39,34 @@ export function ComposerRails(props: ComposerRailsProps) {
       {props.session && !props.hidden ? (
         <SessionRails key={props.sessionId} {...props} />
       ) : (
-        <ComposerProviderPhaseBar {...props} />
+        <ComposerProviderPhaseBar
+          {...props}
+          ownsProcess={props.processId !== null}
+        />
       )}
     </div>
   );
 }
 
 function SessionRails(props: ComposerRailsProps) {
-  const { basePath, ownsProcess, processState, projectId } = props;
-  const { groups, nativeChildren } = useSessionSubagents({
+  const { basePath, processId, processState, projectId } = props;
+  const { groups, runningChildren } = useSessionSubagents({
     basePath,
-    ownsProcess,
+    processId,
     processState,
     projectId,
     providerChildrenFromSession: props.session?.providerChildren,
     sessionId: props.sessionId,
     sessionLiveness: props.sessionLiveness,
+    streamConnected: props.streamConnected,
   });
   return (
     <>
-      <ComposerProviderPhaseBar {...props} listedChildren={nativeChildren} />
+      <ComposerProviderPhaseBar
+        {...props}
+        ownsProcess={processId !== null}
+        runningChildren={runningChildren}
+      />
       <ComposerSubagentsBar groups={groups} />
     </>
   );

@@ -60,7 +60,8 @@ const props: SessionSubagentsOptions = {
   projectId: PROJECT,
   basePath: "/-/remote/host",
   processState: "in-turn",
-  ownsProcess: true,
+  processId: "p-parent",
+  streamConnected: true,
   sessionLiveness: null,
 };
 
@@ -569,66 +570,217 @@ describe("useSessionSubagents", () => {
       });
       await settle();
       expect(statuses(result)).toEqual({ a1: "running" });
-      rerender({ ...owned, processState: "idle", ownsProcess: false });
+      rerender({ ...owned, processState: "idle", processId: null });
       expect(statuses(result)).toEqual({ a1: "finished" });
       // Owned again, before the new process's stream connects.
-      rerender({ ...owned });
+      rerender({ ...owned, processId: "p-next", streamConnected: false });
       expect(statuses(result)).toEqual({ a1: "finished" });
-      rerender({ ...owned, sessionLiveness: evidence("in-turn", []) });
+      rerender({
+        ...owned,
+        processId: "p-next",
+        sessionLiveness: evidence("in-turn", []),
+      });
       expect(statuses(result)).toEqual({ a1: "finished" });
     });
 
-    it("waits to name a silent provider's child until the turn is known", async () => {
-      // A page load: owned, but the session read does not say in which state.
-      const loading = {
+    it("drops the record when its process is replaced, until the new one reports", async () => {
+      const children = [
+        child("a1", { status: "running" }),
+        child("a2", { status: "running" }),
+      ];
+      const old = evidence(
+        "in-turn",
+        ["a2"],
+        [
+          { id: "a1", status: "completed" },
+          { id: "a2", status: "running" },
+        ],
+      );
+      const owned = {
         ...props,
-        processState: "idle" as const,
-        providerChildrenFromSession: [native("a1", -20_000)],
+        providerChildrenFromSession: children,
+        sessionLiveness: old,
       };
       const { result, rerender } = renderHook<
         ReturnType<typeof useSessionSubagents>,
         SessionSubagentsOptions
-      >(useSessionSubagents, {
-        initialProps: loading,
+      >(useSessionSubagents, { initialProps: owned });
+      await settle();
+      expect(statuses(result)).toEqual({ a1: "completed", a2: "running" });
+
+      // A send restarted the process. The old snapshot is still in hand, also
+      // when progress on the new stream is merged into it before a report.
+      const replaced = {
+        ...owned,
+        processId: "p-next",
+        streamConnected: false,
+      };
+      rerender(replaced);
+      expect(statuses(result)).toEqual({ a1: "completed", a2: "finished" });
+      expect(result.current.runningChildren).toEqual([]);
+      rerender({
+        ...replaced,
+        streamConnected: true,
+        sessionLiveness: {
+          ...old,
+          checkedAt: at(1_000),
+          evidence: [...old.evidence, "stream-progress"],
+        },
       });
+      expect(statuses(result)).toEqual({ a1: "completed", a2: "finished" });
+
+      rerender({
+        ...replaced,
+        streamConnected: true,
+        sessionLiveness: evidence("in-turn", ["a1"]),
+      });
+      expect(statuses(result)).toEqual({ a1: "running", a2: "finished" });
+    });
+
+    it("does not let a record from before a reconnect outrank a newer summary", async () => {
+      const running = [child("a1", { status: "running" })];
+      const live = {
+        ...props,
+        providerChildrenFromSession: running,
+        sessionLiveness: evidence("in-turn", ["a1"]),
+      };
+      const { result, rerender } = renderHook<
+        ReturnType<typeof useSessionSubagents>,
+        SessionSubagentsOptions
+      >(useSessionSubagents, { initialProps: live });
+      await settle();
+      const away = { ...live, streamConnected: false };
+      // The same process: a break alone does not end what the summary says runs.
+      rerender(away);
+      expect(statuses(result)).toEqual({ a1: "running" });
+
+      await settle(1_000);
+      const failed = {
+        ...away,
+        providerChildrenFromSession: [child("a1", { status: "failed" })],
+      };
+      rerender(failed);
+      expect(statuses(result)).toEqual({ a1: "failed" });
+      // Open again, and nothing reported yet.
+      rerender({ ...failed, streamConnected: true });
+      expect(statuses(result)).toEqual({ a1: "failed" });
+      rerender({
+        ...failed,
+        streamConnected: true,
+        sessionLiveness: evidence("in-turn", ["a1"]),
+      });
+      expect(statuses(result)).toEqual({ a1: "running" });
+    });
+
+    it("takes the children from the later of the session and the process list", async () => {
+      provideProcesses(
+        proc("parent", {
+          providerChildren: [child("a1", { status: "running" })],
+        }),
+      );
+      const owned = {
+        ...props,
+        streamConnected: false,
+        providerChildrenFromSession: [child("a0", { status: "running" })],
+      };
+      const { result, rerender } = renderHook<
+        ReturnType<typeof useSessionSubagents>,
+        SessionSubagentsOptions
+      >(useSessionSubagents, { initialProps: owned });
+      await settle();
+      expect(statuses(result)).toEqual({ a1: "running" });
+
+      await settle(1_000);
+      const newer = {
+        ...owned,
+        providerChildrenFromSession: [child("a1", { status: "completed" })],
+      };
+      rerender(newer);
+      expect(statuses(result)).toEqual({ a1: "completed" });
+
+      // An empty list counts when it is the later one, and only then.
+      await settle(1_000);
+      provideProcesses(proc("parent", { providerChildren: [] }));
+      act(() => activityBus.emitLocal("refresh", undefined));
+      await settle(500);
       expect(statuses(result)).toEqual({});
+      await settle(1_000);
+      rerender({
+        ...newer,
+        providerChildrenFromSession: [child("a2", { status: "running" })],
+      });
+      expect(statuses(result)).toEqual({ a2: "running" });
+    });
+
+    it("holds back only the children whose status would be a guess", async () => {
+      // A page load: owned, but the session read does not say in which state.
+      // The process list in the cache is from before, and idle.
+      provideProcesses(proc("parent", { state: "idle" }));
+      const loading = {
+        ...props,
+        processState: "idle" as const,
+        streamConnected: false,
+        providerChildrenFromSession: [
+          native("a1", -20_000),
+          child("a2", { status: "running" }),
+          child("a3", { status: "failed" }),
+          child("a4", { settled: true }),
+        ],
+      };
+      const { result, rerender } = renderHook<
+        ReturnType<typeof useSessionSubagents>,
+        SessionSubagentsOptions
+      >(useSessionSubagents, { initialProps: loading });
+      const reported = { a2: "running", a3: "failed", a4: "finished" };
+      expect(statuses(result)).toEqual(reported);
+      expect(result.current.runningChildren.map(({ id }) => id)).toEqual([
+        "a2",
+      ]);
+      await settle();
+      expect(statuses(result)).toEqual(reported);
+      rerender({
+        ...loading,
+        processState: "in-turn",
+        streamConnected: true,
+        sessionLiveness: liveness("in-turn", undefined),
+      });
+      expect(statuses(result)).toEqual({ ...reported, a1: "running" });
+      expect(result.current.runningChildren.map(({ id }) => id)).toEqual([
+        "a1",
+        "a2",
+      ]);
+      // A later break does not close the gate again.
       rerender({
         ...loading,
         processState: "in-turn",
         sessionLiveness: liveness("in-turn", undefined),
       });
-      expect(statuses(result)).toEqual({ a1: "running" });
-
-      // A reported child needs no such wait.
-      const reported = renderHook<
-        ReturnType<typeof useSessionSubagents>,
-        SessionSubagentsOptions
-      >(useSessionSubagents, {
-        initialProps: {
-          ...loading,
-          providerChildrenFromSession: [child("a2", { status: "running" })],
-        },
-      });
-      expect(statuses(reported.result)).toEqual({ a2: "running" });
-      await settle();
+      expect(statuses(result)).toEqual({ ...reported, a1: "running" });
     });
 
-    it("takes the turn from the process list when the stream reports none", async () => {
-      const loading = {
-        ...props,
-        processState: "idle" as const,
-        providerChildrenFromSession: [native("a1", -20_000)],
-      };
-      provideProcesses(proc("parent"));
-      const { result } = renderHook(() => useSessionSubagents(loading));
-      expect(statuses(result)).toEqual({});
+    it("dates the turn from the process list when the stream has no liveness", async () => {
+      provideProcesses(
+        proc("parent", {
+          liveness: {
+            ...liveness("in-turn", undefined),
+            lastStateChangeAt: at(-30_000),
+          },
+        }),
+      );
+      const { result } = renderHook(() =>
+        useSessionSubagents({
+          ...props,
+          providerChildrenFromSession: [
+            native("this-turn", -20_000),
+            native("last-turn", -40_000),
+          ],
+        }),
+      );
       await settle();
-      expect(statuses(result)).toEqual({ a1: "running" });
-
-      provideProcesses(proc("parent", { state: "idle" }));
-      act(() => activityBus.emitLocal("refresh", undefined));
-      await settle(500);
-      expect(statuses(result)).toEqual({ a1: "finished" });
+      expect(statuses(result)).toEqual({
+        "this-turn": "running",
+        "last-turn": "finished",
+      });
     });
 
     it("ignores liveness the client made from stream activity", async () => {
