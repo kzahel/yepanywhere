@@ -23,10 +23,8 @@ import {
   toolResultReportsFailure,
 } from "./toolBodyReduction.js";
 import { copyWithPrivateMetadata, withoutTrimFacts } from "./trimFacts.js";
-import type { TrimmedBodyMarker } from "./trimmedBody.js";
+import { KEPT_THINKING_CHARS, type TrimmedBodyMarker } from "./trimmedBody.js";
 
-/** Enough of an old thought to keep its row and prove it is not the whole. */
-const KEPT_THINKING_CHARS = 80;
 const WHOLE_THINKING_BLOCKS = 2;
 
 /**

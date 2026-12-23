@@ -389,8 +389,9 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   route or message leads to a reload.
 - **Showing bodies completes them.** Turning Conversation View off, or Workflow
   tags on, hydrates every loaded message and anything a trimmed request already
-  in flight still brings. Turning the developer flag off only stops new trimmed
-  requests.
+  in flight still brings, whatever is revealed or parked. Going back stops the
+  batches that were not sent yet. Turning the developer flag off only stops new
+  trimmed requests.
 - **Broken windows are replaced.** If a loaded message no longer exists, or the
   server cannot hydrate, the client reloads the window complete, once, without
   unmounting the view. Requests that need the same recovery wait for that reload
@@ -419,19 +420,33 @@ loaded window keeps and drops subagent transcripts as it does for full rows.
 
 ### Rows without their body
 
-Every trimmed row on screen gets its body requested. That one rule covers
-expanding a turn, rows that load older or a reload adds to an expanded turn,
-search opening one, and turning Conversation View off. A collapsed turn requests
-nothing, a turn without trimmed rows sends no request, and collapsing and
-expanding a loaded turn is instant. A parked session requests nothing.
+A revealed turn gets its trimmed bodies requested as a whole, including the
+groups inside it that are still collapsed. A turn is revealed when the timeline
+shows its rows: expanded in Conversation View, or in the full view. That one
+rule covers expanding a turn, rows that load older or a reload adds to an
+expanded turn, search opening one, and turning Conversation View off. Turns that
+search filters out, or that progressive rendering has not reached yet, are not
+revealed. Neither is a collapsed turn, nor anything in a parked session. A turn
+without trimmed rows sends no request, and collapsing and expanding a loaded
+turn is instant. A session that never loaded a trimmed row is never searched for
+one.
+
+- **One request at a time.** The bodies of one loaded window are requested in
+  batches, one after another, however many turns are opened at once. Whether a
+  batch is still wanted is checked again when its turn comes: what was collapsed,
+  filtered out or parked meanwhile is left out, without counting as failed.
+  Revealing it again asks again. A failure ends the other batches of the same
+  request only.
 
 - **An absent body never looks complete or empty.** Until it arrives, a tool
   call shows its name, its ordinary one-line summary and **Loading…**; a
   thinking block shows only its name, never its shortened text. Neither can be
   opened. An explored group keeps its paths and counts, but a file cannot be
-  opened from it yet, and its raw command details show the same loading row.
-  Failures, media, questions and other rows the server keeps whole show as
-  usual, even when their message is marked trimmed.
+  opened from it yet, whether one call or one command read it, and its raw
+  command details show the same loading row. A shell poll shown with the result
+  of a later wait waits for that body. Failures, media, questions, whole
+  thoughts and other rows the server keeps whole show as usual, even when their
+  message is marked trimmed for something else.
 - **Progress sits beside the expanded summary**, from the first frame. A failure
   replaces it with **Couldn't load** and **Retry**. Each affected row and group
   offers the same, since a turn can be taller than the screen and the full view
@@ -446,8 +461,9 @@ expanding a loaded turn is instant. A parked session requests nothing.
 - **Keyboard and assistive technology.** One polite status region announces
   loading, loaded and failed, once for the whole view. Focus stays on the summary
   through expansion, on a row through its retry and into its complete form, and
-  moves to the summary when its Retry button goes away. On touch screens a
-  pending row has one height in every state, large enough to tap.
+  moves to the owning summary or group whenever its focused Retry button goes
+  away, whether it was pressed or not. On touch screens a pending row has one
+  height in every state, large enough to tap.
 
 In-session search looks only at text that has arrived, so it cannot find a word
 inside a trimmed body in the loaded window. Older pages read for search are

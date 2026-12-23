@@ -21,6 +21,7 @@ import {
 import { readSkillCommand } from "./skillRead.js";
 import { canonicalizeToolName } from "./toolNames.js";
 import { countGrepMatches, countOutputLines } from "./toolOutputCounts.js";
+import { OMITTED_TEXT } from "./trimmedBody.js";
 import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 
 /** Text this short stays: it costs little and often is the fact itself. */
@@ -33,8 +34,6 @@ const COMMAND_TOOLTIP_CHARS = 300;
 const MAX_UNKNOWN_TOOL_CHARS = 2000;
 /** Below this, a body is not worth a hydration request. */
 export const MIN_OMITTED_CHARS = 256;
-/** Stands for omitted result text: still non-empty, never mistaken for it. */
-export const OMITTED_TEXT = "…";
 
 const PATH_FIELDS = new Set([
   "file_path",

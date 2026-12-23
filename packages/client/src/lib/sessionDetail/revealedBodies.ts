@@ -7,7 +7,7 @@ export type RevealPhase = "idle" | "loading" | "loaded" | "error";
 type Hydration = Pick<MessageHydration, "hydrate" | "statusOf">;
 
 /**
- * Requests the body of every trimmed message the transcript displays.
+ * Requests the body of every trimmed message the revealed turns hold.
  *
  * Expanding a turn, loading older rows into an expanded turn, a reload and
  * turning Conversation View off all end the same way: rows without bodies are
@@ -19,18 +19,17 @@ type Hydration = Pick<MessageHydration, "hydrate" | "statusOf">;
  * it again asks again, while a row left on screen waits for `retry`.
  */
 export class RevealedBodies {
-  private displayed: ReadonlySet<string> = new Set();
-  private readonly pending = new Set<string>();
+  /** Each awaited body with the request that awaits it. */
+  private readonly pending = new Map<string, object>();
   private readonly failed = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private arrived = false;
 
   constructor(private readonly hydration: Hydration) {}
 
-  /** The trimmed messages now on screen; anything else is forgotten. */
+  /** The trimmed messages now revealed; anything else is forgotten. */
   reveal(messageIds: ReadonlySet<string>): void {
-    this.displayed = messageIds;
-    const gone = [...this.pending].filter((id) => !messageIds.has(id));
+    const gone = [...this.pending.keys()].filter((id) => !messageIds.has(id));
     const forgotten = [...this.failed].filter((id) => !messageIds.has(id));
     // Rows can render with their bodies before the request reports back. A row
     // that was hidden instead still has its request running.
@@ -68,47 +67,51 @@ export class RevealedBodies {
   };
 
   private request(messageIds: readonly string[]): void {
+    const request = {};
     for (const id of messageIds) {
       this.failed.delete(id);
-      this.pending.add(id);
+      this.pending.set(id, request);
     }
     this.arrived = false;
     this.notify();
-    void this.load(messageIds);
+    void this.load(messageIds, (id) => this.pending.get(id) === request);
   }
 
-  private async load(messageIds: readonly string[]): Promise<void> {
+  /**
+   * `awaits` turns false for a body that was hidden since, even if it is shown
+   * again: that asked anew, and only the newer request may report on it.
+   */
+  private async load(
+    messageIds: readonly string[],
+    awaits: (id: string) => boolean,
+  ): Promise<void> {
     // The view opens its loading layer after its rows have mounted.
     await Promise.resolve();
-    let wanted = messageIds;
-    let complete = await this.hydration.hydrate(wanted);
+    let complete = await this.hydration.hydrate(messageIds, awaits);
     if (!complete) {
       // Not a failure when the window has to be reloaded in full instead. The
       // second call waits for that reload.
-      const failed = wanted.filter((id) => this.hasFailed(id));
-      this.settle(failed, failed);
-      wanted = wanted.filter((id) => !this.hasFailed(id));
-      complete = await this.hydration.hydrate(wanted);
+      const failed = messageIds.filter(
+        (id) => awaits(id) && this.hasFailed(id),
+      );
+      this.settle(failed, false);
+      const rest = messageIds.filter(awaits);
+      complete = await this.hydration.hydrate(rest, awaits);
     }
-    this.settle(wanted, complete ? [] : wanted);
+    this.settle(messageIds.filter(awaits), complete);
   }
 
   private hasFailed(id: string): boolean {
     return this.hydration.statusOf([id]) === "error";
   }
 
-  private settle(
-    messageIds: readonly string[],
-    failed: readonly string[],
-  ): void {
+  private settle(messageIds: readonly string[], complete: boolean): void {
     if (messageIds.length === 0) return;
-    for (const id of messageIds) this.pending.delete(id);
-    for (const id of failed) {
-      if (this.displayed.has(id)) this.failed.add(id);
+    for (const id of messageIds) {
+      this.pending.delete(id);
+      if (!complete) this.failed.add(id);
     }
-    this.arrived =
-      this.arrived ||
-      (failed.length === 0 && messageIds.some((id) => this.displayed.has(id)));
+    if (complete) this.arrived = true;
     this.notify();
   }
 

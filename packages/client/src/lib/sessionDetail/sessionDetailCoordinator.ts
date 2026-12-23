@@ -276,6 +276,9 @@ export class SessionDetailCoordinator {
         this.startFullReload();
       },
     });
+    // A cached window is on screen before anything loads.
+    if (this.readSelected(selectSessionDetailMessages)?.some(isBodyTrimmed))
+      this.hydration.noteTrimmedRows();
     this.activeWindowTrimEnabled =
       typeof activeWindowTrim?.enabled === "function"
         ? activeWindowTrim.enabled
@@ -408,7 +411,11 @@ export class SessionDetailCoordinator {
   private completeLoadedBodies(loaded: readonly Message[]): void {
     if (!loaded.some(isBodyTrimmed)) return;
     this.trims = true;
-    if (this.detailView.needsFullBodies()) void this.hydration.hydrateLoaded();
+    this.hydration.noteTrimmedRows();
+    if (this.detailView.needsFullBodies())
+      void this.hydration.hydrateLoaded(() =>
+        this.detailView.needsFullBodies(),
+      );
   }
 
   beginInitialLoad(
@@ -564,6 +571,7 @@ export class SessionDetailCoordinator {
       this.window = new AbortController();
     }
     const unsubscribe = this.detailView.subscribe(() => {
+      if (!this.hydration.hasSeenTrimmedRows()) return;
       this.completeLoadedBodies(
         this.readSelected(selectSessionDetailMessages) ?? [],
       );

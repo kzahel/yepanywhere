@@ -84,6 +84,12 @@ export interface ToolCallItem extends RenderItemBase {
   /** The MCP App view the called tool declared. */
   mcpApp?: McpAppToolCall;
   toolResult?: ToolResultData; // undefined while pending
+  /**
+   * Trimmed messages of a later call folded into this row, whose result it
+   * shows. Kept apart from `sourceMessages`, which date the row, so that a
+   * trimmed window reads like the complete one.
+   */
+  foldedTrimmedMessages?: Message[];
   /** "incomplete" means the turn ended without YA observing a result. */
   status: "pending" | "complete" | "error" | "aborted" | "incomplete";
 }
@@ -167,6 +173,8 @@ export interface ConversationActivityItem extends RenderItemBase {
   activityCount: number;
   active: boolean;
   expanded: boolean;
+  /** As on the condensed tool calls. */
+  foldedTrimmedMessages?: Message[];
   /**
    * Compact intersection of Conversation View and the thinking-visibility
    * control. These previews remain attached to the final activity summary;
