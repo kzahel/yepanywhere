@@ -5,6 +5,8 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   type ProviderChildEvidence,
+  type ProviderSubagentState,
+  normalizeProviderSubagentStates,
   withProviderChildStatuses,
 } from "@yep-anywhere/shared/provider-child-status";
 import type { SessionStatus } from "../types";
@@ -158,30 +160,65 @@ interface DatedProviderChildren {
   providerChildrenObservedAt?: number;
 }
 
+/** All that a session's live process reported about its children at once. */
+export interface ChildReport {
+  states: ProviderSubagentState[];
+  /** When the event that carried it arrived. */
+  at: number;
+}
+
+/** An event's child states; undefined unless every one is readable. */
+export function childReport(
+  states: unknown,
+  at: number,
+): ChildReport | undefined {
+  const valid = normalizeProviderSubagentStates(states);
+  return valid && valid.length === (states as unknown[]).length
+    ? { states: valid, at }
+    : undefined;
+}
+
+/** What a list read now would say; an older report changes nothing in it. */
+export function withChildReport(
+  children: ProviderChildSessionSummary[],
+  readAt: number,
+  report: ChildReport | undefined,
+): ProviderChildSessionSummary[] {
+  return report && report.at >= readAt
+    ? withProviderChildStatuses(children, { subagents: report.states })
+    : children;
+}
+
 /**
  * A session's children from whichever source was read last; a list that is
  * empty counts, an absent one does not. Provider work refreshes the session's
  * row but not the process list, and a session outside every loaded list has
- * only its process.
+ * only its process. The process list already includes its `childReport`; a row
+ * that is no longer loaded can be older than that.
  */
 export function newestProviderChildren(
   session: DatedProviderChildren | undefined,
-  process: Pick<DatedProviderChildren, "providerChildren"> | undefined,
+  process:
+    | (Pick<DatedProviderChildren, "providerChildren"> & {
+        childReport?: ChildReport;
+      })
+    | undefined,
   processObservedAt: number | undefined,
 ): ProviderChildSessionSummary[] | undefined {
   if (!process?.providerChildren) return session?.providerChildren;
-  return session?.providerChildren &&
-    (session.providerChildrenObservedAt ?? 0) > (processObservedAt ?? 0)
-    ? session.providerChildren
+  const readAt = session?.providerChildrenObservedAt ?? 0;
+  return session?.providerChildren && readAt > (processObservedAt ?? 0)
+    ? withChildReport(session.providerChildren, readAt, process.childReport)
     : process.providerChildren;
 }
 
 /**
- * A listed process's children after its phase moved. The event is not a
- * reason to read the process list again, but it can show that a child the
- * list calls running no longer is: a `background` phase with an uncut list
- * names all the work it holds. No other phase names the children, and the
- * absence of one does not say that they ended.
+ * A listed process's children after its phase moved, by an older server's
+ * event that carries no child states. It is not a reason to read the process
+ * list again, but it can show that a child the list calls running no longer
+ * is: a `background` phase with an uncut list names all the work it holds. No
+ * other phase names the children, and the absence of one does not say that
+ * they ended.
  */
 export function providerChildrenAfterPhase(
   children: ProviderChildSessionSummary[],

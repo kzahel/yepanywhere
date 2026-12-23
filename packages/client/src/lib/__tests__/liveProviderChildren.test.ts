@@ -10,6 +10,7 @@ import {
   createEmptyClientSummaryState,
 } from "../clientSummaryState";
 import {
+  childReport,
   newestProviderChildren,
   providerChildrenAfterPhase,
 } from "../liveProviderChildren";
@@ -123,6 +124,43 @@ describe("newestProviderChildren", () => {
     expect(newestProviderChildren(row(10), {}, 20)).toHaveLength(1);
     expect(newestProviderChildren({}, process, 10)).toHaveLength(1);
     expect(newestProviderChildren(undefined, undefined, 1)).toBeUndefined();
+  });
+});
+
+describe("childReport", () => {
+  const completed = [{ id: "a1", status: "completed" }];
+
+  it("updates a row that no window keeps current, but not a newer one", () => {
+    const status = (at: number) =>
+      newestProviderChildren(
+        {
+          providerChildren: [child("running")],
+          providerChildrenObservedAt: 20,
+        },
+        {
+          providerChildren: [child("completed")],
+          childReport: childReport(completed, at),
+        },
+        10,
+      )?.[0]?.status;
+    expect(status(30)).toBe("completed");
+    expect(status(15)).toBe("running");
+  });
+
+  it("is only taken as complete when it can be read as a whole", () => {
+    expect(childReport(completed, 1)?.states).toEqual(completed);
+    expect(childReport([], 1)?.states).toEqual([]);
+    const many = Array.from({ length: 33 }, (_, index) => ({
+      id: `a${index}`,
+      status: "running",
+    }));
+    for (const states of [
+      undefined,
+      "a1",
+      many,
+      [...completed, { id: "a2", status: "paused" }],
+    ])
+      expect(childReport(states, 1)).toBeUndefined();
   });
 });
 

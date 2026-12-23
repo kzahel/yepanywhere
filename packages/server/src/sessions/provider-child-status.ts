@@ -3,7 +3,9 @@ import type {
   ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
 import {
+  PROVIDER_SUBAGENT_STATE_LIMIT,
   type ProviderChildEvidence,
+  type ProviderSubagentState,
   providerChildStatus,
   withProviderChildStatuses,
 } from "@yep-anywhere/shared/provider-child-status";
@@ -76,10 +78,10 @@ export function withRowChildStatuses<
   });
 }
 
-/** Changes whenever a live record says something else about any child. */
-export function providerChildStatusKey(
+/** Every child that a provider's record names, with its state, by id. */
+export function providerChildStates(
   evidence: ProviderChildEvidence,
-): string {
+): ProviderSubagentState[] {
   const {
     subagents = [],
     foregroundWaits = [],
@@ -89,9 +91,24 @@ export function providerChildStatusKey(
     .filter(({ kind }) => kind === "subagent")
     .map(({ id }) => id);
   const ids = new Set([...subagents.map(({ id }) => id), ...working]);
-  return JSON.stringify(
-    [...ids].sort().map((id) => [id, providerChildStatus(id, evidence)]),
-  );
+  // Each of these ids has a state; one without an outcome has settled.
+  return [...ids].sort().map((id) => ({
+    id,
+    status: providerChildStatus(id, evidence).status ?? "settled",
+  }));
+}
+
+/**
+ * The states to publish: all that a live process reports, or nothing when
+ * they are too many, so that a reader can take what it gets as complete.
+ */
+export function publishedChildStates(
+  states: ProviderSubagentState[],
+  process: ProviderChildStatusProcess,
+): ProviderSubagentState[] | undefined {
+  return isLive(process) && states.length <= PROVIDER_SUBAGENT_STATE_LIMIT
+    ? states
+    : undefined;
 }
 
 function lastRecordMs(messages: readonly { timestamp?: unknown }[]): number {

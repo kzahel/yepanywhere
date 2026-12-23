@@ -13,6 +13,9 @@ server omits both, and the client keeps the plain Active dot and tiers. An
 older client ignores the field and drops the unknown event type. Row
 `activity` keeps its meaning, so queueing, push and webhooks are unchanged.
 See [provider waits](provider-wait-and-background-work.md#contracts).
+The event's later optional `subagents` field (2026-12-23) needs no capability
+either: without it the client uses only what the
+[phase says about children](provider-child-sessions.md#what-a-client-shows).
 
 2026-11-01 YA-owned session identity — selected direction, implementation
 pending. New YA-created sessions will retain a permanent public id and durable

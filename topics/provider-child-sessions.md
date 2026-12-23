@@ -310,13 +310,16 @@ absent one is unknown. A collection stream republishes its whole window when one
 row changes. Only the rows in that update count as read then, so a window
 holding an older copy of a session cannot bring its children back.
 
-A session outside every loaded window has only the process list. Its
-`session-provider-phase-changed` event drops `running` from a child when a
-`background` phase carries its complete list of held work and does not name the
-child. No other phase names the children, and a session without a phase can
-still have running ones, so an ended child of such a session can keep `running`
-on Agents until the process list is next read
-([gap](../gaps/agents-child-outcome-outside-loaded-windows.md)).
+The process list follows `session-provider-phase-changed` instead. The event
+carries `subagents`: every child that the live process reports on, with its
+state, as a list read at that moment would show it. The client applies it by id
+to the listed process's children, and to an older row of that session. A list
+requested after the event arrived replaces it, and one requested before does
+not undo it. The field is absent when no live process reports, when more than
+`PROVIDER_SUBAGENT_STATE_LIMIT` children are named, and on older servers. The
+event then drops `running` from a child only when a `background` phase carries
+its complete list of held work and does not name the child; no other phase names
+the children, so an ended one can keep `running` until the next list read.
 
 Each status is a word, or a mark with that word for screen readers. Color never
 carries it alone. `ProviderChildStatus.tsx` owns the words and the badge.

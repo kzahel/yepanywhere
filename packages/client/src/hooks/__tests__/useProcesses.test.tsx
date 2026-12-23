@@ -262,6 +262,65 @@ describe("useProcesses", () => {
     expect(mocks.fetchJSON).toHaveBeenCalledTimes(1);
   });
 
+  it("orders child reports and list reads by when each began", async () => {
+    const list = (status?: "running" | "completed") =>
+      processesResponse([
+        processInfo("session-1", {
+          providerChildren: [
+            {
+              id: "a1",
+              parentSessionId: "session-1",
+              updatedAt: STARTED_AT,
+              ...(status && { status }),
+            },
+          ],
+        }),
+      ]);
+    const answers: Array<(list: ReturnType<typeof processesResponse>) => void> =
+      [];
+    mocks.fetchJSON.mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    const hook = renderHook(() => useProcesses());
+    const status = () =>
+      hook.result.current.processes[0]?.providerChildren?.[0]?.status;
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(10));
+    const report = async (...states: string[]) => {
+      act(() =>
+        mocks.activityBus.emit("session-provider-phase-changed", {
+          type: "session-provider-phase-changed",
+          sessionId: "session-1",
+          projectId: "project-1",
+          providerPhase: { phase: "generating" },
+          subagents: states.map((status) => ({ id: "a1", status })),
+          timestamp: STARTED_AT,
+        }),
+      );
+      await tick();
+    };
+    await tick();
+
+    // The event overtakes the answer to a request that began before it.
+    await report("completed");
+    await act(async () => answers[0]!(list("running")));
+    expect(status()).toBe("completed");
+
+    // A request made after the event is newer, whatever it says.
+    act(() => void hook.result.current.refetch());
+    await tick();
+    await act(async () => answers[1]!(list("running")));
+    expect(status()).toBe("running");
+    // The same report again is news once a newer list said otherwise.
+    await report("completed");
+    expect(status()).toBe("completed");
+    // A complete report that leaves the child out no longer calls it running.
+    await report("running");
+    expect(status()).toBe("running");
+    await report();
+    expect(status()).toBeUndefined();
+    expect(mocks.fetchJSON).toHaveBeenCalledTimes(2);
+  });
+
   it("waits for remote connection readiness before fetching", async () => {
     mocks.isRemoteClient.mockReturnValue(true);
     mocks.remoteState.connection = null;

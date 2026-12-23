@@ -251,8 +251,9 @@ that only display it pass `reconcile: false`; every provider must honor that.
   refetches on it. It does not invalidate the shared session-collection walk,
   because rows take the phase and child states per request, but it advances
   the token that conditional collection reads compare. The event also fires
-  when a subagent's state changes without moving the phase. A row-level "no
-  output for a while" state would need a timer and is not shown.
+  when a subagent's state changes without moving the phase, and it lists the
+  [subagent states](provider-child-sessions.md#what-a-client-shows). A
+  row-level "no output for a while" state would need a timer and is not shown.
 - Inbox shows the pulsing dot for `generating`, an orange ring and pill
   naming the first foreground wait for `waiting`, and a gray ring and pill
   for `background`. Pills lead with elapsed time or the wake time so

@@ -5,7 +5,10 @@ import type {
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionRead } from "../sdk/types.js";
 import type { EventBus } from "../watcher/EventBus.js";
-import { providerChildStatusKey } from "./provider-child-status.js";
+import {
+  providerChildStates,
+  publishedChildStates,
+} from "./provider-child-status.js";
 import type { SessionRuntimeProcess } from "./session-runtime-overlay.js";
 
 /** Work items a session row carries; the full lists stay on liveness. */
@@ -66,9 +69,9 @@ const publishedPhases = new WeakMap<SessionRuntimeProcess, PublishedPhase>();
 
 /**
  * Publish a session's provider phase when a provider snapshot change moved
- * it or the state of a provider child. A state transition since the last publish always republishes: rows
- * refetched on that transition, so the stored key no longer says what they
- * show. Phase events never carry row activity; consumers of
+ * it or the state of a provider child, with those states. A state transition
+ * since the last publish always republishes: rows refetched on that
+ * transition, so the stored key no longer says what they show. Phase events never carry row activity; consumers of
  * `process-state-changed` are unaffected.
  */
 export function publishProviderPhaseChange(
@@ -78,18 +81,20 @@ export function publishProviderPhaseChange(
   if (!eventBus) return;
   const providerPhase = sessionProviderPhaseFromProcess(process) ?? null;
   // A child can change state without moving the phase; its page needs a wake.
-  const children = providerChildStatusKey(
+  const children = providerChildStates(
     process.getProviderRetentionSnapshot({ reconcile: false }),
   );
   const key = JSON.stringify([providerPhase, children]);
   const previous = publishedPhases.get(process);
   if (previous?.state === process.state && previous.key === key) return;
   publishedPhases.set(process, { state: process.state, key });
+  const subagents = publishedChildStates(children, process);
   eventBus.emit({
     type: "session-provider-phase-changed",
     sessionId: process.sessionId,
     projectId: process.projectId,
     providerPhase,
+    ...(subagents && { subagents }),
     timestamp: new Date().toISOString(),
   });
 }

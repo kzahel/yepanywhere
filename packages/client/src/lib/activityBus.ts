@@ -30,6 +30,7 @@ import type {
   TranscriptDisplayObject,
   UrlProjectId,
 } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type { SessionStatus, SessionSummary } from "../types";
 import {
   createManagedStream,
@@ -115,6 +116,8 @@ export interface SessionProviderPhaseEvent {
   sessionId: string;
   projectId: UrlProjectId;
   providerPhase: SessionProviderPhase | null;
+  /** Every child the process reports on. Absent from older servers. */
+  subagents?: ProviderSubagentState[];
   timestamp: string;
 }
 

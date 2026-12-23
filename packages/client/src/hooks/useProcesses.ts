@@ -10,9 +10,15 @@ import {
   type SessionProviderPhaseEvent,
 } from "../lib/activityBus";
 import { createClientQueryKey } from "../lib/clientQueryController";
+import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import type { ClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { isRemoteClient } from "../lib/connection";
-import { providerChildrenAfterPhase } from "../lib/liveProviderChildren";
+import {
+  type ChildReport,
+  childReport,
+  providerChildrenAfterPhase,
+  withChildReport,
+} from "../lib/liveProviderChildren";
 import type {
   AgentActivity,
   ContextUsage,
@@ -62,6 +68,8 @@ export interface ProcessInfo {
   sandboxEnforcement?: SessionSandboxEnforcement;
   /** Provider-native child work attached to this canonical YA session. */
   providerChildren?: ProviderChildSessionSummary[];
+  /** Set here, when an event reported on the children after the list read. */
+  childReport?: ChildReport;
 }
 
 interface ProcessesResponse {
@@ -105,6 +113,11 @@ const processSnapshotsBySource = new Map<
   ProcessSnapshot
 >();
 const processSnapshotListeners = new Set<() => void>();
+/** By session, those that a process list read could still predate. */
+const childReportsBySource = new Map<
+  ClientSummarySourceKey,
+  Map<string, ChildReport>
+>();
 
 function emitProcessSnapshotChange(): void {
   for (const listener of Array.from(processSnapshotListeners)) {
@@ -125,6 +138,25 @@ function getProcessSnapshot(
   return processSnapshotsBySource.get(sourceKey) ?? EMPTY_PROCESS_SNAPSHOT;
 }
 
+function reportedProcess(
+  process: ProcessInfo,
+  readAt: number,
+  reports: ReadonlyMap<string, ChildReport>,
+): ProcessInfo {
+  const report = reports.get(process.sessionId);
+  return report && process.providerChildren
+    ? {
+        ...process,
+        childReport: report,
+        providerChildren: withChildReport(
+          process.providerChildren,
+          readAt,
+          report,
+        ),
+      }
+    : process;
+}
+
 function acceptProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
   response: ProcessesResponse,
@@ -138,9 +170,18 @@ function acceptProcessSnapshot(
     return false;
   }
 
+  const reports = childReportsBySource.get(sourceKey);
+  for (const [sessionId, { at }] of reports ?? [])
+    if (at < requestStartedAt) reports?.delete(sessionId);
+  // An event can overtake the answer to a request that began before it.
+  const processes = reports?.size
+    ? response.processes.map((process) =>
+        reportedProcess(process, requestStartedAt, reports),
+      )
+    : response.processes;
   processSnapshotsBySource.set(sourceKey, {
-    processes: response.processes,
-    liveBySessionId: indexLiveProcesses(response.processes),
+    processes,
+    liveBySessionId: indexLiveProcesses(processes),
     terminatedProcesses: response.terminatedProcesses ?? [],
     requestStartedAt,
     receivedAt: Date.now(),
@@ -184,6 +225,22 @@ function patchProcessSnapshot(
   return true;
 }
 
+function acceptChildReport(
+  sourceKey: ClientSummarySourceKey,
+  sessionId: string,
+  report: ChildReport,
+): void {
+  const reports = childReportsBySource.get(sourceKey) ?? new Map();
+  childReportsBySource.set(sourceKey, reports);
+  // Most phase changes move no child, and every mounted reader gets the event.
+  if (normalizedJsonEqual(reports.get(sessionId)?.states, report.states))
+    return;
+  reports.set(sessionId, report);
+  patchProcessSnapshot(sourceKey, sessionId, (process) =>
+    process.terminatedAt ? process : reportedProcess(process, 0, reports),
+  );
+}
+
 function useProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
 ): ProcessSnapshot {
@@ -196,6 +253,7 @@ function useProcessSnapshot(
 
 export function resetProcessesForTests(): void {
   processSnapshotsBySource.clear();
+  childReportsBySource.clear();
   processSnapshotListeners.clear();
 }
 
@@ -265,6 +323,11 @@ function useProcessListQuery(
       );
     };
     const handleProviderPhase = (event: SessionProviderPhaseEvent) => {
+      const report = childReport(event.subagents, Date.now());
+      if (report) {
+        acceptChildReport(sourceKey, event.sessionId, report);
+        return;
+      }
       patchProcessSnapshot(sourceKey, event.sessionId, (process) => {
         const children = process.providerChildren;
         const next =

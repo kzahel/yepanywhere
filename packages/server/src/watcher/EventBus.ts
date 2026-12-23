@@ -7,6 +7,7 @@ import type {
  */
 
 import type { SessionClearloopBadge } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type {
   AgentActivity,
   NonHumanUserTurn,
@@ -131,6 +132,11 @@ export interface SessionProviderPhaseEvent {
   projectId: UrlProjectId;
   /** Null when the session no longer has a provider phase. */
   providerPhase: SessionProviderPhase | null;
+  /**
+   * Every child that the live provider process reports on, with its state.
+   * Absent when no live process reports or there are too many to list.
+   */
+  subagents?: ProviderSubagentState[];
   timestamp: string;
 }
 

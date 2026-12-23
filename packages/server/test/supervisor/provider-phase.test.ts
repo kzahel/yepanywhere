@@ -69,6 +69,13 @@ async function fixture() {
     process,
     c,
     count,
+    /** The child states of the latest phase event. */
+    published: () =>
+      events
+        .flatMap((event) =>
+          event.type === "session-provider-phase-changed" ? [event] : [],
+        )
+        .at(-1)?.subagents,
     /** Change the provider snapshot without reporting it. */
     set(next: Partial<ProviderRetentionSnapshot>) {
       retention = { retained: false, reasons: [], ...next };
@@ -156,5 +163,33 @@ describe("session provider phase", () => {
     expect(f.report({})).toEqual([null]);
     expect(f.count("process-state-changed")).toBe(beforeRetained + 2);
     expect(sessionProviderPhaseFromProcess(f.process)).toBeUndefined();
+  });
+
+  it("names every child's state when one of three settles during the turn", async () => {
+    const f = await fixture();
+    const running = (id: string) => ({ id, status: "running" as const });
+    const work = (id: string): ProviderWorkItem => ({
+      id,
+      kind: "subagent",
+      label: id,
+      source: "task_started",
+    });
+    // The third is known only by the work that names it.
+    const waits = { foregroundWaits: [testRun, work("a3")] };
+    f.report({ ...waits, subagents: [running("a1"), running("a2")] });
+    expect(f.published()).toEqual(["a1", "a2", "a3"].map(running));
+
+    const ended = { id: "a2", status: "settled" as const };
+    expect(
+      f.report({ ...waits, subagents: [running("a1"), ended] }),
+    ).toHaveLength(1);
+    expect(f.published()).toEqual([running("a1"), ended, running("a3")]);
+
+    // A cut list could pass for a complete one, so there is none.
+    const many = Array.from({ length: 33 }, (_, index) => work(`b${index}`));
+    f.report({ backgroundWork: many });
+    expect(f.published()).toBeUndefined();
+    f.report({});
+    expect(f.published()).toEqual([]);
   });
 });
