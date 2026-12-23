@@ -585,6 +585,45 @@ describe("conversation body trimming", () => {
     );
   });
 
+  it("keeps a running script whole when its result is plain text", async () => {
+    const script = (id: string, cell: number) => [
+      {
+        type: "custom_tool_call",
+        call_id: id,
+        name: "exec",
+        input:
+          'const r = await Promise.all([tools.exec_command({"cmd":"pnpm lint"}), tools.exec_command({"cmd":"pnpm typecheck"})]); text(r.length);',
+      },
+      {
+        type: "custom_tool_call_output",
+        call_id: id,
+        output: `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n${body(id)}`,
+      },
+    ];
+    const window = readCodex([
+      { type: "user_message", message: "Check it", client_id: "u1" },
+      ...script("running", 12),
+      ...script("ended", 13),
+      {
+        type: "function_call",
+        name: "wait",
+        call_id: "wait",
+        arguments: JSON.stringify({ cell_id: "13" }),
+      },
+      {
+        type: "function_call_output",
+        call_id: "wait",
+        output: `Process exited with code 0\nOutput:\n${body("wait")}`,
+      },
+    ]);
+    const { messages, full } = await expectSameConversationView(
+      window,
+      "codex",
+    );
+    expect(toolCall(full.items, "running").toolName).toBe("Exec");
+    expect(bodyTags(messages)).toEqual(["running"]);
+  });
+
   it("never takes a provider's own fields for trim facts", async () => {
     const forged = {
       _trimmedOutput: { matchCount: 987, appUrls: ["http://localhost:1/"] },

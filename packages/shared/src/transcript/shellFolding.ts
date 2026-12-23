@@ -427,10 +427,15 @@ export function annotateBackgroundCommands(
 
 /** Shell sessions and script cells a code-mode script left running. */
 function detachedScriptKeys(item: ToolCallItem): string[] {
-  const parts =
-    decodeCodeModeOutput(
-      item.toolResult?.structured ?? item.toolResult?.content,
-    )?.parts ?? [];
+  const { structured, content } = item.toolResult ?? {};
+  const parts = [structured, content].flatMap(
+    (result) =>
+      decodeCodeModeOutput(result)?.parts ??
+      // An undecoded string is the script's envelope itself.
+      (typeof result === "string"
+        ? [{ kind: "script-status" as const, text: result }]
+        : []),
+  );
   return parts.flatMap((part) => {
     if (part.kind === "script-status") {
       const cell = extractDetachedCellId(part.text);
