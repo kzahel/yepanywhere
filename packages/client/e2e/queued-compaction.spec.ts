@@ -248,3 +248,76 @@ test("Queue preserves compact order through reload and acknowledges typing durin
     await f.close();
   }
 });
+
+test("Send still steers while the provider compacts mid-turn", async ({
+  browser,
+}) => {
+  const f = await createCodexCreationFixture(
+    true,
+    false,
+    {},
+    { serveBuiltClient: true },
+  );
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    // With the patient default on, a diverted Send would wait for idle.
+    const settings = await fetch(`${f.server.baseUrl}/api/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Yep-Anywhere": "true" },
+      body: JSON.stringify({ clientDefaults: { patientQueueDefault: true } }),
+    });
+    expect(settings.ok).toBe(true);
+    expect(
+      (
+        await f.request("/projects", {
+          path: Buffer.from(f.projectId, "base64url").toString(),
+        })
+      ).ok,
+    ).toBe(true);
+    await f.releaseAck();
+    const created = await f.request(
+      `/projects/${f.projectId}/session-creations`,
+      {
+        requestId: "auto_compact_browser",
+        provider: "codex",
+        model: "gpt-6.1-sol",
+        message: "HELD_WORK",
+      },
+    );
+    expect(created.status).toBe(202);
+    const { sessionId } = await created.json();
+    const requests = async (method: string) =>
+      (await f.requests()).filter((r) => r.method === method);
+    await expect
+      .poll(async () => (await requests("turn/start")).length)
+      .toBe(1);
+    const page = await context.newPage();
+    await page.goto(
+      `${f.server.baseUrl}/projects/${f.projectId}/sessions/${sessionId}`,
+    );
+    const input = page.locator("textarea[data-composer-input]").first();
+    await expect(input).toBeEditable();
+    // Start the compacting turn with the page watching its live status.
+    await f.releaseReply();
+    await expect(page.getByText("OWNED_CODEX_CREATION_REPLY")).toBeVisible();
+    await input.pressSequentially("AUTO_COMPACT_WORK");
+    await input.press("Enter");
+    await expect(page.getByText("Compacting context...").first()).toBeVisible();
+
+    await input.pressSequentially("FIRST_DURING_COMPACT");
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await input.pressSequentially("SECOND_DURING_COMPACT");
+    await input.press("Enter");
+    await expect
+      .poll(async () =>
+        (await requests("turn/steer")).map((r) => r.params.input[0].text),
+      )
+      .toEqual(["FIRST_DURING_COMPACT", "SECOND_DURING_COMPACT"]);
+    await expect(page.locator("[data-deferred-message]")).toHaveCount(0);
+    await f.releaseCompactBoundary();
+  } finally {
+    await context.close();
+    await f.close();
+  }
+});

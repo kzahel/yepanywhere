@@ -24,6 +24,22 @@ export type ComposerDeliveryRoute =
 
 export type ComposerActionKind = "send" | "steer" | "queue";
 
+/**
+ * The session's main action. An automatic compaction keeps the steer: the
+ * provider holds it until the summary is done, in order with other steers.
+ * A `/compact` the user queued makes the main action queue behind it.
+ */
+export function resolvePrimaryComposerAction(state: {
+  busy: boolean;
+  supportsSteering: boolean;
+  hasQueuedCompaction: boolean;
+}): ComposerActionKind {
+  if (!state.busy) return "send";
+  return state.supportsSteering && !state.hasQueuedCompaction
+    ? "steer"
+    : "queue";
+}
+
 /** The main action's route (Enter, Send, voice auto-send), fixed at the press. */
 export function resolvePrimaryDeliveryRoute(state: {
   forkMode: boolean;

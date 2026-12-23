@@ -256,6 +256,14 @@ advance it past never-fetched connector rows.
   compact boundary event or the attempt fails/aborts.
 - While compacting, show compacting copy and keep regular action constraints from
   the underlying turn/owner state (stop/queue/steer should follow those rules).
+- An automatic compaction inside a turn never changes the primary action. On a
+  steering provider Send still steers: the provider holds the message until the
+  summary is done, then takes it at its next boundary, in order with steers
+  sent before and after. YA must not turn it into a queued or patient message,
+  which later steers would overtake. **Now** is dropped for such a steer, since
+  it would abort the request writing the summary.
+- Only a `/compact` in YA's own queue makes the primary action Queue; see
+  [explicit queued compaction](queued-messages.md#explicit-queued-compaction).
 - If compaction is non-interruptible in the provider and blocks continuation,
   manual retry should remain a conscious user action, not automatic polling
   forever.

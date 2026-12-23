@@ -305,12 +305,14 @@ export function planSend({
   prepared,
   metadata,
   processState,
+  isCompacting,
   goalActive,
   localControlRequested,
 }: {
   prepared: PreparedComposerSubmission;
   metadata: MessageSubmissionMetadata | undefined;
   processState: string;
+  isCompacting: boolean;
   goalActive: boolean;
   localControlRequested: boolean;
 }): SendPlan {
@@ -320,9 +322,14 @@ export function planSend({
   ) {
     return { kind: "queue-instead" };
   }
+  // "Now" aborts the request in flight, which here would be the summary.
+  const steerMetadata =
+    isCompacting && metadata?.steerNow
+      ? { ...metadata, steerNow: undefined }
+      : metadata;
   const sendMetadata = prepared.turnEffort
-    ? mergeTurnEffortMetadata(metadata, prepared.turnEffort, "send")
-    : metadata;
+    ? mergeTurnEffortMetadata(steerMetadata, prepared.turnEffort, "send")
+    : steerMetadata;
   const localControl =
     localControlRequested ||
     (goalActive && /^\/goal(?:\s|$)/i.test(prepared.outgoingText));

@@ -121,8 +121,10 @@ Claude's own queue and runs after it (live Claude Haiku runs, 2026-11-17).
 Claude's fallback ignores results until its exact command input has been
 consumed.
 After compact reserves execution, later input is held in YA, including an
-ordinary Send; sending cannot restart the compacting provider. The composer keeps Queue
-available while compaction is running. A compact boundary alone is insufficient:
+ordinary Send; sending cannot restart the compacting provider. The composer's primary
+action is Queue while a queued compaction is waiting or running. An automatic compaction
+keeps Queue available but leaves the primary action
+[a steer](message-control-steer-queue-btw-later-interrupt.md#compact-aware-state-transitions). A compact boundary alone is insufficient:
 YA waits for provider turn completion and a successful compact observation
 before releasing later work. A provider whose compaction is one atomic command
 that no turn result follows (Antigravity without instructions) marks its

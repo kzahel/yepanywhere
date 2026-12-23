@@ -223,6 +223,7 @@ import {
   insertComposerTransferText,
   materializeComposerAttachmentsForSubmission,
 } from "../lib/sessionComposerSubmission";
+import { resolvePrimaryComposerAction } from "../lib/composerDelivery";
 import { createSessionComposerSend } from "../lib/sessionComposerSend";
 import {
   resolveSessionProviderCapabilities,
@@ -1413,15 +1414,11 @@ function SessionPageContent({
         versionInfo,
         SERVER_CAPABILITIES.queuedSessionCompaction,
       ));
-  const primaryComposerAction =
-    shouldDeferMessages &&
-    generallySupportsSteering &&
-    !hasQueuedCompaction &&
-    !isCompacting
-      ? "steer"
-      : shouldDeferMessages
-        ? "queue"
-        : "send";
+  const primaryComposerAction = resolvePrimaryComposerAction({
+    busy: shouldDeferMessages,
+    supportsSteering: generallySupportsSteering,
+    hasQueuedCompaction,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -1754,6 +1751,7 @@ function SessionPageContent({
       session,
       status,
       processState,
+      isCompacting,
       setIsCompacting,
       actualSessionId,
       setStatus,

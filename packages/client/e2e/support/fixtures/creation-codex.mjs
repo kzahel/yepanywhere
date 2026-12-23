@@ -251,6 +251,13 @@ async function handle(message) {
       };
       respond(id, { turn });
       notify("turn/started", { threadId: native, turn });
+      if (text === "AUTO_COMPACT_WORK") {
+        const item = { id: `auto-${inputId}`, type: "contextCompaction" };
+        notify("item/started", { threadId: native, turnId: turn.id, item });
+        while (!existsSync(`${gate}.compact-boundary`))
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        notify("item/completed", { threadId: native, turnId: turn.id, item });
+      }
       if (process.env.YEP_E2E_HOLD_FOR_INTERRUPT === "true") break;
       while (!existsSync(`${gate}.reply`))
         await new Promise((resolve) => setTimeout(resolve, 20));

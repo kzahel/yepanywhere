@@ -6,6 +6,7 @@ import {
   type ComposerDeliveryRoute,
   canDeliverOnRoute,
   planComposerDelivery,
+  resolvePrimaryComposerAction,
   resolvePrimaryDeliveryRoute,
   routeTriesQuestionAside,
 } from "../composerDelivery";
@@ -48,6 +49,18 @@ const forkSummary: ComposerDeliveryRoute = { kind: "fork-summary" };
 const forkWithoutSummary: ComposerDeliveryRoute = {
   kind: "fork-without-summary",
 };
+
+describe("resolvePrimaryComposerAction", () => {
+  it("queues behind a queued compaction even when the provider can steer", () => {
+    const busy = { busy: true, supportsSteering: true };
+    expect(
+      resolvePrimaryComposerAction({ ...busy, hasQueuedCompaction: false }),
+    ).toBe("steer");
+    expect(
+      resolvePrimaryComposerAction({ ...busy, hasQueuedCompaction: true }),
+    ).toBe("queue");
+  });
+});
 
 describe("resolvePrimaryDeliveryRoute", () => {
   it("forks in fork mode, queues when Queue is the main action, else sends", () => {

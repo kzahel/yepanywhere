@@ -115,6 +115,7 @@ export interface SessionComposerSendDeps {
   session: SessionState["session"];
   status: SessionState["status"];
   processState: SessionState["processState"];
+  isCompacting: SessionState["isCompacting"];
   setIsCompacting: SessionState["setIsCompacting"];
   actualSessionId: SessionState["actualSessionId"];
   setStatus: SessionState["setStatus"];
@@ -201,6 +202,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     session,
     status,
     processState,
+    isCompacting,
     setIsCompacting,
     actualSessionId,
     setStatus,
@@ -316,6 +318,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       prepared,
       metadata,
       processState,
+      isCompacting,
       goalActive: goalDetails?.goalStatus !== undefined,
       localControlRequested: options.localControl === true,
     });

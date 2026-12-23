@@ -249,6 +249,7 @@ describe("planSend", () => {
   const base = {
     metadata: undefined,
     processState: "idle",
+    isCompacting: false,
     goalActive: false,
     localControlRequested: false,
   };
@@ -294,6 +295,29 @@ describe("planSend", () => {
       }),
     ).toMatchObject({
       metadata: { deliveryIntent: "steer", steerNow: true, turnEffort: "fast" },
+    });
+  });
+
+  it("steers during compaction without aborting the summary", () => {
+    const steer = {
+      ...base,
+      processState: "in-turn",
+      metadata: {
+        composition: {},
+        deliveryIntent: "steer" as const,
+        steerNow: true,
+      },
+      prepared: { outgoingText: "also check X" },
+    };
+    expect(planSend(steer)).toMatchObject({ metadata: { steerNow: true } });
+    expect(planSend({ ...steer, isCompacting: true })).toEqual({
+      kind: "send",
+      metadata: {
+        composition: {},
+        deliveryIntent: "steer",
+        steerNow: undefined,
+      },
+      localControl: false,
     });
   });
 
