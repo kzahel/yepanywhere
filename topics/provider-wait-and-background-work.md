@@ -91,15 +91,19 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   for the session's own thread only. It also reports the session's running
   subagents, including those a subagent started (with `parentId`), labelled
   with the last segment of their `agent_path`.
-- A Codex child's run starts at its launch or when its own thread turns
-  active, and ends only by evidence for that run: the run's turn completes,
-  its thread closes, or its thread stops being active when no turn was
-  reported. The status change just before a reported turn's completion does
-  not end it, because the completion says how it went. The parent's `completed`
-  activity ends it only when it names that turn, so a late one cannot end a
-  restarted child. The parent's `interrupted` is not an ending; the child's
-  thread reports the interrupted turn. The `idle` a new thread reports before
-  its first turn is not one either. Threads that no agent item of the session
+- Each run of a Codex child has its own identity
+  (`codex-subagent-run.ts`). A run opens at the launch, when the child's
+  thread turns active after it was idle or had ended, or at the `turn/started`
+  of another turn. Its turn is unknown until the thread's own `turn/started`.
+- Evidence that names a turn, from the child's thread or as the parent's
+  `completed` activity, counts only for the run known to have that turn. An
+  earlier turn changes nothing, and while the current run's turn is unknown,
+  no named turn proves its end. A reported turn's run ends at that turn's
+  completion, not at the `idle` or `systemError` before it; a run without a
+  reported turn ends there, unexplained. A closed thread ends either. The
+  parent's `interrupted` is not an ending; the child's thread reports the
+  interrupted turn. The `idle` a new thread reports before its first turn is
+  not one either. Threads that no agent item of the session
   or of its children names are ignored; v1 agents, nested ones included, are
   named by the receivers of `collabAgentToolCall`.
 - Codex notifications are observed as they arrive, so a process that exits
@@ -123,9 +127,10 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   released.
 - A follow-up whose start was lost is found the same way. A parent's message
   to a settled child (`interacted`, or a v1 agent call) does not mean that it
-  runs, so it only marks the child for one check at the next of these points.
-- The tracker remembers 64 threads beside the running ones and forgets the
-  longest settled first.
+  runs, so it only marks the child for one check at the next of these points,
+  answered or not.
+- The tracker remembers 64 threads beside the running ones, marked or not,
+  and forgets the longest settled first.
 - Antigravity CLI 1.5.x records the root session's ACP execution, schedule, and
   `invoke_subagent` events. Active shell commands and spawned subagents move
   from foreground waits to background work when the prompt settles. Scheduled
@@ -177,9 +182,10 @@ entries. Ended children leave first, and a child that left is unknown again.
   items and retention from, so the three cannot disagree. A child is `running`
   from its launch or restart until [that run ends](#recorded-work). The
   outcome is the status of the child's own turn, or the parent's `completed`
-  for that turn. A child is `settled` when a status check found it idle or
-  gone, its thread closed, or its app-server was replaced, and a later
-  completion of the same turn still supplies the outcome.
+  for that turn. A child is `settled` when a status check found it stopped
+  (also with `systemError`, which can belong to a turn that ends otherwise),
+  its thread closed, or its app-server was replaced. A later completion of the
+  same run's turn still supplies the outcome.
 - **Antigravity** reads `conversation_summaries.db`. A running child has its
   work item, a killed child is `interrupted`, and an idle child is `settled`,
   because the summaries do not say how it went.
@@ -223,7 +229,9 @@ that only display it pass `reconcile: false`; every provider must honor that.
 - A provider snapshot change that does not flip `retained` refreshes
   liveness only. It must not restart the idle grace, emit row activity or
   rerun idle-boundary work (done finalization, threshold compaction,
-  post-compact replay).
+  post-compact replay). A process compares its first change with what its
+  provider retained when the process was created, so a first change that
+  retains nothing is no release, and an adopted owner's release is one.
 - Codex terminals are reconciled only at turn boundaries. No timer polls an
   idle session for them, per the
   [architecture mandates](architecture-mandates.md). Running children, which

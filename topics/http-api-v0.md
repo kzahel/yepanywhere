@@ -871,10 +871,12 @@ and patient persistence cannot drift between humans and agents. The provider's
 native input queue is not exposed (no `direct` delivery):
 
 - `deferred` (default) is YA's regular queue, delivered at the next turn
-  boundary. `patient` waits for verified idle plus the default quiet interval
-  and survives restart as `paused-after-restart`. `steer` (prompts only) joins
-  an active turn where the provider supports steering and otherwise queues
-  after it. An idle session receives deferred and steer input at once.
+  boundary. `patient` waits for the turn and any background work holding the
+  session to end, then on Claude Code and Antigravity also for the default
+  quiet interval, and survives restart as `paused-after-restart`. `steer`
+  (prompts only) joins an active turn where the provider supports steering and
+  otherwise queues after it. A session with no active turn (`idle` or
+  `background`) receives deferred and steer input at once.
 - `type:"compact"` is [explicit queued compaction](queued-messages.md#explicit-queued-compaction),
   never parsed from text. Claude receives `/compact <instructions>`; Codex uses
   its native compaction RPC and ignores instructions; Pi uses its own RPC and

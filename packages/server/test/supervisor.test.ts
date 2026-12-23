@@ -6841,7 +6841,10 @@ describe("Supervisor", () => {
       }
       controller.push({ type: "result", session_id: "sess-rows" });
       await waitFor(() => expect(process.state.type).toBe("idle"));
-      vi.spyOn(process, "isRetainingProviderWork").mockReturnValue(true);
+      vi.spyOn(process, "getProviderRetentionSnapshot").mockReturnValue({
+        retained: true,
+        reasons: ["background-task"],
+      });
       retentionChanged?.();
 
       const row = sessionRowRuntimeOverlay(process, {

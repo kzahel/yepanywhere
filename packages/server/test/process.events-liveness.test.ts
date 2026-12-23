@@ -479,8 +479,10 @@ describe("Process", () => {
         });
         controller.push({ type: "result", session_id: "sess-1" });
         await vi.advanceTimersByTimeAsync(0);
-        // The first change establishes the unretained baseline.
-        expect(process.handleProviderRetentionChanged()).toBe(true);
+        // Nothing was retained before, so the first change is no release and
+        // the running grace goes on.
+        await vi.advanceTimersByTimeAsync(30);
+        expect(process.handleProviderRetentionChanged()).toBe(false);
 
         expect(process.getLivenessSnapshot()).toMatchObject({
           derivedStatus: "verified-idle",
@@ -490,7 +492,7 @@ describe("Process", () => {
 
         // A Codex background terminal exiting mid-grace changes only the
         // recorded work, so the original reap deadline stands.
-        await vi.advanceTimersByTimeAsync(60);
+        await vi.advanceTimersByTimeAsync(30);
         providerRetention = { retained: false, reasons: [] };
         expect(process.handleProviderRetentionChanged()).toBe(false);
         await vi.advanceTimersByTimeAsync(39);

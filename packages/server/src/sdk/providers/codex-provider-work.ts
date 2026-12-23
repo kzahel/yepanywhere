@@ -108,6 +108,7 @@ export class CodexProviderWorkTracker {
    * held input to a process that is going away.
    */
   close(): void {
+    this.reconcileGeneration++;
     this.subagents.close();
   }
 

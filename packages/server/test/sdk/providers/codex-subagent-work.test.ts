@@ -181,6 +181,51 @@ describe("Codex subagent retention", () => {
     expect(f.retained()).toBe(false);
   });
 
+  it("keeps a second run through the first one's late completion, whose own was lost", () => {
+    const f = fixture();
+    f.observe(...spawned("child"), status("child", "idle"));
+    const late = activity("completed", "child", { turn: "child-turn-1" });
+    f.observe(status("child", "active"), ...late);
+    expect(f.retained()).toBe(true);
+    f.observe(turnStarted("child", "child-turn-2"), ...late);
+    f.observe(turnCompleted("child", "child-turn-1"));
+    expect(f.retained()).toBe(true);
+    f.observe(...failed("child", "child-turn-2"));
+    expect(f.states()).toEqual({ child: "failed" });
+  });
+
+  it("never gives a run the outcome of an earlier one", () => {
+    const f = fixture();
+    const first = [
+      turnCompleted("child", "child-turn-1"),
+      ...activity("completed", "child", { turn: "child-turn-1" }),
+    ];
+    f.observe(...spawned("child"), ...succeeded("child"));
+    f.observe(status("child", "active"), turnStarted("child", "child-turn-2"));
+    f.observe(...failed("child", "child-turn-2"), ...first);
+    // A repeated start of a finished turn opens no run either.
+    f.observe(turnStarted("child", "child-turn-1"));
+    expect(f.states()).toEqual({ child: "failed" });
+
+    // A third run whose turn was never reported ends without an outcome.
+    f.observe(status("child", "active"), status("child", "idle"), ...first);
+    expect(f.states()).toEqual({ child: "settled" });
+    f.observe(turnCompleted("child", "child-turn-2", "failed"));
+    expect(f.states()).toEqual({ child: "settled" });
+  });
+
+  it("does not take a completion it cannot place for the end of a launch", async () => {
+    const f = fixture();
+    f.observe(...activity("started", "child"));
+    f.observe(...activity("completed", "child", { turn: "unseen-turn" }));
+    expect(f.retained()).toBe(true);
+    // It shows that the child had a turn, so an idle answer now ends it.
+    f.threads.set("child", reads("idle"));
+    f.observe(rootTurnEnds);
+    await answered();
+    expect(f.states()).toEqual({ child: "settled" });
+  });
+
   it("names a child that a resumed session restarts", () => {
     const f = fixture();
     f.observe(status("earlier", "idle"), status("earlier", "active"));
@@ -376,6 +421,51 @@ describe("Codex subagent retention", () => {
       expect(f.retained()).toBe(false);
     });
 
+    it("takes an error status for a stop, and the turn's completion for its outcome", async () => {
+      const f = fixture();
+      f.observe(...spawned("child"));
+      f.threads.set("child", reads("systemError"));
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.states()).toEqual({ child: "settled" });
+      f.observe(turnCompleted("child", "child-turn-1", "interrupted"));
+      expect(f.states()).toEqual({ child: "interrupted" });
+    });
+
+    it("bounds the checks of messaged children, and does not repeat failed ones", async () => {
+      const f = fixture();
+      for (let i = 0; i < 200; i++) {
+        f.observe(...spawned(`child-${i}`), ...succeeded(`child-${i}`));
+        f.observe(...activity("interacted", `child-${i}`));
+        f.threads.set(`child-${i}`, async () => {
+          throw new Error("timed out");
+        });
+      }
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.reads()).toBe(64);
+      f.observe(rootTurnEnds);
+      await answered();
+      expect(f.reads()).toBe(64);
+    });
+
+    it("changes nothing after close, when an answer is still due", async () => {
+      const f = fixture();
+      f.observe(...spawned("child"));
+      let answer!: (value: unknown) => void;
+      f.threads.set(
+        "child",
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      f.observe(rootTurnEnds);
+      f.tracker.close();
+      f.onChange.mockClear();
+      answer({ thread: { status: { type: "idle" } } });
+      await answered();
+      expect(f.onChange).not.toHaveBeenCalled();
+      expect(f.retained()).toBe(true);
+    });
+
     it("ignores an answer older than a turn that started meanwhile", async () => {
       const f = fixture();
       f.observe(...spawned("child"));
@@ -423,6 +513,18 @@ describe("Codex subagent retention", () => {
     expect(ids).toHaveLength(32);
     expect(ids.slice(0, 2)).toEqual(["outliving", "child-39"]);
     expect(ids.at(-1)).toBe("child-9");
+  });
+
+  it("announces a listed child that other threads push out", () => {
+    const f = fixture();
+    f.observe(...spawned("child"), ...succeeded("child"));
+    f.onChange.mockClear();
+    for (let i = 0; i < 63; i++) f.observe(status(`other-${i}`, "idle"));
+    expect(f.states()).toEqual({ child: "completed" });
+    expect(f.onChange).not.toHaveBeenCalled();
+    f.observe(status("one-more", "idle"));
+    expect(f.states()).toEqual({});
+    expect(f.onChange).toHaveBeenCalledOnce();
   });
 
   it("forgets the longest settled threads, never a running one", () => {

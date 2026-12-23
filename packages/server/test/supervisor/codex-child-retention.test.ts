@@ -38,7 +38,10 @@ afterEach(async () => {
 });
 
 /** A Codex session whose first turn launched `probe` and then ended. */
-async function endedTurnWithChild(idleTimeoutMs = 60_000) {
+async function endedTurnWithChild(
+  idleTimeoutMs = 60_000,
+  launched = spawned("probe"),
+) {
   const c = createControllableIterator();
   const queue = new MessageQueue();
   let tracker!: CodexProviderWorkTracker;
@@ -81,7 +84,7 @@ async function endedTurnWithChild(idleTimeoutMs = 60_000) {
     await waitFor(() => expect(process.state.type).toBe("idle"));
   };
   expect(await nextInput()).toContain("launch");
-  observe(...spawned("probe"));
+  observe(...launched);
   await endTurn();
 
   /** What each server projection says about a child, given a stale page. */
@@ -290,6 +293,15 @@ describe("a Codex child's status in the server's projections", () => {
     expect(f.child("probe")).toEqual(said("running"));
     f.observe(...failed("probe", "probe-turn-2"));
     expect(f.child("probe")).toEqual(said("failed"));
+  });
+
+  it("does no release work when it first learns of a child that already ended", async () => {
+    const f = await endedTurnWithChild(undefined, []);
+    f.events.length = 0;
+    const [named, namedDone, ...own] = spawned("probe");
+    f.observe(...own, ...failed("probe"), named!, namedDone!);
+    expect(f.child("probe")).toEqual(said("failed"));
+    expect(f.events).toEqual(["session-provider-phase-changed"]);
   });
 
   it("announces one child's end while another still retains the session", async () => {

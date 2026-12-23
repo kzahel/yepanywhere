@@ -764,8 +764,8 @@ export class Process {
   private probeLivenessFn: (() => Promise<ProviderLivenessProbeResult>) | null;
   private getProviderActivityFn: (() => ProviderActivitySnapshot) | null;
   private getProviderRetentionFn: ProviderRetentionRead | null = null;
-  /** Null until the first change, so that change always counts as a flip. */
-  private lastPublishedProviderRetained: boolean | null = null;
+  /** Starts at what the adopted provider retains, so its release is a flip. */
+  private lastPublishedProviderRetained = false;
   private refreshPromptCacheFn:
     | ((options: { sessionId: string }) => Promise<PromptCacheRefreshResult>)
     | null = null;
@@ -942,6 +942,9 @@ export class Process {
     this.probeLivenessFn = options.probeLivenessFn ?? null;
     this.getProviderActivityFn = options.getProviderActivityFn ?? null;
     this.getProviderRetentionFn = options.getProviderRetentionFn ?? null;
+    this.lastPublishedProviderRetained = this.getProviderRetentionSnapshot({
+      reconcile: false,
+    }).retained;
     this.refreshPromptCacheFn = options.refreshPromptCacheFn ?? null;
     this.isAutomationPausedFn = options.isAutomationPaused ?? (() => false);
     this.providerRuntimeStatus = options.initialProviderRuntimeStatus ?? null;
@@ -1323,11 +1326,8 @@ export class Process {
     );
   }
 
-  /**
-   * Publish a changed provider snapshot. Returns whether it flipped
-   * `retained`: only that flip affects idle reaping and row activity, while
-   * other recorded work (such as a Codex terminal) only refreshes liveness.
-   */
+  /** Publish a changed snapshot. Returns whether it flipped `retained`: only
+   * that affects idle reaping and row activity; the rest is liveness. */
   handleProviderRetentionChanged(): boolean {
     this.emit({ type: "liveness-update" });
     const retained = this.getProviderRetentionSnapshot().retained;
