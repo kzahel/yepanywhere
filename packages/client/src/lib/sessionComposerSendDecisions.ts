@@ -351,7 +351,9 @@ export function planQueue({
 }): QueuePlan {
   const queueMetadata = prepared.turnEffort
     ? mergeTurnEffortMetadata(metadata, prepared.turnEffort, "deferred")
-    : metadata;
+    : metadata?.steerNow
+      ? { ...metadata, steerNow: undefined }
+      : metadata;
   return { kind: "queue", metadata: queueMetadata };
 }
 

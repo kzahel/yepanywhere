@@ -1,4 +1,5 @@
 import type {
+  BusyComposerDefaultAction,
   PatientQueueSource,
   UserMessageDeliveryIntent,
 } from "@yep-anywhere/shared";
@@ -40,12 +41,27 @@ export function resolvePrimaryComposerAction(state: {
     : "queue";
 }
 
+/** The Enter action chosen for this draft, if any. */
+export function readStoredEnterAction(
+  storageKey: string,
+): BusyComposerDefaultAction | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    return stored === "queue" || stored === "steer" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The main action's route (Enter, Send, voice auto-send), fixed at the press. */
 export function resolvePrimaryDeliveryRoute(state: {
   forkMode: boolean;
   primaryActionKind: ComposerActionKind;
+  /** The main action is Queue only because a queued `/compact` waits. */
+  steerHeld: boolean;
 }): ComposerDeliveryRoute {
   if (state.forkMode) return { kind: "fork-summary" };
+  if (state.steerHeld) return { kind: "send" };
   if (state.primaryActionKind === "queue") return { kind: "queue" };
   return { kind: "send" };
 }
@@ -117,6 +133,8 @@ export interface ComposerDeliveryContext {
   bangAvailable: boolean;
   /** The main action now, for a send route without an explicit action. */
   primaryActionKind: ComposerActionKind;
+  /** See `resolvePrimaryDeliveryRoute`; the server keeps such sends in order. */
+  steerHeld: boolean;
   patientQueueEnabled: boolean;
   topicShiftSupported: boolean;
   topicShiftCompactPercent: number | undefined;
@@ -185,7 +203,10 @@ export function planComposerDelivery(
     return {
       kind: "deliver",
       text,
-      intent: sendIntent(route.action ?? context.primaryActionKind),
+      intent: sendIntent(
+        route.action ??
+          (context.steerHeld ? "steer" : context.primaryActionKind),
+      ),
     };
   }
   if (route.kind === "project-queue") {

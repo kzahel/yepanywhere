@@ -115,6 +115,7 @@ import {
   type SubmissionCompositionSnapshot,
   useComposerDelivery,
 } from "../hooks/useComposerDelivery";
+import { readStoredEnterAction } from "../lib/composerDelivery";
 import { useComposerSpeechState } from "../hooks/useComposerSpeechState";
 import {
   getSlashCommandArgumentCompletionMatches,
@@ -693,14 +694,9 @@ export function MessageInput({
     version?.clientDefaults?.collapsedComposerButton ?? "primary";
   const enterActionStorageKey = `${draftKey}:enter-action-kind`;
   const [enterActionOverride, setEnterActionOverride] =
-    useState<BusyComposerDefaultAction | null>(() => {
-      try {
-        const stored = localStorage.getItem(enterActionStorageKey);
-        return stored === "queue" || stored === "steer" ? stored : null;
-      } catch {
-        return null;
-      }
-    });
+    useState<BusyComposerDefaultAction | null>(() =>
+      readStoredEnterAction(enterActionStorageKey),
+    );
   // Patient queue intent is a global preference (Message Delivery settings):
   // when on, a queued message waits for verified-idle before delivery instead
   // of promoting at the next end of turn.
@@ -731,9 +727,15 @@ export function MessageInput({
     null,
   );
   const steerNowEnabled = steerNowOverride ?? steerNowDefault;
+  const busyAction = enterActionOverride ?? busyComposerDefaultAction;
   const effectivePrimaryActionKind = hasActiveDualActions
-    ? (enterActionOverride ?? busyComposerDefaultAction)
+    ? busyAction
     : basePrimaryActionKind;
+  // A steering provider loses its steer only to a queued compaction.
+  const steerHeld =
+    supportsSteering &&
+    basePrimaryActionKind === "queue" &&
+    busyAction === "steer";
   const effectivePatientQueuePatienceSeconds =
     clampPatientPatienceSeconds(patientQueuePatienceSeconds) ??
     DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS;
@@ -777,14 +779,7 @@ export function MessageInput({
   const canAttach = !!(projectId && sessionId && onAttach);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(enterActionStorageKey);
-      setEnterActionOverride(
-        stored === "queue" || stored === "steer" ? stored : null,
-      );
-    } catch {
-      setEnterActionOverride(null);
-    }
+    setEnterActionOverride(readStoredEnterAction(enterActionStorageKey));
   }, [enterActionStorageKey]);
 
   const toggleEnterActionKind = useCallback(() => {
@@ -1181,6 +1176,7 @@ export function MessageInput({
     controls,
     disabled,
     effectivePrimaryActionKind,
+    steerHeld,
     forkSummaryMode,
     interimTranscriptRef,
     isComposing,

@@ -150,6 +150,26 @@ releases input. Later successful completion releases work normally. If the
 provider never settles, Stop/Kill ends that owner. Failed operation recovery
 never means sending `/compact` as a model prompt.
 
+### Sends behind a queued compaction
+
+A Send is input with `steer` or `direct` intent and no effort modifier. Sends
+reach the agent in the order sent:
+
+- A Send waits behind any compaction queued before it, regular or patient, and
+  keeps its own intent, so the patient default never applies to it. An explicit
+  Queue press still follows that default.
+- Delivery follows queue order. Adjacent waiting Sends go together as one turn,
+  whatever the join window; a queued message between them keeps its own turn.
+  Later Sends join the waiting ones and never pass them.
+- Cancelling the compaction mid-turn steers its waiting Sends into that turn.
+- With no Send waiting, a new Send may still pass ordinary queued or patient
+  messages, which wait by choice.
+
+The client submits such a Send as `deferred: true` with
+`deliveryIntent: "steer"`. This needs no capability: older servers already
+accept the pair and deliver it as an ordinary queued message, which may run
+before a patient compaction and goes one per turn unless joined.
+
 Regular entries retain their process-local lifetime. Pending patient compact
 commands use the existing patient persistence and resume paused after restart.
 Hard-abort recovery reactivates the existing conversation without using a

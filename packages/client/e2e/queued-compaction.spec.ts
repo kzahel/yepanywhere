@@ -314,8 +314,37 @@ test("Send still steers while the provider compacts mid-turn", async ({
         (await requests("turn/steer")).map((r) => r.params.input[0].text),
       )
       .toEqual(["FIRST_DURING_COMPACT", "SECOND_DURING_COMPACT"]);
-    await expect(page.locator("[data-deferred-message]")).toHaveCount(0);
+    const waiting = page.locator("[data-deferred-message]");
+    await expect(waiting).toHaveCount(0);
+
+    // Behind the user's own queued /compact, Send waits without going patient.
+    await input.pressSequentially("/compact");
+    await page
+      .getByRole("button", { name: /^Queue message/ })
+      .first()
+      .click();
+    await expect(waiting.filter({ hasText: "/compact" })).toContainText(
+      "Patient",
+    );
+    for (const text of ["THIRD_AFTER_COMPACT", "FOURTH_AFTER_COMPACT"]) {
+      await expect(input).toHaveValue("");
+      await input.pressSequentially(text);
+      await input.press("Enter");
+      await expect(waiting.filter({ hasText: text })).toBeVisible();
+      await expect(waiting.filter({ hasText: text })).not.toContainText(
+        "Patient",
+      );
+    }
+    expect(await requests("turn/steer")).toHaveLength(2);
     await f.releaseCompactBoundary();
+    await f.releaseCompactCompletion();
+    await expect
+      .poll(async () =>
+        (await requests("turn/start"))
+          .slice(2)
+          .map((r) => r.params.input[0].text.match(/\w+_AFTER_COMPACT/g)),
+      )
+      .toEqual([["THIRD_AFTER_COMPACT", "FOURTH_AFTER_COMPACT"]]);
   } finally {
     await context.close();
     await f.close();

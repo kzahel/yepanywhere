@@ -115,6 +115,8 @@ export interface ComposerDeliveryInputs {
   speechPendingRef: SpeechState["speechPendingRef"];
   speechTranscriptionIdsRef: { current: string[] };
   speechTurnIdRef: SpeechState["speechTurnIdRef"];
+  /** Main action is Queue only because a queued `/compact` waits. */
+  steerHeld: boolean;
   textareaRef: { current: HTMLTextAreaElement | null };
   topicShiftCompactPercent: number | undefined;
   topicShiftSupported: boolean;
@@ -168,6 +170,7 @@ export function useComposerDelivery({
   speechPendingRef,
   speechTranscriptionIdsRef,
   speechTurnIdRef,
+  steerHeld,
   textareaRef,
   topicShiftCompactPercent,
   topicShiftSupported,
@@ -299,8 +302,9 @@ export function useComposerDelivery({
       resolvePrimaryDeliveryRoute({
         forkMode,
         primaryActionKind: effectivePrimaryActionKind,
+        steerHeld,
       }),
-    [effectivePrimaryActionKind, forkMode],
+    [effectivePrimaryActionKind, forkMode, steerHeld],
   );
 
   // Every press of the message box delivers through this one function
@@ -363,6 +367,7 @@ export function useComposerDelivery({
         doneAvailable: !!onDone,
         bangAvailable: !!bangSupport,
         primaryActionKind: effectivePrimaryActionKind,
+        steerHeld,
         patientQueueEnabled,
         topicShiftSupported,
         topicShiftCompactPercent,
@@ -464,6 +469,7 @@ export function useComposerDelivery({
       return true;
     },
     [
+      steerHeld,
       attachments.length,
       bangSupport,
       buildSubmissionMetadata,

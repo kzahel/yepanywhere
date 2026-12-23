@@ -3,6 +3,7 @@ import {
   clampPatientPatienceSeconds,
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   type ProviderName,
+  stripPatientQueuePrefix,
 } from "@yep-anywhere/shared";
 import type { UserMessage } from "../sdk/types.js";
 
@@ -94,4 +95,19 @@ export function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
     clampPatientPatienceSeconds(entry.message.metadata?.patienceSeconds) ??
     DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS;
   return patienceSeconds * 1000;
+}
+
+/**
+ * A queued patient message rewritten for immediate steering: the steer
+ * delivery intent replaces the patient one (and its now-moot patience),
+ * and one recognized patient prefix is stripped because its "when done"
+ * wording no longer applies to an immediate send.
+ */
+export function toSteeredPatientMessage(message: UserMessage): UserMessage {
+  const { patienceSeconds: _patience, ...metadata } = message.metadata ?? {};
+  return {
+    ...message,
+    text: stripPatientQueuePrefix(message.text),
+    metadata: { ...metadata, deliveryIntent: "steer" },
+  };
 }

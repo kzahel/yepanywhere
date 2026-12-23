@@ -143,6 +143,63 @@ describe("queued compaction boundary", () => {
     expect(f.queue.drain()[0]?.text).toBe("AFTER");
   });
 
+  const send = (text: string) => ({
+    text,
+    tempId: text,
+    metadata: { deliveryIntent: "steer" as const },
+  });
+  const patientCompact = () => ({
+    ...compact(),
+    metadata: { deliveryIntent: "patient" as const, patienceSeconds: 1 },
+  });
+
+  it("keeps Sends in order behind a patient compact, whatever arrives later", async () => {
+    const f = fixture(false);
+    f.p.deferMessage(patientCompact());
+    f.p.deferMessage(send("A"), { promoteIfReady: true });
+    f.p.queueMessage(send("B")); // sent without knowing about the compact
+    await f.event({ type: "result" });
+    f.p.deferMessage(send("C"), { promoteIfReady: true }); // while idle
+    expect(f.queue.depth).toBe(0);
+    const now = Date.now();
+    expect(
+      f.p.promoteEligiblePatientDeferredMessages({
+        quietSinceMs: now,
+        now: now + 1000,
+      }).promoted,
+    ).toBe(true);
+    await waitFor(() => expect(f.queue.depth).toBe(1));
+    await f.queue[Symbol.asyncIterator]().next();
+    await f.event({ type: "system", subtype: "compact_boundary" });
+    f.p.queueMessage(send("D"));
+    await f.event({ type: "result" });
+    await waitFor(() => expect(f.queue.depth).toBeGreaterThan(0));
+    // Released together even with the default join window of 0.
+    expect(f.p.getDeferredQueueSummary()).toHaveLength(0);
+    const text = f.queue
+      .drain()
+      .map((m) => m.text)
+      .join("|");
+    expect(text.match(/\b[ABCD]\b/g)).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("steers held Sends at once when the compact is cancelled mid-turn", async () => {
+    const steer = vi.fn(async (_message: { text: string }) => true);
+    const f = fixture(false, { steerFn: steer });
+    f.p.deferMessage(patientCompact());
+    f.p.deferMessage(send("A"));
+    f.p.deferMessage({
+      text: "QUEUED",
+      tempId: "queued",
+      metadata: { deliveryIntent: "deferred" },
+    });
+    f.p.deferMessage(send("B"));
+    expect(f.p.cancelDeferredMessage("compact")).toBe(true);
+    expect(steer).toHaveBeenCalledOnce();
+    expect(steer.mock.calls[0]![0].text.match(/\b[AB]\b/g)).toEqual(["A", "B"]);
+    expect(f.p.getDeferredQueueSummary()).toMatchObject([{ tempId: "queued" }]);
+  });
+
   it("preserves patient readiness and retires its persisted command before provider dispatch", async () => {
     await withSessionQueuePersistence(async ({ service, projectId }) => {
       const f = fixture(false, {

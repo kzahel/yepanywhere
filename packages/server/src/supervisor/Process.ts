@@ -57,7 +57,6 @@ import {
   isLocalCommandEchoTurn,
   normalizeRecapAfterSeconds,
   parseNativeSessionId,
-  stripPatientQueuePrefix,
 } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { getLogger } from "../logging/logger.js";
@@ -125,8 +124,15 @@ import {
   isCompactionGateOpen,
   withoutCompactionHeldPatientTail,
   patientPatienceMsForEntry,
+  toSteeredPatientMessage,
 } from "./deferred-queue-entries.js";
 import { isPreparingInput } from "./input-preparation.js";
+import {
+  isSend,
+  leadingSends,
+  waitsBehindHeldSends,
+  withoutSendsBehindCompaction,
+} from "./held-sends.js";
 import { type LocalNotice, buildLocalNoticeMessage } from "./local-notice.js";
 import {
   buildAskUserQuestionPrompt,
@@ -3575,7 +3581,8 @@ export class Process {
     if (
       message.queuedCompact ||
       this.queuedCompactionBlocksInput ||
-      this.configurationHold.active
+      this.configurationHold.active ||
+      waitsBehindHeldSends(message, this.deferredQueue)
     ) {
       return this.deferMessage(message);
     }
@@ -3804,10 +3811,13 @@ export class Process {
       !this.queuedCompactionBlocksInput &&
       !this.configurationHold.active &&
       // Deferred input never overtakes a deferred compaction that has not
-      // started yet; patient compactions keep their own, later boundary.
+      // started yet; patient compactions keep their own, later boundary. A
+      // Send waits behind either kind.
       !this.deferredQueue.some(
         (entry) =>
-          entry.compact && !usesPatientDeliveryPath(entry, this.provider),
+          entry.compact &&
+          (isSend(acceptedMessage) ||
+            !usesPatientDeliveryPath(entry, this.provider)),
       ) &&
       !compactionGateFor(acceptedMessage) &&
       this._state.type === "idle"
@@ -3986,8 +3996,10 @@ export class Process {
       this.deletePersistedPatientDeferredEntries([removed], "cancelled");
     }
     this.emitDeferredQueueChange("cancelled", tempId);
-    if (removed?.compact && this._state.type === "idle")
-      void this.transitionToIdle();
+    if (removed?.compact) {
+      if (this._state.type === "idle") void this.transitionToIdle();
+      else this.steerReleasedSends();
+    }
     return true;
   }
 
@@ -5447,7 +5459,7 @@ export class Process {
     }
 
     const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      this.deferredQueue.filter(
+      withoutSendsBehindCompaction(this.deferredQueue).filter(
         (entry) => !usesPatientDeliveryPath(entry, this.provider),
       ),
     );
@@ -5459,10 +5471,31 @@ export class Process {
     const { joinWindowSeconds } = this.resolveDeferredDelivery();
     if (eligible[0]?.compact) return this.startQueuedCompaction(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const group = this.leadingJoinGroup(
-      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
-      joinWindowSeconds,
+    const deliverable =
+      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
+    const joined = this.leadingJoinGroup(deliverable, joinWindowSeconds);
+    const sends = leadingSends(deliverable);
+    return this.deliverDeferredGroup(
+      sends.length > joined.length ? sends : joined,
+      { allowSteer: false },
     );
+  }
+
+  /** Sends freed inside a running turn steer into it, as when first sent. */
+  private steerReleasedSends(): void {
+    if (this.queuedCompactionBlocksInput || this.configurationHold.active)
+      return;
+    const sends = withoutSendsBehindCompaction(this.deferredQueue).filter(
+      (entry) => isSend(entry.message),
+    );
+    if (sends.length > 0) this.deliverDeferredGroup(sends, {});
+  }
+
+  /** Hand queued entries to the provider as one turn, in the given order. */
+  private deliverDeferredGroup(
+    group: DeferredQueueEntry[],
+    options: { allowSteer?: boolean },
+  ): boolean {
     const anchors = this.deferredComposeAnchors(group);
     const providerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(entry.message, anchors[index]),
@@ -5472,9 +5505,7 @@ export class Process {
         ? providerMessages[0]!
         : this.concatMessages(providerMessages);
 
-    const result = this.queuePreparedMessage(providerTurn, {
-      allowSteer: false,
-    });
+    const result = this.queuePreparedMessage(providerTurn, options);
     if (!result.success) {
       this.emitDeferredQueueChange("queued", group[0]?.message.tempId);
       return false;
@@ -5785,48 +5816,8 @@ export class Process {
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
       joinWindowSeconds,
     );
-    const anchors = this.deferredComposeAnchors(group);
-    const providerMessages = group.map((entry, index) =>
-      this.prepareProviderMessage(entry.message, anchors[index]),
-    );
-    const providerTurn =
-      providerMessages.length === 1
-        ? providerMessages[0]!
-        : this.concatMessages(providerMessages);
-    const result = this.queuePreparedMessage(providerTurn, {
-      allowSteer: false,
-    });
-
-    if (!result.success) {
-      this.emitDeferredQueueChange("queued", eligible[0]?.message.tempId);
-      return { promoted: false, nextPatienceMsRemaining };
-    }
-
-    const promotedEntries = new Set<DeferredQueueEntry>(group);
-    this.deferredQueue = this.deferredQueue.filter(
-      (entry) => !promotedEntries.has(entry),
-    );
-    this.deletePersistedPatientDeferredEntries(group, "promoted");
-    this.emitDeferredQueueChange(
-      "promoted",
-      group.length === 1 ? group[0]!.message.tempId : undefined,
-    );
-    return { promoted: true, nextPatienceMsRemaining };
-  }
-
-  /**
-   * A queued patient message rewritten for immediate steering: the steer
-   * delivery intent replaces the patient one (and its now-moot patience),
-   * and one recognized patient prefix is stripped because its "when done"
-   * wording no longer applies to an immediate send.
-   */
-  private toSteeredPatientMessage(message: UserMessage): UserMessage {
-    const { patienceSeconds: _patience, ...metadata } = message.metadata ?? {};
-    return {
-      ...message,
-      text: stripPatientQueuePrefix(message.text),
-      metadata: { ...metadata, deliveryIntent: "steer" },
-    };
+    const promoted = this.deliverDeferredGroup(group, { allowSteer: false });
+    return { promoted, nextPatienceMsRemaining };
   }
 
   /**
@@ -5872,7 +5863,7 @@ export class Process {
     const anchors = this.deferredComposeAnchors(group);
     const steerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(
-        this.toSteeredPatientMessage(entry.message),
+        toSteeredPatientMessage(entry.message),
         anchors[index],
       ),
     );

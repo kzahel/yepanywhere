@@ -262,8 +262,10 @@ advance it past never-fetched connector rows.
   sent before and after. YA must not turn it into a queued or patient message,
   which later steers would overtake. **Now** is dropped for such a steer, since
   it would abort the request writing the summary.
-- Only a `/compact` in YA's own queue makes the primary action Queue; see
-  [explicit queued compaction](queued-messages.md#explicit-queued-compaction).
+- Only a `/compact` in YA's own queue makes the primary action Queue. Such a
+  press is still a Send: it waits for that compaction, never as a patient
+  message, and keeps its place among other Sends. See
+  [Sends behind a queued compaction](queued-messages.md#sends-behind-a-queued-compaction).
 - If compaction is non-interruptible in the provider and blocks continuation,
   manual retry should remain a conscious user action, not automatic polling
   forever.
