@@ -31,8 +31,11 @@ import {
   type SessionDetailRevealSnapshotInput,
 } from "../lib/sessionDetail/sessionDetailCoordinator";
 import { isActiveWindowRealUserTurn } from "../lib/sessionDetail/activeWindowTrimPolicy";
+import {
+  debugLogIncrementalRefreshDiagnostic,
+  type IncrementalRefreshDiagnosticState,
+} from "../lib/sessionDetail/incrementalRefreshDiagnostic";
 import { getSessionDetailRetentionDefaults } from "../lib/sessionDetail/sessionDetailRetention";
-import { isClientLogCollectionActive } from "../lib/diagnostics";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import {
   DEFAULT_SESSION_INITIAL_HISTORY_COMPACTIONS,
@@ -85,7 +88,6 @@ export type SessionLoadResult = SessionDetailLoadCompleteResult;
 export type { AgentContent, AgentContentMap } from "../lib/sessionDetail/types";
 
 const DEFAULT_INITIAL_TAIL_TURNS = 20;
-const INCREMENTAL_REFRESH_DIAGNOSTIC_INTERVAL_MS = 30_000;
 const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
 const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
 const INITIAL_HISTORY_FULL_REASON = "browser initial history preference";
@@ -248,51 +250,6 @@ export function __resetSessionLoadCacheForTest(): void {
 
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
-}
-
-interface IncrementalRefreshDiagnosticState {
-  routeKey: string;
-  lastReportedAtMs: number;
-  suppressedCount: number;
-}
-
-function debugLogIncrementalRefreshDiagnostic(
-  state: IncrementalRefreshDiagnosticState,
-  input: {
-    projectId: string;
-    sessionId: string;
-    afterMessageId?: string;
-    incrementalError: Error;
-    reconciliationError?: Error;
-    outcome: "failed" | "recovered";
-  },
-): void {
-  if (!import.meta.env.DEV && !isClientLogCollectionActive()) {
-    return;
-  }
-
-  const nowMs = Date.now();
-  if (
-    nowMs - state.lastReportedAtMs <
-    INCREMENTAL_REFRESH_DIAGNOSTIC_INTERVAL_MS
-  ) {
-    state.suppressedCount += 1;
-    return;
-  }
-
-  const suppressedCount = state.suppressedCount;
-  state.lastReportedAtMs = nowMs;
-  state.suppressedCount = 0;
-  console.info("[SessionIncrementalRefresh]", {
-    event: "incremental-refresh-reconciliation",
-    outcome: input.outcome,
-    projectId: input.projectId,
-    sessionId: input.sessionId,
-    afterMessageId: input.afterMessageId,
-    incrementalError: input.incrementalError.message,
-    reconciliationError: input.reconciliationError?.message,
-    ...(suppressedCount > 0 && { suppressedCount }),
-  });
 }
 
 function yieldForSessionLoadingProgressPaint(
