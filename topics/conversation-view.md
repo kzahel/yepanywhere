@@ -371,7 +371,9 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   [live edge](#what-the-server-sends) whole, so live and saved copies of a call
   meet complete, and the ordinary reconciliation of each provider applies. A
   live Codex call that looks like a trimmed one is another run and keeps its own
-  row.
+  row. A first read answered more than about 80 seconds after the stream opened
+  can leave both copies of one call
+  ([gap](../gaps/trimmed-codex-replay-crosses-live-edge.md)).
 - **Hydration changes bodies only.** It fills rows that are still loaded and
   still trimmed, by ID, without adding or moving any. Within a message it
   replaces the blocks that lost something and leaves the others as rendered,

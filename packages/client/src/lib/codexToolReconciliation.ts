@@ -136,19 +136,6 @@ function getToolUseFingerprint(
   )}`;
 }
 
-/**
- * The server trims a call only once no stream can still deliver its live copy,
- * so a live call that looks the same is another run of it.
- */
-function wasSettledWhenLoaded(messages: Message[], callId: string): boolean {
-  return messages.some(
-    (message) =>
-      wasLoadedTrimmed(message) &&
-      (getToolBlock(message, "tool_use")?.id === callId ||
-        getToolBlock(message, "tool_result")?.tool_use_id === callId),
-  );
-}
-
 function getTimestampMs(
   message: Message,
   metadata: CodexToolCorrelationMetadata,
@@ -159,11 +146,23 @@ function getTimestampMs(
   return Number.isFinite(timestampMs) ? timestampMs : null;
 }
 
-function collectToolUseCandidates(messages: Message[]): ToolUseCandidate[] {
+function collectToolUseCandidates(messages: Message[]): {
+  candidates: ToolUseCandidate[];
+  /**
+   * Calls loaded trimmed. The server trims a call only once no stream can still
+   * deliver its live copy, so a live call that looks the same is another run.
+   */
+  settledCallIds: Set<unknown>;
+} {
   const candidates: ToolUseCandidate[] = [];
+  const settledCallIds = new Set<unknown>();
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
     if (!message) continue;
+    if (wasLoadedTrimmed(message)) {
+      settledCallIds.add(getToolBlock(message, "tool_use")?.id);
+      settledCallIds.add(getToolBlock(message, "tool_result")?.tool_use_id);
+    }
     const metadata = getCodexToolCorrelation(message);
     const block = getToolBlock(message, "tool_use");
     if (!metadata || !block) continue;
@@ -179,7 +178,7 @@ function collectToolUseCandidates(messages: Message[]): ToolUseCandidate[] {
       toolUseId,
     });
   }
-  return candidates;
+  return { candidates, settledCallIds };
 }
 
 function replaceToolBlockId(
@@ -247,7 +246,7 @@ function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
  * left untouched rather than content-deduped heuristically.
  */
 export function reconcileCodexToolMessages(messages: Message[]): Message[] {
-  const candidates = collectToolUseCandidates(messages);
+  const { candidates, settledCallIds } = collectToolUseCandidates(messages);
   const liveCandidates = candidates.filter(
     (candidate) => !isDurableOrigin(candidate.metadata.origin),
   );
@@ -293,7 +292,7 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
         bestDeltaMs = deltaMs;
       }
     }
-    if (!best || wasSettledWhenLoaded(messages, durable.toolUseId)) continue;
+    if (!best || settledCallIds.has(durable.toolUseId)) continue;
     liveToDurable.set(best.metadata.itemId, durable.toolUseId);
     durableToLive.set(durable.toolUseId, best.metadata.itemId);
     matchedLiveIds.add(best.metadata.itemId);
