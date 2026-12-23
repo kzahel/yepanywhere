@@ -41,6 +41,7 @@ import type {
 import type { ToolDisplayAction } from "./tool-display-actions.js";
 import type { ProjectPathLinkTarget } from "./project-path-links.js";
 import type { TrimmedToolOutput } from "./transcript/trimmedToolOutput.js";
+import type { TrimmedToolInput } from "./transcript/trimFacts.js";
 import type { UploadedFile } from "./upload.js";
 import type {
   NonHumanUserTurn,
@@ -67,6 +68,8 @@ export interface AppContentBlock {
   name?: string;
   input?: unknown;
   _completedWithoutResult?: true;
+  /** Facts kept from an input that a trimmed response shortened. */
+  _trimmedInput?: TrimmedToolInput;
   /** YA-derived presentation semantics; recomputed rather than persisted. */
   _displayActions?: ToolDisplayAction[];
   /** The MCP App view this tool call's tool declared. */

@@ -1,7 +1,7 @@
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../types";
+import { wasLoadedTrimmed } from "../lib/sessionDetail/trimmedBodyMerge";
 import {
   sessionToolUrls,
   sessionVhostApp,
@@ -102,8 +102,6 @@ export function useSessionRightPane(
   const [killing, setKilling] = useState(false);
   const initialized = useRef(new Set<string>());
   const announced = useRef(new Set<string>());
-  /** Rows first loaded without their output: what hydration reveals is history. */
-  const seenTrimmed = useRef(new Set<string>());
   const [state, setState] = useState(() => emptyPane(key, savedApps.latest));
   const current = state.key === key ? state : emptyPane(key, savedApps.latest);
   if (state.key !== key) setState(current);
@@ -144,13 +142,12 @@ export function useSessionRightPane(
     >();
     const initializing = !initialized.current.has(key);
     for (const message of messages) {
-      const messageId = message.uuid ?? message.id ?? "output";
-      const rowKey = `${key}:${messageId}`;
-      if (isBodyTrimmed(message)) seenTrimmed.current.add(rowKey);
-      const historical = initializing || seenTrimmed.current.has(rowKey);
+      // The server trims only finished, saved output. The row itself says so,
+      // however late this pane first sees it.
+      const historical = initializing || wasLoadedTrimmed(message);
       for (const raw of sessionToolUrls(message)) {
         const app = sessionVhostApp(raw, config, window.location.href);
-        const announcementId = `${messageId}:${raw}`;
+        const announcementId = `${message.uuid ?? message.id ?? "output"}:${raw}`;
         // Historical tool URLs stay historical even if bearer access, vhost
         // metadata or a sandbox mapping makes them resolvable only later.
         if (historical) announced.current.add(`vhost:${key}:${announcementId}`);
@@ -201,13 +198,8 @@ export function useSessionRightPane(
   );
   const latest = apps.at(-1);
   const latestId = latest ? `vhost:${key}:${latest.announcementId}` : undefined;
-  // Without every tool output, finding no app does not mean there is none.
-  const discoveryIncomplete = useMemo(
-    () => !latest && messages.some(isBodyTrimmed),
-    [latest, messages],
-  );
   useEffect(() => {
-    if (!active || discoveryIncomplete) return;
+    if (!active) return;
     // Publish local discovery changes, never echo another tab's storage write.
     // Different transcript windows can legitimately have different latest apps.
     // A play-activated app keeps its id so a reopened session can seed it.
@@ -218,7 +210,7 @@ export function useSessionRightPane(
           : { ...latest, announcementId: undefined }
         : undefined,
     );
-  }, [active, discoveryIncomplete, latest, saveLatest]);
+  }, [active, latest, saveLatest]);
   // Only a fresh tool announcement opens the pane. A viewer-activated app is
   // already on screen in its announcing viewer, and a seeded one is a saved
   // grant that storage cannot establish is still alive.

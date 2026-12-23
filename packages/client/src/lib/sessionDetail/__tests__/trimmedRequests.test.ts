@@ -1,0 +1,240 @@
+import {
+  encodeCapabilityIds,
+  type RelayRequest,
+  SERVER_CAPABILITIES,
+} from "@yep-anywhere/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetDeveloperModeForTest } from "../../../hooks/useDeveloperMode";
+import { setConversationViewPreference } from "../../../hooks/useConversationView";
+import {
+  asClientSummarySourceKey,
+  LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+} from "../../clientSummaryStore";
+import { resetClientQueryControllerForTests } from "../../clientQueryController";
+import { RelayProtocol } from "../../connection/RelayProtocol";
+import {
+  getSourceRuntimeRegistry,
+  resetSourceRuntimeRegistryForTests,
+} from "../../sourceRuntime";
+import { UI_KEYS } from "../../storageKeys";
+import { FakeSourceTransport, type SourceTransport } from "../../transport";
+import { NativeSourceTransport } from "../../transport/NativeSourceTransport";
+import { NativeTransportFixture } from "../../transport/__tests__/nativeTransportFixture";
+import { resetVersionQueryForTests } from "../../versionQuery";
+import {
+  toolCall,
+  toolResult,
+  trimWindow,
+} from "../__fixtures__/trimmingServer";
+import { createConversationDetailView } from "../conversationDetailView";
+import { selectSessionDetailMessages } from "../selectors";
+import { createSessionDetailCoordinator } from "../sessionDetailCoordinator";
+
+const HOST_A = asClientSummarySourceKey("host:a");
+const HOST_B = asClientSummarySourceKey("host:b");
+const WINDOW = { projectId: "p", sessionId: "s", tailCompactions: 2 };
+const TRIMMED_REQUEST =
+  "/projects/p/sessions/s?tailCompactions=2&view=conversation";
+const FULL_REQUEST = "/projects/p/sessions/s?tailCompactions=2";
+const ROWS = [toolCall("a", 1), toolResult("a", 2)];
+
+/** A version answer as servers send it now: a bit, not a name. */
+const SUPPORTED = {
+  current: "0.15.2",
+  capabilityEncoding: 1,
+  capabilityBits: encodeCapabilityIds([
+    SERVER_CAPABILITIES.condensedSessionDetail.id,
+  ]),
+};
+const DETAIL = {
+  session: { id: "s", projectId: "p", provider: "claude" },
+  messages: trimWindow(ROWS),
+  ownership: { owner: "none" },
+  view: "conversation",
+};
+
+async function flush(): Promise<void> {
+  for (let turn = 0; turn < 3; turn += 1)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function setFlag(enabled: boolean): void {
+  localStorage.setItem(
+    UI_KEYS.developerMode,
+    JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
+  );
+  window.dispatchEvent(
+    new StorageEvent("storage", { key: UI_KEYS.developerMode }),
+  );
+}
+
+function forgetVersions(): void {
+  resetVersionQueryForTests();
+  resetClientQueryControllerForTests();
+}
+
+/** A host whose version answer waits for the test. */
+function host(sourceKey: typeof HOST_A) {
+  const paths: string[] = [];
+  let answerVersion!: (value: unknown) => void;
+  const version = new Promise((resolve) => {
+    answerVersion = resolve;
+  });
+  getSourceRuntimeRegistry().registerSourceTransport(sourceKey, {
+    kind: "custom",
+    createTransport: () =>
+      new FakeSourceTransport({
+        fetch: (async (path: string) => {
+          if (path.startsWith("/version")) return version;
+          paths.push(path);
+          return DETAIL;
+        }) as never,
+      }),
+  });
+  return { paths, answerVersion };
+}
+
+function open(sourceKey: typeof HOST_A) {
+  const detail = createSessionDetailCoordinator({
+    entryKey: { sourceKey, projectId: "p", sessionId: "s" },
+    runtime: getSourceRuntimeRegistry().getOrCreateSourceRuntime(sourceKey),
+    detailView: createConversationDetailView(sourceKey),
+  });
+  return { detail, release: detail.retain() };
+}
+
+describe("trimmed requests on the wire", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setConversationViewPreference(true);
+    setFlag(true);
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_A);
+  });
+
+  afterEach(() => {
+    setConversationViewPreference(true);
+    forgetVersions();
+    resetSourceRuntimeRegistryForTests();
+    getSourceRuntimeRegistry().setCurrentSourceKey(
+      LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+    );
+    localStorage.clear();
+    __resetDeveloperModeForTest();
+  });
+
+  it("reads the encoded bit before deciding what the first window asks for", async () => {
+    for (const [version, expected] of [
+      [SUPPORTED, TRIMMED_REQUEST],
+      [{ ...SUPPORTED, capabilityBits: encodeCapabilityIds([]) }, FULL_REQUEST],
+    ] as const) {
+      forgetVersions();
+      resetSourceRuntimeRegistryForTests();
+      const a = host(HOST_A);
+      const { detail, release } = open(HOST_A);
+      const load = detail.loadDetail(WINDOW);
+      await flush();
+      expect(a.paths).toEqual([]);
+      a.answerVersion(version);
+      await load;
+      expect(a.paths).toEqual([expected]);
+      release();
+    }
+  });
+
+  it("keeps a deferred request on the host that answered, or drops it", async () => {
+    const a = host(HOST_A);
+    const b = host(HOST_B);
+    const kept = open(HOST_A);
+    const left = open(HOST_A);
+    const keptLoad = kept.detail.loadDetail(WINDOW);
+    const leftLoad = left.detail.loadDetail(WINDOW);
+    await flush();
+
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+    left.release();
+    a.answerVersion(SUPPORTED);
+
+    await expect(leftLoad).rejects.toMatchObject({ name: "AbortError" });
+    await keptLoad;
+    expect(a.paths).toEqual([TRIMMED_REQUEST]);
+    expect(b.paths).toEqual([]);
+    kept.release();
+  });
+
+  it("stops waiting as soon as the reader turns trimming off", async () => {
+    for (const [turnOff, turnOn] of [
+      [() => setFlag(false), () => setFlag(true)],
+      [
+        () => setConversationViewPreference(false),
+        () => setConversationViewPreference(true),
+      ],
+    ] as const) {
+      resetSourceRuntimeRegistryForTests();
+      const a = host(HOST_A);
+      const { detail, release } = open(HOST_A);
+      const load = detail.loadDetail(WINDOW);
+      await flush();
+      turnOff();
+      await load;
+      expect(a.paths).toEqual([FULL_REQUEST]);
+      a.answerVersion(SUPPORTED);
+      release();
+      turnOn();
+      await flush();
+      forgetVersions();
+    }
+  });
+
+  /** Both ends of a real framed connection to a server without the route. */
+  const relay = (): SourceTransport => {
+    const protocol = new RelayProtocol({
+      sendMessage: (message) => {
+        const { id } = message as RelayRequest;
+        queueMicrotask(() =>
+          protocol.routeMessage({
+            type: "response",
+            id,
+            status: 404,
+            body: { error: "Not found" },
+          }),
+        );
+      },
+      sendUploadChunk: async () => undefined,
+      ensureConnected: async () => undefined,
+      isConnected: () => true,
+      supportsStreamedResponses: true,
+    });
+    return new FakeSourceTransport({
+      kind: "secure",
+      fetch: (path, init) => protocol.fetch(path, init),
+    });
+  };
+  const native = (): SourceTransport => {
+    const channel = new NativeTransportFixture(true, "CONNECTED", true);
+    channel.handler = () => ({
+      status: 404,
+      headers: { "content-type": "application/json" },
+      body: { error: "Not found" },
+    });
+    return new NativeSourceTransport(channel.channel);
+  };
+
+  it.each([
+    ["relay", relay],
+    ["native", native],
+  ])("reloads in full when %s answers 404 for hydration", async (_, create) => {
+    getSourceRuntimeRegistry().registerSourceTransport(HOST_A, {
+      kind: "custom",
+      createTransport: create,
+    });
+    const { detail, release } = open(HOST_A);
+    detail.applyInitialLoad(DETAIL as never);
+    const reload = vi.fn(async () => {});
+    detail.onFullWindowNeeded(reload);
+    expect(await detail.hydration.hydrate(["a-result"])).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(detail.hydration.statusOf(["a-result"])).toBe("idle");
+    expect(detail.readSelected(selectSessionDetailMessages)).toHaveLength(2);
+    release();
+  });
+});

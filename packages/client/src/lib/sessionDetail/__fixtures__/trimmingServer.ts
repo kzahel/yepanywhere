@@ -1,4 +1,5 @@
 import { type ProviderName, toUrlProjectId } from "@yep-anywhere/shared";
+import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../../../types";
 import { asClientSummarySourceKey } from "../../clientSummaryStore";
@@ -20,6 +21,13 @@ function at(second: number): string {
   return new Date(
     Date.parse("2026-12-23T10:00:00.000Z") + second * 1000,
   ).toISOString();
+}
+
+/** Text long enough to trim, whose end is not implied by its beginning. */
+export function longText(label: string): string {
+  return Array.from({ length: 400 }, (_, index) => `${label}-${index}`).join(
+    " ",
+  );
 }
 
 export function prompt(id: string, second = 0): Message {
@@ -44,7 +52,7 @@ export function toolCall(callId: string, second = 0): Message {
           type: "tool_use",
           id: callId,
           name: "Bash",
-          input: { command: `run ${callId} with every flag` },
+          input: { command: `run ${longText(callId)}` },
         },
       ],
     },
@@ -56,14 +64,14 @@ export function toolResult(callId: string, second = 0): Message {
     uuid: `${callId}-result`,
     type: "user",
     timestamp: at(second),
-    toolUseResult: { stdout: `${callId} full output` },
+    toolUseResult: { stdout: longText(`${callId}-out`) },
     message: {
       role: "user",
       content: [
         {
           type: "tool_result",
           tool_use_id: callId,
-          content: `${callId} full output`,
+          content: longText(`${callId}-out`),
         },
       ],
     },
@@ -77,39 +85,14 @@ export function thinking(id: string, second = 0): Message {
     timestamp: at(second),
     message: {
       role: "assistant",
-      content: [{ type: "thinking", thinking: `${id} full thought` }],
+      content: [{ type: "thinking", thinking: longText(`${id}-thought`) }],
     },
   };
 }
 
-/** Stand-in for the server's trimmer: same envelope, bodies cut, marker set. */
-export function trim(message: Message): Message {
-  const content = message.message?.content;
-  if (!Array.isArray(content)) return message;
-  let lost = false;
-  const blocks = content.map((block) => {
-    if (block.type === "tool_use") {
-      lost = true;
-      const command = (block.input as { command?: string }).command ?? "";
-      return { ...block, input: { command: `${command.slice(0, 12)}…` } };
-    }
-    if (block.type === "tool_result") {
-      lost = true;
-      return { ...block, content: "" };
-    }
-    if (block.type === "thinking") {
-      lost = true;
-      return { ...block, thinking: "" };
-    }
-    return block;
-  });
-  if (!lost) return message;
-  return {
-    ...message,
-    ...(message.toolUseResult ? { toolUseResult: {} } : {}),
-    message: { ...message.message, content: blocks },
-    _bodyTrimmed: true,
-  };
+/** What a trimmed response holds in place of these rows, as one window. */
+export function trimWindow(rows: readonly Message[]): Message[] {
+  return [...trimConversationBodies(rows).messages];
 }
 
 interface Deferred<T> {
@@ -145,6 +128,8 @@ export class TrimmingServer implements SourceApiClient {
   /** When set, a window waits for the test instead of answering at once. */
   holdWindows = false;
   readonly heldWindows: (() => void)[] = [];
+  /** When set, a catch-up fails as if its anchor broke the server's read. */
+  failCatchUps = false;
   /** Number of oldest rows left out of a window as an older page. */
   olderCount = 0;
 
@@ -155,6 +140,8 @@ export class TrimmingServer implements SourceApiClient {
 
   getSession(input: GetSessionInput): Promise<GetSessionResult> {
     this.windowRequests.push(input);
+    if (this.failCatchUps && input.afterMessageId)
+      return Promise.reject(new Error("catch-up failed"));
     const result = this.window(input);
     if (!this.holdWindows) return Promise.resolve(result);
     const held = deferred<GetSessionResult>();
@@ -196,7 +183,11 @@ export class TrimmingServer implements SourceApiClient {
     );
     const catchUp = Boolean(input.afterMessageId) && anchor >= 0;
     if (catchUp) rows = rows.slice(anchor + 1);
-    else if (input.beforeMessageId) rows = rows.slice(0, this.olderCount);
+    else if (input.beforeMessageId)
+      rows = rows.slice(
+        0,
+        rows.findIndex((row) => getMessageId(row) === input.beforeMessageId),
+      );
     else rows = rows.slice(this.olderCount);
     const trimmed = input.view === "conversation" && !input.afterMessageId;
     const older = !input.beforeMessageId && this.olderCount > 0;
@@ -212,7 +203,7 @@ export class TrimmingServer implements SourceApiClient {
         messageCount: this.transcript.length,
         ownership: { owner: "none" },
       },
-      messages: trimmed ? rows.map(trim) : rows,
+      messages: trimmed ? trimWindow(rows) : rows,
       ownership: { owner: "none" },
       ...(trimmed ? { view: "conversation" as const } : {}),
       ...(catchUp

@@ -1,6 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
+import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
+import { hydrateTrimmedMessages } from "../../lib/sessionDetail/trimmedBodyMerge";
 import type { Message } from "../../types";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import {
@@ -87,38 +90,88 @@ describe("session right pane lifecycle", () => {
     });
     expect(result.current.selected?.url).toContain("/review");
   });
-  it("treats output that hydration reveals as history, not a new app", () => {
+  it("never opens an app that a trimmed page brought, even if hydrated while parked", () => {
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");
-    const saved = `${SESSION_APPS_KEY_PREFIX}trimmed`;
     invalidateLocalStorageValues();
-    const complete = { ...output("review"), uuid: "old-app" };
-    const trimmed: Message = {
-      uuid: "old-app",
-      content: [{ type: "tool_result", content: "" }],
-      _bodyTrimmed: true,
-    };
-    renderHook(() =>
-      useSessionRightPane("trimmed", [complete], config, true, "trimmed"),
-    ).unmount();
-    const remembered = localStorage.getItem(saved);
-    expect(remembered).toContain("/review");
-
+    const call = (id: string): Message => ({
+      uuid: `${id}-use`,
+      type: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id,
+          name: "Bash",
+          input: { command: `serve ${id}` },
+        },
+      ],
+    });
+    const served = (id: string): Message => ({
+      uuid: `${id}-result`,
+      type: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: id,
+          content: `${"log line\n".repeat(100)}Open http://localhost:19432/${id}`,
+        },
+      ],
+    });
+    const older = [call("old"), served("old")];
+    const trimmed = [...trimConversationBodies(older).messages];
+    expect(isBodyTrimmed(trimmed[1]!)).toBe(true);
     const { result, rerender } = renderHook(
-      ({ messages }) =>
-        useSessionRightPane("trimmed", messages, config, true, "trimmed"),
-      { initialProps: { messages: [trimmed] } },
+      ({ messages, active }) =>
+        useSessionRightPane("parked", messages, config, active, "parked"),
+      { initialProps: { messages: [call("now")], active: true } },
     );
-    expect(result.current.apps).toHaveLength(0);
-    // An absent body is not evidence that the session has no app.
-    expect(localStorage.getItem(saved)).toBe(remembered);
-
-    rerender({ messages: [complete] });
+    rerender({ messages: [call("now")], active: false });
+    rerender({
+      messages: [...hydrateTrimmedMessages(trimmed, older), call("now")],
+      active: true,
+    });
     expect(result.current.apps).toHaveLength(1);
     expect(result.current.selected).toBeUndefined();
+
+    // Output that finishes later is news, trimmed history before it or not.
     rerender({
-      messages: [complete, { ...output("fresh"), uuid: "fresh-app" }],
+      messages: [...trimmed, call("now"), served("now")],
+      active: true,
     });
-    expect(result.current.selected?.url).toContain("/fresh");
+    expect(result.current.selected?.url).toContain("/now");
+  });
+  it("finds the app a trimmed result names, before any hydration", () => {
+    const rows = trimConversationBodies([
+      {
+        uuid: "use",
+        type: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "t",
+            name: "Bash",
+            input: { command: "serve" },
+          },
+        ],
+      },
+      {
+        uuid: "result",
+        type: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t",
+            content: `${"log line\n".repeat(100)}http://localhost:19432/review`,
+          },
+        ],
+      },
+    ] as Message[]).messages;
+    const { result } = renderHook(() =>
+      useSessionRightPane("named", [...rows], config, true, "named"),
+    );
+    expect(result.current.apps).toHaveLength(1);
+    expect(localStorage.getItem(`${SESSION_APPS_KEY_PREFIX}named`)).toContain(
+      "/review",
+    );
   });
   it("auto-opens a fresh artifact without vhosts and does not open older history", async () => {
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");

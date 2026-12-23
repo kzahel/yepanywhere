@@ -68,6 +68,14 @@ function approxDedupOptions(provider: string | undefined): {
   };
 }
 
+/** Approximate matching covers this provider's tools, keyed by its call IDs. */
+function matchesByToolId(provider: string | undefined): boolean {
+  return (
+    usesApproxMessageDedup(provider) &&
+    !approxDedupOptions(provider).excludeTools
+  );
+}
+
 function isDurableRecapOverlay(message: Message): boolean {
   return typeof message.yaRecapSource === "string";
 }
@@ -335,7 +343,13 @@ function applyStreamMessage(
 
   // Before every replay short cut below: they discard the incoming copy because
   // its row is already durable, which says nothing about that row's body.
-  const completed = completeTrimmedMessage(state.messages, incoming);
+  const completed = state.mayHoldTrimmedRows
+    ? completeTrimmedMessage(
+        state.messages,
+        incoming,
+        matchesByToolId(provider),
+      )
+    : undefined;
   if (completed) return { ...state, messages: completed };
 
   if (isReplay && replayCoveredByPersisted(state, incoming)) {
@@ -868,12 +882,45 @@ function reduceSessionDetailStateUnchecked(
   }
 }
 
+/** Trimmed rows arrive only in loaded windows, never from the stream. */
+function trackTrimmedRows(
+  state: SessionDetailState,
+  next: SessionDetailState,
+  action: SessionDetailAction,
+): SessionDetailState {
+  let mayHold: boolean;
+  switch (action.type) {
+    case "restoreRouteSnapshot":
+    case "loadPersistedTranscript":
+    case "replaceTailWindow":
+    case "trimLoadedWindow":
+    case "hydrateTrimmedMessages":
+      mayHold = next.messages.some(isBodyTrimmed);
+      break;
+    case "applyCatchupMessages":
+    case "prependOlderMessages":
+      mayHold =
+        state.mayHoldTrimmedRows === true ||
+        action.messages.some(isBodyTrimmed);
+      break;
+    default:
+      return next;
+  }
+  if (mayHold === (next.mayHoldTrimmedRows === true)) return next;
+  const { mayHoldTrimmedRows: _previous, ...rest } = next;
+  return mayHold ? { ...rest, mayHoldTrimmedRows: true } : rest;
+}
+
 /** A late REST/route snapshot cannot relock input after a newer startup event. */
 export function reduceSessionDetailState(
   state: SessionDetailState,
   action: SessionDetailAction,
 ): SessionDetailState {
-  const next = reduceSessionDetailStateUnchecked(state, action);
+  const next = trackTrimmedRows(
+    state,
+    reduceSessionDetailStateUnchecked(state, action),
+    action,
+  );
   if (
     !state.session ||
     !next.session ||

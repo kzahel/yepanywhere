@@ -140,6 +140,29 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     expect(result.current.messageHydration.statusOf(["a-use"])).toBe("idle");
   });
 
+  it("recovers from a failed catch-up with a complete window", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    server.failCatchUps = true;
+    await act(() => result.current.fetchNewMessages());
+    expect(
+      server.windowRequests.map(({ afterMessageId, view }) => ({
+        afterMessageId,
+        view,
+      })),
+    ).toEqual([
+      { afterMessageId: undefined, view: "conversation" },
+      { afterMessageId: "b-result", view: undefined },
+      { afterMessageId: undefined, view: undefined },
+    ]);
+    expect(result.current.messages.some(isBodyTrimmed)).toBe(false);
+
+    // A reprojection the reader did not wait on can still be trimmed.
+    await act(() => result.current.refreshTranscriptTail());
+    expect(server.windowRequests.at(-1)?.view).toBe("conversation");
+  });
+
   it("requests search pages complete, since hydration cannot fill them", async () => {
     const server = new TrimmingServer(TURN);
     const { result } = mount(server);

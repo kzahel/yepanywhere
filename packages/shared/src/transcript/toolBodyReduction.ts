@@ -1,5 +1,4 @@
 import { decodeCodeModeOutput } from "../code-mode-output.js";
-import { unwrapCodexCommandExecutionShell } from "../codex-tool-correlation.js";
 import { asRecord, isRecord } from "../plain-record.js";
 import { agentResultMetadataText } from "./agentResults.js";
 import { getDisplayBashCommandFromInput } from "./bashCommand.js";
@@ -181,9 +180,6 @@ function reduceValue(
  */
 function reduceCommand(command: string): string {
   if (command.length <= MAX_LABEL_TEXT) return command;
-  // Codex's live and saved copies are paired after removing this wrapper,
-  // which a cut would leave unterminated.
-  if (unwrapCodexCommandExecutionShell(command) !== null) return command;
   const reduced = boundText(command, MAX_LABEL_TEXT);
   const full = getDisplayBashCommandFromInput({ command });
   const cut = getDisplayBashCommandFromInput({ command: reduced });
@@ -207,13 +203,6 @@ function reduceCommand(command: string): string {
   return cutQuotedPath ? command : reduced;
 }
 
-/** Whether any text is left that tells this call from another. */
-function identifiesCall(input: unknown): boolean {
-  if (typeof input === "string") return input.trim() !== "";
-  if (!input || typeof input !== "object") return false;
-  return Object.values(input).some(identifiesCall);
-}
-
 export interface ReducedToolInput {
   input: unknown;
   omittedChars: number;
@@ -221,9 +210,7 @@ export interface ReducedToolInput {
 
 /**
  * The input of a completed routine call without its bodies. `linksPolls` keeps
- * a command whole because a later poll's row can quote it. Something that
- * identifies the call always remains: a client pairs the live and saved copies
- * of a Codex call, whose IDs can differ, by their input.
+ * a command whole because a later poll's row can quote it.
  */
 export function reduceToolInput(
   toolName: string,
@@ -237,7 +224,7 @@ export function reduceToolInput(
     labels: new Set(fields?.input),
     // Labels count and quote members of known tools' input arrays.
     keepsArray: (field) => !!fields && !BODY_ARRAY_FIELDS.has(field),
-    // Labels skip empty text. With no label to mislead, a start identifies.
+    // Labels skip empty text. With no label to mislead, a start helps.
     omittedText: fields ? "" : undefined,
     readsRawPatch: canonical === "Edit",
     omittedChars: 0,
@@ -262,8 +249,7 @@ export function reduceToolInput(
   const reduced = reduceValue(source, field, state, true);
   const next =
     isBash && isRecord(reduced) ? { ...reduced, ...restored } : reduced;
-  if (state.omittedChars < MIN_OMITTED_CHARS || !identifiesCall(next))
-    return { input, omittedChars: 0 };
+  if (state.omittedChars < MIN_OMITTED_CHARS) return { input, omittedChars: 0 };
   return { input: next, omittedChars: state.omittedChars };
 }
 

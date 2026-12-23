@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import { describe, expect, it } from "vitest";
 import type { Message, SessionMetadata } from "../../../types";
 import {
@@ -163,33 +165,51 @@ describe("trimLoadedWindow reducer action", () => {
     expect(trimmed.activeWindowTrimRevision).toBe(1);
   });
 
-  it("keeps unclaimed agent content while a retained body is absent", () => {
-    const start = message("start", "user");
-    const state = loadedState([
+  it("keeps the agents trimmed rows still name, and no others", () => {
+    const report = `${"Findings. ".repeat(100)}\nagentId: `;
+    const result = (toolUseId: string, fields: Partial<Message>): Message => ({
+      ...message(`${toolUseId}-result`, "user"),
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: toolUseId, content: report },
+        ],
+      },
+      ...fields,
+    });
+    const named = (id: string): Partial<Message> => ({
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: id, content: `${report}by-text` },
+        ],
+      },
+    });
+    const { messages } = trimConversationBodies([
       message("old"),
-      start,
-      { ...taskMessage("task-row", "tool-1"), _bodyTrimmed: true },
+      message("start", "user"),
+      taskMessage("row-1", "tool-1"),
+      result("tool-1", named("tool-1")),
+      taskMessage("row-2", "tool-2"),
+      result("tool-2", {
+        toolUseResult: { agentId: "by-field", content: [{ text: report }] },
+      }),
     ]);
-    state.toolUseToAgentEntries = [["tool-old", "agent-old"]];
+    expect(messages.filter(isBodyTrimmed)).toHaveLength(2);
+    const state = loadedState([...messages]);
     state.agentContent = {
-      "agent-old": agentContent("completed"),
-      "agent-unclaimed": agentContent("completed"),
+      "by-text": agentContent("completed"),
+      "by-field": agentContent("completed"),
+      "left-the-window": agentContent("completed"),
     };
-    const reduce = (from: SessionDetailState) =>
-      Object.keys(
-        reduceSessionDetailState(from, {
-          type: "trimLoadedWindow",
-          startMessageId: "start",
-          reason: "user_turn",
-          nowMs: NOW_MS,
-        }).agentContent,
-      );
 
-    expect(reduce(state)).toEqual(["agent-unclaimed"]);
-    const complete = state.messages.map(
-      ({ _bodyTrimmed: _marker, ...row }) => row,
-    );
-    expect(reduce({ ...state, messages: complete })).toEqual([]);
+    const pruned = reduceSessionDetailState(state, {
+      type: "trimLoadedWindow",
+      startMessageId: "start",
+      reason: "user_turn",
+      nowMs: NOW_MS,
+    });
+    expect(Object.keys(pruned.agentContent)).toEqual(["by-text", "by-field"]);
   });
 
   it("creates loaded-window pagination when none existed", () => {

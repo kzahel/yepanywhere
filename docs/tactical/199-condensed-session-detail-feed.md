@@ -123,11 +123,12 @@ remaining text. Omitted result text is `"…"` so it is
 neither empty nor plausible output. A message that would save under 256
 characters stays whole.
 
-A shortened input always keeps text that identifies the call: a command start,
-path, patch file list, search term, or the first 200 characters of an unknown
-tool's text. Otherwise the input stays whole. The client needs it to pair the
-live and saved copies of a Codex call, whose IDs can differ. A long command
-inside a `bash -lc '…'` wrapper stays whole because pairing removes the wrapper.
+The live and saved copies of a Codex call can have different IDs, so a client
+pairs them by their complete normalized input. When that input is shortened,
+the `tool_use` block carries its digest as `_trimmedInput.codexCall`: 128 bits
+of SHA-512 over the same canonical text the client compares. Pairing goes
+through `isSameCodexCall` in `codexCallIdentity.ts`, never through a prefix.
+Digests are computed only for shortened calls and the copies compared to them.
 
 Citation sources are collected from the untrimmed window first, so visible prose
 HTML equals the full response. Links for bare filenames are not in that HTML: the
@@ -154,6 +155,11 @@ Provider-reader cache objects are never mutated.
   state on every toggle.
 - **Full always wins.** A trimmed copy never replaces content already present
   for the same message, from either the stream, a catch-up or hydration.
+- **Bodies are adopted by ID only**, by message ID or a provider's own tool call
+  ID. Codex rows paired by content share identity, never a trimmed body.
+- **A failed catch-up** is answered with a complete window, because it is still
+  that catch-up. A reprojection after a rewind is an ordinary window request
+  and may be trimmed.
 - **Expanding a turn** hydrates only that turn's trimmed messages. The summary
   shows progress, failure offers retry, and scroll stays anchored. Collapsing
   and expanding again needs no request.
@@ -167,10 +173,10 @@ Provider-reader cache objects are never mutated.
   the other three conditions hold.
 - **Turning the developer flag off** stops new trimmed requests. Already loaded
   trimmed messages can still be hydrated.
-- **Missing messages** cause a clean full window reload.
+- **Missing messages** cause a clean full window reload, shared by everything
+  that needs it. Trimmed pages requested for the replaced window are dropped.
 - **Local app links** are read from tool output, under activity summaries and in
-  the Apps menu. They are missing until hydration unless the trimmer keeps
-  results that contain a local URL. Step 5 must settle which.
+  the Apps menu. The trimmer keeps them, so they need no hydration.
 - Other consumers of loaded messages must either work with trimmed bodies or
   hydrate what they need; none may present trimmed text as complete.
 

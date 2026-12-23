@@ -200,8 +200,17 @@ export class SessionDetailCoordinator {
   readonly hydration: MessageHydration;
 
   private readonly detailView: ConversationDetailView;
+  /** Set until a window with every body has replaced the loaded one. */
   private fullWindowRequired = false;
-  private reloadFullWindow: (() => void) | undefined;
+  private reloadFullWindow: (() => Promise<void>) | undefined;
+  private fullReload: Promise<void> | undefined;
+  /** Counts loaded windows discarded or replaced, and views that closed. */
+  private windowGeneration = 0;
+  /** Counts windows given up because hydration could not complete them. */
+  private recoveryGeneration = 0;
+  /** The view that held this entry is gone. False until one has held it. */
+  private closed = false;
+  private holds = 0;
   private readonly streamBuffer = createSessionDetailStreamBuffer();
   private initialLoadComplete = false;
   private initialLoadEpoch = 0;
@@ -227,6 +236,8 @@ export class SessionDetailCoordinator {
     this.runtime = runtime;
     this.detailView = detailView;
     this.hydration = new MessageHydration({
+      isOpen: () => !this.closed,
+      pendingFullReload: () => this.fullReload,
       readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
       mayRequest: () => detailView.mayHydrate(),
       request: (messageIds, signal) =>
@@ -234,6 +245,7 @@ export class SessionDetailCoordinator {
           projectId: entryKey.projectId,
           sessionId: entryKey.sessionId,
           messageIds,
+          transport: runtime.transport,
           signal,
         }),
       apply: (messages) => {
@@ -241,7 +253,9 @@ export class SessionDetailCoordinator {
       },
       reloadInFull: () => {
         this.fullWindowRequired = true;
-        this.reloadFullWindow?.();
+        this.windowGeneration += 1;
+        this.recoveryGeneration += 1;
+        this.startFullReload();
       },
     });
     this.activeWindowTrimEnabled =
@@ -275,46 +289,95 @@ export class SessionDetailCoordinator {
    * outcome the server cannot judge yet.
    */
   loadDetail(input: GetSessionInput): Promise<GetSessionResult> {
-    if (input.afterMessageId) return this.api.getSession(input);
-    if (this.fullWindowRequired) return this.loadFullDetail(input);
+    if (input.afterMessageId || this.fullWindowRequired)
+      return this.loadFullDetail(input);
     const trim = this.detailView.shouldTrim();
-    if (typeof trim === "boolean") return this.loadDetailAs(trim, input);
-    return trim.then((resolved) => this.loadDetailAs(resolved, input));
+    if (trim === false) return this.loadFullDetail(input);
+    if (trim === true) return this.loadTrimmedDetail(input);
+    return this.loadDetailOnceKnown(input, trim);
   }
 
-  private loadDetailAs(
-    trim: boolean,
-    input: GetSessionInput,
-  ): Promise<GetSessionResult> {
-    if (this.fullWindowRequired) return this.loadFullDetail(input);
-    return this.api.getSession(
-      trim ? { ...input, view: "conversation" } : input,
-    );
+  /** Load session detail with every body, whatever the reader's view hides. */
+  loadFullDetail(input: GetSessionInput): Promise<GetSessionResult> {
+    return this.api.getSession(input);
   }
 
-  private async loadFullDetail(
+  private loadTrimmedDetail(input: GetSessionInput): Promise<GetSessionResult> {
+    return this.api.getSession({
+      ...input,
+      view: "conversation",
+      transport: this.runtime.transport,
+    });
+  }
+
+  private async loadDetailOnceKnown(
     input: GetSessionInput,
+    trim: Promise<boolean>,
   ): Promise<GetSessionResult> {
-    const data = await this.api.getSession(input);
-    if (!input.beforeMessageId) this.fullWindowRequired = false;
-    return data;
+    const resolved = await trim;
+    if (this.closed) {
+      throw new DOMException("The session view closed.", "AbortError");
+    }
+    if (resolved && !this.fullWindowRequired) {
+      return this.loadTrimmedDetail(input);
+    }
+    // Another source can have been selected while this one was being asked.
+    return this.loadFullDetail({
+      ...input,
+      transport: this.runtime.transport,
+    });
+  }
+
+  /**
+   * Load detail that joins or replaces the window loaded now. `isCurrent` must
+   * be asked just before applying it: rows trimmed for a window that has since
+   * been replaced or closed may no longer exist, so hydration could not fill
+   * them.
+   */
+  async loadForWindow(
+    input: GetSessionInput,
+  ): Promise<{ data: GetSessionResult; isCurrent(): boolean }> {
+    const { windowGeneration, recoveryGeneration } = this;
+    const data = await this.loadDetail(input);
+    return {
+      data,
+      isCurrent: () =>
+        recoveryGeneration === this.recoveryGeneration &&
+        (windowGeneration === this.windowGeneration ||
+          !data.messages.some(isBodyTrimmed)),
+    };
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   /**
    * Own how the mounted view replaces its window when hydration cannot
    * complete it. A request made before the view was listening runs now.
    */
-  onFullWindowNeeded(reload: () => void): () => void {
+  onFullWindowNeeded(reload: () => Promise<void>): () => void {
     this.reloadFullWindow = reload;
-    if (this.fullWindowRequired) reload();
+    if (this.fullWindowRequired) this.startFullReload();
     return () => {
       if (this.reloadFullWindow === reload) this.reloadFullWindow = undefined;
     };
   }
 
+  /** Every recovery that asks while one reload is under way joins it. */
+  private startFullReload(): void {
+    if (this.closed || this.fullReload || !this.reloadFullWindow) return;
+    const reload = this.reloadFullWindow()
+      .catch(() => {})
+      .finally(() => {
+        this.fullReload = undefined;
+      });
+    this.fullReload = reload;
+  }
+
   /** Rows just arrived; a view that shows bodies cannot leave any trimmed. */
   private completeLoadedBodies(loaded: readonly Message[]): void {
-    if (this.detailView.needsFullBodies() && loaded.some(isBodyTrimmed)) {
+    if (loaded.some(isBodyTrimmed) && this.detailView.needsFullBodies()) {
       void this.hydration.hydrateLoaded();
     }
   }
@@ -333,7 +396,7 @@ export class SessionDetailCoordinator {
   private resetForInitialLoad(): number {
     this.initialLoadEpoch += 1;
     this.initialLoadComplete = false;
-    this.hydration.reset();
+    this.discardWindow();
     resetSessionDetailStreamBuffer(this.streamBuffer);
     return this.initialLoadEpoch;
   }
@@ -449,8 +512,14 @@ export class SessionDetailCoordinator {
     return replaced;
   }
 
-  resetEntryState(): void {
+  /** Replies made for the window loaded until now no longer apply. */
+  private discardWindow(): void {
+    this.windowGeneration += 1;
     this.hydration.reset();
+  }
+
+  resetEntryState(): void {
+    this.discardWindow();
     this.cache.resetEntryState(this.entryKey);
     this.invalidateActiveWindowStructure();
   }
@@ -458,6 +527,8 @@ export class SessionDetailCoordinator {
   /** Hold the entry for a mounted view, following its choice of view. */
   retain(): () => void {
     const release = this.cache.retain(this.entryKey);
+    this.holds += 1;
+    this.closed = false;
     const unsubscribe = this.detailView.subscribe(() => {
       this.completeLoadedBodies(
         this.readSelected(selectSessionDetailMessages) ?? [],
@@ -465,7 +536,9 @@ export class SessionDetailCoordinator {
     });
     return () => {
       unsubscribe();
-      this.hydration.reset();
+      this.holds -= 1;
+      this.closed = this.holds === 0;
+      this.discardWindow();
       release();
     };
   }
@@ -967,6 +1040,10 @@ export class SessionDetailCoordinator {
     const completedTranscriptGrowth =
       next.messages.length > (previousMessages?.length ?? 0);
     if (change.invalidateStructure) {
+      this.windowGeneration += 1;
+      if (this.fullWindowRequired && !next.messages.some(isBodyTrimmed)) {
+        this.fullWindowRequired = false;
+      }
       this.invalidateActiveWindowStructure();
       this.completeLoadedBodies(next.messages);
     } else if (change.structuralMessages) {
