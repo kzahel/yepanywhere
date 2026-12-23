@@ -3948,7 +3948,7 @@
   "messageDeliveryProjectQueueShortcutTitle": "Use Ctrl+Enter for Project Queue",
   "messageDeliveryProjectQueueShortcutDescription": "When the Project Queue button is visible, Ctrl+Enter uses it instead of the per-session queue shortcut.",
   "messageDeliverySteersWhereReceivedTitle": "Show Steers Where the Agent Received Them",
-  "messageDeliverySteersWhereReceivedDescription": "In Claude sessions, a message you send mid-turn appears directly above the reply that could first answer it, with a timing tag that shows when you sent it and what you had just seen. In other providers' sessions, messages stay where you sent them. This choice is saved in this browser only.",
+  "messageDeliverySteersWhereReceivedDescription": "In Claude sessions, a message you send mid-turn appears directly above the reply that could first answer it, with a timing tag that shows when you sent it and what you had just seen. In other providers' sessions, messages stay where you sent them.",
   "messageDeliveryKeepMobileKeyboardOpenTitle": "Keep Mobile Keyboard Open After Delivery",
   "messageDeliveryKeepMobileKeyboardOpenDescription": "Refocus the composer after Send, Steer, or Queue on touch devices. When off, delivery closes the mobile keyboard and safely ends any pending keyboard composition.",
   "appearanceToolbarSteerNowTitle": "\"Now\" steering selector",
