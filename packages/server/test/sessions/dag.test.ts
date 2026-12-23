@@ -1041,6 +1041,20 @@ describe("findSiblingToolResults", () => {
         siblings: [],
       });
     });
+
+    it("returns no prompt or reply below the rest of a response", () => {
+      expect(
+        kept([
+          ...launches,
+          prompt("later", "three", 4),
+          call("reply", "later", 5, "response-2"),
+          result("one", 9),
+        ]),
+      ).toEqual({
+        active: ["ask", "one", "result-one"],
+        siblings: [["two", "three"]],
+      });
+    });
   });
 });
 

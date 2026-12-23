@@ -538,9 +538,11 @@ export interface SiblingToolBranch {
  *
  * Finally it returns the rest of one response. Claude writes each part as its
  * own row under the same `message.id`, so while parallel calls run, the first
- * result makes the calls after it a branch without any result. Parts of one
- * response are never alternatives, unless a prompt was written after an
- * earlier part, which is a rewind into the response.
+ * result makes the calls after it a branch without any result. Only the rows
+ * of that response return, never a prompt or reply below them; once one of
+ * the calls has a result, the completed-tool rule applies instead. When the
+ * conversation went on from the fork with a prompt, directly or behind
+ * connector rows, that was a rewind into the response and nothing returns.
  *
  * @param activeBranch - The active conversation branch
  * @param allMessages - All raw messages from the session
@@ -580,14 +582,20 @@ export function findSiblingToolBranches(
   const allToolResultIds = collectAllToolResultIds(allMessages);
 
   // Map each active-branch node to its successor, to recognize forks where
-  // the conversation continued through a bookkeeping row or a prompt
+  // the conversation continued through a bookkeeping row, and note the nodes
+  // that it left with a prompt, whatever connector rows lie between
   const activeSuccessorByUuid = new Map<string, ClaudeSessionEntry>();
-  for (let i = 0; i + 1 < activeBranch.length; i++) {
+  const leftWithPrompt = new Set<string>();
+  let nextConversationRow: ClaudeSessionEntry | undefined;
+  for (let i = activeBranch.length - 1; i >= 0; i--) {
     const node = activeBranch[i];
+    if (!node) continue;
     const successor = activeBranch[i + 1];
-    if (node && successor) {
-      activeSuccessorByUuid.set(node.uuid, successor.raw);
+    if (successor) activeSuccessorByUuid.set(node.uuid, successor.raw);
+    if (nextConversationRow && isPrompt(nextConversationRow)) {
+      leftWithPrompt.add(node.uuid);
     }
+    if (CONVERSATION_TYPES.has(node.raw.type)) nextConversationRow = node.raw;
   }
 
   // Find sibling branch starting points: children of active branch nodes that are not on active branch
@@ -657,30 +665,27 @@ export function findSiblingToolBranches(
     // Include branches that have at least one completed tool_use, or
     // conversation rows the provider orphaned behind a bookkeeping fork
     // (active branch continues through a system row, not a user-authored
-    // row — see the function doc), or the rest of the response that the
-    // branch point belongs to
+    // row — see the function doc)
     const successor = activeSuccessorByUuid.get(branchPoint);
     const orphanedByBookkeeping =
       successor?.type === "system" &&
       subtreeNodes.some((node) => CONVERSATION_TYPES.has(node.raw.type));
-    const responseId = getResponseId(nodeMap.get(branchPoint)?.raw);
-    const continuesResponse =
-      responseId !== undefined &&
-      responseId === getResponseId(nodeMap.get(startUuid)?.raw) &&
-      !(successor && isPrompt(successor));
+    let nodes: DagNode[] = [];
+    if (completedToolUseIds.length > 0 || orphanedByBookkeeping) {
+      nodes = subtreeNodes;
+    } else if (!leftWithPrompt.has(branchPoint)) {
+      // Otherwise only the rest of the response that was cut at the fork
+      const responseId = getResponseId(nodeMap.get(branchPoint)?.raw);
+      nodes = subtreeNodes.filter(
+        ({ raw }) =>
+          responseId !== undefined && getResponseId(raw) === responseId,
+      );
+    }
 
-    if (
-      completedToolUseIds.length > 0 ||
-      orphanedByBookkeeping ||
-      continuesResponse
-    ) {
+    if (nodes.length > 0) {
       // Sort nodes by lineIndex for consistent ordering
-      subtreeNodes.sort((a, b) => a.lineIndex - b.lineIndex);
-      siblingBranches.push({
-        branchPoint,
-        nodes: subtreeNodes,
-        completedToolUseIds,
-      });
+      nodes.sort((a, b) => a.lineIndex - b.lineIndex);
+      siblingBranches.push({ branchPoint, nodes, completedToolUseIds });
     }
   }
 

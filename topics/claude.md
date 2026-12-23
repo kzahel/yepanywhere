@@ -476,9 +476,10 @@ part of a response as its own row under one `message.id`, chained in
 order, and hangs each parallel call's result off that call. Until the
 later calls finish, the first result is the newest tip, and they are a
 branch without results; they stay visible in launch order, pending like
-any other running call and orphaned like one once no process runs.
-Deliberate rewind branches (active branch continues through a prompt)
-stay hidden. The client's `orderByParentChain` is
+any other running call and orphaned like one once no process runs. This
+rule returns only rows of that response, not a prompt or reply below them.
+Deliberate rewind branches (active branch continues through a prompt,
+directly or behind attachments and other connectors) stay hidden. The client's `orderByParentChain` is
 stable/minimal-motion so missing connector rows can never relocate a
 segment (a row moves only when its parent is present later in the same
 array).

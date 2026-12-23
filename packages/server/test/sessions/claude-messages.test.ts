@@ -74,6 +74,56 @@ describe("collectVisibleClaudeEntries", () => {
   });
 });
 
+describe("rewinds into a response of several rows", () => {
+  const at = (second: number) =>
+    new Date(Date.UTC(2026, 11, 23, 15, 24, second)).toISOString();
+  const row = (
+    uuid: string,
+    parentUuid: string | null,
+    second: number,
+    message?: object,
+  ): RawSessionMessage => ({
+    type: message ? ("id" in message ? "assistant" : "user") : "attachment",
+    uuid,
+    parentUuid,
+    timestamp: at(second),
+    ...(message && { message }),
+  });
+  const text = (value: string) => [{ type: "text", text: value }];
+
+  it.each([
+    ["directly", []],
+    ["behind an attachment", [row("hook", "first", 8)]],
+    [
+      "behind several connectors",
+      [
+        row("hook", "first", 7),
+        { ...row("notice", "hook", 8), type: "system", subtype: "info" },
+      ],
+    ],
+  ])("keeps the old branch hidden when the prompt follows %s", (_, links) => {
+    const { entries } = collectVisibleClaudeEntries([
+      row("ask", null, 0, { content: "Ask" }),
+      row("first", "ask", 1, { id: "response-1", content: text("One") }),
+      row("second", "first", 2, { id: "response-1", content: text("Two") }),
+      row("old", "second", 3, { content: "Old prompt" }),
+      row("old-reply", "old", 4, { id: "response-2", content: text("Old") }),
+      ...links,
+      row("new", links.at(-1)?.uuid ?? "first", 9, { content: "New prompt" }),
+      row("reply", "new", 10, { id: "response-3", content: text("New") }),
+    ]);
+    expect(
+      entries.map((entry) => ("uuid" in entry ? entry.uuid : undefined)),
+    ).toEqual([
+      "ask",
+      "first",
+      ...links.map(({ uuid }) => uuid),
+      "new",
+      "reply",
+    ]);
+  });
+});
+
 describe("Claude queue delivery identity", () => {
   it("pairs by normalized content before falling back to FIFO", () => {
     const timestamp = "2026-12-22T09:00:00.000Z";
