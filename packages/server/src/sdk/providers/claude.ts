@@ -13,6 +13,7 @@ import { assertClaudeCopyRoot } from "../../sessions/fork.js";
 import { assertSoleClaudeTranscript } from "../../sessions/claude-relocation.js";
 import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
+import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { claudeRouterEnvironment } from "./router-transport.js";
 import { claudeChildDiagnostics } from "./claude-child-diagnostics.js";
 import { extractPromptCacheRefreshUsage } from "./claude-prompt-cache-usage.js";
@@ -2276,15 +2277,14 @@ export class ClaudeProvider implements AgentProvider {
   /**
    * Convert an SDK message to our internal SDKMessage format.
    *
-   * We pass through all fields from the SDK without stripping.
+   * We pass through all SDK fields except the ones YA's own trimming owns.
    * This preserves debugging info, DAG structure, and metadata.
    */
   private convertMessage(
     message: AgentSDKMessage,
     goal?: ClaudeGoalSnapshot,
   ): SDKMessage {
-    // Pass through all fields, only normalize content blocks
-    const rawMessage = message as unknown as SDKMessage;
+    const rawMessage = withoutTrimFacts(message as unknown as SDKMessage);
     const sdkMessage =
       rawMessage.type === "user"
         ? { ...rawMessage, inputMessageIds: claudeInputMessageIds(rawMessage) }

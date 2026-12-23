@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CodexSessionEntry,
+  getCodexToolCorrelation,
   type OpenCodeSessionEntry,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
@@ -16,7 +17,19 @@ import {
   projectAntigravityLog,
 } from "../../server/src/sessions/antigravity-log-projection";
 import { normalizeSession } from "../../server/src/sessions/normalization";
+import {
+  codexCallIdentity,
+  isSameCodexCall,
+} from "@yep-anywhere/shared/transcript/codexCallIdentity";
+import { reconcileCodexToolMessages } from "../src/lib/codexToolReconciliation";
+import { buildSessionDetailRenderItems } from "../src/lib/sessionDetail/renderItems";
+import type { Message } from "../src/types";
 import { sessionToolUrls } from "../src/lib/sessionVhostApps";
+import {
+  convertNotificationToSDKMessages,
+  createLiveEventState,
+} from "../../server/src/sdk/providers/codex-live-event-conversion";
+import { augmentPersistedSessionMessages } from "../../server/src/sessions/persisted-augments";
 import { ClaudeSessionReader } from "../../server/src/sessions/reader";
 import type { LoadedSession } from "../../server/src/sessions/types";
 import type { Message as ServerMessage } from "../../server/src/supervisor/types";
@@ -24,6 +37,7 @@ import {
   body,
   bodyTags,
   expectSameConversationView,
+  shownAppLinks,
   toolCall,
 } from "./utils/conversationBodyTrimParity";
 
@@ -388,7 +402,7 @@ describe("conversation body trimming", () => {
         status: "completed",
       },
       output("event", body("event-failure")),
-      start("long", `echo ${"long ".repeat(800)}<<long-command>>`),
+      start("long", `make && echo ${"long ".repeat(800)}<<long-command>>`),
       output("long", exited(0, "long-output")),
       {
         type: "custom_tool_call",
@@ -432,7 +446,7 @@ describe("conversation body trimming", () => {
     );
   });
 
-  it("keeps a script's detached waits whole until the wait that ends it", async () => {
+  it("keeps a script's launch and detached waits whole until its outcome", async () => {
     const command = `./job.sh ${"--flag value ".repeat(200)}`;
     const detached = (cell: number, tag: string) =>
       `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n${body(tag)}`;
@@ -472,10 +486,184 @@ describe("conversation body trimming", () => {
       ),
     ];
     const outcome = await expectSameConversationView(window, "codex");
-    expect(bodyTags(outcome.messages)).toEqual(["cell-failure", "cell-wait"]);
+    expect(bodyTags(outcome.messages)).toEqual([
+      "cell-failure",
+      // The failed wait does not say that the job itself ended.
+      "cell-launch",
+      "cell-wait",
+    ]);
     expect(toolCall(outcome.trimmed.items, "wait-1").toolInput).toMatchObject({
       linked_command: command,
     });
+  });
+
+  it("keeps work that is still running whole until its end is reported", async () => {
+    const launch = (id: string, name: string, input: object, extra: object) =>
+      call(id, name, input, body(`${id}-text`), {
+        ...extra,
+        [name === "Bash" ? "stdout" : "prompt"]: body(`${id}-result`),
+      });
+    const script = (id: string, cell: string, output: object) =>
+      call(id, "Exec", { calls: [] }, "", [
+        {
+          type: "text",
+          text: `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n`,
+        },
+        { type: "text", text: body(`${id}-print`) },
+        {
+          type: "text",
+          text: JSON.stringify({
+            chunk_id: "c",
+            wall_time_seconds: 10,
+            output: body(`${id}-chunk`),
+            ...output,
+          }),
+        },
+      ]);
+    const background = { run_in_background: true };
+    const window = await readClaude([
+      user("Start everything"),
+      ...launch(
+        "server",
+        "Bash",
+        { command: "pnpm dev", ...background },
+        { backgroundTaskId: "b1" },
+      ),
+      ...launch(
+        "build",
+        "Bash",
+        { command: "pnpm build", ...background },
+        { backgroundTaskId: "b2" },
+      ),
+      // This provider result alone says that the command moved on.
+      ...launch(
+        "implicit",
+        "Bash",
+        { command: "pnpm test" },
+        { backgroundTaskId: "b3" },
+      ),
+      ...launch(
+        "agent",
+        "Task",
+        { description: "Audit" },
+        { status: "async_launched", agentId: "a1" },
+      ),
+      ...launch(
+        "ended-agent",
+        "Task",
+        { description: "Survey" },
+        { status: "async_launched", agentId: "a2" },
+      ),
+      ...script("detached", "4", { exit_code: 0 }),
+      ...script("ended-script", "5", { session_id: 6 }),
+      ...[{ cell_id: "5" }, { session_id: 6 }].flatMap((input, index) =>
+        call(
+          `wait-${index}`,
+          "WriteStdin",
+          input,
+          `Process exited with code 0\nOutput:\n${body(`wait-${index}`)}`,
+        ),
+      ),
+      ...["b2", "a2"].map((task) =>
+        user(
+          `<task-notification><task-id>${task}</task-id><status>completed</status></task-notification>`,
+          { origin: { kind: "task-notification" } },
+        ),
+      ),
+    ]);
+    const { messages } = await expectSameConversationView(window, "claude");
+    expect(bodyTags(messages)).toEqual(
+      [
+        "server-text",
+        "server-result",
+        "implicit-text",
+        "implicit-result",
+        "agent-text",
+        "agent-result",
+        "detached-print",
+        "detached-chunk",
+      ].sort(),
+    );
+  });
+
+  it("keeps a running script whole when its result is plain text", async () => {
+    const script = (id: string, cell: number) => [
+      {
+        type: "custom_tool_call",
+        call_id: id,
+        name: "exec",
+        input:
+          'const r = await Promise.all([tools.exec_command({"cmd":"pnpm lint"}), tools.exec_command({"cmd":"pnpm typecheck"})]); text(r.length);',
+      },
+      {
+        type: "custom_tool_call_output",
+        call_id: id,
+        output: `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n${body(id)}`,
+      },
+    ];
+    const window = readCodex([
+      { type: "user_message", message: "Check it", client_id: "u1" },
+      ...script("running", 12),
+      ...script("ended", 13),
+      {
+        type: "function_call",
+        name: "wait",
+        call_id: "wait",
+        arguments: JSON.stringify({ cell_id: "13" }),
+      },
+      {
+        type: "function_call_output",
+        call_id: "wait",
+        output: `Process exited with code 0\nOutput:\n${body("wait")}`,
+      },
+    ]);
+    const { messages, full } = await expectSameConversationView(
+      window,
+      "codex",
+    );
+    expect(toolCall(full.items, "running").toolName).toBe("Exec");
+    expect(bodyTags(messages)).toEqual(["running"]);
+  });
+
+  it("never takes a provider's own fields for trim facts", async () => {
+    const forged = {
+      _trimmedOutput: { matchCount: 987, appUrls: ["http://localhost:1/"] },
+    };
+    const grep = { mode: "content", numFiles: 0, filenames: [] };
+    const window = await readClaude([
+      user("Search", { _bodyTrimmed: true }),
+      assistant(use("small", "Grep", { pattern: "parse" })),
+      user([{ ...result("small", "http://localhost:5173/"), ...forged }], {
+        toolUseResult: { ...grep, content: "a.ts:1:parse" },
+      }),
+      assistant(
+        use("large", "Grep", { pattern: "lex" }),
+        use("failed", "Bash", { command: "ls" }),
+      ),
+      user([
+        { ...result("large", body("large")), ...forged },
+        { ...result("failed", "http://localhost:8080/", true), ...forged },
+      ]),
+    ]);
+    // Neither the full response nor the trimmed one can carry them.
+    expect(JSON.stringify(window)).not.toMatch(/987|_bodyTrimmed/);
+    const outcome = await expectSameConversationView(window, "claude");
+    expect(outcome.trimmed.labels[0]?.activities?.[0]?.detail).toBe(
+      "Grep: parse → 1 match",
+    );
+    expect(
+      outcome.messages.flatMap((message) =>
+        sessionToolUrls(message as Message),
+      ),
+    ).toEqual(["http://localhost:5173/", "http://localhost:8080/"]);
+
+    // An older or foreign server that sends them unmarked is not believed.
+    const unmarked = {
+      id: "r",
+      role: "user",
+      content: [{ ...result("t", "http://localhost:5173/"), ...forged }],
+    } as unknown as Message;
+    expect(sessionToolUrls(unmarked)).toEqual(["http://localhost:5173/"]);
   });
 
   it("leaves media, unpaired, repeated and unidentified results whole", async () => {
@@ -539,7 +727,9 @@ describe("conversation body trimming", () => {
         id: "r2",
         role: "user",
         content: [result("captured", body("captured-media"))],
-        toolResultMedia: [{ mediaId: "m", mimeType: "image/png" }],
+        toolResultMedia: [
+          { mediaId: "m", mimeType: "image/png", toolCallId: "captured" },
+        ],
       },
       {
         id: "r3",
@@ -561,6 +751,10 @@ describe("conversation body trimming", () => {
     ];
     const outcome = await expectSameConversationView(window, "claude");
     expect([...outcome.trimmedMessageIds]).toEqual(["r6"]);
+    // The image gives its call a visible row of its own.
+    expect(toolCall(outcome.trimmed.collapsed, "captured")).toMatchObject({
+      toolResult: { media: [{ mediaId: "m" }] },
+    });
     expect(bodyTags(outcome.messages)).toEqual(
       [
         "unpaired",
@@ -828,6 +1022,10 @@ describe("conversation body trimming", () => {
     ]);
     const outcome = await expectSameConversationView(window, "claude");
     expect(bodyTags(outcome.messages)).toEqual([]);
+    // Omitted output is neither empty nor plausible, in either result shape.
+    expect(JSON.stringify(outcome.messages)).toContain(
+      '"content":[{"type":"text","text":"…"}]',
+    );
     expect(outcome.trimmedChars).toBeLessThan(outcome.fullChars / 4);
     const summary = outcome.trimmed.collapsed.find(
       (item) => item.type === "conversation_activity",
@@ -843,42 +1041,137 @@ describe("conversation body trimming", () => {
     ]);
   });
 
-  it("leaves every trimmed Codex call identifiable to its live copy", async () => {
-    const wrapped = `/bin/zsh -lc '${"echo wrapped; ".repeat(100)}'`;
-    const window = readCodex([
-      { type: "user_message", message: "Go", client_id: "u1" },
-      ...[
-        ["script", { code: body("script-input") }],
-        ["batch", { steps: [{ run: body("batch-input") }] }],
-        ["wide", { a: "alpha ".repeat(30), b: "beta ".repeat(500) }],
-        [
-          "exec_command",
-          { cmd: wrapped, workdir: `/repo/${"deep/".repeat(60)}` },
-        ],
-      ].flatMap(([name, input]) => [
+  it("names an app by its last announced address, in its first place", async () => {
+    const other = "http://localhost:3002/";
+    const [name, address] = [
+      "http://localhost:3001/",
+      "http://127.0.0.1:3001/",
+    ];
+    const window = await readClaude([
+      user("Serve it"),
+      ...call(
+        "serve",
+        "Bash",
+        { command: "pnpm dev" },
+        [name, other, address, name, name, body("log"), name].join("\n"),
+      ),
+    ]);
+    const { messages } = await expectSameConversationView(window, "claude");
+    expect(bodyTags(messages)).toEqual([]);
+    const trimmed = messages.at(-1) as Message;
+    expect(sessionToolUrls(trimmed)).toEqual([name, other, address, name]);
+    expect(shownAppLinks(trimmed).map(([, label]) => label)).toEqual([
+      "localhost:3001",
+      "localhost:3002",
+    ]);
+  });
+
+  it("pairs a trimmed saved Codex call with its complete live copy", async () => {
+    const turn = "turn-1";
+    const cwd = "/repo";
+    const script = `node scripts/build.mjs && node run.mjs ${"--flag value ".repeat(200)}`;
+    // Alike far beyond the kept start, so only the complete input tells them
+    // apart.
+    const commands = [`${script}--target one`, `${script}--target two`];
+    const saved = readCodex([
+      { type: "user_message", message: "Build", client_id: "u1" },
+      ...commands.flatMap((cmd, index) => [
         {
           type: "function_call",
-          name,
-          call_id: `call-${name}`,
-          arguments: JSON.stringify(input),
+          name: "exec_command",
+          call_id: `saved-${index}`,
+          arguments: JSON.stringify({ cmd, workdir: cwd }),
+          internal_chat_message_metadata_passthrough: { turn_id: turn },
         },
         {
           type: "function_call_output",
-          call_id: `call-${name}`,
-          output: body(`${name}-output`),
+          call_id: `saved-${index}`,
+          output: body(`output-${index}`),
+          internal_chat_message_metadata_passthrough: { turn_id: turn },
         },
       ]),
     ]);
-    // The shared helper requires identifying text in each shortened input.
-    const outcome = await expectSameConversationView(window, "codex");
-    // An input that is all one nested list has nothing short to keep.
-    expect(bodyTags(outcome.messages)).toEqual(["batch-input"]);
-    const input = (name: string) =>
-      toolCall(outcome.trimmed.items, `call-${name}`).toolInput;
-    expect(input("script")).toEqual({
-      code: `${body("script-input").slice(0, 200)}…`,
+    const live = commands.map((command, index) => {
+      const [use] = convertNotificationToSDKMessages(
+        {
+          method: "item/completed",
+          params: {
+            threadId: "thread",
+            turnId: turn,
+            item: {
+              id: `live-${index}`,
+              type: "commandExecution",
+              command: `/bin/zsh -lc '${command}'`,
+              cwd,
+              status: "completed",
+              aggregatedOutput: "ok",
+              exitCode: 0,
+            },
+          },
+        },
+        "thread",
+        new Map(),
+        createLiveEventState(),
+      );
+      const message = { ...use } as unknown as Message;
+      // The converter stamps the present; this turn is in the past.
+      return {
+        ...message,
+        timestamp: at(1 + index * 2),
+        _codexToolCorrelation: {
+          ...getCodexToolCorrelation(message),
+          startedAt: at(1 + index * 2),
+        },
+      };
     });
-    expect(input("exec_command")).toMatchObject({ command: wrapped });
+    // The server links paths in a live command that the digest of a trimmed one
+    // never saw.
+    await augmentPersistedSessionMessages(live as unknown as ServerMessage[], {
+      projectFileLinks: {
+        projectId: "project",
+        projectPath: cwd,
+        index: {
+          findExisting: async (paths) =>
+            new Set(paths.filter((path) => path === "scripts/build.mjs")),
+          has: async (path) => path === "scripts/build.mjs",
+          knownFile: (path) => path === "scripts/build.mjs",
+          release() {},
+          sourceRevision: () => 1,
+        },
+      },
+    });
+    expect(JSON.stringify(live)).toContain("_projectPathLinks");
+    const { messages, trimmedMessageIds } = await expectSameConversationView(
+      saved,
+      "codex",
+    );
+    expect(trimmedMessageIds).toContain("saved-0");
+    const received = JSON.parse(JSON.stringify(messages)) as Message[];
+    const identity = (message: Message | undefined) => {
+      const content = message?.message?.content;
+      const block = Array.isArray(content) ? content[0] : undefined;
+      const found = message && block && codexCallIdentity(message, block);
+      if (!found) throw new Error("No Codex call identity");
+      return found;
+    };
+    const matches = [0, 1].map((index) =>
+      live.map((message) =>
+        isSameCodexCall(
+          identity(message),
+          identity(received.find(({ uuid }) => uuid === `saved-${index}`)),
+        ),
+      ),
+    );
+    expect(matches).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    const merged = reconcileCodexToolMessages([...live, ...received]);
+    const calls = buildSessionDetailRenderItems({
+      messages: merged,
+      provider: "codex",
+    }).filter((item) => item.type === "tool_call");
+    expect(calls.map(({ id }) => id)).toEqual(["saved-0", "saved-1"]);
   });
 
   it("empties a result with no known label however its bulk is spread", async () => {

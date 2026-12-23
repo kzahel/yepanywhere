@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
+import { compactCommandActivityPreview } from "@yep-anywhere/shared/transcript/commandActivity";
 import type { Message } from "../../../types";
 import type {
   ConversationActivityItem,
@@ -7,7 +8,6 @@ import type {
   ToolCallItem,
 } from "@yep-anywhere/shared/transcript/items";
 import {
-  compactCommandActivityPreview,
   projectConversationView,
   selectConversationThinkingPreviews,
   windowConversationViewItems,

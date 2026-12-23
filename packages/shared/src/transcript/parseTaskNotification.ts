@@ -1,4 +1,5 @@
 import type { Message } from "./message.js";
+import { taggedText } from "./taggedText.js";
 
 /**
  * Parsed view of a Claude Code `<task-notification>` entry — the message the SDK
@@ -60,14 +61,12 @@ export function isTaskNotificationMessage(msg: Message): boolean {
 }
 
 function extractTag(xml: string, tag: string): string | undefined {
-  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(xml);
-  const value = match?.[1]?.trim();
-  return value ? value : undefined;
+  return taggedText(xml, tag)?.trim() || undefined;
 }
 
 /**
  * Parse the `<task-notification>` XML body into structured fields. The body is a
- * flat set of single-value tags, so a few scoped regexes are enough — no XML
+ * flat set of single-value tags, so a few scoped scans are enough — no XML
  * dependency. Unknown/missing tags simply come back undefined.
  */
 export function parseTaskNotification(text: string): TaskNotification {

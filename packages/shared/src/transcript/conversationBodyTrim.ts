@@ -1,4 +1,6 @@
+import { getCodexToolCorrelation } from "../codex-tool-correlation.js";
 import { isRecord } from "../plain-record.js";
+import { codexCallDigest, codexCallIdentity } from "./codexCallIdentity.js";
 import { conversationViewSurfaceReason } from "./conversationSurface.js";
 import type { RenderItem, ToolCallItem } from "./items.js";
 import { getMessageId, type ContentBlock, type Message } from "./message.js";
@@ -8,14 +10,21 @@ import {
   createTranscriptProjectionMemo,
   type TranscriptProjectionMemo,
 } from "./projectionMemo.js";
-import { collectToolOutputFacts, extractDetachedPoll } from "./shellFolding.js";
+import {
+  collectToolOutputFacts,
+  extractDetachedPoll,
+  runningLaunchIds,
+} from "./shellFolding.js";
 import {
   boundText,
   MIN_OMITTED_CHARS,
   reduceToolInput,
   reduceToolResult,
+  type ShellPollReadings,
+  shellPollReadings,
   toolResultReportsFailure,
 } from "./toolBodyReduction.js";
+import { copyWithPrivateMetadata, withoutTrimFacts } from "./trimFacts.js";
 import type { TrimmedBodyMarker } from "./trimmedBody.js";
 
 /** Enough of an old thought to keep its row and prove it is not the whole. */
@@ -26,7 +35,8 @@ const WHOLE_THINKING_BLOCKS = 2;
  * Plans, questions and goals, whichever provider spelling reaches the
  * transcript. The view folds some of them, but they are short supervision
  * state that later steps read, so all stay whole. Image tools are here because
- * their media exists only after the server has captured it.
+ * their media exists only after the server has captured it, and Codex agent
+ * launches because no later record says that the agent ended.
  */
 const WHOLE_TOOLS = new Set([
   "askquestion",
@@ -42,6 +52,7 @@ const WHOLE_TOOLS = new Set([
   "requestuserinputasync",
   "sendmessagetouserasync",
   "sendusermessageasync",
+  "spawnagent",
   "taskcreate",
   "taskupdate",
   "todowrite",
@@ -63,7 +74,7 @@ export interface TrimConversationBodiesOptions<T> {
 }
 
 export interface TrimmedConversationBodies<T> {
-  /** The input array itself when nothing was trimmed. */
+  /** The input array itself when nothing changed. */
   messages: readonly T[];
   /** Canonical IDs of the messages carrying `_bodyTrimmed`. */
   trimmedMessageIds: ReadonlySet<string>;
@@ -92,7 +103,6 @@ function mediaIsPending<T>(
   hasPendingMedia: ((message: T) => boolean) | undefined,
 ): boolean {
   return (
-    (message.toolResultMedia?.length ?? 0) > 0 ||
     hasPendingMedia?.(source) === true ||
     containsInlineMedia(message.toolUseResult) ||
     containsInlineMedia(message.tool_use_result) ||
@@ -103,9 +113,15 @@ function mediaIsPending<T>(
   );
 }
 
+interface TrimmedCall {
+  item: ToolCallItem;
+  poll?: ShellPollReadings;
+  linksPolls: boolean;
+}
+
 interface TrimPlan {
   memo: TranscriptProjectionMemo;
-  tools: Map<string, { item: ToolCallItem; linksPolls: boolean }>;
+  tools: Map<string, TrimmedCall>;
   thinking: Map<Message, Set<number>>;
 }
 
@@ -123,7 +139,6 @@ function isRoutineCompletedCall(
     !mediaToolIds.has(item.id) &&
     !item.mcpApp &&
     !isWholeTool(item.toolName) &&
-    !toolResultReportsFailure(item) &&
     conversationViewSurfaceReason(item) === "activity"
   );
 }
@@ -169,27 +184,43 @@ function planTrim<T>(
     memo,
   );
   const resultCounts = new Map<string, number>();
+  const contents = new Map<string, ContentBlock["content"]>();
   const mediaToolIds = new Set<string>();
+  const secondCopies = new Map<string, unknown>();
   messages.forEach((message, index) => {
-    const ids = contentBlocks(message).flatMap((block) =>
-      block.type === "tool_result" && block.tool_use_id
-        ? [block.tool_use_id]
-        : [],
-    );
+    const ids = contentBlocks(message).flatMap((block) => {
+      if (block.type !== "tool_result" || !block.tool_use_id) return [];
+      contents.set(block.tool_use_id, block.content);
+      return [block.tool_use_id];
+    });
     if (ids.length === 0) return;
     for (const id of ids) resultCounts.set(id, (resultCounts.get(id) ?? 0) + 1);
+    // The projection reads the other spelling; either may report a failure.
+    if (message.toolUseResult != null && message.tool_use_result != null)
+      for (const id of ids) secondCopies.set(id, message.tool_use_result);
     if (mediaIsPending(message, sources[index] as T, hasPendingMedia))
       for (const id of ids) mediaToolIds.add(id);
   });
 
+  // Work still running is supervision state, whatever its launch call printed.
+  const running = runningLaunchIds(items, memo);
   const tools: TrimPlan["tools"] = new Map();
   for (const item of items) {
     if (!isRoutineCompletedCall(item, resultCounts, mediaToolIds)) continue;
+    if (running.has(item.id)) continue;
+    if (
+      toolResultReportsFailure(
+        [item.toolResult?.structured, secondCopies.get(item.id)],
+        contents.get(item.id),
+      )
+    )
+      continue;
+    const poll = shellPollReadings(item);
     // Its row is later shown with the outcome of the wait that finished it,
     // which may be a failure.
     if (extractDetachedPoll(item, memo)) continue;
     const { linksPolls } = collectToolOutputFacts(item, memo);
-    tools.set(item.id, { item, linksPolls });
+    tools.set(item.id, { item, poll, linksPolls });
   }
   return { memo, tools, thinking: planThinking(items) };
 }
@@ -207,7 +238,8 @@ function trimToolResult(
   changes: MessageChanges,
 ): void {
   const call = plan.tools.get(block.tool_use_id ?? "");
-  const reduced = call && reduceToolResult(call.item, block, plan.memo);
+  const reduced =
+    call && reduceToolResult(call.item, block, plan.memo, call.poll);
   if (!reduced) return;
   // The projection gives a structured result to every result in its message,
   // so a shared one stays whole.
@@ -277,26 +309,22 @@ function planMessage(message: Message, plan: TrimPlan): MessageChanges {
         call.linksPolls,
       );
       if (omittedChars === 0) return;
-      changes.blocks.set(block, { ...block, input });
+      // A client pairs the live and saved copies of a Codex call, whose IDs
+      // can differ, by the complete input.
+      const identity = codexCallIdentity(message, block);
+      if (!identity && getCodexToolCorrelation(message)) return;
+      changes.blocks.set(block, {
+        ...block,
+        input,
+        ...(identity
+          ? { _trimmedInput: { codexCall: codexCallDigest(identity) } }
+          : {}),
+      });
       if (message.toolUse?.id === block.id)
         changes.fields.toolUse = { ...message.toolUse, input };
     }
   });
   return changes;
-}
-
-/** Object spread drops the non-enumerable symbols server normalizers attach. */
-function copyWithPrivateMetadata<T extends object>(
-  source: T,
-  fields: Record<string, unknown>,
-): T {
-  const copy = { ...source, ...fields };
-  for (const symbol of Object.getOwnPropertySymbols(source)) {
-    const descriptor = Object.getOwnPropertyDescriptor(source, symbol);
-    if (descriptor && !descriptor.enumerable)
-      Object.defineProperty(copy, symbol, descriptor);
-  }
-  return copy;
 }
 
 function applyChanges(message: Message, changes: MessageChanges): Message {
@@ -340,12 +368,15 @@ function applyChanges(message: Message, changes: MessageChanges): Message {
  * returned as the same object.
  *
  * Run it on the whole window: a call is trimmed only with its result present.
+ * The window is complete, so any marker or fact already in it is the
+ * provider's own data and is dropped.
  */
 export function trimConversationBodies<T extends object>(
   window: readonly T[],
   options: TrimConversationBodiesOptions<T> = {},
 ): TrimmedConversationBodies<T> {
-  const messages = window as readonly object[] as Message[];
+  const received = window as readonly object[] as Message[];
+  const messages = received.map(withoutTrimFacts);
   const plan = planTrim(messages, window, options.hasPendingMedia);
   const trimmedMessageIds = new Set<string>();
   const next = messages.map((message) => {
@@ -358,7 +389,9 @@ export function trimConversationBodies<T extends object>(
     return applyChanges(message, changes);
   });
   return {
-    messages: trimmedMessageIds.size > 0 ? (next as object[] as T[]) : window,
+    messages: next.some((message, index) => message !== received[index])
+      ? (next as object[] as T[])
+      : window,
     trimmedMessageIds,
   };
 }

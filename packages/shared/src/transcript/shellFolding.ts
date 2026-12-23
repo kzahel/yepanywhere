@@ -1,3 +1,4 @@
+import { decodeCodeModeOutput } from "../code-mode-output.js";
 import type {
   TranscriptProjectionMemo,
   ToolOutputFacts,
@@ -63,7 +64,7 @@ function extractSessionIdFromToolResult(
   if (!("sessionId" in facts)) {
     // Accept both provider envelopes and the script convention SESSION_ID=N.
     facts.sessionId = toolResultContent(item).match(
-      /(?:^|\n)\s*(?:Process\s+running\s+with\s+session\s+ID|session[_\s]?id|session)\s*[:=]?\s*(\d+)\b/i,
+      /(?:^|\n)[^\S\n]*(?:Process\s+running\s+with\s+session\s+ID|session[_\s]?id|session)\s*(?:[:=]\s*)?(\d+)\b/i,
     )?.[1];
   }
   return facts.sessionId;
@@ -149,8 +150,8 @@ function extractFilePathFromToolInput(input: unknown): string | undefined {
 }
 
 const BACKGROUND_LAUNCH_ID_RE =
-  /(?:Command|Process)\s+running\s+(?:in\s+background\s+with\s+ID|with\s+session\s+ID)\s*:?\s*([\w-]+)/i;
-const PROCESS_EXITED_RE = /(?:^|\n)\s*Process exited with code \d+/i;
+  /(?:Command|Process)\s+running\s+(?:in\s+background\s+with\s+ID|with\s+session\s+ID)\s*(?::\s*)?([\w-]+)/i;
+const PROCESS_EXITED_RE = /(?:^|\n)[^\S\n]*Process exited with code \d+/i;
 const BACKGROUND_ENDED_STATUS_RE =
   /^(completed|failed|killed|stopped|success|error|done)/i;
 
@@ -270,32 +271,31 @@ function toolResultContent(item: ToolCallItem): string {
 }
 
 /**
- * Mark completed Bash calls whose command was backgrounded so the row can
- * keep a present-tense header ("Running") until completion evidence appears
- * later in the transcript: a task-notification for the call, a
+ * Identities of background work that later items report as stopped, each with
+ * the last index reporting it: a task-notification for the call, a
  * BashOutput/TaskOutput poll reporting completion, a KillShell, or a Codex
  * unified-exec/wait poll whose chunk carries an exit code.
  */
-export function annotateBackgroundCommands(
-  items: RenderItem[],
+function endedBackgroundKeys(
+  items: readonly RenderItem[],
   memo?: TranscriptProjectionMemo,
-): RenderItem[] {
-  const endedKeys = new Set<string>();
-  const addEnded = (...keys: Array<string | false | undefined>) => {
-    for (const key of keys) {
-      if (key) endedKeys.add(key);
-    }
-  };
+): ReadonlyMap<string, number> {
+  const endedKeys = new Map<string, number>();
 
-  for (const item of items) {
+  items.forEach((item, index) => {
+    const addEnded = (...keys: Array<string | false | undefined>) => {
+      for (const key of keys) {
+        if (key) endedKeys.set(key, index);
+      }
+    };
     if (item.type === "task_notification") {
       if (item.status && BACKGROUND_ENDED_STATUS_RE.test(item.status)) {
         addEnded(item.taskId, item.toolUseId && `tool:${item.toolUseId}`);
       }
-      continue;
+      return;
     }
     if (item.type !== "tool_call") {
-      continue;
+      return;
     }
     const toolName = item.toolName.toLowerCase();
     const input = item.toolInput;
@@ -352,29 +352,28 @@ export function annotateBackgroundCommands(
         );
       }
     }
+  });
+  return endedKeys;
+}
+
+/** The identities background work of this call can end under, if it has any. */
+function backgroundKeys(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): string[] | undefined {
+  const keys: string[] = [`tool:${item.id}`];
+  let backgrounded =
+    getRecordField(item.toolInput, "run_in_background") === true;
+
+  const structuredTaskId = coerceSessionId(
+    getRecordField(item.toolResult?.structured, "backgroundTaskId"),
+  );
+  if (structuredTaskId) {
+    backgrounded = true;
+    keys.push(structuredTaskId, `session:${structuredTaskId}`);
   }
-
-  return items.map((item) => {
-    if (
-      item.type !== "tool_call" ||
-      item.status !== "complete" ||
-      !isCommandSessionToolName(item.toolName)
-    ) {
-      return item;
-    }
-
+  if (isCommandSessionToolName(item.toolName)) {
     const facts = backgroundLaunch(item, memo);
-    const keys: string[] = [`tool:${item.id}`];
-    let backgrounded =
-      getRecordField(item.toolInput, "run_in_background") === true;
-
-    const structuredTaskId = coerceSessionId(
-      getRecordField(item.toolResult?.structured, "backgroundTaskId"),
-    );
-    if (structuredTaskId) {
-      backgrounded = true;
-      keys.push(structuredTaskId, `session:${structuredTaskId}`);
-    }
     if (facts.launchId) {
       backgrounded = true;
       keys.push(facts.launchId);
@@ -387,8 +386,31 @@ export function annotateBackgroundCommands(
       backgrounded = true;
       keys.push(`cell:${detachedCell}`);
     }
+  }
+  return backgrounded ? keys : undefined;
+}
 
-    if (!backgrounded) {
+/**
+ * Mark completed Bash calls whose command was backgrounded so the row can
+ * keep a present-tense header ("Running") until completion evidence appears
+ * later in the transcript.
+ */
+export function annotateBackgroundCommands(
+  items: RenderItem[],
+  memo?: TranscriptProjectionMemo,
+): RenderItem[] {
+  const endedKeys = endedBackgroundKeys(items, memo);
+  return items.map((item) => {
+    if (
+      item.type !== "tool_call" ||
+      item.status !== "complete" ||
+      !isCommandSessionToolName(item.toolName)
+    ) {
+      return item;
+    }
+
+    const keys = backgroundKeys(item, memo);
+    if (!keys) {
       return item;
     }
     const ended = keys.some((key) => endedKeys.has(key));
@@ -401,6 +423,60 @@ export function annotateBackgroundCommands(
       },
     };
   });
+}
+
+/** Shell sessions and script cells a code-mode script left running. */
+function detachedScriptKeys(item: ToolCallItem): string[] {
+  const { structured, content } = item.toolResult ?? {};
+  const parts = [structured, content].flatMap(
+    (result) =>
+      decodeCodeModeOutput(result)?.parts ??
+      // An undecoded string is the script's envelope itself.
+      (typeof result === "string"
+        ? [{ kind: "script-status" as const, text: result }]
+        : []),
+  );
+  return parts.flatMap((part) => {
+    if (part.kind === "script-status") {
+      const cell = extractDetachedCellId(part.text);
+      return cell ? [`cell:${cell}`] : [];
+    }
+    return part.kind === "command-output" &&
+      part.sessionId !== undefined &&
+      part.exitCode === undefined
+      ? [`session:${part.sessionId}`]
+      : [];
+  });
+}
+
+/**
+ * Completed calls whose work was still running at the last item: background
+ * commands, detached agents and scripts. Unlike a row's header, this asks for
+ * evidence after the launch itself, because session and cell numbers repeat.
+ */
+export function runningLaunchIds(
+  items: readonly RenderItem[],
+  memo?: TranscriptProjectionMemo,
+): ReadonlySet<string> {
+  const endedKeys = endedBackgroundKeys(items, memo);
+  const running = new Set<string>();
+  items.forEach((item, index) => {
+    if (item.type !== "tool_call") return;
+    const endedLater = (key: string) => (endedKeys.get(key) ?? -1) > index;
+    const structured = item.toolResult?.structured;
+    let keys = backgroundKeys(item, memo);
+    if (getRecordField(structured, "status") === "async_launched") {
+      const agentId = coerceSessionId(getRecordField(structured, "agentId"));
+      keys = [...(keys ?? [`tool:${item.id}`]), ...(agentId ? [agentId] : [])];
+    }
+    const isScript = item.toolName === "Exec";
+    if (
+      (keys && !keys.some(endedLater)) ||
+      (isScript && !detachedScriptKeys(item).every(endedLater))
+    )
+      running.add(item.id);
+  });
+  return running;
 }
 
 export function enrichWriteStdinWithCommand(

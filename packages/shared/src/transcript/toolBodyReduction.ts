@@ -1,9 +1,8 @@
 import { decodeCodeModeOutput } from "../code-mode-output.js";
-import { unwrapCodexCommandExecutionShell } from "../codex-tool-correlation.js";
 import { asRecord, isRecord } from "../plain-record.js";
 import { agentResultMetadataText } from "./agentResults.js";
 import { getDisplayBashCommandFromInput } from "./bashCommand.js";
-import { commandActivityTokens } from "./commandActivity.js";
+import { compactCommandActivityPreview } from "./commandActivity.js";
 import type { ToolCallItem } from "./items.js";
 import { localAppUrls } from "./localAppUrls.js";
 import type { ContentBlock } from "./message.js";
@@ -11,21 +10,25 @@ import type { TranscriptProjectionMemo } from "./projectionMemo.js";
 import { rawPatchHeaderPath } from "./rawPatchPaths.js";
 import { collectToolOutputFacts } from "./shellFolding.js";
 import {
+  readShellPoll,
+  ShellPollResultSchema,
+  type ShellPollReading,
+} from "./shellPollResult.js";
+import {
   getCommandResultMeta,
   parseShellToolOutput,
-  shellResultText,
 } from "./shellToolOutput.js";
+import { readSkillCommand } from "./skillRead.js";
 import { canonicalizeToolName } from "./toolNames.js";
 import { countGrepMatches, countOutputLines } from "./toolOutputCounts.js";
 import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 
 /** Text this short stays: it costs little and often is the fact itself. */
 const MAX_KEPT_TEXT = 200;
-/** Activity labels and tooltips bound their own text well below this. */
-const MAX_LABEL_TEXT = 1000;
-const MAX_PATH_TEXT = 4096;
-/** Activity names are one clipped line, so only their start must match. */
-const COMMAND_PREVIEW_CHARS = 300;
+/** Labels that bound a command or typed input keep far less than this. */
+const MAX_COMMAND_TEXT = 1000;
+/** Tooltips quote less than this of a command. */
+const COMMAND_TOOLTIP_CHARS = 300;
 /** Fields a result with no known labels may keep before it is emptied. */
 const MAX_UNKNOWN_TOOL_CHARS = 2000;
 /** Below this, a body is not worth a hydration request. */
@@ -47,9 +50,11 @@ const RAW_PATCH_FIELDS = new Set(["_rawPatch", "rawPatch", "patch"]);
 const BODY_ARRAY_FIELDS = new Set(["edits", "_structuredPatch"]);
 
 interface LabelFields {
-  /** Input fields an activity label quotes. */
+  /** Input fields an activity label or its tooltip quotes in full. */
   input?: readonly string[];
-  /** Result fields an activity label quotes. */
+  /** Input fields whose start is enough for the label. */
+  boundedInput?: readonly string[];
+  /** Result fields an activity label quotes in full. */
   result?: readonly string[];
   /** Result arrays whose length or members the view reads. */
   counted?: readonly string[];
@@ -69,16 +74,17 @@ const LABEL_FIELDS: Readonly<Record<string, LabelFields>> = {
     input: ["query", "queries", "url", "pattern"],
     counted: ["results", "content"],
   },
-  WebFetch: { input: ["url"] },
-  Web: { input: ["q", "ref_id", "pattern"], counted: ["pages"] },
-  Task: { input: ["description"] },
-  spawn_agent: {
-    input: ["description", "task", "objective", "message", "prompt"],
+  WebFetch: { input: ["url"], result: ["codeText"] },
+  Web: {
+    input: ["q", "ref_id", "pattern"],
+    result: ["url"],
+    counted: ["pages"],
   },
+  Task: { input: ["description"] },
   SendMessage: { input: ["to", "summary"] },
-  Skill: { input: ["skill", "args"] },
-  Exec: { input: ["cmd"] },
-  WriteStdin: { input: ["chars", "command", "cmd"] },
+  Skill: { input: ["skill", "args"], result: ["commandName"] },
+  Exec: { boundedInput: ["cmd"] },
+  WriteStdin: { input: ["command", "cmd"], boundedInput: ["chars"] },
   BashOutput: {},
   TaskOutput: TASK_POLL,
   task_output: TASK_POLL,
@@ -91,6 +97,7 @@ const LINE_COUNT_TOOLS = new Set(["Read", "Glob", "Grep"]);
 
 interface Reduction {
   labels: ReadonlySet<string>;
+  boundedLabels?: ReadonlySet<string>;
   keepsArray: (field: string) => boolean;
   /** Replaces long unlabelled text; absent keeps its start instead. */
   omittedText?: string;
@@ -123,7 +130,7 @@ function textSize(value: unknown): number {
 
 function reduceText(text: string, field: string, state: Reduction): string {
   let kept = text;
-  if (PATH_FIELDS.has(field) && text.length <= MAX_PATH_TEXT) {
+  if (PATH_FIELDS.has(field)) {
     // A path cut short would name a different file.
   } else if (state.readsRawPatch && RAW_PATCH_FIELDS.has(field)) {
     kept = text
@@ -131,7 +138,12 @@ function reduceText(text: string, field: string, state: Reduction): string {
       .filter((line) => rawPatchHeaderPath(line))
       .join("\n");
   } else if (state.labels.has(field)) {
-    if (text.length > MAX_LABEL_TEXT) kept = boundText(text, MAX_LABEL_TEXT);
+    // Quoted in full.
+  } else if (state.boundedLabels?.has(field)) {
+    if (text.length > MAX_COMMAND_TEXT) {
+      const cut = boundText(text, MAX_COMMAND_TEXT);
+      if (readsSameSkill(text, cut)) kept = cut;
+    }
   } else if (text.length > MAX_KEPT_TEXT) {
     kept = state.omittedText ?? boundText(text, MAX_KEPT_TEXT);
   }
@@ -180,38 +192,27 @@ function reduceValue(
  * part they quote beyond the cut.
  */
 function reduceCommand(command: string): string {
-  if (command.length <= MAX_LABEL_TEXT) return command;
-  // Codex's live and saved copies are paired after removing this wrapper,
-  // which a cut would leave unterminated.
-  if (unwrapCodexCommandExecutionShell(command) !== null) return command;
-  const reduced = boundText(command, MAX_LABEL_TEXT);
+  if (command.length <= MAX_COMMAND_TEXT) return command;
+  const reduced = boundText(command, MAX_COMMAND_TEXT);
   const full = getDisplayBashCommandFromInput({ command });
   const cut = getDisplayBashCommandFromInput({ command: reduced });
   if (
-    full.slice(0, COMMAND_PREVIEW_CHARS) !== cut.slice(0, COMMAND_PREVIEW_CHARS)
+    full.slice(0, COMMAND_TOOLTIP_CHARS) !== cut.slice(0, COMMAND_TOOLTIP_CHARS)
   )
     return command;
-  const fullTokens = commandActivityTokens(full);
-  const cutTokens = commandActivityTokens(cut);
-  const fullPreview = fullTokens.join(" ");
-  const cutPreview = cutTokens.join(" ");
-  if (
-    fullPreview.slice(0, COMMAND_PREVIEW_CHARS) !==
-    cutPreview.slice(0, COMMAND_PREVIEW_CHARS)
-  )
-    return command;
-  // A quoted path is shown by its basename, which a cut would change.
-  const cutQuotedPath = fullTokens.some(
-    (token) => /^["'](?:\/|\.\.?\/)/.test(token) && !cutTokens.includes(token),
-  );
-  return cutQuotedPath ? command : reduced;
+  // A row clips its preview by width alone, so all of it must match. It ends
+  // with the command's first real step; later steps and their output can go.
+  return compactCommandActivityPreview(full) ===
+    compactCommandActivityPreview(cut)
+    ? reduced
+    : command;
 }
 
-/** Whether any text is left that tells this call from another. */
-function identifiesCall(input: unknown): boolean {
-  if (typeof input === "string") return input.trim() !== "";
-  if (!input || typeof input !== "object") return false;
-  return Object.values(input).some(identifiesCall);
+/** A script's label names the skill its command reads. */
+function readsSameSkill(command: string, cut: string): boolean {
+  const full = readSkillCommand(command.trim());
+  const kept = readSkillCommand(cut.trim());
+  return full?.name === kept?.name && full?.onlyRead === kept?.onlyRead;
 }
 
 export interface ReducedToolInput {
@@ -221,9 +222,7 @@ export interface ReducedToolInput {
 
 /**
  * The input of a completed routine call without its bodies. `linksPolls` keeps
- * a command whole because a later poll's row can quote it. Something that
- * identifies the call always remains: a client pairs the live and saved copies
- * of a Codex call, whose IDs can differ, by their input.
+ * a command whole because a later poll's row can quote it.
  */
 export function reduceToolInput(
   toolName: string,
@@ -235,9 +234,10 @@ export function reduceToolInput(
   const isBash = canonical === "Bash";
   const state: Reduction = {
     labels: new Set(fields?.input),
+    boundedLabels: new Set(fields?.boundedInput),
     // Labels count and quote members of known tools' input arrays.
     keepsArray: (field) => !!fields && !BODY_ARRAY_FIELDS.has(field),
-    // Labels skip empty text. With no label to mislead, a start identifies.
+    // Labels skip empty text. With no label to mislead, a start helps.
     omittedText: fields ? "" : undefined,
     readsRawPatch: canonical === "Edit",
     omittedChars: 0,
@@ -262,38 +262,112 @@ export function reduceToolInput(
   const reduced = reduceValue(source, field, state, true);
   const next =
     isBash && isRecord(reduced) ? { ...reduced, ...restored } : reduced;
-  if (state.omittedChars < MIN_OMITTED_CHARS || !identifiesCall(next))
-    return { input, omittedChars: 0 };
+  if (state.omittedChars < MIN_OMITTED_CHARS) return { input, omittedChars: 0 };
   return { input: next, omittedChars: state.omittedChars };
 }
 
-/** Failure a provider reports only inside the result, not as `is_error`. */
-export function toolResultReportsFailure(item: ToolCallItem): boolean {
+/** Both copies of a poll's output, each scanned once. */
+export interface ShellPollReadings {
+  /** The copy the row reads, absent when the row cannot read it. */
+  shown?: ShellPollReading;
+  content: ShellPollReading;
+}
+
+export function shellPollReadings(
+  item: ToolCallItem,
+): ShellPollReadings | undefined {
+  if (canonicalizeToolName(item.toolName) !== "WriteStdin") return undefined;
   const { content = "", structured } = item.toolResult ?? {};
+  const contentReading = readShellPoll(content);
+  if (structured === undefined || structured === null)
+    return { shown: contentReading, content: contentReading };
+  const shown = ShellPollResultSchema.safeParse(structured);
+  return {
+    ...(shown.success ? { shown: readShellPoll(shown.data) } : {}),
+    content: contentReading,
+  };
+}
+
+/** The result itself and every task it reports on. */
+function resultReports(structured: unknown): Record<string, unknown>[] {
   const record = asRecord(structured);
-  if (record) {
-    if (record.interrupted === true || record.success === false) return true;
-    const statuses = [record.status, asRecord(record.task)?.status];
-    if (
-      statuses.some(
-        (status) =>
-          status === "failed" || status === "error" || status === "timeout",
-      )
-    )
-      return true;
-  }
-  const { exitCode } = getCommandResultMeta(structured);
-  if (exitCode !== undefined) return exitCode !== 0;
-  const canonical = canonicalizeToolName(item.toolName);
-  if (canonical === "WriteStdin" || canonical === "Exec") {
-    const decoded = decodeCodeModeOutput(structured ?? content);
-    if (decoded)
-      return decoded.parts.some(
-        (part) => part.kind === "command-output" && !!part.exitCode,
-      );
-  }
-  if (canonical !== "WriteStdin" && canonical !== "Bash") return false;
-  return !!parseShellToolOutput(content).exitCode;
+  const tasks: unknown[] = Array.isArray(record?.tasks) ? record.tasks : [];
+  return [record, record?.task, ...tasks].filter(isRecord);
+}
+
+function textReportsNonzeroExit(value: unknown): boolean {
+  const parts =
+    decodeCodeModeOutput(value)?.parts ??
+    (typeof value === "string" ? [{ kind: "text" as const, text: value }] : []);
+  return parts.some((part) =>
+    part.kind === "command-output"
+      ? !!part.exitCode
+      : !!parseShellToolOutput(part.text, { bareExitCodeIsEnvelope: true })
+          .exitCode,
+  );
+}
+
+/**
+ * Whether any copy of the result, or any task it reports on, has a nonzero
+ * exit. A zero elsewhere proves nothing: the copies can disagree.
+ */
+function reportsNonzeroExit(
+  structured: unknown,
+  content: ContentBlock["content"],
+): boolean {
+  const reports = resultReports(structured);
+  return (
+    reports.some((report) =>
+      [
+        getCommandResultMeta(report).exitCode,
+        report.exitCode,
+        report.exit_code,
+      ].some((code) => typeof code === "number" && code !== 0),
+    ) ||
+    [
+      ...new Set([
+        content,
+        structured,
+        ...reports.flatMap(({ stdout, content: text, output }) => [
+          stdout,
+          text,
+          output,
+        ]),
+      ]),
+    ].some(textReportsNonzeroExit)
+  );
+}
+
+/** Failure a provider reports only inside the result, not as `is_error`. */
+export function toolResultReportsFailure(
+  structuredCopies: readonly unknown[],
+  content: ContentBlock["content"],
+): boolean {
+  return structuredCopies.some(
+    (structured) =>
+      resultReports(structured).some(
+        ({ interrupted, success, status }) =>
+          interrupted === true ||
+          success === false ||
+          status === "failed" ||
+          status === "error" ||
+          status === "timeout",
+      ) || reportsNonzeroExit(structured, content),
+  );
+}
+
+/**
+ * Each distinct URL where it first and last appears. Spellings of one app share
+ * a link, which takes its place from the first and its label from the last.
+ */
+function firstAndLast(urls: readonly string[]): string[] {
+  const last = new Map(urls.map((url, index) => [url, index]));
+  const seen = new Set<string>();
+  return urls.filter((url, index) => {
+    const isFirst = !seen.has(url);
+    seen.add(url);
+    return isFirst || last.get(url) === index;
+  });
 }
 
 export interface ReducedToolResult {
@@ -311,28 +385,26 @@ export function reduceToolResult(
   item: ToolCallItem,
   block: ContentBlock,
   memo?: TranscriptProjectionMemo,
+  poll?: ShellPollReadings,
 ): ReducedToolResult | null {
   const canonical = canonicalizeToolName(item.toolName);
   const fields = fieldLabels(item.toolName);
-  // An agent launch acknowledgement is short and its text is parsed as data.
-  if (canonical === "spawn_agent") return null;
 
   const structured = item.toolResult?.structured;
   const facts: TrimmedToolOutput = collectToolOutputFacts(item, memo).facts;
 
-  if (canonical === "WriteStdin") {
-    const parsed = parseShellToolOutput(
-      shellResultText(structured ?? block.content),
-    );
+  if (poll) {
     // "No output" and "still running" are read from the text itself.
-    if (!parsed.output.trim()) return null;
-    if (
-      typeof block.content === "string" &&
-      !parseShellToolOutput(block.content).output.trim()
-    )
-      return null;
-    facts.lineCount = countOutputLines(parsed.output);
-    if (parsed.wallTime) facts.wallTime = parsed.wallTime;
+    const isBlank = (reading: ShellPollReading) =>
+      !reading.parsed.output.trim();
+    if (typeof block.content === "string" && isBlank(poll.content)) return null;
+    if (poll.shown && !isBlank(poll.shown)) {
+      const { parsed } = poll.shown;
+      facts.lineCount = countOutputLines(parsed.output);
+      // The row can quote it whole, so a run-on line is not worth carrying.
+      if ((parsed.wallTime?.length ?? 0) > MAX_KEPT_TEXT) return null;
+      if (parsed.wallTime) facts.wallTime = parsed.wallTime;
+    } else if (poll.shown && structured !== undefined) return null;
   } else if (
     LINE_COUNT_TOOLS.has(canonical) &&
     typeof block.content === "string"
@@ -348,7 +420,7 @@ export function reduceToolResult(
       );
   }
 
-  const appUrls = [...new Set(localAppUrls(block.content))];
+  const appUrls = firstAndLast(localAppUrls(block.content));
   if (appUrls.length > 0) facts.appUrls = appUrls;
 
   const counted = new Set(fields?.counted);
@@ -364,7 +436,7 @@ export function reduceToolResult(
   let content = block.content;
   if (Array.isArray(content)) {
     state.omittedChars += textSize(content);
-    content = [];
+    content = [{ type: "text", text: OMITTED_TEXT }];
   } else {
     content = reduceValue(content, "content", state) as typeof content;
   }

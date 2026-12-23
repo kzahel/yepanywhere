@@ -11,6 +11,7 @@ import { toolDisplayContracts } from "./toolDisplayContracts";
 import { defineTool } from "./defineTool";
 import { type ReactNode, useState } from "react";
 import { countOutputLines } from "@yep-anywhere/shared/transcript/toolOutputCounts";
+import { readShellPoll } from "@yep-anywhere/shared/transcript/shellPollResult";
 import {
   extractDetachedCellId,
   formatCommandDuration,
@@ -454,24 +455,16 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
 
   getResultSummary(result, isError, _input, context) {
     const trimmed = context?.trimmedOutput;
-    const decoded = decodeCodeModeOutput(result);
-    const failedCommands = decoded?.parts.flatMap((part) =>
-      part.kind === "command-output" && part.exitCode
-        ? [`rc=${part.exitCode}`]
-        : [],
-    );
-    if (failedCommands?.length) return failedCommands.join(" · ");
-    if (decoded?.parts.every((part) => part.kind === "script-status")) {
-      return decoded.parts[0]?.text.startsWith("Script running")
+    const { failedExitCodes, scriptStatus, text, parsed, exitCode } =
+      readShellPoll(result, isError);
+    if (failedExitCodes.length > 0)
+      return failedExitCodes.map((code) => `rc=${code}`).join(" · ");
+    if (scriptStatus !== undefined) {
+      return scriptStatus.startsWith("Script running")
         ? "still running"
         : "No output";
     }
-    const text = shellResultText(result);
-    const parsed = parseShellToolOutput(text, {
-      bareExitCodeIsEnvelope: isError,
-    });
     const meta = getCommandResultMeta(result);
-    const exitCode = meta.exitCode ?? parsed.exitCode;
     const duration =
       meta.durationSeconds !== undefined
         ? formatCommandDuration(meta.durationSeconds)

@@ -1,8 +1,12 @@
 import { expect } from "vitest";
+import type { AppContentBlock } from "@yep-anywhere/shared";
+import {
+  codexCallIdentity,
+  isSameCodexCall,
+} from "@yep-anywhere/shared/transcript/codexCallIdentity";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type {
-  ConversationRecentActivity,
   RenderItem,
   ToolCallItem,
 } from "@yep-anywhere/shared/transcript/items";
@@ -18,7 +22,12 @@ import {
   buildSessionDetailRenderItems,
   getDisplayRenderItems,
 } from "../../src/lib/sessionDetail/renderItems";
-import { sessionToolUrls } from "../../src/lib/sessionVhostApps";
+import {
+  type SessionAppConfig,
+  sessionToolUrls,
+  sessionVhostApp,
+  unmappedLoopbackPorts,
+} from "../../src/lib/sessionVhostApps";
 import type { Message } from "../../src/types";
 
 /**
@@ -61,14 +70,6 @@ function sources(item: RenderItem) {
   ]);
 }
 
-/** An activity preview is one clipped line, so only its start is on screen. */
-function shownActivities(activities?: readonly ConversationRecentActivity[]) {
-  return activities?.map(({ preview, ...activity }) => ({
-    ...activity,
-    preview: preview?.slice(0, 300),
-  }));
-}
-
 /** Everything a row shows. A revealed activity row reloads its own body. */
 function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   if (revealed.has(item.id)) {
@@ -85,12 +86,6 @@ function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   }
   return {
     ...item,
-    ...(item.type === "conversation_activity"
-      ? {
-          recentActivities: shownActivities(item.recentActivities),
-          tooltipActivities: shownActivities(item.tooltipActivities),
-        }
-      : {}),
     sourceMessages: sources(item),
   };
 }
@@ -153,7 +148,7 @@ export function conversationViews(messages: Message[], provider: string) {
           ? [
               {
                 id: item.id,
-                activities: shownActivities(row.tooltipActivities),
+                activities: row.tooltipActivities,
               },
             ]
           : [],
@@ -172,36 +167,47 @@ export function toolCall(items: readonly RenderItem[], id: string) {
   return item;
 }
 
-function toolInputs(message: object): unknown[] {
+function blocks(message: object): AppContentBlock[] {
   const { message: nested, content = nested?.content } = message as Message;
-  return Array.isArray(content)
-    ? content.flatMap((block) =>
-        block.type === "tool_use" ? [block.input] : [],
-      )
-    : [];
+  return Array.isArray(content) ? (content as AppContentBlock[]) : [];
 }
 
-function texts(value: unknown): string[] {
-  if (typeof value === "string") return value.trim() ? [value] : [];
-  return value && typeof value === "object"
-    ? Object.values(value).flatMap(texts)
-    : [];
-}
-
-/**
- * A client pairs the live and saved copies of a Codex call by their input, so
- * a shortened one must keep some of the call's own text.
- */
-function expectIdentifiable(source: object, trimmed: object): void {
-  const inputs = toolInputs(source);
-  toolInputs(trimmed).forEach((input, index) => {
-    if (input === inputs[index]) return;
-    const original = texts(inputs[index]);
-    const kept = texts(input).filter((text) =>
-      original.some((whole) => whole.startsWith(text.replace(/…$/, ""))),
+/** The links `SessionAppLinks` shows when every port is a session app. */
+export function shownAppLinks(
+  message: Message,
+): [url: string, label: string][] {
+  const urls = sessionToolUrls(message);
+  const links = new Map<string, string>();
+  for (const raw of urls) {
+    const app = sessionVhostApp(
+      raw,
+      {
+        vhostPublicRoot: "apps.example.org",
+        sessionApps: Object.fromEntries(
+          unmappedLoopbackPorts(urls, undefined).map((port) => [
+            port,
+            { name: `app-${port}`, accessToken: "token" },
+          ]),
+        ),
+      } as SessionAppConfig,
+      "https://ya.example.org/",
+      "public",
     );
-    const patchFiles = texts(input).filter((text) => text.startsWith("*** "));
-    expect([...kept, ...patchFiles]).not.toEqual([]);
+    if (app) links.set(app.url, app.label);
+  }
+  return [...links];
+}
+
+/** A client pairs a trimmed saved Codex call with its complete live copy. */
+function expectSameIdentity(source: object, trimmed: object): void {
+  const received = JSON.parse(JSON.stringify(trimmed)) as object;
+  const complete = blocks(source);
+  blocks(received).forEach((block, index) => {
+    const before = codexCallIdentity(source, complete[index]!);
+    const after = codexCallIdentity(received, block);
+    expect(
+      before && after ? isSameCodexCall(before, after) : before === after,
+    ).toBe(true);
   });
 }
 
@@ -223,7 +229,7 @@ export async function expectSameConversationView<T extends object>(
     const trimmed = trimmedMessageIds.has(id ?? "");
     expect(isBodyTrimmed(message)).toBe(trimmed);
     expect(message === window[index]).toBe(!trimmed);
-    expectIdentifiable(window[index] as T, message);
+    expectSameIdentity(window[index] as T, message);
   });
   const [full, reduced] = await Promise.all([
     deliver(window),
@@ -231,10 +237,11 @@ export async function expectSameConversationView<T extends object>(
   ]);
   // App links appear under a summary whose activity is still folded.
   reduced.forEach((message, index) => {
-    const links = sessionToolUrls(full[index] as Message);
-    expect(sessionToolUrls(message)).toEqual(
-      isBodyTrimmed(message) ? [...new Set(links)] : links,
+    const complete = full[index] as Message;
+    expect(new Set(sessionToolUrls(message))).toEqual(
+      new Set(sessionToolUrls(complete)),
     );
+    expect(shownAppLinks(message)).toEqual(shownAppLinks(complete));
   });
   const expected = conversationViews(full, provider);
   const actual = conversationViews(reduced, provider);

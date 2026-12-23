@@ -5,6 +5,7 @@ import {
   isConversationEntry,
   type ClaudeSessionEntry,
 } from "@yep-anywhere/shared";
+import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import type { ContentBlock, Message } from "../supervisor/types.js";
 
 function normalizeClaudeQueueOperationContent(content: unknown): string {
@@ -138,7 +139,7 @@ export function convertClaudeMessage(
     };
   }
 
-  // Normalize content blocks - pass through all fields
+  // Normalize content blocks - pass through all fields but trim facts
   let content: string | ContentBlock[] | undefined;
   const rawContent = getMessageContent(raw);
   if (typeof rawContent === "string") {
@@ -184,5 +185,5 @@ export function convertClaudeMessage(
     }
   }
 
-  return message;
+  return withoutTrimFacts(message);
 }

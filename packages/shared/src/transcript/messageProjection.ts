@@ -32,9 +32,10 @@ import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
 import { parseAgentResultFromText } from "./agentResults.js";
 import { contentBlocksText } from "./slashCommandBodies.js";
+import { trimmedOutputFacts } from "./trimFacts.js";
 import type { TranscriptProjectionAugments } from "./types.js";
 
-const AWAY_SUMMARY_HINT_SUFFIX_RE = /\s*\(disable recaps in \/config\)\s*$/u;
+const AWAY_SUMMARY_HINT = "(disable recaps in /config)";
 
 export interface MessageProjectionDiagnostics {
   onUnmatchedToolResult?: (details: {
@@ -50,7 +51,10 @@ export interface MessageProjectionDiagnostics {
 }
 
 export function stripAwaySummaryHintSuffix(content: string): string {
-  return content.replace(AWAY_SUMMARY_HINT_SUFFIX_RE, "");
+  const text = content.trimEnd();
+  return text.endsWith(AWAY_SUMMARY_HINT)
+    ? text.slice(0, -AWAY_SUMMARY_HINT.length).trimEnd()
+    : content;
 }
 
 export function projectTranscriptMessages(
@@ -998,11 +1002,12 @@ function attachToolResult(
       block._projectPathLinks,
     );
 
+    const trimmedOutput = trimmedOutputFacts(resultMessage, block);
     const resultData: ToolResultData = {
       content: typeof block.content === "string" ? block.content : "",
       isError: block.is_error || false,
       structured,
-      ...(block._trimmedOutput ? { trimmedOutput: block._trimmedOutput } : {}),
+      ...(trimmedOutput ? { trimmedOutput } : {}),
       ...(projectPathLinks ? { projectPathLinks } : {}),
       ...(resultMessage.toolResultMedia?.some(
         (media) => media.toolCallId === block.tool_use_id,
@@ -1110,10 +1115,10 @@ function isBackgroundProcessToolResult(
     return false;
   }
   return (
-    /(?:^|\n)\s*(?:Process\s+running\s+with\s+session\s+ID|session(?:\s+id)?)\s*:?\s*\d+\b/i.test(
+    /(?:^|\n)[^\S\n]*(?:Process\s+running\s+with\s+session\s+ID|session(?:\s+id)?)\s*(?::\s*)?\d+\b/i.test(
       content,
     ) &&
-    !/(?:^|\n)\s*(?:Exit code:|Process exited with code)\s*-?\d+\b/i.test(
+    !/(?:^|\n)[^\S\n]*(?:Exit code:|Process exited with code)\s*-?\d+\b/i.test(
       content,
     )
   );
@@ -1135,7 +1140,7 @@ function isInterruptedToolResult(
     return true;
   }
   const content = typeof block.content === "string" ? block.content : "";
-  return /(?:^|\n)\s*(?:aborted by user|interrupted by user)(?:\s|$)/i.test(
+  return /(?:^|\n)[^\S\n]*(?:aborted by user|interrupted by user)(?:\s|$)/i.test(
     content,
   );
 }
