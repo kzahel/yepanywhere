@@ -88,6 +88,8 @@ export function useRuntimeReads({
 
   const settleOwnership = useCallback<OnSessionRead>(
     ({ ownership, session }, askedAt) => {
+      // Reads run through here first, so a throw would lose the whole reply.
+      if (!ownership) return;
       askedAtRef.current.set(ownership, askedAt);
       const { current } = identityRef;
       if (current.projectId !== projectId || current.sessionId !== sessionId)
