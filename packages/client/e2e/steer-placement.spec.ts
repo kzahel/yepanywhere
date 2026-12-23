@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { UI_KEYS } from "../src/lib/storageKeys.js";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
@@ -106,8 +107,16 @@ test("shows steers above the reply that answers them", async ({
   await expect(bubbles).toHaveCount(4);
   const timing = page.locator("[data-steer-timing]");
   await expect(timing).toHaveText(["+2m35s", "+2m31s", "+33s"]);
+  // Rows have no box while the transcript is still settling into place.
+  const boxOf = async (locator: Locator) => {
+    let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+    await expect
+      .poll(async () => (box = await locator.boundingBox()))
+      .not.toBeNull();
+    return box!;
+  };
   const top = async (text: string) =>
-    (await page.getByText(text).first().boundingBox())!.y;
+    (await boxOf(page.getByText(text).first())).y;
   const tops = await Promise.all([SEEN, ...STEERS, ANSWER].map(top));
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
   // The command ran before the steers landed, so its summary is above them.
@@ -115,10 +124,7 @@ test("shows steers above the reply that answers them", async ({
 
   // The timing pills share the age pill's right edge.
   const right = async (selector: string) => {
-    const pill = page.locator(selector).last();
-    // Age pills render after the steer timing on a reload.
-    await expect(pill).toBeVisible();
-    const box = (await pill.boundingBox())!;
+    const box = await boxOf(page.locator(selector).last());
     return box.x + box.width;
   };
   const expectAligned = async () =>
