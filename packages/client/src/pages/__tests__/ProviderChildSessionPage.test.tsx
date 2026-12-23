@@ -377,6 +377,21 @@ describe("ProviderChildSessionPage", () => {
     }
   });
 
+  it("rereads after a change that lands during the first read", async () => {
+    const first = deferred<AgentSession>();
+    getAgentSession.mockReturnValueOnce(first.promise);
+    renderPage();
+    emitChildFileChange();
+    getAgentSession.mockResolvedValueOnce(childSession());
+    await act(async () => {
+      first.resolve(childSession({ status: "running", messages: [] }));
+    });
+    expect(
+      await screen.findByText("Found three callers in the client"),
+    ).toBeTruthy();
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+  });
+
   it("rechecks a quiet running child once, not on a loop", async () => {
     vi.useFakeTimers();
     try {

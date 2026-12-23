@@ -186,9 +186,10 @@ Antigravity conversation id. In order:
 The overlay needs a live process owned by this server. A terminated or dead
 process, an external session and an unowned session give no evidence; the last
 record of a dead process still lists work that died with it. After a server
-restart the reattached host worker supplies its own current record, and the
-events it buffered replay with that record rather than the one they were
-buffered with.
+restart the reattached host worker supplies its own current record. It sends
+that once with the attachment and once with the last replayed event, for a
+server that resets the record on every event; the other replayed events carry
+none.
 
 The overlay reads memory. It opens no transcript, writes no SQL and starts no
 native reconciliation: it reads the provider's record with `reconcile: false`.
@@ -207,9 +208,11 @@ transcript. The live record then outranks it:
 - A child reported stopped without an outcome keeps a finished transcript's
   status; an unfinished transcript reads as `interrupted`.
 - When no record names the child, an unfinished transcript reads as running
-  while a live owner is in its turn or the transcript's last record is under
-  three minutes old, and as `interrupted` after that. A terminated owner
-  counts as no owner.
+  while a live owner is in its turn, the session is externally active, or the
+  transcript's last record is under three minutes old, and as `interrupted`
+  after that. A terminated owner counts as no owner.
+- Only a status inferred from a transcript ages (Claude and Codex). One the
+  reader took from a native record, such as Antigravity's summaries, stands.
 
 A Claude transcript has no closing record. Its last user or assistant row
 decides: a text row with `stop_reason: "end_turn"` completes it, an API error
@@ -319,12 +322,13 @@ The nested page is the regular session shell rather than a page-only layout:
   below the same hairline that separates the transcript from the composer.
   Provider children have no YA input channel, so there is no composer.
 
-While the loaded child reports running or pending, the page reloads it when the
-global activity stream reports a change to a file naming that child, a process,
-session, phase or status update of the parent, a reconnect or refresh, or a
-newer summary timestamp for that child. Reloads coalesce to one in-flight read
-and one follow-up, wait while the tab is hidden, and keep the shown transcript
-on a failed refresh. Watching stops once the child settles.
+Until the first read succeeds, and while the loaded child reports running or
+pending, the page reloads it when the global activity stream reports a change
+to a file naming that child, a process, session, phase or status update of the
+parent, a reconnect or refresh, or a newer summary timestamp for that child.
+Reloads coalesce to one in-flight read and one follow-up, wait while the tab is
+hidden, and keep the shown transcript on a failed refresh. Watching stops once
+the child settles.
 
 Two single delayed reads cover what no event announces; neither repeats until
 an event asks for another read. The page rereads 3 s after it first sees a

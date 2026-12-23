@@ -26,20 +26,22 @@ const terminated = { state: { type: "terminated" } };
 
 describe("providerChildPageStatus", () => {
   const page = (
-    transcriptStatus: AgentStatus,
-    owner: ProviderChildStatusProcess | undefined,
+    status: AgentStatus,
+    process: ProviderChildStatusProcess | undefined,
     recordAgeMs = 60 * 60_000,
+    { statusFromTranscript = true, isExternal = false } = {},
   ) =>
     providerChildPageStatus(
       {
         id: "child",
-        transcriptStatus,
+        status,
+        ...(statusFromTranscript ? { statusFromTranscript } : {}),
         messages: [
           { timestamp: new Date(NOW - recordAgeMs).toISOString() },
           {},
         ],
       },
-      owner,
+      { process, isExternal },
       NOW,
     );
 
@@ -58,6 +60,12 @@ describe("providerChildPageStatus", () => {
     const idle = process(undefined, { state: { type: "idle" } });
     expect(page("running", idle)).toBe("interrupted");
     expect(page("running", idle, 30_000)).toBe("running");
+  });
+
+  it("does not age a native status or an externally active session", () => {
+    const hour = 60 * 60_000;
+    for (const facts of [{ statusFromTranscript: false }, { isExternal: true }])
+      expect(page("running", undefined, hour, facts)).toBe("running");
   });
 
   it("treats a terminated owner like none", () => {

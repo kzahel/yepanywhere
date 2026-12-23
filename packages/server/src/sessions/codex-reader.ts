@@ -1244,13 +1244,9 @@ export class CodexSessionReader implements ISessionReader {
     return mappings;
   }
 
-  async getAgentSession(agentId: string): Promise<{
-    messages: Message[];
-    status: AgentStatus;
-    agentType?: string;
-    description?: string;
-    spawnDepth?: number;
-  } | null> {
+  async getAgentSession(
+    agentId: string,
+  ): ReturnType<ISessionReader["getAgentSession"]> {
     const sessionFile = await this.findSessionFile(agentId);
     if (!sessionFile) return null;
 
@@ -1296,6 +1292,7 @@ export class CodexSessionReader implements ISessionReader {
         isSubagent: true,
       })),
       status: codexChildTranscriptStatus(entries),
+      statusFromTranscript: true,
       agentType: sessionFile.agentRole,
       description: codexChildName(sessionFile),
       spawnDepth: sessionFile.spawnDepth,

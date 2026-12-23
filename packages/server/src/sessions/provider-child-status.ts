@@ -105,28 +105,37 @@ function lastRecordMs(messages: readonly { timestamp?: unknown }[]): number {
 /**
  * The child page's status. The live record outranks what the transcript
  * suggests, so a child that died mid-turn does not read as running. An
- * unfinished transcript that no record explains counts as running during its
- * parent's live turn, and otherwise only while it is recent.
+ * unfinished transcript that no record explains counts as running while its
+ * parent is in a live turn or active elsewhere, and otherwise only while it
+ * is recent. A status the reader took from a native record does not age.
  */
 export function providerChildPageStatus(
   child: {
     id: string;
-    /** Inferred by the provider's reader from the transcript. */
-    transcriptStatus: AgentStatus;
+    /** The reader's own status, and whether it only read the transcript. */
+    status: AgentStatus;
+    statusFromTranscript?: true;
     messages: readonly { timestamp?: unknown }[];
   },
-  process: ProviderChildStatusProcess | null | undefined,
+  {
+    process,
+    isExternal,
+  }: {
+    process: ProviderChildStatusProcess | null | undefined;
+    isExternal: boolean;
+  },
   nowMs = Date.now(),
 ): AgentStatus {
-  const { transcriptStatus } = child;
+  const { status } = child;
   const evidence = liveEvidence(process);
   const live = evidence ? providerChildStatus(child.id, evidence) : {};
   if (live.status) return live.status;
   if (live.settled)
-    return transcriptStatus === "running" || transcriptStatus === "pending"
+    return status === "running" || status === "pending"
       ? "interrupted"
-      : transcriptStatus;
-  if (transcriptStatus !== "running") return transcriptStatus;
+      : status;
+  if (status !== "running" || !child.statusFromTranscript || isExternal)
+    return status;
   return (isLive(process) && process.state.type !== "idle") ||
     nowMs - lastRecordMs(child.messages) < RECENT_ACTIVITY_MS
     ? "running"

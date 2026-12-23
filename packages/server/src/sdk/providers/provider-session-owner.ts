@@ -470,10 +470,14 @@ export class ProviderSessionOwner {
         type: "event",
         sequence: event.sequence,
         message: event.message,
-        // Each event replaces the backend's snapshots, so a replayed one
-        // carries what holds now rather than when it was buffered.
-        providerActivity: this.providerActivity,
-        providerRetention: this.providerRetention,
+        // `attached` carried the current snapshots. A backend that predates
+        // events without them resets on each, so the last repeats them.
+        ...(event === this.events.at(-1)
+          ? {
+              providerActivity: this.providerActivity,
+              providerRetention: this.providerRetention,
+            }
+          : {}),
       });
     }
     for (const approval of this.pendingApprovals.values()) {

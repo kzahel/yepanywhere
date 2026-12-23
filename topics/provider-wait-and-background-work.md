@@ -126,9 +126,12 @@ entries. Ended children leave first, and a child that left is unknown again.
   `task_updated` and `task_notification` for `local_agent` tasks; `killed` and
   `stopped` are `interrupted`. A frame with a `run_id` older than the child's
   current run is ignored here and in the work lists, so a late notification
-  cannot end a resumed child. A child that leaves the background list, or was
-  still in the foreground when the turn ended, without a reported end is
-  unknown.
+  cannot end a resumed child. `running` rests on the work Claude lists. A
+  child that a background level, a Stop hook's task list or the parent's
+  `result` no longer accounts for, without a reported end, is unknown rather
+  than finished. A level does not list blocking children, so it ends none of
+  them. A child just sent to the background survives one `result` while the
+  list that names it is on its way.
 - **Codex** does not publish the list yet; a running child has only its work
   item, and an ended one is unknown. Plan 208 step 2's per-thread tracker
   supplies it.

@@ -37,6 +37,12 @@ describe("Claude child lifecycle", () => {
         Object.fromEntries(
           (tracker.getSnapshot().subagents ?? []).map((s) => [s.id, s.status]),
         ),
+      stopHook: (...ids: string[]) =>
+        tracker.observeStopHook({
+          hook_event_name: "Stop",
+          background_tasks: ids.map((id) => ({ id, type: "subagent" })),
+          session_crons: [{ id: "cron", schedule: "0 9 * * *" }],
+        }),
       background: () => ids(tracker.getSnapshot().backgroundWork),
       waits: () => ids(tracker.getSnapshot().foregroundWaits),
     };
@@ -140,6 +146,56 @@ describe("Claude child lifecycle", () => {
     expect(f.states()).toEqual({});
     f.level("child@run-2");
     f.level();
+    expect(f.states()).toEqual({});
+  });
+
+  it.each([
+    ["a nested foreground child", { parent_task_id: "outer" }, false],
+    ["a background child", { is_backgrounded: true }, false],
+    ["a foreground child sent to the background", {}, true],
+  ])("forgets %s that Claude no longer lists", (_name, fields, handOff) => {
+    const run = (gone: (f: ReturnType<typeof follow>) => void) => {
+      const f = follow();
+      f.send("task_started", { ...start("run-1"), ...fields });
+      if (handOff)
+        f.send("task_updated", {
+          task_id: "child",
+          patch: { is_backgrounded: true },
+        });
+      expect(f.states()).toEqual({ child: "running" });
+      f.onChange.mockClear();
+      gone(f);
+      expect(f.states()).toEqual({});
+      expect(f.background()).not.toContain("child");
+      expect(f.onChange).toHaveBeenCalled();
+    };
+    run((f) => f.stopHook());
+    run((f) => f.stopHook("other"));
+    run((f) => {
+      f.level();
+      f.result();
+    });
+  });
+
+  it("keeps a blocking child running across an unrelated level", () => {
+    const f = follow();
+    f.send("task_started", { ...start("run-1"), parent_task_id: "outer" });
+    f.level("other@run-9");
+    expect(f.states()).toEqual({ child: "running", other: "running" });
+  });
+
+  it("holds a hand-off over one result, not longer", () => {
+    const f = follow();
+    f.level();
+    f.send("task_started", start("run-1"));
+    f.send("task_updated", {
+      task_id: "child",
+      patch: { is_backgrounded: true },
+    });
+    f.stopHook("child");
+    f.result();
+    expect(f.states()).toEqual({ child: "running" });
+    f.result();
     expect(f.states()).toEqual({});
   });
 

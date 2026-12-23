@@ -19,7 +19,9 @@ function text(value: unknown): string | undefined {
 /**
  * State of Claude's subagent tasks. A `local_agent` task id is the child's
  * transcript id. A child runs from its launch or resume until its current run
- * reports an end; moving to the background is not an end. Run ids sort in the
+ * reports an end; moving to the background is not an end. `running` rests on
+ * the work Claude lists: a child that a result, Stop hook or background level
+ * shows to be gone without a reported end is unknown. Run ids sort in the
  * order the runs opened, so a frame naming an earlier run is late.
  */
 export class ClaudeChildLifecycle {
@@ -28,8 +30,13 @@ export class ClaudeChildLifecycle {
   // oldest first; a forgotten task's end leaves it unknown.
   private readonly runs = new Map<string, string | undefined>();
   private level = new Set<string>();
-  // Children the main thread's turn is blocked on; they cannot outlive it.
+  // Children that block their caller, which no background list names.
   private readonly foreground = new Set<string>();
+  // Children sent to the background that no list has had to name yet.
+  private readonly handedOff = new Set<string>();
+
+  /** `isBackgroundWork`: whether the work lists name the task. */
+  constructor(private readonly isBackgroundWork: (id: string) => boolean) {}
 
   snapshot() {
     return this.states.snapshot();
@@ -43,18 +50,21 @@ export class ClaudeChildLifecycle {
 
   /** Observe a frame that is not late. Returns whether the snapshot changed. */
   observe(message: SDKMessage): boolean {
-    if (message.type === "result") return this.turnEnded();
+    if (message.type === "result") {
+      const changed = this.dropRunning(
+        (id) => this.handedOff.has(id) || this.isBackgroundWork(id),
+      );
+      this.foreground.clear();
+      this.handedOff.clear();
+      return changed;
+    }
     if (message.type !== "system") return false;
     const taskId = text(message.task_id);
     switch (message.subtype) {
       case "task_started":
         if (!taskId || message.task_type !== "local_agent") return false;
-        if (
-          message.is_backgrounded === false &&
-          !message.parent_task_id &&
-          message.owned_by_subagent !== true
-        )
-          this.foreground.add(taskId);
+        if (message.is_backgrounded === false) this.foreground.add(taskId);
+        else this.handOff(taskId);
         return this.running(taskId, text(message.run_id));
       case "background_tasks_changed":
         return this.levelChanged(message.tasks);
@@ -62,8 +72,7 @@ export class ClaudeChildLifecycle {
         const patch = message.patch as
           | { status?: unknown; is_backgrounded?: unknown }
           | undefined;
-        if (taskId && patch?.is_backgrounded === true)
-          this.foreground.delete(taskId);
+        if (taskId && patch?.is_backgrounded === true) this.handOff(taskId);
         return taskId ? this.ended(taskId, patch?.status) : false;
       }
       case "task_notification":
@@ -74,6 +83,17 @@ export class ClaudeChildLifecycle {
       default:
         return false;
     }
+  }
+
+  /** The main turn is ending; `ids` are the background tasks it leaves. */
+  observeStopHook(ids: ReadonlySet<string>): boolean {
+    this.foreground.clear();
+    return this.dropRunning((id) => ids.has(id));
+  }
+
+  private handOff(taskId: string): void {
+    this.foreground.delete(taskId);
+    if (!this.level.has(taskId)) this.handedOff.add(taskId);
   }
 
   private isEarlierRun(taskId: string, runId: string | undefined): boolean {
@@ -88,8 +108,7 @@ export class ClaudeChildLifecycle {
 
   /**
    * The level lists live background tasks, so it starts a child it newly
-   * names and can announce a resumed run before its `task_started`. A child
-   * leaves it after reporting its end; one that did not is unknown again.
+   * names and can announce a resumed run before its `task_started`.
    */
   private levelChanged(tasks: unknown): boolean {
     if (!Array.isArray(tasks)) return false;
@@ -108,23 +127,23 @@ export class ClaudeChildLifecycle {
       if (newRun || !this.states.status(id))
         changed = this.running(id, runId) || changed;
     }
-    for (const id of previous)
-      if (!this.level.has(id)) changed = this.forgetRunning(id) || changed;
-    return changed;
+    this.handedOff.clear();
+    return (
+      this.dropRunning((id) => this.level.has(id) || this.foreground.has(id)) ||
+      changed
+    );
   }
 
-  private turnEnded(): boolean {
+  /** Forget every running child that nothing accounts for any more. */
+  private dropRunning(isListed: (id: string) => boolean): boolean {
     let changed = false;
-    for (const id of this.foreground)
-      changed = this.forgetRunning(id) || changed;
-    this.foreground.clear();
+    for (const { id, status } of this.states.snapshot() ?? []) {
+      if (status !== "running" || isListed(id)) continue;
+      this.foreground.delete(id);
+      this.handedOff.delete(id);
+      changed = this.states.forget(id) || changed;
+    }
     return changed;
-  }
-
-  private forgetRunning(taskId: string): boolean {
-    return this.states.status(taskId) === "running"
-      ? this.states.forget(taskId)
-      : false;
   }
 
   private ended(taskId: string, status: unknown): boolean {
@@ -132,6 +151,7 @@ export class ClaudeChildLifecycle {
       typeof status === "string" ? TASK_OUTCOMES[status] : undefined;
     if (!outcome || !this.runs.has(taskId)) return false;
     this.foreground.delete(taskId);
+    this.handedOff.delete(taskId);
     return this.states.set(taskId, outcome);
   }
 

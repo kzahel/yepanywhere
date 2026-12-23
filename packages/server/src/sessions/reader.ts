@@ -95,6 +95,7 @@ export type { AgentStatus } from "@yep-anywhere/shared";
 export interface AgentSession {
   messages: Message[];
   status: AgentStatus;
+  statusFromTranscript?: true;
   /** Agent type from meta.json (SDK 0.2.76+), e.g. "Explore", "Plan" */
   agentType?: string;
   /** Provider description of the delegated task. */
@@ -569,7 +570,7 @@ export class ClaudeSessionReader implements ISessionReader {
       // Read agent metadata (agentType from meta.json, SDK 0.2.76+)
       const meta = await this.readAgentMeta(filePath);
 
-      return { messages, status, ...meta };
+      return { messages, status, statusFromTranscript: true, ...meta };
     } catch {
       // File doesn't exist or not readable - agent is pending
       return { messages: [], status: "pending" };

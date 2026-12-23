@@ -418,7 +418,7 @@ it("Codex ignores fabricated user echoes and retains exact native RPC acknowledg
   );
 });
 
-it("replays buffered events with the snapshots that hold at reattach", async () => {
+it("sends the snapshots that hold at reattach once, not per replayed event", async () => {
   const events = new PassThrough({ objectMode: true });
   const child = (status: "running" | "interrupted") => ({
     retained: status === "running",
@@ -451,10 +451,12 @@ it("replays buffered events with the snapshots that hold at reattach", async () 
   const first: Sent[] = [];
   owner.attach("first", "controller-one", (sent) => first.push(sent as Sent));
   owner.begin();
-  events.write({ type: "assistant", session_id: "native-session" });
+  for (let i = 0; i < 3; i++)
+    events.write({ type: "assistant", session_id: "native-session" });
   await expect
-    .poll(() => first.find(({ type }) => type === "event")?.providerRetention)
-    .toEqual(child("running"));
+    .poll(() => first.filter(({ type }) => type === "event"))
+    .toHaveLength(3);
+  expect(first.at(-1)?.providerRetention).toEqual(child("running"));
 
   // The child dies while no server is attached, with no further message.
   owner.detach("first");
@@ -463,7 +465,11 @@ it("replays buffered events with the snapshots that hold at reattach", async () 
 
   const second: Sent[] = [];
   owner.attach("second", "controller-two", (sent) => second.push(sent as Sent));
-  expect(second.map(({ type }) => type)).toEqual(["attached", "event"]);
-  for (const sent of second)
-    expect(sent.providerRetention).toEqual(child("interrupted"));
+  // The last event repeats them for a backend that resets on each event.
+  expect(second.map((sent) => [sent.type, sent.providerRetention])).toEqual([
+    ["attached", child("interrupted")],
+    ["event", undefined],
+    ["event", undefined],
+    ["event", child("interrupted")],
+  ]);
 });

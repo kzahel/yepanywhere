@@ -173,13 +173,16 @@ export function registerSessionDetailSubresourceRoutes(
         return c.json({ error: "Agent session not found" }, 404);
       }
 
+      const { statusFromTranscript, ...child } = agentSession;
       const status = providerChildPageStatus(
+        { id: agentId, statusFromTranscript, ...child },
         {
-          id: agentId,
-          transcriptStatus: agentSession.status,
-          messages: agentSession.messages,
+          process: deps.supervisor.getProcessForSession(
+            c.req.param("sessionId"),
+          ),
+          isExternal:
+            deps.externalTracker?.isExternal(c.req.param("sessionId")) ?? false,
         },
-        deps.supervisor.getProcessForSession(c.req.param("sessionId")),
       );
 
       // Add server-rendered HTML to text blocks for markdown display. It holds
@@ -204,7 +207,7 @@ export function registerSessionDetailSubresourceRoutes(
         pathIndex?.release();
       }
 
-      return c.json({ ...agentSession, messages, status });
+      return c.json({ ...child, messages, status });
     },
   );
 

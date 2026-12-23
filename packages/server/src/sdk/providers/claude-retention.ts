@@ -151,7 +151,9 @@ export class ClaudeProviderRetentionTracker {
   private stopHookTasks = new Map<string, StopHookTask>();
   private sessionCrons: ProviderWorkItem[] = [];
   private readonly foregroundTaskIds = new Set<string>();
-  private readonly childLifecycle = new ClaudeChildLifecycle();
+  private readonly childLifecycle = new ClaudeChildLifecycle((id) =>
+    this.backgroundTaskIds().has(id),
+  );
 
   constructor(
     private readonly onChange?: () => void,
@@ -185,7 +187,7 @@ export class ClaudeProviderRetentionTracker {
     };
   }
 
-  private backgroundWork(): ProviderWorkItem[] {
+  private backgroundTaskIds(): Set<string> {
     const ids = new Set<string>();
     for (const id of this.retainedTasks.keys()) {
       // Before the first level snapshot, edge-derived entries include
@@ -201,7 +203,11 @@ export class ClaudeProviderRetentionTracker {
     if (!this.backgroundTaskSnapshotSeen && this.stopBackgroundTaskCount > 0) {
       for (const id of this.stopHookTasks.keys()) ids.add(id);
     }
-    const items = [...ids].map((id) =>
+    return ids;
+  }
+
+  private backgroundWork(): ProviderWorkItem[] {
+    const items = [...this.backgroundTaskIds()].map((id) =>
       this.taskWorkItem(
         id,
         this.backgroundTaskSnapshotSeen
@@ -271,13 +277,18 @@ export class ClaudeProviderRetentionTracker {
     if (
       !this.backgroundTaskSnapshotSeen &&
       backgroundTasks !== null &&
-      sessionCrons !== null &&
-      backgroundTasks.length === 0 &&
-      sessionCrons.length === 0
+      sessionCrons !== null
     ) {
-      this.retainedTasks.clear();
+      // The hook lists every task that outlives the turn.
+      for (const id of this.retainedTasks.keys())
+        if (!this.stopHookTasks.has(id)) this.retainedTasks.delete(id);
     }
+    const childrenChanged =
+      backgroundTasks !== null &&
+      this.childLifecycle.observeStopHook(new Set(this.stopHookTasks.keys()));
     this.markUpdated(previous);
+    // Work changes publish themselves.
+    if (childrenChanged && this.snapshotKey() === previous) this.onChange?.();
   }
 
   observeMessage(message: SDKMessage): void {

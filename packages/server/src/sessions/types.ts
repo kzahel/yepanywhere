@@ -376,6 +376,8 @@ export interface ISessionReader {
   ): Promise<{
     messages: Message[];
     status: AgentStatus;
+    /** Set when `status` is inferred from a transcript that may just stop. */
+    statusFromTranscript?: true;
     agentType?: string;
     description?: string;
     spawnDepth?: number;

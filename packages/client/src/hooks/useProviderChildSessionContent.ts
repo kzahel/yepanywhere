@@ -125,11 +125,10 @@ export function useProviderChildSessionContent({
     if (visible) flush();
   }, [flush, visible]);
 
-  // Watch while live OR while recovering from an initial load error (e.g. a
-  // Codex rollout not yet flushed when the user opened the child route).
+  // Watch while live, and until content arrives: a change can land during the
+  // first read, or follow its failure (a Codex rollout not yet flushed).
   const watchForUpdates =
-    isLiveStatus(state.content?.status) ||
-    (state.content === null && state.error !== null);
+    state.content === null || isLiveStatus(state.content.status);
 
   useEffect(() => {
     if (!state.content) return;

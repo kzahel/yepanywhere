@@ -1322,12 +1322,14 @@ class HostedAgentSession {
         this.observeCreationEvidence(message.creation);
         return;
       case "event":
-        this.providerActivity = reviveActivity(
-          message.providerActivity as ProviderActivitySnapshot | undefined,
-        );
-        this.providerRetention = reviveRetention(
-          message.providerRetention as ProviderRetentionSnapshot | undefined,
-        );
+        if (message.providerRetention) {
+          this.providerActivity = reviveActivity(
+            message.providerActivity as ProviderActivitySnapshot | undefined,
+          );
+          this.providerRetention = reviveRetention(
+            message.providerRetention as ProviderRetentionSnapshot,
+          );
+        }
         this.enqueueEvent({
           sequence: Number(message.sequence),
           message: message.message as SDKMessage,
