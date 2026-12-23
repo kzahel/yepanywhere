@@ -115,7 +115,10 @@ import {
   withClaudeGoalDetails,
 } from "./claude-goal.js";
 import { ClaudeProviderRetentionTracker } from "./claude-retention.js";
-import { ClaudeSteerBackgroundController } from "./claude-steer-background.js";
+import {
+  ClaudeSteerBackgroundController,
+  waitForMessageYield,
+} from "./claude-steer-background.js";
 import {
   claudeToolOutputTmpRoots,
   withClaudeToolOutputPreviews,
@@ -232,35 +235,6 @@ export function evaluateClaudeSessionOptionsUpdate(
 
 const DEFAULT_CLAUDE_PROVIDER_GENERATION_OPTIONS =
   getClaudeSessionLaunchOptions().sdk;
-
-function waitForMessageYield(
-  queue: MessageQueue,
-  message: import("../types.js").UserMessage,
-  signal: AbortSignal,
-): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const finish = (yielded: boolean) => {
-      unsubscribeYielded();
-      unsubscribeRemoved();
-      signal.removeEventListener("abort", onAbort);
-      resolve(yielded);
-    };
-    const onAbort = () => finish(false);
-    const unsubscribeYielded = queue.subscribeYielded((messages) => {
-      if (messages.includes(message)) finish(true);
-    });
-    const unsubscribeRemoved = queue.subscribeRemoved((messages) => {
-      if (messages.includes(message)) finish(false);
-    });
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-  });
-}
-
-function nextEventLoopTurn(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
 
 export function getClaudeAutoCompactOverrideEnv(
   percent: number | undefined,
@@ -2022,14 +1996,8 @@ export class ClaudeProvider implements AgentProvider {
           abortController.signal,
         );
         queue.push(message);
-        void yielded
-          .then(async (wasYielded) => {
-            if (!wasYielded) return;
-            // MessageQueue resolves the SDK's pending next() first. One event
-            // loop turn lets the SDK write that steer before the control call.
-            await nextEventLoopTurn();
-            await steerBackgroundController.backgroundEligible();
-          })
+        void steerBackgroundController
+          .backgroundAfter(yielded)
           .catch((error) => {
             log.warn(
               {

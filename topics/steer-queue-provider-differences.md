@@ -361,6 +361,17 @@ waited on the same task with `TaskOutput`, emitted `FINAL`, and never launched
 the deliberately requested follow-on Bash. This proves process preservation and
 prompt re-entry for the tested Bash path, not atomic multi-message steering.
 
+From 2026-11-03 to 2026-12-23 this never ran: the message queue began copying
+each steer to set its priority, while the wait for the steer to reach the SDK
+compared objects. It now matches by uuid. Probes through YA's Claude provider
+(SDK 0.3.354, steers sent 5 and 15 seconds into a Bash call that had started)
+backgrounded the command within about two seconds in the `now` lane, answered,
+and let the command finish. A `now` steer that arrives before Claude has started
+the command cancels that call instead: the result reads "Command aborted before
+execution", nothing has run, and Claude is told so. The SDK alone does this,
+without the background request. An ordinary `next` steer
+waited and then backgrounded it.
+
 The server setting `claudeSteerBackgroundBash` owns the concurrency policy for
 new Claude processes. Both expressions match the whole raw
 `Bash.input.command`, case-sensitively and with dot matching newlines. The

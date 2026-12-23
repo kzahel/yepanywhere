@@ -2,7 +2,8 @@ import {
   createClaudeSteerBackgroundBashMatcher,
   type ClaudeSteerBackgroundBashSettings,
 } from "@yep-anywhere/shared";
-import type { SDKMessage } from "../types.js";
+import type { MessageQueue } from "../messageQueue.js";
+import type { SDKMessage, UserMessage } from "../types.js";
 
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 const DEFAULT_MAX_ATTEMPTS = 13;
@@ -32,6 +33,37 @@ function waitForRetry(signal?: AbortSignal): Promise<void> {
     }
 
     signal?.addEventListener("abort", finish, { once: true });
+  });
+}
+
+/**
+ * Resolves true once the queue hands `message` to the SDK, false if it is
+ * removed first. Matches by uuid: the queue may hold a prepared copy, so the
+ * pushed object itself need never appear.
+ */
+export function waitForMessageYield(
+  queue: MessageQueue,
+  message: UserMessage,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  const isMessage = (other: UserMessage) =>
+    other === message || (!!message.uuid && other.uuid === message.uuid);
+  return new Promise((resolve) => {
+    const finish = (yielded: boolean) => {
+      unsubscribeYielded();
+      unsubscribeRemoved();
+      signal.removeEventListener("abort", onAbort);
+      resolve(yielded);
+    };
+    const onAbort = () => finish(false);
+    const unsubscribeYielded = queue.subscribeYielded((messages) => {
+      if (messages.some(isMessage)) finish(true);
+    });
+    const unsubscribeRemoved = queue.subscribeRemoved((messages) => {
+      if (messages.some(isMessage)) finish(false);
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -98,6 +130,15 @@ export class ClaudeSteerBackgroundController {
         }
       }
     }
+  }
+
+  /** Backgrounds eligible calls once a steer has reached the SDK. */
+  async backgroundAfter(yielded: Promise<boolean>): Promise<void> {
+    if (!(await yielded)) return;
+    // MessageQueue resolves the SDK's pending next() first. One event loop
+    // turn lets the SDK write that steer before the control call.
+    await new Promise((resolve) => setImmediate(resolve));
+    await this.backgroundEligible();
   }
 
   async backgroundEligible(): Promise<void> {
