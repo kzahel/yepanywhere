@@ -1548,10 +1548,10 @@ export function NewSessionForm({
     }
     if (
       e.key === "Enter" &&
-      e.metaKey &&
+      // Alt works everywhere; off a Mac, the system may take Meta first.
+      e.altKey !== e.metaKey &&
       !e.ctrlKey &&
       !e.shiftKey &&
-      !e.altKey &&
       !e.nativeEvent.isComposing &&
       canCreateInBackground
     ) {

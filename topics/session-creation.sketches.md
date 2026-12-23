@@ -93,11 +93,13 @@ Existing work to preserve and extend:
 
 Settings → Message Delivery → **Create sessions in background** is a
 browser-local preference, default off, with the pane's normal Undo behavior.
-When enabled, ordinary New Session accepts Command-Enter from its composer.
+When enabled, ordinary New Session accepts Alt-Enter or Command-Enter from its
+composer. Alt-Enter was added for other platforms, where the system may take
+the Windows/Super key first (2026-12-23).
 There is no separate creation button. A small **?** in the existing toolbar
-shows Command-Enter and the full-pane editing shortcut; its visibility follows
+shows both keys and the full-pane editing shortcut; its visibility follows
 **Toolbar → Keyboard shortcuts**, including the existing phone default. Hiding
-help does not disable Command-Enter. The shortcut requires `session-creation-admission-v1`
+help does not disable them. The shortcut requires `session-creation-admission-v1`
 (bit 147); supported older servers keep ordinary creation with no background
 shortcut/help or new request. This uses the existing admission payload and source/
 principal-scoped recovery identity; there is no new endpoint or launch engine.
@@ -115,7 +117,7 @@ confirmation itself is local to the mounted form. Source/account changes hide
 another owner's confirmation.
 
 Ordinary submit/Enter, Ctrl-Enter and full-pane editing retain their behavior.
-Command-Enter respects IME composition, applies only in the composer and carries
+Both keys respect IME composition, apply only in the composer and carry
 the background intent through pending speech finalization. A final spoken send
 cannot override that pending manual intent or
 send before successful settlement. Shortcut help discloses the current speech
@@ -132,7 +134,7 @@ Separate durable request acceptance, provider startup and navigation.
 | --- | --- |
 | Create and open | Save the request, then open a view showing its startup progress; do not wait for provider readiness to show that view. |
 | Create in background | Save the same request, stay on the form, and show confirmation with Open/status access. |
-| Command-Enter | Invoke Create in background when that option is enabled. |
+| Alt-Enter or Command-Enter | Invoke Create in background when that option is enabled. |
 | Ordinary submit | Retain the existing intent to open the created session, including existing Enter/newline preferences. |
 
 The maintainer selected shortcut-only background creation on November 3; the
@@ -140,9 +142,9 @@ optional **?** is discovery/help, not another creation action.
 Keep background creation configurable and default-off under
 [vanilla defaults](vanilla-defaults.md) unless a later product decision
 explicitly changes that default. The maintainer's requested shortcut is
-Command-Enter; do not casually reuse Ctrl-Enter, which already serves Project
-Queue and full-pane submission. Respect IME composition and do not submit
-from unrelated controls.
+Command-Enter, with Alt-Enter as its equivalent on every platform; do not
+casually reuse Ctrl-Enter, which already serves Project Queue and full-pane
+submission. Respect IME composition and do not submit from unrelated controls.
 
 After background acceptance, retain project/provider/model/options, clear only
 the submitted draft and its attachment selection, and focus the composer for

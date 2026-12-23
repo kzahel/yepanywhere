@@ -585,7 +585,7 @@ for (const boundary of ["POST", "GET"] as const)
     }
   });
 
-test("background creation keeps options, clears captured files, and supports the next Command-Enter request", async ({
+test("background creation keeps options, clears captured files, and supports the next shortcut request", async ({
   browser,
 }) => {
   const f = await fixture(browser);
@@ -640,7 +640,7 @@ test("background creation keeps options, clears captured files, and supports the
         response.request().method() === "POST" &&
         new URL(response.url()).pathname.endsWith("/session-creations"),
     );
-    await input.press("Meta+Enter");
+    await input.press("Alt+Enter");
     const response = await accepted;
     expect(response.status()).toBe(202);
     const receipt = await response.json();

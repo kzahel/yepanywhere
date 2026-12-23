@@ -37,7 +37,9 @@ export function NewSessionShortcutsHelp({
       <div className={styles.shortcutsPopover}>
         <strong>{t("newSessionKeyboardShortcuts")}</strong>
         <div className={styles.shortcutsRow}>
-          <kbd>⌘ Enter</kbd>
+          <span>
+            <kbd>Alt Enter</kbd> <kbd>⌘ Enter</kbd>
+          </span>
           <span>{backgroundLabel}</span>
         </div>
         {!compact && (

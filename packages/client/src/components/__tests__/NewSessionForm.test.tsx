@@ -5319,64 +5319,67 @@ describe("NewSessionForm voice input", () => {
     });
   });
 
-  it("keeps a pending background action authoritative over a final spoken send", async () => {
-    localStorage.setItem(UI_KEYS.backgroundSessionCreation, "true");
-    localStorage.setItem(UI_KEYS.speechAsrAttributionMs, "500");
-    invalidateLocalStorageValues(UI_KEYS.backgroundSessionCreation);
-    versionState.version = {
-      capabilities: [SERVER_CAPABILITIES.sessionCreationAdmission.name],
-    };
-    mockConnectionFetch.mockResolvedValue({
-      requestId: "background-speech",
-      sessionId: "saved-background",
-      projectId: "project-1",
-    });
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-    const textarea = screen.getByPlaceholderText("newSessionPlaceholder");
-    fireEvent.change(textarea, {
-      target: { value: "Captured background request" },
-    });
-    act(() => {
-      voicePropsState.current?.onPendingSpeechChange?.("transcribing");
-      voicePropsState.current?.onInterimTranscript?.("provisional speech");
-    });
-    expect(screen.queryByLabelText("newSessionKeyboardShortcuts")).toBeNull();
-    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
-    expect(mockConnectionFetch).not.toHaveBeenCalled();
-    act(() =>
-      voicePropsState.current?.onTranscript?.("newer dictated notes", {
-        smartTurnCommand: "send",
-      }),
-    );
-    expect(mockVoiceContinueAfterSpeechSend).not.toHaveBeenCalled();
-    expect(mockConnectionFetch).not.toHaveBeenCalled();
-    act(() =>
-      voicePropsState.current?.onPendingSpeechChange?.(null, "completed"),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByText("sessionCreationBackgroundSaved"),
-      ).not.toBeNull(),
-    );
-    expect(mockConnectionFetch).toHaveBeenCalledOnce();
-    const [, request] = mockConnectionFetch.mock.calls[0]!;
-    expect(JSON.parse(request.body).message).toContain(
-      "[ASR] Captured background request",
-    );
-    expect(JSON.parse(request.body).message).not.toContain(
-      "newer dictated notes",
-    );
-    expect(mockNavigate).not.toHaveBeenCalled();
-    expect((textarea as HTMLTextAreaElement).value).toContain(
-      "newer dictated notes",
-    );
-  });
+  it.each([{ metaKey: true }, { altKey: true }])(
+    "keeps a pending background action authoritative over a final spoken send (%o)",
+    async (modifier) => {
+      localStorage.setItem(UI_KEYS.backgroundSessionCreation, "true");
+      localStorage.setItem(UI_KEYS.speechAsrAttributionMs, "500");
+      invalidateLocalStorageValues(UI_KEYS.backgroundSessionCreation);
+      versionState.version = {
+        capabilities: [SERVER_CAPABILITIES.sessionCreationAdmission.name],
+      };
+      mockConnectionFetch.mockResolvedValue({
+        requestId: "background-speech",
+        sessionId: "saved-background",
+        projectId: "project-1",
+      });
+      render(
+        <NewSessionForm
+          projectId="project-1"
+          selectedProject={chooserProjects[0]}
+          projects={[...chooserProjects]}
+        />,
+      );
+      const textarea = screen.getByPlaceholderText("newSessionPlaceholder");
+      fireEvent.change(textarea, {
+        target: { value: "Captured background request" },
+      });
+      act(() => {
+        voicePropsState.current?.onPendingSpeechChange?.("transcribing");
+        voicePropsState.current?.onInterimTranscript?.("provisional speech");
+      });
+      expect(screen.queryByLabelText("newSessionKeyboardShortcuts")).toBeNull();
+      fireEvent.keyDown(textarea, { key: "Enter", ...modifier });
+      expect(mockConnectionFetch).not.toHaveBeenCalled();
+      act(() =>
+        voicePropsState.current?.onTranscript?.("newer dictated notes", {
+          smartTurnCommand: "send",
+        }),
+      );
+      expect(mockVoiceContinueAfterSpeechSend).not.toHaveBeenCalled();
+      expect(mockConnectionFetch).not.toHaveBeenCalled();
+      act(() =>
+        voicePropsState.current?.onPendingSpeechChange?.(null, "completed"),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByText("sessionCreationBackgroundSaved"),
+        ).not.toBeNull(),
+      );
+      expect(mockConnectionFetch).toHaveBeenCalledOnce();
+      const [, request] = mockConnectionFetch.mock.calls[0]!;
+      expect(JSON.parse(request.body).message).toContain(
+        "[ASR] Captured background request",
+      );
+      expect(JSON.parse(request.body).message).not.toContain(
+        "newer dictated notes",
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect((textarea as HTMLTextAreaElement).value).toContain(
+        "newer dictated notes",
+      );
+    },
+  );
 
   it("keeps a manual Project Queue speech snapshot without clearing different final wording", async () => {
     toolbarVisibilityState.projectQueue = true;

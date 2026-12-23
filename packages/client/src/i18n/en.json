@@ -5624,7 +5624,7 @@
   "sessionCreationDeleted": "That saved session was deleted. Start fresh to send again.",
   "sessionCreationCheckFailed": "Could not check right now: {error}",
   "sessionCreationBackgroundSettingTitle": "Create sessions in background",
-  "sessionCreationBackgroundSettingDescription": "Enable Command-Enter in New Session to save a session and stay on the form. The optional ? follows Toolbar → Keyboard shortcuts. This browser only; requires a server with durable creation support.",
+  "sessionCreationBackgroundSettingDescription": "In New Session, Alt+Enter (or ⌘Enter on a Mac) saves a session and stays on the form. The optional ? follows Toolbar → Keyboard shortcuts. This browser only; requires a server with durable creation support.",
   "sessionCreationBackgroundAction": "Create in background",
   "newSessionKeyboardShortcuts": "New session keyboard shortcuts",
   "sessionCreationBackgroundSaved": "Session saved. Ready for your next draft. Open for startup status.",

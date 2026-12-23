@@ -57,5 +57,6 @@
 }
 
 .shortcutsRow kbd {
+  white-space: nowrap;
   font-family: var(--font-mono);
 }
