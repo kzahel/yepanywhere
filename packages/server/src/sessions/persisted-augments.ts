@@ -24,6 +24,11 @@ export interface PersistedAugmentDiagnostics {
 export interface PersistedAugmentOptions {
   /** Test-only delay used to validate the session-detail augmentation clock. */
   delayMs?: number;
+  /**
+   * Rejects once aborted, but only after every message has finished the phase
+   * it was in, so the caller still owns all work under way until then.
+   */
+  signal?: AbortSignal;
 }
 
 const AUGMENT_OUTPUT_FIELDS = new Set([
@@ -151,6 +156,7 @@ export async function augmentPersistedSessionMessages(
           const fieldsBefore = countAugmentOutputFields(augmentableMessage);
           await augmentFinalizedMessage(augmentableMessage, {
             safeMarkdownOptions,
+            signal: options.signal,
           });
           if (countAugmentOutputFields(augmentableMessage) !== fieldsBefore) {
             diagnostics.changedMessages += 1;
@@ -159,6 +165,7 @@ export async function augmentPersistedSessionMessages(
       );
     },
   );
+  options.signal?.throwIfAborted();
 
   return diagnostics;
 }
