@@ -1,18 +1,14 @@
 /**
- * When this client received a parsed value, for values whose carrier reports
- * no read time of its own: a collection stream republishes its whole window
- * for one changed row, and a session read keeps an unchanged child list.
+ * When this client received a parsed value, for carriers that lose that time:
+ * a collection stream republishes its whole window for one changed row, and a
+ * session read is merged into the session it refreshes. Every response parses
+ * to new objects, so an unchanged value read again has its new time.
  */
 const times = new WeakMap<object, number>();
 
-/** Dates `value` at its first sighting and returns that time. */
-export function noteReceived(value: object): number {
-  let at = times.get(value);
-  if (at === undefined) {
-    at = Date.now();
-    times.set(value, at);
-  }
-  return at;
+export function noteReceived<T extends object>(value: T): T {
+  times.set(value, Date.now());
+  return value;
 }
 
 export function receivedAt(value: object): number | undefined {

@@ -74,6 +74,7 @@ interface ProcessSnapshot {
   liveBySessionId: ReadonlyMap<string, ProcessInfo>;
   terminatedProcesses: readonly ProcessInfo[];
   requestStartedAt?: number;
+  receivedAt?: number;
 }
 
 const EMPTY_PROCESS_SNAPSHOT: ProcessSnapshot = {
@@ -142,6 +143,7 @@ function acceptProcessSnapshot(
     liveBySessionId: indexLiveProcesses(response.processes),
     terminatedProcesses: response.terminatedProcesses ?? [],
     requestStartedAt,
+    receivedAt: Date.now(),
   });
   emitProcessSnapshotChange();
   return true;
@@ -303,6 +305,7 @@ export function useSelectedProcesses<T>(
   select: (
     processes: ReadonlyMap<string, ProcessInfo>,
     requestStartedAt: number | undefined,
+    receivedAt: number | undefined,
   ) => T,
   isEqual: (a: T, b: T) => boolean,
 ): T {
@@ -318,7 +321,11 @@ export function useSelectedProcesses<T>(
     return () => {
       const source = getProcessSnapshot(sourceKey);
       if (previous?.source === source) return previous.value;
-      const selected = select(source.liveBySessionId, source.requestStartedAt);
+      const selected = select(
+        source.liveBySessionId,
+        source.requestStartedAt,
+        source.receivedAt,
+      );
       const value =
         previous && isEqual(previous.value, selected)
           ? previous.value

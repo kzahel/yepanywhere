@@ -1,5 +1,6 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createSessionApi } from "../../api/sessionClient";
 import { mergeSessionMetadataRefresh } from "../sessionDetail/sessionMetadataRefresh";
 import type { SessionMetadata } from "../../types";
 import type { GlobalSessionItem } from "../../api/client";
@@ -12,6 +13,7 @@ import {
   newestProviderChildren,
   providerChildrenAfterPhase,
 } from "../liveProviderChildren";
+import { receivedAt } from "../receivedAt";
 import { sessionCollectionRecordToGlobalSessionItem } from "../sessionCollectionRecords";
 
 const child = (
@@ -139,14 +141,16 @@ describe("providerChildrenAfterPhase", () => {
   const statuses = (...args: Parameters<typeof providerChildrenAfterPhase>) =>
     providerChildrenAfterPhase(...args).map(({ status }) => status);
 
-  it("drops running once the turn is over and no held work names the child", () => {
-    expect(statuses(children, null)).toEqual([undefined, undefined, "failed"]);
+  it("drops running when an uncut list of held work does not name the child", () => {
     expect(
       statuses(children, { phase: "background", work: [work("a2")] }),
     ).toEqual([undefined, "running", "failed"]);
   });
 
   it("leaves the list alone when the event cannot show an end", () => {
+    // A provider that records work without retaining the session reports no
+    // phase while its children still run.
+    expect(providerChildrenAfterPhase(children, null)).toBe(children);
     for (const phase of [
       { phase: "generating" },
       { phase: "waiting", work: [work("a2")] },
@@ -174,10 +178,25 @@ describe("mergeSessionMetadataRefresh", () => {
       mergeSessionMetadataRefresh(previous, { providerChildren: stopped })
         ?.providerChildren,
     ).toBe(stopped);
-    expect(
-      mergeSessionMetadataRefresh(previous, {
-        providerChildren: [child("running")],
-      }),
-    ).toBe(previous);
+  });
+
+  it("takes an unchanged child list, which is newer for having been read", async () => {
+    const response = () =>
+      Promise.resolve({ session: { providerChildren: [child("running")] } });
+    const api = createSessionApi(response as never);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(1_000);
+      const { session } = await api.getSession("p", "parent");
+      clock.mockReturnValue(2_000);
+      const read = await api.getSessionMetadata("p", "parent");
+      const merged = mergeSessionMetadataRefresh(session, read.session);
+      expect(receivedAt(session.providerChildren!)).toBe(1_000);
+      expect(merged?.providerChildren).toEqual(session.providerChildren);
+      expect(receivedAt(merged!.providerChildren!)).toBe(2_000);
+      expect(mergeSessionMetadataRefresh(merged, {})).toBe(merged);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

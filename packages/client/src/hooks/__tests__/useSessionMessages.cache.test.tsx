@@ -4196,13 +4196,16 @@ describe("useSessionMessages cache", () => {
     await act(async () => {
       await result.current.fetchSessionMetadata();
     });
-    expect(result.current.session).toBe(acceptedSession);
+    // The unchanged child list counts as read again; the transcript stands.
+    expect(result.current.session).toEqual(acceptedSession);
+    expect(result.current.messages).toBe(messages);
+    const rereadSession = result.current.session;
     // An older server omitting the optional projection cannot erase known data.
     apiMocks.getSessionMetadata.mockResolvedValueOnce({ session: {} });
     await act(async () => {
       await result.current.fetchSessionMetadata();
     });
-    expect(result.current.session).toBe(acceptedSession);
+    expect(result.current.session).toBe(rereadSession);
   });
 
   it("does not publish a retired source's discovery reply after navigation", async () => {

@@ -221,7 +221,7 @@ describe("useProcesses", () => {
     expect(mocks.fetchJSON).toHaveBeenCalledTimes(1);
   });
 
-  it("stops calling a child running after its phase event, without refetching", async () => {
+  it("stops calling a child running when held work leaves it out, without refetching", async () => {
     const running = (id: string) => ({
       id,
       parentSessionId: "session-1",
@@ -252,10 +252,10 @@ describe("useProcesses", () => {
           timestamp: STARTED_AT,
         }),
       );
+    phase(null);
+    expect(statuses()).toEqual([["running", "running"], ["running"]]);
     phase({ phase: "background", work: [{ id: "a2", kind: "subagent" }] });
     expect(statuses()).toEqual([[undefined, "running"], ["running"]]);
-    phase(null);
-    expect(statuses()).toEqual([[undefined, undefined], ["running"]]);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });

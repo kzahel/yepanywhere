@@ -238,18 +238,18 @@ passing through another state. A session read names the owner but not its turn,
 so on a page load a child of unknown status has no row until the stream opens.
 Children with a reported status do not wait for it.
 
-The record belongs to one process and one connection. Within them it is the
-authority. When the stream breaks, the process is replaced or the server no
-longer owns the session, the record is dropped until the stream reports again.
-The summaries then stand, with two corrections until newer ones arrive:
+The record belongs to one process and is the authority while that process runs.
+When the stream breaks, the last record stands whole, running and ended children
+alike, until the stream reports again. Child state changes do not refresh the
+session detail, so its summaries are usually older. When the process is
+replaced or the server no longer owns the session, the record is dropped
+entirely and the summaries stand. A summary's own `running` does not outlive
+the process it was read under, and a later resume does not bring it back; a
+new read does.
 
-- An end the record had reported is kept. Child state changes do not refresh
-  the session detail, so its summary can still say `running`.
-- `running` is dropped when the process it was read under is gone, and a later
-  resume does not bring it back.
-
-The session detail and the process list both carry summaries; the one received
-later supplies them.
+The session detail and the process list both carry summaries; the response
+received later supplies them. A read whose contents are unchanged is newer all
+the same.
 
 Lists have no liveness stream. A child state change refreshes the session's row
 but not the process list, so a row and the process list each keep the time they
@@ -260,10 +260,11 @@ row changes. Only the rows in that update count as read then, so a window
 holding an older copy of a session cannot bring its children back.
 
 A session outside every loaded window has only the process list. Its
-`session-provider-phase-changed` event then drops `running` from a child when
-the event shows that the turn is over and its complete list of held work does
-not name the child. During a turn the event names no children, so an ended child
-of such a session keeps `running` on Agents until the turn changes state
+`session-provider-phase-changed` event drops `running` from a child when a
+`background` phase carries its complete list of held work and does not name the
+child. No other phase names the children, and a session without a phase can
+still have running ones, so an ended child of such a session can keep `running`
+on Agents until the process list is next read
 ([gap](../gaps/agents-child-outcome-outside-loaded-windows.md)).
 
 Each status is a word, or a mark with that word for screen readers. Color never

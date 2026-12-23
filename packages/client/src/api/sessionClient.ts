@@ -1,5 +1,6 @@
 import type {
   AppSessionSummary,
+  ProviderChildSessionSummary,
   ProviderName,
   ProviderRuntimeStatus,
   PromptSuggestionMode,
@@ -27,6 +28,17 @@ import type {
   SessionOptions,
 } from "./client";
 import type { fetchJSON as FetchJson } from "./sourceApiFetch";
+import { noteReceived } from "../lib/receivedAt";
+
+/** Dates the child list of a session read, to compare with the process list. */
+async function datingChildren<
+  T extends { session: { providerChildren?: ProviderChildSessionSummary[] } },
+>(response: Promise<T>): Promise<T> {
+  const data = await response;
+  const children = data?.session?.providerChildren;
+  if (children) noteReceived(children);
+  return data;
+}
 
 export function createSessionApi(fetchJSON: typeof FetchJson) {
   return {
@@ -90,7 +102,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         params.set("fullHistoryReason", options.fullHistoryReason);
       if (options?.view) params.set("view", options.view);
       const qs = params.toString();
-      return fetchJSON<{
+      const response = fetchJSON<{
         session: SessionMetadata;
         messages: Message[];
         transcriptSnapshotUpdatedAt?: string;
@@ -103,6 +115,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         /** Present when bodies Conversation View hides were left out. */
         view?: "conversation";
       }>(`/projects/${projectId}/sessions/${sessionId}${qs ? `?${qs}` : ""}`);
+      return datingChildren(response);
     },
 
     /** Complete copies of messages a trimmed window carried without bodies. */
@@ -118,8 +131,10 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
       ),
 
     getSessionMetadata: (projectId: string, sessionId: string) =>
-      fetchJSON<SessionMetadataResponse>(
-        `/projects/${projectId}/sessions/${sessionId}/metadata`,
+      datingChildren(
+        fetchJSON<SessionMetadataResponse>(
+          `/projects/${projectId}/sessions/${sessionId}/metadata`,
+        ),
       ),
 
     /** The YA session a `/sessions/<family>/<native id>` viewer path names. */

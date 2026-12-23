@@ -26,7 +26,7 @@ import {
   type ProviderChildTurn,
   providerChildTurn,
 } from "../lib/providerChildStatus";
-import { noteReceived } from "../lib/receivedAt";
+import { receivedAt } from "../lib/receivedAt";
 import { groupSessionSubagents } from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
@@ -355,8 +355,19 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     (
       processes: ReadonlyMap<string, ProcessInfo>,
       observedAt: number | undefined,
+      listReceivedAt: number | undefined,
     ) => {
       const listed = processes.get(sessionId);
+      const detailReceivedAt =
+        providerChildrenFromSession && receivedAt(providerChildrenFromSession);
+      const native = newestProviderChildren(
+        {
+          providerChildren: providerChildrenFromSession,
+          providerChildrenObservedAt: detailReceivedAt,
+        },
+        listed,
+        listReceivedAt,
+      );
       const created: SessionSubagent[] = [];
       for (const id of children.ids) {
         const row = createdSubagent(
@@ -373,17 +384,13 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       return {
         created,
         listedTurn: providerChildTurn(listed?.state, listed?.liveness),
-        native:
-          newestProviderChildren(
-            providerChildrenFromSession && {
-              providerChildren: providerChildrenFromSession,
-              providerChildrenObservedAt: noteReceived(
-                providerChildrenFromSession,
-              ),
-            },
-            listed,
-            observedAt,
-          ) ?? NO_CHILDREN,
+        native: {
+          children: native ?? NO_CHILDREN,
+          receivedAt:
+            (native === providerChildrenFromSession
+              ? detailReceivedAt
+              : listReceivedAt) ?? 0,
+        },
       };
     },
     [
@@ -400,10 +407,9 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     normalizedJsonEqual,
   );
   const nativeChildren = useLiveProviderChildren({
-    children: native,
+    ...native,
     liveness: options.sessionLiveness,
     processId: options.processId,
-    streamConnected: options.streamConnected,
   });
   const nativeRows = useNativeSubagents(nativeChildren, listedTurn, options);
   return useMemo(() => {
