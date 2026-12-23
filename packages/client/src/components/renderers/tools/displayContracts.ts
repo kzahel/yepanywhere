@@ -2,6 +2,10 @@ import {
   BashOutputSchema,
   normalizeBashResult,
 } from "@yep-anywhere/shared/transcript/bashResult";
+import {
+  ShellPollResultSchema,
+  TextResultBlocksSchema,
+} from "@yep-anywhere/shared/transcript/shellPollResult";
 import { z } from "zod";
 
 // Display requirements are deliberately separate from permissive provider
@@ -71,14 +75,6 @@ const number = z.number();
 const optionalString = string.optional();
 const optionalNumber = number.optional();
 // Provider acknowledgements are ordered text blocks, not successful file bodies.
-const TextResultBlocksSchema = z
-  .array(
-    z.object({
-      type: z.enum(["input_text", "output_text", "text"]),
-      text: string,
-    }),
-  )
-  .min(1);
 const TextAcknowledgementSchema = TextResultBlocksSchema.transform((blocks) =>
   blocks.map((block) => block.text).join("\n"),
 );
@@ -436,19 +432,7 @@ export const WriteStdinDisplayInputSchema = z.object({
   linked_file_path: optionalString,
   linked_tool_name: optionalString,
 });
-export const WriteStdinDisplayResultSchema = z.union([
-  string,
-  TextResultBlocksSchema,
-  z.object({
-    content: optionalString,
-    stdout: optionalString,
-    output: optionalString,
-    exitCode: optionalNumber,
-    exit_code: optionalNumber,
-    durationSeconds: optionalNumber,
-    wall_time_seconds: optionalNumber,
-  }),
-]);
+export const WriteStdinDisplayResultSchema = ShellPollResultSchema;
 export const BashOutputDisplayInputSchema = z.object({
   bash_id: string,
   block: z.boolean().optional(),

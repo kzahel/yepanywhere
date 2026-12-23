@@ -1,32 +1,23 @@
+import {
+  getPathBasename,
+  normalizePathSeparators,
+  stripTrailingPathSeparators,
+} from "@yep-anywhere/shared/transcript/pathBasename";
+
+export {
+  getPathBasename,
+  normalizePathSeparators,
+  stripTrailingPathSeparators,
+};
+
 export function truncateText(text: string, maxLength = 60): string {
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
 const WINDOWS_DRIVE_PATH_RE = /^[a-zA-Z]:\//;
-const WINDOWS_DRIVE_PREFIX_RE = /^([a-zA-Z]):/;
 
 function isWindowsComparablePath(path: string): boolean {
   return WINDOWS_DRIVE_PATH_RE.test(path) || path.startsWith("//");
-}
-
-export function normalizePathSeparators(path: string): string {
-  return path.replace(/\\/g, "/").replace(/^\/([a-zA-Z]:\/)/, "$1");
-}
-
-export function stripTrailingPathSeparators(path: string): string {
-  const normalized = normalizePathSeparators(path);
-  if (normalized === "/" || /^[a-zA-Z]:\/$/.test(normalized)) {
-    return normalized.replace(
-      WINDOWS_DRIVE_PREFIX_RE,
-      (_match, drive) => `${drive.toUpperCase()}:`,
-    );
-  }
-  return normalized
-    .replace(
-      WINDOWS_DRIVE_PREFIX_RE,
-      (_match, drive) => `${drive.toUpperCase()}:`,
-    )
-    .replace(/\/+$/, "");
 }
 
 function normalizeForPathComparison(path: string): string {
@@ -115,22 +106,6 @@ export function getProjectRelativePath(
 
   const relativePath = file.slice(prefix.length);
   return isHomeRelativePath(relativePath) ? `./${relativePath}` : relativePath;
-}
-
-export function getPathBasename(filePath: string): string {
-  const trimmed = stripTrailingPathSeparators(filePath);
-  if (!trimmed) {
-    return filePath;
-  }
-  if (/^[a-zA-Z]:\/$/.test(trimmed) || trimmed === "/") {
-    return trimmed;
-  }
-
-  const lastSlash = Math.max(
-    trimmed.lastIndexOf("/"),
-    trimmed.lastIndexOf("\\"),
-  );
-  return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) || trimmed : trimmed;
 }
 
 export function splitDisplayPath(displayPath: string): {

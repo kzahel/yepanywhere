@@ -1,7 +1,7 @@
 import type { ContentBlock } from "./message.js";
+import { taggedText, withoutTagged } from "./taggedText.js";
 
 const AGENT_ID_RE = /^agentId:\s*(\S+)/m;
-const USAGE_RE = /<usage>([\s\S]*?)<\/usage>/;
 
 /**
  * Parse Agent tool result from text content blocks (SDK 0.2.76+).
@@ -33,9 +33,8 @@ export function parseAgentResultFromText(
   }
 
   // Extract usage stats from <usage> block
-  const usageMatch = fullText.match(USAGE_RE);
-  if (usageMatch?.[1]) {
-    const usage = usageMatch[1];
+  const usage = taggedText(fullText, "usage");
+  if (usage) {
     const tokens = usage.match(/total_tokens:\s*(\d+)/);
     const tools = usage.match(/tool_uses:\s*(\d+)/);
     const duration = usage.match(/duration_ms:\s*(\d+)/);
@@ -67,15 +66,15 @@ export function agentResultMetadataText(
   const text = agentResultText(block);
   const agentId = text.match(AGENT_ID_RE)?.[0];
   if (!agentId) return undefined;
-  const usage = text.match(USAGE_RE)?.[0];
-  return usage ? `${agentId}\n${usage}` : agentId;
+  const usage = taggedText(text, "usage");
+  return usage === undefined ? agentId : `${agentId}\n<usage>${usage}</usage>`;
 }
 
 function stripAgentMetadata(text: string): string {
-  return text
-    .replace(/^agentId:\s*\S+.*$/gm, "")
-    .replace(/<usage>[\s\S]*?<\/usage>/g, "")
-    .trim();
+  return withoutTagged(
+    text.replace(/^agentId:\s*\S+.*$/gm, ""),
+    "usage",
+  ).trim();
 }
 
 function extractAgentDisplayContent(

@@ -87,9 +87,13 @@ bodies from.
 - A tool call without its result in the response, or a result without its call,
   regardless of who owns the session. A later failure must still have its call.
 - Failed or incomplete calls, and failed task notifications. A nonzero exit
-  code or interruption counts even where the provider reports success, and so
-  does a call with more than one result. A launch still running in the
-  background is incomplete.
+  code or interruption counts even where the provider reports success and
+  whichever copy of the result states it, and so does a call with more than one
+  result.
+- A launch whose work is still running: a background command or agent, or a
+  script that left a cell or shell session behind. It is trimmed once a later
+  record says that the work ended. A Codex agent launch always stays whole
+  because no record says so.
 - Plan updates, goals and user questions, under every provider's tool names.
 - Results with media, tool commentary, or an MCP App view.
 - A wait that detached into a script cell: its row later takes the outcome of
@@ -108,7 +112,9 @@ routine calls are trimmed like any others.
   (`toolUseResult` and its snake-case form), except small bodies and the facts
   the condensed view reads: paths, bounded command text, descriptions, search
   terms, result counts, exit status and shell session identity. A command that
-  a later poll's row can quote stays whole.
+  a later poll's row can quote stays whole, and so does every field a label or
+  its tooltip quotes in full. A command is cut only where its preview, the file
+  names in it and the skill it reads stay the same.
 - Older thinking text, to its first 80 characters. The block envelope remains
   so counts and IDs match. Provider signatures, which no view reads, go with it
   and with blocks whose text the provider withheld.
@@ -118,7 +124,9 @@ Facts that existed only in an omitted body travel beside it, as
 `_trimmedOutput` on the `tool_result` block: output line and match counts, wall
 time, process exit, shell session, cell and launch IDs, and the local app URLs
 the client offers as links. Labels and links must use them and never read the
-remaining text. Omitted result text is `"…"` so it is
+remaining text. Each is measured from the copy of the result the label reads,
+not from the other copy or from fields the label ignores. Omitted result text
+is `"…"`, inside a text block where the result was a list of blocks, so it is
 neither empty nor plausible output. A message that would save under 256
 characters stays whole.
 
@@ -128,6 +136,15 @@ the `tool_use` block carries its digest as `_trimmedInput.codexCall`: 128 bits
 of SHA-512 over the same canonical text the client compares. Pairing goes
 through `isSameCodexCall` in `codexCallIdentity.ts`, never through a prefix.
 Digests are computed only for shortened calls and the copies compared to them.
+
+Facts count only on a message with the marker, and consumers read them through
+`trimFacts.ts`. Providers pass unknown fields through, so the Claude converters
+drop these reserved fields from incoming records, and trimming drops them from
+its window.
+
+Trimming runs on the server's event loop over text an agent chose. Every scan
+in its path is linear in that text; a regular expression must not skip newlines
+after a line start or run lazily from a repeatable opening tag.
 
 Citation sources and bare-filename link seeds are collected from the untrimmed
 window first, so visible prose HTML equals the full response. Trimming happens
@@ -203,7 +220,7 @@ rewinds, and an unmutated input.
 It takes pairing, status and failure from the projection the view uses, so run
 it on the whole window. Parity held in the synthetic suite and in 800 local
 Claude and Codex transcripts. A synthetic 3,240-message, 34 MB window took
-about 54 ms (worst 80 ms) and became 1.6 MB; time grew linearly to 12,960
+about 53 ms (worst 56 ms) and became 1.6 MB; time grew linearly to 12,960
 messages.
 
 Two results for step 2:

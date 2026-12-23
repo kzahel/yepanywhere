@@ -11,10 +11,10 @@ These are internal package interfaces, not the experimental wire schema.
 | Per-message/block interpretation and user-input classification | `messageProjection.ts` |
 | Normalized structural input and record identity | `message.ts` |
 | Internal semantic rows and their source relationships | `items.ts` |
-| Agent results, command/task parsing and shell-output metadata | `agentResults.ts`, `commandTurn.ts`, `parseTaskNotification.ts`, `shellToolOutput.ts` |
+| Agent results, command/task parsing and shell-output metadata | `agentResults.ts`, `commandTurn.ts`, `parseTaskNotification.ts`, `shellToolOutput.ts`, `taggedText.ts` |
 | Compact boundaries, slash-command bodies, shell folding, setup | Corresponding modules in this directory |
 | Which rows Conversation View folds, and tool identity, failure and commentary | `conversationSurface.ts`, `toolNames.ts`, `toolError.ts`, `toolCommentarySource.ts` |
-| Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `rawPatchPaths.ts`, `toolOutputCounts.ts` |
+| Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `pathBasename.ts`, `rawPatchPaths.ts`, `shellPollResult.ts`, `skillRead.ts`, `toolOutputCounts.ts` |
 | Local app links in tool output | `localAppUrls.ts` |
 | Whether two copies of a Codex call are the same call | `codexCallIdentity.ts` |
 | Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimFacts.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |

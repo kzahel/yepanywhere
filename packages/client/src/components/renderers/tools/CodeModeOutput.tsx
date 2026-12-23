@@ -4,6 +4,7 @@ import { useI18n } from "../../../i18n";
 import { ToolOutputText } from "../../ToolOutputText";
 import { isAcliMetadata } from "../../../lib/toolOutputPresentation";
 import styles from "./CodeModeOutput.module.css";
+import { readSkillCommand } from "@yep-anywhere/shared/transcript/skillRead";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
 
 type CodeModeExecInput = import("zod").z.output<
@@ -51,20 +52,10 @@ export function getCallCountSummary(
   return skills.length ? `${skills.join(", ")} · ${count}` : count;
 }
 
-// Only recognize a literal leading cat operand, never a path mentioned in code
-// or a search query. A trailing command keeps the parent an ordinary Exec.
 export function getSkillRead(call: CodeModeCall) {
-  if (call.toolName !== "exec_command") return undefined;
-  const match =
-    /^cat\s+(?:'([^']+)'|"([^"$`]+)"|([^\s;|&<>"'$`]+))(?=\s|;|$)([\s\S]*)$/.exec(
-      getCallPreview(call),
-    );
-  if (!match) return undefined;
-  const path = match[1] ?? match[2] ?? match[3] ?? "";
-  const segments = path.split(/[\\/]/);
-  const name = segments.at(-2);
-  if (!name || segments.at(-1) !== "SKILL.md") return undefined;
-  return { name, onlyRead: /^\s*;?\s*$/.test(match[4] ?? "") };
+  return call.toolName === "exec_command"
+    ? readSkillCommand(getCallPreview(call))
+    : undefined;
 }
 
 function readSkillDocument(text: string) {

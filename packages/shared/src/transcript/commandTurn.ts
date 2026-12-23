@@ -1,16 +1,11 @@
-const COMMAND_NAME_RE = /<command-name>([\s\S]*?)<\/command-name>/;
-const COMMAND_MESSAGE_RE = /<command-message>[\s\S]*?<\/command-message>/g;
-const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)<\/command-args>/;
-const COMMAND_NAME_TAG_RE = /<command-name>[\s\S]*?<\/command-name>/g;
-const COMMAND_ARGS_TAG_RE = /<command-args>[\s\S]*?<\/command-args>/g;
-const LOCAL_COMMAND_CAVEAT_RE =
-  /<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g;
-const LOCAL_COMMAND_CAVEAT_ONLY_RE =
-  /^(?:\s*<local-command-caveat>[\s\S]*?<\/local-command-caveat>\s*)+$/;
+import { taggedText, withoutTagged } from "./taggedText.js";
+
+const LOCAL_COMMAND_CAVEAT_OPEN = "<local-command-caveat>";
+const LOCAL_COMMAND_CAVEAT_CLOSE = "</local-command-caveat>";
 const LOCAL_COMMAND_STDOUT_RE =
   /^\s*<local-command-stdout>([\s\S]*?)<\/local-command-stdout>\s*$/;
 const ANSI_ESCAPE_RE = new RegExp(
-  `${String.fromCharCode(27)}\\[[\\d;:? ]*[ -/]*[@-~]`,
+  `${String.fromCharCode(27)}\\[[\\d;:? ]*(?:[!-/][ -/]*)?[@-~]`,
   "g",
 );
 
@@ -29,16 +24,16 @@ export interface CommandTurn {
  * returns null for an ordinary prose turn (render that verbatim).
  */
 export function parseCommandTurn(text: string): CommandTurn | null {
-  const command = text.match(COMMAND_NAME_RE)?.[1]?.trim();
+  const command = taggedText(text, "command-name")?.trim();
   if (!command) return null;
-  const unparsed = text
-    .replace(LOCAL_COMMAND_CAVEAT_RE, "")
-    .replace(COMMAND_NAME_TAG_RE, "")
-    .replace(COMMAND_MESSAGE_RE, "")
-    .replace(COMMAND_ARGS_TAG_RE, "")
-    .trim();
-  if (unparsed) return null;
-  const args = text.match(COMMAND_ARGS_RE)?.[1]?.trim() ?? "";
+  const unparsed = [
+    "local-command-caveat",
+    "command-name",
+    "command-message",
+    "command-args",
+  ].reduce(withoutTagged, text);
+  if (unparsed.trim()) return null;
+  const args = taggedText(text, "command-args")?.trim() ?? "";
   return { command, args };
 }
 
@@ -49,7 +44,13 @@ export function formatCommandTurn(commandTurn: CommandTurn): string {
 }
 
 export function isLocalCommandCaveatOnly(text: string): boolean {
-  return LOCAL_COMMAND_CAVEAT_ONLY_RE.test(text);
+  const trimmed = text.trim();
+  return (
+    trimmed.length >=
+      LOCAL_COMMAND_CAVEAT_OPEN.length + LOCAL_COMMAND_CAVEAT_CLOSE.length &&
+    trimmed.startsWith(LOCAL_COMMAND_CAVEAT_OPEN) &&
+    trimmed.endsWith(LOCAL_COMMAND_CAVEAT_CLOSE)
+  );
 }
 
 export function parseLocalCommandStdout(text: string): string | null {

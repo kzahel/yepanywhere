@@ -2,7 +2,7 @@ import { decodeCodeModeOutput } from "../code-mode-output.js";
 import { asRecord, isRecord } from "../plain-record.js";
 import { agentResultMetadataText } from "./agentResults.js";
 import { getDisplayBashCommandFromInput } from "./bashCommand.js";
-import { commandActivityTokens } from "./commandActivity.js";
+import { compactCommandActivityPreview } from "./commandActivity.js";
 import type { ToolCallItem } from "./items.js";
 import { localAppUrls } from "./localAppUrls.js";
 import type { ContentBlock } from "./message.js";
@@ -10,19 +10,23 @@ import type { TranscriptProjectionMemo } from "./projectionMemo.js";
 import { rawPatchHeaderPath } from "./rawPatchPaths.js";
 import { collectToolOutputFacts } from "./shellFolding.js";
 import {
+  readShellPoll,
+  ShellPollResultSchema,
+  type ShellPollReading,
+} from "./shellPollResult.js";
+import {
   getCommandResultMeta,
   parseShellToolOutput,
-  shellResultText,
 } from "./shellToolOutput.js";
+import { readSkillCommand } from "./skillRead.js";
 import { canonicalizeToolName } from "./toolNames.js";
 import { countGrepMatches, countOutputLines } from "./toolOutputCounts.js";
 import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 
 /** Text this short stays: it costs little and often is the fact itself. */
 const MAX_KEPT_TEXT = 200;
-/** Activity labels and tooltips bound their own text well below this. */
-const MAX_LABEL_TEXT = 1000;
-const MAX_PATH_TEXT = 4096;
+/** Labels that bound a command or typed input keep far less than this. */
+const MAX_COMMAND_TEXT = 1000;
 /** Activity names are one clipped line, so only their start must match. */
 const COMMAND_PREVIEW_CHARS = 300;
 /** Fields a result with no known labels may keep before it is emptied. */
@@ -46,9 +50,11 @@ const RAW_PATCH_FIELDS = new Set(["_rawPatch", "rawPatch", "patch"]);
 const BODY_ARRAY_FIELDS = new Set(["edits", "_structuredPatch"]);
 
 interface LabelFields {
-  /** Input fields an activity label quotes. */
+  /** Input fields an activity label or its tooltip quotes in full. */
   input?: readonly string[];
-  /** Result fields an activity label quotes. */
+  /** Input fields whose start is enough for the label. */
+  boundedInput?: readonly string[];
+  /** Result fields an activity label quotes in full. */
   result?: readonly string[];
   /** Result arrays whose length or members the view reads. */
   counted?: readonly string[];
@@ -68,16 +74,17 @@ const LABEL_FIELDS: Readonly<Record<string, LabelFields>> = {
     input: ["query", "queries", "url", "pattern"],
     counted: ["results", "content"],
   },
-  WebFetch: { input: ["url"] },
-  Web: { input: ["q", "ref_id", "pattern"], counted: ["pages"] },
-  Task: { input: ["description"] },
-  spawn_agent: {
-    input: ["description", "task", "objective", "message", "prompt"],
+  WebFetch: { input: ["url"], result: ["codeText"] },
+  Web: {
+    input: ["q", "ref_id", "pattern"],
+    result: ["url"],
+    counted: ["pages"],
   },
+  Task: { input: ["description"] },
   SendMessage: { input: ["to", "summary"] },
-  Skill: { input: ["skill", "args"] },
-  Exec: { input: ["cmd"] },
-  WriteStdin: { input: ["chars", "command", "cmd"] },
+  Skill: { input: ["skill", "args"], result: ["commandName"] },
+  Exec: { boundedInput: ["cmd"] },
+  WriteStdin: { input: ["command", "cmd"], boundedInput: ["chars"] },
   BashOutput: {},
   TaskOutput: TASK_POLL,
   task_output: TASK_POLL,
@@ -90,6 +97,7 @@ const LINE_COUNT_TOOLS = new Set(["Read", "Glob", "Grep"]);
 
 interface Reduction {
   labels: ReadonlySet<string>;
+  boundedLabels?: ReadonlySet<string>;
   keepsArray: (field: string) => boolean;
   /** Replaces long unlabelled text; absent keeps its start instead. */
   omittedText?: string;
@@ -122,7 +130,7 @@ function textSize(value: unknown): number {
 
 function reduceText(text: string, field: string, state: Reduction): string {
   let kept = text;
-  if (PATH_FIELDS.has(field) && text.length <= MAX_PATH_TEXT) {
+  if (PATH_FIELDS.has(field)) {
     // A path cut short would name a different file.
   } else if (state.readsRawPatch && RAW_PATCH_FIELDS.has(field)) {
     kept = text
@@ -130,7 +138,12 @@ function reduceText(text: string, field: string, state: Reduction): string {
       .filter((line) => rawPatchHeaderPath(line))
       .join("\n");
   } else if (state.labels.has(field)) {
-    if (text.length > MAX_LABEL_TEXT) kept = boundText(text, MAX_LABEL_TEXT);
+    // Quoted in full.
+  } else if (state.boundedLabels?.has(field)) {
+    if (text.length > MAX_COMMAND_TEXT) {
+      const cut = boundText(text, MAX_COMMAND_TEXT);
+      if (readsSameSkill(text, cut)) kept = cut;
+    }
   } else if (text.length > MAX_KEPT_TEXT) {
     kept = state.omittedText ?? boundText(text, MAX_KEPT_TEXT);
   }
@@ -179,28 +192,27 @@ function reduceValue(
  * part they quote beyond the cut.
  */
 function reduceCommand(command: string): string {
-  if (command.length <= MAX_LABEL_TEXT) return command;
-  const reduced = boundText(command, MAX_LABEL_TEXT);
+  if (command.length <= MAX_COMMAND_TEXT) return command;
+  const reduced = boundText(command, MAX_COMMAND_TEXT);
   const full = getDisplayBashCommandFromInput({ command });
   const cut = getDisplayBashCommandFromInput({ command: reduced });
   if (
     full.slice(0, COMMAND_PREVIEW_CHARS) !== cut.slice(0, COMMAND_PREVIEW_CHARS)
   )
     return command;
-  const fullTokens = commandActivityTokens(full);
-  const cutTokens = commandActivityTokens(cut);
-  const fullPreview = fullTokens.join(" ");
-  const cutPreview = cutTokens.join(" ");
-  if (
-    fullPreview.slice(0, COMMAND_PREVIEW_CHARS) !==
-    cutPreview.slice(0, COMMAND_PREVIEW_CHARS)
-  )
-    return command;
-  // A quoted path is shown by its basename, which a cut would change.
-  const cutQuotedPath = fullTokens.some(
-    (token) => /^["'](?:\/|\.\.?\/)/.test(token) && !cutTokens.includes(token),
-  );
-  return cutQuotedPath ? command : reduced;
+  // Paths are shown by their names, so a cut path would name another file and
+  // several long ones can bring the cut within the preview.
+  return compactCommandActivityPreview(full).slice(0, COMMAND_PREVIEW_CHARS) ===
+    compactCommandActivityPreview(cut).slice(0, COMMAND_PREVIEW_CHARS)
+    ? reduced
+    : command;
+}
+
+/** A script's label names the skill its command reads. */
+function readsSameSkill(command: string, cut: string): boolean {
+  const full = readSkillCommand(command.trim());
+  const kept = readSkillCommand(cut.trim());
+  return full?.name === kept?.name && full?.onlyRead === kept?.onlyRead;
 }
 
 export interface ReducedToolInput {
@@ -222,6 +234,7 @@ export function reduceToolInput(
   const isBash = canonical === "Bash";
   const state: Reduction = {
     labels: new Set(fields?.input),
+    boundedLabels: new Set(fields?.boundedInput),
     // Labels count and quote members of known tools' input arrays.
     keepsArray: (field) => !!fields && !BODY_ARRAY_FIELDS.has(field),
     // Labels skip empty text. With no label to mislead, a start helps.
@@ -253,8 +266,33 @@ export function reduceToolInput(
   return { input: next, omittedChars: state.omittedChars };
 }
 
+/** Both copies of a poll's output, each scanned once. */
+export interface ShellPollReadings {
+  /** The copy the row reads, absent when the row cannot read it. */
+  shown?: ShellPollReading;
+  content: ShellPollReading;
+}
+
+export function shellPollReadings(
+  item: ToolCallItem,
+): ShellPollReadings | undefined {
+  if (canonicalizeToolName(item.toolName) !== "WriteStdin") return undefined;
+  const { content = "", structured } = item.toolResult ?? {};
+  const contentReading = readShellPoll(content);
+  if (structured === undefined || structured === null)
+    return { shown: contentReading, content: contentReading };
+  const shown = ShellPollResultSchema.safeParse(structured);
+  return {
+    ...(shown.success ? { shown: readShellPoll(shown.data) } : {}),
+    content: contentReading,
+  };
+}
+
 /** Failure a provider reports only inside the result, not as `is_error`. */
-export function toolResultReportsFailure(item: ToolCallItem): boolean {
+export function toolResultReportsFailure(
+  item: ToolCallItem,
+  poll?: ShellPollReadings,
+): boolean {
   const { content = "", structured } = item.toolResult ?? {};
   const record = asRecord(structured);
   if (record) {
@@ -270,16 +308,20 @@ export function toolResultReportsFailure(item: ToolCallItem): boolean {
   }
   const { exitCode } = getCommandResultMeta(structured);
   if (exitCode !== undefined) return exitCode !== 0;
+  if (poll)
+    return [poll.shown, poll.content].some(
+      (reading) =>
+        !!reading && (reading.failedExitCodes.length > 0 || !!reading.exitCode),
+    );
   const canonical = canonicalizeToolName(item.toolName);
-  if (canonical === "WriteStdin" || canonical === "Exec") {
-    const decoded = decodeCodeModeOutput(structured ?? content);
-    if (decoded)
-      return decoded.parts.some(
-        (part) => part.kind === "command-output" && !!part.exitCode,
-      );
-  }
-  if (canonical !== "WriteStdin" && canonical !== "Bash") return false;
-  return !!parseShellToolOutput(content).exitCode;
+  if (canonical === "Exec")
+    return !!decodeCodeModeOutput(structured ?? content)?.parts.some(
+      (part) => part.kind === "command-output" && !!part.exitCode,
+    );
+  if (canonical !== "Bash") return false;
+  return [structured, content].some(
+    (text) => typeof text === "string" && !!parseShellToolOutput(text).exitCode,
+  );
 }
 
 export interface ReducedToolResult {
@@ -297,28 +339,26 @@ export function reduceToolResult(
   item: ToolCallItem,
   block: ContentBlock,
   memo?: TranscriptProjectionMemo,
+  poll?: ShellPollReadings,
 ): ReducedToolResult | null {
   const canonical = canonicalizeToolName(item.toolName);
   const fields = fieldLabels(item.toolName);
-  // An agent launch acknowledgement is short and its text is parsed as data.
-  if (canonical === "spawn_agent") return null;
 
   const structured = item.toolResult?.structured;
   const facts: TrimmedToolOutput = collectToolOutputFacts(item, memo).facts;
 
-  if (canonical === "WriteStdin") {
-    const parsed = parseShellToolOutput(
-      shellResultText(structured ?? block.content),
-    );
+  if (poll) {
     // "No output" and "still running" are read from the text itself.
-    if (!parsed.output.trim()) return null;
-    if (
-      typeof block.content === "string" &&
-      !parseShellToolOutput(block.content).output.trim()
-    )
-      return null;
-    facts.lineCount = countOutputLines(parsed.output);
-    if (parsed.wallTime) facts.wallTime = parsed.wallTime;
+    const isBlank = (reading: ShellPollReading) =>
+      !reading.parsed.output.trim();
+    if (typeof block.content === "string" && isBlank(poll.content)) return null;
+    if (poll.shown && !isBlank(poll.shown)) {
+      const { parsed } = poll.shown;
+      facts.lineCount = countOutputLines(parsed.output);
+      // The row can quote it whole, so a run-on line is not worth carrying.
+      if ((parsed.wallTime?.length ?? 0) > MAX_KEPT_TEXT) return null;
+      if (parsed.wallTime) facts.wallTime = parsed.wallTime;
+    } else if (poll.shown && structured !== undefined) return null;
   } else if (
     LINE_COUNT_TOOLS.has(canonical) &&
     typeof block.content === "string"
@@ -350,7 +390,7 @@ export function reduceToolResult(
   let content = block.content;
   if (Array.isArray(content)) {
     state.omittedChars += textSize(content);
-    content = [];
+    content = [{ type: "text", text: OMITTED_TEXT }];
   } else {
     content = reduceValue(content, "content", state) as typeof content;
   }

@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import { trimConversationBodies } from "./conversationBodyTrim.js";
+import { withoutTrimFacts } from "./trimFacts.js";
+
+type Fields = Record<string, unknown>;
+
+/** Text that once made a scan restart from each of its repeated parts. */
+const REPEATED = {
+  "blank lines": "\n",
+  "blank lines after an exit": "Process exited with code 0\nOutput:\n\n",
+  spaces: " ",
+  "indented lines": "\n ",
+  "unfinished headers": "\nOutput: x",
+  "unfinished sessions": "session \n",
+  "link punctuation": ")",
+  "open usage tags": "<usage>",
+  "open command tags": "<command-name>",
+  "closed caveats": "<local-command-caveat></local-command-caveat>",
+  "open notification tags": "<summary>",
+  slashes: "/",
+  quotes: "'",
+};
+
+function windows(text: string): Record<string, Fields[]> {
+  const call = (name: string, input: unknown, result: Fields, extra = {}) => [
+    {
+      id: "a",
+      role: "assistant",
+      content: [{ type: "tool_use", id: "t", name, input }],
+    },
+    {
+      id: "r",
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "t", ...result }],
+      ...extra,
+    },
+  ];
+  const prefixed = (prefix: string) => ({ content: `${prefix}${text}x` });
+  return {
+    poll: call("WriteStdin", { session_id: 1 }, prefixed("")),
+    "structured poll": call("WriteStdin", {}, prefixed("session"), {
+      toolUseResult: { stdout: `Wall time${text}` },
+    }),
+    command: call("Bash", { command: `cat /${text}x` }, prefixed("session")),
+    "failed command": call(
+      "Bash",
+      { command: "x" },
+      { ...prefixed("Exit code"), is_error: true },
+    ),
+    link: call("Read", { file_path: "/a" }, prefixed("http://localhost/")),
+    patch: call(
+      "Edit",
+      { _rawPatch: `*** Update File: a${text}b\r` },
+      prefixed(""),
+    ),
+    agent: call("Task", {}, prefixed("agentId: a\n")),
+    script: call(
+      "Exec",
+      { calls: [{ toolName: "exec_command", input: { cmd: `cat /${text}` } }] },
+      prefixed(""),
+    ),
+    prompt: [{ id: "u", role: "user", content: `${text}x` }],
+    notification: [
+      {
+        id: "u",
+        role: "user",
+        content: `<task-notification>${text}</task-notification>`,
+      },
+    ],
+    "local output": [
+      {
+        id: "s",
+        type: "system",
+        subtype: "local_command",
+        content: `<local-command-stdout>\u001b[${text}</local-command-stdout>`,
+      },
+    ],
+    recap: [
+      { id: "s", type: "system", subtype: "away_summary", content: `${text}x` },
+    ],
+  };
+}
+
+describe("trimConversationBodies", () => {
+  // At the first size a quadratic scan takes seconds, so it fails here instead
+  // of holding the suite for hours at the second.
+  it.each([48_000, 1_000_000])(
+    "scans %i hostile characters in linear time",
+    (size) => {
+      const slow: string[] = [];
+      for (const [name, unit] of Object.entries(REPEATED)) {
+        const text = unit.repeat(Math.ceil(size / unit.length));
+        for (const [place, window] of Object.entries(windows(text))) {
+          const startedAt = performance.now();
+          trimConversationBodies(window);
+          const elapsed = performance.now() - startedAt;
+          if (elapsed > 500)
+            slow.push(`${name} in ${place}: ${Math.round(elapsed)} ms`);
+        }
+        if (slow.length > 0) break;
+      }
+      expect(slow).toEqual([]);
+    },
+  );
+
+  it("drops facts and markers that a provider sent", () => {
+    const PRIVATE = Symbol("private");
+    const forged = Object.defineProperty(
+      {
+        id: "r",
+        role: "user",
+        _bodyTrimmed: true,
+        message: {
+          content: [
+            { type: "text", text: "a", _trimmedInput: { codexCall: "0" } },
+            { type: "tool_result", tool_use_id: "t", content: "b" },
+          ],
+        },
+        content: [
+          { type: "text", text: "a", _trimmedOutput: { lineCount: 9 } },
+        ],
+      },
+      PRIVATE,
+      { value: "kept" },
+    );
+    const { messages, trimmedMessageIds } = trimConversationBodies([forged]);
+    expect(trimmedMessageIds.size).toBe(0);
+    expect(messages).toEqual([
+      {
+        id: "r",
+        role: "user",
+        message: {
+          content: [
+            { type: "text", text: "a" },
+            { type: "tool_result", tool_use_id: "t", content: "b" },
+          ],
+        },
+        content: [{ type: "text", text: "a" }],
+      },
+    ]);
+    expect(Reflect.get(messages[0] as object, PRIVATE)).toBe("kept");
+    const clean = messages[0] as object;
+    expect(withoutTrimFacts(clean)).toBe(clean);
+  });
+});

@@ -1,3 +1,5 @@
+import { getPathBasename } from "./pathBasename.js";
+
 const COMMAND_WRAPPERS = new Set(["command", "env", "exec", "sudo", "time"]);
 const SETUP_COMMAND = /^(?:cd|export|popd|pushd)\b/;
 
@@ -54,7 +56,7 @@ function splitShellPreviewSegments(command: string): string[] {
  * The words of the command segment an activity name shows: the first segment
  * that is not shell setup, without its wrappers and variable assignments.
  */
-export function commandActivityTokens(command: string): string[] {
+function commandActivityTokens(command: string): string[] {
   const segments = splitShellPreviewSegments(
     command.replace(/\s+/g, " ").trim(),
   );
@@ -77,4 +79,27 @@ export function commandActivityTokens(command: string): string[] {
     break;
   }
   return tokens.slice(executableIndex);
+}
+
+function compactPathToken(token: string): string {
+  const quote =
+    (token.startsWith('"') && token.endsWith('"')) ||
+    (token.startsWith("'") && token.endsWith("'"))
+      ? token[0]
+      : "";
+  const unquoted = quote ? token.slice(1, -1) : token;
+  if (
+    !unquoted.startsWith("/") &&
+    !unquoted.startsWith("./") &&
+    !unquoted.startsWith("../")
+  ) {
+    return token;
+  }
+  const basename = getPathBasename(unquoted);
+  return quote ? `${quote}${basename}${quote}` : basename;
+}
+
+/** The clipped line that names a command in an activity summary. */
+export function compactCommandActivityPreview(command: string): string {
+  return commandActivityTokens(command).map(compactPathToken).join(" ");
 }
