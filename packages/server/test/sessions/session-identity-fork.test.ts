@@ -310,7 +310,7 @@ it("forks and clones the native Claude source while keeping public lineage and d
           }),
         ).rejects.toThrow("no readable native fork source");
         const refused = await app.app.request(
-          `/api/projects/${workingProjectId}/sessions/${unboundId}/clone`,
+          `/api/projects/${sourceProjectId}/sessions/${unboundId}/clone`,
           {
             method: "POST",
             headers: {

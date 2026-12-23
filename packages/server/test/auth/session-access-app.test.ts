@@ -373,6 +373,107 @@ describe("limited-user session access through the app's session catalog", () => 
     }
   });
 
+  it("serves a session only under the project it belongs to", async () => {
+    // Bob may join both projects, so only the pairing is wrong.
+    await limitedUsersService.update("bob", {
+      joinProjects: [projectId, otherProjectId],
+    });
+    const id = "fresh-sandboxed";
+    const status = async (method: string, project: string, tail = "") =>
+      (
+        await instance.app.request(
+          `/api/projects/${project}/sessions/${id}${tail}`,
+          {
+            method,
+            headers: { Cookie: limitedCookie, "X-Yep-Anywhere": "true" },
+          },
+        )
+      ).status;
+    expect(await status("GET", projectId)).toBe(200);
+    expect(await status("GET", projectId, "/agents")).toBe(200);
+    for (const [method, tail] of [
+      ["GET", ""],
+      ["GET", "/agents"],
+      ["GET", "/agents/child"],
+      ["GET", "/upload/ws"],
+      ["POST", "/messages/hydrate"],
+      ["POST", "/sandbox-apps"],
+    ] as const) {
+      expect(
+        await status(method, otherProjectId, tail),
+        `${method} ${tail}`,
+      ).toBe(404);
+    }
+    // A user who may start sessions in both cannot copy one across either.
+    await limitedUsersService.update("bob", {
+      newSessionProjects: [projectId, otherProjectId],
+    });
+    for (const action of ["fork", "clone", "stale-handoff", "resume"]) {
+      expect(await status("POST", otherProjectId, `/${action}`), action).toBe(
+        404,
+      );
+    }
+  });
+
+  it("admits uploads only from a user who may join the session", async () => {
+    const upload = async (
+      username: string,
+      cookie: string,
+      project = projectId,
+      id = "fresh-sandboxed",
+    ) => {
+      const http = await instance.app.request(
+        `/api/projects/${project}/sessions/${id}/upload/ws`,
+        { headers: { Cookie: cookie, "X-Yep-Anywhere": "true" } },
+      );
+      const socket = await instance.authorizeSubscription({
+        username,
+        target: { kind: "session-upload", projectId: project, sessionId: id },
+      });
+      return { http: http.status, body: await http.text(), socket };
+    };
+    const admitted = await upload("bob", limitedCookie);
+    expect(admitted.socket).toBe(true);
+    // This app mounts no upload route, so the policy let it reach the router.
+    expect(admitted.body).toBe("404 Not Found");
+
+    expect(await upload("vera", viewerCookie)).toMatchObject({
+      http: 403,
+      socket: false,
+    });
+    expect(await upload("sam", strangerCookie)).toMatchObject({
+      http: 404,
+      body: '{"error":"Session not found"}',
+      socket: false,
+    });
+    expect(await upload("bob", limitedCookie, otherProjectId)).toMatchObject({
+      http: 404,
+      body: '{"error":"Session not found"}',
+      socket: false,
+    });
+    expect(
+      await upload("bob", limitedCookie, projectId, "fresh-unsandboxed"),
+    ).toMatchObject({ http: 403, socket: false });
+  });
+
+  it("keeps review submission and remote Git from a user who may start sessions", async () => {
+    for (const path of [
+      "review/submit",
+      "git/check-remote",
+      "git/pull",
+      "git/push",
+    ]) {
+      const response = await instance.app.request(
+        `/api/projects/${projectId}/${path}`,
+        {
+          method: "POST",
+          headers: { Cookie: starterCookie, "X-Yep-Anywhere": "true" },
+        },
+      );
+      expect(response.status, path).toBe(403);
+    }
+  });
+
   it("lets a user with a grant on its project subscribe to an idle session", async () => {
     await expect(
       instance.authorizeSubscription({

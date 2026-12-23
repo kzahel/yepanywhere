@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -416,6 +416,49 @@ describe("WebSocket limited-user login E2E", () => {
       }
     },
   );
+
+  it("stores no upload a limited socket may not make", async () => {
+    const start = async (cookie: string) => {
+      const ws = await connectWebSocket(cookie);
+      const uploadId = randomUUID();
+      try {
+        return await new Promise<YepMessage>((resolve, reject) => {
+          const timeout = setTimeout(
+            () => reject(new Error("Timed out waiting for the upload")),
+            5000,
+          );
+          ws.on("message", (raw: WebSocket.RawData) => {
+            const msg = decodeJsonFrame<YepMessage>(raw as Buffer);
+            if (!("uploadId" in msg) || msg.uploadId !== uploadId) return;
+            clearTimeout(timeout);
+            resolve(msg);
+          });
+          ws.send(
+            encodeJsonFrame({
+              type: "upload_start",
+              uploadId,
+              projectId: "granted-project",
+              sessionId: "some-other-users-session",
+              filename: "note.txt",
+              size: 0,
+              mimeType: "text/plain",
+            }),
+          );
+        });
+      } finally {
+        ws.close();
+      }
+    };
+    expect(await start(limitedCookie)).toMatchObject({
+      type: "upload_error",
+      error: "Not permitted for this user",
+    });
+    await expect(readdir(join(testDir, "uploads"))).rejects.toThrow();
+    // The superuser's identical message reaches storage.
+    expect(await start(superuserCookie)).not.toMatchObject({
+      error: "Not permitted for this user",
+    });
+  });
 
   it("leaves a superuser login's socket unrestricted", async () => {
     const ws = await connectWebSocket(superuserCookie);

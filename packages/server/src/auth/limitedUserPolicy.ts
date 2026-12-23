@@ -50,6 +50,8 @@ export type LimitedRouteDecision =
   | {
       kind: "session";
       sessionId: string;
+      /** The project the path names beside it, which must be the session's. */
+      urlProjectId?: string;
       required: RequiredAccess;
       startsTurn?: boolean;
     }
@@ -171,6 +173,19 @@ const SPEECH_USE_ROUTES: readonly string[] = [
   "POST /api/speech/xai-client-secret",
 ];
 
+/**
+ * Project-scoped operations that act with the server account's authority
+ * whatever the project's grant. Submitting a review sends a turn to, or
+ * launches, whichever session its body names; the others run Git against the
+ * repository's remotes outside any sandbox, with the host's credentials.
+ */
+const OWNER_PROJECT_PATHS: ReadonlySet<string> = new Set([
+  "/review/submit",
+  "/git/check-remote",
+  "/git/pull",
+  "/git/push",
+]);
+
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 function hasPrefix(path: string, prefixes: readonly string[]): boolean {
@@ -278,15 +293,26 @@ function sessionMutationRequirement(
 }
 
 function sessionMutationDecision(
-  sessionId: string,
+  session: { sessionId: string; urlProjectId?: string },
   action: string,
   method: string,
 ): LimitedRouteDecision {
   const required = sessionMutationRequirement(action, method);
   if (!required) return { kind: "deny" };
   return startsTurn(action, method)
-    ? { kind: "session", sessionId, required, startsTurn: true }
-    : { kind: "session", sessionId, required };
+    ? { kind: "session", ...session, required, startsTurn: true }
+    : { kind: "session", ...session, required };
+}
+
+/**
+ * What writing an attachment into a session needs. The HTTP upload actions
+ * and the websocket's own `upload_start` message share it.
+ */
+export function sessionUploadDecision(
+  urlProjectId: string,
+  sessionId: string,
+): Extract<LimitedRouteDecision, { kind: "session" }> {
+  return { kind: "session", sessionId, urlProjectId, required: "join" };
 }
 
 export interface LimitedRouteRequest {
@@ -421,6 +447,7 @@ export function decideLimitedRoute(
     const projectId = decodeSegment(projectScoped[1] as string);
     if (projectId === null) return { kind: "deny" };
     const rest = projectScoped[2] ?? "";
+    if (OWNER_PROJECT_PATHS.has(rest)) return { kind: "deny" };
     // Seeing a project is enough to open its app and to start it; stopping
     // it stays with the default new-session requirement below.
     if ((rest === "/app/open" || rest === "/app/start") && method === "POST")
@@ -445,6 +472,10 @@ export function decideLimitedRoute(
       const sessionId = decodeSegment(sessionScoped[1] as string);
       if (sessionId === null) return { kind: "deny" };
       const action = (sessionScoped[3] ?? "").split("/")[0] ?? "";
+      // A GET only because it opens a socket; what it opens writes files.
+      if (sessionScoped[3] === "upload/ws") {
+        return sessionUploadDecision(projectId, sessionId);
+      }
       if (
         isRead ||
         // Returns complete copies of messages the reader's own session detail
@@ -452,9 +483,18 @@ export function decideLimitedRoute(
         // unlike the other `messages` actions it starts no turn.
         (method === "POST" && sessionScoped[3] === "messages/hydrate")
       ) {
-        return { kind: "session", sessionId, required: "view" };
+        return {
+          kind: "session",
+          sessionId,
+          urlProjectId: projectId,
+          required: "view",
+        };
       }
-      return sessionMutationDecision(sessionId, action, method);
+      return sessionMutationDecision(
+        { sessionId, urlProjectId: projectId },
+        action,
+        method,
+      );
     }
     return {
       kind: "project",
@@ -507,7 +547,7 @@ export function decideLimitedRoute(
     if (sessionId === null) return { kind: "deny" };
     const action = (sessionScoped[3] ?? "").split("/")[0] ?? "";
     if (isRead) return { kind: "session", sessionId, required: "view" };
-    return sessionMutationDecision(sessionId, action, method);
+    return sessionMutationDecision({ sessionId }, action, method);
   }
   if (path === "/api/inbox" || path.startsWith("/api/inbox/")) {
     return isRead

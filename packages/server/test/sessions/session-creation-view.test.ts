@@ -187,12 +187,14 @@ it("reads saved/failed sessions through authorized APIs without a native project
           processState: null,
           slashCommands: [],
         });
-        const redirect = await instance.app.request(
-          `/api/projects/${projectId}/sessions/${sessionId}`,
-          {
-            headers: { Cookie: alice, "X-Yep-Anywhere": "true" },
-          },
-        );
+        const formerAddress = (cookie: string) =>
+          instance!.app.request(
+            `/api/projects/${projectId}/sessions/${sessionId}`,
+            { headers: { Cookie: cookie, "X-Yep-Anywhere": "true" } },
+          );
+        // A limited user's URL must name the session's own project.
+        expect((await formerAddress(alice)).status).toBe(404);
+        const redirect = await formerAddress(superuser);
         expect(redirect.status).toBe(307);
         expect(redirect.headers.get("Location")).toContain(workingId);
       }

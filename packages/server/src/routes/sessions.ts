@@ -150,7 +150,10 @@ import {
 import { messageId } from "./session-message-id.js";
 import { sdkMessagesToClientMessages } from "./session-sdk-history.js";
 import { registerSessionDetailRoute } from "./session-detail-routes.js";
-import { isTranscriptReadPost } from "./session-hydration-routes.js";
+import {
+  createSuccessorProjectGuard,
+  registerSessionMutationGuards,
+} from "./session-mutation-guards.js";
 import { registerSessionDetailSubresourceRoutes } from "./session-detail-subresource-routes.js";
 import { registerSessionMetadataRoutes } from "./session-metadata-routes.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
@@ -1132,25 +1135,11 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     isYaSessionId(sessionId)
       ? deps.sessionMetadataService?.identities?.resolveYa(sessionId)
       : undefined;
-  // Historical executor labels are read-only. Never turn a retired remote
-  // session into a local writer through resume, clone, fork or another action.
-  routes.use("/projects/:projectId/sessions/:sessionId/*", async (c, next) => {
-    if (c.req.method === "POST" && !isTranscriptReadPost(c.req.path)) {
-      const sessionId = c.req.param("sessionId");
-      const executor =
-        deps.sessionMetadataService?.getMetadata?.(sessionId)?.executor ??
-        deps.sessionMetadataService?.getExecutor?.(sessionId);
-      if (executor) {
-        return c.json(
-          {
-            error: "SSH executors have been removed; this session is read-only",
-          },
-          410,
-        );
-      }
-    }
-    await next();
-  });
+  registerSessionMutationGuards(routes, deps);
+  const misplacedSuccessor = createSuccessorProjectGuard(
+    deps,
+    storedIdentityFor,
+  );
   // Successors of a router-pinned session would launch without its pin and
   // run on the owner's direct provider login; refuse them up front.
   const isRoutedSession = (sessionId: string): boolean =>
@@ -2295,6 +2284,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       if (!isUrlProjectId(projectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
+      const misplaced = misplacedSuccessor(c, projectId, sessionId);
+      if (misplaced) return misplaced;
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(
@@ -3223,6 +3214,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!isUrlProjectId(projectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
+    const misplaced = misplacedSuccessor(c, projectId, sessionId);
+    if (misplaced) return misplaced;
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -4964,6 +4957,8 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!isUrlProjectId(projectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
+    const misplaced = misplacedSuccessor(c, projectId, sessionId);
+    if (misplaced) return misplaced;
 
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {

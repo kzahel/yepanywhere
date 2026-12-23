@@ -1,4 +1,4 @@
-import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { creationProvenanceForHeaders } from "../sessions/creation-provenance.js";
 /**
  * Source-review draft-comment CRUD (topic: source-review-to-session).
@@ -174,6 +174,11 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
   // Re-relocate the included comments, compose the turn, launch/continue the
   // session, then archive the consumed batch against that session.
   routes.post("/:projectId/review/submit", async (c) => {
+    // A new review session launches with the owner's authority, and a
+    // follow-up reaches whichever session the body names.
+    if (isLimitedRequest(c)) {
+      return c.json({ error: "Not permitted for this user" }, 403);
+    }
     const projectPath = await resolveProjectPath(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
     if (!deps.launcher) {
@@ -269,9 +274,6 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
 
     let sessionId: string;
     if (target === "new") {
-      const principal = principalFor(c);
-      if (principal.kind === "limited")
-        return c.json({ error: "Review launch requires owner authority" }, 403);
       const result = await deps.launcher
         .startReviewSession(
           projectPath,

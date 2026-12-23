@@ -61,7 +61,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4323
+      "maxLines": 4310
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1794
@@ -82,10 +82,10 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5179
+      "maxLines": 5174
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 2978
+      "maxLines": 2950
     },
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2392

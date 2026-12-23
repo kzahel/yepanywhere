@@ -364,6 +364,11 @@ percent-encoding is refused.
 |---|---|
 | any API path not on the v1 allowlist | 403 |
 | `GET` of a project-scoped path | allowed when the project is in any of the three lists, else 404 |
+| any session path that also names a project (`/api/projects/:projectId/sessions/:sessionId/*`) | the project must be the session's own, else 404, even when the user may read both: handlers read, write and launch in the project the URL names. Only the exact id counts (on Windows, any spelling of the same path); a symbolic link to the project is another project. So a moved session's old address answers 404 here, where the superuser is redirected |
+| uploading into a session (`GET .../upload/ws`, and `upload_start` on the `/api/ws` socket) | `join` on the session, under the same sandbox rule as a turn but with no freshness check; the named project must be the session's |
+| a subagent transcript (`.../agents/:agentId`) | read with the session it descends from; an id that is not one path segment is 400 for every principal ([child reads](provider-child-sessions.md#who-may-open-a-child)) |
+| fetch, pull and push (`/git/check-remote`, `/git/pull`, `/git/push`) | 403: they run outside any sandbox with the server account's Git credentials and the repository's own remote configuration |
+| submitting a review (`/review/submit`) | 403, for a new session and an existing one: it launches or sends a turn without the launch policy |
 | rename, caption, or code name | only a project the user owns, which also needs its `newSessionProjects` grant, else 403: these are one value every principal sees, so a grant to start sessions in someone else's project is no say in how it is presented. For every principal, an id naming no listed project is 404 and nothing is stored |
 | remove a project | owner and `newSessionProjects` checks still apply; persist a personal hidden marker and audit event instead of hiding the canonical project. List projections omit it for that user, while direct access follows unchanged grants. Superuser removal retains its existing global-hide meaning |
 | session create in a project | `newSessionProjects` only; sandbox forced, with its network firewall on when the request names none; a request with `sandboxNetworkFirewall: false` 403, stating that the firewall stays on; lock applied; a remote executor or computer control is refused |
@@ -439,7 +444,7 @@ hidden until classified.
 A `/api/ws` socket acts as the login that opened it, for its whole lifetime.
 An SRP socket acts as its proven identity; a directly opened socket acts as
 the cookie login of its upgrade request. Its tunneled requests and its
-subscriptions are both judged as that login, and a cookie header a client
+subscriptions are both judged as that login, as is an `upload_start`, and a cookie header a client
 puts on a tunneled request changes nothing. A limited user's direct socket
 therefore gets exactly the 403/404 answers above, never superuser authority.
 

@@ -148,7 +148,8 @@ import { limitedUserInstructionsForLaunch } from "./auth/limitedUserInstructions
 import { limitedActivityEvent } from "./auth/activityEventAccess.js";
 import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
 import { SessionAccessResolver } from "./auth/sessionAccess.js";
-import type { SubscriptionAccessTarget } from "./routes/ws-relay-handlers.js";
+import { limitedSocketMayOpen } from "./auth/limitedSocketAccess.js";
+import type { SubscriptionAccessTarget } from "./routes/ws-access-target.js";
 import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
 import {
   createLimitedUsersMiddleware,
@@ -667,7 +668,8 @@ export interface AppResult {
   /** Limited-user SRP verifier lookup for the relay handshake. */
   limitedUsers?: SrpLimitedUserLookup;
   /**
-   * Whether an authenticated websocket identity may open a subscription.
+   * Whether an authenticated websocket identity may open a subscription or
+   * start a session upload.
    * See topics/limited-users.md § Delivery v1 — Authorization.
    */
   authorizeSubscription: (params: {
@@ -4293,26 +4295,11 @@ export function createApp(options: AppOptions): AppResult {
       if (!username) return true;
       const grants = getActiveLimitedGrants(username);
       if (!grants) return false;
-      // The activity channel carries events for every project; its rows are
-      // filtered by the same grants downstream.
-      if (target.kind === "global") return true;
-      if (target.kind === "unknown") return false;
-      const { projectIds, sessionIds } = target;
-      if (projectIds.length === 0 && sessionIds.length === 0) return false;
-      if (projectIds.some((id) => levelFor(grants, id) === "none")) {
-        return false;
-      }
-      for (const sessionId of sessionIds) {
-        const facts = await sessionAccessResolver.resolve(sessionId);
-        if (!facts) return false;
-        if (
-          facts.createdByUser !== username &&
-          levelFor(grants, facts.projectId) === "none"
-        ) {
-          return false;
-        }
-      }
-      return true;
+      return limitedSocketMayOpen(
+        sessionAccessResolver,
+        { username, grants },
+        target,
+      );
     },
   };
 }

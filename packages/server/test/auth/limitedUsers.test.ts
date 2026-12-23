@@ -175,7 +175,12 @@ describe("limited-user route policy", () => {
   it("treats opening a sandboxed session's app as acting in that session", () => {
     expect(
       decide("POST", "/api/projects/abc/sessions/s1/sandbox-apps"),
-    ).toEqual({ kind: "session", sessionId: "s1", required: "join" });
+    ).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      urlProjectId: "abc",
+      required: "join",
+    });
   });
 
   it("scopes file reads and previews to a session, never the host-wide doors", () => {
@@ -204,7 +209,12 @@ describe("limited-user route policy", () => {
   it("lets a reader refresh a session's list preview, which launches nothing", () => {
     expect(
       decide("POST", "/api/projects/abc/sessions/s1/refresh-preview"),
-    ).toEqual({ kind: "session", sessionId: "s1", required: "view" });
+    ).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      urlProjectId: "abc",
+      required: "view",
+    });
     expect(
       decide("DELETE", "/api/projects/abc/sessions/s1/refresh-preview"),
     ).toEqual({ kind: "deny" });
@@ -215,6 +225,7 @@ describe("limited-user route policy", () => {
     expect(decide("POST", hydrate)).toEqual({
       kind: "session",
       sessionId: "s1",
+      urlProjectId: "abc",
       required: "view",
     });
     // Only that exact route: anything else under `messages` is still a turn.
@@ -227,6 +238,7 @@ describe("limited-user route policy", () => {
       expect(decide(method, path), `${method} ${path}`).toEqual({
         kind: "session",
         sessionId: "s1",
+        ...(path.startsWith("/api/projects/") ? { urlProjectId: "abc" } : {}),
         required: "join",
         startsTurn: true,
       });
@@ -248,6 +260,7 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/projects/abc/sessions/s1/fork")).toEqual({
       kind: "session",
       sessionId: "s1",
+      urlProjectId: "abc",
       required: "new-session",
     });
   });
@@ -256,6 +269,7 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/projects/abc/sessions/s1/resume")).toEqual({
       kind: "session",
       sessionId: "s1",
+      urlProjectId: "abc",
       required: "new-session",
       startsTurn: true,
     });
@@ -269,7 +283,12 @@ describe("limited-user route policy", () => {
       expect(
         decide("POST", `/api/projects/abc/sessions/s1/${action}`),
         action,
-      ).toEqual({ kind: "session", sessionId: "s1", required: "new-session" });
+      ).toEqual({
+        kind: "session",
+        sessionId: "s1",
+        urlProjectId: "abc",
+        required: "new-session",
+      });
     }
     for (const action of ["terminate", "archive", "done"]) {
       expect(decide("POST", `/api/sessions/s1/${action}`), action).toEqual({

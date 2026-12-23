@@ -22,6 +22,7 @@ import {
   SUPERUSER,
   verifyActingUser,
 } from "../auth/principal.js";
+import { limitedSessionRefusal } from "../auth/limitedSessionAccess.js";
 import type { SessionAccessResolver } from "../auth/sessionAccess.js";
 import {
   type FilteredListKind,
@@ -452,58 +453,12 @@ export function createLimitedUsersMiddleware(
         return;
       }
       case "session": {
-        const facts = await options.sessionAccess.resolve(decision.sessionId);
-        if (!facts) {
-          return c.json({ error: "Session not found" }, 404);
-        }
-        const ownedByCaller = facts.createdByUser === principal.username;
-        const level = levelFor(principal.grants, facts.projectId);
-        if (level === "none" && !ownedByCaller) {
-          return c.json({ error: "Session not found" }, 404);
-        }
-        if (decision.required === "view") {
-          await next();
-          return;
-        }
-        if (!satisfies(level, decision.required)) {
-          return c.json({ error: "Not permitted for this user" }, 403);
-        }
-        if (decision.required === "join" && !facts.sandboxed) {
-          // Driving a process that runs outside the sandbox — sending turns,
-          // approving tools, changing its permission mode — is the server
-          // account's authority, whoever started it and however fresh it is.
-          // Its network firewall is part of that sandbox.
-          return c.json(
-            {
-              error:
-                "This session runs outside the sandbox or without its network firewall, so this user cannot act in it; start a new session instead",
-              reason: "unsandboxed-session",
-            },
-            403,
-          );
-        }
-        if (
-          decision.startsTurn &&
-          !options.sessionAccess.isFresh(facts, {
-            offsetMinutes: principal.grants.joinStaleOffsetMinutes,
-          })
-        ) {
-          // A turn on a cold session re-reads its whole context without the
-          // prompt cache, whoever started it. Where the user may start
-          // sessions, the client redirects the turn into a new one seeded
-          // with a handoff (the `stale-handoff` action) instead.
-          return c.json(
-            {
-              error:
-                "This session has gone cold; start a new session instead of resuming it",
-              reason: "stale-session",
-              ...(level === "new-session"
-                ? { staleRedirect: "stale-handoff" }
-                : {}),
-            },
-            403,
-          );
-        }
+        const refusal = await limitedSessionRefusal(
+          options.sessionAccess,
+          principal,
+          decision,
+        );
+        if (refusal) return c.json(refusal.body, refusal.status);
         await next();
         return;
       }

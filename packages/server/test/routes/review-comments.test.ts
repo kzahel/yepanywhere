@@ -6,7 +6,9 @@ import {
   type ReviewCommentAnchor,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PRINCIPAL_VARIABLE } from "../../src/auth/principal.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { ReviewCommentService } from "../../src/review/ReviewCommentService.js";
 import type { ReviewSessionLauncher } from "../../src/review/reviewSessionLauncher.js";
@@ -305,6 +307,25 @@ describe("review-comments routes", () => {
     expect(archived?.status).toBe("archived");
     expect(archived?.targetSessionId).toBe("new-sess");
     expect(await service.listPending(dir)).toHaveLength(0);
+  });
+
+  it("submit is the superuser's alone, whatever the target", async () => {
+    const c = await service.addComment(dir, { anchor: anchor(), text: "x" });
+    const limited = new Hono();
+    limited.use("*", async (context, next) => {
+      context.set(PRINCIPAL_VARIABLE as never, { kind: "limited" } as never);
+      await next();
+    });
+    limited.route("/", routesWithLauncher(startsLauncher));
+    for (const target of ["new", "sess-1"]) {
+      const res = await limited.request(`/${projectId}/review/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ include: [c.id], target }),
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(await service.listPending(dir)).toHaveLength(1);
   });
 
   it("quotes relocated context in the turn for a dirty-line comment", async () => {

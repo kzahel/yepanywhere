@@ -124,6 +124,11 @@ import {
   handleSrpResume,
   handleSrpResumeInit,
 } from "./ws-srp-handlers.js";
+import {
+  type SubscriptionAccessTarget,
+  admitSessionUpload,
+  subscriptionAccessTarget,
+} from "./ws-access-target.js";
 import { limitedIdentityForConnection } from "./ws-connection-identity.js";
 import {
   type WsTransportAuthState,
@@ -420,8 +425,8 @@ export interface RelayHandlerDeps {
     event: BusEvent,
   ) => BusEvent | null;
   /**
-   * Whether the authenticated identity may open this subscription. Absent
-   * means every authenticated connection may (the single-superuser case).
+   * Whether the authenticated identity may open this subscription or session
+   * upload. Absent, any connection may subscribe; only the superuser uploads.
    * See topics/limited-users.md § Delivery v1 — Authorization.
    */
   authorizeSubscription?: (params: {
@@ -2039,50 +2044,6 @@ export function handleWorktreeSubscribe(
 /**
  * Handle a subscribe message.
  */
-/**
- * The projects and sessions a subscription reads: exactly the ids its channel
- * handler below uses, so authorization judges what the stream will deliver
- * rather than whichever id a client puts beside it. `global` is the activity
- * channel, whose events are filtered one by one; `unknown` is a channel this
- * server does not serve.
- */
-export type SubscriptionAccessTarget =
-  | { kind: "global" }
-  | { kind: "scoped"; projectIds: string[]; sessionIds: string[] }
-  | { kind: "unknown" };
-
-export function subscriptionAccessTarget(
-  msg: RelaySubscribe,
-): SubscriptionAccessTarget {
-  const ids = (...values: unknown[]): string[] =>
-    values.filter(
-      (value): value is string => typeof value === "string" && value !== "",
-    );
-  switch (msg.channel) {
-    case "activity":
-      return { kind: "global" };
-    case "session":
-      return { kind: "scoped", projectIds: [], sessionIds: ids(msg.sessionId) };
-    case "/api/experimental/conversation/subscribe":
-      return {
-        kind: "scoped",
-        projectIds: [],
-        sessionIds: ids(msg.query?.sessionId),
-      };
-    case "session-watch":
-      return {
-        kind: "scoped",
-        projectIds: ids(msg.projectId),
-        sessionIds: ids(msg.sessionId),
-      };
-    case "glossary":
-    case "worktree":
-      return { kind: "scoped", projectIds: ids(msg.projectId), sessionIds: [] };
-    default:
-      return { kind: "unknown" };
-  }
-}
-
 export function handleSubscribe(
   subscriptions: Map<string, () => void>,
   msg: RelaySubscribe,
@@ -2802,8 +2763,19 @@ export async function handleMessage(
       },
       onUnsubscribe: async (unsubscribeMsg) =>
         handleUnsubscribe(subscriptions, unsubscribeMsg),
-      onUploadStart: async (uploadStartMsg) =>
-        handleUploadStart(uploads, uploadStartMsg, send, uploadManager),
+      onUploadStart: async (uploadStartMsg) => {
+        const { authorizeSubscription } = deps;
+        if (
+          !(await admitSessionUpload(
+            uploadStartMsg,
+            limitedUser,
+            authorizeSubscription,
+            send,
+          ))
+        )
+          return;
+        await handleUploadStart(uploads, uploadStartMsg, send, uploadManager);
+      },
       onStagedUploadStart: async (uploadStartMsg) =>
         handleStagedUploadStart(
           uploads,

@@ -113,6 +113,7 @@ describe("Codex clone route", () => {
       supervisor: {
         forkSession,
         assertRouterBindingInheritable: () => {},
+        getProcessForSession: () => undefined,
       } as unknown as SessionsDeps["supervisor"],
       scanner: stubProjectLookups({
         getOrCreateProject: vi.fn(async () => project),
@@ -159,6 +160,7 @@ describe("Codex clone route", () => {
       supervisor: {
         forkSession,
         assertRouterBindingInheritable: () => {},
+        getProcessForSession: () => undefined,
       } as unknown as SessionsDeps["supervisor"],
       scanner: stubProjectLookups({
         getOrCreateProject: vi.fn(async () => project),
@@ -187,6 +189,7 @@ describe("Codex clone route", () => {
       supervisor: {
         forkSession,
         assertRouterBindingInheritable: () => {},
+        getProcessForSession: () => undefined,
       } as unknown as SessionsDeps["supervisor"],
       scanner: stubProjectLookups({
         getOrCreateProject: vi.fn(async () => project),

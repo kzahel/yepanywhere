@@ -133,7 +133,8 @@ principal and denies by default: an unlisted path answers 403, and an
 ungranted project or session answers 404. It judges the percent-decoded path
 the router dispatches and takes project grants only from ids in that path. A
 session resolves to its project through the live process or the retained
-session catalog; a session that resolves to no project, or to two, is refused.
+session catalog; a session that resolves to no project, or to two, is refused,
+and so is one named under a project other than its own.
 The following are refused outright:
 
 - host administration and settings writes, plus the secrets and host inventory
@@ -142,6 +143,8 @@ The following are refused outright:
 - absolute-path file reads, file editing and bang commands, including an
   absolute, `~` or drive-prefixed path given to a granted project's file,
   raw-file or folder routes, whatever the file-access policy allows;
+- fetching, pulling and pushing a project's repository, and submitting a
+  review;
 - Issues & PRs; and
 - remote-access and connection inventory.
 
@@ -159,7 +162,8 @@ A `/api/ws` socket acts for its whole lifetime as the login that opened it. A
 limited user who holds the owner's relay username and logs in directly is still
 that limited user; only an SRP proof makes the name the superuser.
 Its tunneled requests receive the same decisions as direct requests. A
-subscription is judged by every id its channel reads. The activity channel,
+subscription is judged by every id its channel reads, and an upload over the
+socket by the session it writes to. The activity channel,
 filtered by event type and denying by default, passes an event only when it
 names a project the user may read. Hiding a control in the client is cosmetic.
 
