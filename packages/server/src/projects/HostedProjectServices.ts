@@ -1,9 +1,7 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import {
-  getProviderHostStatus,
-  requestHostedProjectService,
-} from "../sdk/providers/provider-runtime-host.js";
+import { getBaseProviderHostStatus } from "../sdk/providers/provider-host-pool.js";
+import { requestHostedProjectService } from "../sdk/providers/provider-runtime-host.js";
 import {
   projectServiceRecordSchema,
   type ProjectServices,
@@ -39,7 +37,7 @@ export class HostedProjectServices implements ProjectServices {
     authorize?: () => Promise<void>,
   ): Promise<unknown> {
     if (this.closed) throw new Error("Project services are shutting down");
-    this.ready ??= getProviderHostStatus().then((status) => {
+    this.ready ??= getBaseProviderHostStatus().then((status) => {
       if (
         !Array.isArray(status.features) ||
         !status.features.includes("project-services")

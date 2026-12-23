@@ -158,6 +158,8 @@ export interface ServerSettings {
    */
   limitedUsersEnabled?: boolean;
   limitedUserInstructions?: import("@yep-anywhere/shared").LimitedUserInstructions;
+  /** Roll stale Linux provider hosts after retained workers reattach. */
+  providerHostAutoRollover: boolean;
   /** Whether experimental live Source Control filesystem monitoring is enabled. */
   liveWorktreeMonitoringEnabled: boolean;
   /** Whether captured source-review submissions and outcomes are enabled. */
@@ -382,6 +384,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   publicSharesEnabled: false,
   limitedUsersEnabled: false,
   limitedUserInstructions: defaultLimitedUserInstructions(),
+  providerHostAutoRollover: false,
   liveWorktreeMonitoringEnabled: defaultLiveWorktreeMonitoringEnabled(),
   sourceReviewSubmissionsEnabled: true,
   sourceReviewResponseTurns: DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS,
@@ -675,6 +678,8 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
     typeof settings.sourceReviewSubmissionsEnabled === "boolean"
       ? settings.sourceReviewSubmissionsEnabled
       : DEFAULT_SERVER_SETTINGS.sourceReviewSubmissionsEnabled;
+  normalized.providerHostAutoRollover =
+    settings.providerHostAutoRollover === true;
   normalized.liveWorktreeMonitoringEnabled =
     typeof settings.liveWorktreeMonitoringEnabled === "boolean"
       ? settings.liveWorktreeMonitoringEnabled

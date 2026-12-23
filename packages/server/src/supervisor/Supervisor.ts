@@ -1243,7 +1243,7 @@ export class Supervisor {
       return;
     const namespace = store!.getDispatchNamespace(saved.attempt);
     if (!namespace) return;
-    const runtime = (await listHostedProviderRuntimes()).find(
+    const runtime = (await listHostedProviderRuntimes(sessionId)).find(
       (value) =>
         value.sessionId === sessionId &&
         value.state !== "closing" &&
@@ -1283,7 +1283,7 @@ export class Supervisor {
       saved.attempt.state === "bound" &&
       (saved.attempt.delivery === "consumed" || saved.request.intent)
     ) {
-      const runtime = (await listHostedProviderRuntimes()).find(
+      const runtime = (await listHostedProviderRuntimes(sessionId)).find(
         (value) => value.sessionId === sessionId && value.state !== "closing",
       );
       store!.assertCurrent(saved.attempt);
@@ -2622,7 +2622,7 @@ export class Supervisor {
       return undefined;
     }
     if (provider.runtimeOwner === "host") {
-      const runtime = (await listHostedProviderRuntimes()).find(
+      const runtime = (await listHostedProviderRuntimes(sessionId)).find(
         (value) => value.sessionId === sessionId && value.state !== "closing",
       );
       if (

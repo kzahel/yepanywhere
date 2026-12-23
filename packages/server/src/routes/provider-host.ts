@@ -3,6 +3,7 @@ import {
   type PermissionMode,
 } from "@yep-anywhere/shared";
 import { type Context, Hono } from "hono";
+import { getProviderHostPoolState } from "../sdk/providers/provider-host-pool.js";
 import { stream } from "hono/streaming";
 import {
   getProviderHostInventory,
@@ -169,7 +170,11 @@ export function createProviderHostRoutes(
   routes.get("/status", async (c) => {
     if (!deps.available()) return unavailable(c);
     try {
-      return c.json({ available: true, ...(await deps.status()) });
+      return c.json({
+        available: true,
+        ...(await deps.status()),
+        rollover: getProviderHostPoolState(),
+      });
     } catch {
       return unavailable(c);
     }

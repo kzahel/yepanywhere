@@ -31,6 +31,26 @@ describe("ServerSettingsService", () => {
     await fs.rm(testDir, { recursive: true, force: true });
   });
 
+  it("requires a boolean opt-in to persist automatic provider host rollover", async () => {
+    const load = async () => {
+      const service = new ServerSettingsService({ dataDir: testDir });
+      await service.initialize();
+      return service;
+    };
+    const service = await load();
+    expect(service.getSetting("providerHostAutoRollover")).toBe(false);
+    await service.updateSettings({ providerHostAutoRollover: true });
+    expect((await load()).getSetting("providerHostAutoRollover")).toBe(true);
+    await fs.writeFile(
+      path.join(testDir, "server-settings.json"),
+      JSON.stringify({
+        version: 1,
+        settings: { providerHostAutoRollover: "true" },
+      }),
+    );
+    expect((await load()).getSetting("providerHostAutoRollover")).toBe(false);
+  });
+
   it("leaves Media Gallery absent by default and normalizes persisted fields independently", async () => {
     const service = new ServerSettingsService({ dataDir: testDir });
     await service.initialize();

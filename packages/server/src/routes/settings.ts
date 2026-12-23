@@ -423,6 +423,15 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       if (typeof body.limitedUsersEnabled === "boolean") {
         updates.limitedUsersEnabled = body.limitedUsersEnabled;
       }
+      if ("providerHostAutoRollover" in body) {
+        if (typeof body.providerHostAutoRollover !== "boolean") {
+          return c.json(
+            { error: "providerHostAutoRollover must be a boolean" },
+            400,
+          );
+        }
+        updates.providerHostAutoRollover = body.providerHostAutoRollover;
+      }
       if ("liveWorktreeMonitoringEnabled" in body) {
         if (typeof body.liveWorktreeMonitoringEnabled !== "boolean") {
           return c.json(

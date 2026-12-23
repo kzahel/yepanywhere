@@ -1,4 +1,5 @@
 import { getDevDependencyDrift } from "../dev-reload-dependencies.js";
+import { runProviderHostRollover } from "../sdk/providers/provider-host-rollover.js";
 import { Hono } from "hono";
 import type { SafeRestartState } from "@yep-anywhere/shared";
 import type { SafeRestartService } from "../services/SafeRestartService.js";
@@ -57,6 +58,10 @@ export function createDevRoutes(deps: DevDeps): Hono {
       timestamp: new Date().toISOString(),
     });
   });
+
+  routes.post("/provider-host/rollover", async (c) =>
+    c.json({ rollover: await runProviderHostRollover({ manual: true }) }),
+  );
 
   // GET /api/dev/safe-restart - Get scheduled safe restart state
   routes.get("/safe-restart", (c) => {

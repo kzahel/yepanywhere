@@ -55,6 +55,7 @@ async function waitForAvailable(paths, identity, timeoutMs = 5_000) {
 export async function attachOrStartProviderHost({
   env = process.env,
   projectRoot = rootDir,
+  recoverUnresponsive = true,
 } = {}) {
   const capability = providerHostCapability();
   if (!capability.supported)
@@ -73,7 +74,7 @@ export async function attachOrStartProviderHost({
   if (discovery.state === "available") {
     return { state: "attached", paths, discovery };
   }
-  if (discovery.state === "unresponsive") {
+  if (recoverUnresponsive && discovery.state === "unresponsive") {
     const recovery = await recoverProviderHost(paths, discovery.descriptor);
     discovery = await discoverProviderHost(paths, {
       expectedIdentity: identity,

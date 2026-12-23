@@ -19,6 +19,8 @@ import {
   readProviderHostReceipts,
   recoverProviderHost,
   removeProviderHostArtifacts,
+  removeRollingSlot,
+  isRollingSlot,
   resolveProviderHostPaths,
   writeProviderHostDescriptor,
   writeProviderHostRecentRuntimes,
@@ -274,6 +276,8 @@ export class ProviderRuntimeHost {
     controlSocketPath,
     token,
     attachTimeoutMs = DEFAULT_ATTACH_TIMEOUT_MS,
+    rolling = false,
+    onIdleExit = (reason) => this.shutdown(reason),
     notifyWrapper = () => {},
     workerPath = workerEntrypoint,
     terminateGroup = terminateProcessGroup,
@@ -288,6 +292,10 @@ export class ProviderRuntimeHost {
     this.runtimeDir = runtimeDir;
     this.controlSocketPath = controlSocketPath;
     this.token = token;
+    this.rolling = rolling;
+    this.retired = false;
+    this.activeLaunchCount = 0;
+    this.onIdleExit = onIdleExit;
     this.attachTimeoutMs = attachTimeoutMs;
     this.sendToWrapper = notifyWrapper;
     this.workerPath = workerPath;
@@ -306,6 +314,7 @@ export class ProviderRuntimeHost {
         if (!target) return true;
         if (isOwnedProcessGroupAlive(target)) return false;
         this.retainedProcessGroups.delete(pid);
+        this.checkIdle();
         this.refreshDescriptor();
         this.notifyWrapper({
           type: "runtimeExited",
@@ -328,6 +337,7 @@ export class ProviderRuntimeHost {
       initialReceipts: initialTurnReceipts,
       writeReceipts: publishTurnReceipts,
       onTerminal: (runtime, outcome) => {
+        this.checkIdle();
         if (!runtime?.auxiliaryOwned || runtime.state === "closing") return;
         if (outcome === "uncertain-after-acceptance") {
           void this.terminateRuntime(
@@ -348,6 +358,61 @@ export class ProviderRuntimeHost {
         );
       },
     });
+  }
+
+  get projectServiceWorker() {
+    return this.projectServices.child;
+  }
+
+  get activeSessionTurnCount() {
+    let count = 0;
+    for (const turn of this.turnLedger.submissions.values())
+      if (turn.state !== "terminal") count++;
+    return count;
+  }
+
+  hasActiveSessionTurns() {
+    return this.activeSessionTurnCount > 0;
+  }
+
+  isTrulyIdle() {
+    return (
+      this.runtimes.size === 0 &&
+      this.activeLaunchCount === 0 &&
+      this.retainedProcessGroups.size === 0 &&
+      !this.hasActiveSessionTurns() &&
+      !this.projectServiceWorker
+    );
+  }
+
+  clearOrphanTimer() {
+    clearTimeout(this.orphanTimer);
+    this.orphanTimer = undefined;
+  }
+
+  checkIdle() {
+    if (!this.rolling || this.shuttingDown) return;
+    const idle = this.isTrulyIdle();
+    if (!idle || this.registeredServers.size) this.clearOrphanTimer();
+    if (!idle) return;
+    if (this.retired) {
+      // Let the request that drained the last worker send its confirmation.
+      this.idleExit ??= setImmediate(() => {
+        this.idleExit = undefined;
+        if (!this.shuttingDown && this.isTrulyIdle())
+          this.onIdleExit(this.retireReason);
+      });
+    } else if (!this.registeredServers.size && !this.orphanTimer) {
+      this.orphanTimer = setTimeout(() => {
+        this.orphanTimer = undefined;
+        if (
+          !this.registeredServers.size &&
+          !this.shuttingDown &&
+          this.isTrulyIdle()
+        )
+          this.onIdleExit("orphaned rolling host");
+      }, 60_000);
+    }
   }
 
   notifyWrapper(message) {
@@ -375,6 +440,7 @@ export class ProviderRuntimeHost {
       this.server.listen(this.controlSocketPath);
     });
     chmodSync(this.controlSocketPath, 0o600);
+    this.checkIdle();
     this.refreshDescriptor();
     this.notifyWrapper({
       type: "ready",
@@ -441,17 +507,21 @@ export class ProviderRuntimeHost {
             request.sessionOptions = normalizeProviderSessionOptions(
               request.sessionOptions,
             );
-            void this.turnLedger.open(request, socket).catch((error) => {
-              socket.end(
-                `${JSON.stringify({
-                  id: request.id,
-                  type: "error",
-                  outcome: errorOutcome(error),
-                  accepted: false,
-                  error: errorMessage(error),
-                })}\n`,
-              );
-            });
+            this.clearOrphanTimer();
+            void this.turnLedger
+              .open(request, socket)
+              .finally(() => this.checkIdle())
+              .catch((error) => {
+                socket.end(
+                  `${JSON.stringify({
+                    id: request.id,
+                    type: "error",
+                    outcome: errorOutcome(error),
+                    accepted: false,
+                    error: errorMessage(error),
+                  })}\n`,
+                );
+              });
           } catch (error) {
             socket.end(
               `${JSON.stringify({
@@ -487,6 +557,7 @@ export class ProviderRuntimeHost {
             if (request.op === "registerServer" && result?.generation) {
               registeredGeneration = result.generation;
               this.registeredServers.set(result.generation, socket);
+              this.clearOrphanTimer();
             }
             socket.write(
               `${JSON.stringify({ id: request.id, ok: true, result })}\n`,
@@ -515,18 +586,52 @@ export class ProviderRuntimeHost {
         this.registeredServers.delete(registeredGeneration);
       }
       this.detachGeneration(registeredGeneration);
+      this.checkIdle();
     });
     socket.on("error", () => {});
+  }
+
+  runtimeOwnership() {
+    // Unlike list, this includes closing and not-yet-bound workers.
+    return [...this.runtimes.values()].map(
+      ({ runtimeId, sessionId, state, harness, providerSessionId }) => ({
+        runtimeId,
+        sessionId,
+        state,
+        harness,
+        providerSessionId,
+      }),
+    );
   }
 
   async handleRequest(request, socket) {
     this.validateRequest(request);
 
     switch (request.op) {
+      case "retire": {
+        if (!this.rolling) throw new Error("Only rolling hosts may retire");
+        this.retired = true;
+        this.retireReason =
+          typeof request.reason === "string"
+            ? request.reason
+            : "retired rolling host drained";
+        this.clearOrphanTimer();
+        this.checkIdle();
+        return { retired: true, exiting: this.isTrulyIdle() };
+      }
       case "status":
         return {
           protocolVersion: HOST_PROTOCOL_VERSION,
           runtimeCount: this.runtimes.size,
+          rolling: this.rolling,
+          retired: this.retired,
+          activeLaunchCount: this.activeLaunchCount,
+          closingRuntimeCount: [...this.runtimes.values()].filter(
+            (entry) => entry.state === "closing",
+          ).length,
+          retainedGroupCount: this.retainedProcessGroups.size,
+          activeSessionTurnCount: this.activeSessionTurnCount,
+          projectServiceWorker: !!this.projectServiceWorker,
           retainedProcessGroupCount: this.retainedProcessGroups.size,
           shuttingDown: this.shuttingDown !== null,
           features: [
@@ -540,6 +645,7 @@ export class ProviderRuntimeHost {
             BOUND_RUNTIME_FEATURE,
             ADMISSION_TIER_FEATURE,
             "runtime-control",
+            "runtime-ownership",
             "session-turn",
             "session-turn-await",
             "session-turn-eventual",
@@ -564,7 +670,13 @@ export class ProviderRuntimeHost {
         if (!current) {
           this.refreshDetachedAttachDeadlines();
         }
-        return { generation, protocolVersion: HOST_PROTOCOL_VERSION };
+        return {
+          generation,
+          protocolVersion: HOST_PROTOCOL_VERSION,
+          ...(request.includeOwnership === true
+            ? { ownership: this.runtimeOwnership() }
+            : {}),
+        };
       }
       case "projectService": {
         const generation = this.requireString(request.generation, "generation");
@@ -587,6 +699,8 @@ export class ProviderRuntimeHost {
         return await this.launchOrClaim(request);
       case "bind":
         return await this.bind(request);
+      case "runtimeOwnership":
+        return this.runtimeOwnership();
       case "list":
       case "inventory":
         return [...this.runtimes.values()]
@@ -849,7 +963,13 @@ export class ProviderRuntimeHost {
     );
   }
 
+  assertAcceptingLaunches() {
+    if (this.retired)
+      throw controlError("host_retired", "Rolling provider host retired");
+  }
+
   async launchOrClaim(request, returnEntry = false) {
+    this.assertAcceptingLaunches();
     const matches = this.matchingTurnRuntimes(request.target);
     if (matches.length > 1) {
       throw controlError(
@@ -895,6 +1015,18 @@ export class ProviderRuntimeHost {
   }
 
   async launch(request, returnEntry = false) {
+    this.assertAcceptingLaunches();
+    this.clearOrphanTimer();
+    this.activeLaunchCount++;
+    try {
+      return await this.launchWorker(request, returnEntry);
+    } finally {
+      this.activeLaunchCount--;
+      this.checkIdle();
+    }
+  }
+
+  async launchWorker(request, returnEntry) {
     if (this.shuttingDown) {
       throw new Error("Provider runtime host is shutting down");
     }
@@ -1740,6 +1872,7 @@ export class ProviderRuntimeHost {
       throw new Error(`Process group ${processGroupId} is not alive`);
     }
     const target = identity ?? captureProcessGroup(processGroupId);
+    this.clearOrphanTimer();
     this.retainedProcessGroups.set(processGroupId, target);
     this.refreshDescriptor();
     this.notifyWrapper({
@@ -1853,6 +1986,7 @@ export class ProviderRuntimeHost {
   finishRuntimeRemoval(entry, reason) {
     this.clearAttachDeadline(entry);
     this.runtimes.delete(entry.runtimeId);
+    this.checkIdle();
     if (
       entry.sessionId &&
       this.runtimeIdsBySessionId.get(entry.sessionId) === entry.runtimeId
@@ -1878,6 +2012,8 @@ export class ProviderRuntimeHost {
 
   async shutdown(reason = "wrapper shutdown") {
     if (this.shuttingDown) return await this.shuttingDown;
+    this.clearOrphanTimer();
+    clearImmediate(this.idleExit);
     this.shuttingDown = (async () => {
       const recentRuntimeCandidates = [...this.runtimes.values()]
         .filter((entry) => {
@@ -1954,15 +2090,23 @@ export class ProviderRuntimeHost {
 
 async function main() {
   const headless = process.argv.includes("--headless");
+  const rolling = process.argv.includes("--rolling");
+  if (rolling && (!headless || typeof process.send === "function"))
+    throw new Error("--rolling requires --headless without wrapper IPC");
   const unexpectedArguments = process.argv
     .slice(2)
-    .filter((argument) => argument !== "--headless" && argument !== "--help");
+    .filter(
+      (argument) =>
+        argument !== "--rolling" &&
+        argument !== "--headless" &&
+        argument !== "--help",
+    );
   if (unexpectedArguments.length > 0) {
     throw new Error(`Unknown option: ${unexpectedArguments[0]}`);
   }
   if (process.argv.includes("--help")) {
     process.stdout.write(
-      "Usage: node scripts/provider-runtime-host.mjs --headless\n\n" +
+      "Usage: node scripts/provider-runtime-host.mjs --headless [--rolling]\n\n" +
         "Start the Linux/macOS Node source provider host in the foreground. The stable local\n" +
         "descriptor and private capability token are created automatically.\n",
     );
@@ -2020,7 +2164,7 @@ async function main() {
   if (discovery.state === "available") {
     throw new Error("A provider host is already starting or running");
   }
-  if (discovery.state === "unresponsive") {
+  if (!rolling && discovery.state === "unresponsive") {
     const recovery = await recoverProviderHost(paths, discovery.descriptor);
     process.stderr.write(
       `[ProviderRuntimeHost] ${recovery.outcome}: replaced ${recovery.descriptorId}; interrupted submissions=${recovery.interruptedSubmissionIds.length}\n`,
@@ -2065,6 +2209,8 @@ async function main() {
   const host = new ProviderRuntimeHost({
     runtimeDir: paths.runtimeDir,
     controlSocketPath: paths.controlSocketPath,
+    rolling,
+    onIdleExit: (reason) => shutdown(reason),
     token,
     workerPath,
     initialTurnReceipts,
@@ -2120,7 +2266,9 @@ async function main() {
     shutdownPromise ??= host
       .shutdown(reason)
       .then(() => {
-        cleanupStableState();
+        if (rolling && isRollingSlot(basename(runtimeDir)))
+          removeRollingSlot(runtimeDir);
+        else cleanupStableState();
         process.exit(0);
       })
       .catch((error) => {

@@ -52,6 +52,7 @@ export async function readDevManualRestartStatus(
   root,
   env = process.env,
   signal,
+  activeHost,
 ) {
   const canonicalRoot = realpathSync(root);
   const wrapper = readDevRuntimeSource(canonicalRoot, "wrapper");
@@ -71,11 +72,18 @@ export async function readDevManualRestartStatus(
     !wrapperStartupHash &&
     identity?.launcherSha256 &&
     identity.launcherSha256 !== wrapper.entrySha256;
+  // The base descriptor still identifies a legacy wrapper after promotion.
+  const running = activeHost ?? identity;
   const possibleHostChange =
-    identity?.hostSha256 &&
-    (identity.hostSha256 !== host?.entrySha256 ||
-      (identity.hostDependencySha256 &&
-        identity.hostDependencySha256 !== host?.dependencySha256));
+    running &&
+    host &&
+    (running.hostSha256 !== host.entrySha256 ||
+      !running.hostDependencySha256 ||
+      running.hostDependencySha256 !== host.dependencySha256);
+  if (activeHost) {
+    hostChanged = !!possibleHostChange;
+    if (hostChanged) ownership = "external";
+  }
 
   if (descriptor && (legacyWrapperChanged || possibleHostChange)) {
     const verifyOwner = (signal) =>
@@ -84,7 +92,7 @@ export async function readDevManualRestartStatus(
       verifyHost = verifyOwner;
       wrapperChanged ||= !!legacyWrapperChanged;
       hostChanged = !!possibleHostChange;
-      if (hostChanged) {
+      if (hostChanged && !activeHost) {
         const ownershipAtLaunch = env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
         ownership =
           ownershipAtLaunch === "wrapper" || ownershipAtLaunch === "external"

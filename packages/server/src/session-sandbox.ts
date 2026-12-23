@@ -1030,7 +1030,7 @@ async function resolvConfMountPoint(
   throw sandboxNetworkRuntimeError(`${path} has too many symlink hops`);
 }
 
-function buildBwrapBaseArgs(options: {
+export function buildBwrapBaseArgs(options: {
   projectPath: string;
   projectSourcePath: string;
   providerStateDir: string;
@@ -1100,38 +1100,30 @@ function buildBwrapBaseArgs(options: {
     }
     args.push("--ro-bind", source, mountPoint);
   }
-  args.push(
-    "--chdir",
-    options.projectPath,
-    "--unsetenv",
+  args.push("--chdir", options.projectPath);
+  for (const name of [
     "SSH_AUTH_SOCK",
-    "--unsetenv",
     "GPG_AGENT_INFO",
-    "--unsetenv",
     "DOCKER_HOST",
-    "--unsetenv",
     "CONTAINER_HOST",
-    "--unsetenv",
     "KUBECONFIG",
-    "--unsetenv",
     "AUTH_COOKIE_SECRET",
-    "--unsetenv",
     "DESKTOP_AUTH_TOKEN",
-    "--unsetenv",
     "YEP_PROVIDER_RUNTIME_TOKEN",
-    "--unsetenv",
     "YEP_PROVIDER_RUNTIME_DIR",
-    "--unsetenv",
+    "YEP_PROVIDER_HOST_RUNTIME_ROOT",
     "YEP_PROVIDER_HOST_RUNTIME_DIR",
-  );
+  ])
+    args.push("--unsetenv", name);
   return args;
 }
 
-async function resolveProviderHostRuntimeMask(options: {
+export async function resolveProviderHostRuntimeMask(options: {
   projectPath: string;
   stateDir: string;
 }): Promise<string | undefined> {
   const configured =
+    process.env.YEP_PROVIDER_HOST_RUNTIME_ROOT?.trim() ||
     process.env.YEP_PROVIDER_RUNTIME_DIR?.trim() ||
     process.env.YEP_PROVIDER_HOST_RUNTIME_DIR?.trim();
   if (!configured) return undefined;

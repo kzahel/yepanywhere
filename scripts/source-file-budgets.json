@@ -97,7 +97,7 @@
       "maxLines": 1933
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
-      "maxLines": 1861
+      "maxLines": 1739
     },
     "packages/server/src/server-main.ts": {
       "maxLines": 1741
@@ -109,7 +109,7 @@
       "maxLines": 1753
     },
     "packages/server/src/session-sandbox.ts": {
-      "maxLines": 1588
+      "maxLines": 1580
     },
     "packages/server/src/sessions/codex-reader.ts": {
       "maxLines": 3682

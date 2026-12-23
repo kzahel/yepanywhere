@@ -52,7 +52,6 @@ import {
   assertHostBootSupport,
   PROVIDER_HOST_FEATURE,
   providerHostHasFeature,
-  warnOfHostWithoutAdmissionTiers,
 } from "./provider-host-features.js";
 import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
@@ -60,7 +59,24 @@ import {
   sameBoundRuntimeIdentity,
   type BoundRuntimeIdentity,
 } from "./bound-runtime-identity.mjs";
-import { providerHostRequestError } from "./provider-memory-budget.mjs";
+import {
+  getActiveProviderHostId,
+  setRuntimeSession,
+  providerHostForSession,
+  verifyRuntimeRemoval,
+  getRuntimeHost,
+  getSessionProviderHostId,
+  activeProviderHost,
+  readHostStatus,
+  requestHost,
+  listRuntimes,
+  broadcastRevocation,
+  findSubmission,
+  sessionTurnHost,
+  type RuntimeHostEnvironment,
+} from "./provider-host-pool.js";
+import { registerProviderHosts } from "./provider-host-rollover.js";
+export { closeProviderRuntimeHostRegistration } from "./provider-host-pool.js";
 
 const HOST_REQUEST_TIMEOUT_MS = 15_000;
 const WORKER_RPC_TIMEOUT_MS = 30_000;
@@ -68,13 +84,6 @@ const HOST_PROTOCOL_VERSION = 3;
 const WORKER_PROTOCOL_VERSION = 1;
 // Keep launch routing pinned beyond the host's 30-second attach deadline.
 const RUNTIME_OWNER_LOSS_GRACE_MS = 31_000;
-
-interface HostResponse<T> {
-  id?: number;
-  ok: boolean;
-  result?: T;
-  error?: string;
-}
 
 interface WorkerCapabilities {
   retentionReadReconciles?: boolean;
@@ -144,6 +153,8 @@ export interface HostedProviderReattachSpec {
 }
 
 export interface HostedProviderRuntimeInfo {
+  hostId?: string;
+  hostRole?: "active" | "draining";
   binding?: BoundRuntimeIdentity;
   creation?: CreationRuntimeEvidence;
   workerProtocolVersion?: number;
@@ -170,12 +181,6 @@ export interface HostedProviderRuntimeInfo {
   /** Preparation profile for files delivered to this session; inventory only. */
   imagePreparationProfile?: ImagePreparationProfile;
   acceptsSessionTurns: boolean;
-}
-
-interface RuntimeHostEnvironment {
-  socketPath: string;
-  token: string;
-  generation: string;
 }
 
 export interface ProviderHostTurnTarget {
@@ -212,10 +217,7 @@ export interface ProviderHostSessionTurnRecord {
   [key: string]: unknown;
 }
 
-let registrationSocket: Socket | null = null;
 let registrationPromise: Promise<boolean> | null = null;
-let registered = false;
-let nextRequestId = 1;
 const hostedSessionIds = new Map<string, string>();
 const hostedRuntimeForgetTimers = new Map<
   string,
@@ -256,7 +258,7 @@ function getEnvironment(): RuntimeHostEnvironment | null {
 }
 
 export function isProviderRuntimeHostAvailable(): boolean {
-  return getEnvironment() !== null && registered;
+  return !!getActiveProviderHostId();
 }
 
 /**
@@ -352,6 +354,7 @@ export async function ensureProviderRuntimeHost(
       attachOrStartProviderHost: (options: {
         env?: NodeJS.ProcessEnv;
         projectRoot?: string;
+        recoverUnresponsive?: boolean;
       }) => Promise<{
         state: string;
         paths?: {
@@ -370,6 +373,7 @@ export async function ensureProviderRuntimeHost(
     }>(projectRoot, "attach-or-start-provider-host.mjs");
     const result = await attachOrStartProviderHost({
       env: process.env,
+      recoverUnresponsive: false,
       projectRoot,
     });
     if (
@@ -428,6 +432,7 @@ function forgetRuntime(runtimeId: string): void {
   if (pendingForget) clearTimeout(pendingForget);
   hostedRuntimeForgetTimers.delete(runtimeId);
   hostedSessionIds.delete(runtimeId);
+  verifyRuntimeRemoval(runtimeId);
 }
 
 function forgetRuntimeAfterOwnerLoss(runtimeId: string): void {
@@ -440,176 +445,36 @@ function forgetRuntimeAfterOwnerLoss(runtimeId: string): void {
   hostedRuntimeForgetTimers.set(runtimeId, timer);
 }
 
-function requestHost<T>(
-  op: string,
-  payload: Record<string, unknown> = {},
-  options: { timeoutMs?: number; authorize?: () => Promise<void> } = {},
-): Promise<T> {
-  const environment = getEnvironment();
-  if (!environment) {
-    return Promise.reject(new Error("Provider runtime host is unavailable"));
-  }
-  const id = nextRequestId++;
-  return new Promise<T>((resolve, reject) => {
-    const socket = createConnection(environment.socketPath);
-    socket.setEncoding("utf8");
-    let buffer = "";
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      socket.destroy();
-      fn();
-    };
-    const timeout = setTimeout(
-      () =>
-        finish(() =>
-          reject(new Error(`Provider runtime host ${op} timed out`)),
-        ),
-      options.timeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
-    );
-    socket.on("connect", () => {
-      socket.write(
-        `${JSON.stringify({
-          id,
-          token: environment.token,
-          generation: environment.generation,
-          protocolVersion: HOST_PROTOCOL_VERSION,
-          op,
-          ...payload,
-        })}\n`,
-      );
-    });
-    socket.on("data", (chunk) => {
-      buffer += chunk;
-      if (op === "projectService" && Buffer.byteLength(buffer) > 1024 * 1024) {
-        finish(() => reject(new Error("Provider host response exceeds 1 MiB")));
-        return;
-      }
-      const newline = buffer.indexOf("\n");
-      if (newline < 0) return;
-      try {
-        const response = JSON.parse(
-          buffer.slice(0, newline),
-        ) as HostResponse<T> & { type?: string; authorizationId?: string };
-        buffer = buffer.slice(newline + 1);
-        if (response.type === "authorize" && response.id === id) {
-          const authorize =
-            options.authorize ??
-            (() => Promise.reject(new Error("No app execution authority")));
-          void authorize().then(
-            () => {
-              if (!socket.destroyed)
-                socket.write(
-                  `${JSON.stringify({ op: "projectServiceAuthorization", authorizationId: response.authorizationId })}\n`,
-                );
-            },
-            (error: unknown) => {
-              if (!socket.destroyed)
-                socket.write(
-                  `${JSON.stringify({ op: "projectServiceAuthorization", authorizationId: response.authorizationId, error: errorMessage(error) })}\n`,
-                );
-            },
-          );
-          return;
-        }
-        if (!response.ok) {
-          finish(() => reject(providerHostRequestError(response, op)));
-          return;
-        }
-        finish(() => resolve(response.result as T));
-      } catch (error) {
-        finish(() => reject(error));
-      }
-    });
-    socket.on("error", (error) => finish(() => reject(error)));
-    socket.on("close", () => {
-      if (!settled) finish(() => reject(new Error(`Host closed during ${op}`)));
-    });
-  });
-}
-
 export async function initializeProviderRuntimeHost(): Promise<boolean> {
-  if (registered) return true;
+  if (isProviderRuntimeHostAvailable()) return true;
   if (registrationPromise) return await registrationPromise;
   const environment = getEnvironment();
   if (!environment) return false;
-  registrationPromise = new Promise<boolean>((resolve) => {
-    const socket = createConnection(environment.socketPath);
-    registrationSocket = socket;
-    socket.setEncoding("utf8");
-    let buffer = "";
-    let settled = false;
-    const finish = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      resolve(value);
-    };
-    const timeout = setTimeout(() => {
-      socket.destroy();
-      finish(false);
-    }, HOST_REQUEST_TIMEOUT_MS);
-    socket.on("connect", () => {
-      socket.write(
-        `${JSON.stringify({
-          id: nextRequestId++,
-          token: environment.token,
-          generation: environment.generation,
-          protocolVersion: HOST_PROTOCOL_VERSION,
-          op: "registerServer",
-        })}\n`,
-      );
-    });
-    socket.on("data", (chunk) => {
-      buffer += chunk;
-      const newline = buffer.indexOf("\n");
-      if (newline < 0) return;
-      try {
-        const response = JSON.parse(buffer.slice(0, newline)) as HostResponse<{
-          protocolVersion?: number;
-        }>;
-        registered =
-          response.ok &&
-          response.result?.protocolVersion === HOST_PROTOCOL_VERSION;
-        if (!registered) socket.destroy();
-        else void warnOfHostWithoutAdmissionTiers(getProviderHostStatus);
-        finish(registered);
-      } catch {
-        socket.destroy();
-        finish(false);
-      }
-    });
-    socket.on("error", () => finish(false));
-    socket.on("close", () => {
-      registered = false;
-      registrationSocket = null;
-      if (!settled) finish(false);
-    });
-  }).finally(() => {
+  registrationPromise = registerProviderHosts(
+    environment,
+    resolveProviderHostProjectRoot(),
+  ).finally(() => {
     registrationPromise = null;
   });
   return await registrationPromise;
 }
 
-export function closeProviderRuntimeHostRegistration(): void {
-  registered = false;
-  registrationSocket?.destroy();
-  registrationSocket = null;
-}
-
-export async function listHostedProviderRuntimes(): Promise<
-  HostedProviderRuntimeInfo[]
-> {
-  if (!isProviderRuntimeHostAvailable()) return [];
-  const runtimes = await requestHost<HostedProviderRuntimeInfo[]>("list");
+export async function listHostedProviderRuntimes(
+  sessionId?: string,
+  hostId?: string,
+): Promise<HostedProviderRuntimeInfo[]> {
+  const runtimes = await listRuntimes(
+    "list",
+    hostId ?? (sessionId ? getSessionProviderHostId(sessionId) : undefined),
+  );
   for (const runtime of runtimes) rememberRuntime(runtime);
   return runtimes;
 }
 
-export function getProviderHostStatus(): Promise<Record<string, unknown>> {
-  return requestHost("status");
+export async function getProviderHostStatus(): Promise<
+  Record<string, unknown>
+> {
+  return readHostStatus(activeProviderHost());
 }
 
 /**
@@ -629,10 +494,11 @@ export class ProviderHostOutdated extends Error {
 export async function assertHostedCreationSupport(
   providerName = "claude",
   options: { sandbox?: boolean } = {},
+  statusForLaunch = getProviderHostStatus,
 ): Promise<void> {
   if (!isProviderRuntimeHostAvailable())
     throw new Error("Provider runtime host is unavailable");
-  const status = await getProviderHostStatus();
+  const status = await statusForLaunch();
   const required = [
     PROVIDER_HOST_FEATURE.creationOwner,
     ...(options.sandbox ? [PROVIDER_HOST_FEATURE.sandboxCreation] : []),
@@ -681,20 +547,22 @@ function runtimeControllerFields(
 export async function revokeHostedAgentApiAccess(
   serverId: string,
 ): Promise<void> {
-  if (!isProviderRuntimeHostAvailable()) return;
-  const status = await getProviderHostStatus();
-  if (providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiRevocation))
-    await requestHost("revokeAgentApi", { serverId });
+  await broadcastRevocation(
+    "revokeAgentApi",
+    PROVIDER_HOST_FEATURE.agentApiRevocation,
+    { serverId },
+  );
 }
 
 export async function revokeHostedPeerAgentApiAccess(
   serverId: string,
   grantId: string,
 ): Promise<void> {
-  if (!isProviderRuntimeHostAvailable()) return;
-  const status = await getProviderHostStatus();
-  if (providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiPeers))
-    await requestHost("revokePeerAgentApi", { serverId, grantId });
+  await broadcastRevocation(
+    "revokePeerAgentApi",
+    PROVIDER_HOST_FEATURE.agentApiPeers,
+    { serverId, grantId },
+  );
 }
 
 export function requestHostedProjectService(
@@ -711,7 +579,7 @@ export function requestHostedProjectService(
 export async function getProviderHostInventory(): Promise<
   HostedProviderRuntimeInfo[]
 > {
-  const runtimes = await requestHost<HostedProviderRuntimeInfo[]>("inventory");
+  const runtimes = await listRuntimes("inventory");
   return runtimes.map(({ binding: _binding, worker, ...runtime }) => {
     // Native storage scope is a private controller fact. The existing native
     // id remains available for explicit provider-host turn targeting.
@@ -724,23 +592,23 @@ export async function getProviderHostInventory(): Promise<
 export function getProviderHostSessionTurnStatus(
   submissionId: string,
 ): Promise<Record<string, unknown> | null> {
-  return requestHost("sessionTurnStatus", { submissionId });
+  return findSubmission(submissionId).then((match) => match?.result ?? null);
 }
 
 export function interruptProviderHostSessionTurn(
   submissionId: string,
 ): Promise<Record<string, unknown>> {
-  return requestHost("interruptSessionTurn", { submissionId });
+  return findSubmission(submissionId, true).then(
+    (match) => match?.result ?? { requested: false, status: null },
+  );
 }
 
 export async function* streamProviderHostSessionTurn(
   request: ProviderHostSessionTurnRequest,
   signal?: AbortSignal,
 ): AsyncGenerator<ProviderHostSessionTurnRecord> {
-  const environment = getEnvironment();
-  if (!environment || !registered) {
-    throw new Error("Provider runtime host is unavailable");
-  }
+  const environment = await sessionTurnHost(request);
+  signal?.throwIfAborted();
   const requestId = randomUUID();
   const socket = createConnection(environment.socketPath);
   socket.setEncoding("utf8");
@@ -866,13 +734,20 @@ export async function startHostedProviderSession(
   }
   const creation = options.creationRuntime;
   const binding = boundRuntimeIdentity(options);
+  const sessionId =
+    creation?.identity.sessionId ??
+    binding?.sessionId ??
+    options.resumeSessionId;
+  const statusForLaunch = options.retainedRuntimeOnly
+    ? () => readHostStatus(providerHostForSession(sessionId))
+    : getProviderHostStatus;
   if (binding) {
     if (nativeSessionFamily(providerName) !== binding.native.family)
       throw new Error("Native binding has the wrong provider family");
     options.assertResumeAdmission?.();
     if (
       !providerHostHasFeature(
-        await getProviderHostStatus(),
+        await statusForLaunch(),
         PROVIDER_HOST_FEATURE.nativeBinding,
       )
     )
@@ -881,18 +756,21 @@ export async function startHostedProviderSession(
       );
     options.assertResumeAdmission?.();
   }
-  if (options.bootInstructions)
-    await assertHostBootSupport(getProviderHostStatus);
+  if (options.bootInstructions) await assertHostBootSupport(statusForLaunch);
   if (creation) {
-    await assertHostedCreationSupport(providerName, {
-      sandbox: options.sessionSandboxOptions?.level === "project-write",
-    });
+    await assertHostedCreationSupport(
+      providerName,
+      {
+        sandbox: options.sessionSandboxOptions?.level === "project-write",
+      },
+      statusForLaunch,
+    );
     await creation.authorize();
   }
   if (options.agentApi && !agentApiEligible(providerName, options))
     options = { ...options, agentApi: undefined, onAgentApiRead: undefined };
   if (options.agentApi) {
-    const status = await getProviderHostStatus();
+    const status = await statusForLaunch();
     if (
       !providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiRevocation)
     )
@@ -920,10 +798,7 @@ export async function startHostedProviderSession(
   options.assertResumeAdmission?.();
   let runtime = options.resumeSessionId
     ? await requestHost<HostedProviderRuntimeInfo | null>("claim", {
-        sessionId:
-          creation?.identity.sessionId ??
-          binding?.sessionId ??
-          options.resumeSessionId,
+        sessionId,
         ...runtimeControllerFields(options),
       })
     : null;
@@ -991,10 +866,7 @@ export async function startHostedProviderSession(
     runtime = await requestHost<HostedProviderRuntimeInfo>("launch", {
       providerName,
       projectPath: options.cwd,
-      sessionId:
-        creation?.identity.sessionId ??
-        binding?.sessionId ??
-        options.resumeSessionId,
+      sessionId,
       ...runtimeControllerFields(options),
       options: {
         ...cloneableOptions(options),
@@ -1100,8 +972,7 @@ class HostedAgentSession {
     options: StartSessionOptions,
     hydrateHistory = false,
   ): Promise<AgentSession> {
-    const environment = getEnvironment();
-    if (!environment) throw new Error("Provider runtime host is unavailable");
+    const environment = getRuntimeHost(runtime.runtimeId);
     await options.creationRuntime?.authorize();
     options.assertResumeAdmission?.();
     if (!runtime.worker)
@@ -1576,8 +1447,14 @@ class HostedAgentSession {
       ...runtimeControllerFields(this.options),
     });
     this.done = true;
-    this.socket.end();
     this.finishIterator();
+    // A replacement controller can reach the worker before it observes FIN.
+    if (!this.socket.destroyed)
+      await new Promise<void>((resolve) => {
+        this.socket.once("close", () => resolve());
+        this.socket.setTimeout(1000, () => this.socket.destroy());
+        this.socket.end();
+      });
   }
 
   private observeCreationEvidence(value: unknown): CreationRuntimeEvidence {
@@ -1622,8 +1499,8 @@ class HostedAgentSession {
       // it directly prevents a hung provider abort RPC from delaying cleanup.
       await requestHost("terminate", { runtimeId: this.runtime.runtimeId });
       this.stopUnconfirmed = false;
-    } finally {
       forgetRuntime(this.runtime.runtimeId);
+    } finally {
       this.nativeOwner.end("exited");
       this.cancelApprovals();
       this.providerAlive = false;
@@ -1750,6 +1627,7 @@ class HostedAgentSession {
         // Make the routing decision synchronous with Process learning the YA
         // session id. A SIGHUP can arrive while the two remote binds await.
         hostedSessionIds.set(this.runtime.runtimeId, sessionId);
+        setRuntimeSession(this.runtime.runtimeId, sessionId);
         await this.rpc(
           "publishAgentctlSessionId",
           sessionPublicationArgs(

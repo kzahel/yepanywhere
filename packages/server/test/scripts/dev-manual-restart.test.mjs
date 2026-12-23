@@ -255,9 +255,29 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       delete env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
       env.YEP_DEV_WRAPPER_PID = String(process.ppid);
       expect(
-        (await readDevManualRestartStatus(root, env)).notice,
+        (await readDevManualRestartStatus(root, env)).notice?.components,
+      ).toEqual(["provider-host"]);
+      expect(
+        (
+          await readDevManualRestartStatus(
+            root,
+            env,
+            undefined,
+            identity.sourceIdentity,
+          )
+        ).notice,
       ).toBeUndefined();
       await write(wrapper, "export {};");
+      expect(
+        (
+          await readDevManualRestartStatus(
+            root,
+            env,
+            undefined,
+            identity.sourceIdentity,
+          )
+        ).notice?.components,
+      ).toEqual(["wrapper"]);
       await write(host, "export {};");
       expect((await readDevManualRestartStatus(root, env)).notice).toEqual({
         components: ["wrapper", "provider-host"],

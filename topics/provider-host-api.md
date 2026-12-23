@@ -124,7 +124,8 @@ Host protocol version 3 is newline-delimited JSON over the control socket.
 Every request carries a request id, token, Hono generation, and protocol
 version. The implemented operations are:
 
-- `status` and `registerServer`;
+- `status` and `registerServer`, plus `runtimeOwnership` on hosts advertising
+  `runtime-ownership` and `retire` on rolling hosts only;
 - `launch`, `launchOrClaim`, `bind`, `list`/`inventory`, `claim`, and
   `confirmAttach`;
 - streamed `sessionTurn` and `awaitSessionTurn`, plus `sessionTurnStatus` and
@@ -470,12 +471,9 @@ The Hono launcher uses attach-or-start:
 2. Register with a live compatible host.
 3. If no host exists, acquire a single-instance start right, start one host,
    publish the descriptor atomically, then register.
-4. If the recorded host is nonresponsive, verify its PID/start identity,
-   terminate the host and all known worker/provider process groups with bounded
-   TERM-to-KILL escalation, verify absence, remove stale endpoint state, then
-   start exactly one replacement.
-5. If identity or cleanup cannot be proved, fail closed rather than unlinking a
-   socket and creating a concurrent owner.
+4. If the recorded host is nonresponsive, Hono leaves it in place.
+   The terminal launcher owns verified recovery of the base host. A status
+   timeout alone never authorizes Hono to signal a host or unlink its socket.
 
 The macOS libproc identity probe has a three-second subprocess ceiling. A
 timeout remains an identity failure; it never authorizes signalling a process
@@ -529,6 +527,43 @@ for old-client compatibility, but is ignored for routing. New clients hide the
 selector, and new servers do not advertise native-host availability. Its
 capability ids remain reserved and their old meanings are not widened into this
 provider-neutral API.
+
+## Linux rolling hosts
+
+A development server can move new launches to current host code with
+`POST /api/dev/provider-host/rollover`. The response contains `rollover`.
+The server setting `providerHostAutoRollover` defaults to false. Enabling it
+requests the same check immediately and after retained worker reattachment
+on subsequent boots. Other platforms defer with `unsupported-platform`.
+
+`GET /api/provider-host/status` reports the active host at top level and
+adds `rollover` with `activeHostId`, `maxConcurrentHosts`, `autoRollover`,
+`deferredReason` and `hosts`. Runtime inventory includes `hostId` and
+`hostRole` (active or draining). A host is current only when both its host
+entrypoint and dependency digests match. The development restart notice
+checks the active host independently of the wrapper.
+
+A rolling slot is a private `r-<8hex>` directory below the base directory.
+Sandboxed sessions lose access to the entire tree. A replacement server
+registers with existing slots even with automatic rollover disabled. It
+verifies checkout, process and boot identity and authenticates with the
+slot token. Worker or wrapper edits do not prevent adoption. A slow live
+owner is left intact. Reattachment and inventory failures on one host do
+not discard other hosts' workers.
+
+New starts use the active host. Existing sessions stay with their owners,
+including during teardown. App services and retained gateway groups use
+the base host. Revocation reaches all supporting hosts and turn retries
+consult all registered ledgers. Two populated stale hosts defer a new
+start with `at-host-limit`. An empty base can remain registered.
+
+Only a headless rolling host accepts authenticated retirement. It refuses
+subsequent starts with `host_retired` and removes its slot after workers
+(including closing workers), launches, turns, process groups and project
+services drain. An empty rolling host with no registered server exits
+after one minute. Slot removal discards that slot's turn receipts.
+Terminal wrapper shutdown also stops verified rolling hosts from its own
+checkout. Reload closes registrations and keeps the hosts running.
 
 ## Retirement compatibility
 

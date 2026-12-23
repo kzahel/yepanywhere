@@ -5,6 +5,10 @@ import {
   getDevManualRestartDescriptorPath,
   readDevManualRestartStatus,
 } from "../dev-reload-dependencies.js";
+import {
+  getActiveRollingHostSource,
+  onActiveHostChange,
+} from "../sdk/providers/provider-host-pool.js";
 import { watchDevInputs } from "./DevDependencyWatcher.js";
 import type { EventBus } from "./EventBus.js";
 
@@ -34,6 +38,7 @@ export function watchDevManualRestart(
     sourceChanged = true;
     if (!refreshing) schedule(debounceMs, true);
   };
+  const unsubscribeHost = onActiveHostChange(onChange);
   let stopSource = watchDevInputs(root, files, onChange);
   const descriptorPath = getDevManualRestartDescriptorPath();
   const descriptorParent = descriptorPath && dirname(dirname(descriptorPath));
@@ -60,7 +65,10 @@ export function watchDevManualRestart(
     let retry = false;
     try {
       if (!scanSources && (await status?.verifyHost?.(signal))) return;
-      const next = await readDevManualRestartStatus(signal);
+      const next = await readDevManualRestartStatus(
+        signal,
+        getActiveRollingHostSource(),
+      );
       if (signal.aborted || sourceChanged) return;
       if (!next) {
         retry = true;
@@ -99,6 +107,7 @@ export function watchDevManualRestart(
 
   void refresh(true);
   return () => {
+    unsubscribeHost();
     controller.abort();
     clearTimeout(timer);
     stopSource();

@@ -1194,7 +1194,6 @@ async function startServer() {
   });
   projectWorktreeSubscriptionsForShutdown = projectWorktreeSubscriptionManager;
 
-  // Set service references for graceful shutdown
   supervisorForShutdown = supervisor;
   deviceBridgeForShutdown = deviceBridgeService ?? null;
 
@@ -1202,6 +1201,7 @@ async function startServer() {
     supervisor,
     sessionMetadataService,
     queueRestartHandoff,
+    serverSettingsService,
   );
   markStartup("retained provider runtimes reattached");
 

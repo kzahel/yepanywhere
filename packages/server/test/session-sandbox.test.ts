@@ -25,6 +25,8 @@ import { AuthService } from "../src/auth/AuthService.js";
 import { SESSION_COOKIE_NAME } from "../src/auth/routes.js";
 import { createAuthMiddleware } from "../src/middleware/auth.js";
 import {
+  buildBwrapBaseArgs,
+  resolveProviderHostRuntimeMask,
   getClaudeSandboxProjectDir,
   getCodexSandboxSessionsDir,
   getSessionSandboxSettingsError,
@@ -123,6 +125,39 @@ describe("session sandbox", { timeout: 20_000 }, () => {
     roots.push(root);
     return root;
   }
+
+  linuxIt(
+    "masks the base including sibling slots and strips the root even without a usable sandbox backend",
+    async () => {
+      const dir = await realpath(await fixtureRoot(process.cwd()));
+      const base = join(dir, "host");
+      const slot = join(base, "r-12345678");
+      await mkdir(slot, { recursive: true });
+      vi.stubEnv("YEP_PROVIDER_HOST_RUNTIME_ROOT", " " + base + " ");
+      vi.stubEnv("YEP_PROVIDER_RUNTIME_DIR", slot);
+      vi.stubEnv("YEP_PROVIDER_HOST_RUNTIME_DIR", slot);
+      const projectPath = join(dir, "project");
+      const stateDir = join(dir, "state");
+      const mask = await resolveProviderHostRuntimeMask({
+        projectPath,
+        stateDir,
+      });
+      expect(mask).toBe(base);
+      const args = buildBwrapBaseArgs({
+        projectPath,
+        projectSourcePath: projectPath,
+        providerStateDir: stateDir,
+        cacheDir: stateDir,
+        tempDir: stateDir,
+        varTempDir: stateDir,
+        providerHostRuntimeDir: mask,
+      });
+      expect(args[args.indexOf(base) - 1]).toBe("--tmpfs");
+      expect(args[args.indexOf("YEP_PROVIDER_HOST_RUNTIME_ROOT") - 1]).toBe(
+        "--unsetenv",
+      );
+    },
+  );
 
   it("reports unsupported platforms without probing Bubblewrap", async () => {
     await expect(
@@ -761,8 +796,11 @@ describe("session sandbox", { timeout: 20_000 }, () => {
       roots.push(providerRuntimeDir);
       await mkdir(projectPath);
       await writeFile(join(providerRuntimeDir, "control-token"), "host-only\n");
-      vi.stubEnv("YEP_PROVIDER_RUNTIME_DIR", "");
-      vi.stubEnv("YEP_PROVIDER_HOST_RUNTIME_DIR", providerRuntimeDir);
+      const slot = join(providerRuntimeDir, "r-12345678");
+      await mkdir(slot);
+      vi.stubEnv("YEP_PROVIDER_HOST_RUNTIME_ROOT", providerRuntimeDir);
+      vi.stubEnv("YEP_PROVIDER_RUNTIME_DIR", slot);
+      vi.stubEnv("YEP_PROVIDER_HOST_RUNTIME_DIR", slot);
 
       const abstractName = `ya-sandbox-${process.pid}-${Date.now()}`;
       const abstractServer = createNetServer();
@@ -786,7 +824,7 @@ describe("session sandbox", { timeout: 20_000 }, () => {
         if (existsSync(runtimeDir + "/control-token")) {
           throw new Error("provider runtime control state was visible");
         }
-        for (const name of ["YEP_PROVIDER_RUNTIME_DIR", "YEP_PROVIDER_HOST_RUNTIME_DIR", "YEP_PROVIDER_RUNTIME_TOKEN"]) {
+        for (const name of ["YEP_PROVIDER_HOST_RUNTIME_ROOT", "YEP_PROVIDER_RUNTIME_DIR", "YEP_PROVIDER_HOST_RUNTIME_DIR", "YEP_PROVIDER_RUNTIME_TOKEN"]) {
           if (process.env[name] !== undefined) throw new Error(name + " leaked");
         }
         const socket = createConnection({ path: "\\0" + abstractName });

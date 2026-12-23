@@ -1107,6 +1107,21 @@ describe("Settings Routes", () => {
       });
     });
 
+    it("only accepts boolean provider host rollover settings", async () => {
+      const routes = createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      });
+      const update = (providerHostAutoRollover: unknown) =>
+        routes.request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerHostAutoRollover }),
+        });
+      expect((await update("false")).status).toBe(400);
+      expect((await update(true)).status).toBe(200);
+      expect(settings.providerHostAutoRollover).toBe(true);
+    });
+
     it("accepts the experimental live worktree monitoring gate", async () => {
       const routes = createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,

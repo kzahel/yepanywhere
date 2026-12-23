@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   readlinkSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -17,7 +18,15 @@ import {
 } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import ts from "typescript";
 import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
 import { parseBoundRuntimeIdentity } from "../packages/server/src/sdk/providers/bound-runtime-identity.mjs";
@@ -26,6 +35,7 @@ import {
   assertProviderSocketPath,
   captureProcessIdentity,
   processIdentityState,
+  isSameProviderProcess,
   processGroupIdentityState,
   providerHostCapability,
 } from "./provider-process-identity.mjs";
@@ -127,6 +137,25 @@ export function resolveProviderHostPaths(
   return paths;
 }
 
+export function isRollingSlot(name) {
+  return /^r-[0-9a-f]{8}$/.test(name);
+}
+
+export function resolveRollingSlotPaths(baseRuntimeDir, slotName) {
+  if (!isRollingSlot(slotName)) throw new Error("Invalid rolling host slot");
+  const runtimeDir = resolve(baseRuntimeDir, slotName);
+  assertProviderSocketPath(join(runtimeDir, "provider-0000000000000000.sock"));
+  return providerHostPathsIn(runtimeDir);
+}
+
+export function rollingProviderSlots(baseRuntimeDir) {
+  if (!existsSync(baseRuntimeDir)) return [];
+  assertPrivateOwnedPath(baseRuntimeDir, "directory");
+  return readdirSync(baseRuntimeDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && isRollingSlot(entry.name))
+    .map((entry) => resolveRollingSlotPaths(baseRuntimeDir, entry.name));
+}
+
 function providerHostPathsIn(runtimeDir) {
   return {
     runtimeDir,
@@ -173,10 +202,12 @@ function readLinuxHostScope() {
 }
 
 function readLinuxHomeHostScope(paths) {
+  const base = isRollingSlot(basename(paths.runtimeDir))
+    ? dirname(paths.runtimeDir)
+    : paths.runtimeDir;
   if (
     process.platform !== "linux" ||
-    !paths.runtimeDir.endsWith(sep + HOME_PROVIDER_HOST_DIRECTORY) ||
-    paths.runtimeDir !== resolve(homedir(), HOME_PROVIDER_HOST_DIRECTORY)
+    base !== resolve(homedir(), HOME_PROVIDER_HOST_DIRECTORY)
   ) {
     return undefined;
   }
@@ -1013,6 +1044,128 @@ export function requestProviderHost(
       if (!settled) finish(new Error("Provider host closed before response"));
     });
   });
+}
+
+// Adoption crosses ordinary worker and wrapper edits. A failed handshake
+// never authorizes recovery of a live owner.
+export async function inspectRollingProviderHost(
+  paths,
+  { expectedProjectRoot, timeoutMs = 5_000 },
+) {
+  try {
+    if (!existsSync(paths.runtimeDir)) return { state: "absent" };
+    assertPrivateOwnedPath(paths.runtimeDir, "directory");
+    if (!existsSync(paths.descriptorPath)) return { state: "absent" };
+    const descriptor = readProviderHostDescriptor(paths);
+    if (
+      !expectedProjectRoot ||
+      descriptor.sourceIdentity.projectRoot !== expectedProjectRoot
+    )
+      return { state: "incompatible" };
+    if (
+      fromPreviousLinuxBoot(
+        readLinuxHomeHostScope(paths),
+        descriptor.linuxHostScope,
+      ) ||
+      providerHostOwnerAbsent(descriptor)
+    )
+      return { state: "dead-owner", descriptor };
+    if (
+      descriptor.hostProtocolVersion !== PROVIDER_HOST_PROTOCOL_VERSION ||
+      !(await isSameProviderProcess(descriptor.owner))
+    )
+      return { state: "incompatible" };
+    if (
+      (assertPrivateOwnedPath(paths.tokenPath, "file").mode & 0o777) !==
+      0o600
+    )
+      return { state: "incompatible" };
+    const token = readProviderHostToken(paths.tokenPath);
+    let status;
+    try {
+      status = await requestProviderHost(
+        {
+          token,
+          controlSocketPath: paths.controlSocketPath,
+          protocolVersion: descriptor.hostProtocolVersion,
+        },
+        { op: "status" },
+        timeoutMs,
+      );
+    } catch (error) {
+      return {
+        state: "unresponsive-live",
+        descriptor,
+        error: errorMessage(error),
+      };
+    }
+    if (
+      status?.protocolVersion !== PROVIDER_HOST_PROTOCOL_VERSION ||
+      !status.rolling ||
+      status.shuttingDown ||
+      readProviderHostDescriptor(paths).descriptorId !== descriptor.descriptorId
+    )
+      return { state: "incompatible" };
+    return { state: "available", descriptor, token, status };
+  } catch (error) {
+    return { state: "incompatible", error: errorMessage(error) };
+  }
+}
+
+// Move the locked directory as a unit. Removing host.lock before the
+// remaining files would allow cleanup to race a replacement's startup.
+export function removeRollingSlot(runtimeDir) {
+  if (!isRollingSlot(basename(runtimeDir))) return;
+  const trash = join(dirname(runtimeDir), ".retired-" + randomUUID());
+  renameSync(runtimeDir, trash);
+  rmSync(trash, { recursive: true, force: true });
+}
+
+export function removeDeadRollingSlot(paths, descriptor) {
+  if (!isRollingSlot(basename(paths.runtimeDir))) return;
+  const release = acquireProviderHostLock(paths, captureProcessIdentity());
+  try {
+    const current = readProviderHostDescriptor(paths);
+    if (
+      current.descriptorId === descriptor.descriptorId &&
+      (fromPreviousLinuxBoot(
+        readLinuxHomeHostScope(paths),
+        current.linuxHostScope,
+      ) ||
+        providerHostOwnerAbsent(current))
+    )
+      removeRollingSlot(paths.runtimeDir);
+  } finally {
+    release();
+  }
+}
+
+export async function stopRollingProviderHosts(
+  baseRuntimeDir,
+  expectedProjectRoot,
+) {
+  await Promise.all(
+    rollingProviderSlots(baseRuntimeDir).map(async (paths) => {
+      const result = await inspectRollingProviderHost(paths, {
+        expectedProjectRoot,
+      });
+      if (result.state === "dead-owner")
+        return removeDeadRollingSlot(paths, result.descriptor);
+      if (result.state !== "available") return;
+      const owner = result.descriptor.owner;
+      if (processIdentityState(owner) !== "same") return;
+      process.kill(owner.pid, "SIGTERM");
+      if (
+        (await waitForIdentityState(
+          () => processIdentityState(owner),
+          10_000,
+        )) !== "absent"
+      )
+        throw new Error("Rolling provider host failed to stop cleanly");
+      if (existsSync(paths.descriptorPath))
+        removeDeadRollingSlot(paths, result.descriptor);
+    }),
+  );
 }
 
 /** Only proven absence counts; an unreadable owner identity is not absence. */

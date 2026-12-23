@@ -45,8 +45,8 @@ export class ProviderProjectServices {
     };
     child.on("error", failed);
     child.on("exit", () => {
-      this.releaseGroup(child.pid);
       failed(new Error("App worker exited"));
+      this.releaseGroup(child.pid);
       this.cleanup = Promise.all(
         [...this.appGroups.values()].map(async (target) => {
           await this.terminateGroup(target);

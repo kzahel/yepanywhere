@@ -33,6 +33,7 @@ import {
   finishLegacyProviderHostMigration,
   recoverProviderHost,
   resolveProviderHostPaths,
+  stopRollingProviderHosts,
 } from "./provider-runtime-discovery.mjs";
 import {
   isOwnedProcessGroupAlive,
@@ -644,7 +645,18 @@ async function replaceUnresponsiveProviderRuntimeHost() {
   }
 }
 
-async function stopProviderRuntimeHost() {
+async function stopProviderRuntimeHost({ terminal = false } = {}) {
+  const results = await Promise.allSettled([
+    stopBaseProviderRuntimeHost(),
+    terminal && providerHostPaths && process.platform === "linux"
+      ? stopRollingProviderHosts(providerHostPaths.runtimeDir, rootDir)
+      : undefined,
+  ]);
+  for (const result of results)
+    if (result.status === "rejected") throw result.reason;
+}
+
+async function stopBaseProviderRuntimeHost() {
   const host = providerRuntimeHostChild;
   if (host && host.exitCode === null && host.signalCode === null) {
     try {
@@ -1072,7 +1084,9 @@ async function shutdownWrapper(reason, exitCode = 0) {
     await stopManagedChild(serverChild, "backend", 7_000).catch((error) =>
       failures.push(error),
     );
-    await stopProviderRuntimeHost().catch((error) => failures.push(error));
+    await stopProviderRuntimeHost({ terminal: true }).catch((error) =>
+      failures.push(error),
+    );
     await stopManagedChild(clientChild, "Vite").catch((error) =>
       failures.push(error),
     );

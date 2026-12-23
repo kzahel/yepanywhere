@@ -77,6 +77,10 @@ describe("provider host routes", () => {
       available: true,
       protocolVersion: 3,
       runtimeCount: 1,
+      rollover: expect.objectContaining({
+        autoRollover: false,
+        maxConcurrentHosts: 2,
+      }),
     });
     await expect(inventory.json()).resolves.toEqual({
       runtimes: [
