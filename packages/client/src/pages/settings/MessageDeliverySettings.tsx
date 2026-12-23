@@ -32,6 +32,7 @@ import {
   type AttachmentUploadQuality,
   useAttachmentUploadQuality,
 } from "../../hooks/useAttachmentUploadQuality";
+import { useSteerPlacement } from "../../hooks/useSteerPlacement";
 import { useKeepMobileKeyboardOpenAfterDelivery } from "../../hooks/useKeepMobileKeyboardOpenAfterDelivery";
 import { useBackgroundSessionCreation } from "../../hooks/useBackgroundSessionCreation";
 import { useQuestionAsideSetting } from "../../hooks/useQuestionAsideSetting";
@@ -190,6 +191,7 @@ interface MessageDeliveryBaseline {
   topicShiftCompactAtPercent: number | undefined;
   projectQueueCtrlEnterEnabled: boolean;
   keepMobileKeyboardOpenAfterDelivery: boolean;
+  steersWhereReceived: boolean;
   questionAsidesEnabled: boolean;
   backgroundSessionCreation: boolean;
   attachmentQuality: AttachmentUploadQuality;
@@ -283,6 +285,7 @@ export function MessageDeliverySettings() {
     keepMobileKeyboardOpenAfterDelivery,
     setKeepMobileKeyboardOpenAfterDelivery,
   } = useKeepMobileKeyboardOpenAfterDelivery();
+  const { steersWhereReceived, setSteersWhereReceived } = useSteerPlacement();
   const { backgroundSessionCreation, setBackgroundSessionCreation } =
     useBackgroundSessionCreation();
   const { questionAsidesEnabled, setQuestionAsidesEnabled } =
@@ -393,6 +396,7 @@ export function MessageDeliverySettings() {
           settings.clientDefaults?.projectQueueCtrlEnterEnabled ??
           DEFAULT_PROJECT_QUEUE_CTRL_ENTER_ENABLED,
         keepMobileKeyboardOpenAfterDelivery,
+        steersWhereReceived,
         questionAsidesEnabled,
         backgroundSessionCreation,
         attachmentQuality,
@@ -402,6 +406,7 @@ export function MessageDeliverySettings() {
   }, [
     attachmentQuality,
     keepMobileKeyboardOpenAfterDelivery,
+    steersWhereReceived,
     questionAsidesEnabled,
     backgroundSessionCreation,
     settings,
@@ -585,6 +590,7 @@ export function MessageDeliverySettings() {
       shownProjectQueueCtrlEnter !== baseline.projectQueueCtrlEnterEnabled ||
       keepMobileKeyboardOpenAfterDelivery !==
         baseline.keepMobileKeyboardOpenAfterDelivery ||
+      steersWhereReceived !== baseline.steersWhereReceived ||
       questionAsidesEnabled !== baseline.questionAsidesEnabled ||
       backgroundSessionCreation !== baseline.backgroundSessionCreation ||
       attachmentQuality !== baseline.attachmentQuality ||
@@ -609,6 +615,7 @@ export function MessageDeliverySettings() {
     setKeepMobileKeyboardOpenAfterDelivery(
       snapshot.keepMobileKeyboardOpenAfterDelivery,
     );
+    setSteersWhereReceived(snapshot.steersWhereReceived);
     await updateSettings({
       ...(supportsProviderSteering
         ? { steeringModes: snapshot.steeringModes }
@@ -653,6 +660,7 @@ export function MessageDeliverySettings() {
     });
   }, [
     setAttachmentQuality,
+    setSteersWhereReceived,
     setKeepMobileKeyboardOpenAfterDelivery,
     setQuestionAsidesEnabled,
     setBackgroundSessionCreation,
@@ -881,6 +889,19 @@ export function MessageDeliverySettings() {
               });
             }}
             aria-label={t("messageDeliveryComposeAnchorsTitle")}
+          />
+        </SettingsItem>
+
+        <SettingsItem
+          as="label"
+          label={t("messageDeliverySteersWhereReceivedTitle")}
+          description={t("messageDeliverySteersWhereReceivedDescription")}
+          doc="topics/message-control-steer-queue-btw-later-interrupt.md#where-a-delivered-steer-is-shown"
+        >
+          <Switch
+            checked={steersWhereReceived}
+            onCheckedChange={setSteersWhereReceived}
+            aria-label={t("messageDeliverySteersWhereReceivedTitle")}
           />
         </SettingsItem>
 

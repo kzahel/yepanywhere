@@ -20,6 +20,7 @@ import {
   getCancellableUnconfirmedSteerTempId,
   getUserPromptDeliveryState,
 } from "../lib/deliveryState";
+import { getSteerTiming } from "../lib/steerPlacement";
 import { getDeliveredBySession } from "../lib/deliveredBySession";
 import { useQuoteableTextSource } from "../hooks/useQuoteableTextSource";
 import type { CommentAnchor } from "../lib/commentAnchors";
@@ -675,6 +676,7 @@ export const RenderItemComponent = memo(function RenderItemComponent({
             onForkAfterSummary={onForkAfterSummaryUserPrompt}
             forkAfterDisabled={forkAfterUserPromptDisabled}
             deliveryState={deliveryState}
+            steerTiming={getSteerTiming(item.sourceMessages)}
             deliveredBy={getDeliveredBySession(item.sourceMessages)}
           />
         );

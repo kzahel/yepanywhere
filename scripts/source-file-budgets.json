@@ -18,7 +18,7 @@
       "maxLines": 3771
     },
     "packages/client/src/components/MessageList.tsx": {
-      "maxLines": 5517,
+      "maxLines": 5506,
       "raise": {
         "from": 5702,
         "reason": "Removing the export-star renderSelectors barrel splits its one import into per-module imports from the owning sessionDetail concern modules. Maintainer-approved 2026-11-06."

@@ -30,7 +30,6 @@ import {
   type RefObject,
   startTransition,
   useCallback,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -56,6 +55,7 @@ import {
   subscribeConversationViewTurnLimit,
 } from "../hooks/useConversationView";
 import { useWiderConversationActivityPreviews } from "../hooks/useWiderConversationActivityPreviews";
+import { useRenderedTranscriptMessages } from "../hooks/useRenderedTranscriptMessages";
 import { useMessageListIsearch } from "../hooks/useMessageListIsearch";
 import { useSearchMatchHighlight } from "../hooks/useSearchMatchHighlight";
 import { useMessageListSelectionQuote } from "../hooks/useMessageListSelectionQuote";
@@ -1471,23 +1471,12 @@ export const MessageList = memo(function MessageList({
     inert,
     storedHistorySearchWindow,
   ]);
-  const transcriptSnapshot = useMemo(
-    () => ({
-      activeWindowTrimRevision,
-      firstMessageId,
-      messages,
-      olderMessagesCursor,
-    }),
-    [activeWindowTrimRevision, firstMessageId, messages, olderMessagesCursor],
-  );
-  const deferredTranscriptSnapshot = useDeferredValue(transcriptSnapshot);
-  const renderedTranscriptMessages =
-    deferredTranscriptSnapshot.activeWindowTrimRevision ===
-      activeWindowTrimRevision &&
-    deferredTranscriptSnapshot.firstMessageId === firstMessageId &&
-    deferredTranscriptSnapshot.olderMessagesCursor === olderMessagesCursor
-      ? deferredTranscriptSnapshot.messages
-      : messages;
+  const renderedTranscriptMessages = useRenderedTranscriptMessages({
+    activeWindowTrimRevision,
+    firstMessageId,
+    messages,
+    olderMessagesCursor,
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const loadOlderBoundaryRef = useRef<HTMLDivElement>(null);
   const automaticOlderLoadAttemptRef = useRef<string | null>(null);

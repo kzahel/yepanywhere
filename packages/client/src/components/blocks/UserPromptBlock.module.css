@@ -31,6 +31,47 @@
   cursor: pointer;
 }
 
+/*
+ * Shares the age pill's column and look (MessageAge.module.css), on a strip of
+ * its own so the bubble's action buttons never cover it, and nearer its own
+ * bubble than the next one.
+ */
+.steerTiming {
+  position: absolute;
+  inset-inline-end: -0.25rem;
+  inset-block-end: 0.625rem;
+  padding: 1px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  z-index: 3;
+  user-select: none;
+  cursor: pointer;
+}
+
+.steerTiming:hover,
+.steerTiming:focus-visible {
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--border-color);
+  outline: none;
+}
+
+.steerHadSeen {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-color);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .userPromptContainer {
   --user-prompt-action-size: 26px;
   --user-prompt-actions-space: calc(
@@ -42,9 +83,17 @@
   position: relative;
   min-height: calc(
     (var(--user-prompt-action-size) * var(--user-prompt-action-rows)) +
-    (var(--space-1) * (var(--user-prompt-action-rows) - 1))
+    (var(--space-1) * (var(--user-prompt-action-rows) - 1)) +
+    var(--user-prompt-steer-timing-height, 0px)
   );
   padding-inline-end: var(--user-prompt-actions-space);
+  padding-block-end: var(--user-prompt-steer-timing-space, 0px);
+}
+
+.userPromptSteerTimed {
+  /* The bubble's own bottom margin holds most of the pill's strip. */
+  --user-prompt-steer-timing-space: 0.5rem;
+  --user-prompt-steer-timing-height: 1.75rem;
 }
 
 .userPromptCorrectable {

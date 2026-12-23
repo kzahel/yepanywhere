@@ -56,8 +56,8 @@
     "reason": "Timeline marker, explored-group summary row and parent-details disclosure contain tool status and rich content; retain their transcript geometry."
   },
   "components/blocks/UserPromptBlock.tsx": {
-    "count": 1,
-    "reason": "Delivery marker is a transcript timestamp/status disclosure anchored to the bubble baseline, with muted inherited text and underline only on interaction."
+    "count": 2,
+    "reason": "Delivery marker is a transcript timestamp/status disclosure anchored to the bubble baseline, with muted inherited text and underline only on interaction; the steer timing pill matches the transcript age pill's geometry and column."
   },
   "components/renderers/blocks/ThinkingRenderer.tsx": {
     "count": 1,

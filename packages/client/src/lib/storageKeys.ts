@@ -82,6 +82,7 @@ export const UI_KEYS = {
   speechMessagePrefixMode: "yep-anywhere-speech-message-prefix-mode",
   speechMessageCustomPrefix: "yep-anywhere-speech-message-custom-prefix",
   speechMicDeviceId: "yep-anywhere-speech-mic-device-id",
+  steersWhereReceived: "yep-anywhere-steers-where-received",
   keepMobileKeyboardOpenAfterDelivery:
     "yep-anywhere-keep-mobile-keyboard-open-after-delivery",
   questionAsides: "yep-anywhere-question-asides",

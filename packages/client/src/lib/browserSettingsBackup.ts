@@ -95,6 +95,7 @@ export const BROWSER_SETTINGS_BACKUP_KEYS = [
   UI_KEYS.speechAsrAttributionMs,
   UI_KEYS.speechMessagePrefixMode,
   UI_KEYS.speechMessageCustomPrefix,
+  UI_KEYS.steersWhereReceived,
   UI_KEYS.keepMobileKeyboardOpenAfterDelivery,
   UI_KEYS.questionAsides,
   UI_KEYS.backgroundSessionCreation,

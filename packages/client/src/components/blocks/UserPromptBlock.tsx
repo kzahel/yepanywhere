@@ -14,6 +14,8 @@ import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
 import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
+import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
+import type { SteerTiming } from "../../lib/steerPlacement";
 import type { UserPromptDeliveryState } from "../../lib/deliveryState";
 import { type UploadedFileInfo, getFilename } from "../../lib/parseUserPrompt";
 import { parseTranscriptUserPrompt } from "../../lib/transcriptUserPrompt";
@@ -54,6 +56,8 @@ interface Props {
    * bubble. See lib/deliveryState.ts.
    */
   deliveryState?: UserPromptDeliveryState;
+  /** Set when the bubble is shown where the agent received it. */
+  steerTiming?: SteerTiming;
   /** Session that sent this turn, linked beneath the bubble. */
   deliveredBy?: DeliveredBySession;
 }
@@ -439,6 +443,60 @@ function DeliveryStateMarker({
   );
 }
 
+/** How long a moved steer waited, and what its sender was looking at. */
+function SteerTimingMarker({ timing }: { timing?: SteerTiming }) {
+  const { t } = useI18n();
+  const [showDetail, setShowDetail] = useState(false);
+  const markerRef = useRef<HTMLButtonElement>(null);
+  if (!timing) return null;
+  const sent = new Date(timing.sentAt);
+  const received = new Date(timing.receivedAt);
+  const delay = formatCommandDuration(
+    Math.max(0, Math.round((received.getTime() - sent.getTime()) / 1000)),
+  );
+  const title = t("userPromptSteerTimingTitle", { delay });
+  return (
+    <>
+      <ButtonBase
+        ref={markerRef}
+        className={styles.steerTiming}
+        data-steer-timing
+        title={title}
+        aria-label={title}
+        aria-expanded={showDetail}
+        onClick={() => setShowDetail((open) => !open)}
+        onBlur={() => setShowDetail(false)}
+      >
+        +{delay}
+      </ButtonBase>
+      <Popover
+        open={showDetail}
+        onClose={() => setShowDetail(false)}
+        anchorRef={markerRef}
+        placement="bottom-end"
+        role="status"
+        surface="card"
+        style={{ maxWidth: "min(340px, 85dvw)" }}
+      >
+        <div>
+          {t("userPromptSteerTimingDetail", {
+            sent: sent.toLocaleTimeString(),
+            received: received.toLocaleTimeString(),
+          })}
+        </div>
+        {timing.hadSeen && (
+          <>
+            <div>{t("userPromptSteerTimingHadSeen")}</div>
+            <blockquote className={styles.steerHadSeen}>
+              {timing.hadSeen}
+            </blockquote>
+          </>
+        )}
+      </Popover>
+    </>
+  );
+}
+
 function UserPromptText({
   messageId,
   projectPathLinks,
@@ -500,6 +558,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
   forkAfterDisabled,
   extraActions,
   deliveryState,
+  steerTiming,
   deliveredBy,
 }: Props) {
   const senderLink = deliveredBy && (
@@ -545,7 +604,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
     return (
       <div
         ref={actionPacking.containerRef}
-        className={styles.userPromptContainer}
+        className={`${styles.userPromptContainer} ${steerTiming ? styles.userPromptSteerTimed : ""}`}
         data-user-prompt-container
         style={actionPacking.style}
       >
@@ -585,6 +644,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         />
         <OpenedFilesMetadata files={openedFiles} />
         {senderLink}
+        <SteerTimingMarker timing={steerTiming} />
       </div>
     );
   }
@@ -618,7 +678,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
   return (
     <div
       ref={actionPacking.containerRef}
-      className={styles.userPromptContainer}
+      className={`${styles.userPromptContainer} ${steerTiming ? styles.userPromptSteerTimed : ""}`}
       data-user-prompt-container
       style={actionPacking.style}
     >
@@ -655,6 +715,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
       />
       <OpenedFilesMetadata files={openedFiles} />
       {senderLink}
+      <SteerTimingMarker timing={steerTiming} />
     </div>
   );
 });

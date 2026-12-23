@@ -231,6 +231,30 @@ Clarified intent (2026-06-10, from the originating request):
   disappears at delivery; per-chunk icons on the delivered turn are the
   intended extension, not yet implemented.
 
+### Where a delivered steer is shown
+
+A delivered steer is shown directly above the reply that could first answer it,
+by default (2026-12-23). **Settings → Message Delivery → Show Steers Where the
+Agent Received Them** (browser-local) turns this off, leaving each steer where
+it was sent. Several steers sent during one long command then sit together
+above their answer rather than scattered through the command's output.
+
+The server already sends the provider's own evidence on each Claude row:
+`queueDeliveredAfterId`, the last visible row before the agent took the message,
+and `queueDeliveredAt`. The client places by the first and falls back to the
+second when the loaded window lacks that row. No provider or protocol change is
+involved. Steers taken together keep their send order. An undelivered steer
+stays at its send position and moves once, when the agent takes it. Only the
+rendered order changes: stored order, ids and paging cursors do not.
+
+The send moment is kept on the bubble, not as a second row in the transcript. A
+pill in the transcript age pill's column, such as `+2m35s`, says how long the message waited; opening it shows both
+times and the end of the last reply visible when it was sent, for the reader who
+no longer remembers what the message referred to.
+
+Other providers' rows carry no such delivery evidence, so their steers keep
+their existing positions.
+
 Observed bug (2026-06-10, diagnosed and fixed): the reader's scroll was
 repeatedly pulled to the first merged send's compose context without the
 affordance being knowingly clicked. It was not a scroll-writer at all: the
