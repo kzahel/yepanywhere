@@ -229,34 +229,38 @@ describe("RenderModeProvider", () => {
     document.getSelection()?.removeAllRanges();
   });
 
-  it("copies rendered math as one semantic MathML branch", () => {
-    const { container } = render(
-      <RenderModeProvider>
-        <MathPane id="copy-math" sourceText={"alpha $x^2$ omega"} />
-      </RenderModeProvider>,
-    );
+  it.each(["$x^2$", String.raw`\(x^2\)`, String.raw`\[x^2\]`])(
+    "copies rendered math %s as its authored TeX",
+    (formula) => {
+      const { container } = render(
+        <RenderModeProvider>
+          <MathPane id="copy-math" sourceText={`alpha ${formula} omega`} />
+        </RenderModeProvider>,
+      );
 
-    const math = container.querySelector<HTMLElement>(".katex");
-    if (!math) {
-      throw new Error("Expected rendered KaTeX");
-    }
-    const range = document.createRange();
-    range.selectNodeContents(math);
-    document.getSelection()?.removeAllRanges();
-    document.getSelection()?.addRange(range);
-    const copied = new Map<string, string>();
+      const math = container.querySelector<HTMLElement>(".katex");
+      if (!math) {
+        throw new Error("Expected rendered KaTeX");
+      }
+      const range = document.createRange();
+      range.selectNodeContents(math);
+      document.getSelection()?.removeAllRanges();
+      document.getSelection()?.addRange(range);
+      const copied = new Map<string, string>();
 
-    fireEvent.copy(math, {
-      clipboardData: {
-        setData: (type: string, value: string) => copied.set(type, value),
-      },
-    });
+      fireEvent.copy(math, {
+        clipboardData: {
+          setData: (type: string, value: string) => copied.set(type, value),
+        },
+      });
 
-    const html = copied.get("text/html") ?? "";
-    expect(html).toContain("<math");
-    expect(html).not.toContain("aria-hidden");
-    document.getSelection()?.removeAllRanges();
-  });
+      const html = copied.get("text/html") ?? "";
+      expect(html).toContain(formula);
+      expect(html).not.toContain("<math");
+      expect(copied.get("text/plain")).toBe(formula);
+      document.getSelection()?.removeAllRanges();
+    },
+  );
 
   it("detects markdown tables in ANSI-colored unified diffs", () => {
     const sourceText = [
