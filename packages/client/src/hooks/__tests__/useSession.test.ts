@@ -1421,7 +1421,10 @@ describe("useSession completion reconciliation", () => {
         const reads = [none, resumed].map(
           (ownership) => [ownership, nextInstant()] as const,
         );
-        if (together) act(() => order.forEach((i) => answer(...reads[i]!)));
+        if (together)
+          act(() => {
+            for (const i of order) answer(...reads[i]!);
+          });
         else for (const i of order) act(() => answer(...reads[i]!));
         expect(result.current.status).toEqual(resumed);
         expect(sessionStreamSessionId).toBe("sess-1");
