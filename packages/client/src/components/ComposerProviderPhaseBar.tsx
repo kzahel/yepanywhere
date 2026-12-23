@@ -1,4 +1,5 @@
 import type {
+  ProviderChildSessionSummary,
   ProviderWorkItem,
   SessionLivenessSnapshot,
 } from "@yep-anywhere/shared";
@@ -31,6 +32,8 @@ export interface ComposerProviderPhaseBarProps {
   hidden: boolean;
   ownsProcess: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
+  /** Native subagents listed in the rail below, which this bar leaves out. */
+  listedChildren?: readonly ProviderChildSessionSummary[];
 }
 
 /**
@@ -44,6 +47,7 @@ export function ComposerProviderPhaseBar({
   hidden,
   ownsProcess,
   sessionLiveness,
+  listedChildren,
 }: ComposerProviderPhaseBarProps) {
   const providerPhase = useMemo(
     () =>
@@ -54,11 +58,13 @@ export function ComposerProviderPhaseBar({
             ownsProcess,
             canStopOwnedProcess,
             items: activityRenderItems,
+            listedChildren,
           }),
     [
       activityRenderItems,
       canStopOwnedProcess,
       hidden,
+      listedChildren,
       ownsProcess,
       sessionLiveness,
     ],

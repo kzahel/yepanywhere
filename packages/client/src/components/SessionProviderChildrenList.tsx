@@ -3,8 +3,10 @@ import {
   providerChildSessionHref,
   providerChildTitle,
 } from "../lib/providerChildSessions";
+import type { ProviderChildDisplayStatus } from "../lib/providerChildStatus";
 import type { ProviderChildSessionSummary } from "../types";
 import { ProviderChildNavTarget } from "./ProviderChildNavTarget";
+import { ProviderChildStatusBadge } from "./ProviderChildStatus";
 import styles from "./SessionListItem.module.css";
 import { ButtonBase } from "./ui/Button";
 
@@ -53,6 +55,7 @@ interface ProviderChildrenCardListProps {
   projectId: string;
   sessionId: string;
   providerChildren: readonly ProviderChildSessionSummary[];
+  childStatuses: ReadonlyMap<string, ProviderChildDisplayStatus>;
   label: string;
   /** When selection mode is active, clicking a child chip toggles the parent card. */
   onSelectCard?: (shiftKey: boolean) => void;
@@ -63,6 +66,7 @@ export function SessionProviderChildrenCards({
   projectId,
   sessionId,
   providerChildren,
+  childStatuses,
   label,
   onSelectCard,
 }: ProviderChildrenCardListProps) {
@@ -76,63 +80,56 @@ export function SessionProviderChildrenCards({
       role="list"
       aria-label={label}
     >
-      {providerChildren.map((child) => (
-        <span key={child.id} role="listitem">
-          {onSelectCard ? (
+      {providerChildren.map((child) => {
+        const title = providerChildTitle(child, t("providerChildFallback"));
+        const content = (
+          <>
+            <span aria-hidden>↳</span>
             <span
-              className={styles.sessionListItemProviderChild}
-              data-session-list-item__provider-child
+              className={styles.sessionListItemProviderChildTitle}
+              data-session-list-item__provider-child-title
             >
-              <span aria-hidden>↳</span>
-              <span
-                className={styles.sessionListItemProviderChildTitle}
-                data-session-list-item__provider-child-title
-              >
-                {providerChildTitle(child, t("providerChildFallback"))}
-              </span>
-              {child.agentType &&
-                child.agentType !==
-                  providerChildTitle(child, t("providerChildFallback")) && (
-                  <span
-                    className={styles.sessionListItemProviderChildType}
-                    data-session-list-item__provider-child-type
-                  >
-                    {child.agentType}
-                  </span>
-                )}
+              {title}
             </span>
-          ) : (
-            <ProviderChildNavTarget
-              className={`${styles.sessionListItemProviderChild} ${styles.providerChildLink}`}
-              data-session-list-item__provider-child
-              href={providerChildSessionHref(
-                basePath,
-                projectId,
-                sessionId,
-                child.id,
-              )}
-            >
-              <span aria-hidden>↳</span>
+            {child.agentType && child.agentType !== title && (
               <span
-                className={styles.sessionListItemProviderChildTitle}
-                data-session-list-item__provider-child-title
+                className={styles.sessionListItemProviderChildType}
+                data-session-list-item__provider-child-type
               >
-                {providerChildTitle(child, t("providerChildFallback"))}
+                {child.agentType}
               </span>
-              {child.agentType &&
-                child.agentType !==
-                  providerChildTitle(child, t("providerChildFallback")) && (
-                  <span
-                    className={styles.sessionListItemProviderChildType}
-                    data-session-list-item__provider-child-type
-                  >
-                    {child.agentType}
-                  </span>
+            )}
+            <ProviderChildStatusBadge
+              status={childStatuses.get(child.id) ?? "finished"}
+            />
+          </>
+        );
+        return (
+          <span key={child.id} role="listitem">
+            {onSelectCard ? (
+              <span
+                className={styles.sessionListItemProviderChild}
+                data-session-list-item__provider-child
+              >
+                {content}
+              </span>
+            ) : (
+              <ProviderChildNavTarget
+                className={`${styles.sessionListItemProviderChild} ${styles.providerChildLink}`}
+                data-session-list-item__provider-child
+                href={providerChildSessionHref(
+                  basePath,
+                  projectId,
+                  sessionId,
+                  child.id,
                 )}
-            </ProviderChildNavTarget>
-          )}
-        </span>
-      ))}
+              >
+                {content}
+              </ProviderChildNavTarget>
+            )}
+          </span>
+        );
+      })}
     </span>
   );
 }

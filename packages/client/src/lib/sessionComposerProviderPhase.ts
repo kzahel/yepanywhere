@@ -1,5 +1,6 @@
 import {
   normalizeProviderWorkItems,
+  type ProviderChildSessionSummary,
   type ProviderWorkItem,
   type SessionLivenessSnapshot,
   type SessionProviderPhase,
@@ -20,6 +21,32 @@ export interface ComposerProviderPhaseInput {
   ownsProcess: boolean;
   canStopOwnedProcess: boolean;
   items: readonly RenderItem[];
+  /** Native subagents the rail below the bar lists. */
+  listedChildren?: readonly ListedChild[];
+}
+
+type ListedChild = Pick<ProviderChildSessionSummary, "id" | "toolUseId">;
+
+/**
+ * Work the subagents rail does not already show. A listed child stays out
+ * after its end is reported too: the report precedes its work item's removal,
+ * and the bar would appear for that moment. A Codex `wait_agent` call names no
+ * child, so it counts as the listed children's while there are any.
+ */
+function unlistedWork(
+  work: ProviderWorkItem[],
+  listedChildren: readonly ListedChild[],
+): ProviderWorkItem[] {
+  if (!listedChildren.length) return work;
+  const listed = new Set<string>();
+  for (const { id, toolUseId } of listedChildren) {
+    listed.add(id);
+    if (toolUseId) listed.add(toolUseId);
+  }
+  return work.filter(
+    ({ id, providerType }) =>
+      !listed.has(id) && !/(^|\.)wait_agent$/.test(providerType ?? ""),
+  );
 }
 
 /** Source tag for work inferred from the transcript, not reported by YA. */
@@ -113,16 +140,25 @@ export function deriveComposerProviderPhase({
   ownsProcess,
   canStopOwnedProcess,
   items,
+  listedChildren = [],
 }: ComposerProviderPhaseInput): ComposerProviderPhase | null {
   if (!ownsProcess) return null;
   const retention = liveness?.providerRetention;
   const waits = retention?.foregroundWaits ?? [];
   const background = retention?.backgroundWork ?? [];
   if (liveness?.state === "in-turn") {
-    if (waits.length) return phaseWithWork("waiting", waits);
-    if (background.length) return phaseWithWork("background", background);
+    const otherWaits = unlistedWork(waits, listedChildren);
+    if (otherWaits.length) return phaseWithWork("waiting", otherWaits);
+    const otherBackground = unlistedWork(background, listedChildren);
+    if (otherBackground.length)
+      return phaseWithWork("background", otherBackground);
+    // Everything reported is in the rail; do not guess at more.
+    if (waits.length || background.length) return null;
   } else if (liveness?.state === "idle" && retention?.retained) {
-    return phaseWithWork("background", background);
+    const otherBackground = unlistedWork(background, listedChildren);
+    return background.length && !otherBackground.length
+      ? null
+      : phaseWithWork("background", otherBackground);
   }
   if (
     !canStopOwnedProcess ||
@@ -131,9 +167,9 @@ export function deriveComposerProviderPhase({
   ) {
     return null;
   }
-  const pending = pendingToolWork(
-    items,
-    parseTimestampMs(liveness?.lastStateChangeAt),
+  const pending = unlistedWork(
+    pendingToolWork(items, parseTimestampMs(liveness?.lastStateChangeAt)),
+    listedChildren,
   );
   return pending.length ? phaseWithWork("waiting", pending) : null;
 }

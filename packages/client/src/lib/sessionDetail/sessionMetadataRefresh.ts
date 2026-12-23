@@ -18,7 +18,9 @@ function sameProviderChildren(
           child.agentType === next.agentType &&
           child.toolUseId === next.toolUseId &&
           child.spawnDepth === next.spawnDepth &&
-          child.updatedAt === next.updatedAt
+          child.updatedAt === next.updatedAt &&
+          child.status === next.status &&
+          child.settled === next.settled
         );
       }))
   );

@@ -9,12 +9,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSubagent } from "../../hooks/useSessionSubagents";
 import { I18nProvider } from "../../i18n";
+import { groupSessionSubagents } from "../../lib/sessionSubagentGroups";
 import { ComposerSubagentsBar } from "../ComposerSubagentsBar";
-
-const useSubagents = vi.hoisted(() => vi.fn());
-vi.mock("../../hooks/useSessionSubagents", () => ({
-  useSessionSubagents: useSubagents,
-}));
 
 const v0: SessionSubagent = {
   id: "worker",
@@ -28,7 +24,7 @@ const v0: SessionSubagent = {
   updatedAt: "2026-12-18T12:00:00Z",
 };
 
-const native: SessionSubagent = {
+const native: Extract<SessionSubagent, { kind: "provider_child" }> = {
   id: "worker",
   kind: "provider_child",
   href: "/projects/main/sessions/parent/agents/worker",
@@ -37,33 +33,17 @@ const native: SessionSubagent = {
   status: "finished",
 };
 
-function setRows(active: SessionSubagent[], inactive: SessionSubagent[]) {
-  useSubagents.mockReturnValue({
-    active,
-    inactive,
-    approvalCount: active.filter((row) => row.pendingInputType).length,
-    unreadInactiveCount: inactive.filter((row) => row.unread).length,
-  });
-}
-
-function renderRail(hidden = false) {
+function renderRail(...rows: SessionSubagent[]) {
   return render(
     <MemoryRouter basename="/app" initialEntries={["/app/"]}>
       <I18nProvider>
-        <ComposerSubagentsBar
-          hidden={hidden}
-          sessionId="parent"
-          projectId="main"
-          basePath=""
-          processState="in-turn"
-        />
+        <ComposerSubagentsBar groups={groupSessionSubagents(rows)} />
       </I18nProvider>
     </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
-  setRows([], []);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T12:01:00Z"));
 });
@@ -73,18 +53,49 @@ afterEach(() => {
 });
 
 describe("ComposerSubagentsBar", () => {
-  it("has no chrome when empty or when the composer owns a pending request", () => {
-    const empty = renderRail();
-    expect(screen.queryByRole("button")).toBeNull();
-    empty.unmount();
-    setRows([v0], [native]);
-    renderRail(true);
+  it("has no chrome when empty", () => {
+    renderRail();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("counts mixed states and names each one in words", () => {
+    const child = (
+      id: string,
+      status: (typeof native)["status"],
+    ): SessionSubagent => ({ ...native, id, title: `Child ${id}`, status });
+    renderRail(
+      child("a", "running"),
+      child("b", "failed"),
+      child("c", "completed"),
+      child("d", "finished"),
+      child("e", "interrupted"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Subagents 1 active · 1 failed · 1 interrupted · 2 finished",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "1 failed · 1 interrupted · 2 finished",
+      }),
+    );
+    for (const [id, label] of [
+      ["a", "Running"],
+      ["b", "Failed"],
+      ["c", "Completed"],
+      ["d", "Finished"],
+      ["e", "Interrupted"],
+    ])
+      expect(
+        screen.getByRole("link", {
+          name: new RegExp(`^Child ${id} ?${label}`),
+        }),
+      ).toBeTruthy();
+  });
+
   it("summarizes a single active worker with provider, title and age", () => {
-    setRows([v0], []);
-    renderRail();
+    renderRail(v0);
     const summary = screen.getByRole("button", {
       name: /Subagent Codex · Review cache race · 1m/,
     });
@@ -97,22 +108,15 @@ describe("ComposerSubagentsBar", () => {
   });
 
   it("discloses finished work inline with independent in-tab and new-tab links", () => {
-    setRows(
-      [{ ...v0, pendingInputType: "user-question" }],
-      [
-        native,
-        {
-          ...v0,
-          id: "old",
-          title: "Archive notes",
-          status: "finished",
-          unread: true,
-        },
-      ],
-    );
-    renderRail();
+    renderRail({ ...v0, pendingInputType: "user-question" }, native, {
+      ...v0,
+      id: "old",
+      title: "Archive notes",
+      status: "finished",
+      unread: true,
+    });
     const summary = screen.getByRole("button", {
-      name: /Subagents 1 active · 2 done 1 approval/,
+      name: /Subagents 1 active · 2 finished 1 approval/,
     });
     fireEvent.click(summary);
     const details = within(screen.getByRole("region"));
@@ -143,8 +147,7 @@ describe("ComposerSubagentsBar", () => {
   });
 
   it("shows finished rows directly when no work is active", () => {
-    setRows([], [native, { ...v0, status: "finished", unread: true }]);
-    renderRail();
+    renderRail(native, { ...v0, status: "finished", unread: true });
     fireEvent.click(
       screen.getByRole("button", { name: /Subagents 2 finished · 1 unread/ }),
     );

@@ -50,6 +50,7 @@ export function sessionCollectionRecordToGlobalSessionItem(
     asyncQuestions: record.asyncQuestions,
     nonHumanUserTurn: record.nonHumanUserTurn,
     providerChildren: record.providerChildren,
+    providerChildrenObservedAt: record.providerChildrenObservedAt,
   };
 }
 

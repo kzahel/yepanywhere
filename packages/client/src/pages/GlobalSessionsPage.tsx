@@ -64,7 +64,7 @@ import styles from "../components/session-search/SessionSearch.module.css";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
 import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useProjectQueues } from "../hooks/useProjectQueues";
-import { useProcesses } from "../hooks/useProcesses";
+import { useListedProviderChildren } from "../hooks/useListedProviderChildren";
 import { useProviders } from "../hooks/useProviders";
 import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
@@ -202,16 +202,7 @@ function SessionSearchPage() {
   const { status: publicShareStatus } = usePublicShareStatus({
     poll: settings?.publicSharesEnabled ?? false,
   });
-  const { processes, terminatedProcesses } = useProcesses();
-  const children = useMemo(
-    () =>
-      new Map(
-        [...processes, ...terminatedProcesses]
-          .filter((p) => p.providerChildren?.length)
-          .map((p) => [p.sessionId, p.providerChildren]),
-      ),
-    [processes, terminatedProcesses],
-  );
+  const listedChildren = useListedProviderChildren();
   const query = params.get("q") ?? "";
   const [intersection, setIntersection] = useState(
     remembered?.intersection ?? true,
@@ -1004,9 +995,7 @@ function SessionSearchPage() {
                 model={session.model}
                 parentSessionId={session.parentSessionId}
                 parentSessionKind={session.parentSessionKind}
-                providerChildren={
-                  children.get(session.id) ?? session.providerChildren
-                }
+                {...listedChildren(session)}
                 executor={session.executor}
                 isStarred={session.isStarred}
                 isArchived={session.isArchived}

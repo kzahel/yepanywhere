@@ -50,6 +50,24 @@ export function canApplyObservedField<T>(
   return nextValue !== undefined && (isFresh || currentValue === undefined);
 }
 
+/** Children keep their own freshness, for comparison with the process list. */
+export function observedProviderChildren(
+  record: Pick<
+    SessionCollectionRecord,
+    "providerChildren" | "providerChildrenObservedAt"
+  >,
+  providerChildren: SessionCollectionRecord["providerChildren"],
+  { observedAt }: SessionCollectionObservation,
+): Pick<
+  SessionCollectionRecord,
+  "providerChildren" | "providerChildrenObservedAt"
+> {
+  return providerChildren !== undefined &&
+    observedAt >= (record.providerChildrenObservedAt ?? NO_OBSERVATION)
+    ? { providerChildren, providerChildrenObservedAt: observedAt }
+    : {};
+}
+
 /**
  * Sources that send every stored custom title, so a row omitting one reports a
  * clear. `session-created` is built from transcript and process facts, without

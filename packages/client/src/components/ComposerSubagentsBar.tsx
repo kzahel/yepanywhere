@@ -1,34 +1,33 @@
 import { memo, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
 import { useMinuteNow } from "../hooks/useRelativeNow";
-import {
-  type SessionSubagent,
-  type SessionSubagentsOptions,
-  useSessionSubagents,
-} from "../hooks/useSessionSubagents";
+import type { SessionSubagent } from "../hooks/useSessionSubagents";
 import { useI18n } from "../i18n";
 import { formatBriefAge } from "../lib/sessionAge";
+import {
+  type SessionSubagentGroups,
+  settledSubagentCounts,
+  type SubagentCount,
+  subagentHeaderCounts,
+} from "../lib/sessionSubagentGroups";
 import { getProvider } from "../providers/registry";
 import styles from "./ComposerSubagentsBar.module.css";
 import { ProviderBadge } from "./ProviderBadge";
+import { PROVIDER_CHILD_STATUS_LABELS } from "./ProviderChildStatus";
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
 import { ButtonBase } from "./ui/Button";
 
+/** The session's subagents above the composer, collapsed to one row. */
 export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
-  hidden,
-  ...options
-}: SessionSubagentsOptions & { hidden: boolean }) {
-  if (hidden) return null;
-  return <SessionSubagentsRail key={options.sessionId} {...options} />;
+  groups,
+}: {
+  groups: SessionSubagentGroups;
+}) {
+  if (!groups.active.length && !groups.inactive.length) return null;
+  return <SubagentsDisclosure groups={groups} />;
 });
-
-function SessionSubagentsRail(options: SessionSubagentsOptions) {
-  const subagents = useSessionSubagents(options);
-  if (!subagents.active.length && !subagents.inactive.length) return null;
-  return <SubagentsDisclosure {...subagents} />;
-}
 
 function Chevron({ expanded }: { expanded: boolean }) {
   return (
@@ -50,12 +49,8 @@ function Chevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-function SubagentsDisclosure({
-  active,
-  inactive,
-  approvalCount,
-  unreadInactiveCount,
-}: ReturnType<typeof useSessionSubagents>) {
+function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
+  const { active, inactive, approvalCount, unreadInactiveCount } = groups;
   const { t } = useI18n();
   useMinuteNow();
   const [expanded, setExpanded] = useState(false);
@@ -68,12 +63,9 @@ function SubagentsDisclosure({
   const title = single?.title ?? t("composerSubagent");
   const label =
     running && total === 1 ? t("composerSubagent") : t("composerSubagents");
-  const finishedLabel = t("composerSubagentsFinished", {
-    count: inactive.length,
-  });
-  const unreadLabel = t("composerSubagentsUnread", {
-    count: unreadInactiveCount,
-  });
+  const countText = (counts: readonly SubagentCount[]) =>
+    counts.map(({ key, count }) => t(key, { count })).join(" · ");
+  const settledLabel = countText(settledSubagentCounts(groups));
   return (
     <div className={styles.bar}>
       <ButtonBase
@@ -111,19 +103,7 @@ function SubagentsDisclosure({
             </>
           ) : (
             <span className={styles.truncate}>
-              {running
-                ? inactive.length
-                  ? t("composerSubagentsActiveDone", {
-                      active: active.length,
-                      done: inactive.length,
-                    })
-                  : t("composerSubagentsActive", { count: active.length })
-                : unreadInactiveCount
-                  ? t("composerSubagentsFinishedUnread", {
-                      finished: finishedLabel,
-                      unread: unreadLabel,
-                    })
-                  : finishedLabel}
+              {countText(subagentHeaderCounts(groups))}
             </span>
           )}
         </Badge>
@@ -163,10 +143,12 @@ function SubagentsDisclosure({
                     <Chevron expanded={showFinished} />
                     {unreadInactiveCount
                       ? t("composerSubagentsFinishedDisclosure", {
-                          finished: finishedLabel,
-                          unread: unreadLabel,
+                          finished: settledLabel,
+                          unread: t("composerSubagentsUnread", {
+                            count: unreadInactiveCount,
+                          }),
                         })
-                      : finishedLabel}
+                      : settledLabel}
                   </ButtonBase>
                   <div
                     id={finishedId}
@@ -212,8 +194,14 @@ const STATUS_LABELS = {
   "waiting-input": "composerSubagentApproval",
   waiting: "sessionProviderPhaseWaiting",
   background: "sessionProviderPhaseBackground",
-  finished: "composerSubagentFinished",
+  ...PROVIDER_CHILD_STATUS_LABELS,
 } as const;
+
+const isSettled = ({ status }: SessionSubagent) =>
+  status === "completed" ||
+  status === "failed" ||
+  status === "interrupted" ||
+  status === "finished";
 
 function SubagentRow({ row }: { row: SessionSubagent }) {
   const { t } = useI18n();
@@ -233,7 +221,7 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
         <span className={styles.rowMark} aria-hidden="true">
           {row.pendingInputType ? (
             <span className={styles.attentionDot} />
-          ) : row.status === "finished" ? (
+          ) : isSettled(row) ? (
             <span
               className={
                 row.unread
@@ -243,7 +231,11 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
             />
           ) : (
             <SessionProviderPhaseMark
-              phase={row.status === "generating" ? "generating" : "waiting"}
+              phase={
+                row.status === "generating" || row.status === "running"
+                  ? "generating"
+                  : "waiting"
+              }
             />
           )}
         </span>
@@ -258,7 +250,9 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
             className={
               row.pendingInputType
                 ? `${styles.status} ${styles.attention}`
-                : styles.status
+                : row.status === "failed"
+                  ? `${styles.status} ${styles.failed}`
+                  : styles.status
             }
           >
             {status}

@@ -8,11 +8,6 @@
   position: relative;
 }
 
-.rails:not(:empty) {
-  /* Clear the collapse handle once when either rail is visible. */
-  margin-bottom: var(--space-3);
-}
-
 .session-creation-recovery,
 .hardware-key-notice {
   margin-bottom: 0.75rem;

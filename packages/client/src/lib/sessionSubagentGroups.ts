@@ -1,0 +1,105 @@
+import type { SessionSubagent } from "../hooks/useSessionSubagents";
+
+/** The composer rail's rows, split and counted for its header. */
+export interface SessionSubagentGroups {
+  active: SessionSubagent[];
+  inactive: SessionSubagent[];
+  approvalCount: number;
+  unreadInactiveCount: number;
+  failedCount: number;
+  interruptedCount: number;
+  /** Ended rows that neither failed nor were interrupted. */
+  finishedCount: number;
+}
+
+function timestamp(value: string | undefined): number {
+  return (value && Date.parse(value)) || 0;
+}
+
+const laterFirst = (a: SessionSubagent, b: SessionSubagent) =>
+  timestamp(b.updatedAt) - timestamp(a.updatedAt);
+
+/** Every row is counted once: active, failed, interrupted or finished. */
+export function groupSessionSubagents(
+  rows: readonly SessionSubagent[],
+): SessionSubagentGroups {
+  const groups: SessionSubagentGroups = {
+    active: [],
+    inactive: [],
+    approvalCount: 0,
+    unreadInactiveCount: 0,
+    failedCount: 0,
+    interruptedCount: 0,
+    finishedCount: 0,
+  };
+  for (const row of rows) {
+    if (row.pendingInputType) groups.approvalCount++;
+    switch (row.pendingInputType ? "waiting-input" : row.status) {
+      case "failed":
+        groups.failedCount++;
+        break;
+      case "interrupted":
+        groups.interruptedCount++;
+        break;
+      case "completed":
+      case "finished":
+        groups.finishedCount++;
+        break;
+      default:
+        groups.active.push(row);
+        continue;
+    }
+    groups.inactive.push(row);
+    if (row.unread) groups.unreadInactiveCount++;
+  }
+  groups.active.sort(
+    (a, b) =>
+      Number(Boolean(b.pendingInputType)) -
+        Number(Boolean(a.pendingInputType)) || laterFirst(a, b),
+  );
+  groups.inactive.sort(
+    (a, b) =>
+      Number(Boolean(b.unread)) - Number(Boolean(a.unread)) || laterFirst(a, b),
+  );
+  return groups;
+}
+
+export interface SubagentCount {
+  key:
+    | "composerSubagentsActive"
+    | "composerSubagentsFailed"
+    | "composerSubagentsInterrupted"
+    | "composerSubagentsFinished"
+    | "composerSubagentsUnread";
+  count: number;
+}
+
+/** The ended rows in words: failures first, then the rest. */
+export function settledSubagentCounts(
+  groups: SessionSubagentGroups,
+): SubagentCount[] {
+  const counts: SubagentCount[] = [
+    { key: "composerSubagentsFailed", count: groups.failedCount },
+    { key: "composerSubagentsInterrupted", count: groups.interruptedCount },
+    { key: "composerSubagentsFinished", count: groups.finishedCount },
+  ];
+  return counts.filter(({ count }) => count > 0);
+}
+
+/** The collapsed header; unread shows there only once nothing is active. */
+export function subagentHeaderCounts(
+  groups: SessionSubagentGroups,
+): SubagentCount[] {
+  const settled = settledSubagentCounts(groups);
+  if (groups.active.length)
+    return [
+      { key: "composerSubagentsActive", count: groups.active.length },
+      ...settled,
+    ];
+  return groups.unreadInactiveCount
+    ? [
+        ...settled,
+        { key: "composerSubagentsUnread", count: groups.unreadInactiveCount },
+      ]
+    : settled;
+}

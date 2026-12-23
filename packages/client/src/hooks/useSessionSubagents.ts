@@ -3,6 +3,7 @@ import type {
   PendingInputType,
   ProviderChildSessionSummary,
   ProviderName,
+  SessionLivenessSnapshot,
   SessionProviderPhase,
   SessionRelationshipPage,
 } from "@yep-anywhere/shared";
@@ -16,11 +17,20 @@ import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
 import {
   firstDefinedProviderChildren,
-  providerChildActivityDeadline,
   providerChildSessionHref,
 } from "../lib/providerChildSessions";
+import {
+  liveProviderChildEvidence,
+  liveProviderChildren,
+} from "../lib/liveProviderChildren";
+import {
+  type ProviderChildDisplayStatus,
+  providerChildTurn,
+} from "../lib/providerChildStatus";
+import { groupSessionSubagents } from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
+import { useProviderChildStatuses } from "./useProviderChildStatuses";
 import {
   useCanReadSessionRelationships,
   useSessionRelationships,
@@ -32,9 +42,12 @@ export interface SessionSubagentsOptions {
   basePath: string;
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
+  /** This server owns the session's live provider process. */
+  ownsProcess: boolean;
+  sessionLiveness: SessionLivenessSnapshot | null | undefined;
 }
 
-type SubagentStatus =
+type CreatedSessionStatus =
   | "generating"
   | "waiting"
   | "waiting-input"
@@ -46,13 +59,13 @@ interface SubagentDetails {
   href: string;
   title?: string;
   updatedAt?: string;
-  status: SubagentStatus;
 }
 
 export type SessionSubagent = SubagentDetails &
   (
     | {
         kind: "created_session";
+        status: CreatedSessionStatus;
         provider?: ProviderName;
         model?: string;
         pendingInputType?: PendingInputType;
@@ -60,6 +73,7 @@ export type SessionSubagent = SubagentDetails &
       }
     | {
         kind: "provider_child";
+        status: ProviderChildDisplayStatus;
         agentType?: string;
         pendingInputType?: undefined;
         unread?: undefined;
@@ -157,7 +171,7 @@ function createdSubagent(
   const retention = liveness?.providerRetention;
   const useLivePhase =
     livePhase !== undefined && livePhase.observedAt >= (processObservedAt ?? 0);
-  let status: SubagentStatus = "finished";
+  let status: CreatedSessionStatus = "finished";
   if (owned) {
     if (pendingInputType) {
       status = "waiting-input";
@@ -207,19 +221,56 @@ function createdSubagent(
   };
 }
 
+/** The session's native children under what its live process reports. */
+function useLiveProviderChildren(
+  children: ProviderChildSessionSummary[],
+  { ownsProcess, sessionLiveness }: SessionSubagentsOptions,
+): ProviderChildSessionSummary[] {
+  const evidence = liveProviderChildEvidence(sessionLiveness, ownsProcess);
+  const [hadEvidence, setHadEvidence] = useState(false);
+  if (evidence && !hadEvidence) setHadEvidence(true);
+  const current = liveProviderChildren(
+    children,
+    evidence,
+    hadEvidence && !evidence,
+  );
+  // Liveness repeats every few seconds; equal children keep their identity.
+  const [stable, setStable] = useState(current);
+  if (stable === current || normalizedJsonEqual(stable, current)) return stable;
+  setStable(current);
+  return current;
+}
+
+/**
+ * Rows for the native children, and whether the rail must wait to name them.
+ * The session read says who owns the process but not whether it is in a turn,
+ * so until the stream or the process list does, a recently active child that
+ * nothing reports on could be running or finished.
+ */
 function useNativeSubagents(
   children: readonly ProviderChildSessionSummary[],
-  { basePath, projectId, sessionId, processState }: SessionSubagentsOptions,
-): SessionSubagent[] {
-  const [lastExpiry, setLastExpiry] = useState(0);
-  const { rows, nextExpiry } = useMemo(() => {
-    const now = Math.max(lastExpiry, Date.now());
-    let nextExpiry = Infinity;
-    const rows: SessionSubagent[] = children.map((child) => {
-      const expiry = providerChildActivityDeadline(child);
-      const active = processState === "in-turn" && now < expiry;
-      if (active) nextExpiry = Math.min(nextExpiry, expiry);
-      return {
+  listedActivity: AgentActivity | undefined,
+  options: SessionSubagentsOptions,
+): { rows: SessionSubagent[]; undecided: boolean } {
+  const { basePath, projectId, sessionId, processState, sessionLiveness } =
+    options;
+  const activity =
+    options.ownsProcess && !sessionLiveness && processState === "idle"
+      ? listedActivity
+      : processState;
+  const turnKnown = activity !== undefined;
+  const statuses = useProviderChildStatuses(
+    children,
+    turnKnown ? providerChildTurn(activity, sessionLiveness) : { inTurn: true },
+  );
+  const undecided =
+    !turnKnown &&
+    children.some(
+      ({ id, status }) => !status && statuses.get(id) === "running",
+    );
+  const rows = useMemo<SessionSubagent[]>(
+    () =>
+      children.map((child) => ({
         kind: "provider_child",
         id: child.id,
         href: providerChildSessionHref(
@@ -231,22 +282,11 @@ function useNativeSubagents(
         title: child.title || child.agentType,
         agentType: child.agentType,
         updatedAt: child.updatedAt,
-        status: active ? "generating" : "finished",
-      };
-    });
-    return { rows, nextExpiry };
-  }, [basePath, children, lastExpiry, processState, projectId, sessionId]);
-
-  useEffect(() => {
-    if (!Number.isFinite(nextExpiry) || nextExpiry <= lastExpiry) return;
-    const timer = setTimeout(
-      () => setLastExpiry(Date.now()),
-      Math.min(Math.max(1, nextExpiry - Date.now()), 2_147_483_647),
-    );
-    return () => clearTimeout(timer);
-  }, [nextExpiry, lastExpiry]);
-
-  return rows;
+        status: statuses.get(child.id) ?? "finished",
+      })),
+    [basePath, children, projectId, sessionId, statuses],
+  );
+  return { rows, undecided };
 }
 
 export function useSessionSubagents(options: SessionSubagentsOptions) {
@@ -334,6 +374,11 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       }
       return {
         created,
+        // Undefined until the process list has loaded.
+        listedActivity:
+          observedAt === undefined
+            ? undefined
+            : (processes.get(sessionId)?.state ?? ("idle" as const)),
         native: firstDefinedProviderChildren(
           processes.get(sessionId)?.providerChildren,
           providerChildrenFromSession,
@@ -349,35 +394,23 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       providerChildrenFromSession,
     ],
   );
-  const { created, native } = useSelectedProcesses(select, normalizedJsonEqual);
-  const nativeRows = useNativeSubagents(native, options);
-
-  return useMemo(() => {
-    const active: SessionSubagent[] = [];
-    const inactive: SessionSubagent[] = [];
-    let approvalCount = 0;
-    let unreadInactiveCount = 0;
-    for (const row of [...created, ...nativeRows]) {
-      if (row.pendingInputType || row.status !== "finished") {
-        active.push(row);
-        if (row.pendingInputType) approvalCount++;
-      } else {
-        inactive.push(row);
-        if (row.unread) unreadInactiveCount++;
-      }
-    }
-    const laterFirst = (a: SessionSubagent, b: SessionSubagent) =>
-      timestamp(b.updatedAt) - timestamp(a.updatedAt);
-    active.sort(
-      (a, b) =>
-        Number(Boolean(b.pendingInputType)) -
-          Number(Boolean(a.pendingInputType)) || laterFirst(a, b),
-    );
-    inactive.sort(
-      (a, b) =>
-        Number(Boolean(b.unread)) - Number(Boolean(a.unread)) ||
-        laterFirst(a, b),
-    );
-    return { active, inactive, approvalCount, unreadInactiveCount };
-  }, [created, nativeRows]);
+  const { created, listedActivity, native } = useSelectedProcesses(
+    select,
+    normalizedJsonEqual,
+  );
+  const nativeChildren = useLiveProviderChildren(native, options);
+  const { rows: nativeRows, undecided } = useNativeSubagents(
+    nativeChildren,
+    listedActivity,
+    options,
+  );
+  return useMemo(
+    () => ({
+      groups: groupSessionSubagents(
+        undecided ? [] : [...created, ...nativeRows],
+      ),
+      nativeChildren,
+    }),
+    [created, nativeChildren, nativeRows, undecided],
+  );
 }

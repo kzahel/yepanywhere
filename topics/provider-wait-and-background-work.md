@@ -269,6 +269,14 @@ that only display it pass `reconcile: false`; every provider must honor that.
   Once the process is idle, the bar requires explicit provider retention,
   like the inbox. An idle process can retain a session even with an empty
   work list, for example while its detached reply settles.
+- The bar leaves out native subagents that the
+  [subagents rail](provider-child-sessions.md#unified-composer-rail) below it
+  lists: their work items, their pending launch calls and, while the rail lists
+  any, Codex `wait_agent` waits, which name no child. An ended child stays out
+  too, because its end is reported before its work item leaves. When listed
+  children are the only work, the bar is absent rather than empty. Every other
+  wait and background item still shows, and so does a child the rail has not
+  discovered yet.
 - When a stoppable owned turn reports no work, the bar can name pending
   tools from the transcript. It includes pending calls before a steer when
   the prompt and tool timestamps place them inside the current provider

@@ -12,8 +12,7 @@ import {
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
-import { ComposerProviderPhaseBar } from "./ComposerProviderPhaseBar";
-import { ComposerSubagentsBar } from "./ComposerSubagentsBar";
+import { ComposerRails } from "./ComposerRails";
 import {
   CodexHardwareKeyNotice,
   needsCodexHardwareKey,
@@ -606,25 +605,18 @@ export function SessionComposerFooter({
           />
         )}
 
-        <div className={chromeSessionComposerFooterStyles.rails}>
-          <ComposerProviderPhaseBar
-            activityRenderItems={activityRenderItems}
-            canStopOwnedProcess={canStopOwnedProcess}
-            hidden={Boolean(pendingInputRequest)}
-            ownsProcess={status.owner === "self"}
-            sessionLiveness={sessionLiveness}
-          />
-          {session && (
-            <ComposerSubagentsBar
-              basePath={basePath}
-              projectId={projectId}
-              sessionId={actualSessionId}
-              providerChildrenFromSession={session.providerChildren}
-              processState={processState}
-              hidden={Boolean(pendingInputRequest)}
-            />
-          )}
-        </div>
+        <ComposerRails
+          activityRenderItems={activityRenderItems}
+          basePath={basePath}
+          canStopOwnedProcess={canStopOwnedProcess}
+          hidden={Boolean(pendingInputRequest)}
+          ownsProcess={status.owner === "self"}
+          processState={processState}
+          projectId={projectId}
+          session={session}
+          sessionId={actualSessionId}
+          sessionLiveness={sessionLiveness}
+        />
 
         {/* No pending approval: show full message input */}
         {!(

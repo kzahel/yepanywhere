@@ -203,6 +203,49 @@ of the stored relationship facts and a status change publishes no structural
 update; it republishes the row-only `session-provider-phase-changed` event and
 advances the token that conditional collection reads compare.
 
+### What a client shows
+
+`providerChildDisplayStatus` in the client's `lib/providerChildStatus.ts` is
+the only place that turns those fields into a shown status. The composer rail,
+the sidebar outline and its count, session cards and Agents all use it, and no
+component decides for itself. Inbox rows carry no native children; their
+provider phase shows that work.
+
+| Reading | Shown |
+|---|---|
+| `status` | Running, Completed, Failed or Interrupted, whatever the parent's turn or the clock says |
+| `settled`, no `status` | Finished |
+| neither | Running while the parent is in a turn and the child was active in the last three minutes of that turn, else Finished |
+
+"Finished" says that a child is not running and nobody reported how it ended.
+The last reading is the fallback for older servers, for providers without
+lifecycle evidence and for unowned sessions:
+
+- An approval or question is part of the turn. A parent that is idle and only
+  retained by background work is not in a turn.
+- A child whose last activity precedes the turn is not revived by it. The turn
+  start is the time of the last state change in server-reported liveness. It is
+  not used after an approval, which changes the state in the middle of a turn;
+  then only the three minutes apply.
+- One timeout per surface ends the window. A reported status arms none.
+
+The open session overlays its liveness stream on its children, so a change
+shows without a session or process read. Only server-reported liveness is
+evidence; liveness the client infers from stream activity is not. Until the
+stream connects, the summary's own status stands, which keeps a reload from
+passing through another state. A session read names the owner but not its turn,
+so a page load with a recently active child of unknown status shows no rail
+until the stream or the process list tells. When that process ends, `running` from an
+earlier summary is dropped and a later resume does not bring it back.
+
+Lists have no liveness stream. A child state change refreshes the session's row
+but not the process list, so a row and the process list each keep the time they
+were read and the newer one supplies the children. Neither source is requested
+again for this.
+
+Each status is a word, or a mark with that word for screen readers. Color never
+carries it alone. `ProviderChildStatus.tsx` owns the words and the badge.
+
 ### Child page status
 
 `GET .../agents/:agentId` starts from the status its reader infers from the
@@ -252,8 +295,9 @@ re-sorts across roots rather than concatenating per-root runs. Surfaces present
 that order as given.
 
 Provider child summaries are nested beneath the parent process on **Agents**.
-Session-list cards repeat the child descriptions. A compact sidebar row keeps
-its number-only count pill and, only when children exist, adds a disclosure
+Session-list cards repeat the child descriptions. Both mark a child that is
+running, failed or interrupted. A compact sidebar row keeps
+its number-only count pill, which counts running children, and, only when children exist, adds a disclosure
 button. The outline is collapsed by default; expanding it renders child
 title/type links beneath the parent without navigating the parent row.
 
@@ -265,7 +309,9 @@ it creates carries a per-row activity rail: the freshest sibling is accented
 and full height, siblings within five minutes of it are half-tinted, and older
 ones stay muted. Those levels are relative to the freshest sibling rather than
 the wall clock, so the rail repaints only when the summaries change and needs
-no per-minute timer. The row title carries the absolute age. The
+no per-minute timer. A running child shows the pulsing dot instead of the
+rail, and a failed or interrupted one names that in place of its type. The row
+title carries the status and the absolute age. The
 pill's tooltip begins with an explicit "N provider subagent(s)" label, followed
 by the child descriptions. The pill uses ordinary sidebar text sizing and
 retains a visible gap before the project label; neither glyph density nor title
@@ -288,11 +334,17 @@ bar above the same composer collapse handle.
 
 Active rows put approvals and questions first, then sort by newest activity.
 A v0 child counts as active while its server-owned process is generating,
-waiting for input or work, or retained for background work. Native children
-count as active within the shared three-minute activity window while the parent
-is in turn. Finished and idle rows sort unread first, then newest activity.
-They appear under an inline disclosure when work is active and directly in
-the expanded rail when all work is finished.
+waiting for input or work, or retained for background work. A native child
+counts as active while its [shown status](#what-a-client-shows) is Running,
+including after the parent's turn ended. Ended and idle rows sort unread first,
+then newest activity. They appear under an inline disclosure when work is active
+and directly in the expanded rail when all work has ended.
+
+The collapsed header counts every row once and leaves out zeros: "1 active ·
+1 failed · 1 interrupted · 2 finished". Finished includes completed children and
+idle v0 sessions. A child changing state never changes the height of the rail.
+The [provider phase bar](provider-wait-and-background-work.md#contracts)
+above it leaves out work that the rail lists.
 
 Rows link to the child's own session. Native rows use the parent-scoped
 read-only page. A v0 child opens its ordinary session, whose header has a

@@ -1,5 +1,8 @@
 import pageStyles from "../layouts/PageLayout.module.css";
-import type { HostAgentProcessObservation } from "@yep-anywhere/shared";
+import type {
+  HostAgentProcessObservation,
+  ProviderChildSessionSummary,
+} from "@yep-anywhere/shared";
 import {
   type RefObject,
   useCallback,
@@ -10,6 +13,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { ProviderChildNavTarget } from "../components/ProviderChildNavTarget";
+import { ProviderChildStatusBadge } from "../components/ProviderChildStatus";
 import { api } from "../api/client";
 import { ClearloopRemainingBadge } from "../components/ClearloopRemainingBadge";
 import { ContextUsageIndicator } from "../components/ContextUsageIndicator";
@@ -22,13 +26,17 @@ import { confirmDialog } from "../components/ui/ConfirmDialog";
 import { Popover } from "../components/ui/Popover";
 import { useHostAgentProcesses } from "../hooks/useHostAgentProcesses";
 import { type ProcessInfo, useProcesses } from "../hooks/useProcesses";
+import { useProviderChildStatuses } from "../hooks/useProviderChildStatuses";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
+import { useSessionCollectionRecord } from "../lib/clientSummaryStore";
+import { newestProviderChildren } from "../lib/liveProviderChildren";
 import {
   providerChildSessionHref,
   providerChildTitle,
 } from "../lib/providerChildSessions";
+import { providerChildTurn } from "../lib/providerChildStatus";
 import styles from "./AgentsPage.module.css";
 
 function cx(...classNames: (string | false | undefined)[]): string {
@@ -164,6 +172,8 @@ function providerPalette(provider: string | undefined) {
 
 interface ProcessCardProps {
   process: ProcessInfo;
+  /** When the process list was requested. */
+  observedAt: number | undefined;
   observation?: HostAgentProcessObservation;
   basePath?: string;
   isTerminated?: boolean;
@@ -301,8 +311,11 @@ function ProcessMetrics({
   );
 }
 
+const NO_CHILDREN: ProviderChildSessionSummary[] = [];
+
 function ProcessCard({
   process,
+  observedAt,
   observation,
   basePath = "",
   isTerminated = false,
@@ -310,7 +323,21 @@ function ProcessCard({
   killing = false,
 }: ProcessCardProps) {
   const { t } = useI18n();
-  const providerChildren = process.providerChildren ?? [];
+  // Provider work refreshes the session's row, not the process list.
+  const row = useSessionCollectionRecord(process.sessionId);
+  const providerChildren =
+    newestProviderChildren(
+      isTerminated ? undefined : row,
+      process,
+      observedAt,
+    ) ?? NO_CHILDREN;
+  const childStatuses = useProviderChildStatuses(
+    providerChildren,
+    providerChildTurn(
+      isTerminated ? undefined : process.state,
+      process.liveness,
+    ),
+  );
   return (
     <Link
       to={`${basePath}/projects/${process.projectId}/sessions/${process.sessionId}`}
@@ -470,6 +497,9 @@ function ProcessCard({
                       {child.agentType}
                     </span>
                   )}
+                  <ProviderChildStatusBadge
+                    status={childStatuses.get(child.id) ?? "finished"}
+                  />
                 </ProviderChildNavTarget>
               </span>
             );
@@ -550,8 +580,14 @@ function ExternalProcessCard({
 
 export function AgentsPage() {
   const { t } = useI18n();
-  const { processes, terminatedProcesses, loading, error, refetch } =
-    useProcesses();
+  const {
+    processes,
+    terminatedProcesses,
+    observedAt,
+    loading,
+    error,
+    refetch,
+  } = useProcesses();
   const basePath = useRemoteBasePath();
   const hostProcesses = useHostAgentProcesses();
 
@@ -693,6 +729,7 @@ export function AgentsPage() {
                       <ProcessCard
                         key={process.id}
                         process={process}
+                        observedAt={observedAt}
                         observation={observationsBySupervisorProcessId.get(
                           process.id,
                         )}
@@ -750,6 +787,7 @@ export function AgentsPage() {
                       <ProcessCard
                         key={process.id}
                         process={process}
+                        observedAt={observedAt}
                         observation={observationsBySupervisorProcessId.get(
                           process.id,
                         )}
@@ -774,6 +812,7 @@ export function AgentsPage() {
                       <ProcessCard
                         key={process.id}
                         process={process}
+                        observedAt={observedAt}
                         basePath={basePath}
                         isTerminated
                       />

@@ -100,6 +100,8 @@ export interface SessionCollectionRecord {
   observedAt: number;
   snapshotObservedAt?: number;
   contentObservedAt?: number;
+  /** Apart from content: most content events carry no children. */
+  providerChildrenObservedAt?: number;
   metadataObservedAt?: number;
   projectObservedAt?: number;
   lifecycleObservedAt?: number;

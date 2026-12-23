@@ -176,6 +176,10 @@
   color: var(--link-color);
 }
 
+.failed {
+  color: var(--error-color);
+}
+
 .age {
   font-variant-numeric: tabular-nums;
 }

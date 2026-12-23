@@ -16,7 +16,7 @@ import { useNewSessionDraft } from "../hooks/useDrafts";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProjects } from "../hooks/useProjects";
-import { useProcesses } from "../hooks/useProcesses";
+import { useListedProviderChildren } from "../hooks/useListedProviderChildren";
 import {
   getProjectIdFromLocation,
   resolvePreferredProjectId,
@@ -197,16 +197,7 @@ export function Sidebar({
     poll: publicSharesEnabled,
   });
   const publicShareCreationReady = publicShareStatus?.canCreate ?? false;
-  const { processes, terminatedProcesses } = useProcesses();
-  const providerChildrenBySessionId = useMemo(
-    () =>
-      new Map(
-        [...processes, ...terminatedProcesses]
-          .filter((process) => process.providerChildren?.length)
-          .map((process) => [process.sessionId, process.providerChildren]),
-      ),
-    [processes, terminatedProcesses],
-  );
+  const listedChildren = useListedProviderChildren();
 
   const {
     loading: sessionsLoading,
@@ -848,10 +839,7 @@ export function Sidebar({
         updatedAt={session.updatedAt}
         parentSessionId={session.parentSessionId}
         parentSessionKind={session.parentSessionKind}
-        providerChildren={
-          providerChildrenBySessionId.get(session.id) ??
-          session.providerChildren
-        }
+        {...listedChildren(session)}
         createdChildren={createdChildren}
         activeNestedSessionId={activeNestedSessionId}
         activeProviderChildId={activeProviderChildId}

@@ -70,4 +70,6 @@ export interface GlobalSessionItem
   lastHumanTurnAt?: string;
   /** Provider-launched child work nested under this parent. Absent on older servers. */
   providerChildren?: ProviderChildSessionSummary[];
+  /** Client time its children were last read; never on the wire. */
+  providerChildrenObservedAt?: number;
 }

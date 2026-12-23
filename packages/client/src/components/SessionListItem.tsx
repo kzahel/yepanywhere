@@ -86,8 +86,10 @@ import { Badge, type BadgeTone } from "./ui/Badge";
 import { Checkbox } from "./ui/Checkbox";
 import { TextInput } from "./ui/Field";
 import { SessionAppBadge } from "./SessionAppBadge";
+import { useOptimisticRowTitle } from "../hooks/useOptimisticRowTitle";
 import { useSessionNewTabOpener } from "../hooks/useSessionNewTabOpener";
 import { useSessionRowIdentity } from "../hooks/useSessionRowIdentity";
+import type { ProviderChildTurn } from "../lib/providerChildStatus";
 import { relayRouteHostHref } from "../lib/relayRouteHost";
 
 export interface SessionNavigationIntent {
@@ -158,6 +160,8 @@ export interface SessionListItemProps {
   parentSessionKind?: "btw-aside";
   /** Provider-native child work attached to this canonical YA session. */
   providerChildren?: ProviderChildSessionSummary[];
+  /** The turn its children are judged against; else taken from `activity`. */
+  childTurn?: ProviderChildTurn;
   /** Opt-in v0 created sessions nested one level beneath this creator. */
   createdChildren?: readonly SidebarNestableSession[];
   /** Currently open nested v0 child id (triggers auto-expand and highlight). */
@@ -303,6 +307,7 @@ function SessionListItemRow({
   parentSessionId,
   parentSessionKind,
   providerChildren = [],
+  childTurn,
   createdChildren = [],
   activeNestedSessionId,
   activeProviderChildId,
@@ -374,14 +379,7 @@ function SessionListItemRow({
   const [showShareModal, setShowShareModal] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const [localTitle, setLocalTitle] = useState<string | undefined>(undefined);
-  // Once the row's own title moves, a kept rename would hide later changes,
-  // such as the title being cleared elsewhere.
-  const [observedTitle, setObservedTitle] = useState(title);
-  if (observedTitle !== title) {
-    setObservedTitle(title);
-    setLocalTitle(undefined);
-  }
+  const [localTitle, setLocalTitle] = useOptimisticRowTitle(title);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const isSavingRef = useRef(false);
 
@@ -617,6 +615,7 @@ function SessionListItemRow({
   const childrenSummary = useSessionChildrenState({
     visibleTitle,
     parentActivity: activity,
+    childTurn,
     providerChildren,
     createdChildren,
     activeNestedSessionId,
@@ -1285,6 +1284,7 @@ function SessionListItemRow({
                   projectId={projectId}
                   sessionId={sessionId}
                   providerChildren={providerChildren}
+                  childStatuses={childrenSummary.childStatuses}
                   label={childrenSummary.listLabel}
                   onSelectCard={
                     isSelectionMode && onSelect
@@ -1438,6 +1438,7 @@ function SessionListItemRow({
             projectId={projectId}
             sessionId={sessionId}
             providerChildren={providerChildren}
+            childStatuses={childrenSummary.childStatuses}
             createdChildren={createdChildren}
             activeNestedSessionId={activeNestedSessionId}
             activeProviderChildId={activeProviderChildId}

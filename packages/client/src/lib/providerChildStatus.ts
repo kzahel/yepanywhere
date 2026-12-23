@@ -21,7 +21,7 @@ export interface ProviderChildTurn {
  * Whether the server reported this snapshot. The stream client also builds
  * one from its own stream activity, which proves nothing about children.
  */
-function isReportedLiveness(
+export function isReportedLiveness(
   liveness: SessionLivenessSnapshot | null | undefined,
 ): liveness is SessionLivenessSnapshot {
   return Boolean(liveness?.evidence.includes(`state:${liveness.state}`));

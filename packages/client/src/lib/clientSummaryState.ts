@@ -73,6 +73,7 @@ import {
 import {
   canApplyObservedField,
   isFreshObservation,
+  observedProviderChildren,
   type SessionCollectionObservation,
   sessionRelationMetadataFields,
   inboxRowNativeTitle,
@@ -1007,13 +1008,7 @@ function withContentFields(
     )
       ? { lastHumanTurnAt: fields.lastHumanTurnAt }
       : {}),
-    ...(canApplyObservedField(
-      record.providerChildren,
-      fields.providerChildren,
-      isFresh,
-    )
-      ? { providerChildren: fields.providerChildren }
-      : {}),
+    ...observedProviderChildren(record, fields.providerChildren, observation),
     ...(canApplyObservedField(
       record.asyncQuestions,
       fields.asyncQuestions,

@@ -332,6 +332,8 @@ export function useProcesses() {
   return {
     processes,
     terminatedProcesses,
+    /** When the current list was requested; undefined before the first. */
+    observedAt: snapshot.requestStartedAt,
     loading,
     error,
     activeCount,

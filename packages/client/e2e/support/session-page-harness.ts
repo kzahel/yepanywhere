@@ -99,6 +99,8 @@ interface OpenOptions {
   deferredMessages?: unknown[];
   /** Fields merged into the session the reads return. */
   session?: Record<string, unknown>;
+  /** The provider state each stream connect reports, read at connect time. */
+  liveness?: () => object;
   /** Text that shows the transcript has rendered. */
   ready?: string;
   /** Navigate here instead of the session URL (for arrival paths). */
@@ -205,6 +207,7 @@ export async function openSessionPage(
           permissionMode: "default",
           modeVersion: 1,
           deferredMessages,
+          ...(options.liveness ? { liveness: options.liveness() } : {}),
           ...(options.pendingInputRequest
             ? { request: options.pendingInputRequest }
             : {}),

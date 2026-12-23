@@ -13,6 +13,20 @@ export const PROVIDER_CHILD_STATUS_LABELS = {
   finished: "providerChildFinished",
 } as const satisfies Record<ProviderChildDisplayStatus, string>;
 
+/** The status for screen readers only, beside a mark that shows it. */
+export function SpokenProviderChildStatus({
+  status,
+}: {
+  status: ProviderChildDisplayStatus;
+}) {
+  const { t } = useI18n();
+  return (
+    <span className={styles.spokenOnly}>
+      {t(PROVIDER_CHILD_STATUS_LABELS[status])}
+    </span>
+  );
+}
+
 /**
  * A native subagent's status beside its name. A child that ended without a
  * problem is the quiet case: its status is read out but not drawn, unless
@@ -46,7 +60,7 @@ export function ProviderChildStatusBadge({
       return showSettled ? (
         <Badge size="small">{label}</Badge>
       ) : (
-        <span className={styles.spokenOnly}>{label}</span>
+        <SpokenProviderChildStatus status={status} />
       );
   }
 }

@@ -20,8 +20,8 @@ const REMAP_MERGE_GROUPS = {
     "lastAgentText",
     "lastHumanTurnAt",
     "asyncQuestions",
-    "providerChildren",
   ],
+  providerChildrenObservedAt: ["providerChildren"],
   metadataObservedAt: [
     "nonHumanUserTurn",
     "customTitle",

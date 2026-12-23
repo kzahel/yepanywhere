@@ -280,7 +280,7 @@ for (const viewport of [
     }
     await expect.poll(() => metadataReads).toBeGreaterThan(0);
     const summary = page.getByRole("button", {
-      name: /Subagents 1 active · 1 done 1 approval/,
+      name: /Subagents 1 active · 1 finished 1 approval/,
     });
     await expect(summary).toBeVisible();
     await expect(composer).toBeFocused();
