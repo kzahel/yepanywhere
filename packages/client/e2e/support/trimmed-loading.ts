@@ -16,15 +16,22 @@ export async function setTrimmedLoading(page: Page, enabled: boolean) {
   }, enabled);
 }
 
-/** As a server from before the capability: its bit is not advertised. */
+/**
+ * As a server from before the capability. A client without a release version,
+ * as in a CI checkout, is sent capability names instead of bits.
+ */
 export async function withoutTrimmedLoadingSupport(page: Page) {
   await routeWithDrain(page, "**/api/version*", async (route) => {
     const response = await route.fetch();
     const version = (await response.json()) as {
-      capabilityBits: [word: number, bits: number][];
+      capabilities?: string[];
+      capabilityBits?: [word: number, bits: number][];
     };
-    const { id } = SERVER_CAPABILITIES.condensedSessionDetail;
-    version.capabilityBits = version.capabilityBits.map(([word, bits]) => [
+    const { id, name } = SERVER_CAPABILITIES.condensedSessionDetail;
+    version.capabilities = version.capabilities?.filter(
+      (advertised) => advertised !== name,
+    );
+    version.capabilityBits = version.capabilityBits?.map(([word, bits]) => [
       word,
       word === Math.floor(id / 32) ? (bits & ~(1 << (id % 32))) >>> 0 : bits,
     ]);
