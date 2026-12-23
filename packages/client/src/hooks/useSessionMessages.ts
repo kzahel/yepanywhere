@@ -31,14 +31,13 @@ import {
   type SessionDetailLoadCompleteResult,
   type SessionDetailRevealSnapshotInput,
 } from "../lib/sessionDetail/sessionDetailCoordinator";
-import { isActiveWindowRealUserTurn } from "../lib/sessionDetail/activeWindowTrimPolicy";
+import { loadOlderHistory } from "../lib/sessionDetail/olderHistoryLoad";
 import { buildInitialHistoryRequest } from "../lib/sessionDetail/initialHistoryRequest";
 import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
 import {
   debugLogIncrementalRefreshDiagnostic,
   type IncrementalRefreshDiagnosticState,
 } from "../lib/sessionDetail/incrementalRefreshDiagnostic";
-import { getSessionDetailRetentionDefaults } from "../lib/sessionDetail/sessionDetailRetention";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import {
   DEFAULT_SESSION_INITIAL_HISTORY_COMPACTIONS,
@@ -91,7 +90,6 @@ export type SessionLoadResult = SessionDetailLoadCompleteResult;
 export type { AgentContent, AgentContentMap } from "../lib/sessionDetail/types";
 
 const DEFAULT_INITIAL_TAIL_TURNS = 20;
-const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
 const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
 
 function isDocumentVisibleForScrollMemory(): boolean {
@@ -1439,10 +1437,6 @@ export function useSessionMessages(
     [coordinator, refreshTranscriptTail],
   );
 
-  // One reader demand advances through compact-boundary pages until it exposes
-  // a real user turn. Bound both pages and newly retained bytes so a pathologically
-  // large tool/assistant span requires an explicit continuation instead of
-  // monopolizing the client.
   const loadOlderMessages = useCallback(async () => {
     if (!coordinator.buildOlderPageRequest().requested) {
       return;
@@ -1450,89 +1444,29 @@ export function useSessionMessages(
     coordinator.suppressActiveWindowTrimForHistoryExpansion();
     setOlderLoadContinuation({ routeKey: snapshotKeyString, required: false });
     setLoadingOlder(true);
-    const initialBytes = coordinator.getEntryApproxBytes() ?? 0;
-    const additionalByteLimit = Math.max(
-      1,
-      getSessionDetailRetentionDefaults().maxBytes,
-    );
     try {
-      const seenCursors = new Set<string>();
-      let pageCount = 0;
-      let staleCursorRecoveryAttempted = false;
-      while (pageCount < OLDER_USER_TURN_LOAD_PAGE_LIMIT) {
-        const request = coordinator.buildOlderPageRequest();
-        if (!request.requested) {
-          break;
-        }
-        const cursor = request.input.beforeMessageId;
-        if (!cursor || seenCursors.has(cursor)) {
-          break;
-        }
-        seenCursors.add(cursor);
-
-        const data = await coordinator.loadDetail(request.input);
-        sourceSummary.reportProviderRuntimeStatusSnapshot(
-          coordinator.buildProviderRuntimeStatusSnapshot(data),
-        );
-
-        // A server/client identity change can leave a mounted transcript with
-        // a before-message cursor the freshly normalized transcript no longer
-        // contains. The API reports that miss as an empty terminal page.
-        // Refresh the bounded tail once to acquire its current cursor, then
-        // continue the same explicit older-history demand.
-        if (data.messages.length === 0) {
-          if (staleCursorRecoveryAttempted) {
-            break;
-          }
-          staleCursorRecoveryAttempted = true;
-          const refreshedTail = await coordinator.loadDetail(
-            buildInitialHistoryRequest({
-              projectId,
-              sessionId,
-              compactBoundaries: initialHistoryCompactions,
-              tailTurns: effectiveTailTurns,
-              tailFrom,
-            }),
-          );
+      await loadOlderHistory({
+        coordinator,
+        buildTailRequest: () =>
+          buildInitialHistoryRequest({
+            projectId,
+            sessionId,
+            compactBoundaries: initialHistoryCompactions,
+            tailTurns: effectiveTailTurns,
+            tailFrom,
+          }),
+        onReply: (data) =>
           sourceSummary.reportProviderRuntimeStatusSnapshot(
-            coordinator.buildProviderRuntimeStatusSnapshot(refreshedTail),
-          );
-          if (refreshedTail.messages.length === 0) {
-            break;
-          }
-          coordinator.applyFullTailReconciliation(refreshedTail);
-          reportStoreDivergence("older-page-cursor-recovery", {
-            session: refreshedTail.session,
-          });
-          continue;
-        }
-
-        pageCount += 1;
-        coordinator.applyOlderPage(data);
-        reportStoreDivergence("older-page", { session: data.session });
-
-        if (data.messages.some(isActiveWindowRealUserTurn)) {
-          break;
-        }
-        const nextRequest = coordinator.buildOlderPageRequest();
-        if (!nextRequest.requested) {
-          break;
-        }
-        const retainedAdditionalBytes = Math.max(
-          0,
-          (coordinator.getEntryApproxBytes() ?? initialBytes) - initialBytes,
-        );
-        const reachedSafetyBoundary =
-          pageCount >= OLDER_USER_TURN_LOAD_PAGE_LIMIT ||
-          retainedAdditionalBytes >= additionalByteLimit;
-        if (reachedSafetyBoundary) {
+            coordinator.buildProviderRuntimeStatusSnapshot(data),
+          ),
+        onApplied: (boundary, data) =>
+          reportStoreDivergence(boundary, { session: data.session }),
+        onContinuationRequired: () =>
           setOlderLoadContinuation({
             routeKey: snapshotKeyString,
             required: true,
-          });
-          break;
-        }
-      }
+          }),
+      });
     } catch {
       // Silent fail for loading older messages
     } finally {
