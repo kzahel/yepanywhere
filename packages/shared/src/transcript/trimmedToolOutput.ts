@@ -11,7 +11,7 @@ export interface TrimmedToolOutput extends ToolOutputFacts {
   lineCount?: number;
   /** Matches in a content-mode search result. */
   matchCount?: number;
-  /** Local app links the session offers, each `localAppUrls` once. */
+  /** Local app links the session offers, where each first and last appears. */
   appUrls?: string[];
   /** Runtime stated only by the shell output envelope. */
   wallTime?: string;

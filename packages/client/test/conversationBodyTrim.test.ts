@@ -37,6 +37,7 @@ import {
   body,
   bodyTags,
   expectSameConversationView,
+  shownAppLinks,
   toolCall,
 } from "./utils/conversationBodyTrimParity";
 
@@ -1037,6 +1038,31 @@ describe("conversation body trimming", () => {
       "http://127.0.0.1:8080/v1",
       "https://yep.example/a/tok/index.html",
       "http://[::1]:9000/x",
+    ]);
+  });
+
+  it("names an app by its last announced address, in its first place", async () => {
+    const other = "http://localhost:3002/";
+    const [name, address] = [
+      "http://localhost:3001/",
+      "http://127.0.0.1:3001/",
+    ];
+    const window = await readClaude([
+      user("Serve it"),
+      ...call(
+        "serve",
+        "Bash",
+        { command: "pnpm dev" },
+        [name, other, address, name, name, body("log"), name].join("\n"),
+      ),
+    ]);
+    const { messages } = await expectSameConversationView(window, "claude");
+    expect(bodyTags(messages)).toEqual([]);
+    const trimmed = messages.at(-1) as Message;
+    expect(sessionToolUrls(trimmed)).toEqual([name, other, address, name]);
+    expect(shownAppLinks(trimmed).map(([, label]) => label)).toEqual([
+      "localhost:3001",
+      "localhost:3002",
     ]);
   });
 

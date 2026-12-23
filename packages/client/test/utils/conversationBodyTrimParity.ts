@@ -22,7 +22,12 @@ import {
   buildSessionDetailRenderItems,
   getDisplayRenderItems,
 } from "../../src/lib/sessionDetail/renderItems";
-import { sessionToolUrls } from "../../src/lib/sessionVhostApps";
+import {
+  type SessionAppConfig,
+  sessionToolUrls,
+  sessionVhostApp,
+  unmappedLoopbackPorts,
+} from "../../src/lib/sessionVhostApps";
 import type { Message } from "../../src/types";
 
 /**
@@ -167,6 +172,32 @@ function blocks(message: object): AppContentBlock[] {
   return Array.isArray(content) ? (content as AppContentBlock[]) : [];
 }
 
+/** The links `SessionAppLinks` shows when every port is a session app. */
+export function shownAppLinks(
+  message: Message,
+): [url: string, label: string][] {
+  const urls = sessionToolUrls(message);
+  const links = new Map<string, string>();
+  for (const raw of urls) {
+    const app = sessionVhostApp(
+      raw,
+      {
+        vhostPublicRoot: "apps.example.org",
+        sessionApps: Object.fromEntries(
+          unmappedLoopbackPorts(urls, undefined).map((port) => [
+            port,
+            { name: `app-${port}`, accessToken: "token" },
+          ]),
+        ),
+      } as SessionAppConfig,
+      "https://ya.example.org/",
+      "public",
+    );
+    if (app) links.set(app.url, app.label);
+  }
+  return [...links];
+}
+
 /** A client pairs a trimmed saved Codex call with its complete live copy. */
 function expectSameIdentity(source: object, trimmed: object): void {
   const received = JSON.parse(JSON.stringify(trimmed)) as object;
@@ -206,10 +237,11 @@ export async function expectSameConversationView<T extends object>(
   ]);
   // App links appear under a summary whose activity is still folded.
   reduced.forEach((message, index) => {
-    const links = sessionToolUrls(full[index] as Message);
-    expect(sessionToolUrls(message)).toEqual(
-      isBodyTrimmed(message) ? [...new Set(links)] : links,
+    const complete = full[index] as Message;
+    expect(new Set(sessionToolUrls(message))).toEqual(
+      new Set(sessionToolUrls(complete)),
     );
+    expect(shownAppLinks(message)).toEqual(shownAppLinks(complete));
   });
   const expected = conversationViews(full, provider);
   const actual = conversationViews(reduced, provider);

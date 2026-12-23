@@ -349,6 +349,20 @@ export function toolResultReportsFailure(
   );
 }
 
+/**
+ * Each distinct URL where it first and last appears. Spellings of one app share
+ * a link, which takes its place from the first and its label from the last.
+ */
+function firstAndLast(urls: readonly string[]): string[] {
+  const last = new Map(urls.map((url, index) => [url, index]));
+  const seen = new Set<string>();
+  return urls.filter((url, index) => {
+    const isFirst = !seen.has(url);
+    seen.add(url);
+    return isFirst || last.get(url) === index;
+  });
+}
+
 export interface ReducedToolResult {
   content: ContentBlock["content"];
   facts: TrimmedToolOutput;
@@ -399,7 +413,7 @@ export function reduceToolResult(
       );
   }
 
-  const appUrls = [...new Set(localAppUrls(block.content))];
+  const appUrls = firstAndLast(localAppUrls(block.content));
   if (appUrls.length > 0) facts.appUrls = appUrls;
 
   const counted = new Set(fields?.counted);
