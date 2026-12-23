@@ -38,7 +38,7 @@
     "@yep-anywhere/shared": "workspace:*",
     "bcrypt": "^6.0.0",
     "diff": "^8.0.3",
-    "hono": "^4.13.16",
+    "hono": "^4.13.26",
     "jose": "6.2.14",
     "katex": "^0.18.6",
     "markdown-it": "15.0.3",
