@@ -514,6 +514,53 @@ describe("hydration", () => {
     }
   });
 
+  it("restores an edit's patch behind a result text that was never shortened", async () => {
+    const lines = Array.from({ length: 200 }, (_, line) => `+line ${line}`);
+    const edit = { file_path: "/repo/a.ts", old_string: "a", new_string: "b" };
+    const result: Message = {
+      ...toolResult("edit", 2),
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "edit", content: "Updated a.ts" },
+        ],
+      },
+      toolUseResult: {
+        filePath: "/repo/a.ts",
+        oldString: "a",
+        newString: "b",
+        structuredPatch: [
+          { oldStart: 1, oldLines: 0, newStart: 1, newLines: 200, lines },
+        ],
+      },
+    };
+    const server = new TrimmingServer([
+      prompt("ask"),
+      {
+        ...toolCall("edit", 1),
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "edit", name: "Edit", input: edit },
+          ],
+        },
+      },
+      result,
+    ]);
+    const session = open(server);
+    await session.load();
+    expect(session.trimmed()).toEqual(["edit-result"]);
+    const before = bodyOf(session.row("edit-result"));
+    expect(before.content).toMatchObject([{ content: "Updated a.ts" }]);
+    expect(JSON.stringify(before.result)).not.toContain("+line 199");
+
+    const pending = session.detail.hydration.hydrate(["edit-result"]);
+    await flush();
+    server.hydrations[0]?.answer();
+    expect(await pending).toBe(true);
+    expect(bodyOf(session.row("edit-result"))).toEqual(bodyOf(result));
+  });
+
   it("reloads in full once when messages are gone or the route is", async () => {
     const outcomes = [
       (server: TrimmingServer) => {

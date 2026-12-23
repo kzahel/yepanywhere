@@ -375,7 +375,9 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
 - **Hydration changes bodies only.** It fills rows that are still loaded and
   still trimmed, by ID, without adding or moving any. Within a message it
   replaces the blocks that lost something and leaves the others as rendered,
-  because prose rendered on another page can cite fewer sources. If the blocks
+  because prose rendered on another page can cite fewer sources. A result whose
+  structured form lost something, such as an edit's patch, counts as such even
+  where its text is short enough to have stayed whole. If the blocks
   do not match one to one, the hydrated copy replaces them all. Requests hold at most 500
   IDs, are shared between overlapping groups, and are abandoned when the window
   is discarded or the session closes. No request starts after closing. Each

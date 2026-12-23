@@ -172,10 +172,17 @@ function saysTheSame(kept: unknown, complete: unknown): boolean {
   return kept === complete || text(kept) === text(complete);
 }
 
-function fillBlocks(kept: unknown, complete: unknown): unknown {
+function fillBlocks(
+  kept: unknown,
+  complete: unknown,
+  keepsStructured: boolean,
+): unknown {
   if (!Array.isArray(kept) || !Array.isArray(complete)) return complete;
   return complete.map((block, index) =>
-    saysTheSame(kept[index], block) ? kept[index] : block,
+    saysTheSame(kept[index], block) &&
+    (keepsStructured || block?.type !== "tool_result")
+      ? kept[index]
+      : block,
   );
 }
 
@@ -186,8 +193,16 @@ function fillBlocks(kept: unknown, complete: unknown): unknown {
  */
 function fillOmittedBlocks(row: Message, complete: Message): Message {
   if (!hasSameBlocks(row, complete)) return completeRow(row, complete);
-  const nested = fillBlocks(row.message?.content, complete.message?.content);
-  const content = fillBlocks(row.content, complete.content);
+  // An edit's short result text stays whole while its patch is left out.
+  const keepsStructured =
+    saysTheSame(row.toolUseResult, complete.toolUseResult) &&
+    saysTheSame(row.tool_use_result, complete.tool_use_result);
+  const nested = fillBlocks(
+    row.message?.content,
+    complete.message?.content,
+    keepsStructured,
+  );
+  const content = fillBlocks(row.content, complete.content, keepsStructured);
   const shown = Array.isArray(nested) ? nested : content;
   const keepsResults =
     Array.isArray(shown) &&
