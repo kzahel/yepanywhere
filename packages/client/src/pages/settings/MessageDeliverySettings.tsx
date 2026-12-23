@@ -681,24 +681,6 @@ export function MessageDeliverySettings() {
   return (
     <SettingsSection description={t("messageDeliveryDescription")}>
       <div className={rowsStyles.group} data-settings-group>
-        {supportsRendez ? (
-          <RendezSettings
-            value={shownRendez}
-            projects={knownProjects}
-            watching={rendezWatching}
-            saving={draftRendez !== null}
-            onChange={saveRendez}
-          />
-        ) : (
-          <SettingsItem
-            label={t("rendezDefaultTitle")}
-            description={t("rendezDefaultDescription")}
-            descriptionLayout="full-width-on-narrow"
-            keywords={["rendez", ".rendez", "rendezvous", "upload", "watch"]}
-          >
-            <span className={rowsStyles.hint}>{t("rendezUnavailable")}</span>
-          </SettingsItem>
-        )}
         <SettingsItem
           label={t("attachmentQualityTitle")}
           description={t("attachmentQualityDescription")}
@@ -1126,6 +1108,25 @@ export function MessageDeliverySettings() {
             />
           </SettingsItem>
         }
+
+        {supportsRendez ? (
+          <RendezSettings
+            value={shownRendez}
+            projects={knownProjects}
+            watching={rendezWatching}
+            saving={draftRendez !== null}
+            onChange={saveRendez}
+          />
+        ) : (
+          <SettingsItem
+            label={t("rendezDefaultTitle")}
+            description={t("rendezDefaultDescription")}
+            descriptionLayout="full-width-on-narrow"
+            keywords={["rendez", ".rendez", "rendezvous", "upload", "watch"]}
+          >
+            <span className={rowsStyles.hint}>{t("rendezUnavailable")}</span>
+          </SettingsItem>
+        )}
 
         <HideInSettingsSearch>
           {error && <Banner tone="error">{error}</Banner>}
