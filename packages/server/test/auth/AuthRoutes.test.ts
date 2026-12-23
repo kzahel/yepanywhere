@@ -464,7 +464,8 @@ describe("Auth routes - failed login throttling", () => {
     const throttled = await login("right-secret-pw");
     expect(throttled.status).toBe(429);
     expect(Number(throttled.headers.get("Retry-After"))).toBeGreaterThan(0);
-  });
+    // Hashes many real passwords: 1.9-4.1s over 29 CI runs.
+  }, 12_000);
 
   it("refills per address over time", () => {
     let now = 0;

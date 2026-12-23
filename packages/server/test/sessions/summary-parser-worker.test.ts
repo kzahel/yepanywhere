@@ -181,54 +181,59 @@ describe("summary parser worker harness", () => {
     ).toBe(true);
   });
 
-  itIfSourceWorker("reuses one child for ordinary parses", async () => {
-    const firstSessionId = "reuse-worker-session-a";
-    const secondSessionId = "reuse-worker-session-b";
-    const firstPath = join(testDir, `${firstSessionId}.jsonl`);
-    const secondPath = join(testDir, `${secondSessionId}.jsonl`);
-    await writeClaudeSummaryFixture({
-      filePath: firstPath,
-      message: "First ordinary parse",
-    });
-    await writeClaudeSummaryFixture({
-      filePath: secondPath,
-      message: "Second ordinary parse",
-    });
-    client = new SummaryParserClient({
-      mode: "required",
-      cwd: packageRoot,
-      entrypoint: sourceEntrypoint(),
-      timeoutMs: 15_000,
-      launchTimeoutMs: 10_000,
-    });
+  itIfSourceWorker(
+    "reuses one child for ordinary parses",
+    async () => {
+      const firstSessionId = "reuse-worker-session-a";
+      const secondSessionId = "reuse-worker-session-b";
+      const firstPath = join(testDir, `${firstSessionId}.jsonl`);
+      const secondPath = join(testDir, `${secondSessionId}.jsonl`);
+      await writeClaudeSummaryFixture({
+        filePath: firstPath,
+        message: "First ordinary parse",
+      });
+      await writeClaudeSummaryFixture({
+        filePath: secondPath,
+        message: "Second ordinary parse",
+      });
+      client = new SummaryParserClient({
+        mode: "required",
+        cwd: packageRoot,
+        entrypoint: sourceEntrypoint(),
+        timeoutMs: 15_000,
+        launchTimeoutMs: 10_000,
+      });
 
-    const first = await client.parse({
-      type: "parse",
-      requestId: randomUUID(),
-      provider: "claude",
-      filePath: firstPath,
-      sessionId: firstSessionId,
-      projectId: "worker-project" as UrlProjectId,
-      stats: await fileStats(firstPath),
-    });
-    const second = await client.parse({
-      type: "parse",
-      requestId: randomUUID(),
-      provider: "claude",
-      filePath: secondPath,
-      sessionId: secondSessionId,
-      projectId: "worker-project" as UrlProjectId,
-      stats: await fileStats(secondPath),
-    });
+      const first = await client.parse({
+        type: "parse",
+        requestId: randomUUID(),
+        provider: "claude",
+        filePath: firstPath,
+        sessionId: firstSessionId,
+        projectId: "worker-project" as UrlProjectId,
+        stats: await fileStats(firstPath),
+      });
+      const second = await client.parse({
+        type: "parse",
+        requestId: randomUUID(),
+        provider: "claude",
+        filePath: secondPath,
+        sessionId: secondSessionId,
+        projectId: "worker-project" as UrlProjectId,
+        stats: await fileStats(secondPath),
+      });
 
-    expect(first.status).toBe("ok");
-    expect(second.status).toBe("ok");
-    expect(second.response?.metrics.workerPid).toBe(
-      first.response?.metrics.workerPid,
-    );
-    expect(second.response?.metrics.workerParsedFiles).toBe(2);
-    expect(second.response?.metrics.recycleRecommended).toBeUndefined();
-  });
+      expect(first.status).toBe("ok");
+      expect(second.status).toBe("ok");
+      expect(second.response?.metrics.workerPid).toBe(
+        first.response?.metrics.workerPid,
+      );
+      expect(second.response?.metrics.workerParsedFiles).toBe(2);
+      expect(second.response?.metrics.recycleRecommended).toBeUndefined();
+      // Starts a real parser child: 1.9-4.3s over 29 CI runs.
+    },
+    12_000,
+  );
 
   itIfSourceWorker("serializes concurrent parses on one child", async () => {
     const warmSessionId = "serialized-worker-session-warm";

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { displayFixtures } from "../src/components/renderers/tools/__fixtures__/displayFixtures";
 import type { Message } from "../src/types";
-import { conversationViews } from "./utils/conversationBodyTrimParity";
+import { conversationLabels } from "./utils/conversationBodyTrimParity";
 
 interface Call {
   tool: string;
@@ -143,8 +143,8 @@ describe("activity labels of trimmed calls", () => {
             trimConversationBodies(window);
           if (trimmedMessageIds.size === 0) continue;
           trimmedCount += 1;
-          const [full, trimmed] = [window, messages].map(
-            (side) => conversationViews([...side], "claude").labels,
+          const [full, trimmed] = [window, messages].map((side) =>
+            conversationLabels([...side], "claude"),
           );
           if (JSON.stringify(full) !== JSON.stringify(trimmed))
             changed.push(`${id} ${field}, ${delivery}`);

@@ -620,7 +620,8 @@ describe("GlobalSessionsPage", () => {
     });
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
     expect(runtime.transport.fetch).not.toHaveBeenCalled();
-  });
+    // Renders the whole page repeatedly: 1.6-4.3s over 29 CI runs.
+  }, 12_000);
 
   it("restricts results to the selection only while Only selected is on", async () => {
     sessionCollectionState.records = [

@@ -180,5 +180,6 @@ if (location.pathname === '/page') document.querySelector('button').click();`,
       vi.unstubAllEnvs();
       await rm(directory, { recursive: true });
     }
-  });
+    // Boots a real Vite server: 1.6-4.8s over 29 CI runs.
+  }, 12_000);
 });

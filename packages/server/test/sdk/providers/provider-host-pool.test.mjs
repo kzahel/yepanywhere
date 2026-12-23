@@ -176,7 +176,9 @@ describe.skipIf(process.platform !== "linux")(
       expect(requests.mock.calls.filter(([r]) => r.op === "list")).toHaveLength(
         2,
       );
-    });
+      // Boots a real host process: 2.3-3.9s on five passing CI runs, and past
+      // the default 5s on a sixth whose runner was about 1.5x slower.
+    }, 15_000);
 
     it("keeps the legacy host active when it cannot expose every runtime", async () => {
       legacyBase();

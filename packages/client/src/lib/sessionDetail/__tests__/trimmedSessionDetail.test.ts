@@ -610,25 +610,28 @@ describe("hydration", () => {
     expect(server.hydrations).toHaveLength(1);
   });
 
-  it("sends no waiting batch once the view closes, at any moment", async () => {
-    for (let ticks = 0; ticks < 12; ticks += 1) {
-      const server = new TrimmingServer(manyCalls(300));
-      const session = open(server);
-      await session.load();
-      const pending = session.detail.hydration.hydrateLoaded();
-      await flush();
-      server.hydrations[0]?.answer();
-      for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
-      const sentBefore = server.hydrations.length;
-      session.release();
-      await flush();
-      expect(server.hydrations, `after ${ticks} ticks`).toHaveLength(
-        sentBefore,
-      );
-      for (const { signal } of server.hydrations.slice(1))
-        expect(signal?.aborted).toBe(true);
-      expect(await pending).toBe(false);
-    }
+  describe("sends no waiting batch once the view closes", () => {
+    const transcript = manyCalls(300);
+
+    it.each(Array.from({ length: 12 }, (_, ticks) => ticks))(
+      "after %i ticks",
+      async (ticks) => {
+        const server = new TrimmingServer(transcript);
+        const session = open(server);
+        await session.load();
+        const pending = session.detail.hydration.hydrateLoaded();
+        await flush();
+        server.hydrations[0]?.answer();
+        for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+        const sentBefore = server.hydrations.length;
+        session.release();
+        await flush();
+        expect(server.hydrations).toHaveLength(sentBefore);
+        for (const { signal } of server.hydrations.slice(1))
+          expect(signal?.aborted).toBe(true);
+        expect(await pending).toBe(false);
+      },
+    );
   });
 
   it("does not reload a complete window for a request made before it", async () => {

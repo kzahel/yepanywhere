@@ -102,6 +102,28 @@ function rewoundGroupSets(messages: readonly Message[]) {
 
 const VIEW = { nowMs: Date.parse("2026-12-23T12:00:00Z") };
 
+function labelsOf(items: readonly RenderItem[]) {
+  // The view names only the most recent activities, so ask about each alone.
+  return items.flatMap((item) =>
+    projectConversationView([item], { ...VIEW, active: false }).flatMap(
+      (row) =>
+        row.type === "conversation_activity"
+          ? [
+              {
+                id: item.id,
+                activities: row.tooltipActivities,
+              },
+            ]
+          : [],
+    ),
+  );
+}
+
+/** The labels of `conversationViews`, without the cost of building its views. */
+export function conversationLabels(messages: Message[], provider: string) {
+  return labelsOf(buildSessionDetailRenderItems({ messages, provider }));
+}
+
 export function conversationViews(messages: Message[], provider: string) {
   const items = buildSessionDetailRenderItems({ messages, provider });
   const views = rewoundGroupSets(messages).flatMap((expandedRewoundGroups) => {
@@ -135,20 +157,7 @@ export function conversationViews(messages: Message[], provider: string) {
       });
     });
   });
-  // The view names only the most recent activities, so ask about each alone.
-  const labels = items.flatMap((item) =>
-    projectConversationView([item], { ...VIEW, active: false }).flatMap(
-      (row) =>
-        row.type === "conversation_activity"
-          ? [
-              {
-                id: item.id,
-                activities: row.tooltipActivities,
-              },
-            ]
-          : [],
-    ),
-  );
+  const labels = labelsOf(items);
   const collapsed = projectConversationView(items, { ...VIEW, active: false });
   return { items, collapsed, views, labels };
 }
