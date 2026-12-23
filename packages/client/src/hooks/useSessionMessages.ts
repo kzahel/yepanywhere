@@ -65,7 +65,7 @@ import {
   clearDefaultSessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../lib/sessionDetail/sessionDetailStore";
-import type { GetSessionResult } from "../lib/sourceRuntime";
+import type { GetSessionInput, GetSessionResult } from "../lib/sourceRuntime";
 import type {
   AgentContent,
   AgentContentMap,
@@ -1255,12 +1255,14 @@ export function useSessionMessages(
           requestId,
         };
         // Replace the loaded window with the server's bounded tail projection.
-        const reconcileTail = async () => {
+        const reconcileTail = async (
+          load: (input: GetSessionInput) => Promise<GetSessionResult>,
+        ) => {
           markReloadPerfPhase(
             "session_incremental_reconciliation_request_start",
             { ...perfDetail, afterMessageId },
           );
-          const data = await coordinator.loadDetail(
+          const data = await load(
             buildInitialHistoryRequest({
               projectId,
               sessionId,
@@ -1303,7 +1305,7 @@ export function useSessionMessages(
         // catch-up cannot express; only the server's projection can.
         if (tailReconciliationRequestedRef.current) {
           tailReconciliationRequestedRef.current = false;
-          await reconcileTail();
+          await reconcileTail((input) => coordinator.loadDetail(input));
           return;
         }
         try {
@@ -1374,7 +1376,8 @@ export function useSessionMessages(
           }
 
           try {
-            await reconcileTail();
+            // This still answers a catch-up, which always loads complete.
+            await reconcileTail((input) => coordinator.loadFullDetail(input));
             debugLogIncrementalRefreshDiagnostic(
               incrementalRefreshDiagnosticRef.current,
               {
@@ -1433,7 +1436,7 @@ export function useSessionMessages(
   }, [fetchNewMessages, reloadSession]);
 
   useEffect(
-    () => coordinator.onFullWindowNeeded(() => void refreshTranscriptTail()),
+    () => coordinator.onFullWindowNeeded(refreshTranscriptTail),
     [coordinator, refreshTranscriptTail],
   );
 

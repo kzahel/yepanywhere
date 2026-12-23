@@ -1,6 +1,4 @@
 import type { Message } from "../../types";
-import { getMessageId } from "@yep-anywhere/shared/transcript/message";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import { requestDeadlineSignal } from "../../api/requestDeadline";
 import type { HydrateSessionMessagesResult } from "../sourceRuntime";
 import { trimmedMessageIds } from "./trimmedBodyMerge";
@@ -11,6 +9,10 @@ export const HYDRATION_BATCH_SIZE = 500;
 export type MessageHydrationStatus = "idle" | "loading" | "error";
 
 export interface MessageHydrationOwner {
+  /** False once the view is gone, when no request may start. */
+  isOpen(): boolean;
+  /** The full reload under way, if any; it will bring every body itself. */
+  pendingFullReload(): Promise<void> | undefined;
   readMessages(): readonly Message[];
   /** False when this server is known not to offer the route. */
   mayRequest(): boolean;
@@ -51,9 +53,14 @@ export class MessageHydration {
    * reported by `statusOf` and retried by calling this again.
    */
   async hydrate(messageIds: Iterable<string>): Promise<boolean> {
-    const trimmed = new Set(trimmedMessageIds(this.owner.readMessages()));
-    const wanted = [...new Set(messageIds)].filter((id) => trimmed.has(id));
+    const wanted = this.stillTrimmed(messageIds);
     if (wanted.length === 0) return true;
+    if (!this.owner.isOpen()) return false;
+    const reload = this.owner.pendingFullReload();
+    if (reload) {
+      await reload;
+      return this.stillTrimmed(wanted).length === 0;
+    }
     if (!this.owner.mayRequest()) {
       this.giveUp();
       return false;
@@ -168,13 +175,11 @@ export class MessageHydration {
     }
   }
 
-  private stillTrimmed(batch: readonly string[]): string[] {
-    const ids = new Set(batch);
-    return this.owner
-      .readMessages()
-      .filter((message) => isBodyTrimmed(message))
-      .map(getMessageId)
-      .filter((id) => ids.has(id));
+  private stillTrimmed(messageIds: Iterable<string>): string[] {
+    const ids = new Set(messageIds);
+    return trimmedMessageIds(this.owner.readMessages()).filter((id) =>
+      ids.has(id),
+    );
   }
 
   private settle(batch: readonly string[], failed: readonly string[]): void {

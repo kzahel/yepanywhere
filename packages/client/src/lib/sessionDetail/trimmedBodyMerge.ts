@@ -50,8 +50,19 @@ function completesBody(message: Message, trimmed: Message): boolean {
   return message._isStreaming !== true && hasSameBlocks(message, trimmed);
 }
 
+/**
+ * Set on a row that was loaded trimmed and has since been completed, so that
+ * what its body reveals is still known to be history.
+ */
+const LOADED_TRIMMED_FIELD = "_loadedTrimmed";
+
+/** Whether this row first arrived without its body, complete now or not. */
+export function wasLoadedTrimmed(message: Message): boolean {
+  return isBodyTrimmed(message) || message[LOADED_TRIMMED_FIELD] === true;
+}
+
 /** `metadata` with every body field taken from `body`, including absences. */
-function withBodyOf(metadata: Message, body: Message): Message {
+export function withBodyOf(metadata: Message, body: Message): Message {
   if (metadata === body) return metadata;
   const merged: Message = { ...metadata };
   for (const field of BODY_FIELDS) {
@@ -68,6 +79,10 @@ function withBodyOf(metadata: Message, body: Message): Message {
     merged.message = body.message;
   }
   return merged;
+}
+
+function completeRow(metadata: Message, full: Message): Message {
+  return { ...withBodyOf(metadata, full), [LOADED_TRIMMED_FIELD]: true };
 }
 
 function bodyLength(message: Message): number {
@@ -95,7 +110,9 @@ export function mergeTrimmedBodies(
     // The durable copy is the message; a live one must first prove it covers it.
     const complete =
       incomingSource === "jsonl" || completesBody(incoming, existing);
-    return withBodyOf(merged, complete ? incoming : existing);
+    return complete
+      ? completeRow(merged, incoming)
+      : withBodyOf(merged, existing);
   }
   if (!existingTrimmed) {
     return withBodyOf(
@@ -117,21 +134,30 @@ export function mergeTrimmedBodies(
  * Fill a loaded trimmed row from a complete live or replayed copy of the same
  * message. Returns undefined when `incoming` completes nothing, so the caller
  * goes on with its ordinary replay rules.
+ *
+ * `matchToolIds` is for a provider whose live tool messages carry neither the
+ * durable message ID nor a timestamp, but do carry its own tool call ID.
  */
 export function completeTrimmedMessage(
   messages: Message[],
   incoming: Message,
+  matchToolIds: boolean,
 ): Message[] | undefined {
   if (incoming._isStreaming === true || isBodyTrimmed(incoming)) return;
   const id = getMessageId(incoming);
-  if (!id) return;
+  const identity = matchToolIds ? trimmedBodyIdentity(incoming) : undefined;
+  const toolKey = identity?.hasToolId ? identity.key : undefined;
+  if (!id && !toolKey) return;
   const index = messages.findIndex(
-    (message) => isBodyTrimmed(message) && getMessageId(message) === id,
+    (message) =>
+      isBodyTrimmed(message) &&
+      ((id && getMessageId(message) === id) ||
+        (toolKey && trimmedBodyIdentity(message).key === toolKey)),
   );
   const trimmed = messages[index];
   if (!trimmed || !completesBody(incoming, trimmed)) return;
   const next = [...messages];
-  next[index] = withBodyOf(trimmed, incoming);
+  next[index] = completeRow(trimmed, incoming);
   return next;
 }
 
@@ -144,19 +170,22 @@ export function keepLoadedBodies(
   previous: readonly Message[],
   replacement: Message[],
 ): Message[] {
-  if (previous.length === 0 || !replacement.some(isBodyTrimmed)) {
+  if (
+    !replacement.some(isBodyTrimmed) &&
+    !previous.some((message) => wasLoadedTrimmed(message))
+  ) {
     return replacement;
   }
   const previousById = new Map(
     previous.map((message) => [getMessageId(message), message]),
   );
   return replacement.map((message) => {
-    const loaded = isBodyTrimmed(message)
-      ? previousById.get(getMessageId(message))
-      : undefined;
-    return loaded
-      ? mergeTrimmedBodies(loaded, message, message, "jsonl")
-      : message;
+    const loaded = previousById.get(getMessageId(message));
+    if (!loaded) return message;
+    const merged = mergeTrimmedBodies(loaded, message, message, "jsonl");
+    return wasLoadedTrimmed(loaded) && !wasLoadedTrimmed(merged)
+      ? completeRow(merged, merged)
+      : merged;
   });
 }
 
@@ -177,7 +206,7 @@ export function hydrateTrimmedMessages(
       : undefined;
     if (!full) return message;
     changed = true;
-    return withBodyOf(message, full);
+    return completeRow(message, full);
   });
   return changed ? next : messages;
 }

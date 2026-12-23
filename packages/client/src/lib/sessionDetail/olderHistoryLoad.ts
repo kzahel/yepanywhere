@@ -48,8 +48,15 @@ export async function loadOlderHistory({
     }
     seenCursors.add(cursor);
 
-    const data = await coordinator.loadDetail(request.input);
+    const page = await coordinator.loadForWindow(request.input);
+    const { data } = page;
     onReply(data);
+    if (!page.isCurrent()) {
+      if (coordinator.isClosed) break;
+      // The window it extends was replaced; ask again from the new one.
+      seenCursors.delete(cursor);
+      continue;
+    }
 
     // A server/client identity change can leave a mounted transcript with
     // a before-message cursor the freshly normalized transcript no longer
@@ -61,8 +68,13 @@ export async function loadOlderHistory({
         break;
       }
       staleCursorRecoveryAttempted = true;
-      const refreshedTail = await coordinator.loadDetail(buildTailRequest());
+      const tail = await coordinator.loadForWindow(buildTailRequest());
+      const refreshedTail = tail.data;
       onReply(refreshedTail);
+      if (!tail.isCurrent()) {
+        if (coordinator.isClosed) break;
+        continue;
+      }
       if (refreshedTail.messages.length === 0) {
         break;
       }

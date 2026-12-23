@@ -150,6 +150,11 @@ never mutated.
   state on every toggle.
 - **Full always wins.** A trimmed copy never replaces content already present
   for the same message, from either the stream, a catch-up or hydration.
+- **Bodies are adopted by ID only**, by message ID or a provider's own tool call
+  ID. Codex rows paired by content share identity, never a trimmed body.
+- **A failed catch-up** is answered with a complete window, because it is still
+  that catch-up. A reprojection after a rewind is an ordinary window request
+  and may be trimmed.
 - **Expanding a turn** hydrates only that turn's trimmed messages. The summary
   shows progress, failure offers retry, and scroll stays anchored. Collapsing
   and expanding again needs no request.
@@ -163,10 +168,10 @@ never mutated.
   the other three conditions hold.
 - **Turning the developer flag off** stops new trimmed requests. Already loaded
   trimmed messages can still be hydrated.
-- **Missing messages** cause a clean full window reload.
+- **Missing messages** cause a clean full window reload, shared by everything
+  that needs it. Trimmed pages requested for the replaced window are dropped.
 - **Local app links** are read from tool output, under activity summaries and in
-  the Apps menu. They are missing until hydration unless the trimmer keeps
-  results that contain a local URL. Step 5 must settle which.
+  the Apps menu. The trimmer keeps them, so they need no hydration.
 - Other consumers of loaded messages must either work with trimmed bodies or
   hydrate what they need; none may present trimmed text as complete.
 

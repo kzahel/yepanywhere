@@ -3,7 +3,10 @@ import {
   getConversationViewPreference,
   subscribeConversationViewPreference,
 } from "../../hooks/useConversationView";
-import { getTrimmedConversationLoadingEnabled } from "../../hooks/useDeveloperMode";
+import {
+  getTrimmedConversationLoadingEnabled,
+  subscribeDeveloperMode,
+} from "../../hooks/useDeveloperMode";
 import { ensureVersionInfo } from "../../hooks/useVersion";
 import {
   getWorkflowTagsEnabled,
@@ -20,7 +23,8 @@ import { readVersionInfo } from "../versionQuery";
 export interface ConversationDetailView {
   /**
    * Whether to ask for a trimmed window now. Answers synchronously unless the
-   * server's support is the only fact still unknown.
+   * server's support is the only fact still unknown, and then as soon as the
+   * reader makes that fact irrelevant.
    */
   shouldTrim(): boolean | Promise<boolean>;
   /** The reader's view shows bodies, so every loaded message needs its own. */
@@ -51,6 +55,36 @@ function readerWantsTrimming(): boolean {
   return getTrimmedConversationLoadingEnabled() && readerHidesBodies();
 }
 
+function subscribeReader(listener: () => void): () => void {
+  const unsubscribeView = subscribeConversationViewPreference(listener);
+  const unsubscribeTags = subscribeWorkflowTagsEnabled(listener);
+  return () => {
+    unsubscribeView();
+    unsubscribeTags();
+  };
+}
+
+/** Wait for the server's answer, but no longer than the reader needs it. */
+function resolveServerSupport(
+  sourceKey: ClientSummarySourceKey,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const settle = (supported: boolean) => {
+      unsubscribeReader();
+      unsubscribeFlag();
+      resolve(supported);
+    };
+    const release = () => {
+      if (!readerWantsTrimming()) settle(false);
+    };
+    const unsubscribeReader = subscribeReader(release);
+    const unsubscribeFlag = subscribeDeveloperMode(release);
+    void ensureVersionInfo(sourceKey).then((version) =>
+      settle(serverHasCapability(version, CAPABILITY)),
+    );
+  });
+}
+
 export function createConversationDetailView(
   sourceKey: ClientSummarySourceKey,
 ): ConversationDetailView {
@@ -59,23 +93,13 @@ export function createConversationDetailView(
       if (!readerWantsTrimming()) return false;
       const version = readVersionInfo(sourceKey);
       if (version) return serverHasCapability(version, CAPABILITY);
-      return ensureVersionInfo(sourceKey).then(
-        (resolved) =>
-          readerWantsTrimming() && serverHasCapability(resolved, CAPABILITY),
-      );
+      return resolveServerSupport(sourceKey);
     },
     needsFullBodies: () => !readerHidesBodies(),
     mayHydrate: () => {
       const version = readVersionInfo(sourceKey);
       return !version || serverHasCapability(version, CAPABILITY);
     },
-    subscribe: (listener) => {
-      const unsubscribeView = subscribeConversationViewPreference(listener);
-      const unsubscribeTags = subscribeWorkflowTagsEnabled(listener);
-      return () => {
-        unsubscribeView();
-        unsubscribeTags();
-      };
-    },
+    subscribe: subscribeReader,
   };
 }

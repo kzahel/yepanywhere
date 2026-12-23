@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand/vanilla";
 import { api } from "../api/client";
+import { createSessionApi } from "../api/sessionClient";
 import {
   clearClientSummarySource,
   getClientSummarySnapshotForSource,
@@ -55,6 +56,11 @@ interface GetSessionBaseInput {
   sessionId: string;
   /** Leave out the bodies Conversation View hides; see conversationDetailView. */
   view?: "conversation";
+  /**
+   * Send on this transport. Needed by a request decided from one source's
+   * capabilities, because the default is whichever source is selected by then.
+   */
+  transport?: SourceTransport;
 }
 
 interface GetSessionBounds {
@@ -106,6 +112,8 @@ export interface HydrateSessionMessagesInput {
   projectId: string;
   sessionId: string;
   messageIds: readonly string[];
+  /** The source that trimmed the messages; see `GetSessionBaseInput`. */
+  transport: SourceTransport;
   signal?: AbortSignal;
 }
 
@@ -258,14 +266,19 @@ function sameTransportRegistration(
   return true;
 }
 
+function sessionApiOn(transport: SourceTransport) {
+  return createSessionApi((path, options) => transport.fetch(path, options));
+}
+
 const currentSourceApiClient: SourceApiClient = {
   getSession: (input) => {
     const { projectId, sessionId } = input;
+    const sessionApi = input.transport ? sessionApiOn(input.transport) : api;
     if (input.fullHistory === true) {
       if (!input.fullHistoryReason.trim()) {
         throw new Error("Full-history session request requires a reason.");
       }
-      return api.getSession(projectId, sessionId, undefined, {
+      return sessionApi.getSession(projectId, sessionId, undefined, {
         fullHistory: true,
         fullHistoryReason: input.fullHistoryReason,
         ...(input.tailTurns !== undefined
@@ -317,14 +330,25 @@ const currentSourceApiClient: SourceApiClient = {
       };
     }
     if (!options) {
-      return api.getSession(projectId, sessionId, afterMessageId);
+      return sessionApi.getSession(projectId, sessionId, afterMessageId);
     }
-    return api.getSession(projectId, sessionId, afterMessageId, options);
+    return sessionApi.getSession(projectId, sessionId, afterMessageId, options);
   },
   getSessionMetadata: ({ projectId, sessionId }) =>
     api.getSessionMetadata(projectId, sessionId),
-  hydrateSessionMessages: ({ projectId, sessionId, messageIds, signal }) =>
-    api.hydrateSessionMessages(projectId, sessionId, messageIds, signal),
+  hydrateSessionMessages: ({
+    projectId,
+    sessionId,
+    messageIds,
+    transport,
+    signal,
+  }) =>
+    sessionApiOn(transport).hydrateSessionMessages(
+      projectId,
+      sessionId,
+      messageIds,
+      signal,
+    ),
 };
 
 const currentSessionDetailRuntime: SessionDetailRuntime = {

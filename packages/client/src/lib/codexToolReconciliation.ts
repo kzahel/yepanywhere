@@ -8,6 +8,7 @@ import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
+import { withBodyOf } from "./sessionDetail/trimmedBodyMerge";
 
 // A durable tool call is written near its live nested-tool or plan-update
 // event. Keep this window deliberately narrow and require exact normalized
@@ -16,9 +17,7 @@ import { getMessageContent, mergeMessage } from "./mergeMessages";
 const CODEX_TOOL_CORRELATION_WINDOW_MS = 10_000;
 
 interface ToolUseCandidate {
-  block: Record<string, unknown>;
-  bodyTrimmed: boolean;
-  fingerprint: string | null;
+  fingerprint: string;
   metadata: CodexToolCorrelationMetadata;
   timestampMs: number;
   toolUseId: string;
@@ -138,58 +137,6 @@ function getToolUseFingerprint(
   )}`;
 }
 
-const INPUT_KEY_ALIASES: Record<string, string> = {
-  cmd: "command",
-  workdir: "cwd",
-};
-
-function getStringInputs(candidate: ToolUseCandidate): Map<string, string> {
-  const inputs = new Map<string, string>();
-  const input = candidate.block.input;
-  if (!input || typeof input !== "object" || Array.isArray(input))
-    return inputs;
-  for (const [key, value] of Object.entries(input)) {
-    if (typeof value !== "string") continue;
-    const name = INPUT_KEY_ALIASES[key] ?? key;
-    inputs.set(
-      name,
-      name === "command" && candidate.metadata.origin === "command_execution"
-        ? (unwrapCodexCommandExecutionShell(value) ?? value)
-        : value,
-    );
-  }
-  return inputs;
-}
-
-/**
- * A trimmed durable call keeps only some inputs, possibly cut short, so it can
- * never equal its live twin. What it kept must agree with the live call, and it
- * must have kept something: a tool name alone does not identify a call.
- */
-function trimmedInputsAgree(
-  durable: ToolUseCandidate,
-  live: ToolUseCandidate,
-): boolean {
-  if (durable.block.name !== live.block.name) return false;
-  const liveInputs = getStringInputs(live);
-  let agreed = false;
-  for (const [key, value] of getStringInputs(durable)) {
-    const kept = value.replace(/(?:…|\.\.\.)$/, "");
-    const complete = liveInputs.get(key);
-    if (!kept || complete === undefined) continue;
-    if (!complete.startsWith(kept)) return false;
-    // A shared directory is true of every call in the turn.
-    if (key !== "cwd") agreed = true;
-  }
-  return agreed;
-}
-
-function isSameCall(durable: ToolUseCandidate, live: ToolUseCandidate) {
-  return durable.bodyTrimmed
-    ? trimmedInputsAgree(durable, live)
-    : live.fingerprint === durable.fingerprint;
-}
-
 function getTimestampMs(
   message: Message,
   metadata: CodexToolCorrelationMetadata,
@@ -212,12 +159,8 @@ function collectToolUseCandidates(messages: Message[]): ToolUseCandidate[] {
     if (timestampMs === null) continue;
     const toolUseId = block.id;
     const fingerprint = getToolUseFingerprint(block, metadata.origin);
-    const bodyTrimmed = isBodyTrimmed(message);
-    if (typeof toolUseId !== "string" || (!fingerprint && !bodyTrimmed))
-      continue;
+    if (typeof toolUseId !== "string" || !fingerprint) continue;
     candidates.push({
-      block,
-      bodyTrimmed,
       fingerprint,
       metadata,
       timestampMs,
@@ -270,12 +213,19 @@ function withCorrelation(
   };
 }
 
+/**
+ * A pair found by content says the rows are one call. It does not say the live
+ * body is the one trimming removed: equal commands in one turn can print
+ * different output, so a trimmed row keeps waiting for its own body.
+ */
 function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
-  return mergeMessage(
+  const merged = mergeMessage(
     existing,
     incoming,
     (incoming._source ?? "sdk") === "jsonl" ? "jsonl" : "sdk",
   );
+  const trimmed = [existing, incoming].find(isBodyTrimmed);
+  return trimmed ? withBodyOf(merged, trimmed) : merged;
 }
 
 /**
@@ -288,8 +238,7 @@ function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
  *
  * Exact normalized semantics, turn id, nearest timestamp, and one-to-one
  * pairing are all required. Once paired, the durable call id becomes the
- * canonical parent/result identity. A trimmed durable call is compared on the
- * inputs it kept, under the same turn, time and pairing rules. Ambiguous or multi-call orchestration is
+ * canonical parent/result identity. Ambiguous or multi-call orchestration is
  * left untouched rather than content-deduped heuristically.
  */
 export function reconcileCodexToolMessages(messages: Message[]): Message[] {
@@ -331,7 +280,7 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     for (const live of liveCandidates) {
       if (matchedLiveIds.has(live.metadata.itemId)) continue;
       if (live.metadata.turnId !== durable.metadata.turnId) continue;
-      if (!isSameCall(durable, live)) continue;
+      if (live.fingerprint !== durable.fingerprint) continue;
       const deltaMs = Math.abs(live.timestampMs - durable.timestampMs);
       if (deltaMs > CODEX_TOOL_CORRELATION_WINDOW_MS) continue;
       if (deltaMs < bestDeltaMs) {
