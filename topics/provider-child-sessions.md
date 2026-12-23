@@ -183,6 +183,11 @@ Antigravity conversation id. In order:
 2. Otherwise a `subagent` item among the foreground waits or background work
    means running.
 
+For a Codex child both come from the one tracker that watches the child's own
+thread, so its list also covers what the parent's thread never reports: a
+failed or aborted child, a follow-up run, and a child that outlives the
+parent's turn. The status its rollout suggests is only the page's fallback.
+
 The overlay needs a live process owned by this server. A terminated or dead
 process, an external session and an unowned session give no evidence; the last
 record of a dead process still lists work that died with it. After a server

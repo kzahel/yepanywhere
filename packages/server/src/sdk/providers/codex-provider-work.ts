@@ -81,6 +81,7 @@ export class CodexProviderWorkTracker {
         PROVIDER_WORK_ITEM_LIMIT,
       ),
       foregroundWaits: [...this.waits.values()],
+      subagents: this.subagents.states(),
     };
   }
 
@@ -93,11 +94,11 @@ export class CodexProviderWorkTracker {
       this.subagents.running().length === 0 &&
       this.waits.size === 0
     ) {
-      this.subagents.clear();
+      this.subagents.stopAll();
       return;
     }
     this.terminals.clear();
-    this.subagents.clear();
+    this.subagents.stopAll();
     this.waits.clear();
     this.changed();
   }

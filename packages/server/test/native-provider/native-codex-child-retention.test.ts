@@ -64,6 +64,12 @@ describe.each(providers.filter(isCodex))(
       await vi.waitFor(() => expect(retention().retained).toBe(false), {
         timeout: 5_000,
       });
+      // Codex names children by thread, so match the outcomes alone.
+      expect(
+        retention()
+          .subagents?.map((child) => child.status)
+          .sort(),
+      ).toEqual(["completed", "failed"]);
       expect(f.proc.state.type).toBe("idle");
       expect(f.proc.isProcessAlive).toBe(true);
     }, 60_000);

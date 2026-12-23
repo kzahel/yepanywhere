@@ -92,8 +92,10 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   subagents, including those a subagent started (with `parentId`), labelled
   with the last segment of their `agent_path`.
 - A Codex child's run starts at its launch or when its own thread turns
-  active, and ends only by evidence for that run: its thread stops being
-  active or closes, or the run's turn completes. The parent's `completed`
+  active, and ends only by evidence for that run: the run's turn completes,
+  its thread closes, or its thread stops being active when no turn was
+  reported. The status change just before a reported turn's completion does
+  not end it, because the completion says how it went. The parent's `completed`
   activity ends it only when it names that turn, so a late one cannot end a
   restarted child. The parent's `interrupted` is not an ending; the child's
   thread reports the interrupted turn. The `idle` a new thread reports before
@@ -112,13 +114,13 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   with the process-wide sweep (`lib/processIdleSweep.ts`), and it leaves on
   release, app-server replacement and session end. The sweep runs in the
   process that owns the app-server, so a provider-host worker checks its
-  children without a backend. Reading the
-  snapshot never asks Codex anything, because `thread/read` can open the
-  child's rollout. A child has at most one unanswered request; it times out
-  after five seconds, which leaves the child running until the next check.
-  A failed request does the same, and a thread Codex no longer has is released. A child
-  that never reported a turn and is still `idle` after a full interval lost
-  its turn's notifications, and is released.
+  children without a backend. Reading the snapshot never asks Codex anything,
+  because `thread/read` can open the child's rollout. A child has at most one
+  unanswered request; it times out after five seconds, which leaves the child
+  running until the next check. A failed request does the same, and a thread
+  Codex no longer has is released. A child that never reported a turn and is
+  still `idle` after a full interval lost its turn's notifications, and is
+  released.
 - A follow-up whose start was lost is found the same way. A parent's message
   to a settled child (`interacted`, or a v1 agent call) does not mean that it
   runs, so it only marks the child for one check at the next of these points.
@@ -171,9 +173,13 @@ entries. Ended children leave first, and a child that left is unknown again.
   than finished. A level does not list blocking children, so it ends none of
   them. A child just sent to the background survives one `result` while the
   list that names it is on its way.
-- **Codex** does not publish the list yet; a running child has only its work
-  item, and an ended one is unknown. Plan 208 step 2's per-thread tracker
-  supplies it.
+- **Codex** publishes the state its per-thread tracker also derives the work
+  items and retention from, so the three cannot disagree. A child is `running`
+  from its launch or restart until [that run ends](#recorded-work). The
+  outcome is the status of the child's own turn, or the parent's `completed`
+  for that turn. A child is `settled` when a status check found it idle or
+  gone, its thread closed, or its app-server was replaced, and a later
+  completion of the same turn still supplies the outcome.
 - **Antigravity** reads `conversation_summaries.db`. A running child has its
   work item, a killed child is `interrupted`, and an idle child is `settled`,
   because the summaries do not say how it went.

@@ -1,4 +1,8 @@
 import type { ProviderWorkItem } from "@yep-anywhere/shared";
+import {
+  PROVIDER_SUBAGENT_STATE_LIMIT,
+  type ProviderSubagentState,
+} from "@yep-anywhere/shared/provider-child-status";
 import { registerIdleSweep } from "../../lib/processIdleSweep.js";
 
 /** How long running children go unchecked for an ending YA never saw. */
@@ -9,6 +13,15 @@ const REMEMBERED_THREAD_LIMIT = 64;
 
 /** Prefix Codex puts before the child's turn id on a `completed` activity. */
 const COMPLETED_ACTIVITY_PREFIX = "subagent-completed-";
+
+/** How a run ended; `settled` when Codex did not say. */
+type Outcome = Exclude<ProviderSubagentState["status"], "running">;
+
+const TURN_OUTCOMES: Readonly<Record<string, Outcome>> = {
+  completed: "completed",
+  failed: "failed",
+  interrupted: "interrupted",
+};
 
 export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object"
@@ -32,6 +45,8 @@ interface OtherThread {
   /** The current run's turn, once reported. */
   turnId?: string;
   endedTurnId?: string;
+  /** How the latest run ended; read only while `ended`. */
+  outcome: Outcome;
   path?: string;
   /** The subagent that started it; absent for the session's own children. */
   parentId?: string;
@@ -45,7 +60,9 @@ interface OtherThread {
 }
 
 /**
- * Which of a session's Codex subagent threads are running.
+ * Which of a session's Codex subagent threads are running, and how the others
+ * ended. It is the only source of a Codex child's live status: retention, the
+ * work items and the subagent states all read the same per-thread state.
  *
  * The parent's items name the children, but do not say how each one ends:
  * Codex sends `completed` only for a child that succeeded, possibly after a
@@ -68,8 +85,23 @@ export class CodexSubagentWork {
     private readonly now: () => Date,
   ) {}
 
-  clear(): void {
-    this.threads.clear();
+  /** The app-server is gone, and every child that still ran with it. */
+  stopAll(): void {
+    for (const [id, thread] of [...this.threads]) {
+      this.threads.delete(id);
+      if (!thread.subagent || thread.state === "unseen") continue;
+      const running = isRunning(thread);
+      // A new object, so that no unanswered request can touch it.
+      this.threads.set(id, {
+        ...thread,
+        state: "ended",
+        endedTurnId: thread.turnId ?? thread.endedTurnId,
+        turnId: undefined,
+        outcome: running ? "settled" : thread.outcome,
+        unconfirmed: false,
+        reading: false,
+      });
+    }
     this.syncSweep();
   }
 
@@ -89,6 +121,20 @@ export class CodexSubagentWork {
       ...(thread.parentId ? { parentId: thread.parentId } : {}),
       source: "codex:subAgentActivity",
     }));
+  }
+
+  /** Running children, then the latest ended ones, up to the shared limit. */
+  states(): ProviderSubagentState[] | undefined {
+    const running: ProviderSubagentState[] = [];
+    const ended: ProviderSubagentState[] = [];
+    for (const [id, thread] of this.threads) {
+      const status = statusOf(thread);
+      if (status) (status === "running" ? running : ended).push({ id, status });
+    }
+    const states = [...running, ...ended.reverse()];
+    return states.length
+      ? states.slice(0, PROVIDER_SUBAGENT_STATE_LIMIT)
+      : undefined;
   }
 
   /**
@@ -119,6 +165,13 @@ export class CodexSubagentWork {
     switch (method) {
       case "thread/status/changed": {
         const status = optionalString(record(params.status)?.type);
+        // A reported turn ends with its own completion, which follows and
+        // says how. An error status can even precede more of the same turn.
+        if (
+          (status === "idle" || status === "systemError") &&
+          this.threads.get(threadId)?.turnId
+        )
+          return;
         if (status) this.applyStatus(threadId, status);
         return;
       }
@@ -130,10 +183,19 @@ export class CodexSubagentWork {
         return;
       case "turn/completed":
         this.update(threadId, (thread) => {
-          if (!turnId || turnId === thread.endedTurnId) return;
+          if (!turnId) return;
+          const known = turnId === thread.endedTurnId;
           // A turn older than the current run says nothing about it.
-          if (thread.turnId && turnId !== thread.turnId) return;
-          this.end(threadId, thread, turnId);
+          if (isRunning(thread)) {
+            if (known || (thread.turnId && turnId !== thread.turnId)) return;
+          } else if (known && thread.outcome !== "settled") return;
+          const status = optionalString(record(params.turn)?.status) ?? "";
+          this.end(
+            threadId,
+            thread,
+            TURN_OUTCOMES[status] ?? "settled",
+            turnId,
+          );
         });
         return;
       case "thread/closed":
@@ -165,8 +227,15 @@ export class CodexSubagentWork {
           ? id.slice(COMPLETED_ACTIVITY_PREFIX.length)
           : undefined;
         // Before a child reports any turn, its first is the only candidate.
-        if (turnId && (thread.state === "launched" || turnId === thread.turnId))
-          this.end(threadId, thread, turnId);
+        if (
+          turnId &&
+          (thread.state === "launched" ||
+            turnId === thread.turnId ||
+            (thread.state === "ended" &&
+              thread.outcome === "settled" &&
+              turnId === thread.endedTurnId))
+        )
+          this.end(threadId, thread, "completed", turnId);
       }
       // `interrupted` only announces an ending the child's thread reports.
     });
@@ -238,8 +307,10 @@ export class CodexSubagentWork {
   private applyStatus(threadId: string, status: string): void {
     this.update(threadId, (thread) => {
       if (status === "active") this.begin(thread);
+      else if (thread.state === "ended") return;
+      else if (status === "systemError") this.end(threadId, thread, "failed");
       else if (status !== "idle" || !this.awaitsFirstTurn(thread))
-        this.end(threadId, thread);
+        this.end(threadId, thread, "settled");
     });
   }
 
@@ -265,9 +336,11 @@ export class CodexSubagentWork {
   private end(
     threadId: string,
     thread: OtherThread,
+    outcome: Outcome,
     turnId = thread.turnId,
   ): void {
     thread.state = "ended";
+    thread.outcome = outcome;
     thread.endedTurnId = turnId ?? thread.endedTurnId;
     thread.turnId = undefined;
     // Keep the map ordered by how recently each thread settled.
@@ -288,10 +361,10 @@ export class CodexSubagentWork {
   /** Apply evidence about a thread and publish a change it makes. */
   private update(threadId: string, apply: (thread: OtherThread) => void): void {
     const thread = this.threads.get(threadId) ?? this.remember(threadId);
-    const wasListed = thread.subagent && isRunning(thread);
+    const before = statusOf(thread);
     thread.revision++;
     apply(thread);
-    if (wasListed === (thread.subagent && isRunning(thread))) return;
+    if (statusOf(thread) === before) return;
     this.syncSweep();
     this.onChange();
   }
@@ -306,6 +379,7 @@ export class CodexSubagentWork {
     const thread: OtherThread = {
       subagent: false,
       state: "unseen",
+      outcome: "settled",
       unconfirmed: false,
       reading: false,
       revision: 0,
@@ -332,6 +406,14 @@ export class CodexSubagentWork {
 
 function isRunning({ state }: Pick<OtherThread, "state">): boolean {
   return state === "launched" || state === "running";
+}
+
+/** A child's published status; none before it is known to have run. */
+function statusOf(
+  thread: OtherThread,
+): ProviderSubagentState["status"] | undefined {
+  if (!thread.subagent || thread.state === "unseen") return undefined;
+  return isRunning(thread) ? "running" : thread.outcome;
 }
 
 /** A parent started the thread, unless the thread already said more. */

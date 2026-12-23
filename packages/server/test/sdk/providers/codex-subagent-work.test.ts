@@ -48,6 +48,10 @@ function fixture() {
     running: () =>
       tracker.getSnapshot().backgroundWork?.map((work) => work.label),
     retained: () => tracker.getSnapshot().retained,
+    states: () =>
+      Object.fromEntries(
+        (tracker.getSnapshot().subagents ?? []).map((s) => [s.id, s.status]),
+      ),
   };
 }
 const reads = (type: string) => async () => ({ thread: { status: { type } } });
@@ -386,6 +390,39 @@ describe("Codex subagent retention", () => {
       await answered();
       expect(f.retained()).toBe(true);
     });
+  });
+
+  it("keeps an unexplained ending until the turn's own completion explains it", async () => {
+    const f = fixture();
+    f.observe(...spawned("child"));
+    f.threads.set("child", reads("idle"));
+    f.observe(rootTurnEnds);
+    await answered();
+    expect(f.states()).toEqual({ child: "settled" });
+    f.observe(turnCompleted("child", "child-turn-1", "failed"));
+    expect(f.states()).toEqual({ child: "failed" });
+    expect(f.onChange).toHaveBeenCalledTimes(3);
+    f.observe(...activity("completed", "child", { turn: "child-turn-1" }));
+    expect(f.states()).toEqual({ child: "failed" });
+  });
+
+  it("does not end a turn at an error status before its completion", () => {
+    const f = fixture();
+    f.observe(...spawned("child"), status("child", "systemError"));
+    expect(f.states()).toEqual({ child: "running" });
+    f.observe(turnCompleted("child", "child-turn-1", "failed"));
+    expect(f.states()).toEqual({ child: "failed" });
+  });
+
+  it("lists running children, then the latest ended ones, up to the limit", () => {
+    const f = fixture();
+    f.observe(...spawned("outliving"));
+    for (let i = 0; i < 40; i++)
+      f.observe(...spawned(`child-${i}`), ...failed(`child-${i}`));
+    const ids = Object.keys(f.states());
+    expect(ids).toHaveLength(32);
+    expect(ids.slice(0, 2)).toEqual(["outliving", "child-39"]);
+    expect(ids.at(-1)).toBe("child-9");
   });
 
   it("forgets the longest settled threads, never a running one", () => {

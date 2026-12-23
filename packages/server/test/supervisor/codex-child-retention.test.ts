@@ -1,20 +1,31 @@
+import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { apiSessionState } from "../../src/core-api/owned-sessions.js";
 import { CodexProviderWorkTracker } from "../../src/sdk/providers/codex-provider-work.js";
+import { reviveRetention } from "../../src/sdk/providers/hosted-provider-snapshots.js";
 import type { UserMessage } from "../../src/sdk/types.js";
+import {
+  providerChildPageStatus,
+  withRowChildStatuses,
+} from "../../src/sessions/provider-child-status.js";
 import { sessionProviderPhaseFromProcess } from "../../src/sessions/session-provider-phase.js";
 import { sessionActivityFromProcess } from "../../src/sessions/session-runtime-overlay.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
+import { type BusEvent, EventBus } from "../../src/watcher/EventBus.js";
 import {
   createControllableIterator,
   MessageQueue,
   waitFor,
 } from "../process.test-support.js";
 import {
+  activity,
   failed,
   ROOT,
   spawned,
+  status,
   succeeded,
+  turnCompleted,
+  turnStarted,
 } from "../support/codex-subagent-frames.js";
 import { controlledProvider } from "../support/scripted-provider.js";
 
@@ -47,7 +58,10 @@ async function endedTurnWithChild(idleTimeoutMs = 60_000) {
     },
   });
   Object.assign(provider, { name: "codex" });
-  const s = new Supervisor({ provider, idleTimeoutMs });
+  const eventBus = new EventBus();
+  const events: BusEvent["type"][] = [];
+  eventBus.subscribe((event) => events.push(event.type));
+  const s = new Supervisor({ provider, idleTimeoutMs, eventBus });
   instances.push(s);
   const process = await s.startSession("/tmp/test", { text: "launch" });
   if ("queued" in process || "error" in process)
@@ -69,7 +83,59 @@ async function endedTurnWithChild(idleTimeoutMs = 60_000) {
   expect(await nextInput()).toContain("launch");
   observe(...spawned("probe"));
   await endTurn();
-  return { process, supervisor: s, nextInput, observe, endTurn };
+
+  /** What each server projection says about a child, given a stale page. */
+  const child = (id: string) => {
+    const updatedAt = "2026-12-23T00:00:00.000Z";
+    const [row] = withRowChildStatuses(
+      [
+        {
+          id: process.sessionId,
+          providerChildren: [
+            { id, parentSessionId: ROOT, updatedAt },
+          ] as ProviderChildSessionSummary[],
+        },
+      ],
+      s,
+    );
+    const { status, settled } = row!.providerChildren[0]!;
+    const { providerRetention } = process.getLivenessSnapshot();
+    const listed = (states = providerRetention?.subagents) =>
+      states?.find((state) => state.id === id)?.status;
+    // A provider-host backend reads the same record as JSON.
+    const hosted = reviveRetention(
+      JSON.parse(JSON.stringify(process.getProviderRetentionSnapshot())),
+    );
+    expect(listed(hosted.subagents)).toBe(listed());
+    // The work list names a child exactly while its state says running.
+    expect(
+      providerRetention?.backgroundWork?.some((work) => work.id === id) ??
+        false,
+    ).toBe(listed() === "running");
+    return {
+      row: settled ? "settled" : status,
+      live: listed(),
+      page: providerChildPageStatus(
+        {
+          id,
+          status: "running",
+          statusFromTranscript: true,
+          messages: [{ timestamp: updatedAt }],
+        },
+        { process, isExternal: false },
+      ),
+    };
+  };
+  return {
+    process,
+    supervisor: s,
+    nextInput,
+    observe,
+    endTurn,
+    child,
+    events,
+    replaceAppServer: () => tracker.reset(),
+  };
 }
 
 const queued = (
@@ -163,5 +229,77 @@ describe("a Codex session whose turn ended while a child runs", () => {
     f.observe(...succeeded("probe"));
     await waitFor(() => expect(f.supervisor.getAllProcesses()).toEqual([]));
     expect(Date.now() - releasedAt).toBeGreaterThanOrEqual(140);
+  });
+});
+
+describe("a Codex child's status in the server's projections", () => {
+  type Fixture = Awaited<ReturnType<typeof endedTurnWithChild>>;
+  const said = (status: string) => ({
+    row: status,
+    live: status,
+    page: status,
+  });
+  const unsaid = { row: "settled", live: "settled", page: "interrupted" };
+  const interrupted = [
+    ...activity("interrupted", "probe"),
+    status("probe", "idle"),
+    turnCompleted("probe", "probe-turn-1", "interrupted"),
+  ];
+  const closed = [{ method: "thread/closed", params: { threadId: "probe" } }];
+
+  it.each([
+    [
+      "succeeds",
+      said("completed"),
+      (f: Fixture) => f.observe(...succeeded("probe")),
+    ],
+    ["fails", said("failed"), (f: Fixture) => f.observe(...failed("probe"))],
+    [
+      "is interrupted",
+      said("interrupted"),
+      (f: Fixture) => f.observe(...interrupted),
+    ],
+    ["has its thread closed", unsaid, (f: Fixture) => f.observe(...closed)],
+    ["loses its app-server", unsaid, (f: Fixture) => f.replaceAppServer()],
+  ])(
+    "outlives the parent's turn as running, then %s",
+    async (_name, end, act) => {
+      const f = await endedTurnWithChild();
+      expect(f.process.state.type).toBe("idle");
+      expect(f.child("probe")).toEqual(said("running"));
+
+      f.events.length = 0;
+      act(f);
+      expect(f.child("probe")).toEqual(end);
+      expect(f.process.isRetainingProviderWork()).toBe(false);
+      // One announcement, however many frames the ending took.
+      expect(
+        f.events.filter((type) => type === "session-provider-phase-changed"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("follows a second run past stale news of the first", async () => {
+    const f = await endedTurnWithChild();
+    f.observe(...succeeded("probe"));
+    f.observe(status("probe", "active"));
+    expect(f.child("probe")).toEqual(said("running"));
+    f.observe(...activity("completed", "probe", { turn: "probe-turn-1" }));
+    f.observe(turnStarted("probe", "probe-turn-2"));
+    f.observe(...activity("interacted", "probe"));
+    expect(f.child("probe")).toEqual(said("running"));
+    f.observe(...failed("probe", "probe-turn-2"));
+    expect(f.child("probe")).toEqual(said("failed"));
+  });
+
+  it("announces one child's end while another still retains the session", async () => {
+    const f = await endedTurnWithChild();
+    f.observe(...spawned("other"));
+    f.events.length = 0;
+    f.observe(...failed("probe"));
+    expect(f.child("probe")).toEqual(said("failed"));
+    expect(f.child("other")).toEqual(said("running"));
+    // Rows and pages refresh; nothing that follows retention runs.
+    expect(f.events).toEqual(["session-provider-phase-changed"]);
   });
 });
