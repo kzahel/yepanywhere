@@ -24,14 +24,7 @@ export const EXTENSIONLESS_IMAGE_CANDIDATES = [
   "gif",
 ] as const;
 
-const VIDEO_EXTENSIONS = new Set([
-  "mp4",
-  "webm",
-  "mov",
-  "avi",
-  "mkv",
-  "ogv",
-]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "avi", "mkv", "ogv"]);
 
 const AUDIO_EXTENSIONS = new Set([
   "wav",
