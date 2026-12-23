@@ -29,6 +29,18 @@ export function getSelectionPlainText(
     .join("\n\n");
 }
 
+function leadingNewlines(text: string): number {
+  let count = 0;
+  while (text[count] === "\n") count += 1;
+  return count;
+}
+
+function trailingNewlines(text: string): number {
+  let count = 0;
+  while (text[text.length - 1 - count] === "\n") count += 1;
+  return count;
+}
+
 /** Read a cloned selection, retaining structural line breaks and excluding UI. */
 export function getVisibleSelectionText(fragment: ParentNode & Node): string {
   restoreFormulaSources(fragment);
@@ -51,23 +63,29 @@ export function getVisibleSelectionText(fragment: ParentNode & Node): string {
         boundary: 1,
       };
     }
-    let content = "";
+    // Joined once at the end: inspecting the text built so far for every child
+    // is quadratic, and froze a quote in a 3,000-paragraph file for seconds.
+    const parts: string[] = [];
+    let trailing = 0;
     let previousBoundary = 0;
     for (const child of node.childNodes) {
       const part = text(child);
       if (!part.content) continue;
-      if (content) {
+      if (parts.length > 0) {
         const boundary = Math.max(previousBoundary, part.boundary);
-        const existing =
-          (content.match(/\n*$/)?.[0].length ?? 0) +
-          (part.content.match(/^\n*/)?.[0].length ?? 0);
-        content += "\n".repeat(Math.max(0, boundary - existing));
+        const added = boundary - trailing - leadingNewlines(part.content);
+        if (added > 0) {
+          parts.push("\n".repeat(added));
+          trailing += added;
+        }
       }
-      content += part.content;
+      parts.push(part.content);
+      const ending = trailingNewlines(part.content);
+      trailing = ending === part.content.length ? trailing + ending : ending;
       previousBoundary = part.boundary;
     }
     return {
-      content,
+      content: parts.join(""),
       boundary:
         element && BLOCK_ELEMENTS.has(element.tagName)
           ? element.tagName === "P"
