@@ -352,8 +352,8 @@ describe("hydration", () => {
   });
 
   it("fills what was omitted and keeps the blocks already shown", async () => {
-    const block = (row: Message) =>
-      (row.message?.content as ContentBlock[])[0] as ContentBlock;
+    const [call] = (toolCall("m").message?.content ?? []) as ContentBlock[];
+    const complete = { ...call, _displayActions: [] } as ContentBlock;
     const prose = (html: string): ContentBlock => ({
       type: "text",
       text: "See the notes",
@@ -369,13 +369,11 @@ describe("hydration", () => {
       ...thinking("mixed", 1),
       message: {
         role: "assistant",
-        content: [prose(html), block(toolCall("m")), todo(snapshot)],
+        content: [prose(html), complete, todo(snapshot)],
       },
     });
-    const complete = { ...block(toolCall("m")), _displayActions: [] };
     // The page hydration reads can cite less, and differ in its latest list.
     const reply = mixed("plain", "older");
-    (reply.message?.content as ContentBlock[])[1] = complete;
     const server = new TrimmingServer([
       mixed("cited", "latest"),
       toolResult("m", 2),

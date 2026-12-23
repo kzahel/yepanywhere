@@ -193,8 +193,8 @@ const EXPANDED_HISTORY_COURTESY_TURN_TARGET = Math.max(
   30,
 );
 
-/** `overtaken`: its reply no longer fits the loaded window, so fetch again. */
-type SessionDetailFetchTask = () => Promise<undefined | void | "overtaken">;
+/** Resolves to `"overtaken"` when its reply no longer fits the loaded window. */
+type SessionDetailFetchTask = () => Promise<unknown>;
 
 const OVERTAKEN_FETCH_LIMIT = 3;
 
@@ -352,7 +352,6 @@ export class SessionDetailCoordinator {
     const request = this.replies.get(data);
     if (!this.trims || !request) return true;
     return (
-      !this.closed &&
       request.epoch === this.windowEpoch &&
       (request.before === undefined ||
         request.before ===

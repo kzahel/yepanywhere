@@ -239,6 +239,62 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     ).toEqual([undefined, "b-result", undefined]);
   });
 
+  it("keeps a new row whose catch-up lost to a window read before it", async () => {
+    const server = new TrimmingServer([prompt("older"), ...TURN]);
+    server.olderCount = 1;
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    // Nothing precedes the window any more, so Load older reads it again.
+    server.transcript = TURN;
+    server.olderCount = 0;
+    server.holdWindows = true;
+    let older: Promise<void> | undefined;
+    act(() => {
+      older = result.current.loadOlderMessages();
+    });
+    await act(async () => server.heldWindows[0]?.());
+    expect(server.heldWindows).toHaveLength(2);
+    server.transcript = [...TURN, prompt("new", 5)];
+    let caughtUp: Promise<void> | undefined;
+    act(() => {
+      caughtUp = result.current.fetchNewMessages();
+    });
+    expect(server.heldWindows).toHaveLength(3);
+    server.holdWindows = false;
+    await act(async () => {
+      server.heldWindows[1]?.();
+      await older;
+      server.heldWindows[2]?.();
+      await caughtUp;
+    });
+    expect(result.current.messages.map(getMessageId)).toEqual([
+      ...TURN.map(getMessageId),
+      "new",
+    ]);
+    expect(server.windowRequests).toHaveLength(5);
+  });
+
+  it("reads the first saved rows complete, beside the live ones", async () => {
+    const server = new TrimmingServer([], "opencode");
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const live = [toolCall("a"), toolResult("a")];
+    act(() => {
+      live.forEach(({ timestamp: _none, ...row }, index) =>
+        result.current.handleStreamMessageEvent({
+          ...row,
+          uuid: `made-up-${index}`,
+        }),
+      );
+    });
+    server.transcript = TURN.slice(0, 3);
+    await act(() => result.current.fetchNewMessages());
+    expect(result.current.messages.map(getMessageId)).toEqual(
+      expect.arrayContaining(["ask", "a-use", "a-result"]),
+    );
+    expect(result.current.messages.some(isBodyTrimmed)).toBe(false);
+  });
+
   it("requests search pages complete, since hydration cannot fill them", async () => {
     const server = new TrimmingServer(TURN);
     const { result } = mount(server);
