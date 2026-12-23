@@ -5,9 +5,10 @@ window was replaced meanwhile, for example after a rewind or a missed catch-up,
 and now begins later, the rows between the page and the new window are missing
 without any sign of it. **Load older** also applies a page and requests the next
 one after the view closed. A slow first or cached-session refresh likewise
-replaces a newer window.
+replaces a newer window. A catch-up queued behind another still runs after the
+view closed, and can change the transcript kept for the next visit.
 
-The paths are `loadOlderHistory` in
+The paths are `runExclusiveFetchNewMessages`, `loadOlderHistory` in
 [olderHistoryLoad.ts](../packages/client/src/lib/sessionDetail/olderHistoryLoad.ts)
 and `applyInitialLoad`, `applyWarmRefresh` and `applyOlderPage` in
 [sessionDetailCoordinator.ts](../packages/client/src/lib/sessionDetail/sessionDetailCoordinator.ts).

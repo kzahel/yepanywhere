@@ -473,10 +473,22 @@ describe("hydration", () => {
       await session.detail.loadDetail(WINDOW),
     );
     // "think" left the window meanwhile; its body must not bring it back.
+    await flush();
     server.hydrations[0]?.answer({
-      messages: [thinking("think", 1), toolResult("b", 5)],
+      messages: [
+        thinking("think", 1),
+        { ...toolResult("b", 5), toolUseResult: { stdout: "outdated" } },
+      ],
       missingIds: [],
     });
+    await flush();
+    expect(session.trimmed()).toContain("b-result");
+    // The new window still lacks one of them, which was asked for again.
+    expect(server.hydrations.map((call) => call.ids)).toEqual([
+      ["think", "b-result"],
+      ["b-result"],
+    ]);
+    server.hydrations[1]?.answer();
 
     expect(await pending).toBe(true);
     expect(session.ids()).toEqual([
@@ -492,26 +504,55 @@ describe("hydration", () => {
     expect(bodyOf(session.row("c-use"))).toEqual(bodyOf(toolCall("c", 8)));
   });
 
-  it("ignores a reply to a window that was discarded or a view that closed", async () => {
+  it("ends when the view closes", async () => {
     const server = new TrimmingServer(TURN);
     const session = open(server);
-    for (const discard of [
-      () => session.load(),
-      async () => session.release(),
-    ]) {
-      await session.load();
-      const pending = session.detail.hydration.hydrate(["a-use"]);
+    await session.load();
+    const pending = session.detail.hydration.hydrate(["a-use"]);
+    await flush();
+    session.release();
+    expect(server.hydrations[0]?.signal?.aborted).toBe(true);
+    server.hydrations[0]?.answer();
+    expect(await pending).toBe(false);
+    expect(session.detail.hydration.statusOf(["a-use"])).toBe("idle");
+    expect(server.hydrations).toHaveLength(1);
+  });
+
+  it("does not reload a complete window for a request made before it", async () => {
+    const server = new TrimmingServer(TURN);
+    const session = open(server);
+    await session.load();
+    const reload = vi.fn(async () => {});
+    session.detail.onFullWindowNeeded(reload);
+    const pending = session.detail.hydration.hydrate(["a-use"]);
+    await flush();
+    session.detail.applyFullTailReconciliation(
+      await session.detail.loadFullDetail(WINDOW),
+    );
+    server.hydrations[0]?.fail(
+      Object.assign(new Error("gone"), { status: 404 }),
+    );
+    expect(await pending).toBe(true);
+    await flush();
+    expect(reload).not.toHaveBeenCalled();
+    expect(server.hydrations).toHaveLength(1);
+    expect(server.windowRequests).toHaveLength(2);
+  });
+
+  it("reports a failure once the window was replaced too often", async () => {
+    const server = new TrimmingServer(TURN);
+    const session = open(server);
+    await session.load();
+    const pending = session.detail.hydration.hydrate(["a-use"]);
+    for (let replaced = 0; replaced < 6; replaced += 1) {
       await flush();
-      const call = server.hydrations.at(-1);
-      await discard();
-      expect(call?.signal?.aborted).toBe(true);
-      call?.answer();
-      expect(await pending).toBe(false);
-      expect(session.row("a-use")).toSatisfy(
-        (item: Message | undefined) => !item || isBodyTrimmed(item),
+      session.detail.applyFullTailReconciliation(
+        server.window({ ...WINDOW, view: "conversation" }),
       );
-      expect(session.detail.hydration.statusOf(["a-use"])).toBe("idle");
     }
+    expect(await pending).toBe(false);
+    expect(server.hydrations).toHaveLength(4);
+    expect(session.trimmed()).toContain("a-use");
   });
 
   it("restores an edit's patch behind a result text that was never shortened", async () => {
@@ -680,6 +721,35 @@ describe("a reply for a window that is gone", () => {
     expect(session.ids()).toEqual(TRANSCRIPT.map(getMessageId));
   });
 
+  it("asks again when recovering a lost cursor was overtaken", async () => {
+    const { server, session, continuation, done } = await olderLoad();
+    // The server does not know the page's cursor, so the load reads the tail.
+    const known = server.transcript;
+    server.transcript = [];
+    const lost = server.window({ ...WINDOW, beforeMessageId: "gone" });
+    server.transcript = known;
+    server.heldWindows[0]?.(lost);
+    await flush();
+    expect(server.windowRequests.at(-1)?.beforeMessageId).toBeUndefined();
+    // Another window with the same first row wins, so the cursor is the same.
+    session.detail.applyFullTailReconciliation(server.window(WINDOW));
+    server.heldWindows[1]?.();
+    await flush();
+    expect(server.windowRequests.at(-1)).toMatchObject({
+      beforeMessageId: "ask",
+    });
+    // That one may turn out to be unknown as well.
+    server.heldWindows[2]?.(lost);
+    await flush();
+    server.olderCount = 1;
+    server.heldWindows[3]?.(server.window(WINDOW));
+    await flush();
+    server.heldWindows[4]?.();
+    await done;
+    expect(session.ids()).toEqual(TRANSCRIPT.map(getMessageId));
+    expect(continuation).not.toHaveBeenCalled();
+  });
+
   it("rejects a page that no longer ends where the window begins", async () => {
     const { server, session, done } = await olderLoad();
     server.transcript = [...TRANSCRIPT, prompt("ask 2", 6)];
@@ -726,6 +796,21 @@ describe("a reply for a window that is gone", () => {
     expect(server.windowRequests).toHaveLength(2);
     expect(await session.detail.hydration.hydrate(["a-use"])).toBe(false);
     expect(server.hydrations).toHaveLength(requested);
+  });
+
+  it("runs no queued catch-up once the view closed", async () => {
+    const session = open(new TrimmingServer(TURN));
+    await session.load();
+    let finish!: (result: string) => void;
+    const running = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    const queued = vi.fn(async () => {});
+    const done = session.detail.runExclusiveFetchNewMessages(running);
+    void session.detail.runExclusiveFetchNewMessages(queued);
+    session.release();
+    finish("overtaken");
+    await done;
+    expect(running).toHaveBeenCalledTimes(1);
+    expect(queued).not.toHaveBeenCalled();
   });
 
   it("joins every recovery into one reload until it is applied", async () => {

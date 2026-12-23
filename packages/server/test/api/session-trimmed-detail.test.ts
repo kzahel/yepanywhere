@@ -531,7 +531,7 @@ describe("trimmed session detail requests", () => {
         reloads,
         requests,
         hydration: new MessageHydration({
-          isOpen: () => true,
+          window: () => new AbortController().signal,
           pendingFullReload: () => undefined,
           readMessages: () => rows as never,
           mayRequest: () => true,

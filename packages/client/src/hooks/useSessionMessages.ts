@@ -33,7 +33,10 @@ import {
 } from "../lib/sessionDetail/sessionDetailCoordinator";
 import { loadOlderHistory } from "../lib/sessionDetail/olderHistoryLoad";
 import { buildInitialHistoryRequest } from "../lib/sessionDetail/initialHistoryRequest";
-import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
+import {
+  type MessageHydration,
+  OVERTAKEN_LIMIT,
+} from "../lib/sessionDetail/messageHydration";
 import {
   debugLogIncrementalRefreshDiagnostic,
   type IncrementalRefreshDiagnosticState,
@@ -263,12 +266,11 @@ export function useSessionMessages(
   const runtime = useCurrentSourceRuntime();
   const sourceKey = runtime.sourceKey;
   const sourceSummary = runtime.summary;
-  const snapshotKey: SessionDetailEntryKeyInput = useMemo(
+  const historyWindow = useMemo(
     () => ({
-      sourceKey,
       projectId,
       sessionId,
-      initialHistoryCompactions,
+      compactBoundaries: initialHistoryCompactions,
       tailTurns: effectiveTailTurns,
       tailFrom,
     }),
@@ -277,10 +279,14 @@ export function useSessionMessages(
       initialHistoryCompactions,
       projectId,
       sessionId,
-      sourceKey,
       tailFrom,
     ],
   );
+  const snapshotKey: SessionDetailEntryKeyInput = useMemo(() => {
+    const { compactBoundaries: initialHistoryCompactions, ...window } =
+      historyWindow;
+    return { sourceKey, initialHistoryCompactions, ...window };
+  }, [historyWindow, sourceKey]);
   const coordinator = useMemo(
     () =>
       createSessionDetailCoordinator({
@@ -958,6 +964,15 @@ export function useSessionMessages(
         )
       : undefined;
     setRevealedSnapshotKey(null);
+    let overtaken = 0;
+    /** Another window replaced the one that this reply was requested for. */
+    const askAgain = async () => {
+      overtaken += 1;
+      if (overtaken > OVERTAKEN_LIMIT)
+        throw new Error("The session kept changing while it loaded");
+      await coordinator.recovery;
+      if (!cancelled) await loadHistory();
+    };
     if (warmLoad) {
       resetSessionDetailState(warmLoad);
       markReloadPerfPhase("session_snapshot_hydration_installed", {
@@ -979,7 +994,7 @@ export function useSessionMessages(
         await yieldForSessionLoadingProgressPaint(true);
         if (cancelled) return;
         warmHydrated = true;
-        if (pendingWarmData) {
+        if (pendingWarmData && coordinator.isCurrent(pendingWarmData)) {
           applyWarmDataBeforeHydration(pendingWarmData);
           return;
         }
@@ -990,6 +1005,7 @@ export function useSessionMessages(
           provider: warmLoad.session.provider,
           diagnosticBoundary: "warm-route-snapshot",
         });
+        if (pendingWarmData) void askAgain();
         if (pendingWarmError) {
           onLoadError?.(pendingWarmError);
         }
@@ -1000,86 +1016,88 @@ export function useSessionMessages(
       setLoading(true);
     }
 
-    const initialHistoryRequest = buildInitialHistoryRequest({
-      projectId,
-      sessionId,
-      compactBoundaries: initialHistoryCompactions,
-      afterMessageId: readStoreLastMessageId(),
-      tailTurns: effectiveTailTurns,
-      tailFrom,
-    });
-    initialAfterMessageId = initialHistoryRequest.afterMessageId;
-    coordinator
-      .loadDetail(initialHistoryRequest)
-      .then(async (data) => {
-        if (cancelled) return;
-        if (warmLoad) {
-          if (!warmHydrated) {
-            pendingWarmData = data;
+    const loadHistory = (): Promise<void> => {
+      const initialHistoryRequest = buildInitialHistoryRequest({
+        ...historyWindow,
+        // Only a cached window can be continued.
+        afterMessageId: warmLoad && readStoreLastMessageId(),
+      });
+      initialAfterMessageId = initialHistoryRequest.afterMessageId;
+      return coordinator
+        .loadDetail(initialHistoryRequest)
+        .then(async (data) => {
+          if (cancelled) return;
+          if (warmLoad) {
+            if (!warmHydrated) {
+              pendingWarmData = data;
+              return;
+            }
+            if (!coordinator.isCurrent(data)) return askAgain();
+            applyWarmDeltaAfterHydration(data);
             return;
           }
-          applyWarmDeltaAfterHydration(data);
-          return;
-        }
-        markReloadPerfPhase(
-          "session_initial_load_data_ready",
-          coordinator.buildInitialLoadDataReadyPerfDetail(data),
-        );
-        setSessionLoadProgress(
-          coordinator.buildDataLoadProgress("rendering", data),
-        );
-        await yieldForSessionLoadingProgressPaint(detailedLoadingProgress);
-        if (cancelled) return;
+          markReloadPerfPhase(
+            "session_initial_load_data_ready",
+            coordinator.buildInitialLoadDataReadyPerfDetail(data),
+          );
+          setSessionLoadProgress(
+            coordinator.buildDataLoadProgress("rendering", data),
+          );
+          await yieldForSessionLoadingProgressPaint(detailedLoadingProgress);
+          if (cancelled) return;
+          if (!coordinator.isCurrent(data)) return askAgain();
 
-        const applied = coordinator.applyInitialLoad(data);
-        const reveal = readRevealSnapshotAfterStoreUpdate("initial-load", {
-          session: data.session,
-          pagination: applied.pagination,
-          lastMessageId: readStoreLastMessageId(),
-          scrollSnapshot: scrollSnapshotRef.current,
-        });
-        const { snapshot } = reveal;
-        completeInitialReveal({
-          snapshot,
-          sourceMessageCount: applied.sourceMessageCount,
-          provider: data.session.provider,
-        });
+          const applied = coordinator.applyInitialLoad(data);
+          const reveal = readRevealSnapshotAfterStoreUpdate("initial-load", {
+            session: data.session,
+            pagination: applied.pagination,
+            lastMessageId: readStoreLastMessageId(),
+            scrollSnapshot: scrollSnapshotRef.current,
+          });
+          const { snapshot } = reveal;
+          completeInitialReveal({
+            snapshot,
+            sourceMessageCount: applied.sourceMessageCount,
+            provider: data.session.provider,
+          });
 
-        writeRevealSnapshotToLoadCache(reveal);
+          writeRevealSnapshotToLoadCache(reveal);
 
-        notifyLoadComplete(data, applied.sourceMessageCount);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (warmLoad) {
-          const error = toError(err);
+          notifyLoadComplete(data, applied.sourceMessageCount);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (warmLoad) {
+            const error = toError(err);
+            markReloadPerfPhase(
+              "session_initial_load_error",
+              coordinator.buildInitialLoadErrorPerfDetail(error, {
+                restoredFromSnapshot: true,
+              }),
+            );
+            if (!warmHydrated) {
+              pendingWarmError = error;
+              return;
+            }
+            onLoadError?.(error);
+            return;
+          }
           markReloadPerfPhase(
             "session_initial_load_error",
-            coordinator.buildInitialLoadErrorPerfDetail(error, {
-              restoredFromSnapshot: true,
-            }),
+            coordinator.buildInitialLoadErrorPerfDetail(err),
           );
-          if (!warmHydrated) {
-            pendingWarmError = error;
-            return;
-          }
-          onLoadError?.(error);
-          return;
-        }
-        markReloadPerfPhase(
-          "session_initial_load_error",
-          coordinator.buildInitialLoadErrorPerfDetail(err),
-        );
-        setSessionLoadProgress(coordinator.buildLoadProgress("error"));
-        initialLoadFailedRef.current = true;
-        setLoading(false);
-        onLoadError?.(err);
-      })
-      .finally(() => {
-        if (cancelled || !metadataRefresh.active) return;
-        historyRequestSettled = true;
-        flushPendingMetadata();
-      });
+          setSessionLoadProgress(coordinator.buildLoadProgress("error"));
+          initialLoadFailedRef.current = true;
+          setLoading(false);
+          onLoadError?.(err);
+        })
+        .finally(() => {
+          if (cancelled || !metadataRefresh.active) return;
+          historyRequestSettled = true;
+          flushPendingMetadata();
+        });
+    };
+    void loadHistory();
     return () => {
       cancelled = true;
     };
@@ -1087,6 +1105,7 @@ export function useSessionMessages(
     projectId,
     sessionId,
     reloadGeneration,
+    historyWindow,
     effectiveTailTurns,
     initialHistoryCompactions,
     tailFrom,
@@ -1263,15 +1282,7 @@ export function useSessionMessages(
             "session_incremental_reconciliation_request_start",
             { ...perfDetail, afterMessageId },
           );
-          const data = await load(
-            buildInitialHistoryRequest({
-              projectId,
-              sessionId,
-              compactBoundaries: initialHistoryCompactions,
-              tailTurns: effectiveTailTurns,
-              tailFrom,
-            }),
-          );
+          const data = await load(buildInitialHistoryRequest(historyWindow));
           markReloadPerfPhase("session_incremental_reconciliation_data_ready", {
             ...perfDetail,
             afterMessageId,
@@ -1323,13 +1334,7 @@ export function useSessionMessages(
                   sessionId,
                   afterMessageId,
                 }
-              : buildInitialHistoryRequest({
-                  projectId,
-                  sessionId,
-                  compactBoundaries: initialHistoryCompactions,
-                  tailTurns: effectiveTailTurns,
-                  tailFrom,
-                }),
+              : buildInitialHistoryRequest(historyWindow),
           );
           markReloadPerfPhase("session_incremental_fetch_data_ready", {
             ...perfDetail,
@@ -1422,13 +1427,11 @@ export function useSessionMessages(
     },
     [
       coordinator,
-      effectiveTailTurns,
-      initialHistoryCompactions,
+      historyWindow,
       notifyTranscriptReconciled,
       reloadSession,
       projectId,
       sessionId,
-      tailFrom,
       readStoreLastMessageId,
       reportStoreDivergence,
       sourceSummary,
@@ -1460,14 +1463,7 @@ export function useSessionMessages(
     try {
       await loadOlderHistory({
         coordinator,
-        buildTailRequest: () =>
-          buildInitialHistoryRequest({
-            projectId,
-            sessionId,
-            compactBoundaries: initialHistoryCompactions,
-            tailTurns: effectiveTailTurns,
-            tailFrom,
-          }),
+        buildTailRequest: () => buildInitialHistoryRequest(historyWindow),
         onReply: (data) =>
           sourceSummary.reportProviderRuntimeStatusSnapshot(
             coordinator.buildProviderRuntimeStatusSnapshot(data),
@@ -1487,14 +1483,10 @@ export function useSessionMessages(
     }
   }, [
     coordinator,
-    effectiveTailTurns,
-    initialHistoryCompactions,
-    projectId,
+    historyWindow,
     reportStoreDivergence,
-    sessionId,
     snapshotKeyString,
     sourceSummary,
-    tailFrom,
   ]);
 
   const readOlderSearchPage = useCallback(

@@ -1,11 +1,10 @@
 import type { GetSessionInput, GetSessionResult } from "../sourceRuntime";
 import { isActiveWindowRealUserTurn } from "./activeWindowTrimPolicy";
+import { OVERTAKEN_LIMIT } from "./messageHydration";
 import type { SessionDetailCoordinator } from "./sessionDetailCoordinator";
 import { getSessionDetailRetentionDefaults } from "./sessionDetailRetention";
 
 const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
-/** Replies one demand may lose to a replaced window before it stops asking. */
-const OVERTAKEN_PAGE_LIMIT = 3;
 
 export interface OlderHistoryLoadOptions {
   coordinator: SessionDetailCoordinator;
@@ -44,7 +43,7 @@ export async function loadOlderHistory({
   const askAgain = (): boolean => {
     if (coordinator.isClosed) return false;
     overtakenCount += 1;
-    if (overtakenCount <= OVERTAKEN_PAGE_LIMIT) return true;
+    if (overtakenCount <= OVERTAKEN_LIMIT) return true;
     onContinuationRequired();
     return false;
   };
@@ -85,6 +84,9 @@ export async function loadOlderHistory({
       const refreshedTail = await coordinator.loadDetail(buildTailRequest());
       if (!coordinator.isCurrent(refreshedTail)) {
         if (!askAgain()) break;
+        // The window that won can begin at the same row, with pages before it.
+        seenCursors.delete(cursor);
+        staleCursorRecoveryAttempted = false;
         continue;
       }
       onReply(refreshedTail);

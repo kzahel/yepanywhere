@@ -379,13 +379,12 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   replaces the blocks that lost something and leaves the others as rendered,
   because prose rendered on another page can cite fewer sources. A result whose
   structured form lost something, such as an edit's patch, counts as such even
-  where its text is short enough to have stayed whole. If the blocks
-  do not match one to one, the hydrated copy replaces them all. Requests hold at most 500
-  IDs, are shared between overlapping groups, and are abandoned when the window
-  is discarded or the session closes. No request starts after closing. Each
-  group can read its own loading or error state, and asking again retries. A
-  busy server (429 or 503) is such an error; only a missing route or message
-  leads to a reload.
+  where its text is short enough to have stayed whole. If the blocks do not
+  match one to one, the hydrated copy replaces them all. Requests hold at most
+  500 IDs, are shared between overlapping groups, and end with the window they
+  were sent for. Each group can read its own loading or error state, and asking
+  again retries. A busy server (429 or 503) is such an error; only a missing
+  route or message leads to a reload.
 - **Showing bodies completes them.** Turning Conversation View off, or Workflow
   tags on, hydrates every loaded message and anything a trimmed request already
   in flight still brings. Turning the developer flag off only stops new trimmed
@@ -394,12 +393,16 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   server cannot hydrate, the client reloads the window complete, once, without
   unmounting the view. Requests that need the same recovery wait for that reload
   and hydrate only what it left trimmed.
-- **A reply counts only for the window it was requested for.** Replacing, giving
-  up or closing the window starts a new epoch, and a reply from an earlier one
-  is dropped, complete or not. So is an older page that no longer ends where the
-  window begins. The client then asks again for the window now loaded, after any
-  recovery has settled and at most three times per demand; **Load older** then
-  offers to continue. A view that never trimmed accepts every reply, as before.
+- **A reply counts only for the window it was requested for.** Replacing or
+  giving up the window ends its life, and with it every request made for it: a
+  first or cached-session load, a catch-up, an older page, hydration. A reply
+  that arrives later is dropped, complete or not, before anything reads it. So
+  is an older page that no longer ends where the window begins. The client then
+  asks again for the window now loaded, after any recovery has settled and at
+  most three times per demand. After that **Load older** offers to continue,
+  hydration offers a retry, and a load reports an error. Closing the view ends
+  the last window: nothing queued runs, and no request starts. A view that never
+  trimmed accepts every reply, as before.
 
 A session that never loaded a trimmed row does no extra work per stream frame.
 

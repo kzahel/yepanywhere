@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, fireEvent, render } from "@testing-library/react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SchemaValidationProvider } from "../../contexts/SchemaValidationContext";
 import { ToastProvider } from "../../contexts/ToastContext";
@@ -92,13 +92,13 @@ function renderTrimmed(rows: Message[] = transcript) {
   let append!: (message: Message) => void;
   function Harness() {
     const [messages, setMessages] = useState(() => trimWindow(rows));
-    const latest = useMemo(() => ({ messages }), []);
+    const latest = useRef({ messages }).current;
     latest.messages = messages;
     append = (message) => setMessages((current) => [...current, message]);
     const hydration = useMemo(
       () =>
         new MessageHydration({
-          isOpen: () => true,
+          window: () => new AbortController().signal,
           pendingFullReload: () => undefined,
           readMessages: () => latest.messages,
           mayRequest: () => true,

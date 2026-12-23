@@ -211,8 +211,10 @@ Provider-reader cache objects are never mutated.
 - **Turning the developer flag off** stops new trimmed requests. Already loaded
   trimmed messages can still be hydrated.
 - **Missing messages** cause a clean full window reload, shared by everything
-  that needs it. Every reply requested for the replaced window is dropped, and
-  what is still needed is requested again only after the reload has settled.
+  that needs it. Every request made for the replaced window, hydration included,
+  ends with it: the coordinator gives each window one lifetime. Its reply is
+  dropped, and what is still needed is requested again only after the reload has
+  settled.
 - **Local app links** are read from tool output, under activity summaries and in
   the Apps menu. The trimmer keeps them, so they need no hydration.
 - Other consumers of loaded messages must either work with trimmed bodies or
@@ -331,10 +333,6 @@ Points that differ from, or add to, the plan above:
   in sessions that loaded trimmed rows, to keep the default behavior unchanged.
   The general defect is recorded in
   [a gap](../../gaps/conversation-activity-toggle-drops-focus.md).
-- **`tweetnacl` has its own client chunk.** The digest that pairs shortened Codex
-  calls had pulled it into the entry chunk, whose size limit then failed the
-  build. It is still fetched at startup, 34 kB minified; step 5 should decide
-  whether a small SHA-512 is worth having.
 
 Typing while the bodies of a whole window arrived, with new messages coming in,
 kept every character. On a 14-core Mac most keys took 5 to 20 ms, as they do

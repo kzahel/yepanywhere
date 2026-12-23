@@ -23,7 +23,7 @@ import {
   FULL_DETAIL_VIEW,
   type ConversationDetailView,
 } from "./conversationDetailView";
-import { MessageHydration } from "./messageHydration";
+import { MessageHydration, OVERTAKEN_LIMIT } from "./messageHydration";
 import {
   createSessionLoadProgress,
   createSessionLoadProgressForWindow,
@@ -196,8 +196,6 @@ const EXPANDED_HISTORY_COURTESY_TURN_TARGET = Math.max(
 /** Resolves to `"overtaken"` when its reply no longer fits the loaded window. */
 type SessionDetailFetchTask = () => Promise<unknown>;
 
-const OVERTAKEN_FETCH_LIMIT = 3;
-
 export class SessionDetailCoordinator {
   readonly entryKey: SessionDetailEntryKeyInput;
   readonly runtime: YaSourceRuntime;
@@ -209,13 +207,16 @@ export class SessionDetailCoordinator {
   private fullWindowRequired = false;
   private reloadFullWindow: (() => Promise<void>) | undefined;
   private fullReload: Promise<void> | undefined;
-  /** Advances whenever the loaded window is replaced, given up or closed. */
-  private windowEpoch = 0;
+  /**
+   * The life of the loaded window, which every request belongs to. It ends when
+   * the window is replaced, given up or closed, and stays ended once closed.
+   */
+  private window = new AbortController();
   /** This view has trimmed, so rows of a window that is gone may be unusable. */
   private trims = false;
   private readonly replies = new WeakMap<
     GetSessionResult,
-    { epoch: number; before: string | undefined }
+    { window: AbortSignal; before: string | undefined }
   >();
   /** The view that held this entry is gone. False until one has held it. */
   private closed = false;
@@ -245,7 +246,7 @@ export class SessionDetailCoordinator {
     this.runtime = runtime;
     this.detailView = detailView;
     this.hydration = new MessageHydration({
-      isOpen: () => !this.closed,
+      window: () => this.window.signal,
       pendingFullReload: () => this.fullReload,
       readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
       mayRequest: () => detailView.mayHydrate(),
@@ -262,7 +263,7 @@ export class SessionDetailCoordinator {
       },
       reloadInFull: () => {
         this.fullWindowRequired = true;
-        this.windowEpoch += 1;
+        this.discardWindow();
         this.startFullReload();
       },
     });
@@ -315,8 +316,13 @@ export class SessionDetailCoordinator {
   private request(
     input: GetSessionInput,
     trim: boolean,
-    epoch = this.windowEpoch,
+    window = this.window.signal,
   ): Promise<GetSessionResult> {
+    // Work queued before the view closed; its reply could reach the cache.
+    if (this.trims && this.closed)
+      return Promise.reject(
+        new DOMException("The session view closed.", "AbortError"),
+      );
     return this.api
       .getSession({
         ...input,
@@ -325,7 +331,7 @@ export class SessionDetailCoordinator {
         ...(this.trims ? { transport: this.runtime.transport } : {}),
       })
       .then((data) => {
-        this.replies.set(data, { epoch, before: input.beforeMessageId });
+        this.replies.set(data, { window, before: input.beforeMessageId });
         return data;
       });
   }
@@ -334,12 +340,9 @@ export class SessionDetailCoordinator {
     input: GetSessionInput,
     trim: Promise<boolean>,
   ): Promise<GetSessionResult> {
-    const epoch = this.windowEpoch;
+    const window = this.window.signal;
     const supported = await trim;
-    if (this.closed) {
-      throw new DOMException("The session view closed.", "AbortError");
-    }
-    return this.request(input, supported && !this.fullWindowRequired, epoch);
+    return this.request(input, supported && !this.fullWindowRequired, window);
   }
 
   /**
@@ -352,7 +355,7 @@ export class SessionDetailCoordinator {
     const request = this.replies.get(data);
     if (!this.trims || !request) return true;
     return (
-      request.epoch === this.windowEpoch &&
+      !request.window.aborted &&
       (request.before === undefined ||
         request.before ===
           this.readSelected(selectSessionDetailPagination)
@@ -522,7 +525,7 @@ export class SessionDetailCoordinator {
   replaceRouteSnapshot(snapshot: SessionRouteSnapshot): boolean {
     const replaced = this.cache.replaceRouteSnapshot(this.entryKey, snapshot);
     if (replaced) {
-      this.windowEpoch += 1;
+      this.discardWindow();
       this.invalidateActiveWindowStructure();
       this.maybeTrimActiveWindow(false);
       this.completeLoadedBodies(snapshot.messages);
@@ -530,9 +533,10 @@ export class SessionDetailCoordinator {
     return replaced;
   }
 
-  /** Replies made for the window loaded until now no longer apply. */
+  /** Requests made for the window loaded until now no longer apply. */
   private discardWindow(): void {
-    this.windowEpoch += 1;
+    this.window.abort();
+    if (!this.closed) this.window = new AbortController();
     this.hydration.reset();
   }
 
@@ -546,7 +550,10 @@ export class SessionDetailCoordinator {
   retain(): () => void {
     const release = this.cache.retain(this.entryKey);
     this.holds += 1;
-    this.closed = false;
+    if (this.closed) {
+      this.closed = false;
+      this.window = new AbortController();
+    }
     const unsubscribe = this.detailView.subscribe(() => {
       this.completeLoadedBodies(
         this.readSelected(selectSessionDetailMessages) ?? [],
@@ -707,18 +714,7 @@ export class SessionDetailCoordinator {
     };
   }
 
-  /** What an overtaken reply applies: nothing, the newer window stays. */
-  private keepLoadedWindow(): SessionDetailAppliedWarmRefresh {
-    const loaded = this.readSelected(selectSessionDetailRuntimeSnapshot);
-    return {
-      messageCount: loaded?.messages.length ?? 0,
-      pagination: loaded?.pagination,
-      sourceMessageCount: 0,
-    };
-  }
-
   applyInitialLoad(data: GetSessionResult): SessionDetailAppliedInitialLoad {
-    if (!this.isCurrent(data)) return this.keepLoadedWindow();
     const sourceMessageCount = data.messages.length;
     this.dispatchTranscriptAction(
       {
@@ -748,8 +744,6 @@ export class SessionDetailCoordinator {
         sourceMessageCount,
       };
     }
-
-    if (!this.isCurrent(data)) return this.keepLoadedWindow();
 
     if (options.initialAfterMessageId === undefined) {
       this.dispatchTranscriptAction(
@@ -1039,11 +1033,10 @@ export class SessionDetailCoordinator {
           firstError = error;
         }
       }
+      if (this.trims && this.closed) break;
       nextTask =
         this.fetchNewMessagesPendingTask ??
-        (overtaken && !this.closed && ++repeats <= OVERTAKEN_FETCH_LIMIT
-          ? task
-          : null);
+        (overtaken && ++repeats <= OVERTAKEN_LIMIT ? task : null);
     }
 
     this.fetchNewMessagesInFlight = null;
@@ -1077,7 +1070,7 @@ export class SessionDetailCoordinator {
     const completedTranscriptGrowth =
       next.messages.length > (previousMessages?.length ?? 0);
     if (change.invalidateStructure) {
-      this.windowEpoch += 1;
+      this.discardWindow();
       if (this.fullWindowRequired && !next.messages.some(isBodyTrimmed)) {
         this.fullWindowRequired = false;
       }

@@ -83,8 +83,8 @@ export class RevealedBodies {
     let wanted = messageIds;
     let complete = await this.hydration.hydrate(wanted);
     if (!complete) {
-      // Not a failure when the window was replaced, or is being reloaded in
-      // full, while the request ran. The second call waits for that reload.
+      // Not a failure when the window has to be reloaded in full instead. The
+      // second call waits for that reload.
       const failed = wanted.filter((id) => this.hasFailed(id));
       this.settle(failed, failed);
       wanted = wanted.filter((id) => !this.hasFailed(id));

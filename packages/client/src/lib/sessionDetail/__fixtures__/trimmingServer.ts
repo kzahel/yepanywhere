@@ -130,7 +130,7 @@ export class TrimmingServer implements SourceApiClient {
   readonly hydrations: HydrationCall[] = [];
   /** When set, a window waits for the test instead of answering at once. */
   holdWindows = false;
-  readonly heldWindows: (() => void)[] = [];
+  readonly heldWindows: ((reply?: GetSessionResult) => void)[] = [];
   /** When set, a catch-up fails as if its anchor broke the server's read. */
   failCatchUps = false;
   /** Number of oldest rows left out of a window as an older page. */
@@ -151,7 +151,7 @@ export class TrimmingServer implements SourceApiClient {
     const result = this.window(input);
     if (!this.holdWindows) return Promise.resolve(result);
     const held = deferred<GetSessionResult>();
-    this.heldWindows.push(() => held.resolve(result));
+    this.heldWindows.push((reply = result) => held.resolve(reply));
     return held.promise;
   }
 
