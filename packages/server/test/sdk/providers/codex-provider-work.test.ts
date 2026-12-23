@@ -136,63 +136,7 @@ describe("CodexProviderWorkTracker", () => {
     expect(tracker.getSnapshot().foregroundWaits).toEqual([]);
   });
 
-  it("records a child agent as background work and wait_agent as a wait", () => {
-    const tracker = new CodexProviderWorkTracker(vi.fn(), async () => null);
-    const activity = (kind: string, id: string) => ({
-      method: "item/started",
-      params: {
-        threadId: THREAD,
-        turnId: "turn-1",
-        startedAtMs,
-        item: {
-          type: "subAgentActivity",
-          id,
-          kind,
-          agentThreadId: "child-1",
-          agentPath: "/root/time_after_minute",
-        },
-      },
-    });
-    const wait = {
-      type: "collabAgentToolCall",
-      id: "call_wait",
-      tool: "wait",
-      status: "inProgress",
-      senderThreadId: THREAD,
-      receiverThreadIds: ["child-1"],
-    };
-
-    tracker.observe(activity("started", "call_spawn"), THREAD);
-    tracker.observe(
-      {
-        method: "item/started",
-        params: { threadId: THREAD, turnId: "turn-1", startedAtMs, item: wait },
-      },
-      THREAD,
-    );
-    expect(tracker.getSnapshot()).toMatchObject({
-      backgroundWork: [
-        {
-          id: "child-1",
-          kind: "subagent",
-          label: "/root/time_after_minute",
-          source: "codex:subAgentActivity",
-        },
-      ],
-      foregroundWaits: [
-        { id: "call_wait", kind: "subagent", label: "wait_agent" },
-      ],
-    });
-
-    tracker.observe(itemCompleted({ ...wait, status: "completed" }), THREAD);
-    tracker.observe(activity("completed", "subagent-completed-1"), THREAD);
-    expect(tracker.getSnapshot()).toMatchObject({
-      backgroundWork: [],
-      foregroundWaits: [],
-    });
-  });
-
-  it("ignores items from subagent threads", () => {
+  it("ignores commands from subagent threads", () => {
     const tracker = new CodexProviderWorkTracker(vi.fn(), async () => null);
     tracker.observe(execStarted("exec-9", "sleep 120", "child-thread"), THREAD);
     expect(tracker.getSnapshot().backgroundWork).toEqual([]);

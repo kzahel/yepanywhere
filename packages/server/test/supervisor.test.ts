@@ -6563,9 +6563,9 @@ describe("Supervisor", () => {
 
         // On Claude this exact call defers and waits the verified-idle quiet
         // window (see "promotes patient deferred messages after verified
-        // quiet"). On a non-Claude provider there is no background-work
-        // retention to wait for, so the patient tag is downgraded to a plain
-        // deferred turn that promotes immediately — no timers advanced.
+        // quiet"). Codex has no quiet window, and with no subagent running
+        // nothing retains the session, so the patient tag is downgraded to a
+        // plain deferred turn that promotes immediately — no timers advanced.
         const result = started.deferMessage(
           {
             text: "patient follow-up",

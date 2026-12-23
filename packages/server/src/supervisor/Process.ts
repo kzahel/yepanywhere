@@ -119,6 +119,7 @@ import {
 } from "./liveness.js";
 import {
   type DeferredQueueEntry,
+  deliversAtTurnEnd,
   hasPatientQueueIntent,
   usesPatientDeliveryPath,
   compactionGateFor,
@@ -1310,11 +1311,10 @@ export class Process {
   }
 
   /**
-   * True when the process has settled to idle but the provider is still keeping
-   * background work alive (background tasks / session crons). Such a session is
-   * genuinely active — the liveness snapshot reports it as
-   * "verified-waiting-provider" — so inbox/sidebar surfaces should treat it as
-   * "in-turn" rather than idle.
+   * True when the process has settled to idle but the provider keeps background
+   * work alive (tasks, session crons, Codex subagents). Such a session is active
+   * — liveness reports it as "verified-waiting-provider" — so inbox/sidebar
+   * surfaces should treat it as "in-turn" rather than idle.
    */
   isRetainingProviderWork(): boolean {
     return (
@@ -1326,8 +1326,7 @@ export class Process {
   /**
    * Publish a changed provider snapshot. Returns whether it flipped
    * `retained`: only that flip affects idle reaping and row activity, while
-   * recorded work (including Codex background terminals, which never retain)
-   * only refreshes liveness.
+   * other recorded work (such as a Codex terminal) only refreshes liveness.
    */
   handleProviderRetentionChanged(): boolean {
     this.emit({ type: "liveness-update" });
@@ -3797,13 +3796,11 @@ export class Process {
     const acceptedMessage = this.acceptRecapResumeSignal(message);
     if (acceptedMessage.queuedCompact)
       acceptedMessage.tempId ??= `compact-${randomUUID()}`;
+    const { retained } = this.getProviderRetentionSnapshot();
     const canPromoteIfReady = !!(
       options?.promoteIfReady &&
-      // Verified-idle patient delivery checks each item's quiet interval.
-      !usesPatientDeliveryPath(
-        { message: acceptedMessage, timestamp: new Date().toISOString() },
-        this.provider,
-      ) &&
+      // Patient input waits for retained work or its own quiet interval.
+      deliversAtTurnEnd({ message }, this.provider, retained) &&
       // A compact-first item must reach its delivery boundary through the
       // queue so the Supervisor can evaluate usage before it is sent.
       !acceptedMessage.queuedCompact &&
@@ -3816,7 +3813,7 @@ export class Process {
         (entry) =>
           entry.compact &&
           (isSend(acceptedMessage) ||
-            !usesPatientDeliveryPath(entry, this.provider)),
+            deliversAtTurnEnd(entry, this.provider, retained)),
       ) &&
       !compactionGateFor(acceptedMessage) &&
       this._state.type === "idle"
@@ -5457,9 +5454,10 @@ export class Process {
       return false;
     }
 
+    const { retained } = this.getProviderRetentionSnapshot();
     const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      withoutSendsBehindCompaction(this.deferredQueue).filter(
-        (entry) => !usesPatientDeliveryPath(entry, this.provider),
+      withoutSendsBehindCompaction(this.deferredQueue).filter((entry) =>
+        deliversAtTurnEnd(entry, this.provider, retained),
       ),
     );
     this.noteDueCompactionGate(held);
@@ -5733,11 +5731,13 @@ export class Process {
 
   /**
    * Turn-end delivery for entries whose compaction gate cleared after the
-   * boundary already passed them by. Patient-path entries are left to the
-   * Supervisor's quiet-interval check.
+   * boundary already passed them by, or whose retained work ended. The
+   * Supervisor's quiet-interval check owns patient-path entries, and a pending
+   * YA command holds everything until it completes and resumes delivery.
    */
   promoteDeferredAfterCompactionGate(): boolean {
     if (this._state.type !== "idle" || this.queueDepth > 0) return false;
+    if (this.hasPendingYaCommand()) return false;
     if (!this.promoteEligibleDeferredAfterTurn()) return false;
     this.setState({ type: "in-turn" });
     return true;

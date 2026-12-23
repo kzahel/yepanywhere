@@ -45,7 +45,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-22.1";
+export const API_REVISION = "2026-12-23.1";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -218,7 +218,7 @@ export const sessionSchema = z.object({
   state: z
     .string()
     .describe(
-      "Observed session state. A reserved v0 creation may report launching in session detail. Other examples include idle, in-turn, waiting-input, background (Antigravity reports retained background work), compacting (a YA-queued compaction is running) and not-running. Use the conversation to verify a turn has completed.",
+      "Observed session state. A reserved v0 creation may report launching in session detail. Other examples include idle, in-turn, waiting-input, background (the turn ended while Antigravity background work or a Codex subagent still runs), compacting (a YA-queued compaction is running) and not-running. Use the conversation to verify a turn has completed.",
     ),
 });
 export type ApiProject = z.infer<typeof projectSchema>;

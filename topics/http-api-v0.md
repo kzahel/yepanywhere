@@ -15,7 +15,9 @@ instructions. Revision `2026-12-16.3` adds session label filtering and the
 `updateSessionMetadata` command. Revision `2026-12-21.1` extends native
 creation and catalog selection to configured direct-only providers. Revision
 `2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
-input. The API remains alpha and deliberately unstable.
+input. Revision `2026-12-23.1` reports `background` for a Codex session whose
+turn ended while a subagent still runs
+([contract](provider-wait-and-background-work.md#contracts)). The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 

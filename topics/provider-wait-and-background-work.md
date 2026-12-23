@@ -12,9 +12,10 @@ Dated observations, prompts, versions and source citations:
 
 Provider behavior below was observed on 2026-10-15 with Claude Agent SDK
 0.3.296 / CLI 2.1.296 (`claude-sonnet-5-5`) and Codex CLI 0.160.0
-(`gpt-6.1-sol`), and checked against Codex source `rust-v0.162.1`. It is
-provider behavior, not YA contract, and can change with any provider
-release. Recheck it during a [provider refresh](provider-refresh.md) and add
+(`gpt-6.1-sol`), and checked against Codex source `rust-v0.162.1`. Codex
+subagent endings were observed on 2026-12-23 with Codex CLI 0.179.0 and
+checked against `rust-v0.179.0`. It is provider behavior, not YA contract,
+and can change with any provider release. Recheck it during a [provider refresh](provider-refresh.md) and add
 a new dated section to the evidence file rather than editing old ones.
 
 ## Vocabulary
@@ -41,11 +42,12 @@ a new dated section to the evidence file rather than editing old ones.
 | "Let me know when the build finishes" | Background Bash; completion wakes a new turn | Turn stays active and polls the running command |
 | Dev server left running | Background Bash task retains the session; a `nohup … &` launch escapes tracking entirely | Turn ends `idle`; the process is visible only through `thread/backgroundTerminals/list` |
 | Background process exits after the turn | `task_notification` and a new turn | Late `item/completed`; no new turn |
-| Subagent | `local_agent` task; foreground in the probe, backgrounding possible | Separate child thread with its own turns; parent waits in its turn |
+| Subagent | `local_agent` task; foreground in the probe, backgrounding possible | Separate child thread with its own turns; the parent waits in its turn or ends it and leaves the child running |
+| Subagent ends after the turn | `task_notification` and a new turn | The child's own thread reports it; the parent is told only of a success, and starts no new turn |
 | Provider status while waiting in the background | SDK reports idle; `background_tasks_changed` lists tasks; crons only in Stop-hook input | `ThreadStatus` `idle` with no flags; no change notification |
 | Process teardown | Kills tracked background tasks | Kills all background terminals (`killpg`) |
 
-Two provider facts matter for any later design:
+Three provider facts matter for any later design:
 
 - Claude session crons, including `ScheduleWakeup`, were held back while a
   background task was running; a check-in scheduled beside a running dev
@@ -53,6 +55,11 @@ Two provider facts matter for any later design:
 - Codex's `clock.sleep` is offered only for models whose catalog lists the
   `clock` tool (bundled gpt-6 models), and a single sleep may last up to
   12 hours.
+- Codex reports a child's `completed` activity on the parent's thread only
+  when the child succeeded, and `interrupted` only for an `interrupt_agent`
+  call. A child that fails or is aborted any other way ends only on its own
+  thread. Interrupting the parent's turn leaves its children running, and a
+  follow-up task restarts a finished child without a new `started`.
 
 ## Recorded Work
 
@@ -71,7 +78,9 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   foreground subagents. They clear on the task's notification or terminal
   update, on a move to the background, or at `result`. Codex reports the
   turn's `clock.sleep` item with its `until` time; it clears on the item's
-  completion or at `turn/completed`.
+  completion or at `turn/completed`. A `wait_agent` wait is named after the
+  agents it waits for: the receivers when the item carries them, otherwise
+  the session's running children, otherwise `wait_agent`.
 - **Background work** is work that runs independently of model steps.
   Claude reports the latest `background_tasks_changed` level (excluding
   `ambient` tasks; older CLIs fall back to task edges and Stop-hook input),
@@ -79,12 +88,26 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   `session_crons` with schedule, prompt and `recurring`. Codex reports
   unified-exec processes (`source: "unifiedExecStartup"`) from
   `item/started` until their `item/completed`, during and after the turn,
-  for the session's own thread only.
+  for the session's own thread only. It also reports the session's running
+  subagents, including those a subagent started (with `parentId`), labelled
+  with the last segment of their `agent_path`.
+- A Codex child counts as running from its launch until its own thread stops
+  being active, its turn completes, or its thread closes; the parent's
+  `completed` and `interrupted` activities end it too. A `completed` for an
+  earlier turn does not end a child that has started another. Threads that no
+  agent item of the session names are ignored.
 - Codex notifications are observed as they arrive, so a process that exits
   between turns clears immediately. At each `turn/completed` YA reconciles
   once with `thread/backgroundTerminals/list`; an item that ends while that
   request is in flight is not resurrected. A replaced app-server process
-  clears the record, because its terminals died with it.
+  clears the record, because its terminals and subagents died with it.
+- A Codex child whose ending was lost is released by asking Codex for that
+  thread's status (`thread/read` without turns): for every running child at
+  each `turn/completed` of the parent, and on a retention read at most once a
+  minute while a child is listed. The idle reap check reads retention, so a
+  session nobody opens recovers too. A timeout leaves the child running; a
+  thread Codex no longer has is released. A provider-host backend passes
+  these reads to its worker only while the session is retained.
 - Antigravity CLI 1.5.x records the root session's ACP execution, schedule, and
   `invoke_subagent` events. Active shell commands and spawned subagents move
   from foreground waits to background work when the prompt settles. Scheduled
@@ -146,15 +169,33 @@ that only display it pass `reconcile: false`; every provider must honor that.
 
 - Recording work and retaining a session are separate. Claude background
   tasks and session crons retain the session and defer idle reaping, as
-  before. Codex background terminals are recorded with `retained: false`:
-  they do not retain the session or defer idle reaping, and reaping ends
-  them. A future setting may change that; until then it is deliberate.
-  (Decided 2026-10-15.)
+  before. Codex background terminals never retain the session or defer idle
+  reaping, and reaping ends them. A future setting may change that; until
+  then it is deliberate. (Decided 2026-10-15.)
+- A running Codex subagent retains its session, with the reason
+  `codex-running-subagents:N`, because reaping the app-server would end it.
+  (Decided 2026-12-23, narrowing the 2026-10-15 decision, which had covered
+  all Codex work and now covers its terminals.) The session is released when
+  its last child ends, whatever the outcome, and a full idle grace starts
+  then.
+- Retained work holds only what waits for the agent to be done. On every
+  provider, including Codex with a running child:
+  - a sent message starts a turn at once, beside the background work;
+  - regular queued input and regular compaction go at the turn end;
+  - patient input waits for the release. Codex then delivers it at once, or
+    at the end of a turn that is running; it has no quiet window to add;
+  - `/done`, threshold compaction and post-compact replay wait for the
+    release, and a pending `/done` completes before queued input behind it.
 - Antigravity retains its owner while observed non-daemon background work is
   active or the resulting root reply is unsettled. Daemons are visible in the
   work list without retaining the owner.
   The v0 session state reports `background` for a retained idle Antigravity
   owner, and its compact conversation reports `working`.
+- The v0 session state also reports `background` for an idle Codex session
+  retained by a child. Its compact conversation stays `idle`: the turn has
+  ended, and the child's end starts no new one. A retained idle Claude session
+  still reports `idle`, because a cron or dev server can hold it for as long
+  as its process lives.
 - A provider snapshot change that does not flip `retained` refreshes
   liveness only. It must not restart the idle grace, emit row activity or
   rerun idle-boundary work (done finalization, threshold compaction,

@@ -3,6 +3,18 @@ import type { SessionMetadataService } from "../metadata/SessionMetadataService.
 import type { Process } from "../supervisor/Process.js";
 
 /**
+ * Providers whose retained idle session reads as `background`. Their retained
+ * work ends by itself. A Claude session can be held for the process's lifetime
+ * by a cron or dev server, so it reads `idle` and callers waiting for idle
+ * still see its turn end.
+ */
+const BACKGROUND_STATE_PROVIDERS = new Set([
+  "antigravity",
+  "codex",
+  "codex-oss",
+]);
+
+/**
  * v0 session state: compacting while a YA-scheduled compaction runs, which
  * the provider reports as an ordinary turn. Compaction started by typed
  * provider text is not detected here.
@@ -17,7 +29,7 @@ export function apiSessionState(
     .getDeferredQueueSummary()
     .some((entry) => entry.compactionGate?.state === "compacting")
     ? "compacting"
-    : process.provider === "antigravity" &&
+    : BACKGROUND_STATE_PROVIDERS.has(process.provider) &&
         process.state.type === "idle" &&
         process.isRetainingProviderWork()
       ? "background"

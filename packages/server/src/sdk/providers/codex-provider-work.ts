@@ -3,20 +3,15 @@ import {
   type ProviderWorkItem,
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionSnapshot } from "../types.js";
+import {
+  CodexSubagentWork,
+  optionalString,
+  record,
+} from "./codex-subagent-work.js";
 
 interface NotificationLike {
   method: string;
   params?: unknown;
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
 }
 
 function isoFromMs(value: unknown): string | undefined {
@@ -40,12 +35,13 @@ function commandLabel(item: Record<string, unknown>): string | undefined {
  * processes and subagent threads that are still running, during or after
  * their turn, and what the active turn waits on (`clock.sleep`,
  * `wait_agent`). It sees every notification as it arrives, so work that ends
- * between turns clears at once. Codex work is recorded but never retains the
- * session (topics/provider-wait-and-background-work.md).
+ * between turns clears at once. A running subagent retains the session; a
+ * background terminal is recorded without retaining it
+ * (topics/provider-wait-and-background-work.md).
  */
 export class CodexProviderWorkTracker {
   private readonly terminals = new Map<string, ProviderWorkItem>();
-  private readonly subagents = new Map<string, ProviderWorkItem>();
+  private readonly subagents: CodexSubagentWork;
   private readonly waits = new Map<string, ProviderWorkItem>();
   private lastUpdatedAt: Date | null = null;
   private reconcileGeneration = 0;
@@ -54,32 +50,56 @@ export class CodexProviderWorkTracker {
 
   constructor(
     private readonly onChange: () => void,
-    private readonly listBackgroundTerminals: () => Promise<unknown>,
+    /** Sends an app-server request; null while the thread is not ready. */
+    private readonly request: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => Promise<unknown>,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.subagents = new CodexSubagentWork(
+      () => this.changed(),
+      (threadId) =>
+        this.request("thread/read", { threadId, includeTurns: false }),
+      now,
+    );
+  }
 
   getSnapshot(): ProviderRetentionSnapshot {
+    const subagents = this.subagents.running();
     return {
-      retained: false,
-      reasons: [],
+      retained: subagents.length > 0,
+      reasons:
+        subagents.length > 0
+          ? [`codex-running-subagents:${subagents.length}`]
+          : [],
+      liveTaskCount: subagents.length,
       lastUpdatedAt: this.lastUpdatedAt,
-      backgroundWork: [
-        ...this.terminals.values(),
-        ...this.subagents.values(),
-      ].slice(0, PROVIDER_WORK_ITEM_LIMIT),
+      // Subagents first: a list cut at the limit must show what retains.
+      backgroundWork: [...subagents, ...this.terminals.values()].slice(
+        0,
+        PROVIDER_WORK_ITEM_LIMIT,
+      ),
       foregroundWaits: [...this.waits.values()],
     };
   }
 
-  /** A new app-server process: the previous one's terminals died with it. */
+  /** The snapshot for a retention read, which also rechecks quiet children. */
+  readSnapshot(): ProviderRetentionSnapshot {
+    this.subagents.reconcileIfDue();
+    return this.getSnapshot();
+  }
+
+  /** A new app-server process: the previous one's work died with it. */
   reset(): void {
     this.reconcileGeneration++;
     this.endedDuringReconcile = null;
     if (
       this.terminals.size === 0 &&
-      this.subagents.size === 0 &&
+      this.subagents.running().length === 0 &&
       this.waits.size === 0
     ) {
+      this.subagents.clear();
       return;
     }
     this.terminals.clear();
@@ -91,16 +111,17 @@ export class CodexProviderWorkTracker {
   observe(notification: NotificationLike, threadId: string): void {
     const params = record(notification.params);
     if (!params) return;
-    // Subagent threads report their own items; only the session's thread
-    // belongs to this session.
-    if (threadId && params.threadId !== threadId) return;
+    if (threadId && params.threadId !== threadId) {
+      this.observeOtherThread(notification.method, params, threadId);
+      return;
+    }
 
     switch (notification.method) {
       case "item/started":
-        this.itemStarted(record(params.item), params.startedAtMs);
+        this.itemStarted(record(params.item), params.startedAtMs, threadId);
         return;
       case "item/completed":
-        this.itemCompleted(record(params.item));
+        this.itemCompleted(record(params.item), threadId);
         return;
       case "turn/completed":
         // Nothing waits once the turn has ended.
@@ -108,7 +129,8 @@ export class CodexProviderWorkTracker {
           this.waits.clear();
           this.changed();
         }
-        void this.reconcile();
+        void this.reconcile(threadId);
+        void this.subagents.reconcile();
         return;
       case "thread/closed":
         this.reset();
@@ -116,9 +138,38 @@ export class CodexProviderWorkTracker {
     }
   }
 
+  /**
+   * Another thread on the session's connection. Its commands and waits are
+   * its own, not this session's; only whether a subagent runs matters here.
+   */
+  private observeOtherThread(
+    method: string,
+    params: Record<string, unknown>,
+    sessionThreadId: string,
+  ): void {
+    const threadId = optionalString(params.threadId);
+    if (!threadId) return;
+    const item = record(params.item);
+    if (!item) {
+      this.subagents.observeThread(method, threadId, params);
+      return;
+    }
+    // A subagent can start subagents of its own.
+    if (!this.subagents.isSubagent(threadId)) return;
+    if (method === "item/started" && item.type === "subAgentActivity") {
+      this.subagents.observeActivity(
+        item,
+        isoFromMs(params.startedAtMs) ?? this.now().toISOString(),
+        sessionThreadId,
+        threadId,
+      );
+    }
+  }
+
   private itemStarted(
     item: Record<string, unknown> | null,
     startedAtMs: unknown,
+    threadId: string,
   ): void {
     const id = optionalString(item?.id);
     if (!item || !id) return;
@@ -151,7 +202,7 @@ export class CodexProviderWorkTracker {
       this.waits.set(id, {
         id,
         kind: "subagent",
-        label: "wait_agent",
+        label: this.subagents.waitLabel(item.receiverThreadIds) ?? "wait_agent",
         providerType: "collaboration.wait_agent",
         startedAt,
         source: "codex:item/started",
@@ -161,7 +212,7 @@ export class CodexProviderWorkTracker {
     }
 
     if (item.type === "subAgentActivity") {
-      this.subAgentActivity(item, startedAt);
+      this.subagents.observeActivity(item, startedAt, threadId, threadId);
       return;
     }
 
@@ -186,38 +237,21 @@ export class CodexProviderWorkTracker {
     this.changed();
   }
 
-  private itemCompleted(item: Record<string, unknown> | null): void {
-    const id = optionalString(item?.id);
-    if (!id) return;
-    this.endedDuringReconcile?.add(id);
-    if (this.waits.delete(id) || this.terminals.delete(id)) this.changed();
-  }
-
-  /** A child agent thread runs alongside its parent until it completes. */
-  private subAgentActivity(
-    item: Record<string, unknown>,
-    startedAt: string,
+  private itemCompleted(
+    item: Record<string, unknown> | null,
+    threadId: string,
   ): void {
-    const threadId = optionalString(item.agentThreadId);
-    if (!threadId) return;
-    if (item.kind === "started") {
-      if (this.subagents.has(threadId)) return;
-      const path = optionalString(item.agentPath);
-      this.subagents.set(threadId, {
-        id: threadId,
-        kind: "subagent",
-        label: path ?? threadId,
-        providerType: "subAgentActivity",
-        startedAt,
-        source: "codex:subAgentActivity",
-      });
-      this.changed();
-    } else if (
-      (item.kind === "completed" || item.kind === "interrupted") &&
-      this.subagents.delete(threadId)
-    ) {
-      this.changed();
+    const id = optionalString(item?.id);
+    if (!item || !id) return;
+    this.endedDuringReconcile?.add(id);
+    if (item.type === "collabAgentToolCall") {
+      this.subagents.observeAgentToolCall(
+        item,
+        this.now().toISOString(),
+        threadId,
+      );
     }
+    if (this.waits.delete(id) || this.terminals.delete(id)) this.changed();
   }
 
   /**
@@ -225,14 +259,18 @@ export class CodexProviderWorkTracker {
    * (no polling). It catches exits Codex never reported and processes YA
    * missed. Older or non-experimental servers simply fail the request.
    */
-  private async reconcile(): Promise<void> {
+  private async reconcile(threadId: string): Promise<void> {
+    if (!threadId) return;
     const generation = ++this.reconcileGeneration;
     const ended = new Set<string>();
     this.endedDuringReconcile = ended;
     const knownAtRequest = new Set(this.terminals.keys());
     let response: unknown;
     try {
-      response = await this.listBackgroundTerminals();
+      response = await this.request("thread/backgroundTerminals/list", {
+        threadId,
+        limit: PROVIDER_WORK_ITEM_LIMIT,
+      });
     } catch {
       response = null;
     }

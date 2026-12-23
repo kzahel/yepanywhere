@@ -1,4 +1,5 @@
-import type { StartSessionOptions } from "./types.js";
+import type { ProviderRetentionSnapshot } from "../types.js";
+import type { AgentSession, StartSessionOptions } from "./types.js";
 
 /**
  * How long a read of the worker's owner view waits. The worker answers it
@@ -84,15 +85,25 @@ export class HostedNativeOwnerSync {
   }
 
   /**
-   * Passes a retention read on to the worker, one at a time, when its
-   * provider settles evidence on a read; a change it finds arrives as a
-   * retention notice. A read with `reconcile: false` only displays this copy.
+   * Answers a retention read from this backend's copy. The read is passed on
+   * to the worker, one at a time, when its provider settles evidence on a
+   * read; a change it finds arrives as a retention notice. A read with
+   * `reconcile: false` only displays this copy.
    */
   readRetention(
-    worker: { retentionReadReconciles?: boolean },
+    reconciles: AgentSession["retentionReadReconciles"],
+    retention: ProviderRetentionSnapshot,
     read?: { reconcile?: boolean },
-  ): void {
-    if (!worker.retentionReadReconciles || read?.reconcile === false) return;
+  ): ProviderRetentionSnapshot {
+    if (
+      read?.reconcile !== false &&
+      (reconciles === true || (reconciles && retention.retained))
+    )
+      this.passRetentionReadOn();
+    return retention;
+  }
+
+  private passRetentionReadOn(): void {
     if (this.retentionRead || this.closed()) return;
     this.retentionRead = this.rpc("readProviderRetention")
       .catch(() => undefined)

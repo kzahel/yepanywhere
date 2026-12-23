@@ -14,7 +14,6 @@ import {
   hasInvocationCandidate,
   type McpAppProviderRequest,
   type ModelInfo,
-  PROVIDER_WORK_ITEM_LIMIT,
   routerModelSupportsThinking,
   type SlashCommand,
 } from "@yep-anywhere/shared";
@@ -234,19 +233,13 @@ export class CodexSession {
 
     this.providerWork = new CodexProviderWorkTracker(
       () => this.options.onProviderRetentionChange?.(),
-      async () => {
-        const client = this.client;
-        const threadId = this.runtimeState.threadId;
-        if (!client || !threadId) return null;
-        return await withCodexTimeout(
-          client.request("thread/backgroundTerminals/list", {
-            threadId,
-            limit: PROVIDER_WORK_ITEM_LIMIT,
-          }),
+      async (method, params) =>
+        this.client &&
+        (await withCodexTimeout(
+          this.client.request(method, params),
           5_000,
-          "Codex background terminal list",
-        );
-      },
+          `Codex ${method}`,
+        )),
     );
     this.initialActiveClient = new Promise<CodexAppServerClient | null>(
       (resolve) => {
@@ -269,7 +262,8 @@ export class CodexSession {
       queue: this.queue,
       abort: () => this.abort(),
       isProcessAlive: () => this.isProcessAlive(),
-      getProviderRetention: () => this.providerWork.getSnapshot(),
+      getProviderRetention: () => this.providerWork.readSnapshot(),
+      retentionReadReconciles: "while-retained",
       getProviderActivity: () => this.getProviderActivity(),
       get pid() {
         return currentPid();

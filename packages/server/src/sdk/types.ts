@@ -195,7 +195,7 @@ export interface ProviderRetentionSnapshot {
   sessionCronCount?: number;
   liveTaskCount?: number;
   lastUpdatedAt?: Date | null;
-  /** Recorded independently of `retained`; Codex work never retains. */
+  /** Recorded independently of `retained`; Codex terminals never retain. */
   backgroundWork?: ProviderWorkItem[];
   foregroundWaits?: ProviderWorkItem[];
   /** Subagent states; see `SessionProviderRetentionSnapshot.subagents`. */

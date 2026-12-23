@@ -38,18 +38,37 @@ export type DeferredQueueEntry = {
 };
 
 /** Whether the user chose durable patient queue intent for this entry. */
-export function hasPatientQueueIntent(entry: DeferredQueueEntry): boolean {
+export function hasPatientQueueIntent(
+  entry: Pick<DeferredQueueEntry, "message">,
+): boolean {
   return entry.message.metadata?.deliveryIntent === "patient";
 }
 
 /** Providers with native background retention use the verified-idle gate. */
 export function usesPatientDeliveryPath(
-  entry: DeferredQueueEntry,
+  entry: Pick<DeferredQueueEntry, "message">,
   provider: ProviderName,
 ): boolean {
   return (
     hasPatientQueueIntent(entry) &&
     (isClaudeSdkProvider(provider) || provider === "antigravity")
+  );
+}
+
+/**
+ * Whether an entry goes to the provider at an ordinary turn end. Patient input
+ * never does while the provider still retains work, on any provider: it waits
+ * for the release, which delivers it at once unless its provider also uses the
+ * verified-idle gate.
+ */
+export function deliversAtTurnEnd(
+  entry: Pick<DeferredQueueEntry, "message">,
+  provider: ProviderName,
+  retained: boolean,
+): boolean {
+  return (
+    !hasPatientQueueIntent(entry) ||
+    (!retained && !usesPatientDeliveryPath(entry, provider))
   );
 }
 

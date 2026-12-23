@@ -18,7 +18,8 @@ Related topic: [reload-safe provider runtimes](reload-safe-provider-runtimes.md)
 — proposed owner continuity across a replaceable development backend.
 Related topic: [provider waits and background work](provider-wait-and-background-work.md)
 — how each provider sleeps, keeps work alive after a turn and wakes itself,
-and why Codex background terminals do not retain a session.
+and why a Codex subagent retains a session while a background terminal does
+not.
 
 ## Contracts
 
@@ -49,8 +50,9 @@ and why Codex background terminals do not retain a session.
   `sessionOwnershipFromProcess`, and `process-state-changed` carries the row's
   activity and pending input (`sessionActivityEventFromProcess`, reporting no
   activity as `idle`). In particular an idle process that still retains
-  provider work (background tasks, crons) reports `activity: "in-turn"` on
-  every one of those surfaces and in their live updates.
+  provider work (background tasks, crons, Codex subagents) reports
+  `activity: "in-turn"` on every one of those surfaces and in their live
+  updates.
   The session metadata endpoint also uses that live activity projection.
 - Antigravity can answer an autonomous wake while the foreground process
   state is `idle`. A pending wake with no evidence of model output is

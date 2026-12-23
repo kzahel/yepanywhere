@@ -50,9 +50,12 @@ minutes.
 4. **Patient persistence only.** Short-term deferred and direct queues live in
    the Process and die when the process restarts or the session stops. Patient
    entries are durable server state while queued on every provider. Delivery
-   timing remains provider-specific: providers without verified background-work
-   retention promote patient intent at the ordinary turn-end boundary, but must
-   not weaken its restart durability. An orderly reload/restart automatically
+   timing remains provider-specific: Claude and Antigravity also wait out a
+   quiet window, and other providers promote patient intent at the ordinary
+   turn-end boundary. On every provider a patient entry first waits for
+   [retained provider work](provider-wait-and-background-work.md#contracts),
+   such as a running Codex subagent, to end. None of this may weaken its
+   restart durability. An orderly reload/restart automatically
    restores previously running patient entries through their usual delivery
    path, preserving order, patience and compaction gates. Crash/interrupted
    recovery and entries already paused before reload surface as

@@ -239,3 +239,37 @@ reaped at 15:55:03 and its port freed; a session whose background `sleep
 15:55:02, so the exit did not restart the grace; a Claude session retaining
 a background server was not reaped. The provider-host profile recorded the
 same items as the in-process one.
+
+## 2026-12-23 — Codex subagent endings
+
+Setup: the pinned `codex-cli 0.179.0` app-server under the native provider
+fixture with a scripted local model, logging every notification YA's observer
+received. Compared with `rust-v0.179.0` source and with the rollouts of two
+live 0.177.3 sessions (`gpt-6.2-sol`), whose parents launched three children
+and one child that outlived the parent's turn.
+
+| Child | On the child's thread | On the parent's thread |
+|---|---|---|
+| Launch | status `idle`, then `active`, `turn/started` | `subAgentActivity` `started`, usually before all of these |
+| Success | status `idle`, `turn/completed` | then `completed`, also after the parent's turn ended |
+| Model error | status `systemError`, `turn/completed` (`failed`) | nothing |
+| `interrupt_agent` | status `idle`, `turn/completed` (`interrupted`) | `interrupted`, before these |
+| Parent turn interrupted | unchanged; the child ran on and finished | `completed` when it finished |
+| `followup_task` to a finished child | status `active`, `turn/started` | `interacted`, after these; no new `started` |
+
+- The `completed` activity's id is `subagent-completed-<child turn id>`.
+- `thread/read` with `includeTurns: false` answered `active` for a running
+  child and `idle` for a finished one, and refused an unknown thread with
+  `-32600` "thread not loaded".
+- `wait_agent` items carried an empty `receiverThreadIds` in every sample.
+- A finished child started no new parent turn.
+
+Source (`codex-rs`): `core/src/agent/control/completion.rs` emits `completed`
+only for `AgentStatus::Completed`;
+`core/src/tools/handlers/multi_agents_v2/interrupt_agent.rs` emits
+`interrupted`; `app-server/src/thread_status.rs` publishes status changes for
+every loaded thread; `app-server/src/lib.rs` subscribes each connection to
+threads as they are created, and skips that if its creation receiver lags;
+`core/src/tools/handlers/multi_agents_v2/wait.rs` sends no receivers. The v1
+tools in `core/src/tools/handlers/multi_agents/` report agents only as
+`collabAgentToolCall` receivers.
