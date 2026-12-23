@@ -51,9 +51,7 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   DEFAULT_RECAP_AFTER_SECONDS,
-  DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   HELPER_SIDE_MODEL_CHEAPEST,
-  clampPatientPatienceSeconds,
   hasInvocationCandidate,
   isClaudeProviderName,
   isLocalCommandEchoTurn,
@@ -119,6 +117,15 @@ import {
   type LivenessProbeResult,
   type LivenessProcessState,
 } from "./liveness.js";
+import {
+  type DeferredQueueEntry,
+  hasPatientQueueIntent,
+  usesPatientDeliveryPath,
+  compactionGateFor,
+  isCompactionGateOpen,
+  withoutCompactionHeldPatientTail,
+  patientPatienceMsForEntry,
+} from "./deferred-queue-entries.js";
 import { isPreparingInput } from "./input-preparation.js";
 import { type LocalNotice, buildLocalNoticeMessage } from "./local-notice.js";
 import {
@@ -143,31 +150,6 @@ import type {
 type Listener = (event: ProcessEvent) => void | Promise<void>;
 type ClaudeSessionState = "idle" | "running" | "requires_action";
 
-type DeferredQueueEntry = {
-  message: UserMessage;
-  timestamp: string;
-  compact?: {
-    state: "pending" | "compacting" | "failed" | "unconfirmed";
-    reason?: string;
-  };
-  /**
-   * Needle of the assistant output the composer had last seen, captured
-   * at enqueue (composition context is a queue-time fact, unlike elapsed
-   * staleness which only exists at delivery). Quoted in the delivered
-   * `(Ns ago, had seen: "…")` anchor when compose anchors are on.
-   */
-  lastSeenHead?: string;
-  persistedQueueId?: string;
-  /**
-   * Compact-first gate of a patient entry carrying a threshold. `pending`
-   * holds the entry until the Supervisor evaluates usage at its delivery
-   * boundary; only `cleared` (or no gate) lets it deliver.
-   */
-  compactionGate?: {
-    state: "pending" | "compacting" | "failed" | "cleared";
-    reason?: string;
-  };
-};
 export type PendingYaCommand = {
   command: SessionQueuedYaCommand;
   content: SyntheticSessionBoundaryCommand;
@@ -267,64 +249,6 @@ async function waitUntilAbortDeadline<T>(
   }
 }
 
-/** Whether the user chose durable patient queue intent for this entry. */
-function hasPatientQueueIntent(entry: DeferredQueueEntry): boolean {
-  return entry.message.metadata?.deliveryIntent === "patient";
-}
-
-/** Providers with native background retention use the verified-idle gate. */
-function usesPatientDeliveryPath(
-  entry: DeferredQueueEntry,
-  provider: ProviderName,
-): boolean {
-  return (
-    hasPatientQueueIntent(entry) &&
-    (isClaudeSdkProvider(provider) || provider === "antigravity")
-  );
-}
-
-function compactionGateFor(
-  message: UserMessage,
-): DeferredQueueEntry["compactionGate"] {
-  return message.metadata?.deliveryIntent === "patient" &&
-    message.metadata.compactAboveContextPercent !== undefined
-    ? { state: "pending" }
-    : undefined;
-}
-
-function isCompactionGateOpen(entry: DeferredQueueEntry): boolean {
-  return !entry.compactionGate || entry.compactionGate.state === "cleared";
-}
-
-/**
- * Drop every patient entry from the first one whose compaction gate is still
- * closed, so later patient thoughts never overtake a held topic shift.
- * Regular deferred entries keep passing patient ones, as they always have.
- */
-function withoutCompactionHeldPatientTail(entries: DeferredQueueEntry[]): {
-  deliverable: DeferredQueueEntry[];
-  held: DeferredQueueEntry | null;
-} {
-  const heldIndex = entries.findIndex(
-    (entry) => hasPatientQueueIntent(entry) && !isCompactionGateOpen(entry),
-  );
-  if (heldIndex === -1) return { deliverable: entries, held: null };
-  return {
-    deliverable: entries.filter(
-      (entry, index) => index < heldIndex || !hasPatientQueueIntent(entry),
-    ),
-    held: entries[heldIndex]!,
-  };
-}
-
-/** Quiet milliseconds this patient entry waits for after verified idle. */
-function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
-  const patienceSeconds =
-    clampPatientPatienceSeconds(entry.message.metadata?.patienceSeconds) ??
-    DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS;
-  return patienceSeconds * 1000;
-}
-
 const PROMPT_CACHE_KEEPALIVE_RECHECK_MS = 30_000;
 const PROMPT_CACHE_KEEPALIVE_MIN_DELAY_MS = 1_000;
 
@@ -375,10 +299,6 @@ export function shouldEmitMessage(_message: SDKMessage): boolean {
  */
 export function isHiddenInjectedMessage(message: UserMessage): boolean {
   return message.metadata?.hidden === true;
-}
-
-function isClaudeSdkProvider(provider: ProviderName): boolean {
-  return isClaudeProviderName(provider);
 }
 
 /** Control-plane updates are observable, but do not make a transcript unread. */

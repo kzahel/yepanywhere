@@ -1,0 +1,97 @@
+import {
+  isClaudeProviderName,
+  clampPatientPatienceSeconds,
+  DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
+  type ProviderName,
+} from "@yep-anywhere/shared";
+import type { UserMessage } from "../sdk/types.js";
+
+function isClaudeSdkProvider(provider: ProviderName): boolean {
+  return isClaudeProviderName(provider);
+}
+
+export type DeferredQueueEntry = {
+  message: UserMessage;
+  timestamp: string;
+  compact?: {
+    state: "pending" | "compacting" | "failed" | "unconfirmed";
+    reason?: string;
+  };
+  /**
+   * Needle of the assistant output the composer had last seen, captured
+   * at enqueue (composition context is a queue-time fact, unlike elapsed
+   * staleness which only exists at delivery). Quoted in the delivered
+   * `(Ns ago, had seen: "…")` anchor when compose anchors are on.
+   */
+  lastSeenHead?: string;
+  persistedQueueId?: string;
+  /**
+   * Compact-first gate of a patient entry carrying a threshold. `pending`
+   * holds the entry until the Supervisor evaluates usage at its delivery
+   * boundary; only `cleared` (or no gate) lets it deliver.
+   */
+  compactionGate?: {
+    state: "pending" | "compacting" | "failed" | "cleared";
+    reason?: string;
+  };
+};
+
+/** Whether the user chose durable patient queue intent for this entry. */
+export function hasPatientQueueIntent(entry: DeferredQueueEntry): boolean {
+  return entry.message.metadata?.deliveryIntent === "patient";
+}
+
+/** Providers with native background retention use the verified-idle gate. */
+export function usesPatientDeliveryPath(
+  entry: DeferredQueueEntry,
+  provider: ProviderName,
+): boolean {
+  return (
+    hasPatientQueueIntent(entry) &&
+    (isClaudeSdkProvider(provider) || provider === "antigravity")
+  );
+}
+
+export function compactionGateFor(
+  message: UserMessage,
+): DeferredQueueEntry["compactionGate"] {
+  return message.metadata?.deliveryIntent === "patient" &&
+    message.metadata.compactAboveContextPercent !== undefined
+    ? { state: "pending" }
+    : undefined;
+}
+
+export function isCompactionGateOpen(entry: DeferredQueueEntry): boolean {
+  return !entry.compactionGate || entry.compactionGate.state === "cleared";
+}
+
+/**
+ * Drop every patient entry from the first one whose compaction gate is still
+ * closed, so later patient thoughts never overtake a held topic shift.
+ * Regular deferred entries keep passing patient ones, as they always have.
+ */
+export function withoutCompactionHeldPatientTail(
+  entries: DeferredQueueEntry[],
+): {
+  deliverable: DeferredQueueEntry[];
+  held: DeferredQueueEntry | null;
+} {
+  const heldIndex = entries.findIndex(
+    (entry) => hasPatientQueueIntent(entry) && !isCompactionGateOpen(entry),
+  );
+  if (heldIndex === -1) return { deliverable: entries, held: null };
+  return {
+    deliverable: entries.filter(
+      (entry, index) => index < heldIndex || !hasPatientQueueIntent(entry),
+    ),
+    held: entries[heldIndex]!,
+  };
+}
+
+/** Quiet milliseconds this patient entry waits for after verified idle. */
+export function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
+  const patienceSeconds =
+    clampPatientPatienceSeconds(entry.message.metadata?.patienceSeconds) ??
+    DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS;
+  return patienceSeconds * 1000;
+}
