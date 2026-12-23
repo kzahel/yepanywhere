@@ -1,9 +1,4 @@
 import { expect } from "vitest";
-import type { AppContentBlock } from "@yep-anywhere/shared";
-import {
-  codexCallIdentity,
-  isSameCodexCall,
-} from "@yep-anywhere/shared/transcript/codexCallIdentity";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type {
@@ -177,24 +172,6 @@ export function toolCall(items: readonly RenderItem[], id: string) {
   return item;
 }
 
-function blocks(message: object): AppContentBlock[] {
-  const { message: nested, content = nested?.content } = message as Message;
-  return Array.isArray(content) ? (content as AppContentBlock[]) : [];
-}
-
-/** A client pairs a trimmed saved Codex call with its complete live copy. */
-function expectSameIdentity(source: object, trimmed: object): void {
-  const received = JSON.parse(JSON.stringify(trimmed)) as object;
-  const complete = blocks(source);
-  blocks(received).forEach((block, index) => {
-    const before = codexCallIdentity(source, complete[index]!);
-    const after = codexCallIdentity(received, block);
-    expect(
-      before && after ? isSameCodexCall(before, after) : before === after,
-    ).toBe(true);
-  });
-}
-
 /** Trim a normalized window and require the same Conversation View from it. */
 export async function expectSameConversationView<T extends object>(
   window: readonly T[],
@@ -213,7 +190,6 @@ export async function expectSameConversationView<T extends object>(
     const trimmed = trimmedMessageIds.has(id ?? "");
     expect(isBodyTrimmed(message)).toBe(trimmed);
     expect(message === window[index]).toBe(!trimmed);
-    expectSameIdentity(window[index] as T, message);
   });
   const [full, reduced] = await Promise.all([
     deliver(window),

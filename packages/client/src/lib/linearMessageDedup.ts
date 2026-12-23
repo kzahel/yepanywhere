@@ -1,10 +1,8 @@
 import { getMessageIds } from "@yep-anywhere/shared/transcript/message";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../types";
 import { isUnconfirmedSelfSend } from "./deliveryState";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
 import { parseTimestampMs } from "./messageAge";
-import { trimmedBodyIdentity } from "./sessionDetail/trimmedBodyMerge";
 
 // A human does not send two semantically identical turns within this window,
 // so it is safe to treat same-fingerprint messages this close in time as the
@@ -211,25 +209,6 @@ function getSemanticFingerprint(message: Message): string | null {
   const fingerprint = `${type}|${role}|${normalizedContent}`;
   semanticFingerprintCache.set(message, fingerprint);
   return fingerprint;
-}
-
-/**
- * Same message by content. A trimmed copy cannot match the fingerprint of its
- * complete twin, and two trimmed thinking rows look alike, so a trimmed pair is
- * matched on what trimming keeps: tool IDs decide, and without one only a live
- * and a durable copy may match.
- */
-function haveSameSemantics(left: Message, right: Message): boolean {
-  if (!isBodyTrimmed(left) && !isBodyTrimmed(right)) {
-    return getSemanticFingerprint(left) === getSemanticFingerprint(right);
-  }
-  if (left._isStreaming || right._isStreaming) return false;
-  const leftIdentity = trimmedBodyIdentity(left);
-  return (
-    leftIdentity.key === trimmedBodyIdentity(right).key &&
-    (leftIdentity.hasToolId ||
-      (left._source ?? "sdk") !== (right._source ?? "sdk"))
-  );
 }
 
 function getTextContent(message: Message): string | null {
@@ -721,7 +700,8 @@ export function hasEquivalentJsonlMessage(
       isPlainUserTurn(candidate) &&
       isPlainUserTurn(incoming) &&
       !hasEarlierPlainUserTurn(existing, i);
-    const semanticMatches = haveSameSemantics(candidate, incoming);
+    const semanticMatches =
+      getSemanticFingerprint(candidate) === incomingFingerprint;
     const candidateVisibleFingerprint =
       getVisibleUserTurnFingerprint(candidate);
     const visibleUserTurnMatches =
@@ -817,10 +797,7 @@ export function reconcileLinearMessages(
           isPlainUserTurn(candidate.message) &&
           isPlainUserTurn(entry.message) &&
           !hasEarlierPlainUserEntry(kept, i);
-        const semanticMatches = haveSameSemantics(
-          candidate.message,
-          entry.message,
-        );
+        const semanticMatches = candidate.fingerprint === entry.fingerprint;
         const visibleUserTurnMatches =
           isFirstUserTurnPair &&
           candidate.visibleUserTurnFingerprint !== null &&

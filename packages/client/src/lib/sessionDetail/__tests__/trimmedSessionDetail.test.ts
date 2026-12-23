@@ -221,32 +221,12 @@ describe("full always wins", () => {
     expect(session.ids()).toEqual(TURN.map(getMessageId));
   });
 
-  it("completes a trimmed row from a replay that is otherwise discarded", async () => {
-    for (const provider of ["claude", "codex", "opencode"] as const) {
-      const session = open(new TrimmingServer(TURN, provider));
-      await session.load();
-      session.detail.applyStreamMessage(
-        { ...toolResult("a", 3), isReplay: true },
-        { fromBufferedReplay: true },
-      );
-      expect(bodyOf(session.row("a-result"))).toEqual(
-        bodyOf(toolResult("a", 3)),
-      );
-      expect(session.row("a-result")?._source).toBe("jsonl");
-      expect(session.ids()).toEqual(TURN.map(getMessageId));
-    }
-  });
-
   it("does not take an unfinished or differently built copy for the full one", async () => {
     const session = open(new TrimmingServer(TURN));
     await session.load();
     session.detail.applyStreamMessage({
       ...thinking("think", 1),
       _isStreaming: true,
-    });
-    session.detail.dispatch({
-      type: "upsertStreamingPlaceholder",
-      message: { ...thinking("think", 1), _isStreaming: true },
     });
     session.detail.applyStreamMessage({
       ...toolCall("a", 2),
@@ -304,80 +284,43 @@ describe("full always wins", () => {
   });
 });
 
-describe("matching trimmed rows across IDs", () => {
-  it("keeps distinct OpenCode thinking apart once their text is gone", async () => {
-    const session = open(
-      new TrimmingServer(
-        [
-          prompt("ask"),
-          thinking("t1", 1),
-          thinking("t2", 1),
-          thinking("t3", 2),
-          thinking("t4", 2),
-        ],
-        "opencode",
-      ),
-    );
-    await session.load();
-    expect(session.trimmed()).toEqual(["t1", "t2"]);
-    expect(session.ids()).toEqual(["ask", "t1", "t2", "t3", "t4"]);
+describe("an OpenCode call whose saved copy is read after its live one", () => {
+  // OpenCode's live tool messages carry no timestamp, and the client makes up
+  // their message IDs.
+  const live = ({ timestamp: _none, ...row }: Message, uuid: string) => ({
+    ...row,
+    uuid,
   });
-
-  it("recognizes a live OpenCode call whose durable copy is trimmed", async () => {
-    const session = open(new TrimmingServer(TURN, "opencode"));
-    await session.load();
-    session.detail.applyStreamMessage(
-      { ...toolCall("b", 4), uuid: "live-b" },
-      { fromBufferedReplay: true },
-    );
-    expect(session.ids()).toEqual(TURN.map(getMessageId));
-  });
-
-  it("gives a trimmed OpenCode result the replay its call ID names", async () => {
-    // OpenCode's live tool messages carry no timestamp, and the client makes up
-    // their message IDs. The durable call shares a row with other blocks.
-    const thought = thinking("msg-1", 1).message?.content as ContentBlock[];
-    const call = toolCall("a").message?.content as ContentBlock[];
-    const output = toolResult("a", 2);
-    const session = open(
-      new TrimmingServer(
-        [
-          prompt("ask"),
-          {
-            ...toolCall("a", 1),
-            uuid: "msg-1",
-            message: { role: "assistant", content: [...thought, ...call] },
-          },
-          { ...output, uuid: "msg-1:a:result" },
-        ],
-        "opencode",
-      ),
-    );
-    await session.load();
-    expect(session.trimmed()).toEqual(["msg-1", "msg-1:a:result"]);
-
-    const frame = ({ timestamp: _none, ...row }: Message, uuid: string) =>
-      session.detail.applyStreamMessage(
-        { ...row, uuid },
-        { fromBufferedReplay: true },
-      );
-    frame(toolCall("a"), "made-up-1");
-    frame(output, "made-up-2");
-
-    expect(bodyOf(session.row("msg-1:a:result"))).toEqual(bodyOf(output));
-    expect(session.row("made-up-2")).toBeUndefined();
-    // Its own row holds more than the call, so that one still needs hydration.
-    expect(session.trimmed()).toEqual(["msg-1"]);
-    const calls = projectTranscriptMessages(session.rows()).filter(
+  const output = { ...toolResult("a", 2), uuid: "msg-1:a:result" };
+  const saved = [prompt("ask"), toolCall("a", 1), output, prompt("next", 600)];
+  const shown = (session: ReturnType<typeof open>) =>
+    projectTranscriptMessages(session.rows()).filter(
       (item) => item.type === "tool_call",
     );
-    expect(calls).toMatchObject([
-      {
-        id: "a",
-        status: "complete",
-        toolResult: { content: longText("a-out") },
-      },
-    ]);
+
+  it("shows it once and complete, whichever arrives first", async () => {
+    const server = new TrimmingServer(saved.slice(0, 3), "opencode");
+    server.keepNewestMs = 120_000;
+    for (const liveFirst of [true, false]) {
+      const session = open(server);
+      const frames = () => {
+        session.detail.applyStreamMessage(live(toolCall("a"), "made-up-1"));
+        session.detail.applyStreamMessage(live(output, "made-up-2"));
+      };
+      if (liveFirst) frames();
+      session.detail.applyIncrementalRefresh(
+        await session.detail.loadFullDetail(WINDOW),
+        {},
+      );
+      if (!liveFirst) {
+        await session.load();
+        frames();
+      }
+      expect(session.trimmed()).toEqual([]);
+      expect(shown(session)).toMatchObject([
+        { id: "a", toolResult: { content: longText("a-out") } },
+      ]);
+    }
   });
 });
 
@@ -406,6 +349,77 @@ describe("hydration", () => {
 
     expect(await hydration.hydrate(["a-use"])).toBe(true);
     expect(server.hydrations).toHaveLength(2);
+  });
+
+  it("fills what was omitted and keeps the blocks already shown", async () => {
+    const block = (row: Message) =>
+      (row.message?.content as ContentBlock[])[0] as ContentBlock;
+    const prose = (html: string): ContentBlock => ({
+      type: "text",
+      text: "See the notes",
+      _html: html,
+    });
+    const todo = (snapshot: string): ContentBlock => ({
+      type: "tool_use",
+      id: "todo",
+      name: "TodoWrite",
+      input: { todos: [{ content: "Ship" }], _taskSnapshot: snapshot },
+    });
+    const mixed = (html: string, snapshot: string): Message => ({
+      ...thinking("mixed", 1),
+      message: {
+        role: "assistant",
+        content: [prose(html), block(toolCall("m")), todo(snapshot)],
+      },
+    });
+    const complete = { ...block(toolCall("m")), _displayActions: [] };
+    // The page hydration reads can cite less, and differ in its latest list.
+    const reply = mixed("plain", "older");
+    (reply.message?.content as ContentBlock[])[1] = complete;
+    const server = new TrimmingServer([
+      mixed("cited", "latest"),
+      toolResult("m", 2),
+      toolResult("todo", 3),
+    ]);
+    for (const [answer, content] of [
+      [reply, [prose("cited"), complete, todo("latest")]],
+      // Another revision of the message has nothing to match one to one.
+      [
+        { ...reply, message: { role: "assistant", content: [complete] } },
+        [complete],
+      ],
+    ] as const) {
+      const session = open(server);
+      await session.load();
+      expect(session.trimmed()).toContain("mixed");
+      const pending = session.detail.hydration.hydrate(["mixed"]);
+      await flush();
+      server.hydrations
+        .at(-1)
+        ?.answer({ messages: [answer as Message], missingIds: [] });
+      expect(await pending).toBe(true);
+      expect(bodyOf(session.row("mixed"))).toEqual({
+        content,
+        result: undefined,
+        trimmed: false,
+      });
+    }
+  });
+
+  it("offers a retry, not a reload, when the server is too busy", async () => {
+    for (const status of [429, 503]) {
+      const server = new TrimmingServer(TURN);
+      const session = open(server);
+      await session.load();
+      const reload = vi.fn(async () => {});
+      session.detail.onFullWindowNeeded(reload);
+      const pending = session.detail.hydration.hydrate(["a-use"]);
+      await flush();
+      server.hydrations[0]?.fail(Object.assign(new Error("busy"), { status }));
+      expect(await pending).toBe(false);
+      expect(session.detail.hydration.statusOf(["a-use"])).toBe("error");
+      expect(reload).not.toHaveBeenCalled();
+    }
   });
 
   it("reports a failure to its own group and succeeds on retry", async () => {
@@ -666,9 +680,9 @@ describe("a reply for a window that is gone", () => {
       session.detail.onFullWindowNeeded(reload);
       const pending = session.detail.hydration.hydrate(["a-use", "b-use"]);
       await flush();
-      session.detail.applyStreamMessage({
-        ...toolCall("a", 2),
-        isReplay: true,
+      session.detail.dispatch({
+        type: "applyCatchupMessages",
+        messages: [toolCall("a", 2)],
       });
       server.hydrations[0]?.answer({
         messages: TURN.filter(
@@ -683,36 +697,6 @@ describe("a reply for a window that is gone", () => {
       expect(bodyOf(session.row("a-use"))).toEqual(bodyOf(toolCall("a", 2)));
       expect(isBodyTrimmed(session.row("b-use")!)).toBe(reloads === 1);
     }
-  });
-});
-
-describe("a session that never loads a trimmed row", () => {
-  it("holds no trimming state, while a cached trimmed window still completes", async () => {
-    const server = new TrimmingServer(TURN);
-    const session = open(server);
-    await session.load();
-    const cached = session.detail.readRouteSnapshot();
-    if (!cached) throw new Error("expected a cached window");
-    session.release();
-    setDeveloperFlag(false);
-
-    const plain = open(new TrimmingServer(TURN));
-    await plain.load();
-    plain.detail.applyStreamMessage(toolCall("c", 8));
-    expect(
-      plain.detail.readSelected((state) => Object.keys(state)),
-    ).not.toContain("mayHoldTrimmedRows");
-
-    const reopened = open(server);
-    reopened.detail.beginInitialLoad({ warmSnapshot: cached });
-    reopened.detail.replaceRouteSnapshot(cached);
-    reopened.detail.applyStreamMessage({
-      ...toolResult("a", 3),
-      isReplay: true,
-    });
-    expect(bodyOf(reopened.row("a-result"))).toEqual(
-      bodyOf(toolResult("a", 3)),
-    );
   });
 });
 

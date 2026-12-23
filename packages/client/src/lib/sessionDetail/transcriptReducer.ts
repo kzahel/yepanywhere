@@ -11,7 +11,6 @@ import {
   collapseMessageSnapshots,
   getMessageId,
 } from "@yep-anywhere/shared/transcript/message";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import {
   findMessageIndexById,
   mergeJSONLMessages,
@@ -27,11 +26,7 @@ import type {
   SessionDetailAction,
   SessionDetailState,
 } from "./types";
-import {
-  completeTrimmedMessage,
-  hydrateTrimmedMessages,
-  keepLoadedBodies,
-} from "./trimmedBodyMerge";
+import { hydrateTrimmedMessages, keepLoadedBodies } from "./trimmedBodyMerge";
 import { trimSessionDetailLoadedWindow } from "./trimLoadedWindow";
 
 export function createInitialSessionDetailState(): SessionDetailState {
@@ -66,14 +61,6 @@ function approxDedupOptions(provider: string | undefined): {
     excludeTools:
       getProvider(provider).capabilities.approxDedupExcludesTools === true,
   };
-}
-
-/** Approximate matching covers this provider's tools, keyed by its call IDs. */
-function matchesByToolId(provider: string | undefined): boolean {
-  return (
-    usesApproxMessageDedup(provider) &&
-    !approxDedupOptions(provider).excludeTools
-  );
 }
 
 function isDurableRecapOverlay(message: Message): boolean {
@@ -341,17 +328,6 @@ function applyStreamMessage(
     return messages === state.messages ? state : { ...state, messages };
   }
 
-  // Before every replay short cut below: they discard the incoming copy because
-  // its row is already durable, which says nothing about that row's body.
-  const completed = state.mayHoldTrimmedRows
-    ? completeTrimmedMessage(
-        state.messages,
-        incoming,
-        matchesByToolId(provider),
-      )
-    : undefined;
-  if (completed) return { ...state, messages: completed };
-
   if (isReplay && replayCoveredByPersisted(state, incoming)) {
     return state;
   }
@@ -448,8 +424,6 @@ export function upsertStreamingPlaceholderMessages(
   }
   const existingIdx = findMessageIndexById(messages, messageId);
   if (existingIdx >= 0) {
-    // A trimmed row is already durable; a late partial knows less than it does.
-    if (isBodyTrimmed(messages[existingIdx]!)) return messages;
     const updated = [...messages];
     updated[existingIdx] = streamingMessage;
     return updated;
@@ -882,45 +856,12 @@ function reduceSessionDetailStateUnchecked(
   }
 }
 
-/** Trimmed rows arrive only in loaded windows, never from the stream. */
-function trackTrimmedRows(
-  state: SessionDetailState,
-  next: SessionDetailState,
-  action: SessionDetailAction,
-): SessionDetailState {
-  let mayHold: boolean;
-  switch (action.type) {
-    case "restoreRouteSnapshot":
-    case "loadPersistedTranscript":
-    case "replaceTailWindow":
-    case "trimLoadedWindow":
-    case "hydrateTrimmedMessages":
-      mayHold = next.messages.some(isBodyTrimmed);
-      break;
-    case "applyCatchupMessages":
-    case "prependOlderMessages":
-      mayHold =
-        state.mayHoldTrimmedRows === true ||
-        action.messages.some(isBodyTrimmed);
-      break;
-    default:
-      return next;
-  }
-  if (mayHold === (next.mayHoldTrimmedRows === true)) return next;
-  const { mayHoldTrimmedRows: _previous, ...rest } = next;
-  return mayHold ? { ...rest, mayHoldTrimmedRows: true } : rest;
-}
-
 /** A late REST/route snapshot cannot relock input after a newer startup event. */
 export function reduceSessionDetailState(
   state: SessionDetailState,
   action: SessionDetailAction,
 ): SessionDetailState {
-  const next = trackTrimmedRows(
-    state,
-    reduceSessionDetailStateUnchecked(state, action),
-    action,
-  );
+  const next = reduceSessionDetailStateUnchecked(state, action);
   if (
     !state.session ||
     !next.session ||

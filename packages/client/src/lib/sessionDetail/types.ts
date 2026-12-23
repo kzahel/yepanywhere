@@ -32,11 +32,6 @@ export interface SessionDetailState {
   deferredMessages: DeferredQueueMessage[];
   /** Ephemeral mount/store signal incremented only by an accepted auto-trim. */
   activeWindowTrimRevision: number;
-  /**
-   * Some loaded rows may lack their bodies. Absent for every session that never
-   * loaded one, so its stream frames look for nothing to complete.
-   */
-  mayHoldTrimmedRows?: true;
 }
 
 export type SessionDetailAction =

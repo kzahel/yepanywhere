@@ -91,8 +91,11 @@ export function thinking(id: string, second = 0): Message {
 }
 
 /** What a trimmed response holds in place of these rows, as one window. */
-export function trimWindow(rows: readonly Message[]): Message[] {
-  return [...trimConversationBodies(rows).messages];
+export function trimWindow(
+  rows: readonly Message[],
+  keepNewestMs?: number,
+): Message[] {
+  return [...trimConversationBodies(rows, { keepNewestMs }).messages];
 }
 
 interface Deferred<T> {
@@ -132,6 +135,9 @@ export class TrimmingServer implements SourceApiClient {
   failCatchUps = false;
   /** Number of oldest rows left out of a window as an older page. */
   olderCount = 0;
+
+  /** The live edge servers keep whole; unset, so short transcripts trim. */
+  keepNewestMs: number | undefined;
 
   constructor(
     public transcript: Message[],
@@ -203,7 +209,7 @@ export class TrimmingServer implements SourceApiClient {
         messageCount: this.transcript.length,
         ownership: { owner: "none" },
       },
-      messages: trimmed ? trimWindow(rows) : rows,
+      messages: trimmed ? trimWindow(rows, this.keepNewestMs) : rows,
       ownership: { owner: "none" },
       ...(trimmed ? { view: "conversation" as const } : {}),
       ...(catchUp

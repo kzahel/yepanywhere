@@ -16,8 +16,7 @@ These are internal package interfaces, not the experimental wire schema.
 | Which rows Conversation View folds, and tool identity, failure and commentary | `conversationSurface.ts`, `toolNames.ts`, `toolError.ts`, `toolCommentarySource.ts` |
 | Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `rawPatchPaths.ts`, `toolOutputCounts.ts` |
 | Local app links in tool output | `localAppUrls.ts` |
-| Whether two copies of a Codex call are the same call | `codexCallIdentity.ts` |
-| Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimFacts.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |
+| Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |
 | Workflow markers | `workflowTags.ts` |
 | Typed projection augment inputs | `types.ts` |
 | Confirmed path-link data decoding | `projectPathLinks.ts` |

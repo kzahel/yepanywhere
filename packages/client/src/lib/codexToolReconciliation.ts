@@ -4,19 +4,10 @@ import {
   unwrapCodexCommandExecutionShell,
   type CodexToolCorrelationMetadata,
 } from "@yep-anywhere/shared";
-import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../types";
-import {
-  type CodexCallIdentity,
-  codexCallIdentity,
-  isSameCodexCall,
-} from "@yep-anywhere/shared/transcript/codexCallIdentity";
-import {
-  type ContentBlock,
-  getMessageId,
-} from "@yep-anywhere/shared/transcript/message";
+import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
-import { withBodyOf } from "./sessionDetail/trimmedBodyMerge";
+import { wasLoadedTrimmed } from "./sessionDetail/trimmedBodyMerge";
 
 // A durable tool call is written near its live nested-tool or plan-update
 // event. Keep this window deliberately narrow and require exact normalized
@@ -25,7 +16,6 @@ import { withBodyOf } from "./sessionDetail/trimmedBodyMerge";
 const CODEX_TOOL_CORRELATION_WINDOW_MS = 10_000;
 
 interface ToolUseCandidate {
-  message: Message;
   fingerprint: string;
   metadata: CodexToolCorrelationMetadata;
   timestampMs: number;
@@ -146,35 +136,17 @@ function getToolUseFingerprint(
   )}`;
 }
 
-const callIdentities = new WeakMap<Message, CodexCallIdentity | null>();
-
-/** Memoized because every stream frame reconciles the whole window again. */
-function getCallIdentity(message: Message): CodexCallIdentity | null {
-  let identity = callIdentities.get(message);
-  if (identity === undefined) {
-    const block = getToolBlock(message, "tool_use") as ContentBlock | null;
-    const { _projectPathLinks: _links, ...input } =
-      (block?.input as Record<string, unknown> | undefined) ?? {};
-    // The server links paths in a live command after normalizing it, but takes
-    // the digest of a trimmed one before.
-    identity = block
-      ? codexCallIdentity(message, _links ? { ...block, input } : block)
-      : null;
-    callIdentities.set(message, identity);
-  }
-  return identity;
-}
-
 /**
- * Two whole copies compare as they always have. A trimmed one no longer holds
- * the input to compare, only the exact digest its server took of it.
+ * The server trims a call only once no stream can still deliver its live copy,
+ * so a live call that looks the same is another run of it.
  */
-function isSameCall(durable: ToolUseCandidate, live: ToolUseCandidate) {
-  if (!isBodyTrimmed(durable.message))
-    return live.fingerprint === durable.fingerprint;
-  const saved = getCallIdentity(durable.message);
-  const current = getCallIdentity(live.message);
-  return !!saved && !!current && isSameCodexCall(saved, current);
+function wasSettledWhenLoaded(messages: Message[], callId: string): boolean {
+  return messages.some(
+    (message) =>
+      wasLoadedTrimmed(message) &&
+      (getToolBlock(message, "tool_use")?.id === callId ||
+        getToolBlock(message, "tool_result")?.tool_use_id === callId),
+  );
 }
 
 function getTimestampMs(
@@ -201,7 +173,6 @@ function collectToolUseCandidates(messages: Message[]): ToolUseCandidate[] {
     const fingerprint = getToolUseFingerprint(block, metadata.origin);
     if (typeof toolUseId !== "string" || !fingerprint) continue;
     candidates.push({
-      message,
       fingerprint,
       metadata,
       timestampMs,
@@ -254,19 +225,12 @@ function withCorrelation(
   };
 }
 
-/**
- * A pair found by content says the rows are one call. It does not say the live
- * body is the one trimming removed: equal commands in one turn can print
- * different output, so a trimmed row keeps waiting for its own body.
- */
 function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
-  const merged = mergeMessage(
+  return mergeMessage(
     existing,
     incoming,
     (incoming._source ?? "sdk") === "jsonl" ? "jsonl" : "sdk",
   );
-  const trimmed = [existing, incoming].find(isBodyTrimmed);
-  return trimmed ? withBodyOf(merged, trimmed) : merged;
 }
 
 /**
@@ -321,15 +285,15 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     for (const live of liveCandidates) {
       if (matchedLiveIds.has(live.metadata.itemId)) continue;
       if (live.metadata.turnId !== durable.metadata.turnId) continue;
+      if (live.fingerprint !== durable.fingerprint) continue;
       const deltaMs = Math.abs(live.timestampMs - durable.timestampMs);
       if (deltaMs > CODEX_TOOL_CORRELATION_WINDOW_MS) continue;
-      if (!isSameCall(durable, live)) continue;
       if (deltaMs < bestDeltaMs) {
         best = live;
         bestDeltaMs = deltaMs;
       }
     }
-    if (!best) continue;
+    if (!best || wasSettledWhenLoaded(messages, durable.toolUseId)) continue;
     liveToDurable.set(best.metadata.itemId, durable.toolUseId);
     durableToLive.set(durable.toolUseId, best.metadata.itemId);
     matchedLiveIds.add(best.metadata.itemId);

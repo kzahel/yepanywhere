@@ -62,7 +62,7 @@ export function wasLoadedTrimmed(message: Message): boolean {
 }
 
 /** `metadata` with every body field taken from `body`, including absences. */
-export function withBodyOf(metadata: Message, body: Message): Message {
+function withBodyOf(metadata: Message, body: Message): Message {
   if (metadata === body) return metadata;
   const merged: Message = { ...metadata };
   for (const field of BODY_FIELDS) {
@@ -131,37 +131,6 @@ export function mergeTrimmedBodies(
 }
 
 /**
- * Fill a loaded trimmed row from a complete live or replayed copy of the same
- * message. Returns undefined when `incoming` completes nothing, so the caller
- * goes on with its ordinary replay rules.
- *
- * `matchToolIds` is for a provider whose live tool messages carry neither the
- * durable message ID nor a timestamp, but do carry its own tool call ID.
- */
-export function completeTrimmedMessage(
-  messages: Message[],
-  incoming: Message,
-  matchToolIds: boolean,
-): Message[] | undefined {
-  if (incoming._isStreaming === true || isBodyTrimmed(incoming)) return;
-  const id = getMessageId(incoming);
-  const identity = matchToolIds ? trimmedBodyIdentity(incoming) : undefined;
-  const toolKey = identity?.hasToolId ? identity.key : undefined;
-  if (!id && !toolKey) return;
-  const index = messages.findIndex(
-    (message) =>
-      isBodyTrimmed(message) &&
-      ((id && getMessageId(message) === id) ||
-        (toolKey && trimmedBodyIdentity(message).key === toolKey)),
-  );
-  const trimmed = messages[index];
-  if (!trimmed || !completesBody(incoming, trimmed)) return;
-  const next = [...messages];
-  next[index] = completeRow(trimmed, incoming);
-  return next;
-}
-
-/**
  * A replacement window drops the rows it replaces. Bodies already loaded for
  * messages it still holds must survive that, or reconnecting would make an
  * expanded turn lose its content.
@@ -189,7 +158,63 @@ export function keepLoadedBodies(
   });
 }
 
-/** Replace the bodies of loaded trimmed rows, in place and only by ID. */
+/**
+ * Whether trimming took nothing from `kept`, a block of the same message. The
+ * server also annotates blocks, and which one shows the current task list
+ * depends on the page it read, so neither counts.
+ */
+function saysTheSame(kept: unknown, complete: unknown): boolean {
+  const text = (block: unknown) =>
+    JSON.stringify(
+      Object.entries(block ?? {}).filter(([field]) => !field.startsWith("_")),
+      (field, value) => (field === "_taskSnapshot" ? undefined : value),
+    );
+  return kept === complete || text(kept) === text(complete);
+}
+
+function fillBlocks(kept: unknown, complete: unknown): unknown {
+  if (!Array.isArray(kept) || !Array.isArray(complete)) return complete;
+  return complete.map((block, index) =>
+    saysTheSame(kept[index], block) ? kept[index] : block,
+  );
+}
+
+/**
+ * Hydration renders a message from the page the server found it on, where its
+ * prose can cite fewer sources than the window the reader is looking at. So it
+ * supplies the blocks that lost something, and the others stay as they are.
+ */
+function fillOmittedBlocks(row: Message, complete: Message): Message {
+  if (!hasSameBlocks(row, complete)) return completeRow(row, complete);
+  const nested = fillBlocks(row.message?.content, complete.message?.content);
+  const content = fillBlocks(row.content, complete.content);
+  const shown = Array.isArray(nested) ? nested : content;
+  const keepsResults =
+    Array.isArray(shown) &&
+    shown.every(
+      (block, index) =>
+        block?.type !== "tool_result" ||
+        block === (messageBlocks(row) as unknown[])[index],
+    );
+  const { toolUseResult, tool_use_result } = keepsResults ? row : complete;
+  return completeRow(row, {
+    ...complete,
+    content: content as Message["content"],
+    ...(complete.message
+      ? {
+          message: {
+            ...complete.message,
+            content: nested as Message["content"],
+          },
+        }
+      : {}),
+    toolUseResult,
+    tool_use_result,
+    _projectPathLinks: row._projectPathLinks,
+  });
+}
+
+/** Fill the bodies of loaded trimmed rows, in place and only by ID. */
 export function hydrateTrimmedMessages(
   messages: Message[],
   complete: readonly Message[],
@@ -206,7 +231,7 @@ export function hydrateTrimmedMessages(
       : undefined;
     if (!full) return message;
     changed = true;
-    return completeRow(message, full);
+    return fillOmittedBlocks(message, full);
   });
   return changed ? next : messages;
 }
@@ -216,25 +241,4 @@ export function trimmedMessageIds(messages: readonly Message[]): string[] {
     const id = isBodyTrimmed(message) ? getMessageId(message) : "";
     return id ? [id] : [];
   });
-}
-
-/**
- * What a trimmed message still says about its identity: block kinds, tool IDs
- * and prose. Used where rows with different IDs are matched by content.
- */
-export function trimmedBodyIdentity(message: Message): {
-  key: string;
-  hasToolId: boolean;
-} {
-  const content = messageBlocks(message);
-  const blocks = Array.isArray(content) ? content : [content];
-  let hasToolId = false;
-  const parts = blocks.map((block) => {
-    if (typeof block === "string") return `text:${block}`;
-    const shape = blockShape(block);
-    if (shape.startsWith("tool_")) hasToolId = true;
-    const text = (block as { text?: unknown } | null | undefined)?.text;
-    return typeof text === "string" ? `${shape}${text}` : shape;
-  });
-  return { key: `${message.type}|${parts.join("|")}`, hasToolId };
 }
