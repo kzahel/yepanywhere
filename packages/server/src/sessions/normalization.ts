@@ -58,6 +58,13 @@ import type { ContentBlock, Message, Session } from "../supervisor/types.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import { type VisibleMessageText, visibleMessageText } from "./message-text.js";
 import { getCodexAsyncAgentMessageItem } from "./codex-agent-message-item.js";
+import {
+  type CodexFileLinkBaseState,
+  cloneCodexFileLinkBaseState,
+  createCodexFileLinkBaseState,
+  observeCodexFileLinkBase,
+  tagCodexFileLinkBase,
+} from "./codex-file-link-base.js";
 import { stampTurnIndexes } from "./turn-index.js";
 import {
   type CodexUserResponseKind,
@@ -232,6 +239,7 @@ interface CodexConversionState {
   openToolUses: Map<string, Message>;
   compactedTimestampMs: number[];
   messagePositions: WeakMap<Message, number>;
+  fileLinkBase: CodexFileLinkBaseState;
 }
 
 interface CodexMessageCacheEntry {
@@ -445,6 +453,7 @@ function convertCodexEntries(
   ) {
     const entry = entries[entryIndex];
     if (!entry) continue;
+    observeCodexFileLinkBase(state.fileLinkBase, entry);
     const previousEntry = entries[entryIndex - 1];
     const nextEntry = entries[entryIndex + 1];
     const userResponseKind = isCodexUserResponseEntry(entry)
@@ -486,6 +495,7 @@ function convertCodexEntries(
       );
       for (const msg of instructions.codexInstructionMessages(converted)) {
         tagCodexMessageSourceByteOffset(msg, entry);
+        tagCodexFileLinkBase(msg, state.fileLinkBase);
         attachCodexProviderForkTurnId(
           msg,
           getCodexResponseItemTurnId(entry.payload),
@@ -589,6 +599,7 @@ function convertCodexEntries(
         }
         for (const eventMessage of eventMessages) {
           tagCodexMessageSourceByteOffset(eventMessage, entry);
+          tagCodexFileLinkBase(eventMessage, state.fileLinkBase);
           if (isCodexCorrelationDebugEnabled()) {
             logCodexCorrelationDebug({
               sessionId,
@@ -639,6 +650,7 @@ function createCodexConversionState(
     openToolUses: new Map(),
     compactedTimestampMs: collectCodexCompactedTimestampMs(entries),
     messagePositions: new WeakMap(),
+    fileLinkBase: createCodexFileLinkBaseState(),
   };
 }
 
@@ -725,6 +737,7 @@ function cloneCodexAppendProjection(cached: CodexMessageCacheEntry): {
     state: {
       messageIndex: cached.state.messageIndex,
       hasUserMessageEvents: cached.state.hasUserMessageEvents,
+      fileLinkBase: cloneCodexFileLinkBaseState(cached.state.fileLinkBase),
       toolCallContexts,
       toolUseMessages,
       closedToolResultIds: new Set(cached.state.closedToolResultIds),

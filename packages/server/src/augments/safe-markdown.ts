@@ -74,6 +74,12 @@ export interface SafeMarkdownRenderOptions
    * includes, which inline the target's text, stay within it.
    */
   localFileBasePath?: string;
+  /**
+   * Directory for relative links and images in conversation prose. Unlike
+   * `localFileBasePath` it does not make the text a document: `file://` links
+   * keep working and Quarto includes gain nothing.
+   */
+  messageFileBasePath?: string;
   localHomePaths?: boolean;
   /**
    * Emit direct <img> tags for local images instead of the interactive YA
@@ -894,7 +900,12 @@ function resolveLocalMarkdownHref(
   const parsed = parseLocalPathReference(decoded);
   const { filePath } = parsed;
   if (filePath === "~") return null;
-  const { localFileBasePath: basePath, projectFileLinks } = activeRenderOptions;
+  const { projectFileLinks } = activeRenderOptions;
+  const basePath =
+    activeRenderOptions.localFileBasePath ??
+    (options.parentSegments
+      ? activeRenderOptions.messageFileBasePath
+      : undefined);
   if (isHomeRelativePath(filePath)) {
     if (
       !options.parentSegments ||

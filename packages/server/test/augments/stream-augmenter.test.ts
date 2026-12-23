@@ -43,6 +43,28 @@ describe("assistant snapshot markdown", () => {
     });
   });
 
+  it("links relative files in blocks that finish mid-stream", async () => {
+    const blocks: MarkdownAugmentData[] = [];
+    const augmenter = await createStreamAugmenter({
+      onMarkdownAugment: (event) => blocks.push(event),
+      onPending: () => {},
+      safeMarkdownOptions: {
+        projectFileLinks: {
+          projectId: "project-1",
+          projectPath: "/work/project",
+          fileExists: () => true,
+        },
+      },
+    });
+    await augmenter.processStreamingMessage({
+      type: "assistant",
+      uuid: "first",
+      _isStreaming: true,
+      message: { role: "assistant", content: "See [a](docs/a.md).\n\nNext" },
+    });
+    expect(blocks[0]?.html).toContain("path=docs%2Fa.md");
+  });
+
   it("converges on complete directive HTML after split chunks", async () => {
     const blocks: MarkdownAugmentData[] = [];
     const pending: PendingData[] = [];

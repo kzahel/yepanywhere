@@ -1,3 +1,4 @@
+import { isRemoteCodexFileEnvironment } from "../../sessions/codex-file-link-base.js";
 import {
   type McpAppToolCall,
   mcpAppToolCallFromCodexItem,
@@ -84,6 +85,8 @@ export type NormalizedThreadItem =
       type: "agent_message";
       text: string;
       delivery?: "async";
+      /** The message was written in an environment on another computer. */
+      remoteFiles?: true;
       questions?: CodexAsyncUserInputQuestion[];
     }
   | {
@@ -173,6 +176,9 @@ export function normalizeThreadItem(
         type: "agent_message",
         text,
         ...(delivery ? { delivery } : {}),
+        ...(isRemoteCodexFileEnvironment(itemRecord.fileEnvironment)
+          ? { remoteFiles: true as const }
+          : {}),
         ...(questions ? { questions } : {}),
       };
     }
@@ -498,6 +504,7 @@ export function convertItemToSDKMessages(
           ...(item.delivery
             ? { codexAgentMessageDelivery: item.delivery }
             : {}),
+          ...(item.remoteFiles ? { codexFileLinkBase: null } : {}),
           ...(item.questions ? { codexAsyncQuestions: item.questions } : {}),
         } as SDKMessage,
         observedAt,

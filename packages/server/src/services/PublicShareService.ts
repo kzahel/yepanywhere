@@ -5,6 +5,7 @@ import {
   PUBLIC_SHARE_SESSION_DECOMPRESSED_MAX_BYTES,
   PUBLIC_SHARE_TITLE_MAX_LENGTH,
   isPublicShareSessionTransferSizeWithinLimits,
+  type AppMessage,
   type AppSession,
   type FreezePublicSessionLiveSharesResponse,
   type PublicFileShareManagementItem,
@@ -192,6 +193,13 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(aBuffer, bBuffer);
 }
 
+/** A share renders no links from this local directory, so do not disclose it. */
+function withoutFileLinkBase(message: AppMessage): AppMessage {
+  if (message.codexFileLinkBase === undefined) return message;
+  const { codexFileLinkBase: _codexFileLinkBase, ...rest } = message;
+  return rest as AppMessage;
+}
+
 function sanitizeSessionForPublicShare(session: AppSession): AppSession {
   const {
     pendingInputType: _pendingInputType,
@@ -214,7 +222,9 @@ function sanitizeSessionForPublicShare(session: AppSession): AppSession {
   return {
     ...rest,
     ownership: { owner: "none" },
-    messages: Array.isArray(session.messages) ? session.messages : [],
+    messages: Array.isArray(session.messages)
+      ? session.messages.map(withoutFileLinkBase)
+      : [],
   };
 }
 

@@ -2248,6 +2248,72 @@ describe("Codex Normalization", () => {
     });
   });
 
+  describe("file link base", () => {
+    const timestamp = "2026-12-23T00:00:00.000Z";
+    const parse = (type: string, payload: unknown): CodexSessionEntry => {
+      const entry = parseCodexSessionEntry(
+        JSON.stringify({ type, timestamp, payload }),
+      );
+      if (!entry) throw new Error("Expected valid Codex entry");
+      return entry;
+    };
+    const meta = (cwd: string) =>
+      parse("session_meta", { id: "s", timestamp, cwd });
+    const turn = (cwd: string) =>
+      parse("turn_context", { cwd, approval_policy: "never" });
+    const reply = (id: string) =>
+      parse("response_item", {
+        type: "message",
+        id,
+        role: "assistant",
+        content: [{ type: "output_text", text: "[a](a.md)" }],
+      });
+    const remote = (id: string) =>
+      parse("event_msg", {
+        type: "item_completed",
+        item: {
+          type: "AgentMessage",
+          id,
+          content: [{ type: "Text", text: "[a](a.md)" }],
+          file_environment: {
+            environmentId: "r",
+            cwd: "/remote",
+            workspaceRoots: [],
+          },
+        },
+      });
+    const bases = (entries: CodexSessionEntry[]) =>
+      normalizeSession(buildLoadedSession(entries)).messages.map(
+        (message) => message.codexFileLinkBase,
+      );
+
+    it("follows each turn's directory, across appends", () => {
+      const entries = [meta("/work"), turn("/work"), reply("m1")];
+      expect(bases(entries)).toEqual([undefined]);
+      entries.push(turn("/work/sub"), reply("m2"));
+      expect(bases(entries)).toEqual([undefined, "/work/sub"]);
+      entries.push(reply("m3"), turn("/work"), reply("m4"));
+      expect(bases(entries)).toEqual([
+        undefined,
+        "/work/sub",
+        "/work/sub",
+        undefined,
+      ]);
+    });
+
+    it("keeps the turn's directory when a partial read lacks the session's", () => {
+      expect(bases([turn("/work/sub"), reply("m1")])).toEqual(["/work/sub"]);
+      expect(bases([reply("m1")])).toEqual([undefined]);
+    });
+
+    it("marks a message written on another computer", () => {
+      const entries = [meta("/work"), turn("/work"), remote("m1")];
+      expect(bases(entries)).toEqual([]);
+      entries.push(reply("m1"), reply("m2"));
+      expect(bases(entries)).toEqual([null, undefined]);
+    });
+  });
+
   it("keeps marked compaction output collapsed across a checkpoint append", () => {
     const summary =
       "### Active task\n\nFinish the folder picker and verify it.";

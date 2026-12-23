@@ -237,11 +237,12 @@ Root compatibility is recorded through Pi 0.84.2.
 
 On 2026-12-23 the installed CLI and npm `latest` are 0.180.0. The
 regenerated subset adds `fileEnvironment` on `agentMessage` items (the
-working directory and workspace roots for resolving that message's file
-links), and `kind` (`toolResult`, `delegation` or `automation`) and
+working directory and workspace roots for that message's file links, sent
+only when the environment is remote), and `kind` (`toolResult`, `delegation` or `automation`) and
 `isSteer` on tool outputs. `daybreakProgramPropagationEnrolled` is now
-ignored on `thread/start`. YA reads and sends none of these; resolving
-Codex file links from `fileEnvironment` would be a design refresh.
+ignored on `thread/start`. YA reads only `fileEnvironment`, to avoid opening
+local files for a remote message's relative links
+([relative filenames](relative-filenames.md#normal-markdown-text-assistant-messages)).
 
 Eligible `workspace-write` sessions now default to automatic approval
 review. YA is unaffected: `buildThreadPermissionParams` sets

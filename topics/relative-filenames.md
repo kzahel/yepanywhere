@@ -103,6 +103,24 @@ purposes. Markdown targets route through `/api/local-file?path=...&render=1`
 so browser link gestures open a rendered, content-only document. Local media
 targets route through `/api/local-image`.
 
+In conversation prose, relative links and images (`[label](docs/a.md:12)`,
+`../` included) start from the project directory, in finished blocks of a
+streaming message as well as saved ones. `withMessageFileBase` in
+`packages/server/src/augments/message-file-base.ts` supplies that directory
+as `messageFileBasePath`. It is separate from the document base above because
+setting that one turns off `file://` links and enables Quarto includes.
+
+A Codex turn may run in another directory. Live sessions run in the project;
+on replay `packages/server/src/sessions/codex-file-link-base.ts` compares the
+rollout's `turn_context` cwd with the session's and records a differing one on
+the message as `codexFileLinkBase`. Codex's own `fileEnvironment` field is set
+only for remote environments, whose paths are on another computer, so it
+becomes `null`: no relative Markdown link opens a local file. Public shares
+get no base, and the field is removed from them.
+
+Inline code and bare paths do not use this base; they always resolve from the
+project root.
+
 ### File path anchors
 
 `packages/client/src/components/FilePathLink.tsx` renders path mentions as

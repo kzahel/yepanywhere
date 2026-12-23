@@ -18,6 +18,7 @@ import {
   citationOptionsForMessages,
   citationOptionsForText,
 } from "./citation-sources.js";
+import { withMessageFileBase } from "./message-file-base.js";
 import {
   linkifyProjectPaths,
   prepareProjectPathLinks,
@@ -116,6 +117,7 @@ function markdownCacheKey(
   return JSON.stringify([
     markdown,
     options?.localFileBasePath ?? null,
+    options?.messageFileBasePath ?? null,
     options?.localHomePaths ?? false,
     options?.inlineLocalImages ?? false,
     options?.quartoMarkdown ?? false,
@@ -378,17 +380,19 @@ export async function augmentTextBlocks(
     compactSummaryText?: unknown;
     staysIfReplyIsCut?: unknown;
     narration_block_indexes?: unknown;
+    codexFileLinkBase?: unknown;
     message?: { content?: unknown };
     content?: unknown;
   }>,
-  safeMarkdownOptions?: SafeMarkdownRenderOptions,
+  baseMarkdownOptions?: SafeMarkdownRenderOptions,
 ): Promise<void> {
-  safeMarkdownOptions = {
-    ...safeMarkdownOptions,
-    ...citationOptionsForMessages(messages, safeMarkdownOptions),
+  const sharedMarkdownOptions = {
+    ...baseMarkdownOptions,
+    ...citationOptionsForMessages(messages, baseMarkdownOptions),
   };
   // Process all messages in parallel
   const messagePromises = messages.map(async (msg) => {
+    const safeMarkdownOptions = withMessageFileBase(sharedMarkdownOptions, msg);
     // Compaction handoffs are Markdown too, but their chip label and raw
     // provider metadata must stay outside the prose renderer.
     if (

@@ -257,9 +257,12 @@ describe("public share public routes", () => {
     ];
     const session = makeSession({
       messages: [
-        makeAssistantMessage(
-          `I filed \`gaps/thresholds.md\` for that, not \`${path.join(outsideDir, "secret.md")}\`.`,
-        ),
+        {
+          ...makeAssistantMessage(
+            `I filed \`gaps/thresholds.md\` for that, not \`${path.join(outsideDir, "secret.md")}\`. [secret](secret.md)`,
+          ),
+          codexFileLinkBase: outsideDir,
+        },
         commandMessage,
       ],
     });
@@ -287,6 +290,8 @@ describe("public share public routes", () => {
     // share can actually serve must not carry it.
     expect(textBlock._html).not.toContain("data-ya-private-project-file-link");
     expect(textBlock._html).not.toContain("secret.md</code></a>");
+    expect(textBlock._html).not.toContain(">secret</a>");
+    expect(body.session.messages[0]).not.toHaveProperty("codexFileLinkBase");
 
     const commandInput = (body.session.messages[1] as AppAssistantMessage)
       .message.content[0] as {

@@ -165,6 +165,11 @@ export interface AppMessageExtensions {
 
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
+  /**
+   * Directory this Codex message's relative file links start from, when it is
+   * not the project; null when its files are on another computer.
+   */
+  codexFileLinkBase?: string | null;
 
   /** Structured questions attached to an asynchronous Codex agent message. */
   codexAsyncQuestions?: CodexAsyncUserInputQuestion[];

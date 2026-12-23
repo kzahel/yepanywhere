@@ -655,6 +655,28 @@ describe("CodexProvider Event Normalization", () => {
     ]);
   });
 
+  it("marks live messages whose files are on another computer", () => {
+    const convert = (fileEnvironment: unknown) => {
+      const item = codexItemConversion.normalizeThreadItem({
+        id: "message-1",
+        type: "agentMessage",
+        text: "[a](a.md)",
+        fileEnvironment,
+      });
+      if (!item) throw new Error("Expected an agent message");
+      return codexItemConversion.convertItemToSDKMessages(
+        item,
+        "session-1",
+        "turn-1",
+        "item/completed",
+      )[0];
+    };
+    expect(
+      convert({ environmentId: "r", cwd: "/remote", workspaceRoots: [] }),
+    ).toMatchObject({ codexFileLinkBase: null });
+    expect(convert(null)).not.toHaveProperty("codexFileLinkBase");
+  });
+
   it("shows live standalone function outputs without inventing a call", () => {
     const provider = codexItemConversion as unknown as {
       normalizeThreadItem: (item: unknown) => Record<string, unknown> | null;

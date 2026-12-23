@@ -20,6 +20,7 @@
  * ```
  */
 
+import { withMessageFileBase } from "./message-file-base.js";
 import { CitationSources } from "./citation-sources.js";
 import {
   augmentFinalizedMessage,
@@ -142,7 +143,7 @@ export async function createStreamAugmenter(
 
   const citationSources = config.citationSources ?? new CitationSources();
   const safeMarkdownOptions = {
-    ...baseMarkdownOptions,
+    ...withMessageFileBase(baseMarkdownOptions),
     citationSources: citationSources.sources,
   };
 
