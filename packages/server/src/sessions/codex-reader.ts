@@ -130,8 +130,8 @@ import {
   isCodexUserMessageEventEntry,
   isCodexUserResponseEntry,
 } from "./codex-user-turn-provenance.js";
+import { getCodexAsyncAgentMessageItem } from "./codex-agent-message-item.js";
 import {
-  getCodexAsyncAgentMessageItem,
   normalizeSession,
   tagCodexEntriesNormalizationSource,
 } from "./normalization.js";

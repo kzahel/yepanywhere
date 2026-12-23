@@ -26,6 +26,12 @@ import {
   mayStatPaths,
 } from "./host-path-lookups.js";
 import { installCodexDirectives } from "./codex-directives.js";
+import {
+  EXTENSIONLESS_IMAGE_CANDIDATES,
+  IMAGE_EXTENSIONS,
+  localMediaType,
+  MEDIA_EXTENSIONS,
+} from "./local-media-types.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
 import {
   decodeMarkdownDestinationPath,

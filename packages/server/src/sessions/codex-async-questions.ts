@@ -11,7 +11,7 @@ import {
   codexUserMessageEventText,
   isCodexUserMessageEventEntry,
 } from "./codex-user-turn-provenance.js";
-import { getCodexAsyncAgentMessageItem } from "./normalization.js";
+import { getCodexAsyncAgentMessageItem } from "./codex-agent-message-item.js";
 import { readCodexSessionMeta } from "./codex-rollout-lineage.js";
 
 type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
