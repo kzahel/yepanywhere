@@ -555,7 +555,9 @@ shares remain excluded from authenticated project-file links.
 
 A [trimmed window](conversation-view.md#what-the-server-sends) omits the tool
 output these paths came from, so the server keeps the links that a later bare
-filename in the same window needs. This changes no result here.
+filename in the same window needs. Within one window this changes no result.
+Across separately loaded pages the link can be missing until the older message
+is hydrated, which the same gap note records.
 
 The table covers only the currently loaded semantic transcript window. An
 unloaded full-path link immediately above the older-page seam cannot seed a

@@ -82,6 +82,14 @@ export function trimFixtureStores(root: string): TrimFixtureStores {
   };
 }
 
+export const claudeFixtureFile = (stores: TrimFixtureStores) =>
+  join(
+    stores.claude,
+    "localhost",
+    stores.projectPath.replace(/[/\\:]/g, "-"),
+    `${TRIM_FIXTURE_IDS.claude}.jsonl`,
+  );
+
 async function writeClaude(stores: TrimFixtureStores): Promise<void> {
   const sessionId = TRIM_FIXTURE_IDS.claude;
   const rows: object[] = [];
@@ -201,13 +209,9 @@ async function writeClaude(stores: TrimFixtureStores): Promise<void> {
       },
     });
   }
-  const dir = join(
-    stores.claude,
-    "localhost",
-    stores.projectPath.replace(/[/\\:]/g, "-"),
-  );
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, `${sessionId}.jsonl`), jsonl(rows));
+  const file = claudeFixtureFile(stores);
+  await mkdir(join(file, ".."), { recursive: true });
+  await writeFile(file, jsonl(rows));
 }
 
 async function writeCodex(stores: TrimFixtureStores): Promise<void> {

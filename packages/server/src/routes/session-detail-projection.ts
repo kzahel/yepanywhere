@@ -16,6 +16,7 @@ import {
   pruneTaskListSnapshotsToLatest,
 } from "../augments/task-list-augments.js";
 import { interruptionText } from "../codex/turn-interruption.js";
+import { withoutInlineImages } from "../media/ToolResultMediaMessageMaterializer.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { SDKMessage } from "../sdk/types.js";
@@ -75,13 +76,13 @@ export interface ProjectedSessionMessages {
 
 function trimForConversation(
   window: readonly Message[],
-  options?: Parameters<typeof trimConversationWindow>[1],
+  options: () => NonNullable<Parameters<typeof trimConversationWindow>[1]>,
 ): {
   window: TrimmedConversationWindow;
   trim: NonNullable<ProjectedSessionMessages["trim"]>;
 } {
   const startMs = performance.now();
-  const trimmed = trimConversationWindow(window, options);
+  const trimmed = trimConversationWindow(window, options());
   return {
     window: trimmed,
     trim: {
@@ -152,6 +153,20 @@ function mediaMaterializer(context: SessionDetailProjectionContext) {
       });
 }
 
+/**
+ * What the window cites, read from the text its complete response renders. The
+ * scan is bounded per message, so where images are captured their bytes must be
+ * gone first or they use up the bound.
+ */
+function windowCitations(
+  window: readonly Message[],
+  imagesCaptured: boolean,
+): CitationRenderOptions {
+  return citationOptionsForMessages(
+    imagesCaptured ? window.map(withoutInlineImages) : window,
+  );
+}
+
 /** The result handles name the file of the call, which another row may hold. */
 function callsOnly(message: Message): Message | undefined {
   const calls = getMessageContent(
@@ -197,7 +212,7 @@ async function projectNamedMessages(
       latestTaskListSnapshotToolUseId([...page]),
     );
   await augmentForReader(detached, context, {
-    citations: citationOptionsForMessages(page),
+    citations: windowCitations(page, materializer !== undefined),
   });
   const projected = [...page];
   positions.forEach((position, index) => {
@@ -228,14 +243,18 @@ export async function projectDurableSessionMessages(
         "durable",
       ),
     };
+  const materializer = mediaMaterializer(context);
   const trimmed =
-    selection === "conversation" ? trimForConversation(window) : undefined;
+    selection === "conversation"
+      ? trimForConversation(window, () => ({
+          citations: windowCitations(window, materializer !== undefined),
+        }))
+      : undefined;
   let messages = trimmed?.window.messages ?? (window as Message[]);
   // Normalization carries sanitized inline image bytes as private symbol
   // metadata. Consume those candidates before generic response detachment,
   // which intentionally retains only serializable fields. The materializer
   // is copy-on-write and does not mutate provider-reader cache objects.
-  const materializer = mediaMaterializer(context);
   if (materializer) messages = await materializer.materializeMessages(messages);
   messages = detachSessionMessageProjection(messages);
   projectDeliveredTurnSenders(messages, context.turnSenders);
@@ -279,9 +298,9 @@ export async function projectLiveSessionMessages(
       messages: await projectNamedMessages(window, selection, context, "live"),
     };
   // Without a provider ID the row gets a new one on every read.
-  const { window: trimmed, trim } = trimForConversation(window, {
+  const { window: trimmed, trim } = trimForConversation(window, () => ({
     canHydrate: (message) => typeof message.uuid === "string",
-  });
+  }));
   const messages = detachSessionMessageProjection(trimmed.messages);
   projectDeliveredTurnSenders(messages, context.turnSenders);
   await augmentForReader(messages, context, { trimmed });

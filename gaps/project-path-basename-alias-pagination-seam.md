@@ -13,5 +13,18 @@ prefix trimming; it must not scan hidden history or let a later transcript link
 retarget an earlier occurrence. Loading older should continue to recompile the
 expanded window and may then supply the missing earlier target.
 
+**Trimmed pages (accepted 2026-12-23).** With
+[trimmed session detail](../topics/conversation-view.md#what-the-server-sends)
+on, loading the older page is not always enough. The server keeps, on a trimmed
+command or result, only the paths that a later bare filename *in the same page*
+uses. It cannot know which filenames an already loaded newer page mentions, so a
+path named only in the older page's omitted output does not seed them. The
+filename stays plain until that older message is hydrated, by expanding its turn
+or showing the full transcript; replay then links it as two complete pages
+would. This is covered by `session-trimmed-detail.test.ts`. Carrying every path
+of an omitted body would bring back the lookup work and bytes trimming removes.
+The closing fact is the same one as above: a bounded list of known targets that
+does not depend on which pages are loaded.
+
 Found 2026-08-30 while adding prefix-causal basename aliases for project-file
 links.

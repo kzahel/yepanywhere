@@ -2,13 +2,22 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  type RelayResponse,
+  toUrlProjectId,
+  type YepMessage,
+} from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppResult } from "../../src/app.js";
 import { AuthService } from "../../src/auth/AuthService.js";
 import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
+import {
+  createConnectionState,
+  handleRequest,
+  type WSAdapter,
+} from "../../src/routes/ws-relay-handlers.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { seedTestCatalog } from "../utils/session-catalog.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
@@ -57,6 +66,7 @@ describe("limited-user session access through the app's session catalog", () => 
 
   let testDir: string;
   let instance: AppResult;
+  let limitedUsersService: LimitedUsersService;
   let limitedCookie: string;
   let starterCookie: string;
   let viewerCookie: string;
@@ -129,7 +139,7 @@ describe("limited-user session access through the app's session catalog", () => 
     await authService.enableAuth("superuser-password");
     limitedCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("bob", "bob")}`;
 
-    const limitedUsersService = new LimitedUsersService({ dataDir });
+    limitedUsersService = new LimitedUsersService({ dataDir });
     await limitedUsersService.initialize();
     await limitedUsersService.create({
       username: "bob",
@@ -176,6 +186,27 @@ describe("limited-user session access through the app's session catalog", () => 
     });
   });
 
+  const readBoth = (
+    headers: Record<string, string>,
+    project = projectId,
+    id = sessionId,
+  ) => {
+    const path = `/api/projects/${project}/sessions/${id}`;
+    const all = {
+      "X-Yep-Anywhere": "true",
+      "Content-Type": "application/json",
+      ...headers,
+    };
+    return Promise.all([
+      instance.app.request(path, { headers: all }),
+      instance.app.request(`${path}/messages/hydrate`, {
+        method: "POST",
+        headers: all,
+        body: JSON.stringify({ messageIds: [`${sessionId}-prompt`] }),
+      }),
+    ]);
+  };
+
   const postTurn = (id: string) =>
     instance.app.request(`/api/sessions/${id}/messages`, {
       method: "POST",
@@ -208,26 +239,9 @@ describe("limited-user session access through the app's session catalog", () => 
   });
 
   it("hydrates messages for exactly the users who may read the session", async () => {
-    const messageIds = [`${sessionId}-prompt`];
-    const send = (cookie: string, project: string, id = sessionId) => {
-      const path = `/api/projects/${project}/sessions/${id}`;
-      const headers = {
-        Cookie: cookie,
-        "X-Yep-Anywhere": "true",
-        "Content-Type": "application/json",
-      };
-      return Promise.all([
-        instance.app.request(path, { headers }),
-        instance.app.request(`${path}/messages/hydrate`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ messageIds }),
-        }),
-      ]);
-    };
     // The session is cold and unsandboxed for a turn, but not for reading.
     for (const cookie of [viewerCookie, limitedCookie, starterCookie]) {
-      const [detail, hydrated] = await send(cookie, projectId);
+      const [detail, hydrated] = await readBoth({ Cookie: cookie });
       expect(detail.status).toBe(200);
       expect(hydrated.status).toBe(200);
       expect(await hydrated.json()).toEqual({
@@ -237,17 +251,90 @@ describe("limited-user session access through the app's session catalog", () => 
     }
     // Naming the session under a project Sam may use changes nothing.
     for (const project of [projectId, otherProjectId]) {
-      const [detail, hydrated] = await send(strangerCookie, project);
+      const [detail, hydrated] = await readBoth(
+        { Cookie: strangerCookie },
+        project,
+      );
       expect([403, 404]).toContain(detail.status);
       expect(hydrated.status).toBe(detail.status);
       expect(await hydrated.text()).not.toContain("Hello");
     }
-    const [detail, hydrated] = await send(
-      `${SESSION_COOKIE_NAME}=x`,
+    // Neither an unknown login nor the credentials of agents and peers, which
+    // reach only `/v0`, open an app route.
+    const strangers: Record<string, string>[] = [
+      { Cookie: `${SESSION_COOKIE_NAME}=x` },
+      { Authorization: "Bearer yv0_owner-or-peer-token" },
+    ];
+    for (const headers of strangers) {
+      const [detail, hydrated] = await readBoth(headers);
+      expect(hydrated.status).toBe(detail.status);
+      expect(hydrated.status).toBe(401);
+    }
+  });
+
+  it("lets whoever started a session hydrate it after losing the project", async () => {
+    await limitedUsersService.update("carol", { newSessionProjects: [] });
+    const [detail, hydrated] = await readBoth({ Cookie: starterCookie });
+    expect(detail.status).toBe(200);
+    expect(await hydrated.json()).toEqual({
+      messages: ((await detail.json()) as { messages: unknown[] }).messages,
+      missingIds: [],
+    });
+    // The project itself is closed to her now.
+    const [other, otherHydrated] = await readBoth(
+      { Cookie: starterCookie },
       projectId,
+      "fresh-sandboxed",
     );
-    expect(hydrated.status).toBe(detail.status);
-    expect(hydrated.status).toBe(401);
+    expect(other.status).toBe(404);
+    expect(otherHydrated.status).toBe(404);
+  });
+
+  it("applies the same rules to a limited user connected through the relay", async () => {
+    const send = async (username: string | null, path: string) => {
+      const connection = createConnectionState({ transport: "relay" });
+      if (username) {
+        connection.authState = "authenticated";
+        connection.connectionMode = "srp";
+        connection.sessionKey = new Uint8Array(32).fill(7);
+        connection.requiresEncryptedMessages = true;
+        connection.username = username;
+        connection.sessionId = `remote-${username}`;
+        connection.transportNonce = "nonce";
+        connection.authenticationMethod = "srp-full";
+      }
+      const frames: YepMessage[] = [];
+      const close = vi.fn();
+      await handleRequest(
+        {
+          type: "request",
+          id: randomUUID(),
+          method: "POST",
+          path,
+          body: { messageIds: [`${sessionId}-prompt`] },
+        },
+        (frame) => frames.push(frame),
+        { close, send: vi.fn(), isOpen: () => true } as unknown as WSAdapter,
+        instance.app,
+        "http://localhost",
+        connection,
+      );
+      const response = frames.find((frame) => frame.type === "response");
+      return { close, response: response as RelayResponse | undefined };
+    };
+    const hydrate = `/api/projects/${projectId}/sessions/${sessionId}/messages/hydrate`;
+    expect((await send("vera", hydrate)).response).toMatchObject({
+      status: 200,
+      body: { messages: [{ uuid: `${sessionId}-prompt` }], missingIds: [] },
+    });
+    expect([403, 404]).toContain((await send("sam", hydrate)).response?.status);
+    // A share's viewer connects without a login. Only public share paths are
+    // served to one, and hydration is not among them.
+    const share = await send(
+      null,
+      "/public-api/shares/sessions/secret/messages/hydrate",
+    );
+    expect(share.response?.status).toBe(404);
   });
 
   afterEach(async () => {

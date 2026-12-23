@@ -4,7 +4,10 @@ import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
-import type { ISessionReader } from "../../src/sessions/types.js";
+import type {
+  ISessionReader,
+  LoadedSession,
+} from "../../src/sessions/types.js";
 import type { Message } from "../../src/supervisor/types.js";
 
 const body = (tag: string) => `${`${tag} output line\n`.repeat(80)}`;
@@ -120,7 +123,8 @@ it("trims and hydrates a process whose transcript does not exist yet", async () 
     expect(await read()).toEqual(full);
     expect(history).toEqual(original);
 
-    expect(full.view).toBeUndefined();
+    expect(full).not.toHaveProperty("view");
+    expect(JSON.stringify(full)).not.toContain("_bodyTrimmed");
     expect(trimmed.view).toBe("conversation");
     const lost = trimmed.messages.filter((row) => row._bodyTrimmed);
     // Rows without a provider ID are renumbered on every read, so nothing
@@ -148,4 +152,59 @@ it("trims and hydrates a process whose transcript does not exist yet", async () 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("hydrates live messages from the transcript once the provider saved it", async () => {
+  const history = liveHistory();
+  let saved: LoadedSession | null = null;
+  const routes = routesFor(history, async () => saved);
+  const url = `/projects/${toUrlProjectId("/tmp/ya-trimmed-live")}/sessions/sess-1`;
+  const read = async (query = "") =>
+    (await (await routes.request(url + query)).json()) as {
+      messages: Message[];
+    };
+  const live = await read("?view=conversation");
+  const lost = live.messages.flatMap((row) =>
+    row._bodyTrimmed ? [String(row.uuid)] : [],
+  );
+  expect(lost).toEqual(["saved-use", "saved-result"]);
+
+  // The saved rows keep the ID of the call but give its result a new one.
+  const rows = history
+    .filter((row) => row.uuid)
+    .map((row, index, all) => ({
+      ...row,
+      uuid: row.uuid === "saved-result" ? "saved-result-durable" : row.uuid,
+      parentUuid: index ? (all[index - 1]!.uuid ?? null) : null,
+      sessionId: "sess-1",
+    }))
+    .map((row) =>
+      row.parentUuid === "saved-result"
+        ? { ...row, parentUuid: "saved-result-durable" }
+        : row,
+    );
+  saved = {
+    summary: {
+      id: "sess-1",
+      projectId: toUrlProjectId("/tmp/ya-trimmed-live"),
+      provider: "claude",
+      title: "Go",
+      fullTitle: "Go",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      messageCount: rows.length,
+      ownership: { owner: "none" },
+    },
+    data: { provider: "claude", session: { messages: rows } },
+  } as unknown as LoadedSession;
+  const durable = (await read()).messages;
+  const response = await routes.request(`${url}/messages/hydrate`, {
+    method: "POST",
+    body: JSON.stringify({ messageIds: lost }),
+  });
+  // The client loads the window again for the one that is gone.
+  expect(await response.json()).toEqual({
+    messages: durable.filter((row) => row.uuid === "saved-use"),
+    missingIds: ["saved-result"],
+  });
 });

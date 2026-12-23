@@ -1,6 +1,7 @@
 import { type UrlProjectId, isUrlProjectId } from "@yep-anywhere/shared";
 import type { Hono } from "hono";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { mergeSessionOverlayMessages } from "../sessions/recap-overlays.js";
 import { savedCreationView } from "../sessions/session-creation-view.js";
 import type { LoadedSession } from "../sessions/types.js";
@@ -35,8 +36,18 @@ import { messageId } from "./session-message-id.js";
 export const MAX_HYDRATED_MESSAGES = 500;
 const MAX_MESSAGE_ID_LENGTH = 512;
 const MAX_BODY_BYTES = 512 * 1024;
-/** Older pages searched for one request; later IDs are reported missing. */
-const MAX_HISTORY_PAGES = 64;
+/** Hydration requests this server searches transcripts for at the same time. */
+const ADMISSION = { running: 2, waiting: 16 };
+/**
+ * What one request may search and copy. Each limit is checked before the next
+ * page is read or copied, so one page of any size can always be searched.
+ */
+export const HYDRATION_BUDGET = {
+  pages: 32,
+  rows: 50_000,
+  /** Characters of the named messages, which are copied and rendered. */
+  characters: 32 * 1024 * 1024,
+};
 
 /** Session POSTs that only read the retained transcript. */
 export function isTranscriptReadPost(path: string): boolean {
@@ -63,6 +74,18 @@ function parseMessageIds(body: Record<string, unknown>): string[] | string {
   return [...new Set(messageIds)];
 }
 
+/** The text in a message, counted only until it exceeds `limit`. */
+function textLength(value: unknown, limit: number): number {
+  if (typeof value === "string") return value.length;
+  if (!value || typeof value !== "object") return 0;
+  let length = 0;
+  for (const item of Object.values(value)) {
+    length += textLength(item, limit - length);
+    if (length > limit) break;
+  }
+  return length;
+}
+
 interface HistoryRead {
   loaded: LoadedSession;
   session: Session;
@@ -74,6 +97,8 @@ interface HistoryPage {
   provider: Session["provider"];
   hasOlderMessages: boolean;
   isLatest: boolean;
+  /** No older page follows this one. */
+  isLast: boolean;
 }
 
 /**
@@ -86,7 +111,7 @@ async function* historyPages(
   const cursors = new Set<string>();
   let current: HistoryRead | null = null;
   let beforeMessageId: string | undefined;
-  for (let pages = 0; pages < MAX_HISTORY_PAGES; pages += 1) {
+  for (;;) {
     if (!current || current.loaded.readWindow)
       current = await read(beforeMessageId);
     if (!current) return;
@@ -102,17 +127,19 @@ async function* historyPages(
       providerAfterMessageId: undefined,
       incrementalAnchorFound: false,
     });
+    const next = paginationInfo?.hasOlderMessages
+      ? paginationInfo.truncatedBeforeMessageId
+      : undefined;
+    const isLast = !next || cursors.has(next);
     yield {
       messages: session.messages,
       loaded: current.loaded,
       provider: session.provider,
       hasOlderMessages: paginationInfo?.hasOlderMessages === true,
       isLatest: beforeMessageId === undefined,
+      isLast,
     };
-    const next = paginationInfo?.hasOlderMessages
-      ? paginationInfo.truncatedBeforeMessageId
-      : undefined;
-    if (!next || cursors.has(next)) return;
+    if (isLast) return;
     cursors.add(next);
     beforeMessageId = next;
   }
@@ -130,6 +157,7 @@ export function registerSessionHydrationRoute(
   routing: SessionDetailRouting,
   loadProviderSession: ProviderSessionLoader,
 ): void {
+  const admission = new BoundedAdmission(ADMISSION);
   routes.post(
     "/projects/:projectId/sessions/:sessionId/messages/hydrate",
     async (c) => {
@@ -180,11 +208,14 @@ export function registerSessionHydrationRoute(
         identityLookup,
       );
       const missing = new Set(messageIds);
-      const answer = (messages: Message[]) =>
+      const answer = (messages: Message[], searchLimitReached = false) =>
         c.json({
           messages,
           missingIds: messageIds.filter((id) => missing.has(id)),
+          ...(searchLimitReached ? { searchLimitReached } : {}),
         });
+      const { signal } = c.req.raw;
+      const abandoned = () => new Response(null, { status: 499 });
       // Session detail shows a created session without a transcript as empty.
       if (
         identityLookup.kind === "stored" &&
@@ -221,6 +252,13 @@ export function registerSessionHydrationRoute(
         service?.getLocalCommandMessages?.(sessionId) ?? [];
       const interruptSources =
         service?.getMetadata(sessionId)?.interruptSources;
+      let characters = HYDRATION_BUDGET.characters;
+      const mayCopy = (messages: readonly Message[]): boolean => {
+        for (const message of messages)
+          if (missing.has(messageId(message) ?? ""))
+            characters -= textLength(message, characters);
+        return characters >= 0;
+      };
       const take = (messages: readonly Message[]): Message[] => {
         const taken = messages.filter((message) =>
           missing.has(messageId(message) ?? ""),
@@ -259,59 +297,89 @@ export function registerSessionHydrationRoute(
         return { loaded, session: withTaskListSnapshots(session, loaded) };
       });
 
-      const found: Message[][] = [];
-      let hasTranscript = false;
-      for await (const page of pages) {
-        hasTranscript = true;
-        const { messages } = await projectDurableSessionMessages(
-          page.messages,
-          contextFor(page.provider),
-          missing,
-        );
-        const merged = mergeSessionDetailRecords(messages, {
-          localCommandMessages,
-          interruptSources,
-          hasOlderMessages:
-            page.hasOlderMessages ||
-            page.loaded.readWindow?.omittedPrefix === true,
-          hasNewerMessages: !page.isLatest,
-        });
-        found.push(
-          take(
-            page.isLatest
-              ? mergeSessionOverlayMessages(merged, recaps, doneMessages)
-              : merged,
-          ),
-        );
-        if (missing.size === 0 || c.req.raw.signal.aborted) break;
-      }
-      if (hasTranscript) return answer(found.reverse().flat());
-
-      if (process) {
-        const { messages } = await projectLiveSessionMessages(
-          process.getMessageHistory(),
-          contextFor(process.provider),
-          missing,
-        );
-        return answer(
-          take(
-            mergeSessionOverlayMessages(
-              messages,
-              recaps,
-              doneMessages,
-              localCommandMessages,
+      const search = async (): Promise<Response> => {
+        const found: Message[][] = [];
+        let hasTranscript = false;
+        let searchedPages = 0;
+        let searchedRows = 0;
+        let limitReached = false;
+        for await (const page of pages) {
+          if (signal.aborted) return abandoned();
+          hasTranscript = true;
+          limitReached = !mayCopy(page.messages);
+          if (limitReached) break;
+          const { messages } = await projectDurableSessionMessages(
+            page.messages,
+            contextFor(page.provider),
+            missing,
+          );
+          const merged = mergeSessionDetailRecords(messages, {
+            localCommandMessages,
+            interruptSources,
+            hasOlderMessages:
+              page.hasOlderMessages ||
+              page.loaded.readWindow?.omittedPrefix === true,
+            hasNewerMessages: !page.isLatest,
+          });
+          found.push(
+            take(
+              page.isLatest
+                ? mergeSessionOverlayMessages(merged, recaps, doneMessages)
+                : merged,
             ),
-          ),
+          );
+          if (signal.aborted) return abandoned();
+          if (missing.size === 0 || page.isLast) break;
+          searchedPages += 1;
+          searchedRows += page.messages.length;
+          limitReached =
+            searchedPages >= HYDRATION_BUDGET.pages ||
+            searchedRows >= HYDRATION_BUDGET.rows;
+          if (limitReached) break;
+        }
+        if (hasTranscript) return answer(found.reverse().flat(), limitReached);
+
+        if (process) {
+          const history = process.getMessageHistory();
+          if (signal.aborted) return abandoned();
+          if (!mayCopy(history as Message[])) return answer([], true);
+          const { messages } = await projectLiveSessionMessages(
+            history,
+            contextFor(process.provider),
+            missing,
+          );
+          return answer(
+            take(
+              mergeSessionOverlayMessages(
+                messages,
+                recaps,
+                doneMessages,
+                localCommandMessages,
+              ),
+            ),
+          );
+        }
+        if (identityLookup.kind === "stored") return answer([]);
+        const canonicalProjectId = await routing.getGrokNativeProjectId(
+          sessionId,
+          projectId,
         );
+        return canonicalProjectId
+          ? redirectTo(canonicalProjectId)
+          : c.json({ error: "Session not found" }, 404);
+      };
+      const slot = await admission.acquire(signal);
+      if (slot === "aborted") return abandoned();
+      if (slot === "full")
+        return c.json(
+          { error: "Too many messages are being loaded; retry shortly" },
+          429,
+        );
+      try {
+        return await search();
+      } finally {
+        slot();
       }
-      if (identityLookup.kind === "stored") return answer([]);
-      const canonicalProjectId = await routing.getGrokNativeProjectId(
-        sessionId,
-        projectId,
-      );
-      return canonicalProjectId
-        ? redirectTo(canonicalProjectId)
-        : c.json({ error: "Session not found" }, 404);
     },
   );
 }

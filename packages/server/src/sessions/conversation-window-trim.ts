@@ -156,9 +156,11 @@ export function trimConversationWindow(
   options: {
     /** Whether a later request can name this message. Default: every one. */
     canHydrate?: (message: Message) => boolean;
+    /** Collected from the window as its complete response would render it. */
+    citations?: CitationRenderOptions;
   } = {},
 ): TrimmedConversationWindow {
-  const citations = citationOptionsForMessages(window);
+  const citations = citationOptionsForMessages(window, options.citations);
   const trimmed = trimConversationBodies(window, {
     hasPendingMedia: (message) =>
       !!(message as ToolResultMediaCandidateCarrier)[
@@ -185,7 +187,8 @@ export function trimConversationWindow(
     messages,
     citations,
     hiddenBlocks,
-    filenameSeeds: collectFilenameSeeds(window, hiddenBlocks),
+    filenameSeeds:
+      hiddenBlocks.size > 0 ? collectFilenameSeeds(window, hiddenBlocks) : [],
   };
 }
 
