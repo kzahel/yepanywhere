@@ -175,21 +175,6 @@ it("accounts for every display variant with a native pair or a synthetic-only re
       "YA projection over task events, checked by native event pairs and registry snapshot fixtures.",
     "TaskUpdate/snapshot":
       "YA projection over task events, checked by native event pairs and registry snapshot fixtures.",
-    ...Object.fromEntries(
-      [
-        "send_message",
-        "followup_task",
-        "wait_agent",
-        "interrupt_agent",
-        "stop_agent",
-        "close_agent",
-        "resume_agent",
-        "list_agents",
-      ].map((tool) => [
-        `${tool}/standard`,
-        "Codex saves this call but streams nothing of it, so no live pair exists; the launch row tests read the saved shapes.",
-      ]),
-    ),
   };
   for (const [tool, variants] of Object.entries(displayFixtures))
     for (const variant of Object.keys(variants)) {

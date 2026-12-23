@@ -22,6 +22,7 @@ import {
   shellPollReadings,
   toolResultReportsFailure,
 } from "./toolBodyReduction.js";
+import { canonicalizeToolName } from "./toolNames.js";
 import { copyWithPrivateMetadata, withoutTrimFacts } from "./trimFacts.js";
 import { KEPT_THINKING_CHARS, type TrimmedBodyMarker } from "./trimmedBody.js";
 
@@ -59,6 +60,22 @@ const WHOLE_TOOLS = new Set([
   "writetodos",
 ]);
 
+/**
+ * Codex's calls to a child it already launched. Their one line quotes the
+ * target and reads the answer, which is JSON text that no cut leaves readable.
+ * Matched by exact name: Claude's `SendMessage` is another tool.
+ */
+const WHOLE_AGENT_CONTROLS = new Set([
+  "send_message",
+  "followup_task",
+  "wait_agent",
+  "interrupt_agent",
+  "stop_agent",
+  "close_agent",
+  "resume_agent",
+  "list_agents",
+]);
+
 export interface TrimConversationBodiesOptions<T> {
   /**
    * Whether a message still carries media this module cannot see. The server
@@ -82,7 +99,10 @@ export interface TrimmedConversationBodies<T> {
 }
 
 function isWholeTool(toolName: string): boolean {
-  return WHOLE_TOOLS.has(toolName.toLowerCase().replace(/[^a-z]/g, ""));
+  return (
+    WHOLE_TOOLS.has(toolName.toLowerCase().replace(/[^a-z]/g, "")) ||
+    WHOLE_AGENT_CONTROLS.has(canonicalizeToolName(toolName))
+  );
 }
 
 function contentBlocks(message: Message): ContentBlock[] {

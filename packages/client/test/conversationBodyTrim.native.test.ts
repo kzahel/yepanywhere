@@ -25,6 +25,14 @@ const WHOLE_TOOLS = new Set([
   "TodoWrite",
   "UpdatePlan",
   "ViewImage",
+  "close_agent",
+  "followup_task",
+  "interrupt_agent",
+  "list_agents",
+  "resume_agent",
+  "send_message",
+  "stop_agent",
+  "wait_agent",
 ]);
 const BODY_KEYS = new Set([
   "aggregated_output",

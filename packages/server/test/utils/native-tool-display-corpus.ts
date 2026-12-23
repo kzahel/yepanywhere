@@ -107,6 +107,14 @@ const codexTools = [
   "update_goal",
   "ViewImage",
   "spawn_agent",
+  "send_message",
+  "followup_task",
+  "wait_agent",
+  "interrupt_agent",
+  "stop_agent",
+  "close_agent",
+  "resume_agent",
+  "list_agents",
   "Exec",
 ] as const;
 const syntheticOnly = new Set([

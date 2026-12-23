@@ -417,7 +417,8 @@ hydration. Only finished, saved output is trimmed, so an app it names counts as
 history even once hydrated: it is offered but never opens the pane by itself.
 A trimmed subagent launch keeps its description and the child it names; its
 [launch row](provider-child-sessions.md#transcript-launch-row) returns with the
-body.
+body. Codex's launches and its later calls to a child are never trimmed: their
+row reads the answer, which is JSON text that no cut leaves readable.
 
 ### Rows without their body
 
