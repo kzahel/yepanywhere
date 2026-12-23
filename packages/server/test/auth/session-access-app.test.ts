@@ -422,6 +422,52 @@ describe("limited-user session access through the app's session catalog", () => 
     }
   });
 
+  it("opens a session's own subagent for a limited user, as its launch row links it", async () => {
+    const dir = join(
+      testDir,
+      "claude",
+      "localhost",
+      projectPath.replace(/[/\\:]/g, "-"),
+      "fresh-sandboxed",
+      "subagents",
+    );
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "agent-a1.jsonl"),
+      `${JSON.stringify({
+        type: "assistant",
+        isSidechain: true,
+        agentId: "a1",
+        sessionId: "fresh-sandboxed",
+        uuid: "child-answer",
+        parentUuid: null,
+        timestamp: minutesAgo(1),
+        message: { role: "assistant", content: "Words of the child" },
+      })}\n`,
+    );
+    const open = async (cookie: string, id: string) => {
+      const response = await instance.app.request(
+        `/api/projects/${projectId}/sessions/${id}/agents/a1`,
+        { headers: { Cookie: cookie, "X-Yep-Anywhere": "true" } },
+      );
+      return {
+        status: response.status,
+        shown: (await response.text()).includes("Words of the child"),
+      };
+    };
+    for (const cookie of [limitedCookie, viewerCookie])
+      expect(await open(cookie, "fresh-sandboxed")).toEqual({
+        status: 200,
+        shown: true,
+      });
+    // Another session of the same project does not lead to it.
+    expect((await open(limitedCookie, "fresh-unsandboxed")).shown).toBe(false);
+    expect(await open(strangerCookie, "fresh-sandboxed")).toEqual({
+      status: 404,
+      shown: false,
+    });
+  });
+
   it("admits uploads only from a user who may join the session", async () => {
     const upload = async (
       username: string,
