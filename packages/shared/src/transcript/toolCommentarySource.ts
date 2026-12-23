@@ -1,11 +1,9 @@
-import {
-  asRecord,
-  decodeCodeModeOutput,
-  initialAcliFormat,
-} from "@yep-anywhere/shared";
-import { effectiveInvocationError } from "../components/renderers/tools/prepareDisplay";
-import { normalizeBashResult } from "./bashResult";
-import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { initialAcliFormat } from "../acli-output.js";
+import { decodeCodeModeOutput } from "../code-mode-output.js";
+import { asRecord } from "../plain-record.js";
+import { normalizeBashResult } from "./bashResult.js";
+import type { ToolCallItem } from "./items.js";
+import { effectiveInvocationError } from "./toolError.js";
 
 type Invocation = Pick<
   ToolCallItem,

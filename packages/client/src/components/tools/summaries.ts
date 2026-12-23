@@ -1,11 +1,12 @@
 import type { PreparedToolDisplay } from "../renderers/tools/defineTool";
-import { getDisplayBashCommandFromInput } from "../../lib/bashCommand";
+import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
 import { getPathBasename } from "../../lib/text";
 import type {
   ToolCallItem,
   ToolResultData,
 } from "@yep-anywhere/shared/transcript/items";
 import { toolRegistry } from "../renderers/tools";
+import { countOutputLines } from "@yep-anywhere/shared/transcript/toolOutputCounts";
 import type { ToolSummaryContext } from "../renderers/tools/types";
 
 /**
@@ -31,6 +32,9 @@ export function getToolSummary(
       status,
     });
   const canonicalToolName = toolRegistry.metadata(toolName).tool;
+  const summaryContext = result?.trimmedOutput
+    ? { ...context, trimmedOutput: result.trimmedOutput }
+    : context;
 
   if (status === "pending" || status === "aborted" || status === "incomplete") {
     // Show input summary while no ordinary result is available.
@@ -53,7 +57,7 @@ export function getToolSummary(
 
   let resultSummary: string;
   if (renderer.getResultSummary) {
-    const summary = renderer.getResultSummary(context);
+    const summary = renderer.getResultSummary(summaryContext);
     resultSummary =
       summary ?? getDefaultResultSummary(canonicalToolName, result, status);
   } else {
@@ -161,7 +165,8 @@ function getDefaultResultSummary(
   // Try to extract meaningful info from content
   // Guard against non-string content (can happen with some tool results)
   const content = typeof result.content === "string" ? result.content : "";
-  const lineCount = content.split("\n").filter(Boolean).length;
+  const lineCount =
+    result.trimmedOutput?.lineCount ?? countOutputLines(content);
 
   switch (toolName) {
     case "Read":

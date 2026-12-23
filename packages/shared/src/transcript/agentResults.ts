@@ -1,5 +1,8 @@
 import type { ContentBlock } from "./message.js";
 
+const AGENT_ID_RE = /^agentId:\s*(\S+)/m;
+const USAGE_RE = /<usage>([\s\S]*?)<\/usage>/;
+
 /**
  * Parse Agent tool result from text content blocks (SDK 0.2.76+).
  *
@@ -12,23 +15,13 @@ import type { ContentBlock } from "./message.js";
 export function parseAgentResultFromText(
   block: ContentBlock,
 ): Record<string, unknown> | undefined {
-  // Content may be a string or array of content blocks
-  const texts: string[] = [];
-  if (typeof block.content === "string") {
-    texts.push(block.content);
-  } else if (Array.isArray(block.content)) {
-    for (const cb of block.content as Array<{ type?: string; text?: string }>) {
-      if (cb.type === "text" && cb.text) texts.push(cb.text);
-    }
-  }
-
-  const fullText = texts.join("\n");
+  const fullText = agentResultText(block);
   if (!fullText) return undefined;
 
   const displayContent = extractAgentDisplayContent(block);
 
   // Extract agentId
-  const agentIdMatch = fullText.match(/^agentId:\s*(\S+)/m);
+  const agentIdMatch = fullText.match(AGENT_ID_RE);
   if (!agentIdMatch) return undefined;
 
   const result: Record<string, unknown> = {
@@ -40,7 +33,7 @@ export function parseAgentResultFromText(
   }
 
   // Extract usage stats from <usage> block
-  const usageMatch = fullText.match(/<usage>([\s\S]*?)<\/usage>/);
+  const usageMatch = fullText.match(USAGE_RE);
   if (usageMatch?.[1]) {
     const usage = usageMatch[1];
     const tokens = usage.match(/total_tokens:\s*(\d+)/);
@@ -52,6 +45,30 @@ export function parseAgentResultFromText(
   }
 
   return result;
+}
+
+function agentResultText(block: ContentBlock): string {
+  // Content may be a string or array of content blocks
+  const texts: string[] = [];
+  if (typeof block.content === "string") {
+    texts.push(block.content);
+  } else if (Array.isArray(block.content)) {
+    for (const cb of block.content as Array<{ type?: string; text?: string }>) {
+      if (cb.type === "text" && cb.text) texts.push(cb.text);
+    }
+  }
+  return texts.join("\n");
+}
+
+/** Only the lines `parseAgentResultFromText` reads as data, if it finds any. */
+export function agentResultMetadataText(
+  block: ContentBlock,
+): string | undefined {
+  const text = agentResultText(block);
+  const agentId = text.match(AGENT_ID_RE)?.[0];
+  if (!agentId) return undefined;
+  const usage = text.match(USAGE_RE)?.[0];
+  return usage ? `${agentId}\n${usage}` : agentId;
 }
 
 function stripAgentMetadata(text: string): string {

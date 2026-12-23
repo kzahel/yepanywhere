@@ -163,7 +163,17 @@ function readToolOutputFacts(
   if (cached) return cached;
   // Parse each fact on demand: a cold Read result must not pay for shell
   // completion/launch scans that its consumer never requests.
-  const facts: ToolOutputFacts = {};
+  // A trimmed body cannot be parsed; its facts travel beside it.
+  const trimmed = result?.trimmedOutput;
+  const facts: ToolOutputFacts = trimmed
+    ? {
+        sessionId: trimmed.sessionId,
+        cellId: trimmed.cellId,
+        launchId: trimmed.launchId,
+        launchIsSession: trimmed.launchIsSession,
+        exited: trimmed.exited ?? false,
+      }
+    : {};
   if (result) memo?.outputs.set(result, facts);
   return facts;
 }
@@ -188,6 +198,41 @@ function backgroundLaunch(
     facts.launchIsSession = !!match && /session\s+ID/i.test(match[0]);
   }
   return facts;
+}
+
+/**
+ * Every fact this module reads from a call's output text, for a consumer that
+ * drops the text. `linksPolls` reports that a later poll can be attributed to
+ * this call, and so can show its command.
+ */
+export function collectToolOutputFacts(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): { facts: ToolOutputFacts; linksPolls: boolean } {
+  const isCommand = isCommandSessionToolName(item.toolName);
+  const isPoll = isShellPollToolName(item.toolName);
+  if (!isCommand && !isPoll && !isFileSessionToolName(item.toolName))
+    return { facts: {}, linksPolls: false };
+  const session = extractSessionIdFromToolResult(item, memo);
+  const cellId = extractCellIdFromToolResult(item, memo);
+  if (isCommand) backgroundLaunch(item, memo);
+  if (isPoll) processExited(item, memo);
+  const facts = Object.fromEntries(
+    Object.entries(readToolOutputFacts(item, memo)).filter(
+      ([, value]) => value !== undefined && value !== false,
+    ),
+  ) as ToolOutputFacts;
+  return { facts, linksPolls: !!session || !!cellId };
+}
+
+/** The script cell a poll detached into; a later `wait` completes its row. */
+export function extractDetachedPoll(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): string | undefined {
+  return isShellPollToolName(item.toolName)
+    ? extractCellIdFromToolResult(item, memo)
+    : undefined;
 }
 
 function getRecordField(value: unknown, field: string): unknown {

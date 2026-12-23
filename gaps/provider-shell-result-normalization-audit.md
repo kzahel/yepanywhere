@@ -7,7 +7,7 @@ Under [`topics/provider-output-contract.md`](../topics/provider-output-contract.
 supply unwrapped `stdout` (and `stderr` when separated) plus `exitCode` in
 `toolUseResult`. Downstream `BashRenderer` metadata and
 [ACLI tool commentary](../topics/acli-commentary.md)
-(`packages/client/src/lib/toolCommentarySource.ts`) read those fields so
+(`packages/shared/src/transcript/toolCommentarySource.ts`) read those fields so
 providers have zero commentary-specific obligations.
 
 Auditing current providers on 2026-12-17, with Pi verified during Tactical 206 Slice 2:

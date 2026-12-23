@@ -40,6 +40,7 @@ import type {
 } from "./types.js";
 import type { ToolDisplayAction } from "./tool-display-actions.js";
 import type { ProjectPathLinkTarget } from "./project-path-links.js";
+import type { TrimmedToolOutput } from "./transcript/trimmedToolOutput.js";
 import type { UploadedFile } from "./upload.js";
 import type {
   NonHumanUserTurn,
@@ -76,6 +77,8 @@ export interface AppContentBlock {
   tool_use_id?: string;
   content?: string | AppContentBlock[];
   is_error?: boolean;
+  /** Facts kept from a result body that a trimmed response left out. */
+  _trimmedOutput?: TrimmedToolOutput;
   // Allow any additional fields
   [key: string]: unknown;
 }

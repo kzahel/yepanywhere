@@ -5,7 +5,7 @@ import {
   isCodexLikeBashInput,
   isShellLauncherWrappedCommand,
   unwrapShellLauncherCommand,
-} from "../bashCommand";
+} from "./bashCommand.js";
 
 describe("bashCommand", () => {
   it("unwraps bash -lc wrappers for display", () => {

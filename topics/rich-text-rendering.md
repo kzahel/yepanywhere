@@ -731,8 +731,8 @@ message in a collapsed row comes from that callback (Write uses it). One `PlainF
 a bare message string or a `{content}` envelope — so no renderer re-derives
 that extraction. The effective error flag is
 `isError ?? status === "error"` for every operation; pending, incomplete and
-aborted remain distinct states. One exported pair decides it — `prepareDisplay`
-exports `effectiveToolError(record)` and, for a transcript invocation whose flag
+aborted remain distinct states. One exported pair decides it — the
+shared `transcript/toolError` module exports `effectiveToolError(record)` and, for a transcript invocation whose flag
 sits on the result, `effectiveInvocationError(item)` — so no surface outside it
 restates the expression. Standalone support is declared per tool.
 

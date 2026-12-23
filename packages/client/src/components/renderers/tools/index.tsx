@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { canonicalizeToolName } from "../../../lib/toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import type { RenderContext } from "../types";
 import type { DisplayRecord, CheckedToolDefinition } from "./defineTool";

@@ -9,7 +9,7 @@ import {
   buildConversationHandoffPrefill,
   buildConversationHandoffPreamble,
 } from "../conversationHandoff";
-import { conversationViewSurfaceReason } from "../conversationView";
+import { conversationViewSurfaceReason } from "@yep-anywhere/shared/transcript/conversationSurface";
 
 function source(id: string, timestampMs: number): Message {
   return {

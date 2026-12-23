@@ -1,5 +1,5 @@
 import { toolRegistry } from "../../renderers/tools";
-import { effectiveToolError } from "../../renderers/tools/prepareDisplay";
+import { effectiveToolError } from "@yep-anywhere/shared/transcript/toolError";
 import {
   act,
   fireEvent,

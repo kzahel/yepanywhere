@@ -1,5 +1,6 @@
 import { getPathBasename, makeDisplayPath } from "../text";
-import { canonicalizeToolName, getExplorationKind } from "../toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
+import { getExplorationKind } from "../toolNames";
 import type {
   RenderItem,
   ToolCallItem,

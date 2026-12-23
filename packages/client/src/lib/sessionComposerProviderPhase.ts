@@ -6,7 +6,7 @@ import {
 } from "@yep-anywhere/shared";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import { parseTimestampMs } from "./sessionQuietStatus";
-import { canonicalizeToolName } from "./toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 
 /** The phases the composer bar shows; `generating` needs no bar. */
 export interface ComposerProviderPhase extends SessionProviderPhase {

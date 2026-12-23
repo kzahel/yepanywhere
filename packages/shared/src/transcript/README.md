@@ -13,6 +13,10 @@ These are internal package interfaces, not the experimental wire schema.
 | Internal semantic rows and their source relationships | `items.ts` |
 | Agent results, command/task parsing and shell-output metadata | `agentResults.ts`, `commandTurn.ts`, `parseTaskNotification.ts`, `shellToolOutput.ts` |
 | Compact boundaries, slash-command bodies, shell folding, setup | Corresponding modules in this directory |
+| Which rows Conversation View folds, and tool identity, failure and commentary | `conversationSurface.ts`, `toolNames.ts`, `toolError.ts`, `toolCommentarySource.ts` |
+| Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `rawPatchPaths.ts`, `toolOutputCounts.ts` |
+| Local app links in tool output | `localAppUrls.ts` |
+| Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |
 | Workflow markers | `workflowTags.ts` |
 | Typed projection augment inputs | `types.ts` |
 | Confirmed path-link data decoding | `projectPathLinks.ts` |
@@ -52,3 +56,8 @@ shell and native/live parity tests exercise these same modules after extraction.
 The optional unmatched-tool-result diagnostic lets a scoped server projection
 report unavailable content without emitting one warning per view; the default
 web diagnostic behavior remains intact.
+
+`trimConversationBodies` must leave Conversation View unchanged. A label or fold
+that starts reading a tool body needs that fact in `TrimmedToolOutput`, or its
+input field in `LABEL_FIELDS`; `packages/client/test/conversationBodyTrim*.test.ts`
+compares the real view of full and trimmed windows for every provider.

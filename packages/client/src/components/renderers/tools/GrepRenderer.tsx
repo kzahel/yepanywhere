@@ -1,3 +1,4 @@
+import { countGrepMatches } from "@yep-anywhere/shared/transcript/toolOutputCounts";
 import codeStyles from "../CodeOutput.module.css";
 import expandStyles from "../ExpandOutput.module.css";
 import globStyles from "./GlobRenderer.module.css";
@@ -29,13 +30,6 @@ const MAX_FILES_COLLAPSED = 20;
 const MAX_LINES_COLLAPSED = 30;
 const GREP_PATTERN_ELLIPSIS = "...";
 const GREP_SUMMARY_SCOPE_GAP_PX = 12;
-
-function countGrepMatches(content: string | undefined): number {
-  if (!content) {
-    return 0;
-  }
-  return content.split("\n").filter((line) => /(^|:)\d+:/.test(line)).length;
-}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -725,13 +719,17 @@ function GrepSummaryPattern({
   );
 }
 
-function getGrepResultLabel(result: GrepResult): {
+function getGrepResultLabel(
+  result: GrepResult,
+  trimmedMatchCount?: number,
+): {
   matches: GrepMatch[];
   text: string;
 } {
   if (result.mode === "content") {
     const matches = result.matches ?? [];
-    const matchCount = matches.length || countGrepMatches(result.content);
+    const matchCount =
+      trimmedMatchCount ?? (matches.length || countGrepMatches(result.content));
     return {
       matches,
       text: `${matchCount} ${matchCount === 1 ? "match" : "matches"}`,
@@ -823,10 +821,10 @@ export const grepRenderer = defineTool(toolDisplayContracts.Grep, {
     return getGrepUseSummary(input, context?.projectPath);
   },
 
-  getResultSummary(result) {
+  getResultSummary(result, _isError, _input, context) {
     const r = result;
     if (!r) return "Results";
-    return getGrepResultLabel(r).text;
+    return getGrepResultLabel(r, context?.trimmedOutput?.matchCount).text;
   },
 
   renderInteractiveSummary(input, result, isError, context) {

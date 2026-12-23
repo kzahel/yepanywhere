@@ -2,9 +2,13 @@ import {
   getEarliestMessageTimestampMs,
   getLatestMessageTimestampMs,
 } from "../messageAge";
-import { getDisplayBashCommandFromInput } from "../bashCommand";
+import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
 import { getPathBasename } from "../text";
-import { toolDeclaresCommentary } from "../toolCommentarySource";
+import { commandActivityTokens } from "@yep-anywhere/shared/transcript/commandActivity";
+import {
+  conversationViewSurfaceReason,
+  isConversationViewActivity,
+} from "@yep-anywhere/shared/transcript/conversationSurface";
 import { toolRegistry } from "../../components/renderers/tools";
 import { getToolSummary } from "../../components/tools/summaries";
 import type {
@@ -23,8 +27,6 @@ import { groupRenderItemsIntoTurns } from "./renderItems";
 // that fit are shown. This is the most that can fit that budget at the current
 // row metrics, so short viewports still clip while tall ones fill.
 const RECENT_ACTIVITY_LIMIT = 24;
-const COMMAND_WRAPPERS = new Set(["command", "env", "exec", "sudo", "time"]);
-const SETUP_COMMAND = /^(?:cd|export|popd|pushd)\b/;
 
 export interface ConversationViewProjectionOptions {
   active: boolean;
@@ -75,69 +77,6 @@ export function windowConversationViewItems(
   };
 }
 
-export function isMediaToolCall(item: ToolCallItem): boolean {
-  return (item.toolResult?.media?.length ?? 0) > 0;
-}
-
-/**
- * Why Conversation view retains or condenses a render item.
- *
- * - `activity`: routine work folded into the per-turn summary.
- * - `error`: retained because it is a failure, not because it is conversation.
- * - `importance`: retained conversation content (prompts, prose, media, plans).
- */
-export type ConversationViewSurfaceReason = "activity" | "error" | "importance";
-
-export function conversationViewSurfaceReason(
-  item: RenderItem,
-  { mcpAppViews = false }: { mcpAppViews?: boolean } = {},
-): ConversationViewSurfaceReason {
-  if (item.type === "thinking" || item.type === "conversation_activity") {
-    return "activity";
-  }
-  if (item.type === "task_notification") {
-    const status = item.status?.toLowerCase();
-    return status === "failed" || status === "error" ? "error" : "activity";
-  }
-  if (item.type === "system") {
-    return item.subtype === "subagent_activity" ? "activity" : "importance";
-  }
-  if (item.type !== "tool_call") {
-    return "importance";
-  }
-  if (item.status === "error" || item.status === "incomplete") {
-    return "error";
-  }
-  // A plan update is conversation, and so is a question the agent stopped to
-  // put to the user: the options offered and the answer chosen are the user's
-  // own decision, not routine work to fold away.
-  const canonicalTool = toolRegistry.metadata(item.toolName).tool;
-  if (canonicalTool === "UpdatePlan" || canonicalTool === "AskUserQuestion") {
-    return "importance";
-  }
-  // A call whose view the reader can open is output meant for them; folded
-  // away, its Show app view button would be unreachable.
-  if (
-    isMediaToolCall(item) ||
-    toolDeclaresCommentary(item) ||
-    (item.workflow?.markers.length ?? 0) > 0 ||
-    (mcpAppViews && item.mcpApp)
-  ) {
-    return "importance";
-  }
-  return "activity";
-}
-
-/**
- * Errors and incomplete calls retain their ordinary renderer: Conversation
- * view may compress routine work, but it must not erase actionable failure
- * state. Media calls also retain their media-only renderer so images stay
- * associated with the assistant turn.
- */
-export function isConversationViewActivity(item: RenderItem): boolean {
-  return conversationViewSurfaceReason(item) === "activity";
-}
-
 export function groupHasFollowingConversationText(
   items: readonly RenderItem[],
 ): boolean {
@@ -180,78 +119,8 @@ function compactPathToken(token: string): string {
   return quote ? `${quote}${basename}${quote}` : basename;
 }
 
-function splitShellPreviewSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-  let escaping = false;
-
-  const finishSegment = () => {
-    const segment = current.trim();
-    if (segment) segments.push(segment);
-    current = "";
-  };
-
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index];
-    if (!char) continue;
-
-    if (escaping) {
-      current += char;
-      escaping = false;
-      continue;
-    }
-    if (char === "\\" && quote !== "'") {
-      current += char;
-      escaping = true;
-      continue;
-    }
-    if (quote) {
-      current += char;
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      current += char;
-      continue;
-    }
-
-    const next = command[index + 1];
-    if (char === ";" || char === "|" || (char === "&" && next === "&")) {
-      finishSegment();
-      if ((char === "|" || char === "&") && next === char) index += 1;
-      continue;
-    }
-    current += char;
-  }
-  finishSegment();
-  return segments;
-}
-
 export function compactCommandActivityPreview(command: string): string {
-  const segments = splitShellPreviewSegments(
-    command.replace(/\s+/g, " ").trim(),
-  );
-  const segment =
-    segments.find((candidate) => !SETUP_COMMAND.test(candidate)) ??
-    segments[0] ??
-    "";
-  const tokens = segment.match(/(?:"[^"]*"|'[^']*'|\S+)/g) ?? [];
-  let executableIndex = 0;
-  while (executableIndex < tokens.length) {
-    const token = tokens[executableIndex] ?? "";
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
-      executableIndex += 1;
-      continue;
-    }
-    if (COMMAND_WRAPPERS.has(token)) {
-      executableIndex += 1;
-      continue;
-    }
-    break;
-  }
-  return tokens.slice(executableIndex).map(compactPathToken).join(" ");
+  return commandActivityTokens(command).map(compactPathToken).join(" ");
 }
 
 function getToolActivityPreview(

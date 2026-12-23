@@ -1,3 +1,6 @@
+import { decodeCodeModeOutput } from "../code-mode-output.js";
+import { isRecord } from "../plain-record.js";
+
 export interface ParsedShellToolOutput {
   output: string;
   exitCode?: number;
@@ -120,4 +123,35 @@ export function formatCommandDuration(seconds: number): string {
     return `${hours + 1}h`;
   }
   return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+}
+
+/**
+ * Text a shell command or poll result displays: the decoded code-mode parts
+ * when the result is an execution envelope, otherwise the result's own
+ * command output. Combined stdout/stderr matters here because the wait
+ * timeout below arrives on stderr.
+ */
+export function shellResultText(result: unknown): string {
+  const decoded = decodeCodeModeOutput(result);
+  if (decoded)
+    return decoded.parts
+      .filter((part) => part.kind !== "script-status")
+      .map((part) => part.text)
+      .join("\n");
+  if (typeof result === "string") return result;
+
+  if (isRecord(result)) {
+    // Normalized command results carry the text under content/stdout+stderr;
+    // unified-exec chunk records carry it under output.
+    if (typeof result.content === "string") return result.content;
+    const stdout = typeof result.stdout === "string" ? result.stdout : "";
+    const stderr = typeof result.stderr === "string" ? result.stderr : "";
+    if (stdout || stderr) return [stdout, stderr].filter(Boolean).join("\n");
+    if (typeof result.output === "string") return result.output;
+  }
+
+  if (result === null || result === undefined) return "";
+  if (typeof result === "number" || typeof result === "boolean")
+    return String(result);
+  return JSON.stringify(result, null, 2);
 }

@@ -21,7 +21,7 @@ import { augmentPersistedSessionMessages } from "../packages/server/src/sessions
 import { compileTranscriptProjection } from "../packages/shared/src/transcript/compiler.js";
 import type { Message } from "../packages/client/src/types.js";
 import type { ToolCallItem } from "../packages/shared/src/transcript/items.js";
-import { canonicalizeToolName } from "../packages/client/src/lib/toolNames.js";
+import { canonicalizeToolName } from "../packages/shared/src/transcript/toolNames.js";
 import {
   prepareDisplay,
   type DisplayContract,

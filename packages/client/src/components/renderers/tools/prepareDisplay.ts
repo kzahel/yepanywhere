@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { effectiveToolError } from "@yep-anywhere/shared/transcript/toolError";
 
 export type DisplayStatus = ToolCallItem["status"];
 export interface DisplayRecord {
@@ -24,27 +25,6 @@ export function recordFromLegacyArgs(
       : "complete",
 ): DisplayRecord {
   return { input, result, isError, status };
-}
-
-/** The effective error flag: a result's own flag when the provider set one,
- * otherwise the call's status. `pending`, `incomplete` and `aborted` are not
- * failures. `topics/rich-text-rendering.md` names this the one interpretation.
- */
-export function effectiveToolError(
-  record: Pick<DisplayRecord, "status" | "isError">,
-): boolean {
-  return record.isError ?? record.status === "error";
-}
-
-/** The same flag for a transcript invocation, which carries the result flag on
- * the result rather than beside the status. */
-export function effectiveInvocationError(
-  item: Pick<ToolCallItem, "status" | "toolResult">,
-): boolean {
-  return effectiveToolError({
-    status: item.status,
-    isError: item.toolResult?.isError,
-  });
 }
 
 export interface DisplayContract<

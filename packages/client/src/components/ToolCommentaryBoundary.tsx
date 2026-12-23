@@ -21,10 +21,10 @@ import {
   AcliToolOutput,
   type AcliOutputProjection,
 } from "../lib/acliToolOutput";
-import { getDisplayBashCommandFromInput } from "../lib/bashCommand";
+import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
 import type { YaSourceRuntime } from "../lib/sourceRuntime";
 import { renderCommentary } from "../lib/renderCommentary";
-import { readToolCommentaryOutput as readOutput } from "../lib/toolCommentarySource";
+import { readToolCommentaryOutput as readOutput } from "@yep-anywhere/shared/transcript/toolCommentarySource";
 import {
   joinWorkflowOutputs,
   projectWorkflowFragments,
@@ -37,7 +37,7 @@ import type {
 import { AcliCommentary } from "./AcliCommentary";
 import { ActivityDetailModal } from "./ActivityDetailModal";
 import { BashModalContent } from "./renderers/tools/BashOutputDetail";
-import { effectiveInvocationError } from "./renderers/tools/prepareDisplay";
+import { effectiveInvocationError } from "@yep-anywhere/shared/transcript/toolError";
 import type { BashInput, BashResult } from "./renderers/tools/types";
 
 interface Props {

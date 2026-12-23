@@ -3,6 +3,8 @@
   "include": [
     "../client/src/vite-env.d.ts",
     "../client/test/tool-display-native.test.tsx",
+    "../client/test/conversationBodyTrim.test.ts",
+    "../client/test/conversationBodyTrim.native.test.ts",
     "scripts/import-provider-capture.ts",
     "../../scripts/audit-tool-displays.ts",
     "../../scripts/tool-display-audit.ts",

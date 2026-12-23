@@ -429,7 +429,7 @@ unwrapped `stdout` (and `stderr` when separated) on `toolUseResult`—either via
 the canonical `Bash` structured result or as ancillary `stdout`/`stderr` fields
 alongside a custom tool renderer's structured payload—is the single
 provider-contract surface that downstream commentary/workflow presentation
-reads (`packages/client/src/lib/toolCommentarySource.ts`).
+reads (`packages/shared/src/transcript/toolCommentarySource.ts`).
 
 Provider sources normalized today: Codex unified-exec chunk records
 (`{chunk_id, wall_time_seconds, exit_code, output, session_id}` printed as

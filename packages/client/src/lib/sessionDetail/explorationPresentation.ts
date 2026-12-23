@@ -1,4 +1,5 @@
-import { canonicalizeToolName, getExplorationKind } from "../toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
+import { getExplorationKind } from "../toolNames";
 import type {
   ExplorationEntry,
   ExplorationParent,

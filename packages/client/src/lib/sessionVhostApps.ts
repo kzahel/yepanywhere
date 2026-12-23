@@ -1,7 +1,5 @@
-import type {
-  ArtifactViewerStatus,
-  AppContentBlock,
-} from "@yep-anywhere/shared";
+import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
+import { localAppUrls } from "@yep-anywhere/shared/transcript/localAppUrls";
 import type { Message } from "../types";
 import { artifactAudience, isArtifactLink } from "./artifactPreview";
 export type SessionAppConfig = ArtifactViewerStatus & {
@@ -32,35 +30,14 @@ const toolUrls = new WeakMap<Message, string[]>();
 export function sessionToolUrls(message: Message): string[] {
   const cached = toolUrls.get(message);
   if (cached) return cached;
-  const urls: string[] = [];
   const content = message.message?.content ?? message.content;
-  function readResult(value: string | AppContentBlock[] | undefined) {
-    if (typeof value === "string") {
-      for (const match of value.matchAll(/https?:\/\/[^\s<>"'`\\]+/gi)) {
-        const raw = match[0].replace(/[),.;]+$/, "");
-        if (/\$\{|\$%7b/i.test(raw)) continue;
-        try {
-          const url = new URL(raw);
-          if (
-            artifactAudience(url.hostname) === "local" ||
-            url.pathname.startsWith("/a/")
-          )
-            urls.push(raw);
-        } catch {
-          // A URL-looking fragment in tool text need not be a valid URL.
-        }
-      }
-    } else if (Array.isArray(value)) {
-      for (const block of value) {
-        if (block.type === "text") readResult(block.text);
-      }
-    }
-  }
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (block.type === "tool_result") readResult(block.content);
-    }
-  }
+  const urls = Array.isArray(content)
+    ? content.flatMap((block) =>
+        block.type === "tool_result"
+          ? (block._trimmedOutput?.appUrls ?? localAppUrls(block.content))
+          : [],
+      )
+    : [];
   toolUrls.set(message, urls);
   return urls;
 }

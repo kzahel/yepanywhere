@@ -1,7 +1,7 @@
 import codeStyles from "../CodeOutput.module.css";
 import expandStyles from "../ExpandOutput.module.css";
 import { toolDisplayContracts } from "./toolDisplayContracts";
-import { normalizeBashResult } from "../../../lib/bashResult";
+import { normalizeBashResult } from "@yep-anywhere/shared/transcript/bashResult";
 import {
   BashModalContent,
   BashResultMetaBadges,
@@ -23,7 +23,7 @@ import { useQuoteableTextSource } from "../../../hooks/useQuoteableTextSource";
 import {
   getDisplayBashCommandFromInput,
   isCodexProvider,
-} from "../../../lib/bashCommand";
+} from "@yep-anywhere/shared/transcript/bashCommand";
 import { selectionIntersectsElement } from "../../../lib/domSelection";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import { ActivityDetailModal } from "../../ActivityDetailModal";

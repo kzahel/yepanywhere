@@ -1,7 +1,7 @@
 import codeStyles from "../CodeOutput.module.css";
 import type { ReactNode } from "react";
-import { getDisplayBashCommandFromInput as getBashCommand } from "../../../lib/bashCommand";
-import { normalizeBashResult } from "../../../lib/bashResult";
+import { getDisplayBashCommandFromInput as getBashCommand } from "@yep-anywhere/shared/transcript/bashCommand";
+import { normalizeBashResult } from "@yep-anywhere/shared/transcript/bashResult";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import { ProjectPathLinkedText } from "../../ProjectPathLinkedText";
 import { ToolOutputText } from "../../ToolOutputText";

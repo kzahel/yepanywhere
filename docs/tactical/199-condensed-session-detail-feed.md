@@ -1,7 +1,7 @@
 # Tactical Plan 199: Trimmed session detail for Conversation View
 
 **Date:** 2026-11-28, revised 2026-12-23
-**Status:** Approved for implementation behind a default-off developer flag
+**Status:** In progress behind a default-off developer flag; step 1 done
 **Research:** [Research 199](../research/199-condensed-session-detail-feed.md)
 **Contracts:** [Conversation View](../../topics/conversation-view.md),
 [Server capabilities](../../topics/server-capabilities.md),
@@ -86,10 +86,18 @@ bodies from.
 - User prompts, session setup, system rows and assistant prose.
 - A tool call without its result in the response, or a result without its call,
   regardless of who owns the session. A later failure must still have its call.
-- Failed or incomplete calls, and failed task notifications.
-- Plan updates and user questions, under every provider's tool names.
+- Failed or incomplete calls, and failed task notifications. A nonzero exit
+  code or interruption counts even where the provider reports success, and so
+  does a call with more than one result. A launch still running in the
+  background is incomplete.
+- Plan updates, goals and user questions, under every provider's tool names.
 - Results with media, tool commentary, or an MCP App view.
-- The last two thinking blocks in the window.
+- A wait that detached into a script cell: its row later takes the outcome of
+  the wait that ends it.
+- The last two completed thinking blocks, counted separately in each rewound
+  group because a reader can reveal any set of groups.
+- Messages without an ID, such as OpenCode's live tool messages, because they
+  could never be hydrated.
 
 These exemptions apply equally to the active turn. Its completed successful
 routine calls are trimmed like any others.
@@ -99,9 +107,26 @@ routine calls are trimmed like any others.
 - Completed successful routine tool inputs, results, and structured results
   (`toolUseResult` and its snake-case form), except small bodies and the facts
   the condensed view reads: paths, bounded command text, descriptions, search
-  terms, result counts, exit status and shell session identity.
-- Older thinking text. The block envelope remains so counts and IDs match.
+  terms, result counts, exit status and shell session identity. A command that
+  a later poll's row can quote stays whole.
+- Older thinking text, to its first 80 characters. The block envelope remains
+  so counts and IDs match. Provider signatures, which no view reads, go with it
+  and with blocks whose text the provider withheld.
 - Per-message highlighting, diff HTML and path links for trimmed messages.
+
+Facts that existed only in an omitted body travel beside it, as
+`_trimmedOutput` on the `tool_result` block: output line and match counts, wall
+time, process exit, shell session, cell and launch IDs, and the local app URLs
+the client offers as links. Labels and links must use them and never read the
+remaining text. Omitted result text is `"…"` so it is
+neither empty nor plausible output. A message that would save under 256
+characters stays whole.
+
+A shortened input always keeps text that identifies the call: a command start,
+path, patch file list, search term, or the first 200 characters of an unknown
+tool's text. Otherwise the input stays whole. The client needs it to pair the
+live and saved copies of a Codex call, whose IDs can differ. A long command
+inside a `bash -lc '…'` wrapper stays whole because pairing removes the wrapper.
 
 Citation sources and bare-filename link seeds are collected from the untrimmed
 window first, so visible prose HTML equals the full response. Trimming happens
@@ -163,6 +188,23 @@ summary IDs and thinking previews for Claude, Codex, Antigravity, Pi and an
 OpenCode-shaped window. Cases include an active turn, pending and unpaired
 calls, late failure, media, commentary, plans, questions, shell polling,
 rewinds, and an unmutated input.
+
+**Done 2026-12-23** as `trimConversationBodies` in `conversationBodyTrim.ts`.
+It takes pairing, status and failure from the projection the view uses, so run
+it on the whole window. Parity held in the synthetic suite and in 800 local
+Claude and Codex transcripts. A synthetic 3,240-message, 34 MB window took
+about 54 ms (worst 80 ms) and became 1.6 MB; time grew linearly to 12,960
+messages.
+
+Two results for step 2:
+
+- Media is captured after trimming. The trimmer recognizes data URLs, image
+  blocks, image tools and captured media, but some normalizers have already
+  moved image bytes into the private `TOOL_RESULT_MEDIA_CANDIDATES` symbol. The
+  server must pass `hasPendingMedia` to report it.
+- Claude image reads stay whole until they are captured. They were about four
+  fifths of the characters left in the sampled Claude transcripts, so compare
+  sizes only after capture.
 
 ### 2 - Trimmed window and hydration on the server
 

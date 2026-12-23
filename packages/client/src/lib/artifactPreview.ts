@@ -1,4 +1,5 @@
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
+import { isLoopbackHostname } from "@yep-anywhere/shared/transcript/localAppUrls";
 
 /**
  * The URL a framed artifact may have opened in a new tab: a file of the same
@@ -64,9 +65,7 @@ export function appTabUrl(
 }
 
 export function artifactAudience(hostname: string): "local" | "public" {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(hostname)
-    ? "local"
-    : "public";
+  return isLoopbackHostname(hostname) ? "local" : "public";
 }
 
 export function artifactOrigin(

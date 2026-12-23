@@ -10,14 +10,16 @@ import styles from "./WriteStdinRenderer.module.css";
 import { toolDisplayContracts } from "./toolDisplayContracts";
 import { defineTool } from "./defineTool";
 import { type ReactNode, useState } from "react";
+import { countOutputLines } from "@yep-anywhere/shared/transcript/toolOutputCounts";
 import {
   extractDetachedCellId,
   formatCommandDuration,
   getCommandResultMeta,
   parseShellToolOutput,
+  shellResultText,
 } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
-import { shellPollOutcome, shellResultText } from "./shellPollOutcome";
+import { shellPollOutcome } from "./shellPollOutcome";
 import { ActivityDetailModal } from "../../ActivityDetailModal";
 import { AnsiText } from "../../ui/AnsiText";
 import { Button } from "../../ui/Button";
@@ -171,12 +173,16 @@ function formatChars(chars: string | undefined): string {
 
 /** Compact runtime ("30s", "2m14s") from structured metadata or the shell
  * envelope's "Wall time N seconds" line. */
-function getCompactDuration(result: unknown, text: string): string | undefined {
+function getCompactDuration(
+  result: unknown,
+  text: string,
+  trimmedWallTime?: string,
+): string | undefined {
   const meta = getCommandResultMeta(result);
   if (meta.durationSeconds !== undefined) {
     return formatCommandDuration(meta.durationSeconds) || undefined;
   }
-  const wallTime = parseShellToolOutput(text).wallTime;
+  const wallTime = trimmedWallTime ?? parseShellToolOutput(text).wallTime;
   if (!wallTime) {
     return undefined;
   }
@@ -210,13 +216,6 @@ function getResultMetaLine(result: unknown, text: string): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function countContentLines(content: string): number {
-  if (content.length === 0) {
-    return 0;
-  }
-  return content.split("\n").filter(Boolean).length;
-}
-
 function renderFixedFontMathPanel(
   html: string,
   className = codeStyles.codeBlock,
@@ -248,7 +247,7 @@ function ReadViaPtyFile({
   const [showModal, setShowModal] = useState(false);
   const fileName = getFileName(filePath);
   const lines = output.split("\n");
-  const lineCount = countContentLines(output);
+  const lineCount = countOutputLines(output);
   const buttonClass = inline
     ? pathStyles.fileLinkInline
     : pathStyles.fileLinkButton;
@@ -453,7 +452,8 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
     return `sent input (${sessionId})`;
   },
 
-  getResultSummary(result, isError) {
+  getResultSummary(result, isError, _input, context) {
+    const trimmed = context?.trimmedOutput;
     const decoded = decodeCodeModeOutput(result);
     const failedCommands = decoded?.parts.flatMap((part) =>
       part.kind === "command-output" && part.exitCode
@@ -485,7 +485,7 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
 
     if (isError) return "Error";
 
-    const compactDuration = getCompactDuration(result, text);
+    const compactDuration = getCompactDuration(result, text, trimmed?.wallTime);
     const withDuration = (summary: string) =>
       compactDuration ? `${summary} · ${compactDuration}` : summary;
 
@@ -495,7 +495,7 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
       );
     }
 
-    const lineCount = parsed.output.split("\n").filter(Boolean).length;
+    const lineCount = trimmed?.lineCount ?? countOutputLines(parsed.output);
     return withDuration(`${lineCount} lines`);
   },
 

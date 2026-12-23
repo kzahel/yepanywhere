@@ -1,9 +1,5 @@
-// @vitest-environment node
 import { expect, it } from "vitest";
-import {
-  effectiveInvocationError,
-  effectiveToolError,
-} from "../prepareDisplay";
+import { effectiveInvocationError, effectiveToolError } from "./toolError.js";
 
 it("prefers the result's own flag over the call status", () => {
   expect(effectiveToolError({ status: "complete", isError: true })).toBe(true);

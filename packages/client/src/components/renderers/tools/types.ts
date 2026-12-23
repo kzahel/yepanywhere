@@ -1,3 +1,4 @@
+import type { TrimmedToolOutput } from "@yep-anywhere/shared/transcript/trimmedToolOutput";
 import type { z } from "zod";
 import type * as schemas from "./displayContracts";
 export type BashInput = z.output<typeof schemas.BashDisplayInputSchema>;
@@ -91,4 +92,6 @@ export type GrepMatch = NonNullable<GrepResult["matches"]>[number];
 export type GrepMatchRange = NonNullable<GrepMatch["ranges"]>[number];
 export interface ToolSummaryContext {
   projectPath?: string | null;
+  /** Counts to report when this result's body was trimmed. */
+  trimmedOutput?: TrimmedToolOutput;
 }

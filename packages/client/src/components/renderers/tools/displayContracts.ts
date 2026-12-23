@@ -1,4 +1,7 @@
-import { BashOutputSchema, normalizeBashResult } from "../../../lib/bashResult";
+import {
+  BashOutputSchema,
+  normalizeBashResult,
+} from "@yep-anywhere/shared/transcript/bashResult";
 import { z } from "zod";
 
 // Display requirements are deliberately separate from permissive provider

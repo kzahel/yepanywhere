@@ -37,7 +37,7 @@ import {
   ExploredImageStrip,
 } from "./ExploredImageStrip";
 import { toolRegistry } from "../renderers/tools";
-import { effectiveInvocationError } from "../renderers/tools/prepareDisplay";
+import { effectiveInvocationError } from "@yep-anywhere/shared/transcript/toolError";
 import type { RenderContext } from "../renderers/types";
 import { SessionFilePathLink } from "../SessionFilePathLink";
 import { getToolSummary } from "../tools/summaries";

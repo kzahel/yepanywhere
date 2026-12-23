@@ -43,7 +43,7 @@ import {
 } from "../../hooks/useTooltipAppearance";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import { useSchemaValidationContext } from "../../contexts/SchemaValidationContext";
-import { getDisplayBashCommandFromInput } from "../../lib/bashCommand";
+import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
 import { readProjectPathLinkTargets } from "@yep-anywhere/shared/transcript/projectPathLinks";
 import { PREDICTIVE_SCROLL_ROOT_MARGIN } from "../../lib/predictiveScroll";
 import {

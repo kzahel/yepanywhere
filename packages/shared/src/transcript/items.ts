@@ -6,6 +6,7 @@ import type {
 } from "../index.js";
 import type { McpAppToolCall } from "../mcp-apps.js";
 import type { ContentBlock, Message } from "./message.js";
+import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 import type { WorkflowAnnotation } from "./workflowTags.js";
 
 /**
@@ -92,6 +93,8 @@ export interface ToolResultData {
   isError: boolean;
   /** Structured result from JSONL toolUseResult field */
   structured?: unknown;
+  /** Present when the body was trimmed; `content` is then not the output. */
+  trimmedOutput?: TrimmedToolOutput;
   /** Session-scoped media captured from the tool result. */
   media?: ToolResultMedia[];
   /** Exact file targets confirmed by the serving project. */

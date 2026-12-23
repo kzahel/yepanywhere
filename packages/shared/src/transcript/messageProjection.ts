@@ -1002,6 +1002,7 @@ function attachToolResult(
       content: typeof block.content === "string" ? block.content : "",
       isError: block.is_error || false,
       structured,
+      ...(block._trimmedOutput ? { trimmedOutput: block._trimmedOutput } : {}),
       ...(projectPathLinks ? { projectPathLinks } : {}),
       ...(resultMessage.toolResultMedia?.some(
         (media) => media.toolCallId === block.tool_use_id,

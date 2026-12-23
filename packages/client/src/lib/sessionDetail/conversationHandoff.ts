@@ -11,8 +11,8 @@ import type {
 import {
   conversationViewSurfaceReason,
   isMediaToolCall,
-  projectConversationView,
-} from "./conversationView";
+} from "@yep-anywhere/shared/transcript/conversationSurface";
+import { projectConversationView } from "./conversationView";
 
 export interface ConversationHandoffPrefillInput {
   items: readonly RenderItem[];

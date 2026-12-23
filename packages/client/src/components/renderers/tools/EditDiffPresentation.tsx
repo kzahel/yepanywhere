@@ -1,3 +1,4 @@
+import { rawPatchHeaderPath } from "@yep-anywhere/shared/transcript/rawPatchPaths";
 import diffStyles from "../DiffOutput.module.css";
 import codeStyles from "../CodeOutput.module.css";
 import styles from "./EditRenderer.module.css";
@@ -64,15 +65,10 @@ function extractFilePathsFromRawPatch(rawPatch?: string): string[] {
   const seen = new Set<string>();
   const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
   for (const line of lines) {
-    const match = line.match(
-      /^\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s+(.+?)\s*$/,
-    );
-    if (match?.[1]) {
-      const path = match[1].trim();
-      if (path && !seen.has(path)) {
-        seen.add(path);
-        paths.push(path);
-      }
+    const path = rawPatchHeaderPath(line);
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      paths.push(path);
     }
   }
 
