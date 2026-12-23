@@ -60,7 +60,12 @@ function bashInput(
   input: Record<string, unknown>,
   origin: CodexToolCorrelationOrigin,
 ): Record<string, unknown> | null {
-  if (Object.keys(input).some((key) => !BASH_INPUTS.has(key))) return null;
+  if (
+    Object.keys(input).some(
+      (key) => !BASH_INPUTS.has(key) && !PRESENTATION_FIELDS.has(key),
+    )
+  )
+    return null;
   const command = agreedText(input.command, input.cmd);
   const cwd = agreedText(input.cwd, input.workdir);
   if (command === undefined || !cwd) return null;
@@ -91,6 +96,9 @@ function identityText(
     if (typeof input?.path !== "string") return null;
     // Codex's live imageView omits outer-only view options such as detail.
     compared = { path: input.path };
+  } else if (block.name === "Edit" && typeof input?._rawPatch === "string") {
+    // The server reads `file_path` out of the patch when it renders the diff.
+    compared = { _rawPatch: input._rawPatch };
   }
   return canonicalJson([block.name, compared, block._displayActions]);
 }
@@ -131,6 +139,9 @@ export function codexCallDigest(identity: CodexCallIdentity): string {
  * Whether two copies, live or saved, whole or trimmed, have the same complete
  * input. Repeated identical calls match too: the caller still pairs one to one
  * within a turn.
+ *
+ * Presentation fields never count here. The client's rule for two whole copies
+ * counts them, so it asks this only when one of the two was trimmed.
  */
 export function isSameCodexCall(
   left: CodexCallIdentity,

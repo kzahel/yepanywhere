@@ -29,6 +29,7 @@ import {
   convertNotificationToSDKMessages,
   createLiveEventState,
 } from "../../server/src/sdk/providers/codex-live-event-conversion";
+import { augmentPersistedSessionMessages } from "../../server/src/sessions/persisted-augments";
 import { ClaudeSessionReader } from "../../server/src/sessions/reader";
 import type { LoadedSession } from "../../server/src/sessions/types";
 import type { Message as ServerMessage } from "../../server/src/supervisor/types";
@@ -858,7 +859,7 @@ describe("conversation body trimming", () => {
   it("pairs a trimmed saved Codex call with its complete live copy", async () => {
     const turn = "turn-1";
     const cwd = "/repo";
-    const script = `node build.mjs ${"--flag value ".repeat(200)}`;
+    const script = `node scripts/build.mjs ${"--flag value ".repeat(200)}`;
     // Alike far beyond the kept start, so only the complete input tells them
     // apart.
     const commands = [`${script}--target one`, `${script}--target two`];
@@ -913,6 +914,23 @@ describe("conversation body trimming", () => {
         },
       };
     });
+    // The server links paths in a live command that the digest of a trimmed one
+    // never saw.
+    await augmentPersistedSessionMessages(live as unknown as ServerMessage[], {
+      projectFileLinks: {
+        projectId: "project",
+        projectPath: cwd,
+        index: {
+          findExisting: async (paths) =>
+            new Set(paths.filter((path) => path === "scripts/build.mjs")),
+          has: async (path) => path === "scripts/build.mjs",
+          knownFile: (path) => path === "scripts/build.mjs",
+          release() {},
+          sourceRevision: () => 1,
+        },
+      },
+    });
+    expect(JSON.stringify(live)).toContain("_projectPathLinks");
     const { messages, trimmedMessageIds } = await expectSameConversationView(
       saved,
       "codex",

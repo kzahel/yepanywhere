@@ -75,6 +75,18 @@ describe("codexCallIdentity", () => {
     );
   });
 
+  it("reads an edit by its patch, before and after its diff is rendered", () => {
+    const edit = (patch: string, rendered = {}) =>
+      identity("custom_tool_call", "Edit", { _rawPatch: patch, ...rendered });
+    const rendered = {
+      file_path: "/repo/a",
+      _structuredPatch: [{ lines: ["+a"] }],
+      _diffHtml: "<pre></pre>",
+    };
+    expect(same(edit("+a"), edit("+a", rendered))).toBe(true);
+    expect(same(edit("+a"), edit("+b", rendered))).toBe(false);
+  });
+
   it("trusts a carried digest only on a message the server trimmed", () => {
     const complete = identity("function_call", "Write", { content: "whole" });
     if (!complete) throw new Error("No identity");
