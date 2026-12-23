@@ -4,6 +4,8 @@ import type { SessionDetailCoordinator } from "./sessionDetailCoordinator";
 import { getSessionDetailRetentionDefaults } from "./sessionDetailRetention";
 
 const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
+/** Replies one demand may lose to a replaced window before it stops asking. */
+const OVERTAKEN_PAGE_LIMIT = 3;
 
 export interface OlderHistoryLoadOptions {
   coordinator: SessionDetailCoordinator;
@@ -36,8 +38,22 @@ export async function loadOlderHistory({
   );
   const seenCursors = new Set<string>();
   let pageCount = 0;
+  let overtakenCount = 0;
   let staleCursorRecoveryAttempted = false;
+  /** The window this extends was replaced; ask again from the new one. */
+  const askAgain = (): boolean => {
+    if (coordinator.isClosed) return false;
+    overtakenCount += 1;
+    if (overtakenCount <= OVERTAKEN_PAGE_LIMIT) return true;
+    onContinuationRequired();
+    return false;
+  };
   while (pageCount < OLDER_USER_TURN_LOAD_PAGE_LIMIT) {
+    // A window being recovered has no cursor to extend from until it arrives.
+    if (coordinator.recovery) {
+      await coordinator.recovery;
+      if (coordinator.isClosed) break;
+    }
     const request = coordinator.buildOlderPageRequest();
     if (!request.requested) {
       break;
@@ -48,15 +64,13 @@ export async function loadOlderHistory({
     }
     seenCursors.add(cursor);
 
-    const page = await coordinator.loadForWindow(request.input);
-    const { data } = page;
-    onReply(data);
-    if (!page.isCurrent()) {
-      if (coordinator.isClosed) break;
-      // The window it extends was replaced; ask again from the new one.
+    const data = await coordinator.loadDetail(request.input);
+    if (!coordinator.isCurrent(data)) {
+      if (!askAgain()) break;
       seenCursors.delete(cursor);
       continue;
     }
+    onReply(data);
 
     // A server/client identity change can leave a mounted transcript with
     // a before-message cursor the freshly normalized transcript no longer
@@ -68,13 +82,12 @@ export async function loadOlderHistory({
         break;
       }
       staleCursorRecoveryAttempted = true;
-      const tail = await coordinator.loadForWindow(buildTailRequest());
-      const refreshedTail = tail.data;
-      onReply(refreshedTail);
-      if (!tail.isCurrent()) {
-        if (coordinator.isClosed) break;
+      const refreshedTail = await coordinator.loadDetail(buildTailRequest());
+      if (!coordinator.isCurrent(refreshedTail)) {
+        if (!askAgain()) break;
         continue;
       }
+      onReply(refreshedTail);
       if (refreshedTail.messages.length === 0) {
         break;
       }

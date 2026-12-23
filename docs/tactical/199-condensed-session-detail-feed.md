@@ -136,13 +136,6 @@ remaining text. Omitted result text is `"…"` so it is
 neither empty nor plausible output. A message that would save under 256
 characters stays whole.
 
-The live and saved copies of a Codex call can have different IDs, so a client
-pairs them by their complete normalized input. When that input is shortened,
-the `tool_use` block carries its digest as `_trimmedInput.codexCall`: 128 bits
-of SHA-512 over the same canonical text the client compares. Pairing goes
-through `isSameCodexCall` in `codexCallIdentity.ts`, never through a prefix.
-Digests are computed only for shortened calls and the copies compared to them.
-
 Citation sources are collected from the untrimmed window first, so visible prose
 HTML equals the full response. Links for bare filenames are not in that HTML: the
 client derives them from paths annotated on earlier commands and results. The
@@ -168,10 +161,13 @@ Provider-reader cache objects are never mutated.
   state on every toggle.
 - **Full always wins.** A trimmed copy never replaces content already present
   for the same message, from either the stream, a catch-up or hydration.
-- **Bodies are adopted by ID only**, by message ID or a provider's own tool call
-  ID. Codex rows paired by content share identity, never a trimmed body.
-- **A failed catch-up** is answered with a complete window, because it is still
-  that catch-up. A reprojection after a rewind is an ordinary window request
+- **Trimmed rows are not paired with live ones.** The live edge stays whole, so
+  recent calls reconcile as they do between complete copies. A trimmed row gets
+  its body by message ID only.
+- **Hydration fills what was omitted.** Blocks that lost nothing keep the
+  reader's rendering, whose citations come from the loaded window.
+- **A failed or anchorless catch-up** is answered with a complete window,
+  because it still joins live rows. A reprojection after a rewind is an ordinary window request
   and may be trimmed.
 - **Expanding a turn** hydrates only that turn's trimmed messages. The summary
   shows progress, failure offers retry, and scroll stays anchored. Collapsing
@@ -187,7 +183,8 @@ Provider-reader cache objects are never mutated.
 - **Turning the developer flag off** stops new trimmed requests. Already loaded
   trimmed messages can still be hydrated.
 - **Missing messages** cause a clean full window reload, shared by everything
-  that needs it. Trimmed pages requested for the replaced window are dropped.
+  that needs it. Every reply requested for the replaced window is dropped, and
+  what is still needed is requested again only after the reload has settled.
 - **Local app links** are read from tool output, under activity summaries and in
   the Apps menu. The trimmer keeps them, so they need no hydration.
 - Other consumers of loaded messages must either work with trimmed bodies or

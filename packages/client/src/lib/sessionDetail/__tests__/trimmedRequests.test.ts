@@ -5,6 +5,7 @@ import {
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetDeveloperModeForTest } from "../../../hooks/useDeveloperMode";
+import { ensureVersionInfo } from "../../../hooks/useVersion";
 import { setConversationViewPreference } from "../../../hooks/useConversationView";
 import {
   asClientSummarySourceKey,
@@ -76,6 +77,9 @@ function forgetVersions(): void {
 /** A host whose version answer waits for the test. */
 function host(sourceKey: typeof HOST_A) {
   const paths: string[] = [];
+  const versionRequests: string[] = [];
+  /** When set, an older server that has no hydration route. */
+  const hydration = { fail: undefined as (() => void) | undefined };
   let answerVersion!: (value: unknown) => void;
   const version = new Promise((resolve) => {
     answerVersion = resolve;
@@ -85,13 +89,22 @@ function host(sourceKey: typeof HOST_A) {
     createTransport: () =>
       new FakeSourceTransport({
         fetch: (async (path: string) => {
-          if (path.startsWith("/version")) return version;
+          if (path.startsWith("/version")) {
+            versionRequests.push(path);
+            return version;
+          }
           paths.push(path);
+          if (path.endsWith("/messages/hydrate")) {
+            await new Promise<void>((resolve) => {
+              hydration.fail = resolve;
+            });
+            throw Object.assign(new Error("Not found"), { status: 404 });
+          }
           return DETAIL;
         }) as never,
       }),
   });
-  return { paths, answerVersion };
+  return { paths, versionRequests, hydration, answerVersion };
 }
 
 function open(sourceKey: typeof HOST_A) {
@@ -159,6 +172,59 @@ describe("trimmed requests on the wire", () => {
     expect(a.paths).toEqual([TRIMMED_REQUEST]);
     expect(b.paths).toEqual([]);
     kept.release();
+  });
+
+  it("asks each host for its own version, whichever is selected", async () => {
+    const a = host(HOST_A);
+    const b = host(HOST_B);
+    const { detail, release } = open(HOST_A);
+    const load = detail.loadDetail(WINDOW);
+    // Selected before the queued version request is sent.
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+    b.answerVersion(SUPPORTED);
+    a.answerVersion({ ...SUPPORTED, capabilityBits: encodeCapabilityIds([]) });
+    await load;
+    expect([a.versionRequests.length, b.versionRequests.length]).toEqual([
+      1, 0,
+    ]);
+    expect([a.paths, b.paths]).toEqual([[FULL_REQUEST], []]);
+    release();
+  });
+
+  it("leaves version requests to the selected host while the flag is off", async () => {
+    setFlag(false);
+    const a = host(HOST_A);
+    const b = host(HOST_B);
+    const answer = ensureVersionInfo(HOST_A);
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+    b.answerVersion(SUPPORTED);
+    await answer;
+    expect([a.versionRequests, b.versionRequests]).toEqual([[], ["/version"]]);
+  });
+
+  it("recovers from the host that trimmed, whichever is selected", async () => {
+    const a = host(HOST_A);
+    const b = host(HOST_B);
+    a.answerVersion(SUPPORTED);
+    const { detail, release } = open(HOST_A);
+    detail.applyInitialLoad(await detail.loadDetail(WINDOW));
+    detail.onFullWindowNeeded(async () => {
+      detail.applyFullTailReconciliation(await detail.loadDetail(WINDOW));
+    });
+    const pending = detail.hydration.hydrate(["a-result"]);
+    await flush();
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+    a.hydration.fail?.();
+    expect(await pending).toBe(false);
+    await flush();
+    expect(a.paths).toEqual([
+      TRIMMED_REQUEST,
+      "/projects/p/sessions/s/messages/hydrate",
+      FULL_REQUEST,
+    ]);
+    expect(b.paths).toEqual([]);
+    release();
+    detail.deleteEntry();
   });
 
   it("stops waiting as soon as the reader turns trimming off", async () => {

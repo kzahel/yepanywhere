@@ -346,14 +346,14 @@ The loading layer asks for `view=conversation` only when, at the moment of the
 request, the browser-local developer flag is on, Conversation View is on,
 Workflow tags are off, and the server advertises `condensed-session-detail`. It
 waits for an unresolved version answer only when the other three already hold,
-and stops waiting as soon as one of them no longer does. Trimmed and deferred
-requests go to the source whose answer decided them, even if another source is
-selected meanwhile; a view that closed while waiting sends none.
+and stops waiting as soon as one of them no longer does. A view that has used
+trimming asks only its own source for versions, windows and bodies, even if
+another source is selected meanwhile, and sends nothing once it closed.
 Only whole windows and older pages are eligible. These always load complete:
 
 - catch-ups after a known message, including the whole window a server sends
-  when it no longer knows that message, and the window the client requests when
-  a catch-up fails;
+  when it no longer knows that message, and the windows the client requests when
+  a catch-up fails or has no known message to start from;
 - older pages read for in-session search, whose rows are outside the loaded
   transcript, where hydration could not fill them;
 - subagent transcripts, asides, previews and public shares.
@@ -365,27 +365,35 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   hydration or the window being replaced is never overwritten by a trimmed one,
   while the durable row still supplies metadata. A streaming partial, or a live
   copy with different blocks, does not count as complete.
-- **A body is adopted only by ID.** That is the message ID or, for OpenCode,
-  whose live tool messages carry no usable message ID or timestamp, its tool
-  call ID. Codex's live and durable calls still pair on exactly equal input,
-  which a shortened saved copy proves by the digest of its complete input. Such
-  a pair only settles that the rows are one call: equal commands in one turn can
-  print different output, so a trimmed row keeps its marker and hydrates its own
-  body. Text that merely starts the same never pairs anything.
+- **A trimmed row never stands for a live one.** The server keeps the
+  [live edge](#what-the-server-sends) whole, so live and saved copies of a call
+  meet complete, and the ordinary reconciliation of each provider applies. A
+  live Codex call that looks like a trimmed one is another run and keeps its own
+  row.
 - **Hydration changes bodies only.** It fills rows that are still loaded and
-  still trimmed, by ID, without adding or moving any. Requests hold at most 500
+  still trimmed, by ID, without adding or moving any. Within a message it
+  replaces the blocks that lost something and leaves the others as rendered,
+  because prose rendered on another page can cite fewer sources. If the blocks
+  do not match one to one, the hydrated copy replaces them all. Requests hold at most 500
   IDs, are shared between overlapping groups, and are abandoned when the window
   is discarded or the session closes. No request starts after closing. Each
-  group can read its own loading or error state, and asking again retries.
+  group can read its own loading or error state, and asking again retries. A
+  busy server (429 or 503) is such an error; only a missing route or message
+  leads to a reload.
 - **Showing bodies completes them.** Turning Conversation View off, or Workflow
   tags on, hydrates every loaded message and anything a trimmed request already
   in flight still brings. Turning the developer flag off only stops new trimmed
   requests.
 - **Broken windows are replaced.** If a loaded message no longer exists, or the
   server cannot hydrate, the client reloads the window complete, once, without
-  unmounting the view. Requests that need the same recovery join that reload
-  until it is applied. A trimmed page requested for a replaced window is
-  dropped, and **Load older** asks again from the new one.
+  unmounting the view. Requests that need the same recovery wait for that reload
+  and hydrate only what it left trimmed.
+- **A reply counts only for the window it was requested for.** Replacing, giving
+  up or closing the window starts a new epoch, and a reply from an earlier one
+  is dropped, complete or not. So is an older page that no longer ends where the
+  window begins. The client then asks again for the window now loaded, after any
+  recovery has settled and at most three times per demand; **Load older** then
+  offers to continue. A view that never trimmed accepts every reply, as before.
 
 A session that never loaded a trimmed row does no extra work per stream frame.
 

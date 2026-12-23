@@ -6,6 +6,7 @@ import type {
   ClientDefaults,
   SessionSandboxAvailability,
 } from "@yep-anywhere/shared";
+import type { SourceTransport } from "../lib/transport";
 import { fetchJSON } from "./sourceApiFetch";
 
 export interface VersionInfo {
@@ -115,8 +116,16 @@ export interface GetVersionOptions {
 }
 
 export const serverMetadataApi = {
-  getVersion: (options?: GetVersionOptions) =>
-    fetchJSON<VersionInfo>(options?.fresh ? "/version?fresh=1" : "/version"),
+  /** Asks the selected source, unless given another one's transport. */
+  getVersion: (
+    options?: GetVersionOptions,
+    transport?: Pick<SourceTransport, "fetch">,
+  ) => {
+    const path = options?.fresh ? "/version?fresh=1" : "/version";
+    return transport
+      ? transport.fetch<VersionInfo>(path)
+      : fetchJSON<VersionInfo>(path);
+  },
 
   getServerInfo: () => fetchJSON<ServerInfo>("/server-info"),
 

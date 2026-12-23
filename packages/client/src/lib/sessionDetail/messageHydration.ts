@@ -11,7 +11,7 @@ export type MessageHydrationStatus = "idle" | "loading" | "error";
 export interface MessageHydrationOwner {
   /** False once the view is gone, when no request may start. */
   isOpen(): boolean;
-  /** The full reload under way, if any; it will bring every body itself. */
+  /** The full reload under way, if any. It should bring every body itself. */
   pendingFullReload(): Promise<void> | undefined;
   readMessages(): readonly Message[];
   /** False when this server is known not to offer the route. */
@@ -59,7 +59,7 @@ export class MessageHydration {
     const reload = this.owner.pendingFullReload();
     if (reload) {
       await reload;
-      return this.stillTrimmed(wanted).length === 0;
+      return this.hydrate(wanted);
     }
     if (!this.owner.mayRequest()) {
       this.giveUp();

@@ -18,6 +18,8 @@ import {
   resetVersionQueryForTests,
   VERSION_QUERY_KEY,
 } from "../../lib/versionQuery";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import { UI_KEYS } from "../../lib/storageKeys";
 import { setConversationViewPreference } from "../useConversationView";
 import {
   __resetDeveloperModeForTest,
@@ -33,9 +35,8 @@ const TURN = [
   toolResult("b", 4),
 ];
 
-function mount(server: TrimmingServer) {
-  const runtime = trimmingRuntime(server);
-  return renderHook(
+function mount(server: TrimmingServer, runtime = trimmingRuntime(server)) {
+  const view = renderHook(
     ({ sessionId }) => useSessionMessages({ projectId: "proj-1", sessionId }),
     {
       initialProps: { sessionId: "sess-1" },
@@ -46,6 +47,7 @@ function mount(server: TrimmingServer) {
       ),
     },
   );
+  return { ...view, runtime };
 }
 
 describe("useSessionMessages with trimmed conversation loading", () => {
@@ -73,6 +75,7 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     __resetDeveloperModeForTest();
     resetVersionQueryForTests();
     localStorage.clear();
+    invalidateLocalStorageValues();
   });
 
   it("completes a mounted transcript when Conversation View turns off", async () => {
@@ -161,6 +164,79 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     // A reprojection the reader did not wait on can still be trimmed.
     await act(() => result.current.refreshTranscriptTail());
     expect(server.windowRequests.at(-1)?.view).toBe("conversation");
+  });
+
+  it("keeps a recovered window when the refresh it overtook arrives", async () => {
+    localStorage.setItem(UI_KEYS.sessionInitialHistoryCompactions, "unlimited");
+    localStorage.setItem(UI_KEYS.sessionTranscriptCacheBudgetMb, "24");
+    invalidateLocalStorageValues();
+    const server = new TrimmingServer(TURN);
+    const first = mount(server);
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    first.unmount();
+
+    // Reopened from the cache, while its trimmed refresh is still on its way.
+    server.holdWindows = true;
+    const { result } = mount(server, first.runtime);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(server.windowRequests.at(-1)).toMatchObject({
+      fullHistory: true,
+      view: "conversation",
+    });
+    act(() => setConversationViewPreference(false));
+    await waitFor(() => expect(server.hydrations).toHaveLength(1));
+    server.transcript = TURN.slice(0, 3);
+    await act(async () =>
+      server.hydrations[0]?.answer({ messages: [], missingIds: ["b-use"] }),
+    );
+    await waitFor(() => expect(server.heldWindows).toHaveLength(2));
+    // Both replies land together: recovery commits, then the refresh arrives
+    // before anything that waits for the recovery runs.
+    await act(async () => {
+      server.heldWindows[1]?.();
+      server.heldWindows[0]?.();
+    });
+
+    expect(result.current.messages.map(getMessageId)).toEqual([
+      "ask",
+      "a-use",
+      "a-result",
+    ]);
+    expect(result.current.messages.some(isBodyTrimmed)).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(server.windowRequests).toHaveLength(3);
+  });
+
+  it("fetches again when a catch-up was overtaken by another window", async () => {
+    const server = new TrimmingServer(TURN);
+    const { result } = mount(server);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    server.holdWindows = true;
+    let caughtUp: Promise<void> | undefined;
+    act(() => {
+      caughtUp = result.current.fetchNewMessages();
+    });
+    act(() => {
+      void result.current.messageHydration.hydrate(["b-use"]);
+    });
+    await waitFor(() => expect(server.hydrations).toHaveLength(1));
+    // The catch-up was read before the rewind that hydration then reveals.
+    server.transcript = [...TURN.slice(0, 3), prompt("instead", 5)];
+    await act(async () => server.hydrations[0]?.answer());
+    server.holdWindows = false;
+    await act(async () => {
+      server.heldWindows[0]?.();
+      await caughtUp;
+    });
+    expect(result.current.messages.map(getMessageId)).toEqual([
+      "ask",
+      "a-use",
+      "a-result",
+      "instead",
+    ]);
+    expect(
+      server.windowRequests.map(({ afterMessageId }) => afterMessageId),
+    ).toEqual([undefined, "b-result", undefined]);
   });
 
   it("requests search pages complete, since hydration cannot fill them", async () => {

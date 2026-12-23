@@ -21,6 +21,8 @@ import {
   useClientSummarySourceKey,
 } from "../lib/clientSummaryStore";
 import { isRemoteClient } from "../lib/connection";
+import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import { getTrimmedConversationLoadingEnabled } from "./useDeveloperMode";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 interface UseVersionOptions {
@@ -43,7 +45,16 @@ const FRESH_VERSION_COVERAGE: ClientQueryCoverage = { fresh: true };
 function versionFetcher(
   context: ClientQueryRequestContext,
 ): Promise<VersionInfo> {
-  return api.getVersion({ fresh: context.coverage.fresh === true });
+  const options = { fresh: context.coverage.fresh === true };
+  // A trimmed request trusts this source's answer, so it must be its own, even
+  // if another source is selected before the queued fetch starts. Other readers
+  // keep the selected source; see gaps/version-query-answers-for-wrong-source.md.
+  if (!getTrimmedConversationLoadingEnabled()) return api.getVersion(options);
+  return api.getVersion(
+    options,
+    getSourceRuntimeRegistry().getOrCreateSourceRuntime(context.sourceKey)
+      .transport,
+  );
 }
 
 export { readVersionInfo } from "../lib/versionQuery";

@@ -1254,7 +1254,8 @@ export function useSessionMessages(
           sessionId,
           requestId,
         };
-        // Replace the loaded window with the server's bounded tail projection.
+        // Replace the loaded window with the server's bounded tail projection,
+        // unless another window did so first.
         const reconcileTail = async (
           load: (input: GetSessionInput) => Promise<GetSessionResult>,
         ) => {
@@ -1276,6 +1277,7 @@ export function useSessionMessages(
             afterMessageId,
             sourceMessageCount: data.messages.length,
           });
+          if (!coordinator.isCurrent(data)) return "overtaken" as const;
           sourceSummary.reportProviderRuntimeStatusSnapshot(
             coordinator.buildProviderRuntimeStatusSnapshot(data),
           );
@@ -1305,12 +1307,16 @@ export function useSessionMessages(
         // catch-up cannot express; only the server's projection can.
         if (tailReconciliationRequestedRef.current) {
           tailReconciliationRequestedRef.current = false;
-          await reconcileTail((input) => coordinator.loadDetail(input));
-          return;
+          const overtaken = await reconcileTail((input) =>
+            coordinator.loadDetail(input),
+          );
+          if (overtaken) tailReconciliationRequestedRef.current = true;
+          return overtaken;
         }
         try {
           afterMessageId = readStoreLastMessageId();
-          const data = await coordinator.loadDetail(
+          // Without an anchor this still joins the rows the stream has brought.
+          const data = await coordinator.loadFullDetail(
             afterMessageId
               ? {
                   projectId,
@@ -1330,6 +1336,7 @@ export function useSessionMessages(
             afterMessageId,
             sourceMessageCount: data.messages.length,
           });
+          if (!coordinator.isCurrent(data)) return "overtaken";
           sourceSummary.reportProviderRuntimeStatusSnapshot(
             coordinator.buildProviderRuntimeStatusSnapshot(data),
           );
@@ -1377,7 +1384,10 @@ export function useSessionMessages(
 
           try {
             // This still answers a catch-up, which always loads complete.
-            await reconcileTail((input) => coordinator.loadFullDetail(input));
+            const overtaken = await reconcileTail((input) =>
+              coordinator.loadFullDetail(input),
+            );
+            if (overtaken) return overtaken;
             debugLogIncrementalRefreshDiagnostic(
               incrementalRefreshDiagnosticRef.current,
               {

@@ -578,19 +578,20 @@ describe("a reply for a window that is gone", () => {
     });
     session.detail.onFullWindowNeeded(reload);
     server.holdWindows = true;
+    const continuation = vi.fn();
     const done = loadOlderHistory({
       coordinator: session.detail,
       buildTailRequest: () => WINDOW,
       onReply: () => {},
       onApplied: () => {},
-      onContinuationRequired: () => {},
+      onContinuationRequired: continuation,
     });
     await flush();
     expect(server.windowRequests.at(-1)).toMatchObject({
       beforeMessageId: getMessageId(TRANSCRIPT[3]!),
       view: "conversation",
     });
-    return { server, session, reload, done };
+    return { server, session, reload, continuation, done };
   };
 
   it("drops an older page of a window that recovery replaced, then asks again", async () => {
@@ -614,23 +615,62 @@ describe("a reply for a window that is gone", () => {
     expect(server.hydrations).toHaveLength(1);
   });
 
-  it("still brings the reader's older rows when the new window has some", async () => {
+  it("continues from the recovered window, leaving no rows out", async () => {
     const { server, session, done } = await olderLoad();
     void session.detail.hydration.hydrate(["a-use"]);
     await flush();
     server.hydrations[0]?.answer({ messages: [], missingIds: ["a-use"] });
     await flush();
-    server.heldWindows[1]?.();
-    await flush();
+    // The page comes back while the new window is still on its way, and that
+    // window begins later than the one the page would have joined.
     server.heldWindows[0]?.();
+    await flush();
+    expect(server.windowRequests).toHaveLength(3);
+    server.olderCount = 4;
+    session.detail.applyFullTailReconciliation(server.window(WINDOW));
+    server.heldWindows[1]?.();
     await flush();
     server.heldWindows[2]?.();
     await done;
     expect(session.ids()).toEqual(TRANSCRIPT.map(getMessageId));
   });
 
-  it("requests nothing for a page that arrives after the view closed", async () => {
+  it("rejects a page that no longer ends where the window begins", async () => {
     const { server, session, done } = await olderLoad();
+    server.transcript = [...TRANSCRIPT, prompt("ask 2", 6)];
+    session.detail.applyStreamMessage(prompt("ask 2", 6));
+    session.detail.dispatch({
+      type: "trimLoadedWindow",
+      startMessageId: "ask 2",
+      reason: "user_turn",
+      nowMs: Number.MAX_SAFE_INTEGER,
+    });
+    expect(session.ids()).toEqual(["ask 2"]);
+    server.heldWindows[0]?.();
+    await flush();
+    expect(session.ids()).toEqual(["ask 2"]);
+    server.heldWindows[1]?.();
+    await done;
+    expect(session.ids()).toEqual(server.transcript.map(getMessageId));
+  });
+
+  it("gives up after a few replaced windows, and lets the reader ask again", async () => {
+    const { server, session, continuation, done } = await olderLoad();
+    for (let at = 0; at < 20 && server.heldWindows[at]; at += 1) {
+      session.detail.applyFullTailReconciliation(server.window(WINDOW));
+      server.heldWindows[at]?.();
+      await flush();
+    }
+    await done;
+    // One first window, then the page and its three retries.
+    expect(server.windowRequests).toHaveLength(5);
+    expect(continuation).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies and requests nothing once the view closed", async () => {
+    const { server, session, done } = await olderLoad();
+    // Older pages of assistant work only make the load continue.
+    server.transcript = TRANSCRIPT.slice(1);
     setConversationViewPreference(false);
     session.release();
     const requested = server.hydrations.length;
@@ -666,6 +706,33 @@ describe("a reply for a window that is gone", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(server.hydrations).toHaveLength(1);
     expect(session.trimmed()).toEqual([]);
+  });
+
+  it("requests again when a recovery brought no bodies", async () => {
+    const server = new TrimmingServer(TURN);
+    const session = open(server);
+    await session.load();
+    session.detail.onFullWindowNeeded(async () => {
+      throw new Error("offline");
+    });
+    const first = session.detail.hydration.hydrate(["a-use"]);
+    await flush();
+    server.hydrations[0]?.answer({ messages: [], missingIds: ["a-use"] });
+    await flush();
+    expect(await first).toBe(false);
+    let release!: () => void;
+    const recovery = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    session.detail.onFullWindowNeeded(() => recovery);
+    const waiting = session.detail.hydration.hydrate(["b-use"]);
+    await flush();
+    expect(server.hydrations).toHaveLength(1);
+    release();
+    await flush();
+    expect(server.hydrations[1]?.ids).toEqual(["b-use"]);
+    server.hydrations[1]?.answer();
+    expect(await waiting).toBe(true);
   });
 
   it("recovers from a partly missing batch only if a body is still absent", async () => {
