@@ -3,6 +3,7 @@ import styles from "./ExploredToolGroup.module.css";
 import timelineStyles from "../TranscriptTimeline.module.css";
 import rowsStyles from "./ToolCallRow.module.css";
 import {
+  type ComponentProps,
   type CSSProperties,
   memo,
   useId,
@@ -345,7 +346,12 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
                             sessionProvider,
                             projectPath,
                           )
-                        : renderProjectedEntrySummary(entry, projectPath, t)}
+                        : renderProjectedEntrySummary(
+                            entry,
+                            projectPath,
+                            t,
+                            absentBodyIds(parent.item).length > 0,
+                          )}
                     </div>
                   </div>
                 )),
@@ -417,10 +423,19 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
+/** An entry's path, which opens nothing until its command's body is here. */
+function EntryPathLink({
+  plain,
+  ...link
+}: ComponentProps<typeof SessionFilePathLink> & { plain: boolean }) {
+  return plain ? link.displayPath : <SessionFilePathLink {...link} />;
+}
+
 function renderProjectedEntrySummary(
   entry: ExplorationEntry,
   projectPath: string | null | undefined,
   t: Translate,
+  bodyIsAbsent: boolean,
 ) {
   if (entry.kind === "read") {
     const sourcePath = entry.absolutePath ?? entry.path ?? entry.name ?? "";
@@ -444,7 +459,8 @@ function renderProjectedEntrySummary(
         title={[displayPath, range].filter(Boolean).join(" · ")}
       >
         <span className={styles.exploredEntryPath} data-explored-entry-path>
-          <SessionFilePathLink
+          <EntryPathLink
+            plain={bodyIsAbsent}
             displayPath={displayPath}
             filePath={sourcePath}
             lineEnd={entry.endLine}
@@ -454,7 +470,8 @@ function renderProjectedEntrySummary(
         </span>
         {range && (
           <span className={styles.exploredEntryRange} data-explored-entry-range>
-            <SessionFilePathLink
+            <EntryPathLink
+              plain={bodyIsAbsent}
               displayPath={range}
               filePath={sourcePath}
               lineEnd={entry.endLine}
@@ -482,7 +499,8 @@ function renderProjectedEntrySummary(
         </span>
         {scope && (
           <span className={styles.exploredEntryScope} data-explored-entry-scope>
-            <SessionFilePathLink
+            <EntryPathLink
+              plain={bodyIsAbsent}
               displayPath={scope}
               filePath={entry.path ?? scope}
               showCopyButton={false}

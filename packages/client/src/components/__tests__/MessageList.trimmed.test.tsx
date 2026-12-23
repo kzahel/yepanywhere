@@ -339,6 +339,51 @@ describe("MessageList with trimmed messages", () => {
     expect(row.textContent).toContain("collected-399");
   });
 
+  it("opens no file from a compound read before its command is here", async () => {
+    setConversationViewPreference(true);
+    const [use, result] = call(
+      "reads",
+      "Bash",
+      { command: "sed -n 1,9p src/a.ts && sed -n 5,20p src/b.ts" },
+      longText("file"),
+      1,
+    ) as [Message, Message];
+    const block = blocksOf(use)[0]!;
+    const read = (name: string, startLine: number, endLine: number) => ({
+      kind: "read" as const,
+      path: `src/${name}`,
+      absolutePath: `/repo/src/${name}`,
+      name,
+      startLine,
+      endLine,
+    });
+    block._displayActions = [
+      read("a.ts", 1, 9),
+      read("b.ts", 5, 20),
+    ] as ContentBlock["_displayActions"];
+    const view = renderTrimmed([
+      prompt("ask", 0),
+      use,
+      result,
+      assistantMessage("answer", "Read.", "2026-12-23T10:00:09.000Z"),
+    ]);
+    await click(view.pill());
+    const reads = () => view.queryAll("[data-explored-entry]");
+    const labels = reads().map((entry) => entry.textContent);
+    expect(labels).toEqual([
+      expect.stringContaining("a.ts"),
+      expect.stringContaining("b.ts"),
+    ]);
+    expect(
+      reads().flatMap((entry) => [...entry.querySelectorAll("a, button")]),
+    ).toEqual([]);
+
+    await view.answer(0);
+    expect(reads()).toHaveLength(2);
+    for (const entry of reads())
+      expect(entry.querySelector("a, button")).not.toBeNull();
+  });
+
   it("shows a whole thought although its message lacks another body", async () => {
     setConversationViewPreference(true);
     const old = toolCall("mixed", 1);
