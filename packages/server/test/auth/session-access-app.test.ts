@@ -29,6 +29,7 @@ import {
 describe("limited-user session access through the app's session catalog", () => {
   const projectPath = "/home/user/granted";
   const projectId = toUrlProjectId(projectPath);
+  const otherProjectId = toUrlProjectId("/home/user/other");
   const sessionId = "idle-session";
   // Idle sessions the superuser left behind, none of them running now.
   const minutesAgo = (minutes: number) =>
@@ -58,6 +59,8 @@ describe("limited-user session access through the app's session catalog", () => 
   let instance: AppResult;
   let limitedCookie: string;
   let starterCookie: string;
+  let viewerCookie: string;
+  let strangerCookie: string;
 
   beforeEach(async () => {
     testDir = join(tmpdir(), `session-access-app-${randomUUID()}`);
@@ -82,6 +85,7 @@ describe("limited-user session access through the app's session catalog", () => 
           type: "user",
           cwd: projectPath,
           sessionId: seeded.sessionId,
+          uuid: `${seeded.sessionId}-prompt`,
           timestamp: seeded.lastActivity,
           message: { role: "user", content: "Hello" },
         })}\n`,
@@ -142,6 +146,19 @@ describe("limited-user session access through the app's session catalog", () => 
       joinStaleOffsetMinutes: 0,
     });
     await sessionMetadataService.recordSessionCreator(sessionId, "carol");
+    // Vera may only look; Sam has another project.
+    viewerCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("vera", "vera")}`;
+    await limitedUsersService.create({
+      username: "vera",
+      password: "correct-horse-battery",
+      viewProjects: [projectId],
+    });
+    strangerCookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("sam", "sam")}`;
+    await limitedUsersService.create({
+      username: "sam",
+      password: "correct-horse-battery",
+      newSessionProjects: [otherProjectId],
+    });
     const serverSettingsService = new ServerSettingsService({ dataDir });
     await serverSettingsService.initialize();
     await serverSettingsService.updateSettings({ limitedUsersEnabled: true });
@@ -188,6 +205,49 @@ describe("limited-user session access through the app's session catalog", () => 
     expect(((await response.json()) as { error?: string }).error).toBe(
       "No active process for session",
     );
+  });
+
+  it("hydrates messages for exactly the users who may read the session", async () => {
+    const messageIds = [`${sessionId}-prompt`];
+    const send = (cookie: string, project: string, id = sessionId) => {
+      const path = `/api/projects/${project}/sessions/${id}`;
+      const headers = {
+        Cookie: cookie,
+        "X-Yep-Anywhere": "true",
+        "Content-Type": "application/json",
+      };
+      return Promise.all([
+        instance.app.request(path, { headers }),
+        instance.app.request(`${path}/messages/hydrate`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ messageIds }),
+        }),
+      ]);
+    };
+    // The session is cold and unsandboxed for a turn, but not for reading.
+    for (const cookie of [viewerCookie, limitedCookie, starterCookie]) {
+      const [detail, hydrated] = await send(cookie, projectId);
+      expect(detail.status).toBe(200);
+      expect(hydrated.status).toBe(200);
+      expect(await hydrated.json()).toEqual({
+        messages: ((await detail.json()) as { messages: unknown[] }).messages,
+        missingIds: [],
+      });
+    }
+    // Naming the session under a project Sam may use changes nothing.
+    for (const project of [projectId, otherProjectId]) {
+      const [detail, hydrated] = await send(strangerCookie, project);
+      expect([403, 404]).toContain(detail.status);
+      expect(hydrated.status).toBe(detail.status);
+      expect(await hydrated.text()).not.toContain("Hello");
+    }
+    const [detail, hydrated] = await send(
+      `${SESSION_COOKIE_NAME}=x`,
+      projectId,
+    );
+    expect(hydrated.status).toBe(detail.status);
+    expect(hydrated.status).toBe(401);
   });
 
   afterEach(async () => {

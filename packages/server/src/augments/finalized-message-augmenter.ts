@@ -260,7 +260,7 @@ export async function augmentExitPlanModeAndReadResultsInMessage(
   }
 }
 
-function isShellToolName(name: unknown): boolean {
+export function isShellToolName(name: unknown): boolean {
   if (typeof name !== "string") return false;
   const normalized = name.toLowerCase();
   return (
@@ -270,14 +270,16 @@ function isShellToolName(name: unknown): boolean {
   );
 }
 
-function getShellCommand(input: unknown): string | null {
+export function getShellCommand(input: unknown): string | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const record = input as Record<string, unknown>;
   if (typeof record.command === "string") return record.command;
   return typeof record.cmd === "string" ? record.cmd : null;
 }
 
-function getUserPromptText(message: Record<string, unknown>): string | null {
+export function getUserPromptText(
+  message: Record<string, unknown>,
+): string | null {
   const innerMessage = message.message as Record<string, unknown> | undefined;
   const role = innerMessage?.role ?? message.role;
   if (message.type !== "user" && role !== "user") return null;

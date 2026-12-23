@@ -1,7 +1,7 @@
 # Tactical Plan 199: Trimmed session detail for Conversation View
 
 **Date:** 2026-11-28, revised 2026-12-23
-**Status:** In progress behind a default-off developer flag; step 1 done
+**Status:** In progress behind a default-off developer flag; steps 1 and 2 done
 **Research:** [Research 199](../research/199-condensed-session-detail-feed.md)
 **Contracts:** [Conversation View](../../topics/conversation-view.md),
 [Server capabilities](../../topics/server-capabilities.md),
@@ -112,7 +112,8 @@ routine calls are trimmed like any others.
 - Older thinking text, to its first 80 characters. The block envelope remains
   so counts and IDs match. Provider signatures, which no view reads, go with it
   and with blocks whose text the provider withheld.
-- Per-message highlighting, diff HTML and path links for trimmed messages.
+- Highlighting, diff HTML and path links for trimmed bodies. The other blocks of
+  the same message, such as a failed call or prose, are rendered as usual.
 
 Facts that existed only in an omitted body travel beside it, as
 `_trimmedOutput` on the `tool_result` block: output line and match counts, wall
@@ -129,10 +130,13 @@ of SHA-512 over the same canonical text the client compares. Pairing goes
 through `isSameCodexCall` in `codexCallIdentity.ts`, never through a prefix.
 Digests are computed only for shortened calls and the copies compared to them.
 
-Citation sources and bare-filename link seeds are collected from the untrimmed
-window first, so visible prose HTML equals the full response. Trimming happens
-before response cloning and augmentation. Provider-reader cache objects are
-never mutated.
+Citation sources are collected from the untrimmed window first, so visible prose
+HTML equals the full response. Links for bare filenames are not in that HTML: the
+client derives them from paths annotated on earlier commands and results. The
+server therefore looks up, in trimmed bodies, only the paths whose filename a
+later prompt or reply uses, and leaves those annotations on the trimmed block.
+Trimming happens before media capture, response cloning and augmentation.
+Provider-reader cache objects are never mutated.
 
 ### Hydration
 
@@ -228,6 +232,26 @@ files within source budgets, add hydration, and register the capability. Tests
 prove that default responses are unchanged, prose HTML matches, hidden tool
 bodies cause no highlighting work, hydration matches the full response, access
 rules match session detail, and rewound IDs are reported missing.
+
+**Done 2026-12-23.** The behavior is specified in
+[Conversation View](../../topics/conversation-view.md#what-the-server-sends).
+Session detail and hydration share one reader, one window cut and one response
+projection (`routes/session-detail-source.ts`, `session-detail-window.ts`,
+`session-detail-projection.ts`), so a hydrated message is built by the code that
+builds the full one. Two points differ from the plan above:
+
+- **Bodies are skipped per block, not per message.** One message can hold a
+  trimmed call beside a failed one or prose, which must still be rendered.
+- **Bare filenames needed a small lookup** instead of none, as described under
+  [What is trimmed](#what-is-trimmed).
+
+On a synthetic 3,280-message window with 25 MB of command output, stored twice
+as providers do, reading citations and filenames added about 10 ms to the
+trimmer, and about 70 ms when every output line was a file path.
+
+Left for step 5: hydrating very old messages reads every newer page first, one
+after another. Measure it before deciding whether the client should send a page
+hint.
 
 ### 3 - Client loading, merging and hydration state
 

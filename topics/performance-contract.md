@@ -265,7 +265,8 @@ what is **enforced today** separately from **pending work tracked in
 
 - **Enforced today:**
   - Slow-route warnings on Inbox, global sessions, and session detail;
-    `Server-Timing` clocks on sidebar and session detail; reader/watcher slow
+    `Server-Timing` clocks on sidebar and session detail (`ya-trim` when a
+    trimmed window was served, excluded from `ya-augment`); reader/watcher slow
     warnings; 60 s resource-sample telemetry; stall-timeout recycles on the
     provider-SQLite and highlight workers; and baseline cache/worker/watcher/
     relay metrics on maintenance `GET /status`.

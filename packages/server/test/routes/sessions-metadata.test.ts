@@ -2024,6 +2024,15 @@ describe("Sessions metadata route", () => {
       expect(response.headers.get("location")).toContain(
         `/api/projects/${fixture.rightProjectId}/sessions/${fixture.sessionId}?tailCompactions=2`,
       );
+
+      const hydration = await routes.request(
+        `/projects/${fixture.wrongProject.id}/sessions/${fixture.sessionId}/messages/hydrate`,
+        { method: "POST", body: JSON.stringify({ messageIds: ["any"] }) },
+      );
+      expect(hydration.status).toBe(307);
+      expect(hydration.headers.get("location")).toBe(
+        `/api/projects/${fixture.rightProjectId}/sessions/${fixture.sessionId}/messages/hydrate`,
+      );
     } finally {
       await rm(fixture.tempDir, { recursive: true, force: true });
     }

@@ -210,6 +210,28 @@ describe("limited-user route policy", () => {
     ).toEqual({ kind: "deny" });
   });
 
+  it("lets a reader hydrate messages, which starts no turn", () => {
+    const hydrate = "/api/projects/abc/sessions/s1/messages/hydrate";
+    expect(decide("POST", hydrate)).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      required: "view",
+    });
+    // Only that exact route: anything else under `messages` is still a turn.
+    for (const [method, path] of [
+      ["PUT", hydrate],
+      ["POST", `${hydrate}/more`],
+      ["POST", "/api/projects/abc/sessions/s1/messages"],
+      ["POST", "/api/sessions/s1/messages/hydrate"],
+    ] as const)
+      expect(decide(method, path), `${method} ${path}`).toEqual({
+        kind: "session",
+        sessionId: "s1",
+        required: "join",
+        startsTurn: true,
+      });
+  });
+
   it("treats sending a turn as a join and anything heavier as new-session", () => {
     expect(decide("POST", "/api/sessions/s1/messages")).toEqual({
       kind: "session",
