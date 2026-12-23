@@ -35,6 +35,7 @@ import {
   selectSessionDetailMessages,
   selectSessionDetailPagination,
   selectSessionDetailRuntimeSnapshot,
+  selectSessionDetailSession,
 } from "./selectors";
 import {
   buildSessionDetailRevealSnapshot,
@@ -324,7 +325,10 @@ export class SessionDetailCoordinator {
     return this.request(input, false);
   }
 
-  /** The one place a reply is tied to the window it was requested for. */
+  /**
+   * The one place a reply is tied to the window it was requested for, and its
+   * custom title settled against the open session.
+   */
   private request(
     input: GetSessionInput,
     trim: boolean,
@@ -335,6 +339,9 @@ export class SessionDetailCoordinator {
       return Promise.reject(
         new DOMException("The session view closed.", "AbortError"),
       );
+    const titleAtRequest = this.readSelected(
+      selectSessionDetailSession,
+    )?.customTitle;
     return this.api
       .getSession({
         ...input,
@@ -342,10 +349,29 @@ export class SessionDetailCoordinator {
         // Another source can be selected before this view's request is sent.
         ...(this.trims ? { transport: this.runtime.transport } : {}),
       })
-      .then((data) => {
+      .then((reply) => {
+        const data = this.settleCustomTitle(reply, titleAtRequest);
+        // Callers ask about the settled copy, so that is the one to know.
         this.replies.set(data, { window, before: input.beforeMessageId });
         return data;
       });
+  }
+
+  /**
+   * Every detail reply carries a stored custom title, so omission is a clear
+   * and is spelled out for merges that keep omitted fields. A title that moved
+   * while the reply was under way is newer than it and is kept.
+   */
+  private settleCustomTitle(
+    reply: GetSessionResult,
+    titleAtRequest: string | undefined,
+  ): GetSessionResult {
+    const current = this.readSelected(selectSessionDetailSession);
+    const customTitle =
+      current && current.customTitle !== titleAtRequest
+        ? current.customTitle
+        : reply.session.customTitle;
+    return { ...reply, session: { ...reply.session, customTitle } };
   }
 
   private async requestOnceKnown(

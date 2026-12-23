@@ -3323,6 +3323,47 @@ describe("useSessionMessages cache", () => {
     expect(onTranscriptReconciled).not.toHaveBeenCalled();
   });
 
+  it("settles the open session's custom title from catch-up reads", async () => {
+    // The server omits an absent custom title from every detail response.
+    const reply = (messageId: string | null, customTitle?: string) => {
+      const response = sessionResponse(messageId ?? "unused");
+      return {
+        ...response,
+        session: {
+          ...response.session,
+          ...(customTitle ? { customTitle } : {}),
+        },
+        messages: messageId ? response.messages : [],
+        pagination: undefined,
+      };
+    };
+    apiMocks.getSession.mockResolvedValueOnce(reply("msg-1", "Custom"));
+    const { result } = renderHook(() =>
+      useSessionMessages({ projectId: "proj-1", sessionId: "sess-1" }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const title = () => result.current.session?.customTitle;
+    expect(title()).toBe("Custom");
+
+    // The tab missed the clear, and reconnecting finds no new messages.
+    apiMocks.getSession.mockResolvedValueOnce(reply(null));
+    await act(async () => result.current.fetchNewMessages());
+    expect(title()).toBeUndefined();
+
+    // A reply read before a rename settles after it.
+    for (const messageId of [null, "msg-2"]) {
+      const renamed = `Renamed ${messageId}`;
+      apiMocks.getSession.mockImplementationOnce(async () => {
+        result.current.updateSession(
+          (prev) => prev && { ...prev, customTitle: renamed },
+        );
+        return reply(messageId);
+      });
+      await act(async () => result.current.fetchNewMessages());
+      expect(title()).toBe(renamed);
+    }
+  });
+
   it("takes a rewind's regrouping from the server's tail projection in place", async () => {
     const row = (uuid: string, type: "user" | "assistant", extra = {}) => ({
       uuid,

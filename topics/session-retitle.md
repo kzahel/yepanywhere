@@ -102,6 +102,8 @@ never a blank one:
 - A tab that missed the live clear drops the old custom title at its next
   session-list or Inbox read. Those rows, and the session metadata read, carry
   every stored custom title, so a row without one reports a clear.
+- An open session does the same at its next transcript catch-up, even when
+  nothing was added, because session detail carries every stored custom title.
 - `session-created` never carries a custom title; its omission changes nothing.
 - The newer observation wins. A read requested before a clear cannot restore
   the title when it settles late, and an older clear cannot undo a newer rename.

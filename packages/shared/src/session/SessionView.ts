@@ -280,5 +280,5 @@ export function getSessionDisplayTitle(
     | undefined,
 ): string {
   if (!session) return "Untitled";
-  return session.customTitle ?? session.title ?? "Untitled";
+  return session.customTitle || session.title || "Untitled";
 }
