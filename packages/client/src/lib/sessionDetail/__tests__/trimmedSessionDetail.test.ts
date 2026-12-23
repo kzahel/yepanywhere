@@ -324,6 +324,38 @@ describe("an OpenCode call whose saved copy is read after its live one", () => {
   });
 });
 
+describe("noticing trimmed rows", () => {
+  it("stays off for complete windows and starts with the first trimmed row", async () => {
+    const server = new TrimmingServer(TURN);
+    const session = open(server);
+    const { hydration } = session.detail;
+    const noticed = vi.fn();
+    hydration.subscribe(noticed);
+    session.detail.applyIncrementalRefresh(
+      await session.detail.loadFullDetail(WINDOW),
+      {},
+    );
+    session.detail.applyStreamMessage(prompt("next", 9));
+    expect(hydration.hasSeenTrimmedRows()).toBe(false);
+    expect(noticed).not.toHaveBeenCalled();
+
+    session.detail.applyFullTailReconciliation({
+      ...server.window(WINDOW),
+      messages: trimWindow([...TURN, toolCall("c", 8), toolResult("c", 9)]),
+    });
+    expect(hydration.hasSeenTrimmedRows()).toBe(true);
+    expect(noticed).toHaveBeenCalled();
+  });
+
+  it("knows a cached window from its first render", async () => {
+    const session = open(new TrimmingServer(TURN));
+    await session.load();
+    const { entryKey, runtime } = session.detail;
+    const reopened = createSessionDetailCoordinator({ entryKey, runtime });
+    expect(reopened.hydration.hasSeenTrimmedRows()).toBe(true);
+  });
+});
+
 describe("hydration", () => {
   it("fills only the named group, in place, sharing concurrent requests", async () => {
     const server = new TrimmingServer(TURN);

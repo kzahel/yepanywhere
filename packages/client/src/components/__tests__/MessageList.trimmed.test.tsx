@@ -3,7 +3,13 @@
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import { act, fireEvent, render } from "@testing-library/react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SchemaValidationProvider } from "../../contexts/SchemaValidationContext";
 import { ToastProvider } from "../../contexts/ToastContext";
@@ -106,6 +112,20 @@ const blocksOf = (message: Message): ContentBlock[] => {
   return Array.isArray(content) ? (content as ContentBlock[]) : [];
 };
 
+const turns = (count: number): Message[] =>
+  Array.from({ length: count }, (_, index) => [
+    prompt(`ask ${index}`, index * 10),
+    toolCall(`t${index}`, index * 10 + 1),
+    toolResult(`t${index}`, index * 10 + 2),
+    assistantMessage(
+      `answer-${index}`,
+      `Answer ${index}.`,
+      new Date(
+        Date.parse("2026-12-23T10:00:03.000Z") + index * 10_000,
+      ).toISOString(),
+    ),
+  ]).flat();
+
 const transcript = [
   prompt("ask", 0),
   thinking("old-thought", 1),
@@ -119,11 +139,17 @@ const transcript = [
   assistantMessage("answer", "All done.", "2026-12-23T10:00:09.000Z"),
 ];
 
-function renderTrimmed(rows: Message[] = transcript) {
+type ListProps = Omit<ComponentProps<typeof MessageList>, "messages">;
+
+function renderTrimmed(
+  rows: Message[] = transcript,
+  initialProps: ListProps = {},
+) {
   const server = new TrimmingServer(rows);
   let append!: (message: Message) => void;
   function Harness() {
     const [messages, setMessages] = useState(() => trimWindow(rows));
+    const [props] = useState(initialProps);
     const latest = useRef({ messages }).current;
     latest.messages = messages;
     append = (message) => setMessages((current) => [...current, message]);
@@ -149,9 +175,14 @@ function renderTrimmed(rows: Message[] = transcript) {
         }),
       [latest],
     );
+    if (messages.some(isBodyTrimmed)) hydration.noteTrimmedRows();
     return (
       <Providers>
-        <MessageList messages={messages} messageHydration={hydration} />
+        <MessageList
+          {...props}
+          messages={messages}
+          messageHydration={hydration}
+        />
       </Providers>
     );
   }
@@ -433,6 +464,76 @@ describe("MessageList with trimmed messages", () => {
     await view.settle();
     expect(view.status()?.textContent).toBe("conversationBodyLoading");
     expect(document.activeElement).toBe(view.pill());
+  });
+
+  it("requests turns only as the first render reaches them", async () => {
+    vi.useFakeTimers();
+    try {
+      setConversationViewPreference(false);
+      const view = renderTrimmed(turns(160), {
+        progressiveRenderEnabled: true,
+        progressiveRenderKey: "session",
+      });
+      await view.settle();
+      expect(view.requested()).toHaveLength(1);
+      expect(view.requested()[0]).toContain("t159-use");
+      expect(view.requested()[0]).not.toContain("t0-use");
+
+      for (let step = 0; step < 20; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+        await view.answer(step);
+      }
+      expect(view.requested().flat()).toContain("t0-use");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never looks through a complete transcript for trimmed rows", async () => {
+    setConversationViewPreference(true);
+    let reads = 0;
+    const rows = turns(60).map((row) =>
+      Object.defineProperty({ ...row }, "_bodyTrimmed", {
+        enumerable: false,
+        get() {
+          reads += 1;
+          return undefined;
+        },
+      }),
+    );
+    const hydration = new MessageHydration({
+      window: () => new AbortController().signal,
+      pendingFullReload: () => undefined,
+      readMessages: () => rows,
+      mayRequest: () => true,
+      request: vi.fn(),
+      apply: vi.fn(),
+      reloadInFull: vi.fn(),
+    });
+    const list = (streamed: string) => (
+      <Providers>
+        <MessageList
+          messages={[
+            ...rows,
+            prompt("live", 900),
+            assistantMessage("stream", streamed, "2026-12-23T10:20:00.000Z"),
+          ]}
+          messageHydration={hydration}
+          isStreaming
+        />
+      </Providers>
+    );
+    const view = render(list("One"));
+    await act(async () => {});
+    reads = 0;
+    for (const text of ["One two", "One two three", "One two three four"]) {
+      view.rerender(list(text));
+      await act(async () => {});
+    }
+    expect(view.container.textContent).toContain("One two three four");
+    expect(reads).toBe(0);
   });
 
   it("adds nothing for complete messages", async () => {

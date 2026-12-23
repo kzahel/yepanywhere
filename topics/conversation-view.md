@@ -387,8 +387,8 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   route or message leads to a reload.
 - **Showing bodies completes them.** Turning Conversation View off, or Workflow
   tags on, hydrates every loaded message and anything a trimmed request already
-  in flight still brings. Turning the developer flag off only stops new trimmed
-  requests.
+  in flight still brings, whatever is revealed or parked. Turning the developer
+  flag off only stops new trimmed requests.
 - **Broken windows are replaced.** If a loaded message no longer exists, or the
   server cannot hydrate, the client reloads the window complete, once, without
   unmounting the view. Requests that need the same recovery wait for that reload
@@ -414,11 +414,16 @@ loaded window keeps and drops subagent transcripts as it does for full rows.
 
 ### Rows without their body
 
-Every trimmed row on screen gets its body requested. That one rule covers
-expanding a turn, rows that load older or a reload adds to an expanded turn,
-search opening one, and turning Conversation View off. A collapsed turn requests
-nothing, a turn without trimmed rows sends no request, and collapsing and
-expanding a loaded turn is instant. A parked session requests nothing.
+A revealed turn gets its trimmed bodies requested as a whole, including the
+groups inside it that are still collapsed. A turn is revealed when the timeline
+shows its rows: expanded in Conversation View, or in the full view. That one
+rule covers expanding a turn, rows that load older or a reload adds to an
+expanded turn, search opening one, and turning Conversation View off. Turns that
+search filters out, or that progressive rendering has not reached yet, are not
+revealed. Neither is a collapsed turn, nor anything in a parked session. A turn
+without trimmed rows sends no request, and collapsing and expanding a loaded
+turn is instant. A session that never loaded a trimmed row is never searched for
+one.
 
 - **An absent body never looks complete or empty.** Until it arrives, a tool
   call shows its name, its ordinary one-line summary and **Loading…**; a

@@ -47,8 +47,22 @@ export class MessageHydration {
   private readonly inFlight = new Map<string, Promise<BatchOutcome>>();
   private readonly failed = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private trimmedRowsSeen = false;
 
   constructor(private readonly owner: MessageHydrationOwner) {}
+
+  /**
+   * Whether this view ever held a trimmed row. While it has not, nothing needs
+   * to look for any, however long the transcript is.
+   */
+  hasSeenTrimmedRows = (): boolean => this.trimmedRowsSeen;
+
+  /** The loading layer put trimmed rows into the window. */
+  noteTrimmedRows(): void {
+    if (this.trimmedRowsSeen) return;
+    this.trimmedRowsSeen = true;
+    this.notify();
+  }
 
   /**
    * Fetch the bodies of those named messages that are loaded without one.
@@ -123,12 +137,12 @@ export class MessageHydration {
     return status;
   }
 
-  subscribe(listener: () => void): () => void {
+  subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
-  }
+  };
 
   /** Forget progress on a window whose life has just ended. */
   reset(): void {
