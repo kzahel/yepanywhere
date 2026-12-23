@@ -280,12 +280,12 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     const live = [toolCall("a"), toolResult("a")];
     act(() => {
-      live.forEach(({ timestamp: _none, ...row }, index) =>
+      live.forEach(({ timestamp: _none, ...row }, index) => {
         result.current.handleStreamMessageEvent({
           ...row,
           uuid: `made-up-${index}`,
-        }),
-      );
+        });
+      });
     });
     server.transcript = TURN.slice(0, 3);
     await act(() => result.current.fetchNewMessages());
