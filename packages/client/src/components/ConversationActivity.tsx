@@ -9,6 +9,11 @@ import {
 } from "react";
 import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useI18n } from "../i18n";
+import { absentBodyIds } from "../lib/sessionDetail/trimmedRows";
+import {
+  AbsentBodiesFailure,
+  AbsentBodiesLoading,
+} from "./blocks/AbsentBodyRow";
 import { ButtonBase, IconButton } from "./ui/Button";
 import type {
   ConversationRecentActivity,
@@ -735,6 +740,8 @@ export function ConversationActivitySummary({
           </ul>
         ) : null}
       </div>
+      <AbsentBodiesLoading messageIds={absentBodyIds(item)} withSpinner />
+      <AbsentBodiesFailure messageIds={absentBodyIds(item)} />
       {showThinkingPreviews
         ? item.thinkingPreviews?.map((preview) => (
             <ConversationThinkingPreview

@@ -596,6 +596,7 @@ function SessionPageContent({
     loadingOlder,
     olderLoadContinuationRequired,
     loadOlderMessages,
+    messageHydration,
     readOlderSearchPage,
     initialScrollSnapshot,
     updateRouteScrollSnapshot,
@@ -3142,6 +3143,7 @@ function SessionPageContent({
                           transcriptDisplayObjects={
                             session?.transcriptDisplayObjects
                           }
+                          messageHydration={messageHydration}
                           provider={effectiveProvider}
                           isProcessing={
                             sessionActivityUi.showProcessingIndicator

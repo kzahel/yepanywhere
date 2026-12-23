@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetDeveloperModeForTest,
   getRelayDebugEnabled,
+  getTrimmedConversationLoadingEnabled,
 } from "../../../hooks/useDeveloperMode";
 import { MultiHostWorkspaceControllerContext } from "../../../contexts/MultiHostWorkspaceControllerContext";
 import en from "../../../i18n/en.json";
@@ -74,6 +75,11 @@ vi.mock("../../../hooks/useSchemaValidation", () => ({
     settings: { enabled: false },
     setEnabled: vi.fn(),
   }),
+}));
+
+let version: { capabilities: string[] } | null = null;
+vi.mock("../../../hooks/useVersion", () => ({
+  useVersion: () => ({ version }),
 }));
 
 vi.mock("../../../hooks/useServerSettings", () => ({
@@ -159,6 +165,7 @@ describe("DevelopmentSettings", () => {
     isManualReloadMode = true;
     reloadBlocked = false;
     manualRestartNotice = undefined;
+    version = null;
     reloadBackend.mockClear();
     interruptibleSessionCount = 0;
     queuedSessionMessageCount = 0;
@@ -312,6 +319,32 @@ describe("DevelopmentSettings", () => {
     );
 
     expect(screen.getByLabelText("Restore mode")).toBeTruthy();
+  });
+
+  it("offers trimmed loading, off by default, and says when the server lacks it", () => {
+    const { rerender } = renderSettings();
+    const name = "Trimmed conversation loading";
+    const row = () =>
+      screen.getByRole("switch", { name }).closest("[data-settings-item]")!;
+    const unsupported = "This server does not support it";
+    expect(getTrimmedConversationLoadingEnabled()).toBe(false);
+    // Nothing is known about the server until it answers.
+    expect(row().textContent).not.toContain(unsupported);
+    fireEvent.click(screen.getByRole("switch", { name }));
+    expect(getTrimmedConversationLoadingEnabled()).toBe(true);
+
+    for (const [capabilities, supported] of [
+      [[], false],
+      [["condensed-session-detail"], true],
+    ] as const) {
+      version = { capabilities: [...capabilities] };
+      rerender(
+        <MemoryRouter>
+          <DevelopmentSettings />
+        </MemoryRouter>,
+      );
+      expect(row().textContent?.includes(unsupported)).toBe(!supported);
+    }
   });
 
   it("toggles relay debug logging from development settings", () => {

@@ -36,6 +36,8 @@ import {
 } from "./BangCommandDisplayObject";
 import { ForkSummaryDisplayObject } from "./ForkSummaryDisplayObject";
 import { GoalNotice } from "./GoalNotice";
+import { absentBodyIds } from "../lib/sessionDetail/trimmedRows";
+import { AbsentBodyRow } from "./blocks/AbsentBodyRow";
 import { SessionSetupBlock } from "./blocks/SessionSetupBlock";
 import { TaskNotificationBlock } from "./blocks/TaskNotificationBlock";
 import { TextBlock } from "./blocks/TextBlock";
@@ -600,6 +602,12 @@ export const RenderItemComponent = memo(function RenderItemComponent({
   );
 
   const renderContent = () => {
+    if (
+      (item.type === "tool_call" || item.type === "thinking") &&
+      absentBodyIds(item).length > 0
+    ) {
+      return <AbsentBodyRow item={item} />;
+    }
     switch (item.type) {
       case "text":
         return (

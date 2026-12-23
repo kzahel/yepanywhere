@@ -1,6 +1,7 @@
 import rowsStyles from "./SettingsRows.module.css";
 import developmentStyles from "./DevelopmentSettings.module.css";
 import aboutStyles from "./AboutSettings.module.css";
+import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useSchemaValidationContext } from "../../contexts/SchemaValidationContext";
 import { useOptionalMultiHostWorkspaceController } from "../../contexts/MultiHostWorkspaceControllerContext";
@@ -19,6 +20,7 @@ import { DevManualRestartText } from "../../components/DevManualRestartText";
 import { useReloadNotifications } from "../../hooks/useReloadNotifications";
 import { useSchemaValidation } from "../../hooks/useSchemaValidation";
 import { useServerSettings } from "../../hooks/useServerSettings";
+import { useVersion } from "../../hooks/useVersion";
 import { useSessionPerformanceSettings } from "../../hooks/useSessionPerformanceSettings";
 import { useI18n } from "../../i18n";
 import { relayEndpoints } from "../../lib/connection/relayEndpoints";
@@ -104,7 +106,19 @@ export function DevelopmentSettings() {
     setRetainRejectedSrpSessions,
     remoteLogCollectionEnabled,
     setRemoteLogCollectionEnabled,
+    trimmedConversationLoadingEnabled,
+    setTrimmedConversationLoadingEnabled,
   } = useDeveloperMode();
+  const { version } = useVersion();
+  const trimmedLoadingUnsupported =
+    version !== null &&
+    !serverHasCapability(version, SERVER_CAPABILITIES.condensedSessionDetail);
+  const trimmedLoadingDescription = [
+    t("developmentTrimmedLoadingDescription"),
+    ...(trimmedLoadingUnsupported
+      ? [t("developmentTrimmedLoadingUnsupported")]
+      : []),
+  ].join(" ");
   const { sessionScrollBehaviorMode, setSessionScrollBehaviorMode } =
     useSessionPerformanceSettings();
   const { ignoredTools, clearIgnoredTools } = useSchemaValidationContext();
@@ -119,6 +133,7 @@ export function DevelopmentSettings() {
             relayDebugEnabled,
             retainRejectedSrpSessions,
             remoteLogCollectionEnabled,
+            trimmedConversationLoadingEnabled,
             multiHostWorkspaceEnabled,
             sessionScrollBehaviorMode,
             serviceWorkerEnabled: serverSettings.serviceWorkerEnabled ?? true,
@@ -129,6 +144,7 @@ export function DevelopmentSettings() {
       relayDebugEnabled,
       retainRejectedSrpSessions,
       remoteLogCollectionEnabled,
+      trimmedConversationLoadingEnabled,
       multiHostWorkspaceEnabled,
       serverSettings,
       sessionScrollBehaviorMode,
@@ -140,6 +156,9 @@ export function DevelopmentSettings() {
       setRelayDebugEnabled(snapshot.relayDebugEnabled);
       setRetainRejectedSrpSessions(snapshot.retainRejectedSrpSessions);
       setRemoteLogCollectionEnabled(snapshot.remoteLogCollectionEnabled);
+      setTrimmedConversationLoadingEnabled(
+        snapshot.trimmedConversationLoadingEnabled,
+      );
       if (multiHostWorkspaceAvailable) {
         setMultiHostWorkspaceEnabled(snapshot.multiHostWorkspaceEnabled);
       }
@@ -154,6 +173,7 @@ export function DevelopmentSettings() {
       setRelayDebugEnabled,
       setRetainRejectedSrpSessions,
       setRemoteLogCollectionEnabled,
+      setTrimmedConversationLoadingEnabled,
       multiHostWorkspaceAvailable,
       setSessionScrollBehaviorMode,
       updateServerSetting,
@@ -272,6 +292,22 @@ export function DevelopmentSettings() {
             checked={remoteLogCollectionEnabled}
             onCheckedChange={(checked) =>
               setRemoteLogCollectionEnabled(checked)
+            }
+          />
+        </SettingsItem>
+        <SettingsItem
+          label={t("developmentTrimmedLoadingTitle")}
+          description={trimmedLoadingDescription}
+          doc={{
+            path: "topics/conversation-view.md#trimmed-loading-experimental",
+            label: "trimmed conversation loading",
+          }}
+        >
+          <Switch
+            aria-label={t("developmentTrimmedLoadingTitle")}
+            checked={trimmedConversationLoadingEnabled}
+            onCheckedChange={(checked) =>
+              setTrimmedConversationLoadingEnabled(checked)
             }
           />
         </SettingsItem>

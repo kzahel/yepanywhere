@@ -68,6 +68,7 @@ import { useI18n } from "../i18n";
 import { MessageFollowButton } from "./MessageFollowButton";
 import { createRememberedDisclosureStateRegistry } from "../contexts/RememberedDisclosureStateContext";
 import { SessionMediaGalleryProvider } from "../contexts/SessionMediaGalleryContext";
+import { TrimmedRowsProvider } from "../contexts/TrimmedRowsContext";
 import { QuoteReplyProvider } from "../contexts/QuoteReplyContext";
 import type {
   ComposerDraftSignal,
@@ -119,10 +120,12 @@ import {
 } from "../lib/sessionViewerController";
 import {
   findFallbackRenderAnchorRow,
+  findReadingAnchor,
   findRenderRow,
   getFirstVisibleRenderAnchor,
   restoreScrollToAnchorRow,
 } from "../lib/scrollAnchors";
+import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
 import {
   buildComposerTailDisplayRows,
   type ComposerTailLanePosition,
@@ -605,6 +608,8 @@ function getDeferredMessageStatus({
 interface Props {
   messages: Message[];
   transcriptDisplayObjects?: readonly TranscriptDisplayObject[];
+  /** Fetches the bodies that trimmed loading left out of `messages`. */
+  messageHydration?: MessageHydration;
   provider?: string;
   isStreaming?: boolean;
   isProcessing?: boolean;
@@ -1085,6 +1090,7 @@ function QueuedMessageActions({
 export const MessageList = memo(function MessageList({
   messages,
   transcriptDisplayObjects = EMPTY_TRANSCRIPT_DISPLAY_OBJECTS,
+  messageHydration,
   provider,
   isStreaming = false,
   isProcessing = false,
@@ -2872,6 +2878,38 @@ export const MessageList = memo(function MessageList({
     [scrollToBottom],
   );
 
+  // Late bodies must not move what is being read. Following the tail and a
+  // pending restore already decide the position. A held disclosure does too,
+  // but has to apply in the commit: rows that shrink can leave the browser
+  // clamped to the bottom, which would read as the reader returning to follow.
+  const captureReadingPosition = useCallback(() => {
+    const messageList = containerRef.current;
+    const scrollContainer = messageList?.parentElement;
+    if (
+      !messageList ||
+      !scrollContainer ||
+      shouldAutoScrollRef.current ||
+      pendingInitialScrollRestoreRef.current ||
+      heightChangeRestoreFramesRef.current.size > 0
+    ) {
+      return null;
+    }
+    if (disclosureHeightChangeRestoreRef.current)
+      return disclosureHeightChangeRestoreRef.current;
+    const anchor = findReadingAnchor(messageList, scrollContainer);
+    if (!anchor) return null;
+    return () => {
+      const row = findRenderRow(messageList, anchor.id);
+      if (!row) return;
+      isProgrammaticScrollRef.current = true;
+      restoreScrollToAnchorRow(scrollContainer, row, anchor.topOffset);
+      lastHeightRef.current = scrollContainer.scrollHeight;
+      requestAnimationFrame(() => {
+        isProgrammaticScrollRef.current = false;
+      });
+    };
+  }, []);
+
   useEffect(
     () =>
       subscribeConversationViewPreference(() => {
@@ -4474,7 +4512,7 @@ export const MessageList = memo(function MessageList({
         onClick={handleFollowClick}
       />
     ) : null;
-  return createElement(
+  const transcript = createElement(
     SessionMediaGalleryProvider,
     {
       registry: rememberedDisclosureStateRegistry,
@@ -5269,5 +5307,15 @@ export const MessageList = memo(function MessageList({
         </div>
       </QuoteReplyProvider>
     </SessionRewindProvider>,
+  );
+  return (
+    <TrimmedRowsProvider
+      items={displayRenderItems}
+      hydration={messageHydration}
+      paused={inert}
+      captureReadingPosition={captureReadingPosition}
+    >
+      {transcript}
+    </TrimmedRowsProvider>
   );
 });

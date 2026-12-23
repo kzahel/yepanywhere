@@ -1,7 +1,7 @@
 # Tactical Plan 199: Trimmed session detail for Conversation View
 
 **Date:** 2026-11-28, revised 2026-12-23
-**Status:** In progress behind a default-off developer flag; steps 1 and 2 done
+**Status:** In progress behind a default-off developer flag; steps 1 to 4 done
 **Research:** [Research 199](../research/199-condensed-session-detail-feed.md)
 **Contracts:** [Conversation View](../../topics/conversation-view.md),
 [Server capabilities](../../topics/server-capabilities.md),
@@ -268,6 +268,29 @@ Focused browser tests cover expansion, retry, view switching, scroll anchoring,
 sequential typing during hydration, and desktop and phone captures. Hydration
 after the view toggle already happens in the loading layer; this step shows its
 progress and offers retry.
+
+**Done 2026-12-23.** The behavior is specified in
+[Conversation View](../../topics/conversation-view.md#rows-without-their-body).
+Points that differ from, or add to, the plan above:
+
+- **Requests follow what is displayed**, not the expand action. Load older, a
+  reload and search can all put trimmed rows into a turn that is already open.
+- **Each row says that its body is missing**, besides the summary. The full view
+  has no summary, and an expanded turn is often taller than the screen.
+- **Keyboard focus** is restored to a summary that expanding replaces, but only
+  in sessions that loaded trimmed rows, to keep the default behavior unchanged.
+  The general defect is recorded in
+  [a gap](../../gaps/conversation-activity-toggle-drops-focus.md).
+- **`tweetnacl` has its own client chunk.** The digest that pairs shortened Codex
+  calls had pulled it into the entry chunk, whose size limit then failed the
+  build. It is still fetched at startup, 34 kB minified; step 5 should decide
+  whether a small SHA-512 is worth having.
+
+Typing while the bodies of a whole window arrived, with new messages coming in,
+kept every character. On a 14-core Mac most keys took 5 to 20 ms, as they do
+with complete messages. The one key that coincided with the bodies rendering
+took 25 to 69 ms in four runs with 1,660 loaded messages, and 85 to 97 ms in
+four with 540, against the 100 ms target.
 
 ### 5 - Isolated acceptance and measurement
 
