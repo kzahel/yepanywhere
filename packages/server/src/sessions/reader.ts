@@ -46,6 +46,7 @@ import {
   getMessageContent,
   isConversationEntry,
 } from "@yep-anywhere/shared";
+import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
@@ -932,7 +933,7 @@ export class ClaudeSessionReader implements ISessionReader {
   /**
    * Convert a raw JSONL message to our Message format.
    *
-   * We pass through all fields from JSONL without stripping.
+   * We pass through all JSONL fields except the ones YA's own trimming owns.
    * This preserves debugging info, DAG structure, and metadata.
    * The only transformation is:
    * - Normalize content blocks (pass through all fields)
@@ -988,7 +989,7 @@ export class ClaudeSessionReader implements ISessionReader {
       }
     }
 
-    return message;
+    return withoutTrimFacts(message);
   }
 }
 

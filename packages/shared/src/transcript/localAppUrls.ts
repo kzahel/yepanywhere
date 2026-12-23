@@ -13,7 +13,9 @@ export function localAppUrls(content: ContentBlock["content"]): string[] {
   if (typeof content !== "string" || !content.includes("://")) return [];
   const urls: string[] = [];
   for (const match of content.matchAll(/https?:\/\/[^\s<>"'`\\]+/gi)) {
-    const raw = match[0].replace(/[),.;]+$/, "");
+    let end = match[0].length;
+    while ("),.;".includes(match[0].charAt(end - 1))) end -= 1;
+    const raw = match[0].slice(0, end);
     if (/\$\{|\$%7b/i.test(raw)) continue;
     try {
       const url = new URL(raw);

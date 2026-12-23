@@ -3,8 +3,7 @@ import {
   getLatestMessageTimestampMs,
 } from "../messageAge";
 import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
-import { getPathBasename } from "../text";
-import { commandActivityTokens } from "@yep-anywhere/shared/transcript/commandActivity";
+import { compactCommandActivityPreview } from "@yep-anywhere/shared/transcript/commandActivity";
 import {
   conversationViewSurfaceReason,
   isConversationViewActivity,
@@ -99,28 +98,6 @@ export function getConversationViewActivityCount(item: RenderItem): number {
     return 1;
   }
   return Math.max(1, item.displayActions?.length ?? 0);
-}
-
-function compactPathToken(token: string): string {
-  const quote =
-    (token.startsWith('"') && token.endsWith('"')) ||
-    (token.startsWith("'") && token.endsWith("'"))
-      ? token[0]
-      : "";
-  const unquoted = quote ? token.slice(1, -1) : token;
-  if (
-    !unquoted.startsWith("/") &&
-    !unquoted.startsWith("./") &&
-    !unquoted.startsWith("../")
-  ) {
-    return token;
-  }
-  const basename = getPathBasename(unquoted);
-  return quote ? `${quote}${basename}${quote}` : basename;
-}
-
-export function compactCommandActivityPreview(command: string): string {
-  return commandActivityTokens(command).map(compactPathToken).join(" ");
 }
 
 function getToolActivityPreview(

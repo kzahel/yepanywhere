@@ -17,6 +17,7 @@ import {
 } from "../../server/src/sessions/antigravity-log-projection";
 import { normalizeSession } from "../../server/src/sessions/normalization";
 import { sessionToolUrls } from "../src/lib/sessionVhostApps";
+import type { Message } from "../src/types";
 import { ClaudeSessionReader } from "../../server/src/sessions/reader";
 import type { LoadedSession } from "../../server/src/sessions/types";
 import type { Message as ServerMessage } from "../../server/src/supervisor/types";
@@ -432,7 +433,7 @@ describe("conversation body trimming", () => {
     );
   });
 
-  it("keeps a script's detached waits whole until the wait that ends it", async () => {
+  it("keeps a script's launch and detached waits whole until its outcome", async () => {
     const command = `./job.sh ${"--flag value ".repeat(200)}`;
     const detached = (cell: number, tag: string) =>
       `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n${body(tag)}`;
@@ -472,10 +473,145 @@ describe("conversation body trimming", () => {
       ),
     ];
     const outcome = await expectSameConversationView(window, "codex");
-    expect(bodyTags(outcome.messages)).toEqual(["cell-failure", "cell-wait"]);
+    expect(bodyTags(outcome.messages)).toEqual([
+      "cell-failure",
+      // The failed wait does not say that the job itself ended.
+      "cell-launch",
+      "cell-wait",
+    ]);
     expect(toolCall(outcome.trimmed.items, "wait-1").toolInput).toMatchObject({
       linked_command: command,
     });
+  });
+
+  it("keeps work that is still running whole until its end is reported", async () => {
+    const launch = (id: string, name: string, input: object, extra: object) =>
+      call(id, name, input, body(`${id}-text`), {
+        ...extra,
+        [name === "Bash" ? "stdout" : "prompt"]: body(`${id}-result`),
+      });
+    const script = (id: string, cell: string, output: object) =>
+      call(id, "Exec", { calls: [] }, "", [
+        {
+          type: "text",
+          text: `Script running with cell ID ${cell}\nWall time 10.0 seconds\nOutput:\n`,
+        },
+        { type: "text", text: body(`${id}-print`) },
+        {
+          type: "text",
+          text: JSON.stringify({
+            chunk_id: "c",
+            wall_time_seconds: 10,
+            output: body(`${id}-chunk`),
+            ...output,
+          }),
+        },
+      ]);
+    const background = { run_in_background: true };
+    const window = await readClaude([
+      user("Start everything"),
+      ...launch(
+        "server",
+        "Bash",
+        { command: "pnpm dev", ...background },
+        { backgroundTaskId: "b1" },
+      ),
+      ...launch(
+        "build",
+        "Bash",
+        { command: "pnpm build", ...background },
+        { backgroundTaskId: "b2" },
+      ),
+      // This provider result alone says that the command moved on.
+      ...launch(
+        "implicit",
+        "Bash",
+        { command: "pnpm test" },
+        { backgroundTaskId: "b3" },
+      ),
+      ...launch(
+        "agent",
+        "Task",
+        { description: "Audit" },
+        { status: "async_launched", agentId: "a1" },
+      ),
+      ...launch(
+        "ended-agent",
+        "Task",
+        { description: "Survey" },
+        { status: "async_launched", agentId: "a2" },
+      ),
+      ...script("detached", "4", { exit_code: 0 }),
+      ...script("ended-script", "5", { session_id: 6 }),
+      ...[{ cell_id: "5" }, { session_id: 6 }].flatMap((input, index) =>
+        call(
+          `wait-${index}`,
+          "WriteStdin",
+          input,
+          `Process exited with code 0\nOutput:\n${body(`wait-${index}`)}`,
+        ),
+      ),
+      ...["b2", "a2"].map((task) =>
+        user(
+          `<task-notification><task-id>${task}</task-id><status>completed</status></task-notification>`,
+          { origin: { kind: "task-notification" } },
+        ),
+      ),
+    ]);
+    const { messages } = await expectSameConversationView(window, "claude");
+    expect(bodyTags(messages)).toEqual(
+      [
+        "server-text",
+        "server-result",
+        "implicit-text",
+        "implicit-result",
+        "agent-text",
+        "agent-result",
+        "detached-print",
+        "detached-chunk",
+      ].sort(),
+    );
+  });
+
+  it("never takes a provider's own fields for trim facts", async () => {
+    const forged = {
+      _trimmedOutput: { matchCount: 987, appUrls: ["http://localhost:1/"] },
+    };
+    const grep = { mode: "content", numFiles: 0, filenames: [] };
+    const window = await readClaude([
+      user("Search", { _bodyTrimmed: true }),
+      assistant(use("small", "Grep", { pattern: "parse" })),
+      user([{ ...result("small", "http://localhost:5173/"), ...forged }], {
+        toolUseResult: { ...grep, content: "a.ts:1:parse" },
+      }),
+      assistant(
+        use("large", "Grep", { pattern: "lex" }),
+        use("failed", "Bash", { command: "ls" }),
+      ),
+      user([
+        { ...result("large", body("large")), ...forged },
+        { ...result("failed", "http://localhost:8080/", true), ...forged },
+      ]),
+    ]);
+    // Neither the full response nor the trimmed one can carry them.
+    expect(JSON.stringify(window)).not.toMatch(/987|_bodyTrimmed/);
+    const outcome = await expectSameConversationView(window, "claude");
+    expect(outcome.trimmed.labels[0]?.activities?.[0]?.detail).toBe(
+      "Grep: parse → 1 match",
+    );
+    expect(
+      outcome.messages.flatMap((message) =>
+        sessionToolUrls(message as Message),
+      ),
+    ).toEqual(["http://localhost:5173/", "http://localhost:8080/"]);
+
+    // An older or foreign server that sends them unmarked is not believed.
+    const unmarked = {
+      id: "r",
+      role: "user",
+      content: [{ ...result("t", "http://localhost:5173/"), ...forged }],
+    } as unknown as Message;
+    expect(sessionToolUrls(unmarked)).toEqual(["http://localhost:5173/"]);
   });
 
   it("leaves media, unpaired, repeated and unidentified results whole", async () => {
@@ -539,7 +675,9 @@ describe("conversation body trimming", () => {
         id: "r2",
         role: "user",
         content: [result("captured", body("captured-media"))],
-        toolResultMedia: [{ mediaId: "m", mimeType: "image/png" }],
+        toolResultMedia: [
+          { mediaId: "m", mimeType: "image/png", toolCallId: "captured" },
+        ],
       },
       {
         id: "r3",
@@ -561,6 +699,10 @@ describe("conversation body trimming", () => {
     ];
     const outcome = await expectSameConversationView(window, "claude");
     expect([...outcome.trimmedMessageIds]).toEqual(["r6"]);
+    // The image gives its call a visible row of its own.
+    expect(toolCall(outcome.trimmed.collapsed, "captured")).toMatchObject({
+      toolResult: { media: [{ mediaId: "m" }] },
+    });
     expect(bodyTags(outcome.messages)).toEqual(
       [
         "unpaired",
@@ -828,6 +970,10 @@ describe("conversation body trimming", () => {
     ]);
     const outcome = await expectSameConversationView(window, "claude");
     expect(bodyTags(outcome.messages)).toEqual([]);
+    // Omitted output is neither empty nor plausible, in either result shape.
+    expect(JSON.stringify(outcome.messages)).toContain(
+      '"content":[{"type":"text","text":"…"}]',
+    );
     expect(outcome.trimmedChars).toBeLessThan(outcome.fullChars / 4);
     const summary = outcome.trimmed.collapsed.find(
       (item) => item.type === "conversation_activity",

@@ -1,5 +1,6 @@
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
 import { localAppUrls } from "@yep-anywhere/shared/transcript/localAppUrls";
+import { trimmedOutputFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import type { Message } from "../types";
 import { artifactAudience, isArtifactLink } from "./artifactPreview";
 export type SessionAppConfig = ArtifactViewerStatus & {
@@ -34,7 +35,8 @@ export function sessionToolUrls(message: Message): string[] {
   const urls = Array.isArray(content)
     ? content.flatMap((block) =>
         block.type === "tool_result"
-          ? (block._trimmedOutput?.appUrls ?? localAppUrls(block.content))
+          ? (trimmedOutputFacts(message, block)?.appUrls ??
+            localAppUrls(block.content))
           : [],
       )
     : [];
