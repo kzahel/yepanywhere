@@ -446,6 +446,7 @@ heartbeat behavior.
 | 5.4 | Deferred | `Supervisor.ts` recap/compaction helpers | Extract pure compaction threshold, heartbeat candidate, and recap helper functions opportunistically. | Do not alter worker pool, preemption, liveness, or heartbeat scheduling. |
 | 5.4a | Done 2026-11-21 | Supervisor launch model validation | Move Claude Gateway catalog validation to `providerLaunchModel.ts`. | Retains the new-session-only gateway check; no routing change in the move. |
 | 5.4b | Done 2026-12-16 | Worker launch dispatch | Move cold worker admission and queue dispatch into `session-worker-launches.ts`. | Supervisor supplies the existing worker-pool, activation, and launch dependencies. |
+| 5.4c | Done 2026-12-23 | Compaction threshold helpers | Move the pure threshold, native limit and launch override helpers to `compact-threshold.ts`. | Pure functions; `compactThreshold.test.ts` covers them unchanged. |
 
 ## Phase 6: Tests And Fixtures Organization
 

@@ -3,7 +3,7 @@ import {
   crossesCompactThreshold,
   resolveNativeCompactTokenLimit,
   shouldYaOrchestrateCompactThreshold,
-} from "../../src/supervisor/Supervisor.js";
+} from "../../src/supervisor/compact-threshold.js";
 
 describe("crossesCompactThreshold (task 029 per-model compact-early gate)", () => {
   const ONE_M = 1_000_000;
