@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -141,12 +141,13 @@ describe("session-scoped local files", () => {
     expect(sandboxed.status).not.toBe(200);
   });
 
-  it("resolves extensionless images for a limited user only in that scope", async () => {
+  it("looks up no file named in a limited user's local-file preview", async () => {
     const { scope, outside, projectPath } = await fixture();
     const doc = join(projectPath, "doc.md");
-    await writeFile(doc, "![a](../outside/photo) ![b](plot)\n");
+    await writeFile(doc, "![a](../outside/photo) ![b](plot) ![c](leak)\n");
     await writeFile(join(outside, "photo.png"), "png");
     await writeFile(join(projectPath, "plot.png"), "png");
+    await symlink(join(outside, "photo.png"), join(projectPath, "leak.png"));
     const preview = async (principal: Principal | undefined) => {
       const response = await app(scope, principal).request(
         `/api/sessions/plain/local-file?render=1&path=${encodeURIComponent(doc)}`,
@@ -157,9 +158,12 @@ describe("session-scoped local files", () => {
     const full = await preview(undefined);
     expect(full).toContain("photo.png");
     expect(full).toContain("plot.png");
+    expect(full).toContain("leak.png");
     const confined = await preview(limited);
     expect(confined).not.toContain("photo.png");
-    expect(confined).toContain("plot.png");
+    // It has no project index to tell a project file from a link out of it.
+    expect(confined).not.toContain("plot.png");
+    expect(confined).not.toContain("leak.png");
   });
 
   it("leaves an unsandboxed session's paths as they are", async () => {

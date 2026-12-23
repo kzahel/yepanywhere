@@ -23,7 +23,7 @@ import sanitizeHtml from "sanitize-html";
 import type { CitationRenderOptions } from "./citation-sources.js";
 import {
   type HostPathLookupOptions,
-  mayLookUpPath,
+  mayStatPaths,
 } from "./host-path-lookups.js";
 import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
@@ -567,6 +567,7 @@ function renderLocalFileLinkOpen(
 }
 
 function defaultProjectFileExists(absolutePath: string): boolean {
+  if (!mayStatPaths(activeRenderOptions)) return false;
   try {
     return statSync(absolutePath).isFile();
   } catch {
@@ -579,8 +580,8 @@ function defaultProjectFileExists(absolutePath: string): boolean {
  *
  * The trie answers from cache with no filesystem call, and `undefined` means it
  * proves nothing — which includes every path under a directory whose watch was
- * lost. That degrades to the `statSync` this resolver used before the trie
- * existed, so an unproven path re-asks rather than going unlinked.
+ * lost. That degrades to a `statSync`, so an unproven path re-asks rather than
+ * going unlinked, except for a reader who may not have paths `stat`ed.
  */
 function projectFileExists(
   options: ProjectFileLinkOptions,
@@ -591,6 +592,7 @@ function projectFileExists(
   if (known !== undefined) return known;
   if (options.pathDiscovery === "known-only") return false;
   options.onUnversionedLookup?.();
+  activeRenderOptions.onUnprovenFile?.(relativePath);
   return options.fileExists
     ? options.fileExists(absolutePath, relativePath)
     : defaultProjectFileExists(absolutePath);
@@ -599,10 +601,7 @@ function projectFileExists(
 function localMarkdownImageExists(absolutePath: string): boolean {
   const projectOptions = activeRenderOptions.projectFileLinks;
   if (!projectOptions) {
-    return (
-      mayLookUpPath(absolutePath, activeRenderOptions) &&
-      defaultProjectFileExists(absolutePath)
-    );
+    return defaultProjectFileExists(absolutePath);
   }
 
   const flavor = getProjectPathFlavor(projectOptions.projectPath);
@@ -613,7 +612,6 @@ function localMarkdownImageExists(absolutePath: string): boolean {
   );
   const normalizedPath = resolveProjectPath(absolutePath, "", flavor);
   if (!isPathInsideProject(normalizedPath, projectRoot, flavor)) {
-    if (!mayLookUpPath(normalizedPath, activeRenderOptions)) return false;
     projectOptions.onUnversionedLookup?.();
     return defaultProjectFileExists(normalizedPath);
   }
@@ -680,10 +678,10 @@ function resolveProjectFileCodeReference(
   }
 
   const cacheKey = `${options.projectId}\0${options.projectPath}\0${trimmed}`;
-  // The trie invalidates on a watch event; this module-level map never does. So
-  // it memoizes only the `statSync` oracle it was built for — layering it over
-  // the trie would let an answer outlive the fact behind it.
-  const memoize = !options.index;
+  // This module-level map never invalidates, so it memoizes only the `statSync`
+  // oracle: over the trie an answer would outlive the fact behind it, and a
+  // confined reader must not be handed that oracle's answers.
+  const memoize = !options.index && mayStatPaths(activeRenderOptions);
   if (memoize && projectFileCodeLinkCache.has(cacheKey)) {
     return projectFileCodeLinkCache.get(cacheKey) ?? null;
   }

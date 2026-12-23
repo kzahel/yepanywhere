@@ -1,5 +1,5 @@
 import { MARKDOWN_LIKE_FILE_EXTENSIONS } from "@yep-anywhere/shared";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -113,6 +113,34 @@ describe("buildGitDiffResult", () => {
       maxTotalLines: 20_000,
     });
     expect(result.previewSkipped?.totalChars).toBeGreaterThan(16_777_216);
+  });
+
+  it("looks up project files without following a link out of the project", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ya-diff-links-"));
+    try {
+      const projectPath = join(root, "project");
+      await mkdir(join(projectPath, "docs"), { recursive: true });
+      await writeFile(join(projectPath, "docs", "own.png"), "png");
+      await mkdir(join(root, "outside"));
+      await writeFile(join(root, "outside", "leak.png"), "png");
+      await symlink(
+        join(root, "outside"),
+        join(projectPath, "docs", "escape"),
+        "junction",
+      );
+
+      const { markdownHtml } = await buildGitDiffResult({
+        path: "docs/a.md",
+        oldContent: "",
+        newContent: "![](own) ![](escape/leak)\n",
+        markdownProject: { id: "project-1", path: projectPath },
+      });
+
+      expect(markdownHtml).toContain("own.png");
+      expect(markdownHtml).not.toContain("leak.png");
+    } finally {
+      await rm(root, { recursive: true });
+    }
   });
 
   it("resolves Quarto includes through the selected project", async () => {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
@@ -102,6 +102,40 @@ describe("tool commentary rendering", () => {
     expect(await render(SUPERUSER, images)).toContain("pic.png");
     expect(await render(limitedUser, images)).toBe(before);
     expect(before).toContain("own.png");
+  });
+
+  it("follows no symlink out of the project for a limited user", async () => {
+    const project = join(directory, "project");
+    await mkdir(project);
+    await writeFile(join(directory, "pic.png"), "png");
+    await symlink(directory, join(project, "escape"), "junction");
+    await symlink(join(directory, "pic.png"), join(project, "live.png"));
+    await symlink(join(directory, "gone.png"), join(project, "dead.png"));
+    const id = toUrlProjectId(project);
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set(PRINCIPAL_VARIABLE as never, { kind: "limited" } as never);
+      await next();
+    });
+    app.route(
+      "/",
+      createToolCommentaryRoutes({
+        scanner: {
+          getProject: async () => ({ path: project }),
+        } as unknown as ProjectScanner,
+      }),
+    );
+    const response = await app.request(`/${id}/tool-commentary/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        texts: ["![](escape/pic)", "![](live)", "![](dead)"],
+      }),
+    });
+    const { html } = (await response.json()) as { html: string[] };
+    expect(html[0]).not.toContain("pic.png");
+    // A link's own name is the project's; whether its target exists is not.
+    expect(html[1]?.replaceAll("live", "dead")).toBe(html[2]);
   });
 
   it("rejects malformed and oversized requests", async () => {

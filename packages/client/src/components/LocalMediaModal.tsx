@@ -58,7 +58,7 @@ import {
   localMediaApiPath,
   type LocalMediaSource,
 } from "../lib/localMediaSource";
-import { getProjectViewerFilePath } from "../lib/projectViewerFilePath";
+import { toProjectRelativeViewerPath } from "../lib/projectViewerFilePath";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import {
   clearSessionViewer,
@@ -207,7 +207,7 @@ function normalizeResourceForProjectContext(
 ): ProjectFileModalTarget | null {
   if (resource.kind === "project-file" && resource.projectId) {
     return {
-      filePath: getProjectViewerFilePath(resource.projectId, resource.path),
+      filePath: toProjectRelativeViewerPath(resource.projectId, resource.path),
       lineEnd: resource.lineEnd,
       lineNumber: resource.lineNumber,
       projectId: resource.projectId,
@@ -260,7 +260,7 @@ function localResourceApiPath(
     const projectId = resource.projectId ?? "";
     return projectRawFileApiPath(
       projectId,
-      getProjectViewerFilePath(projectId, resource.path),
+      toProjectRelativeViewerPath(projectId, resource.path),
       download,
     );
   }

@@ -124,11 +124,7 @@ import {
   handleSrpResume,
   handleSrpResumeInit,
 } from "./ws-srp-handlers.js";
-import {
-  authenticatedConnectionIdentity,
-  draftStagingOwnerForConnection,
-  hostPathResolverForConnection,
-} from "./ws-connection-identity.js";
+import { limitedIdentityForConnection } from "./ws-connection-identity.js";
 import {
   type WsTransportAuthState,
   hasEstablishedSrpTransport,
@@ -2653,12 +2649,13 @@ export async function handleMessage(
     securityClientService,
     limitedUsers,
   } = deps;
-  const attachmentStagingService = sharedAttachmentStagingService?.forUser(
-    draftStagingOwnerForConnection(
-      connState,
-      remoteAccessService?.getUsername() ?? null,
-    ),
+  // Every decision below about whose authority this socket carries.
+  const limitedUser = limitedIdentityForConnection(
+    connState,
+    remoteAccessService?.getUsername() ?? null,
   );
+  const attachmentStagingService =
+    sharedAttachmentStagingService?.forUser(limitedUser);
   const srpRequiredPolicy = isPolicySrpRequired(connState.connectionPolicy);
   const getSpeechSession = (): SpeechWebSocketSession | null => {
     if (!options.speechSessionRef) {
@@ -2763,7 +2760,7 @@ export async function handleMessage(
       onSubscribe: async (subscribeMsg) => {
         if (deps.authorizeSubscription) {
           const permitted = await deps.authorizeSubscription({
-            username: authenticatedConnectionIdentity(connState),
+            username: limitedUser,
             target: subscriptionAccessTarget(subscribeMsg),
           });
           if (!permitted) {
@@ -2790,7 +2787,8 @@ export async function handleMessage(
           deps.connectedBrowsers,
           deps.browserProfileService,
           () => ws.close(4004, "Legacy browser profile revoked"),
-          hostPathResolverForConnection(connState, deps),
+          // A linked host path would tell a limited user that the file exists.
+          limitedUser === null ? deps.resolveAbsoluteFilePaths : undefined,
           deps.conversationSubscriptions,
           deps.activityEventForIdentity
             ? (event) =>
@@ -2798,7 +2796,7 @@ export async function handleMessage(
                   deps.activityEventForIdentity as NonNullable<
                     RelayHandlerDeps["activityEventForIdentity"]
                   >
-                )(authenticatedConnectionIdentity(connState), event)
+                )(limitedUser, event)
             : undefined,
         );
       },

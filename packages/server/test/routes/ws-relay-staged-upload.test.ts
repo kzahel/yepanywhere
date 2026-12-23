@@ -8,11 +8,7 @@ import type {
   YepMessage,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  draftStagingOwnerForConnection,
-  hostPathResolverForConnection,
-} from "../../src/routes/ws-connection-identity.js";
-import type { RemoteAccessService } from "../../src/remote-access/index.js";
+import { limitedIdentityForConnection } from "../../src/routes/ws-connection-identity.js";
 import {
   type RelayUploadState,
   cleanupUploads,
@@ -184,36 +180,23 @@ describe("WS relay staged uploads", () => {
     // The tunneled routes read the owner's relay identity as the superuser,
     // so drafts they validate and queue must live in the root store.
     expect(
-      draftStagingOwnerForConnection(connection("owner", true), "owner"),
+      limitedIdentityForConnection(connection("owner", true), "owner"),
     ).toBeNull();
     expect(
-      draftStagingOwnerForConnection(connection("alice", true), "owner"),
+      limitedIdentityForConnection(connection("alice", true), "owner"),
     ).toBe("alice");
     // An identity still awaiting its proof names no account.
     expect(
-      draftStagingOwnerForConnection(connection("owner", false), "owner"),
+      limitedIdentityForConnection(connection("owner", false), "owner"),
     ).toBeNull();
     expect(
-      draftStagingOwnerForConnection(
+      limitedIdentityForConnection(
         { ...connection(null, false), directLoginUsername: "alice" },
         "alice",
       ),
     ).toBe("alice");
-
-    // The same identities decide whose live transcript may look up host files.
-    const resolveAbsoluteFilePaths = async () => new Set<string>();
-    const resolver = (state: ReturnType<typeof connection>) =>
-      hostPathResolverForConnection(state, {
-        remoteAccessService: {
-          getUsername: () => "owner",
-        } as RemoteAccessService,
-        resolveAbsoluteFilePaths,
-      });
-    expect(resolver(connection("owner", true))).toBe(resolveAbsoluteFilePaths);
-    expect(resolver(connection(null, false))).toBe(resolveAbsoluteFilePaths);
-    expect(resolver(connection("alice", true))).toBeUndefined();
     expect(
-      resolver({ ...connection(null, false), directLoginUsername: "alice" }),
-    ).toBeUndefined();
+      limitedIdentityForConnection(connection(null, false), "owner"),
+    ).toBeNull();
   });
 });

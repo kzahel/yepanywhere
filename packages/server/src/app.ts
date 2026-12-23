@@ -4279,7 +4279,6 @@ export function createApp(options: AppOptions): AppResult {
       : undefined,
     activityEventForIdentity: (username, event) => {
       if (!username) return event;
-      if (username === options.remoteAccessService?.getUsername()) return event;
       const grants = getActiveLimitedGrants(username);
       if (!grants) return null;
       return limitedActivityEvent(event, {
@@ -4292,7 +4291,6 @@ export function createApp(options: AppOptions): AppResult {
     authorizeSubscription: async ({ username, target }) => {
       // The superuser (no limited identity on the socket) subscribes freely.
       if (!username) return true;
-      if (username === options.remoteAccessService?.getUsername()) return true;
       const grants = getActiveLimitedGrants(username);
       if (!grants) return false;
       // The activity channel carries events for every project; its rows are

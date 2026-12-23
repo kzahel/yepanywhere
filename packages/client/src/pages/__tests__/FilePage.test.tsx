@@ -28,6 +28,9 @@ describe("FilePage", () => {
     ["/work/project/docs/a.md", "docs/a.md"],
     ["docs/a.md", "docs/a.md"],
     ["/work/other/a.md", "/work/other/a.md"],
+    // A backslash is an ordinary character in a POSIX name.
+    ["docs/a\\b.md", "docs/a\\b.md"],
+    ["/work/project/docs/a\\b.md", "docs/a\\b.md"],
   ])("opens %s as %s", (path, expected) => {
     const url = `/projects/${toUrlProjectId("/work/project")}/file?path=${encodeURIComponent(path)}`;
     render(

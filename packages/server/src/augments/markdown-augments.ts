@@ -25,6 +25,7 @@ import {
   resolveShapedPaths,
 } from "./project-path-links.js";
 import { hostPathLookupRoots } from "./host-path-lookups.js";
+import { renderWithProvenProjectFiles } from "./proven-project-files.js";
 import {
   collectMarkdownHeadingSlugs,
   type SafeMarkdownRenderOptions,
@@ -207,31 +208,36 @@ async function renderMarkdownToHtmlUncached(
 
   // Render each block and concatenate HTML. A document's blocks continue each
   // other's heading slugs, so ids match a single render.
-  const documentAnchors = renderOptions?.documentAnchors;
-  const precedingHeadingSlugs = [
-    ...(documentAnchors?.precedingHeadingSlugs ?? []),
-  ];
-  const htmlParts: string[] = [];
-  for (let i = 0; i < allBlocks.length; i++) {
-    const block = allBlocks[i];
-    if (!block) continue;
-    const blockOptions = documentAnchors
-      ? {
-          ...renderOptions,
-          documentAnchors: {
-            precedingHeadingSlugs: [...precedingHeadingSlugs],
-          },
-        }
-      : renderOptions;
-    const augment = await generator.processBlock(block, i, blockOptions);
-    if (augment.degraded) retainable = false;
-    htmlParts.push(augment.html);
-    if (documentAnchors) {
-      precedingHeadingSlugs.push(...collectMarkdownHeadingSlugs(block.content));
+  const renderBlocks = async (options: SafeMarkdownRenderOptions) => {
+    const { documentAnchors } = options;
+    const precedingHeadingSlugs = [
+      ...(documentAnchors?.precedingHeadingSlugs ?? []),
+    ];
+    const htmlParts: string[] = [];
+    for (let i = 0; i < allBlocks.length; i++) {
+      const block = allBlocks[i];
+      if (!block) continue;
+      const blockOptions = documentAnchors
+        ? {
+            ...options,
+            documentAnchors: {
+              precedingHeadingSlugs: [...precedingHeadingSlugs],
+            },
+          }
+        : options;
+      const augment = await generator.processBlock(block, i, blockOptions);
+      if (augment.degraded) retainable = false;
+      htmlParts.push(augment.html);
+      if (documentAnchors) {
+        precedingHeadingSlugs.push(
+          ...collectMarkdownHeadingSlugs(block.content),
+        );
+      }
     }
-  }
+    return htmlParts.join("\n");
+  };
 
-  let html = htmlParts.join("\n");
+  let html = await renderWithProvenProjectFiles(renderOptions, renderBlocks);
   const pathLinks = pathLinkOptions
     ? prepareProjectPathLinks(html, {
         ...pathLinkOptions,

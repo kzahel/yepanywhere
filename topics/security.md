@@ -147,11 +147,17 @@ The following are refused outright:
 
 Rendering never looks up a path outside the project for a limited user: a bare
 path that became a link, or an extensionless image that gained its extension,
-would reveal that the file exists. This holds for file previews, persisted and
-live transcripts, and tool commentary. A folder listing likewise shows a link
+would reveal that the file exists. Nor does it follow a symlink out of the
+project: only the project path index, which reads no link's target, says which
+project files exist, and a preview without that index leaves an extensionless
+image unresolved. This holds for file previews, persisted and live transcripts,
+and tool commentary, and HTML rendered for the superuser is never reused for a
+limited user. A folder listing likewise shows a link
 that leaves the project with neither its target's kind, size nor date.
 
-A `/api/ws` socket acts for its whole lifetime as the login that opened it.
+A `/api/ws` socket acts for its whole lifetime as the login that opened it. A
+limited user who holds the owner's relay username and logs in directly is still
+that limited user; only an SRP proof makes the name the superuser.
 Its tunneled requests receive the same decisions as direct requests. A
 subscription is judged by every id its channel reads. The activity channel,
 filtered by event type and denying by default, passes an event only when it

@@ -848,7 +848,10 @@ describe("LocalFileModal project paths", () => {
     );
   });
 
-  it("names a file in its project relatively, however the link spelled it", async () => {
+  it.each([
+    ["/work/project/research/paper.html", "research%2Fpaper.html"],
+    ["research/a\\b.html", "research%2Fa%5Cb.html"],
+  ])("requests %s of its project as %s", async (path, expected) => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL) =>
         new Response("<h1>Project preview</h1>", {
@@ -864,7 +867,7 @@ describe("LocalFileModal project paths", () => {
         <LocalFileModal
           resource={{
             kind: "project-file",
-            path: "/work/project/research/paper.html",
+            path,
             projectId,
           }}
           onClose={() => {}}
@@ -874,7 +877,7 @@ describe("LocalFileModal project paths", () => {
 
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
-      `/api/projects/${projectId}/files/raw?path=research%2Fpaper.html`,
+      `/api/projects/${projectId}/files/raw?path=${expected}`,
     );
   });
 

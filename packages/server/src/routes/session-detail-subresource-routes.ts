@@ -12,6 +12,7 @@ import {
 } from "@yep-anywhere/shared";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
+import { detachSessionMessageProjection } from "../sessions/normalization.js";
 import { augmentPersistedSessionMessages } from "../sessions/persisted-augments.js";
 import {
   confirmCreationFromHistory,
@@ -171,12 +172,15 @@ export function registerSessionDetailSubresourceRoutes(
         return c.json({ error: "Agent session not found" }, 404);
       }
 
-      // Add server-rendered HTML to text blocks for markdown display
+      // Add server-rendered HTML to text blocks for markdown display. It holds
+      // the links this reader may see, so it goes on a copy, not on the messages
+      // a reader may keep and serve to the next one.
+      const messages = detachSessionMessageProjection(agentSession.messages);
       const pathIndex = await tryClaimProjectPathIndex(
         routing.workingProject.path,
       );
       try {
-        await augmentPersistedSessionMessages(agentSession.messages, {
+        await augmentPersistedSessionMessages(messages, {
           projectFileLinks: {
             projectId: routing.workingProjectId,
             projectPath: routing.workingProject.path,
@@ -190,7 +194,7 @@ export function registerSessionDetailSubresourceRoutes(
         pathIndex?.release();
       }
 
-      return c.json(agentSession);
+      return c.json({ ...agentSession, messages });
     },
   );
 
