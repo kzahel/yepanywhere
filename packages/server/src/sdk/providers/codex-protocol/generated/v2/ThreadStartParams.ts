@@ -69,8 +69,7 @@ projectId?: string | null,
  */
 daybreakEnabled?: boolean | null,
 /**
- * False opts this new root out of Daybreak propagation unless managed policy
- * requires it. Omitted, null, or true uses the configured enrollment rule.
+ * Ignored for compatibility with older clients. The configured propagation setting applies.
  */
 daybreakProgramPropagationEnrolled?: boolean | null,
 /**

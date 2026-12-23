@@ -235,7 +235,25 @@ Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
 
-Recheck, 2026-12-22: the installed CLI and npm `latest` are still
+On 2026-12-23 the installed CLI and npm `latest` are 0.180.0. The
+regenerated subset adds `fileEnvironment` on `agentMessage` items (the
+working directory and workspace roots for resolving that message's file
+links), and `kind` (`toolResult`, `delegation` or `automation`) and
+`isSteer` on tool outputs. `daybreakProgramPropagationEnrolled` is now
+ignored on `thread/start`. YA reads and sends none of these; resolving
+Codex file links from `fileEnvironment` would be a design refresh.
+
+Eligible `workspace-write` sessions now default to automatic approval
+review. YA is unaffected: `buildThreadPermissionParams` sets
+`approvalsReviewer: "user"` on every supervised thread, and the helper
+threads that set no reviewer are read-only.
+
+A no-turn `model/list` with hidden models returns the same 13 (two
+hidden), GPT-6.3 Astra default at medium, every visible id already in
+`PREFERRED_MODEL_ORDER`. The Codex and Codex OSS native scenarios (32)
+pass on Linux with scripted model responses; no model turn ran.
+
+Recheck, 2026-12-22: the installed CLI and npm `latest` were still
 0.179.0, so the protocol is unchanged. A no-turn `model/list` with hidden
 models returns the same 13 models (two hidden), GPT-6.3 Astra default at
 medium, every visible id already in `PREFERRED_MODEL_ORDER`.

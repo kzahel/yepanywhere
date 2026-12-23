@@ -21,6 +21,7 @@ import type { CommandExecutionStatus } from "./CommandExecutionStatus.js";
 import type { DynamicToolCallOutputContentItem } from "./DynamicToolCallOutputContentItem.js";
 import type { DynamicToolCallStatus } from "./DynamicToolCallStatus.js";
 import type { FileUpdateChange } from "./FileUpdateChange.js";
+import type { FunctionCallOutputKind } from "./FunctionCallOutputKind.js";
 import type { HookPromptFragment } from "./HookPromptFragment.js";
 import type { McpAppUi } from "./McpAppUi.js";
 import type { McpToolCallAppContext } from "./McpToolCallAppContext.js";
@@ -28,6 +29,7 @@ import type { McpToolCallError } from "./McpToolCallError.js";
 import type { McpToolCallResult } from "./McpToolCallResult.js";
 import type { McpToolCallStatus } from "./McpToolCallStatus.js";
 import type { MemoryCitation } from "./MemoryCitation.js";
+import type { MessageFileEnvironment } from "./MessageFileEnvironment.js";
 import type { PatchApplyStatus } from "./PatchApplyStatus.js";
 import type { SubAgentActivityKind } from "./SubAgentActivityKind.js";
 import type { UserInput } from "./UserInput.js";
@@ -43,7 +45,19 @@ startedAtMs?: number | null,
 /**
  * Unix timestamp in milliseconds when the item completed, if recorded.
  */
-completedAtMs?: number | null, } & ({ "type": "userMessage", id: string, clientId: string | null, content: Array<UserInput>, } | { "type": "hookPrompt", id: string, fragments: Array<HookPromptFragment>, } | { "type": "agentMessage", moderation: AgentMessageModeration | null, id: string, text: string, phase: MessagePhase | null, memoryCitation: MemoryCitation | null, delivery: AgentMessageDelivery | null, questions: Array<AsyncUserInputQuestion> | null, } | { "type": "functionCallOutput", id: string, name: string, namespace: string | null, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
+completedAtMs?: number | null, } & ({ "type": "userMessage", id: string, clientId: string | null, content: Array<UserInput>, } | { "type": "hookPrompt", id: string, fragments: Array<HookPromptFragment>, } | { "type": "agentMessage", moderation: AgentMessageModeration | null, id: string, text: string, phase: MessagePhase | null, memoryCitation: MemoryCitation | null, delivery: AgentMessageDelivery | null, questions: Array<AsyncUserInputQuestion> | null,
+/**
+ * File location captured with this message. Older history may lack this information.
+ */
+fileEnvironment: MessageFileEnvironment | null, } | { "type": "functionCallOutput", id: string, name: string, namespace: string | null,
+/**
+ * Sender-provided classification. Absent or null for unclassified outputs.
+ */
+kind?: FunctionCallOutputKind | null,
+/**
+ * A delivery to an active turn can be a prompt, but cannot open its summary.
+ */
+isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
 /**
  * Trusted first-party plugin id when this command resolves to one plugin script.
  */
