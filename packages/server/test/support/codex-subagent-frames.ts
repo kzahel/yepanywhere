@@ -40,6 +40,8 @@ export const item = (
   params: { threadId, turnId: "root-turn", startedAtMs, item: value },
 });
 
+export const MODEL = "gpt-test";
+
 /** Codex sends each activity as an item that starts and completes at once. */
 export const activity = (
   kind: "started" | "interacted" | "interrupted" | "completed",
@@ -54,7 +56,8 @@ export const activity = (
     kind,
     agentThreadId: name,
     agentPath: options.path ?? `/root/${name}`,
-    model: null,
+    // Codex names the resolved model at creation only.
+    model: kind === "started" ? MODEL : null,
     reasoningEffort: null,
   };
   const reporter = options.reporter ?? ROOT;

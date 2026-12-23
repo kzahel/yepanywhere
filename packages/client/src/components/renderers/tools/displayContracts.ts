@@ -553,6 +553,8 @@ const SpawnAgentObjectSchema = z
     nickname: optionalString,
     /** Codex answers with the child's path, such as `/root/review_parser`. */
     task_name: optionalString,
+    /** The model Codex chose, which the call need not name. */
+    model: optionalString,
     /** Grok's own words about the child it started. */
     text: optionalString,
   })

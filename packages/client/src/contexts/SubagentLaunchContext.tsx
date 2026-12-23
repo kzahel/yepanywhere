@@ -93,6 +93,7 @@ export function SubagentLaunchProvider({
         toolUseId,
         status,
         settled,
+        saved,
       }): LaunchedChild => ({
         id,
         title,
@@ -101,6 +102,7 @@ export function SubagentLaunchProvider({
         status:
           turnUnknown && !status && !settled ? undefined : statuses.get(id),
         reported: status ?? (settled && "settled"),
+        saved,
       }),
     ),
   );

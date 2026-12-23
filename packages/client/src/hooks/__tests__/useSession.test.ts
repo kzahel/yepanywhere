@@ -15,6 +15,7 @@ import type {
 } from "../../lib/activityBus";
 import { sessionModelPick } from "../../lib/sessionPickStorage";
 import { getSessionActivityUiState } from "../../lib/sessionActivityUi";
+import type { OnSessionRead } from "../../lib/sessionDetail/reportedReads";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import type { SessionStatus } from "../../types";
 import { PENDING_SEND_RECONCILE_MS } from "../../lib/deliveryState";
@@ -89,6 +90,7 @@ let sessionMessagesOptions:
       onLoadComplete?: (result: SessionLoadResult) => void;
       onLoadError?: (error: Error) => void;
       onTranscriptReconciled?: (updatedAt: string) => void;
+      onSessionRead?: OnSessionRead;
     }
   | undefined;
 
@@ -1236,6 +1238,7 @@ describe("useSession completion reconciliation", () => {
   it.each([
     ["does not answer", undefined, { owner: "none", unconfirmed: true }],
     ["is still starting", 503, { owner: "none", unconfirmed: true }],
+    ["fails by itself", 500, { owner: "none", unconfirmed: true }],
     ["no longer knows the session", 404, { owner: "none" }],
   ])("reads a broken stream whose server %s", async (_, status, ownership) => {
     apiMocks.getSessionMetadata.mockRejectedValue(
@@ -1261,6 +1264,163 @@ describe("useSession completion reconciliation", () => {
       await sessionStreamErrorHandler?.();
     });
     expect(result.current.status).toEqual({ owner: "none" });
+  });
+
+  describe("after a restart left the process in doubt", () => {
+    const doubted = { owner: "none", unconfirmed: true } as const;
+    const child = (status?: string) => [{ id: "a1", status }];
+    /** What the next transcript reads answer; a missing answer fails. */
+    let transcript: Array<Parameters<OnSessionRead>[0] | undefined>;
+
+    beforeEach(() => {
+      transcript = [];
+      updateSession.mockClear();
+      fetchNewMessages.mockImplementation(async () => {
+        const askedAt = Date.now();
+        const answer = transcript.shift();
+        await Promise.resolve();
+        if (answer) sessionMessagesOptions?.onSessionRead?.(answer, askedAt);
+      });
+    });
+    afterEach(() => {
+      fetchNewMessages.mockImplementation(async () => {});
+    });
+
+    const doubt = () => {
+      sessionStreamHandler?.({ eventType: "complete", ownership: doubted });
+      settleStreamDispatch();
+    };
+    async function restarted(options?: { backgroundEffectsPaused?: boolean }) {
+      const view = renderHook(
+        (props: { backgroundEffectsPaused?: boolean }) =>
+          useSession(
+            PROJECT_ID,
+            "sess-1",
+            { owner: "self", processId: "proc-1" },
+            undefined,
+            props as never,
+          ),
+        { initialProps: options ?? {} },
+      );
+      // The server refuses the read that the end of the stream asks for.
+      transcript = [undefined];
+      await act(async () => doubt());
+      await act(async () => vi.advanceTimersByTime(1_000));
+      expect(view.result.current.status).toEqual(doubted);
+      return view;
+    }
+
+    it.each([
+      ["a dead worker", { owner: "none" }, undefined],
+      ["a live worker", { owner: "self", processId: "proc-2" }, "running"],
+    ] as const)(
+      "recovers from one failed reconnect read with %s",
+      async (_, ownership, status) => {
+        const { result } = await restarted();
+        apiMocks.getSessionMetadata.mockRejectedValue(new Error("reset"));
+        const session = { providerChildren: child(status) } as never;
+        // The reconnect's own transcript read fails as well.
+        transcript = [undefined, { ownership, session }];
+        await act(async () => {
+          await fileActivityOptions?.onReconnect?.();
+        });
+        expect(result.current.status).toEqual(ownership);
+        expect(result.current.processState).toBe("idle");
+        // The children come with the owner, not after it.
+        expect(
+          updateSession.mock.lastCall?.[0]({ id: "sess-1" }),
+        ).toMatchObject(session);
+        expect(sessionStreamSessionId).toBe(
+          ownership.owner === "self" ? "sess-1" : null,
+        );
+      },
+    );
+
+    it("settles a page that missed the reconnect on its next read", async () => {
+      const { result, rerender } = await restarted();
+      rerender({ backgroundEffectsPaused: true });
+      expect(fileActivityOptions?.enabled).toBe(false);
+      expect(sessionWatchTarget).toBeNull();
+      // The server came back meanwhile. The returning page only opens its watch.
+      rerender({ backgroundEffectsPaused: false });
+      expect(sessionWatchTarget).toMatchObject({ sessionId: "sess-1" });
+      transcript = [{ ownership: { owner: "none" } }];
+      await act(async () => sessionWatchOptions?.onOpen?.());
+      expect(result.current.status).toEqual({ owner: "none" });
+      expect(apiMocks.getSessionMetadata).not.toHaveBeenCalled();
+    });
+
+    it("ignores a read that was asked before the restart", async () => {
+      const { result } = await restarted();
+      const stale = { owner: "self", processId: "proc-1" } as const;
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: stale },
+          Date.now() - 60_000,
+        ),
+      );
+      expect(result.current.status).toEqual(doubted);
+      const load = () =>
+        act(() =>
+          sessionMessagesOptions?.onLoadComplete?.({
+            session: {} as never,
+            status: stale,
+          }),
+        );
+      load();
+      expect(result.current.status).toEqual(doubted);
+      // Nor does it revive a process that a newer read called gone.
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: { owner: "none" } },
+          Date.now(),
+        ),
+      );
+      load();
+      expect(result.current.status).toEqual({ owner: "none" });
+    });
+
+    it("keeps live evidence over a read, once nothing is in doubt", async () => {
+      const { result } = await restarted();
+      const askedAt = Date.now();
+      act(() =>
+        fileActivityOptions?.onSessionStatusChange?.({
+          type: "session-status-changed",
+          sessionId: "sess-1",
+          projectId: PROJECT_ID,
+          ownership: { owner: "none" },
+          timestamp: "2026-12-23T16:00:10.000Z",
+        }),
+      );
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: { owner: "self", processId: "proc-2" } },
+          askedAt,
+        ),
+      );
+      expect(result.current.status).toEqual({ owner: "none" });
+    });
+  });
+
+  it("doubts a broken stream whose read a failed reconnect read overtook", async () => {
+    let rejectFirst: ((error: Error) => void) | undefined;
+    apiMocks.getSessionMetadata
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("reset"));
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", { owner: "self", processId: "proc-1" }),
+    );
+    await act(async () => {
+      void sessionStreamErrorHandler?.();
+      await fileActivityOptions?.onReconnect?.();
+      rejectFirst?.(new Error("reset"));
+    });
+    expect(result.current.status).toEqual({ owner: "none", unconfirmed: true });
   });
 
   it("clears a failed read after transcript recovery", () => {

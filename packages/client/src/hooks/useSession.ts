@@ -59,6 +59,7 @@ import {
   type SessionLoadResult,
   useSessionMessages,
 } from "./useSessionMessages";
+import { useRuntimeReads } from "./useRuntimeReads";
 import { useUnmatchedLaunchChildren } from "./useUnmatchedLaunchChildren";
 import { useSessionStream } from "./useSessionStream";
 import { stripQueuedTurnMarkers } from "../lib/queuedTurnMarkers";
@@ -80,20 +81,13 @@ import {
   useStreamingContent,
 } from "./useStreamingContent";
 import { getStreamingEnabled } from "./useStreamingEnabled";
-import { ownershipAfterFailedRead } from "../lib/liveProviderChildren";
+import { noteReceived } from "../lib/receivedAt";
 import {
   mergeSessionMetadataRefresh,
   shouldRefreshSessionMetadata,
 } from "../lib/sessionDetail/sessionMetadataRefresh";
 
 export type ProcessState = "idle" | "in-turn" | "waiting-input";
-
-interface RuntimeSnapshotToken {
-  projectId: string;
-  sessionId: string;
-  generation: number;
-  lifecycleObservationRevision: number;
-}
 
 // Re-export types from useSessionMessages
 
@@ -512,17 +506,6 @@ export function useSession(
       });
     };
   }, [backgroundEffectsPaused, sessionId]);
-  // Runtime metadata is a recovery snapshot, while activity/stream events are
-  // live observations. A snapshot may only publish lifecycle fields if no live
-  // observation arrived after it started; overlapping snapshots are
-  // latest-started-wins.
-  const lifecycleObservationRevisionRef = useRef(0);
-  const runtimeSnapshotGenerationRef = useRef(0);
-  const runtimeSnapshotIdentityRef = useRef({ projectId, sessionId });
-  runtimeSnapshotIdentityRef.current = { projectId, sessionId };
-  const noteLifecycleObservation = useCallback(() => {
-    lifecycleObservationRevisionRef.current += 1;
-  }, []);
   // Use initial status if provided (from navigation state) to connect stream immediately
   const [status, setStatus] = useState<SessionStatus>(
     initialStatus ?? { owner: "none" },
@@ -534,6 +517,26 @@ export function useSession(
   const hasOptimisticInitialStatus = initialStatus !== undefined;
   const [pendingInputRequest, setPendingInputRequest] =
     useState<InputRequest | null>(null);
+  const handleNoProcess = useCallback(() => {
+    setProcessState("idle");
+    setPendingInputRequest(null);
+  }, []);
+  const {
+    updateSessionRef,
+    noteLifecycleObservation,
+    beginRuntimeSnapshot,
+    isRuntimeSnapshotCurrent,
+    settleOwnership,
+    ownershipAfterLoad,
+    noteStreamFailed,
+    noteSnapshotFailed,
+  } = useRuntimeReads({
+    projectId,
+    sessionId,
+    status,
+    setStatus,
+    onNoProcess: handleNoProcess,
+  });
   const setObservedStatus = useCallback<typeof setStatus>(
     (nextStatus) => {
       noteLifecycleObservation();
@@ -837,7 +840,6 @@ export function useSession(
   useEffect(() => {
     void sessionId;
     hasHandledConnectedEventRef.current = false;
-    runtimeSnapshotGenerationRef.current += 1;
     noteLifecycleObservation();
     setSessionLiveness(null);
   }, [noteLifecycleObservation, sessionId]);
@@ -929,46 +931,19 @@ export function useSession(
     [sessionId],
   );
 
-  const beginRuntimeSnapshot = useCallback((): RuntimeSnapshotToken => {
-    runtimeSnapshotGenerationRef.current += 1;
-    return {
-      projectId,
-      sessionId,
-      generation: runtimeSnapshotGenerationRef.current,
-      lifecycleObservationRevision: lifecycleObservationRevisionRef.current,
-    };
-  }, [projectId, sessionId]);
-
-  const isRuntimeSnapshotCurrent = useCallback(
-    (token: RuntimeSnapshotToken): boolean =>
-      token.projectId === runtimeSnapshotIdentityRef.current.projectId &&
-      token.sessionId === runtimeSnapshotIdentityRef.current.sessionId &&
-      token.generation === runtimeSnapshotGenerationRef.current &&
-      token.lifecycleObservationRevision ===
-        lifecycleObservationRevisionRef.current,
-    [],
-  );
-
-  // Set below: the message store takes callbacks that use this read.
-  const updateSessionRef = useRef<
-    ReturnType<typeof useSessionMessages>["updateSession"] | null
-  >(null);
   // One light read of who owns the process and its state. The same answer names
   // the children, which must not wait behind the process that they belong to.
   const reconcileSessionRuntime = useCallback(
-    async (options?: {
-      ignoreIfLiveSnapshotHandled?: boolean;
-      onFailure?: (error: unknown) => void;
-    }) => {
+    async (options?: { ignoreIfLiveSnapshotHandled?: boolean }) => {
       const snapshotToken = beginRuntimeSnapshot();
       let data: Awaited<ReturnType<typeof api.getSessionMetadata>>;
       try {
         data = await api.getSessionMetadata(projectId, sessionId);
       } catch (error) {
-        if (!options?.onFailure) throw error;
-        if (isRuntimeSnapshotCurrent(snapshotToken)) options.onFailure(error);
-        return;
+        noteSnapshotFailed(snapshotToken, error);
+        throw error;
       }
+      settleOwnership(data, snapshotToken.askedAt);
       if (
         options?.ignoreIfLiveSnapshotHandled &&
         hasHandledConnectedEventRef.current
@@ -984,13 +959,12 @@ export function useSession(
       reportProviderRuntimeStatus(sessionId, data.providerRuntimeStatus);
       setDeferredMessages(data.deferredMessages ?? []);
       const metadataProcessState = parseProcessState(data.processState);
-      setStatus(data.ownership);
+      setStatus(noteReceived(data.ownership, snapshotToken.askedAt));
       if (metadataProcessState) {
         setProcessState(metadataProcessState);
       }
       if (data.ownership.owner === "none") {
-        setProcessState("idle");
-        setPendingInputRequest(null);
+        handleNoProcess();
       } else if (
         metadataProcessState === "waiting-input" &&
         data.pendingInputRequest
@@ -1005,11 +979,15 @@ export function useSession(
     },
     [
       beginRuntimeSnapshot,
+      handleNoProcess,
       isRuntimeSnapshotCurrent,
+      noteSnapshotFailed,
       projectId,
       reportProviderRuntimeStatus,
       sessionId,
       setDeferredMessages,
+      settleOwnership,
+      updateSessionRef,
     ],
   );
 
@@ -1017,20 +995,7 @@ export function useSession(
   const handleLoadComplete = useCallback(
     (result: SessionLoadResult) => {
       setError(null);
-      // Only update status from REST if we don't already have an owned status from navigation.
-      // This prevents a race condition where:
-      // 1. Session created with initialStatus = {owner: "self"}
-      // 2. stream connects because status.owner === "self"
-      // 3. REST API returns status = {owner: "none"} (stale)
-      // 4. setStatus({owner: "none"}) disconnects stream before it receives events
-      // The owned status from initialStatus should only be changed by stream events.
-      setStatus((prev) => {
-        // If we already have owned status (from initialStatus), keep it unless REST also says owned
-        if (prev.owner === "self" && result.status.owner !== "self") {
-          return prev;
-        }
-        return result.status;
-      });
+      setStatus((prev) => ownershipAfterLoad(prev, result.status));
 
       // Sync permission mode from server if owned
       if (
@@ -1076,6 +1041,7 @@ export function useSession(
     [
       applyServerModeUpdate,
       hasOptimisticInitialStatus,
+      ownershipAfterLoad,
       projectId,
       reconcileSessionRuntime,
       sessionId,
@@ -1125,6 +1091,7 @@ export function useSession(
     tailFrom: options?.tailFrom,
     detailedLoadingProgress: options?.detailedLoadingProgress,
 
+    onSessionRead: settleOwnership,
     onLoadComplete: handleLoadComplete,
     onTranscriptReconciled: handleTranscriptReconciled,
     onLoadError: handleLoadError,
@@ -1611,7 +1578,7 @@ export function useSession(
             ? event.ownership.permissionMode
             : null,
       });
-      setStatus(event.ownership);
+      setStatus(noteReceived(event.ownership));
 
       if (ownershipDropped) {
         setProcessState("idle");
@@ -1664,6 +1631,7 @@ export function useSession(
       ) {
         const snapshotToken = beginRuntimeSnapshot();
         void api.getSessionMetadata(projectId, sessionId).then((result) => {
+          settleOwnership(result, snapshotToken.askedAt);
           if (!isRuntimeSnapshotCurrent(snapshotToken)) {
             return;
           }
@@ -1684,6 +1652,7 @@ export function useSession(
       noteLifecycleObservation,
       sessionId,
       setDeferredMessages,
+      settleOwnership,
       throttledFetch,
     ],
   );
@@ -1698,9 +1667,11 @@ export function useSession(
     try {
       await reconcileSessionRuntime();
     } catch {
-      // Silent fail - non-critical
+      // Any later read names the owner too; the throttle makes two more tries.
+      throttledFetch({ route: "reconnect-read-failed" });
+      throttledFetch({ route: "reconnect-read-failed" });
     }
-  }, [fetchNewMessages, reconcileSessionRuntime]);
+  }, [fetchNewMessages, reconcileSessionRuntime, throttledFetch]);
 
   useFileActivity({
     enabled: !backgroundEffectsPaused,
@@ -2157,7 +2128,7 @@ export function useSession(
         );
         flushPendingStreamMessage();
         setProcessState("idle");
-        setStatus(completeData.ownership ?? { owner: "none" });
+        setStatus(noteReceived(completeData.ownership ?? { owner: "none" }));
         setSessionLiveness(null);
         setPendingInputRequest(null);
         throttledFetch();
@@ -2415,17 +2386,10 @@ export function useSession(
   // Handle stream errors by checking if process is still alive
   // If process died (idle timeout), transition to idle state
   // Uses lightweight metadata endpoint to avoid re-fetching all messages
-  const handleStreamError = useCallback(
-    () =>
-      reconcileSessionRuntime({
-        onFailure: (error) => {
-          setStatus((prev) => ownershipAfterFailedRead(prev, error));
-          setProcessState("idle");
-          setPendingInputRequest(null);
-        },
-      }),
-    [reconcileSessionRuntime],
-  );
+  const handleStreamError = useCallback(() => {
+    noteStreamFailed();
+    return reconcileSessionRuntime().catch(() => {});
+  }, [noteStreamFailed, reconcileSessionRuntime]);
 
   // Coalesce stream events before they reach React state. A late-join replay
   // or a busy turn on a large transcript otherwise commits once per event;

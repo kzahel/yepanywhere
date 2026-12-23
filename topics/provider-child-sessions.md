@@ -276,13 +276,24 @@ new read does.
 A server that restarts is not evidence that the process ended. It hands a
 hosted process to the provider host, and reports the ownership `none` with
 `unconfirmed: true`, on the session stream's `complete` event as well. A client
-that gets no answer, or a 502, 503 or 504, marks its own ownership the same way.
+whose stream broke marks its own ownership the same way when the read that
+follows gets no answer or any error but a 404: only an answer about this session
+confirms that no process runs.
 Until the server names a process or says `none` without that mark, the last
 record and the parent's last known turn stand. The server listens again only
 after it has reattached its processes, so its first answer is final. That
 answer carries the ownership and the child summaries together, and the client
 applies both at once. A process that ended is never marked, and settles at
 once.
+
+One lost read must not keep that record forever. While the ownership is
+unconfirmed, every successful read of the session settles it, transcript and
+metadata reads alike, with the children it carries. The read must have been
+asked after the doubt arose; an older answer changes nothing. A failed read
+after a reconnect asks for a transcript catch-up through the existing throttle.
+A page that was parked during the reconnect settles with the catch-up that
+opening its session watch makes. There is no timer for this: while the server
+answers nothing, the last record stands.
 
 The session detail and the process list both carry summaries; the response
 received later supplies them. A read whose contents are unchanged is newer all
@@ -393,7 +404,9 @@ summary, else the child id that the result, a live child frame or the
 agent-mapping route names. Two children can share a name, so a name never joins
 them. A Codex answer names only the task, but Codex reports the call id next to
 the child's thread id when the child starts. That reaches the summary as
-`toolUseId`, and the server adds the thread id to the call's result.
+`toolUseId`, and the server adds the thread id to the call's result. It adds the
+model that Codex reports there too, which the row shows when the call names
+none.
 
 A refusal outranks every association: a call that Codex refused, or that was
 declined or invalid in Claude, started no child and never offers Open. A child
@@ -423,7 +436,9 @@ what the call or the saved transcript can say:
 - So does the outcome in the latest `<task-notification>` that Claude saved in
   the parent's transcript, also when only that and the launch name the child.
   It no longer counts once the parent messaged the child again or the child was
-  active after it. Claude saves it after the child's last record.
+  active after it. Claude saves it after the child's last record. It names the
+  call whose run ended and decides only that call's row, so the end of a run
+  that another launch or a message started leaves the row at **Finished**.
 - **Running** while the call is pending and its child is known; **Launching**
   before that.
 - **Launched** once the call returned, while nothing is known of the child: a

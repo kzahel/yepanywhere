@@ -8,12 +8,17 @@ export interface CodexSubagentActivity {
   childId: string;
   /** The child's path among its session's agents, such as `/root/review`. */
   path: string;
+  /** What the child runs on, as `started` reports it. */
+  model?: string;
   /** The current persisted form; older rows are identified by position. */
   hasOwnId?: boolean;
 }
 
 /** The started child that a `spawn_agent` call's own answer leaves out. */
-export type CodexStartedChild = Pick<CodexSubagentActivity, "childId" | "path">;
+export type CodexStartedChild = Pick<
+  CodexSubagentActivity,
+  "childId" | "path" | "model"
+>;
 
 const text = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
@@ -42,6 +47,7 @@ export function persistedSubagentActivity(
     kind: text(item.kind),
     childId: text(item.agent_thread_id),
     path: text(item.agent_path),
+    model: text(item.model) || undefined,
     hasOwnId: item !== payload,
   };
 }
@@ -90,13 +96,14 @@ export function persistedSubagentNotice(
   );
 }
 
-/** What a launch answered, with the child's own id. */
+/** What a launch answered, with the child's own id and model. */
 export function launchResult(
-  { childId, path }: CodexStartedChild,
+  { childId, path, model }: CodexStartedChild,
   answer?: unknown,
 ): Record<string, unknown> {
   return {
     ...(path ? { task_name: path } : {}),
+    ...(model ? { model } : {}),
     ...(answer && typeof answer === "object" && !Array.isArray(answer)
       ? answer
       : {}),
@@ -110,11 +117,11 @@ export function launchResult(
  * have these ids and replace these in place.
  */
 export function liveLaunchMessages(
-  { id, childId, path }: CodexSubagentActivity,
+  { id, childId, path, model }: CodexSubagentActivity,
   answered: boolean,
 ) {
   const name = agentName(path);
-  const result = launchResult({ childId, path });
+  const result = launchResult({ childId, path, model });
   return [
     {
       type: "assistant" as const,

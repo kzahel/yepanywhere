@@ -19,6 +19,7 @@ import {
   VERSION_QUERY_KEY,
 } from "../../lib/versionQuery";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import type { OnSessionRead } from "../../lib/sessionDetail/reportedReads";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { setConversationViewPreference } from "../useConversationView";
 import {
@@ -42,10 +43,16 @@ function mount(
   server: TrimmingServer,
   runtime = trimmingRuntime(server),
   onLoadComplete?: (result: SessionLoadResult) => void,
+  onSessionRead?: OnSessionRead,
 ) {
   const view = renderHook(
     ({ sessionId }) =>
-      useSessionMessages({ projectId: "proj-1", sessionId, onLoadComplete }),
+      useSessionMessages({
+        projectId: "proj-1",
+        sessionId,
+        onLoadComplete,
+        onSessionRead,
+      }),
     {
       initialProps: { sessionId: "sess-1" },
       wrapper: ({ children }: { children: ReactNode }) => (
@@ -159,6 +166,35 @@ describe("useSessionMessages with trimmed conversation loading", () => {
 
     expect(result.current.messages.filter(isBodyTrimmed)).toHaveLength(4);
     expect(result.current.messageHydration.statusOf(["a-use"])).toBe("idle");
+  });
+
+  it("reports what every transcript read says about the process", async () => {
+    const server = new TrimmingServer(TURN);
+    const onSessionRead = vi.fn<OnSessionRead>();
+    const { result } = mount(server, undefined, undefined, onSessionRead);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const ownership = server.window(server.windowRequests[0]!).ownership;
+    expect(onSessionRead.mock.lastCall?.[0]).toMatchObject({ ownership });
+
+    // A catch-up counts, although it brings no rows. Other errors say nothing.
+    onSessionRead.mockClear();
+    const before = Date.now();
+    await act(() => result.current.fetchNewMessages());
+    expect(onSessionRead).toHaveBeenCalledTimes(1);
+    expect(onSessionRead.mock.lastCall?.[1]).toBeGreaterThanOrEqual(before);
+
+    onSessionRead.mockClear();
+    const getSession = vi.spyOn(server, "getSession");
+    const failure = (status: number) =>
+      Object.assign(new Error("failed"), { status });
+    getSession.mockRejectedValue(failure(500));
+    await act(() => result.current.fetchNewMessages());
+    expect(onSessionRead).not.toHaveBeenCalled();
+    getSession.mockRejectedValue(failure(404));
+    await act(() => result.current.fetchNewMessages());
+    expect(onSessionRead.mock.lastCall?.[0]).toEqual({
+      ownership: { owner: "none" },
+    });
   });
 
   it("recovers from a failed catch-up with a complete window", async () => {

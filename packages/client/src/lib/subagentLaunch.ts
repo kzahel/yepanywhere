@@ -18,7 +18,18 @@ export interface LaunchedChild {
   status?: ProviderChildDisplayStatus;
   /** What was said about it, where `status` can also be inferred. */
   reported?: ProviderChildStatus | "settled";
+  saved?: SavedOutcome;
 }
+
+/** How one call's run ended, as the transcript tells; says nothing of others. */
+export interface SavedOutcome {
+  toolUseId: string;
+  status: ProviderChildStatus;
+}
+
+export type KnownChild = ProviderChildSessionSummary & {
+  saved?: SavedOutcome;
+};
 
 export interface SubagentLaunches {
   children: readonly LaunchedChild[];
@@ -43,10 +54,10 @@ export function childrenWithSavedOutcomes(
   children: ProviderChildSessionSummary[],
   evidence: ProviderChildEvidence | undefined,
   notified: ReadonlyMap<string, NotifiedOutcome>,
-): ProviderChildSessionSummary[] {
+): KnownChild[] {
   const listed = new Set(children.map(({ id }) => id));
-  const ended = [...notified].flatMap(([id, { run }]) =>
-    run ? [{ id, toolUseId: run.launched ? run.toolUseId : undefined }] : [],
+  const ended = [...notified].flatMap(([id, { run, toolUseId }]) =>
+    run ? [{ id, toolUseId: run === "launched" ? toolUseId : undefined }] : [],
   );
   const work = [
     ...(evidence?.foregroundWaits ?? []),
@@ -68,7 +79,10 @@ export function childrenWithSavedOutcomes(
       return !outcome ||
         Date.parse(child.updatedAt) > outcome.atMs + TRAILING_WRITE_MS
         ? child
-        : { ...child, status: outcome.status };
+        : {
+            ...child,
+            saved: { toolUseId: outcome.toolUseId, status: outcome.status },
+          };
     },
   );
 }
@@ -89,9 +103,14 @@ export function findLaunchedChild(
 ): LaunchedChild | undefined {
   const named =
     toolUseId && children.find((child) => child.toolUseId === toolUseId);
-  if (named) return named;
   const id = childId ?? (toolUseId ? childIdByCall.get(toolUseId) : undefined);
-  return id ? (children.find((child) => child.id === id) ?? { id }) : undefined;
+  const child: LaunchedChild | undefined =
+    named ||
+    (id ? (children.find((other) => other.id === id) ?? { id }) : undefined);
+  // One child can have several calls, and a saved outcome belongs to its own.
+  return child?.saved && child.saved.toolUseId === toolUseId
+    ? { ...child, status: child.saved.status, reported: child.saved.status }
+    : child;
 }
 
 /** What only the call can say, while nothing is known of its child. */

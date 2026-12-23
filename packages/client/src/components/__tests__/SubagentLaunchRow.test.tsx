@@ -456,6 +456,14 @@ describe("Claude launches", () => {
         { updatedAt: at(9_050) },
       ),
     ).toBe("completed");
+    // That run's notification names the message, and so says nothing here.
+    const resumedEnd = notification("failed", 9_000);
+    resumedEnd.message!.content = (
+      resumedEnd.message!.content as string
+    ).replace("toolu_2", "toolu_3");
+    expect(shown([resumed, resumedEnd], { updatedAt: at(9_050) })).toBe(
+      "finished",
+    );
     // Activity after the notification is a new run, whose end is unknown.
     const later = { updatedAt: at(30_000) };
     expect(shown([notification("completed", 0)], later)).toBe("finished");
@@ -465,6 +473,54 @@ describe("Claude launches", () => {
         evidence: { subagents: [{ id: "child-2", status: "running" }] },
       }),
     ).toBe("running");
+  });
+
+  it("keeps a saved outcome to the call that it names", () => {
+    const at = (offset: number) => new Date(NOW + offset).toISOString();
+    // The child failed under toolu_2, and a second call then started it again.
+    const again = useCall("toolu_9", "Agent", {
+      description: "Sleep again",
+      prompt: "Sleep.",
+      resume: "child-2",
+      run_in_background: true,
+    });
+    const failed: Message = {
+      ...notified,
+      timestamp: at(0),
+      message: {
+        role: "user",
+        content: (notified.message!.content as string).replace(
+          "completed",
+          "failed",
+        ),
+      },
+    };
+    const messages = [
+      ...background,
+      structuredLaunch,
+      failed,
+      again,
+      answer("toolu_9", "Async agent launched successfully.", {
+        toolUseResult: { status: "async_launched", agentId: "child-2" },
+      }),
+    ];
+    const statuses = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-subagent-launch]")].map(
+        ({ dataset }) => dataset.subagentLaunch,
+      );
+    // Its first activity falls into the time a trailing write is allowed.
+    const child = summary("child-2", {
+      toolUseId: "toolu_9",
+      updatedAt: at(400),
+    });
+    const quiet: ChildFacts = { owned: false, processState: "idle" };
+    const view = render(
+      transcript(messages, { ...quiet, providerChildren: [child] }),
+    );
+    expect(statuses()).toEqual(["failed", "finished"]);
+    // The same when only the transcript names the child.
+    view.rerender(transcript(messages, quiet));
+    expect(statuses()).toEqual(["failed", "finished"]);
   });
 
   it("recalls that outcome when nothing else names the child", () => {
@@ -640,7 +696,11 @@ describe("Codex launches", () => {
       { ...useCall(id, "spawn_agent", { task_name: name }), uuid: id },
       {
         ...answer(id, JSON.stringify({ task_name: `/root/${name}` }), {
-          toolUseResult: { task_name: `/root/${name}`, agent_id: thread },
+          toolUseResult: {
+            task_name: `/root/${name}`,
+            model: "gpt-6.2-sol",
+            agent_id: thread,
+          },
         }),
         uuid: `${id}-result`,
       },
@@ -682,6 +742,8 @@ describe("Codex launches", () => {
     ];
     const view = render(transcript(streamed, facts));
     expect(shown()).toEqual(rows);
+    // The call names no model; Codex reported the one it chose.
+    expect(row().text).toMatch(/6\.2/);
 
     const saved = streamed.map((message): Message => {
       const [block] = message.message!.content as Array<{ input?: object }>;

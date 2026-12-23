@@ -8,8 +8,10 @@ import type {
   GetSessionInput,
   GetSessionMetadataResult,
   GetSessionResult,
+  SourceApiClient,
   YaSourceRuntime,
 } from "../sourceRuntime";
+import { type OnSessionRead, withReportedReads } from "./reportedReads";
 import type { ProviderRuntimeStatusSnapshot } from "../clientSummaryCollections";
 import {
   DEFAULT_ACTIVE_WINDOW_TURN_TARGET,
@@ -62,6 +64,7 @@ type SessionDetailReadSelector<T> = (state: SessionDetailState) => T;
 export interface SessionDetailCoordinatorInput {
   entryKey: SessionDetailEntryKeyInput;
   runtime: YaSourceRuntime;
+  onSessionRead?: OnSessionRead;
   activeWindowTrim?: SessionDetailActiveWindowTrimRuntime;
   /** Omitted: windows always load complete. */
   detailView?: ConversationDetailView;
@@ -198,6 +201,7 @@ type SessionDetailFetchTask = () => Promise<unknown>;
 export class SessionDetailCoordinator {
   readonly entryKey: SessionDetailEntryKeyInput;
   readonly runtime: YaSourceRuntime;
+  readonly api: SourceApiClient;
   /** Fetches the bodies that trimmed windows left out. */
   readonly hydration: MessageHydration;
 
@@ -238,11 +242,15 @@ export class SessionDetailCoordinator {
   constructor({
     entryKey,
     runtime,
+    onSessionRead,
     activeWindowTrim,
     detailView = FULL_DETAIL_VIEW,
   }: SessionDetailCoordinatorInput) {
     this.entryKey = entryKey;
     this.runtime = runtime;
+    this.api = onSessionRead
+      ? withReportedReads(runtime.api, onSessionRead)
+      : runtime.api;
     this.detailView = detailView;
     this.hydration = new MessageHydration({
       window: () => this.window.signal,
@@ -293,10 +301,6 @@ export class SessionDetailCoordinator {
 
   get entryKeyString() {
     return getSessionDetailEntryKey(this.entryKey);
-  }
-
-  get api() {
-    return this.runtime.api;
   }
 
   get cache() {

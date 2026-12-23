@@ -6,8 +6,8 @@
  */
 const times = new WeakMap<object, number>();
 
-export function noteReceived<T extends object>(value: T): T {
-  times.set(value, Date.now());
+export function noteReceived<T extends object>(value: T, at = Date.now()): T {
+  times.set(value, at);
   return value;
 }
 

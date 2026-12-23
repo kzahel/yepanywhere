@@ -131,7 +131,7 @@ export function spawnLaunch(
       input?.subagent_type ??
       input?.agent_role ??
       input?.role,
-    model: input?.model,
+    model: input?.model ?? report?.model,
     childId: report?.agentId,
   };
   // Codex refuses a launch in plain words, without marking the call failed.

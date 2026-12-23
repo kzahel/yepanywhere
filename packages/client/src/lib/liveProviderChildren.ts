@@ -10,6 +10,7 @@ import {
 import type { SessionStatus } from "../types";
 import { normalizedJsonEqual } from "./clientSummaryEquality";
 import { isReportedLiveness } from "./providerChildStatus";
+import { noteReceived } from "./receivedAt";
 
 export interface LiveProviderChildrenInput {
   children: ProviderChildSessionSummary[];
@@ -30,18 +31,25 @@ export function childProcessId(status: SessionStatus): ChildProcessId {
   return status.owner === "none" && status.unconfirmed ? undefined : null;
 }
 
+/** The one error that answers for the session: the server has none such. */
+export function isMissingSession(error: unknown): boolean {
+  return (error as { status?: unknown } | undefined)?.status === 404;
+}
+
 /**
  * The ownership after asking about a process whose stream failed, and getting
- * an error. A server that is down or still starting says nothing about it.
+ * an error. Any other than a missing session says nothing about the process.
  */
 export function ownershipAfterFailedRead(
   previous: SessionStatus,
   error: unknown,
 ): SessionStatus {
   if (previous.owner !== "self") return previous;
-  const code = (error as { status?: unknown } | undefined)?.status;
-  const answered = typeof code === "number" && ![502, 503, 504].includes(code);
-  return answered ? { owner: "none" } : { owner: "none", unconfirmed: true };
+  return noteReceived(
+    isMissingSession(error)
+      ? { owner: "none" }
+      : { owner: "none", unconfirmed: true },
+  );
 }
 
 export interface LiveProviderChildren {

@@ -8,6 +8,7 @@ import {
 } from "../../src/sdk/providers/codex-live-event-conversion.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import {
+  MODEL,
   ROOT,
   activity,
   spawned,
@@ -49,7 +50,7 @@ const saved = (kind: string, id: string, name: string) =>
         kind,
         agent_thread_id: name,
         agent_path: `/root/${name}`,
-        model: null,
+        model: kind === "started" ? MODEL : null,
         reasoning_effort: null,
       },
     },
@@ -101,7 +102,8 @@ const launched = (name: string) => ({
   tool: "spawn_agent",
   input: { task_name: name },
   status: "complete",
-  result: { task_name: `/root/${name}`, agent_id: name },
+  // The call names no model, so its row shows the one Codex chose.
+  result: { task_name: `/root/${name}`, model: MODEL, agent_id: name },
 });
 
 describe("Codex subagent activity", () => {

@@ -10,8 +10,10 @@ import type { ContentBlock, Message } from "../types";
 export interface NotifiedOutcome {
   status: ProviderChildStatus;
   atMs: number;
-  /** The launch or message whose run ended; absent for any other task. */
-  run?: { toolUseId: string; launched: boolean };
+  /** The call that the notification names. */
+  toolUseId: string;
+  /** What that call did to the child; absent for any other task. */
+  run?: "launched" | "messaged";
 }
 
 const STATUSES: ReadonlyMap<string | undefined, ProviderChildStatus> = new Map([
@@ -22,7 +24,7 @@ const STATUSES: ReadonlyMap<string | undefined, ProviderChildStatus> = new Map([
 ]);
 
 interface Facts {
-  notified?: NotifiedOutcome & { childId: string; toolUseId: string };
+  notified?: NotifiedOutcome & { childId: string };
   launches: string[];
   /** Calls that message a child, which gives an ended one another run. */
   messaged: Array<{ toolUseId: string; childId: string; atMs: number }>;
@@ -91,14 +93,12 @@ export function notifiedChildOutcomes(
   const outcomes = new Map<string, NotifiedOutcome>();
   for (const [childId, { toolUseId, status, atMs }] of latest) {
     if ((messagedAt.get(childId) ?? 0) > atMs) continue;
-    const launched = launches.has(toolUseId);
-    outcomes.set(childId, {
-      status,
-      atMs,
-      ...(launched || messaged.get(toolUseId) === childId
-        ? { run: { toolUseId, launched } }
-        : {}),
-    });
+    const run = launches.has(toolUseId)
+      ? "launched"
+      : messaged.get(toolUseId) === childId
+        ? "messaged"
+        : undefined;
+    outcomes.set(childId, { status, atMs, toolUseId, run });
   }
   return outcomes;
 }

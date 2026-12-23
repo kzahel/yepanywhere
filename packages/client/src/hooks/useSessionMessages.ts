@@ -67,6 +67,7 @@ import {
   clearDefaultSessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../lib/sessionDetail/sessionDetailStore";
+import type { OnSessionRead } from "../lib/sessionDetail/reportedReads";
 import type { GetSessionInput, GetSessionResult } from "../lib/sourceRuntime";
 import type {
   MarkdownAugmentMap,
@@ -113,12 +114,12 @@ export interface UseSessionMessagesOptions {
   tailFrom?: string;
   /** Enable opt-in progress paint yields for large initial transcript loads */
   detailedLoadingProgress?: boolean;
-  /** Whether this server aligns Codex stream and durable transcript ids. */
+  /** Called with what each read says about the process; must be stable. */
+  onSessionRead?: OnSessionRead;
   /** Called when initial load completes with session data */
   onLoadComplete?: (result: SessionLoadResult) => void;
   /** Called after versioned REST transcript rows have been applied. */
   onTranscriptReconciled?: (transcriptSnapshotUpdatedAt: string) => void;
-  /** Called on load error */
   onLoadError?: (error: Error) => void;
 }
 
@@ -245,8 +246,7 @@ export function useSessionMessages(
       ? undefined
       : DEFAULT_INITIAL_TAIL_TURNS);
   const runtime = useCurrentSourceRuntime();
-  const sourceKey = runtime.sourceKey;
-  const sourceSummary = runtime.summary;
+  const { sourceKey, summary: sourceSummary } = runtime;
   const historyWindow = useMemo(
     () => ({
       projectId,
@@ -273,12 +273,13 @@ export function useSessionMessages(
       createSessionDetailCoordinator({
         entryKey: snapshotKey,
         runtime,
+        onSessionRead: options.onSessionRead,
         activeWindowTrim: { enabled: getSessionActiveWindowTrimEnabled },
         detailView: createConversationDetailView(sourceKey),
       }),
-    [runtime, snapshotKey, sourceKey],
+    [options.onSessionRead, runtime, snapshotKey, sourceKey],
   );
-  const sourceApi = coordinator.api;
+  const { api: sourceApi, entryKeyString: snapshotKeyString } = coordinator;
   const metadataRefresh = useMemo(
     () => ({
       coordinator,
@@ -296,7 +297,6 @@ export function useSessionMessages(
       metadataRefresh.active = false;
     };
   }, [metadataRefresh]);
-  const snapshotKeyString = coordinator.entryKeyString;
   const scrollMemoryReference = useMemo(
     () => ({ sourceKey, projectId, sessionId }),
     [projectId, sessionId, sourceKey],

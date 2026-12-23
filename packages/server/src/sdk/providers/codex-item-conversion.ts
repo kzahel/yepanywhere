@@ -350,6 +350,7 @@ export function normalizeThreadItem(
         kind: getOptionalString(itemRecord.kind) ?? "",
         childId: getOptionalString(itemRecord.agentThreadId) ?? "",
         path: getOptionalString(itemRecord.agentPath) ?? "",
+        model: getOptionalString(itemRecord.model) ?? undefined,
       };
     }
 
