@@ -2,7 +2,7 @@
 
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   type ComponentProps,
   type ReactNode,
@@ -26,6 +26,7 @@ import {
 import { MessageHydration } from "../../lib/sessionDetail/messageHydration";
 import { hydrateTrimmedMessages } from "../../lib/sessionDetail/trimmedBodyMerge";
 import { FakeSourceTransport } from "../../lib/transport";
+import { requestSessionIsearchOpen } from "../../lib/sessionIsearchGuide";
 import type { ContentBlock, Message } from "../../types";
 import {
   assistantMessage,
@@ -147,9 +148,11 @@ function renderTrimmed(
 ) {
   const server = new TrimmingServer(rows);
   let append!: (message: Message) => void;
+  let setProps!: (props: ListProps) => void;
   function Harness() {
     const [messages, setMessages] = useState(() => trimWindow(rows));
-    const [props] = useState(initialProps);
+    const [props, updateProps] = useState(initialProps);
+    setProps = updateProps;
     const latest = useRef({ messages }).current;
     latest.messages = messages;
     append = (message) => setMessages((current) => [...current, message]);
@@ -198,6 +201,8 @@ function renderTrimmed(
     query,
     queryAll,
     requested: () => server.hydrations.map(({ ids }) => ids),
+    setProps: (props: ListProps) => act(async () => setProps(props)),
+    pills: () => queryAll("[data-conversation-activity-summary]"),
     append: (message: Message) => act(async () => append(message)),
     pill: () => query("[data-conversation-activity-summary]")!,
     status: () =>
@@ -313,11 +318,9 @@ describe("MessageList with trimmed messages", () => {
     await view.append(call);
     await view.append(result);
     await view.settle();
-    const requested = view.server.hydrations.slice(1);
-    expect(new Set(requested.flatMap(({ ids }) => ids))).toEqual(
-      new Set(["late-use", "late-result"]),
-    );
-    for (const pending of requested) await act(async () => pending.answer());
+    await view.answer(1);
+    await view.answer(2);
+    expect(view.requested().slice(1)).toEqual([["late-use"], ["late-result"]]);
     expect(view.queryAll("[data-absent-body]")).toEqual([]);
   });
 
@@ -464,6 +467,49 @@ describe("MessageList with trimmed messages", () => {
     await view.settle();
     expect(view.status()?.textContent).toBe("conversationBodyLoading");
     expect(document.activeElement).toBe(view.pill());
+  });
+
+  it("requests one turn at a time, and none once the session is parked", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed(turns(4));
+    for (const pill of view.pills()) await click(pill);
+    expect(view.requested()).toEqual([["t0-use", "t0-result"]]);
+    await view.answer(0);
+    expect(view.requested()).toHaveLength(2);
+
+    await view.setProps({ inert: true });
+    await view.answer(1);
+    await view.settle();
+    expect(view.requested()).toHaveLength(2);
+
+    await view.setProps({});
+    await view.settle();
+    expect(view.requested()[2]).toEqual([
+      "t2-use",
+      "t2-result",
+      "t3-use",
+      "t3-result",
+    ]);
+  });
+
+  it("does not request rows that search has filtered out", async () => {
+    setConversationViewPreference(true);
+    const view = renderTrimmed(turns(3));
+    for (const pill of view.pills()) await click(pill);
+    await act(async () => requestSessionIsearchOpen());
+    await act(async () => {
+      fireEvent.change(view.query("input[type='search'], input")!, {
+        target: { value: "ask 1" },
+      });
+    });
+    await waitFor(() =>
+      expect(view.query("[data-render-id='ask 2']")).toBeNull(),
+    );
+    await view.answer(0);
+    expect(view.requested()[1]).toEqual(["t1-use", "t1-result"]);
+    await view.answer(1);
+    await view.settle();
+    expect(view.requested()).toHaveLength(2);
   });
 
   it("requests turns only as the first render reaches them", async () => {

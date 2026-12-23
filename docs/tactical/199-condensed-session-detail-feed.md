@@ -331,6 +331,9 @@ Points that differ from, or add to, the plan above:
   collapsed: that is simpler than following each group, and opening one is then
   instant. Turns that search filters out or that progressive rendering has not
   reached are not requested.
+- **One request at a time per window**, and each batch is sent only for what is
+  still wanted by then. Separate requests for turns opened quickly could exceed
+  the server's limit for one user, and kept going after a session was parked.
 - **Each row says that its body is missing**, besides the summary. The full view
   has no summary, and an expanded turn is often taller than the screen.
 - **Keyboard focus** is restored to a summary that expanding replaces, but only

@@ -387,8 +387,9 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   route or message leads to a reload.
 - **Showing bodies completes them.** Turning Conversation View off, or Workflow
   tags on, hydrates every loaded message and anything a trimmed request already
-  in flight still brings, whatever is revealed or parked. Turning the developer
-  flag off only stops new trimmed requests.
+  in flight still brings, whatever is revealed or parked. Going back stops the
+  batches that were not sent yet. Turning the developer flag off only stops new
+  trimmed requests.
 - **Broken windows are replaced.** If a loaded message no longer exists, or the
   server cannot hydrate, the client reloads the window complete, once, without
   unmounting the view. Requests that need the same recovery wait for that reload
@@ -424,6 +425,13 @@ revealed. Neither is a collapsed turn, nor anything in a parked session. A turn
 without trimmed rows sends no request, and collapsing and expanding a loaded
 turn is instant. A session that never loaded a trimmed row is never searched for
 one.
+
+- **One request at a time.** The bodies of one loaded window are requested in
+  batches, one after another, however many turns are opened at once. Whether a
+  batch is still wanted is checked again when its turn comes: what was collapsed,
+  filtered out or parked meanwhile is left out, without counting as failed.
+  Revealing it again asks again. A failure ends the other batches of the same
+  request only.
 
 - **An absent body never looks complete or empty.** Until it arrives, a tool
   call shows its name, its ordinary one-line summary and **Loading…**; a

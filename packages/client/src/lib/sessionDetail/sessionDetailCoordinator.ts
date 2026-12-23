@@ -403,7 +403,10 @@ export class SessionDetailCoordinator {
     if (!loaded.some(isBodyTrimmed)) return;
     this.trims = true;
     this.hydration.noteTrimmedRows();
-    if (this.detailView.needsFullBodies()) void this.hydration.hydrateLoaded();
+    if (this.detailView.needsFullBodies())
+      void this.hydration.hydrateLoaded(() =>
+        this.detailView.needsFullBodies(),
+      );
   }
 
   beginInitialLoad(

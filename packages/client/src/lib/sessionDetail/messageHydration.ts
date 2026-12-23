@@ -10,8 +10,17 @@ export const OVERTAKEN_LIMIT = 3;
 
 export type MessageHydrationStatus = "idle" | "loading" | "error";
 
-/** A batch ends as `"replaced"` when its window ended first. */
-type BatchOutcome = "complete" | "failed" | "replaced";
+/**
+ * A batch ends as `"replaced"` when its window ended first, and as
+ * `"withdrawn"` when nothing it held was wanted any more at its turn.
+ */
+type BatchOutcome = "complete" | "failed" | "replaced" | "withdrawn";
+
+/** What one caller asked for, and whether it still wants it. */
+interface Demand {
+  messageIds: ReadonlySet<string>;
+  wants(id: string): boolean;
+}
 
 export interface MessageHydrationOwner {
   /** The loaded window's life; a view that closed keeps an aborted one. */
@@ -42,11 +51,18 @@ function isRouteUnavailable(error: unknown): boolean {
  *
  * Progress is kept per message rather than per request, so two groups that
  * share messages share the request and each still reads its own status.
+ *
+ * A window has one request under way at most. The server admits only a few per
+ * user, and a reader can open many turns before the first one answers. A batch
+ * that waits its turn is sent only for what is still wanted by then.
  */
 export class MessageHydration {
   private readonly inFlight = new Map<string, Promise<BatchOutcome>>();
   private readonly failed = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly demands = new Set<Demand>();
+  /** Settles when the last batch in this window's queue has. */
+  private queue: Promise<unknown> = Promise.resolve();
   private trimmedRowsSeen = false;
 
   constructor(private readonly owner: MessageHydrationOwner) {}
@@ -69,14 +85,30 @@ export class MessageHydration {
    * Resolves true once none of them is still missing its body; a failure is
    * reported by `statusOf` and retried by calling this again. When the window
    * is replaced meanwhile, whatever the new one still lacks is requested anew.
+   *
+   * `wants` is asked again before each batch: what it gives up meanwhile is not
+   * requested, unless another caller wants it, and does not count as failed.
    */
-  async hydrate(messageIds: Iterable<string>): Promise<boolean> {
-    const demanded = [...messageIds];
+  async hydrate(
+    messageIds: Iterable<string>,
+    wants: (id: string) => boolean = () => true,
+  ): Promise<boolean> {
+    const demand: Demand = { messageIds: new Set(messageIds), wants };
+    this.demands.add(demand);
+    try {
+      return await this.fulfil(demand);
+    } finally {
+      this.demands.delete(demand);
+    }
+  }
+
+  private async fulfil(demand: Demand): Promise<boolean> {
     for (let attempt = 0; ; attempt += 1) {
-      const wanted = this.stillTrimmed(demanded);
-      if (wanted.length === 0) return true;
+      const lacking = this.stillTrimmed(demand.messageIds);
+      if (lacking.length === 0) return true;
+      const wanted = lacking.filter(demand.wants);
       const window = this.owner.window();
-      if (window.aborted) return false;
+      if (wanted.length === 0 || window.aborted) return false;
       if (attempt > OVERTAKEN_LIMIT) {
         this.settle([], wanted);
         return false;
@@ -92,7 +124,6 @@ export class MessageHydration {
       }
       const outcomes = await Promise.all(this.requestAll(wanted, window));
       if (outcomes.includes("failed")) return false;
-      if (!outcomes.includes("replaced")) return true;
     }
   }
 
@@ -108,10 +139,11 @@ export class MessageHydration {
       if (shared) pending.add(shared);
       else unrequested.push(id);
     }
-    let previous = Promise.resolve<BatchOutcome>("complete");
+    let previous: Promise<BatchOutcome> | undefined;
     for (let at = 0; at < unrequested.length; at += HYDRATION_BATCH_SIZE) {
       const batch = unrequested.slice(at, at + HYDRATION_BATCH_SIZE);
-      previous = this.runBatch(batch, previous, window);
+      previous = this.runBatch(batch, this.queue, previous, window);
+      this.queue = previous;
       pending.add(previous);
       for (const id of batch) {
         this.failed.delete(id);
@@ -123,8 +155,8 @@ export class MessageHydration {
   }
 
   /** Hydrate every trimmed message loaded now, including earlier failures. */
-  hydrateLoaded(): Promise<boolean> {
-    return this.hydrate(trimmedMessageIds(this.owner.readMessages()));
+  hydrateLoaded(wants?: () => boolean): Promise<boolean> {
+    return this.hydrate(trimmedMessageIds(this.owner.readMessages()), wants);
   }
 
   /** Status of one group, given the IDs of its still-trimmed messages. */
@@ -146,6 +178,7 @@ export class MessageHydration {
 
   /** Forget progress on a window whose life has just ended. */
   reset(): void {
+    this.queue = Promise.resolve();
     if (this.inFlight.size === 0 && this.failed.size === 0) return;
     this.inFlight.clear();
     this.failed.clear();
@@ -153,18 +186,22 @@ export class MessageHydration {
   }
 
   private async runBatch(
-    batch: readonly string[],
-    previous: Promise<BatchOutcome>,
+    queued: readonly string[],
+    turn: Promise<unknown>,
+    previousOfDemand: Promise<BatchOutcome> | undefined,
     window: AbortSignal,
   ): Promise<BatchOutcome> {
-    // One batch at a time: a whole window can be thousands of bodies, and the
-    // rest of it would fail the same way.
-    const before = await previous;
+    await turn.catch(() => {});
     if (window.aborted) return "replaced";
-    if (before !== "complete") {
-      this.settle(batch, batch);
+    // The rest of a demand would fail the same way.
+    if ((await previousOfDemand) === "failed") {
+      this.settle(queued, queued);
       return "failed";
     }
+    const batch = this.stillTrimmed(queued.filter((id) => this.isWanted(id)));
+    const dropped = queued.filter((id) => !batch.includes(id));
+    if (dropped.length > 0) this.settle(dropped, []);
+    if (batch.length === 0) return "withdrawn";
     let result: HydrateSessionMessagesResult;
     try {
       result = await this.request(batch, window);
@@ -211,6 +248,13 @@ export class MessageHydration {
       window.removeEventListener("abort", abandon);
       deadline?.removeEventListener("abort", expire);
     }
+  }
+
+  private isWanted(id: string): boolean {
+    for (const demand of this.demands) {
+      if (demand.messageIds.has(id) && demand.wants(id)) return true;
+    }
+    return false;
   }
 
   private stillTrimmed(messageIds: Iterable<string>): string[] {
