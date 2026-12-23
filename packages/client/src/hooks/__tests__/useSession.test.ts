@@ -25,7 +25,6 @@ import type { SessionWatchChangeEvent } from "../useSessionWatchStream";
 
 const apiMocks = vi.hoisted(() => ({
   getAgentMappings: vi.fn(),
-  getAgentSession: vi.fn(),
   getSessionMetadata: vi.fn(),
   requestRecap: vi.fn(),
   requestSessionRecap: vi.fn(),
@@ -46,13 +45,11 @@ const sessionMessagesMock = vi.hoisted(() => ({
 const fetchNewMessages = vi.fn(async () => {});
 const fetchSessionMetadata = vi.fn(async () => {});
 const registerToolUseAgent = vi.fn();
-const handleStreamSubagentMessage = vi.fn();
-const mergeLoadedAgentContent = vi.fn();
-const updateAgentContextUsage = vi.fn();
-const clearAgentStreamingPlaceholders = vi.fn();
 const clearStreamingPlaceholders = vi.fn();
 const applyFinalMarkdownAugment = vi.fn();
 const updateSession = vi.fn();
+const handleStreamEvent = vi.fn(() => false);
+const handleStreamMessageEvent = vi.fn();
 
 let fileActivityOptions:
   | {
@@ -86,15 +83,6 @@ let sessionStreamErrorHandler: (() => void | Promise<void>) | null = null;
 function settleStreamDispatch() {
   vi.advanceTimersByTime(DEFAULT_STREAM_DISPATCH_MIN_GAP_MS);
 }
-
-let streamingContentOptions:
-  | {
-      onAgentContextUsage?: (
-        agentId: string,
-        usage: { inputTokens: number; percentage: number },
-      ) => void;
-    }
-  | undefined;
 
 let sessionMessagesOptions:
   | {
@@ -191,7 +179,6 @@ vi.mock("../useSessionMessages", () => ({
     }, [options.onTranscriptReconciled, reconciledAt]);
     return {
       messages: sessionMessagesMock.messages,
-      agentContent: {},
       toolUseToAgent: new Map(),
       markdownAugments: {},
       applyFinalMarkdownAugment,
@@ -212,13 +199,9 @@ vi.mock("../useSessionMessages", () => ({
       },
       updateSession,
       handleStreamingUpdate: vi.fn(),
-      handleStreamMessageEvent: vi.fn(),
+      handleStreamMessageEvent,
       flushPendingStreamMessage: vi.fn(),
-      handleStreamSubagentMessage,
       registerToolUseAgent,
-      mergeLoadedAgentContent,
-      updateAgentContextUsage,
-      clearAgentStreamingPlaceholders,
       clearStreamingPlaceholders,
       fetchNewMessages,
       fetchSessionMetadata,
@@ -258,10 +241,9 @@ vi.mock("../useSessionWatchStream", () => ({
 }));
 
 vi.mock("../useStreamingContent", () => ({
-  useStreamingContent: vi.fn((options) => {
-    streamingContentOptions = options;
+  useStreamingContent: vi.fn(() => {
     return {
-      handleStreamEvent: vi.fn(() => false),
+      handleStreamEvent,
       clearStreaming: vi.fn(),
       cleanup: vi.fn(),
     };
@@ -276,11 +258,6 @@ describe("useSession completion reconciliation", () => {
     vi.clearAllMocks();
     apiMocks.getAgentMappings.mockReset();
     apiMocks.getAgentMappings.mockResolvedValue({ mappings: [] });
-    apiMocks.getAgentSession.mockReset();
-    apiMocks.getAgentSession.mockResolvedValue({
-      messages: [],
-      status: "completed",
-    });
     apiMocks.getSessionMetadata.mockReset();
     apiMocks.requestRecap.mockReset();
     apiMocks.requestRecap.mockResolvedValue({ supported: true });
@@ -299,7 +276,6 @@ describe("useSession completion reconciliation", () => {
     sessionStreamHandler = null;
     sessionStreamSessionId = undefined;
     sessionStreamErrorHandler = null;
-    streamingContentOptions = undefined;
     sessionMessagesMock.messages = [];
     sessionMessagesMock.loading = false;
     sessionMessagesMock.provider = "codex";
@@ -721,11 +697,6 @@ describe("useSession completion reconciliation", () => {
         },
       ],
     });
-    const agentContent = {
-      messages: [{ id: "agent-msg-1", type: "assistant", content: "done" }],
-      status: "completed",
-    };
-    apiMocks.getAgentSession.mockResolvedValue(agentContent);
 
     renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {
@@ -742,10 +713,6 @@ describe("useSession completion reconciliation", () => {
     expect(registerToolUseAgent).toHaveBeenCalledWith(
       "toolu-pending-1",
       "agent-1",
-    );
-    expect(mergeLoadedAgentContent).toHaveBeenCalledWith(
-      "agent-1",
-      agentContent,
     );
   });
 
@@ -818,73 +785,82 @@ describe("useSession completion reconciliation", () => {
     expect(sessionStreamSessionId).toBe("sess-1");
   });
 
-  it("routes agent context usage through the action wrapper", () => {
+  it("keeps every subagent frame out of the parent transcript", () => {
     renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {
         owner: "self",
         processId: "proc-1",
       }),
     );
-
-    const usage = { inputTokens: 2400, percentage: 48 };
-    act(() => {
-      streamingContentOptions?.onAgentContextUsage?.("agent-1", usage);
-    });
-
-    expect(updateAgentContextUsage).toHaveBeenCalledWith("agent-1", usage);
-  });
-
-  it("routes subagent placeholder cleanup through the action wrapper", () => {
-    renderHook(() =>
-      useSession(PROJECT_ID, "sess-1", {
-        owner: "self",
-        processId: "proc-1",
-      }),
-    );
+    const child = { isSubagent: true, agentId: "provider-child-1" };
 
     act(() => {
       sessionStreamHandler?.({
+        ...child,
         eventType: "message",
-        type: "assistant",
-        id: "assistant-1",
-        isSubagent: true,
-        parentToolUseId: "toolu-subagent-1",
-        content: "done",
+        type: "stream_event",
+        event: { type: "message_start", message: { id: "msg-child" } },
       });
-    });
-
-    expect(clearAgentStreamingPlaceholders).toHaveBeenCalledWith(
-      "toolu-subagent-1",
-    );
-  });
-
-  it("routes current Claude child messages by provider agent ID", () => {
-    renderHook(() =>
-      useSession(PROJECT_ID, "sess-1", {
-        owner: "self",
-        processId: "proc-1",
-      }),
-    );
-
-    act(() => {
+      for (const type of ["user", "assistant", "system", "result"]) {
+        sessionStreamHandler?.({
+          ...child,
+          eventType: "message",
+          type,
+          id: `child-${type}`,
+          content: "child text",
+        });
+      }
       sessionStreamHandler?.({
         eventType: "message",
-        type: "assistant",
-        id: "assistant-current-child",
-        isSubagent: true,
-        agentId: "provider-child-1",
-        content: "done",
+        type: "user",
+        id: "parent-user",
+        content: "parent text",
       });
+      // Frames of one burst are delivered together after a short gap.
+      settleStreamDispatch();
     });
 
-    expect(clearAgentStreamingPlaceholders).toHaveBeenCalledWith(
-      "provider-child-1",
-    );
-    expect(handleStreamSubagentMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "assistant-current-child" }),
-      "provider-child-1",
-    );
+    expect(handleStreamEvent).not.toHaveBeenCalled();
+    expect(
+      handleStreamMessageEvent.mock.calls.map(([message]) => message.id),
+    ).toEqual(["parent-user"]);
+    // A parent reply that streams meanwhile keeps its own rows.
+    expect(clearStreamingPlaceholders).not.toHaveBeenCalled();
     expect(registerToolUseAgent).not.toHaveBeenCalled();
+  });
+
+  it("learns the child of a launch call from a frame that names both", () => {
+    renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", {
+        owner: "self",
+        processId: "proc-1",
+      }),
+    );
+
+    act(() => {
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "assistant",
+        id: "child-1",
+        isSubagent: true,
+        parentToolUseId: "toolu-parent",
+        content: "older SDK, no child id",
+      });
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "assistant",
+        id: "child-2",
+        isSubagent: true,
+        parentToolUseId: "toolu-parent",
+        agentId: "provider-child-1",
+        content: "current SDK",
+      });
+      settleStreamDispatch();
+    });
+
+    expect(registerToolUseAgent.mock.calls).toEqual([
+      ["toolu-parent", "provider-child-1"],
+    ]);
   });
 
   it("routes main placeholder cleanup through the action wrapper", () => {
@@ -905,7 +881,6 @@ describe("useSession completion reconciliation", () => {
     });
 
     expect(clearStreamingPlaceholders).toHaveBeenCalledTimes(1);
-    expect(clearAgentStreamingPlaceholders).not.toHaveBeenCalled();
   });
 
   it("routes session metadata events through the action wrapper", () => {

@@ -1,4 +1,3 @@
-import { getModelContextWindow } from "@yep-anywhere/shared";
 import { useCallback, useRef } from "react";
 import {
   isBrowserDebugPerformanceRecording,
@@ -34,24 +33,12 @@ export interface StreamingMarkdownCallbacks {
   captureHtml?: () => string | null;
 }
 
-/** Context usage info for subagent progress tracking */
-export interface ContextUsage {
-  inputTokens: number;
-  percentage: number;
-}
-
 /** Options for useStreamingContent hook */
 export interface UseStreamingContentOptions {
   /** Called when a streaming message needs to be updated in state */
-  onUpdateMessage: (message: Message, agentId?: string) => void;
+  onUpdateMessage: (message: Message) => void;
   /** Streaming markdown callbacks (passed through) */
   streamingMarkdownCallbacks?: StreamingMarkdownCallbacks;
-  /** Callback when toolUseId→agentId mapping is discovered */
-  onToolUseMapping?: (toolUseId: string, agentId: string) => void;
-  /** Callback for agent context usage updates */
-  onAgentContextUsage?: (agentId: string, usage: ContextUsage) => void;
-  /** Fallback context window size when stream metadata doesn't include one */
-  contextWindowSize?: number;
 }
 
 /** Result from useStreamingContent hook */
@@ -62,15 +49,12 @@ export interface UseStreamingContentResult {
   clearStreaming: () => void;
   /** Cleanup function for useEffect (clears timers) */
   cleanup: () => void;
-  /** Get the current streaming agent ID (for routing assistant messages) */
-  getCurrentAgentId: () => string | null;
 }
 
 /** Internal streaming state for a message */
 interface StreamingState {
   blocks: ContentBlock[];
   isStreaming: boolean;
-  agentId?: string;
   partialInputJson: Map<number, string>;
 }
 
@@ -80,19 +64,12 @@ interface StreamingState {
  * This hook handles:
  * - Accumulating content blocks from streaming API events
  * - Throttling UI updates to avoid overwhelming React with re-renders
- * - Routing subagent streams via agentId
  * - Notifying streaming markdown context of updates
  */
 export function useStreamingContent(
   options: UseStreamingContentOptions,
 ): UseStreamingContentResult {
-  const {
-    onUpdateMessage,
-    streamingMarkdownCallbacks,
-    onToolUseMapping,
-    onAgentContextUsage,
-    contextWindowSize: defaultContextWindowSize,
-  } = options;
+  const { onUpdateMessage, streamingMarkdownCallbacks } = options;
 
   // Streaming state: accumulates content from stream_event messages
   // Key is the message uuid, value is the accumulated content blocks
@@ -101,9 +78,6 @@ export function useStreamingContent(
   // Track current streaming message ID (from message_start event)
   // Each stream_event has its own uuid, but they all belong to the same message
   const currentStreamingIdRef = useRef<string | null>(null);
-
-  // Track current streaming agentId (if this is a subagent stream)
-  const currentStreamingAgentIdRef = useRef<string | null>(null);
 
   // Throttle streaming UI updates to avoid overwhelming React with re-renders
   // Data accumulates in streamingContentRef immediately, but state updates are batched
@@ -145,8 +119,7 @@ export function useStreamingContent(
         _source: "sdk",
       };
 
-      // Call the update callback with optional agentId for routing
-      onUpdateMessage(streamingMessage, streaming.agentId);
+      onUpdateMessage(streamingMessage);
     },
     [onUpdateMessage],
   );
@@ -281,7 +254,6 @@ export function useStreamingContent(
     throttle.intervalMs = STREAMING_UPDATE_BASE_MS;
     streamingContentRef.current.clear();
     currentStreamingIdRef.current = null;
-    currentStreamingAgentIdRef.current = null;
   }, [cancelStreamingTimers]);
 
   // Process a stream_event SSE message
@@ -323,68 +295,16 @@ export function useStreamingContent(
         });
       }
 
-      // Check if this is a subagent stream (marked by server via markSubagent)
-      // Legacy SDK: uses parentToolUseId as routing key
-      // SDK 0.2.76+: uses agentId directly (no parentToolUseId)
-      const parentToolUseId =
-        typeof data.parentToolUseId === "string"
-          ? data.parentToolUseId
-          : undefined;
-      const providerAgentId =
-        typeof data.agentId === "string" ? data.agentId : undefined;
-      const isSubagentStream =
-        data.isSubagent && (parentToolUseId || providerAgentId);
-      const streamAgentId = isSubagentStream
-        ? (providerAgentId ?? parentToolUseId)
-        : undefined;
-
-      // Legacy streams use the parent tool call as their child key. Current
-      // streams carry the provider child ID; only register a Task mapping when
-      // the stream also identifies the parent tool call.
-      if (parentToolUseId && streamAgentId && onToolUseMapping) {
-        onToolUseMapping(parentToolUseId, streamAgentId);
-      }
-
       // Handle message_start to capture the message ID for this streaming response
       // Each stream_event has its own uuid, but they all belong to the same API message
       if (eventType === "message_start") {
         const message = event.message as Record<string, unknown> | undefined;
         if (message?.id) {
           currentStreamingIdRef.current = message.id as string;
-          // Also track if this is a subagent stream
-          currentStreamingAgentIdRef.current = streamAgentId ?? null;
           // Notify streaming markdown context of new message
           streamingMarkdownCallbacks?.setCurrentMessageId?.(
             message.id as string,
           );
-
-          // Extract context usage for subagent progress tracking
-          // Note: We only update subagent context usage from message_start, not main session.
-          // Main session context usage comes from the API (which reads from JSONL after
-          // the assistant message is complete with full usage data).
-          if (streamAgentId && onAgentContextUsage) {
-            const usage = message.usage as
-              | { input_tokens?: number }
-              | undefined;
-            if (usage?.input_tokens) {
-              const inputTokens = usage.input_tokens;
-              const model =
-                typeof message.model === "string" ? message.model : undefined;
-              const modelContextWindow =
-                typeof message.model_context_window === "number"
-                  ? message.model_context_window
-                  : undefined;
-              const contextWindow =
-                modelContextWindow && modelContextWindow > 0
-                  ? modelContextWindow
-                  : model
-                    ? getModelContextWindow(model)
-                    : (defaultContextWindowSize ??
-                      getModelContextWindow(undefined));
-              const percentage = (inputTokens / contextWindow) * 100;
-              onAgentContextUsage(streamAgentId, { inputTokens, percentage });
-            }
-          }
         }
         return true;
       }
@@ -392,8 +312,6 @@ export function useStreamingContent(
       // Use the captured message ID, or fall back to generating one
       const streamingId =
         currentStreamingIdRef.current ?? `stream-${Date.now()}`;
-      // Use tracked agentId, falling back to current message's agentId
-      const agentId = currentStreamingAgentIdRef.current ?? streamAgentId;
 
       // Handle different stream event types
       if (eventType === "content_block_start") {
@@ -409,7 +327,6 @@ export function useStreamingContent(
           ) ?? {
             blocks: [],
             isStreaming: true,
-            agentId, // Track which agent this stream belongs to
             partialInputJson: new Map(),
           };
           // Ensure array is long enough
@@ -495,16 +412,8 @@ export function useStreamingContent(
       flushStreamingUpdates,
       clearStreaming,
       streamingMarkdownCallbacks,
-      onToolUseMapping,
-      onAgentContextUsage,
-      defaultContextWindowSize,
     ],
   );
-
-  // Get the current streaming agent ID (for routing assistant messages)
-  const getCurrentAgentId = useCallback(() => {
-    return currentStreamingAgentIdRef.current;
-  }, []);
 
   // Cleanup function for useEffect (clears timers)
   const cleanup = useCallback(() => {
@@ -517,6 +426,5 @@ export function useStreamingContent(
     handleStreamEvent,
     clearStreaming,
     cleanup,
-    getCurrentAgentId,
   };
 }

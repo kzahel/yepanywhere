@@ -369,6 +369,50 @@ grey pill; the existing session unread state strengthens its fill and weight,
 then viewing the session settles it again without a separate child-count
 acknowledgement state.
 
+### Transcript launch row
+
+`SubagentLaunchRow` is the only row for a native subagent launch: Claude's
+`Task`/`Agent`, Codex's `spawn_agent`, and the Antigravity, Grok and OpenCode
+calls mapped to them. The two tool renderers only translate a provider's record
+into its fields.
+
+The row joins its child by launch call id, else by the child id that the
+result, a live child frame or the agent-mapping route names. A Codex result
+names only the task, so until the launch record is read a child of that name
+stands for the call if exactly one unclaimed child has it.
+
+Name and type come from the child summary, then from the call. The status is,
+in order:
+
+1. the child's reported status;
+2. the outcome in the call's own result, such as `completed` or a refusal;
+3. **Finished** for a child reported stopped without an outcome;
+4. **Running** while the call is pending, or while the three-minute inference
+   holds for a child nothing reports on; **Finished** once it no longer does;
+5. **Launched** when the call returned and no summary has arrived.
+
+A background launch returns at once and says nothing about the outcome. A
+session without a live process owned by this server cannot show a child as
+running from a report.
+
+A refused launch reads failed, shows the provider's words and offers no Open.
+Codex does not flag such a call: any `spawn_agent` answer that is plain text,
+other than Antigravity's acknowledgement, is a refusal. Model, duration and
+tokens appear only when reported. The child's final answer, where the call
+returns it, is readable in the row's disclosure; its transcript is on the child
+page only. A row whose body was
+[trimmed](conversation-view.md) shows the launch name and no status until the
+body loads.
+
+Codex encrypts the `message` it sends to a child. The transcript projection
+drops such a field from agent calls, so no row, tooltip, search, copy or raw
+view contains it. `send_message`, `followup_task`, `wait_agent`,
+`interrupt_agent`, `close_agent` and `list_agents` are one line each: what was
+done, to which child, and the outcome when it is not the expected one.
+
+Rows read children through `SubagentLaunchContext`. Its value changes only
+when a row could show something else, not on each liveness update.
+
 The parent session header has no provider-child control and the session has
 no managed child window. The composer rail, sidebar outline, session-list
 cards, Agents and the transcript's Task / spawn-agent rows provide navigation.
@@ -416,12 +460,12 @@ The nested page is the regular session shell rather than a page-only layout:
 
 - The 44 px session header carries the overlay-sidebar opener on narrow
   layouts (the desktop sidebar keeps its own toggle), the project breadcrumb,
-  the child title (description, else agent type, else the parent's summary
-  title for it), an agent-type badge when it differs from the title, and the
+  the child title (the parent's summary title for it, as on the launch row,
+  else description, else agent type), an agent-type badge when it differs from the title, and the
   parent's provider badge when the parent summary is known.
 - A compact bar under the header links back to the parent ("Subagent of:" and
   the parent's title, or a generic label before its summary loads), with a
-  Read-only badge and a Running indicator while the child reports running.
+  Read-only badge and the child's status in the words of the launch row.
 - The transcript renders through the session `MessageList`, with the parent's
   project path for file links. Loading, failure and empty transcripts are
   stated in place; the return links stay available in every state.
@@ -653,10 +697,14 @@ lines after initial blank lines, retaining large legacy records with linear
 chunk processing and without reading the rest of a long child. Invalid or
 oversized optional sidecars leave that legacy fallback available. Retired readers return no fresh mappings.
 
-Inline content follows the heavier session-detail path. Current Claude streams
-route content by the provider child ID and map a parent tool call only when that
-ID is actually present. Reload and lazy-load endpoints pass the canonical
-parent ID into the reader, which makes current-layout discovery parent-scoped.
+The client drops every child frame of a parent's stream before the parent's
+transcript, streaming row and pre-load buffer. A frame that names both its
+parent tool call and its child id records which child the call started.
+Reload leaves child rows out on the server. After a load, a pending launch that
+no summary names asks the agent-mapping route once for its child: OpenCode's
+summaries carry no launch call. Child content loads on the child page, through
+an endpoint that passes the canonical parent ID into the reader, which makes
+current-layout discovery parent-scoped.
 
 The Agents projection still comes from the process snapshot. Project and
 global session lists attach children for idle parents too. Indexed Claude,

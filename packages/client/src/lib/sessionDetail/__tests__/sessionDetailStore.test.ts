@@ -53,7 +53,6 @@ function snapshot(
       messageCount: messageIds.length,
       ownership: { owner: "none" },
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: messageIds[messageIds.length - 1],
     maxPersistedTimestampMs: 0,

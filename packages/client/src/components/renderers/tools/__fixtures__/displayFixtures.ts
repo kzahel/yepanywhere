@@ -275,12 +275,12 @@ export const displayFixtures = {
       text: "Background agent",
       provenance: claude,
     },
-    "plain-text": {
+    text: {
       input: { prompt: "Inspect contracts", description: "Contract agent" },
       result: "Contract text output",
       text: "Contract text output",
       provenance:
-        "Synthetic plain-text provider output; metadata unavailable, checked input remains usable.",
+        "OpenCode task call, whose result is the child's text and nothing else.",
     },
     standard: {
       input: {
@@ -456,6 +456,60 @@ export const displayFixtures = {
       input: { message: "Inspect contracts", description: "Contract agent" },
       result: { agent_id: "contract-child" },
       text: "Contract agent",
+      provenance: codex,
+    },
+    "task-name": {
+      input: { task_name: "contract_child" },
+      result: '{"task_name":"/root/contract_child"}',
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  send_message: {
+    standard: {
+      input: { target: "/root/contract_child" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  followup_task: {
+    standard: {
+      input: { target: "contract_child", message: "Check the contract again" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  wait_agent: {
+    standard: {
+      input: {},
+      result: '{"message":"Wait timed out.","timed_out":true}',
+      text: "timed out",
+      provenance: codex,
+    },
+  },
+  interrupt_agent: {
+    standard: {
+      input: { target: "contract_child" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  close_agent: {
+    standard: {
+      input: { target: "contract_child" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  list_agents: {
+    standard: {
+      input: {},
+      result: "",
+      text: "subagents",
       provenance: codex,
     },
   },

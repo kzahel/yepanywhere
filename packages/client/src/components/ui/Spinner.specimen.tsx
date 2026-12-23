@@ -26,7 +26,7 @@ export function Sizes() {
       <Spinner />
       <Spinner size="large" label="Loading" />
       <span style={{ color: "var(--text-muted)" }}>
-        <Spinner size="small" /> Loading agent content…
+        <Spinner size="small" /> Loading transcript…
       </span>
       <span style={{ color: "var(--error-color)" }}>
         <Spinner /> Inherits color

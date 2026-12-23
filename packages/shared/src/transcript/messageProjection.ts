@@ -31,6 +31,7 @@ import { isClaudeNarrationBlock } from "./narration.js";
 import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
 import { parseAgentResultFromText } from "./agentResults.js";
+import { withoutEncryptedAgentText } from "./encryptedAgentText.js";
 import { contentBlocksText } from "./slashCommandBodies.js";
 import { trimmedOutputFacts } from "./trimFacts.js";
 import type { TranscriptProjectionAugments } from "./types.js";
@@ -867,7 +868,7 @@ function processMessage(
                 : updateToolCallSnapshot(
                     existingItem,
                     msg,
-                    block.input,
+                    withoutEncryptedAgentText(block.name, block.input),
                     block._displayActions,
                     block._mcpApp,
                     block._completedWithoutResult === true,
@@ -885,7 +886,7 @@ function processMessage(
           type: "tool_call",
           id: block.id,
           toolName: block.name,
-          toolInput: block.input,
+          toolInput: withoutEncryptedAgentText(block.name, block.input),
           ...(block._displayActions
             ? { displayActions: block._displayActions }
             : {}),

@@ -1,0 +1,106 @@
+.row {
+  margin: var(--space-1) 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.failed {
+  background: rgba(255, 100, 100, 0.03);
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.header {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  font-size: var(--font-size-base);
+}
+
+.expandable:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.disclosure {
+  flex-shrink: 0;
+  width: 1em;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+/* The facts move below a name that would otherwise be cut to a few letters. */
+.name {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.stats {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.open {
+  flex-shrink: 0;
+}
+
+.reason,
+.prompt {
+  max-height: 200px;
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  padding: var(--space-2);
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-code);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reason {
+  background: var(--bg-error);
+}
+
+.answer {
+  max-height: 500px;
+  margin: 0 var(--space-2) var(--space-2);
+  padding-left: var(--space-3);
+  overflow-y: auto;
+  border-left: 2px solid var(--border-color);
+}
+
+.request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

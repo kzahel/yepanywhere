@@ -127,10 +127,6 @@
     "count": 1,
     "reason": "0.9375rem plan heading computes to 17.25px at 115%, over 1px from adjacent scaled type tokens; preserve transcript wrapping."
   },
-  "components/renderers/tools/TaskPresentation.module.css": {
-    "count": 1,
-    "reason": "The 0.625rem task model label follows browser root-font preferences; close with an approved matching rem-based metadata token."
-  },
   "components/renderers/tools/TodoWriteRenderer.module.css": {
     "count": 1,
     "reason": "The 1rem todo status glyph preserves browser root-font scaling; close with an approved rem-based status-glyph token."

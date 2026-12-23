@@ -216,6 +216,7 @@ describe("ProviderChildSessionPage", () => {
       "/projects/proj-1/sessions/sess-1",
     );
     expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText("Completed")).toBeTruthy();
     expect(screen.queryByText("Running")).toBeNull();
 
     const footer = screen.getByRole("contentinfo");
@@ -359,6 +360,7 @@ describe("ProviderChildSessionPage", () => {
       });
       await tick(0);
       expect(screen.queryByText("Running")).toBeNull();
+      expect(screen.getByText("Failed")).toBeTruthy();
       expect(getAgentSession).toHaveBeenCalledTimes(2);
 
       // A last row that trailed the report, with no event to announce it.

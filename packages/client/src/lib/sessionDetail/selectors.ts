@@ -5,17 +5,12 @@ import type {
   ActiveToolApproval,
   TranscriptProjectionAugments,
 } from "@yep-anywhere/shared/transcript/types";
-import type {
-  AgentContentMap,
-  MarkdownAugmentMap,
-  SessionDetailState,
-} from "./types";
+import type { MarkdownAugmentMap, SessionDetailState } from "./types";
 
 export interface SessionDetailRuntimeSnapshot {
   messages: readonly Message[];
   session: SessionMetadata | null;
   pagination?: PaginationInfo;
-  agentContent: AgentContentMap;
   markdownAugments: MarkdownAugmentMap;
   toolUseToAgentEntries: Array<[string, string]>;
   lastMessageId?: string;
@@ -30,7 +25,6 @@ export function selectSessionDetailRuntimeSnapshot(
     messages: state.messages,
     session: state.session,
     pagination: state.pagination,
-    agentContent: state.agentContent,
     markdownAugments: state.markdownAugments,
     toolUseToAgentEntries: state.toolUseToAgentEntries,
     lastMessageId: state.lastMessageId,
@@ -48,12 +42,6 @@ export function selectSessionDetailMessages(
   state: SessionDetailState,
 ): Message[] {
   return state.messages;
-}
-
-export function selectSessionDetailAgentContent(
-  state: SessionDetailState,
-): AgentContentMap {
-  return state.agentContent;
 }
 
 export function selectSessionDetailToolUseToAgentEntries(

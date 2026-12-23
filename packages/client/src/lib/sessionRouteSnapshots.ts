@@ -1,9 +1,6 @@
 import type { PaginationInfo } from "../api/client";
 import type { Message, SessionMetadata } from "../types";
-import type {
-  AgentContentMap,
-  MarkdownAugmentMap,
-} from "./sessionDetail/types";
+import type { MarkdownAugmentMap } from "./sessionDetail/types";
 
 /**
  * Serializable transcript-window DTOs for warm route reveals; runtime
@@ -39,7 +36,6 @@ export interface SessionRouteSnapshot {
   messages: Message[];
   session: SessionMetadata;
   pagination?: PaginationInfo;
-  agentContent: AgentContentMap;
   markdownAugments?: MarkdownAugmentMap;
   toolUseToAgentEntries: Array<[string, string]>;
   lastMessageId?: string;

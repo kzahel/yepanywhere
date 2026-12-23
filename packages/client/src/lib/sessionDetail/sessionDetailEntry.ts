@@ -26,7 +26,6 @@ export interface SessionDetailMemoryCacheEntryStats {
   tailTurns?: number;
   tailFrom?: string;
   messageCount: number;
-  agentEntryCount: number;
   approxBytes: number;
   retainCount: number;
   createdAt: number;
@@ -241,7 +240,6 @@ export class SessionDetailEntry {
       tailTurns: this.input.tailTurns,
       tailFrom: this.input.tailFrom,
       messageCount: state.messages.length,
-      agentEntryCount: Object.keys(state.agentContent).length,
       approxBytes: this.metadata.approxBytes,
       retainCount: this.metadata.retainCount,
       createdAt: this.metadata.createdAt,

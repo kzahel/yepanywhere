@@ -16,7 +16,6 @@ const sourceDirectories = [
   resolve(process.cwd(), "../shared/src/transcript"),
 ];
 const canonicalWebConsumerFiles = [
-  "src/components/renderers/tools/TaskNestedContent.tsx",
   "src/lib/sessionDetail/renderItems.ts",
   "src/pages/SessionPage.tsx",
 ];

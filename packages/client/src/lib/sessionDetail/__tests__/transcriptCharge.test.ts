@@ -72,20 +72,13 @@ describe("transcriptCharge", () => {
     expect(deduped).toBe(estimateSessionDetailStateBytes(full));
   });
 
-  it("counts subagent messages and tool-use mappings", () => {
+  it("counts tool-use mappings", () => {
     const base = stateWith([]);
-    const withAgents: SessionDetailState = {
-      ...base,
-      agentContent: {
-        "agent-1": {
-          messages: [message("sub-1", "v".repeat(10_000))],
-          status: "completed",
-        },
-      },
-      toolUseToAgentEntries: [["tool-1", "agent-1"]],
-    };
-    expect(estimateSessionDetailStateBytes(withAgents)).toBeGreaterThan(
-      estimateSessionDetailStateBytes(base) + 10_000,
-    );
+    expect(
+      estimateSessionDetailStateBytes({
+        ...base,
+        toolUseToAgentEntries: [["tool-1", "agent-1"]],
+      }),
+    ).toBeGreaterThan(estimateSessionDetailStateBytes(base));
   });
 });

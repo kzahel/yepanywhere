@@ -102,7 +102,6 @@ function routeSnapshot(uuid: string): SessionRouteSnapshot {
       returnedMessageCount: 1,
       totalCompactions: 0,
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: uuid,
     maxPersistedTimestampMs: Date.parse("2026-07-04T00:00:00.000Z"),
@@ -218,27 +217,19 @@ describe("SessionDetailCoordinator", () => {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
       },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
-      },
     };
 
     detail.handleStreamMessage(message("main-1"), processors.processMessage);
-    detail.handleStreamSubagentMessage(
-      message("sub-1"),
-      "agent-1",
-      processors.processSubagentMessage,
-    );
 
     expect(processed).toEqual([]);
 
     expect(initialLoad.completeReveal(processors)).toBe(true);
 
-    expect(processed).toEqual(["main-1:true", "agent-1:sub-1"]);
+    expect(processed).toEqual(["main-1:true"]);
 
     detail.handleStreamMessage(message("main-2"), processors.processMessage);
 
-    expect(processed).toEqual(["main-1:true", "agent-1:sub-1", "main-2:false"]);
+    expect(processed).toEqual(["main-1:true", "main-2:false"]);
   });
 
   it("beginInitialLoad clears buffered messages and closes the stream gate", () => {
@@ -248,9 +239,6 @@ describe("SessionDetailCoordinator", () => {
     const processors: SessionDetailStreamProcessors = {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
-      },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
       },
     };
 
@@ -278,9 +266,6 @@ describe("SessionDetailCoordinator", () => {
     const processors: SessionDetailStreamProcessors = {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
-      },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
       },
     };
 

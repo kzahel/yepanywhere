@@ -22,8 +22,6 @@ import { getStreamingEnabled } from "../useStreamingEnabled";
 
 describe("useStreamingContent", () => {
   let onUpdateMessage: Mock;
-  let onToolUseMapping: Mock;
-  let onAgentContextUsage: Mock;
   let streamingMarkdownCallbacks: {
     setCurrentMessageId: Mock;
     onStreamEnd: Mock;
@@ -31,16 +29,12 @@ describe("useStreamingContent", () => {
 
   const defaultOptions = (): UseStreamingContentOptions => ({
     onUpdateMessage,
-    onToolUseMapping,
-    onAgentContextUsage,
     streamingMarkdownCallbacks,
   });
 
   beforeEach(() => {
     vi.useFakeTimers();
     onUpdateMessage = vi.fn();
-    onToolUseMapping = vi.fn();
-    onAgentContextUsage = vi.fn();
     streamingMarkdownCallbacks = {
       setCurrentMessageId: vi.fn(),
       onStreamEnd: vi.fn(),
@@ -157,7 +151,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined, // no agentId for main stream
       );
     });
 
@@ -226,7 +219,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
     });
 
@@ -277,7 +269,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
     });
 
@@ -340,7 +331,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
     });
 
@@ -385,7 +375,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
       onUpdateMessage.mockClear();
 
@@ -421,7 +410,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
     });
 
@@ -473,7 +461,6 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
     });
 
@@ -551,199 +538,8 @@ describe("useStreamingContent", () => {
             ]),
           }),
         }),
-        undefined,
       );
       expect(streamingMarkdownCallbacks.onStreamEnd).toHaveBeenCalled();
-    });
-
-    it("routes subagent streams with agentId", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-456",
-          event: {
-            type: "message_start",
-            message: { id: "msg-123" },
-          },
-        });
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-456",
-          event: {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "text", text: "" },
-          },
-        });
-      });
-
-      expect(onToolUseMapping).toHaveBeenCalledWith("tool-456", "tool-456");
-      expect(onUpdateMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ _isStreaming: true }),
-        "tool-456", // agentId is passed
-      );
-    });
-
-    it("routes subagent streams with agentId only (SDK 0.2.76+, no parentToolUseId)", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          agentId: "a1dd713c82c78b9ed",
-          // No parentToolUseId — new SDK format
-          event: {
-            type: "message_start",
-            message: { id: "msg-new-sdk" },
-          },
-        });
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          agentId: "a1dd713c82c78b9ed",
-          event: {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "text", text: "" },
-          },
-        });
-      });
-
-      // The provider child ID is a content-routing key, not a Task tool-call ID.
-      expect(onToolUseMapping).not.toHaveBeenCalled();
-      expect(onUpdateMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ _isStreaming: true }),
-        "a1dd713c82c78b9ed",
-      );
-    });
-
-    it("maps a parent tool call to the provider child ID when both are present", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "toolu-parent",
-          agentId: "provider-child",
-          event: {
-            type: "message_start",
-            message: { id: "msg-current-sdk" },
-          },
-        });
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "toolu-parent",
-          agentId: "provider-child",
-          event: {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "text", text: "" },
-          },
-        });
-      });
-
-      expect(onToolUseMapping).toHaveBeenCalledWith(
-        "toolu-parent",
-        "provider-child",
-      );
-      expect(onUpdateMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ _isStreaming: true }),
-        "provider-child",
-      );
-    });
-
-    it("extracts context usage for subagent streams", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-456",
-          event: {
-            type: "message_start",
-            message: {
-              id: "msg-123",
-              usage: { input_tokens: 50000 },
-            },
-          },
-        });
-      });
-
-      expect(onAgentContextUsage).toHaveBeenCalledWith("tool-456", {
-        inputTokens: 50000,
-        percentage: 25, // 50000 / 200000 * 100
-      });
-    });
-
-    it("uses message model_context_window when available", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-456",
-          event: {
-            type: "message_start",
-            message: {
-              id: "msg-123",
-              usage: { input_tokens: 50000 },
-              model_context_window: 258000,
-            },
-          },
-        });
-      });
-
-      const usage = onAgentContextUsage.mock.calls[0]?.[1];
-      expect(usage?.inputTokens).toBe(50000);
-      expect(usage?.percentage).toBeCloseTo(19.38, 2);
-    });
-  });
-
-  describe("clearStreaming", () => {
-    it("clears streaming state and agent ID", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      // Set up streaming with agent
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-456",
-          event: {
-            type: "message_start",
-            message: { id: "msg-123" },
-          },
-        });
-      });
-
-      expect(result.current.getCurrentAgentId()).toBe("tool-456");
-
-      act(() => {
-        result.current.clearStreaming();
-      });
-
-      expect(result.current.getCurrentAgentId()).toBeNull();
     });
   });
 
@@ -793,36 +589,6 @@ describe("useStreamingContent", () => {
       });
 
       expect(onUpdateMessage).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("getCurrentAgentId", () => {
-    it("returns null when no streaming", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      expect(result.current.getCurrentAgentId()).toBeNull();
-    });
-
-    it("returns agentId during subagent streaming", () => {
-      const { result } = renderHook(() =>
-        useStreamingContent(defaultOptions()),
-      );
-
-      act(() => {
-        result.current.handleStreamEvent({
-          type: "stream_event",
-          isSubagent: true,
-          parentToolUseId: "tool-789",
-          event: {
-            type: "message_start",
-            message: { id: "msg-123" },
-          },
-        });
-      });
-
-      expect(result.current.getCurrentAgentId()).toBe("tool-789");
     });
   });
 });

@@ -47,7 +47,6 @@ import type { SessionDetailEntryKeyInput } from "./sessionDetailKey";
 import { getSessionDetailEntryKey } from "./sessionDetailKey";
 import {
   bufferSessionDetailStreamMessage,
-  bufferSessionDetailStreamSubagentMessage,
   createSessionDetailStreamBuffer,
   drainSessionDetailStreamBuffer,
   resetSessionDetailStreamBuffer,
@@ -81,7 +80,6 @@ export interface SessionDetailApplyStreamMessageOptions {
 
 export interface SessionDetailStreamProcessors {
   processMessage(message: Message, fromBufferedReplay?: boolean): void;
-  processSubagentMessage(message: Message, agentId: string): void;
 }
 
 export interface SessionDetailBeginInitialLoadOptions {
@@ -1023,22 +1021,6 @@ export class SessionDetailCoordinator {
     processMessage(message);
   }
 
-  handleStreamSubagentMessage(
-    message: Message,
-    agentId: string,
-    processSubagentMessage: SessionDetailStreamProcessors["processSubagentMessage"],
-  ): void {
-    if (!this.initialLoadComplete) {
-      bufferSessionDetailStreamSubagentMessage(
-        this.streamBuffer,
-        message,
-        agentId,
-      );
-      return;
-    }
-    processSubagentMessage(message, agentId);
-  }
-
   runExclusiveFetchNewMessages(task: SessionDetailFetchTask): Promise<void> {
     if (this.fetchNewMessagesInFlight) {
       this.fetchNewMessagesPendingTask = task;
@@ -1088,13 +1070,7 @@ export class SessionDetailCoordinator {
 
   private flushBufferedStream(processors: SessionDetailStreamProcessors): void {
     const buffer = drainSessionDetailStreamBuffer(this.streamBuffer);
-    for (const item of buffer) {
-      if (item.type === "message") {
-        processors.processMessage(item.message, true);
-      } else {
-        processors.processSubagentMessage(item.message, item.agentId);
-      }
-    }
+    for (const message of buffer) processors.processMessage(message, true);
   }
 
   private dispatchTranscriptAction(

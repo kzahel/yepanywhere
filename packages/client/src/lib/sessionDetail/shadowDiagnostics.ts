@@ -14,13 +14,6 @@ interface CompactMessage {
   streaming?: true;
 }
 
-interface CompactAgent {
-  status: string;
-  count: number;
-  first?: CompactMessage;
-  last?: CompactMessage;
-}
-
 interface CompactPagination {
   hasOlderMessages?: boolean;
   truncatedBeforeMessageId?: string;
@@ -37,8 +30,6 @@ interface CompactSessionDetail {
   firstMessages: CompactMessage[];
   lastMessages: CompactMessage[];
   pagination?: CompactPagination;
-  agentKeys: string[];
-  agents: Record<string, CompactAgent>;
   toolUseToAgentEntries: Array<[string, string]>;
 }
 
@@ -46,7 +37,6 @@ export interface SessionDetailRuntimeStateInput {
   messages: SessionDetailRuntimeSnapshot["messages"];
   session: SessionMetadata | null;
   pagination?: SessionDetailRuntimeSnapshot["pagination"];
-  agentContent: SessionDetailRuntimeSnapshot["agentContent"];
   toolUseToAgentEntries: SessionDetailRuntimeSnapshot["toolUseToAgentEntries"];
 }
 
@@ -140,28 +130,10 @@ function compactPagination(
   };
 }
 
-function compactAgent(
-  agentContent: SessionDetailRuntimeSnapshot["agentContent"][string],
-): CompactAgent {
-  return {
-    status: agentContent.status,
-    count: agentContent.messages.length,
-    first: compactMessage(agentContent.messages[0]),
-    last: compactMessage(agentContent.messages.at(-1)),
-  };
-}
-
 function compactSessionDetail(
   input: SessionDetailRuntimeStateInput,
 ): CompactSessionDetail {
   const messages = compactMessages(input.messages);
-  const agentKeys = Object.keys(input.agentContent).sort();
-  const agents = Object.fromEntries(
-    agentKeys.flatMap((agentId) => {
-      const agentContent = input.agentContent[agentId];
-      return agentContent ? [[agentId, compactAgent(agentContent)]] : [];
-    }),
-  );
   const toolUseToAgentEntries = [...input.toolUseToAgentEntries].sort(
     ([left], [right]) => left.localeCompare(right),
   );
@@ -174,8 +146,6 @@ function compactSessionDetail(
     firstMessages: messages.slice(0, MESSAGE_SAMPLE_SIZE),
     lastMessages: messages.slice(-MESSAGE_SAMPLE_SIZE),
     pagination: compactPagination(input.pagination),
-    agentKeys,
-    agents,
     toolUseToAgentEntries,
   };
 }
@@ -187,8 +157,6 @@ function comparableCompact(input: CompactSessionDetail): string {
     messageCount: input.messageCount,
     messageHash: input.messageHash,
     pagination: input.pagination,
-    agentKeys: input.agentKeys,
-    agents: input.agents,
     toolUseToAgentEntries: input.toolUseToAgentEntries,
   });
 }

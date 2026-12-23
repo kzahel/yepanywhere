@@ -54,7 +54,6 @@ function snapshot(): SessionRouteSnapshot {
       messageCount: 1,
       ownership: { owner: "none" },
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: "msg-1",
     maxPersistedTimestampMs: 0,

@@ -19,9 +19,6 @@ import {
 import { getProvider } from "../../providers/registry";
 import type { Message } from "../../types";
 import type {
-  AgentContextUsage,
-  AgentContent,
-  AgentContentMap,
   MarkdownAugmentMap,
   SessionDetailAction,
   SessionDetailState,
@@ -33,7 +30,6 @@ export function createInitialSessionDetailState(): SessionDetailState {
   return {
     messages: [],
     session: null,
-    agentContent: {},
     markdownAugments: {},
     toolUseToAgentEntries: [],
     maxPersistedTimestampMs: Number.NEGATIVE_INFINITY,
@@ -354,66 +350,6 @@ function applyStreamMessage(
   return messages === state.messages ? state : { ...state, messages };
 }
 
-export function applyStreamSubagentMessageToMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  message: Message,
-  streamingEnabled?: boolean,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-
-  if (message._isStreaming === true && streamingEnabled === false) {
-    const messages = clearStreamingPlaceholderMessages(existing.messages);
-    if (messages === existing.messages) {
-      return agentContent;
-    }
-    if (messages.length === 0 && existing.contextUsage === undefined) {
-      const next = { ...agentContent };
-      delete next[agentId];
-      return next;
-    }
-    return {
-      ...agentContent,
-      [agentId]: {
-        ...existing,
-        messages,
-      },
-    };
-  }
-
-  const incomingId = getMessageId(message);
-  if (findMessageIndexById(existing.messages, incomingId) !== -1) {
-    return agentContent;
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages: [...existing.messages, message],
-      status: "running",
-    },
-  };
-}
-
-function applyStreamSubagentMessage(
-  state: SessionDetailState,
-  action: Extract<SessionDetailAction, { type: "applyStreamSubagentMessage" }>,
-): SessionDetailState {
-  const agentContent = applyStreamSubagentMessageToMap(
-    state.agentContent,
-    action.agentId,
-    action.message,
-    action.streamingEnabled,
-  );
-  return agentContent === state.agentContent
-    ? state
-    : { ...state, agentContent };
-}
-
 export function upsertStreamingPlaceholderMessages(
   messages: Message[],
   streamingMessage: Message,
@@ -429,100 +365,6 @@ export function upsertStreamingPlaceholderMessages(
     return updated;
   }
   return [...messages, streamingMessage];
-}
-
-export function upsertAgentStreamingPlaceholderMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  streamingMessage: Message,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-  const messages = upsertStreamingPlaceholderMessages(
-    existing.messages,
-    streamingMessage,
-  );
-  if (messages === existing.messages) {
-    return agentContent;
-  }
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages,
-    },
-  };
-}
-
-export function mergeLoadedAgentContentMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  content: AgentContent,
-): AgentContentMap {
-  const existing = agentContent[agentId];
-  if (existing) {
-    const loadedIds = new Set(
-      content.messages.map((message) => getMessageId(message)),
-    );
-    const liveOnlyMessages = existing.messages.filter(
-      (message) => !loadedIds.has(getMessageId(message)),
-    );
-    return {
-      ...agentContent,
-      [agentId]: {
-        messages: [...content.messages, ...liveOnlyMessages],
-        status: existing.status === "running" ? "running" : content.status,
-      },
-    };
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: content,
-  };
-}
-
-export function updateAgentContextUsageMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  contextUsage: AgentContextUsage,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      contextUsage,
-    },
-  };
-}
-
-export function clearAgentStreamingPlaceholdersMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-): AgentContentMap {
-  const existing = agentContent[agentId];
-  if (!existing) {
-    return agentContent;
-  }
-
-  const messages = clearStreamingPlaceholderMessages(existing.messages);
-  if (messages === existing.messages) {
-    return agentContent;
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages,
-    },
-  };
 }
 
 function findEquivalentJsonlMessageId(
@@ -620,7 +462,6 @@ function reduceSessionDetailStateUnchecked(
         messages: collapseMessageSnapshots(action.snapshot.messages),
         session: action.snapshot.session,
         pagination: action.snapshot.pagination,
-        agentContent: action.snapshot.agentContent,
         markdownAugments: action.snapshot.markdownAugments ?? {},
         toolUseToAgentEntries: action.snapshot.toolUseToAgentEntries,
         deferredMessages: [],
@@ -647,7 +488,6 @@ function reduceSessionDetailStateUnchecked(
         messages,
         session: action.session,
         pagination: action.pagination,
-        agentContent: action.agentContent ?? {},
         markdownAugments: reconcileMarkdownAugmentMessageIds(
           state,
           messages,
@@ -673,55 +513,12 @@ function reduceSessionDetailStateUnchecked(
     case "applyStreamMessage":
       return applyStreamMessage(state, action);
 
-    case "applyStreamSubagentMessage":
-      return applyStreamSubagentMessage(state, action);
-
     case "upsertStreamingPlaceholder": {
-      if (action.agentId) {
-        const agentContent = upsertAgentStreamingPlaceholderMap(
-          state.agentContent,
-          action.agentId,
-          action.message,
-        );
-        return agentContent === state.agentContent
-          ? state
-          : { ...state, agentContent };
-      }
       const messages = upsertStreamingPlaceholderMessages(
         state.messages,
         action.message,
       );
       return messages === state.messages ? state : { ...state, messages };
-    }
-
-    case "mergeLoadedAgentContent":
-      return {
-        ...state,
-        agentContent: mergeLoadedAgentContentMap(
-          state.agentContent,
-          action.agentId,
-          action.content,
-        ),
-      };
-
-    case "updateAgentContextUsage":
-      return {
-        ...state,
-        agentContent: updateAgentContextUsageMap(
-          state.agentContent,
-          action.agentId,
-          action.contextUsage,
-        ),
-      };
-
-    case "clearAgentStreamingPlaceholders": {
-      const agentContent = clearAgentStreamingPlaceholdersMap(
-        state.agentContent,
-        action.agentId,
-      );
-      return agentContent === state.agentContent
-        ? state
-        : { ...state, agentContent };
     }
 
     case "clearStreamingPlaceholders": {

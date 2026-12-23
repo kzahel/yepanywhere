@@ -239,8 +239,8 @@ Contract:
   session. Unmount resets the suppression; a later mount starts from the normal
   server-bounded tail again.
 - The trim is an explicit session-detail reducer transition. It updates loaded-
-  window pagination and prunes message-owned augments, tool/agent mappings, and
-  completed agent content that is no longer reachable from retained rows.
+  window pagination and prunes message-owned augments and the tool/agent
+  mappings of launch calls that are no longer loaded.
 - This policy intentionally does not impose a byte bound. It follows roughly
   the same semantic limits as reload; one unusually large retained turn may
   still be large.

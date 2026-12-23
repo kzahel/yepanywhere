@@ -2,6 +2,11 @@ import type { ContentBlock } from "./message.js";
 import { taggedText, withoutTagged } from "./taggedText.js";
 
 const AGENT_ID_RE = /^agentId:\s*(\S+)/m;
+/** A background launch answers at once, with a note only for the agent. */
+const BACKGROUND_LAUNCH_RE = /^Async agent launched successfully\b/m;
+/** The harness frames a child's report for the agent that asked for it. */
+const HAND_BACK = "[Subagent hand-back]";
+const HAND_BACK_END = "The report follows:\n";
 
 /**
  * Parse Agent tool result from text content blocks (SDK 0.2.76+).
@@ -18,11 +23,18 @@ export function parseAgentResultFromText(
   const fullText = agentResultText(block);
   if (!fullText) return undefined;
 
-  const displayContent = extractAgentDisplayContent(block);
-
   // Extract agentId
   const agentIdMatch = fullText.match(AGENT_ID_RE);
   if (!agentIdMatch) return undefined;
+  if (BACKGROUND_LAUNCH_RE.test(fullText)) {
+    return {
+      agentId: agentIdMatch[1],
+      status: "async_launched",
+      isAsync: true,
+    };
+  }
+
+  const displayContent = extractAgentDisplayContent(block);
 
   const result: Record<string, unknown> = {
     agentId: agentIdMatch[1],
@@ -35,7 +47,7 @@ export function parseAgentResultFromText(
   // Extract usage stats from <usage> block
   const usage = taggedText(fullText, "usage");
   if (usage) {
-    const tokens = usage.match(/total_tokens:\s*(\d+)/);
+    const tokens = usage.match(/(?:total|subagent)_tokens:\s*(\d+)/);
     const tools = usage.match(/tool_uses:\s*(\d+)/);
     const duration = usage.match(/duration_ms:\s*(\d+)/);
     if (tokens?.[1]) result.totalTokens = Number(tokens[1]);
@@ -66,13 +78,24 @@ export function agentResultMetadataText(
   const text = agentResultText(block);
   const agentId = text.match(AGENT_ID_RE)?.[0];
   if (!agentId) return undefined;
+  const launched = text.match(BACKGROUND_LAUNCH_RE)?.[0];
+  if (launched) return `${launched}\n${agentId}`;
   const usage = taggedText(text, "usage");
   return usage === undefined ? agentId : `${agentId}\n<usage>${usage}</usage>`;
 }
 
+/** The report without its frame, whose every line is indented. */
+function withoutHandBackFrame(text: string): string {
+  const frame = text.indexOf(HAND_BACK);
+  const end = frame < 0 ? -1 : text.indexOf(HAND_BACK_END, frame);
+  return end < 0
+    ? text
+    : text.slice(end + HAND_BACK_END.length).replace(/^ {2}/gm, "");
+}
+
 function stripAgentMetadata(text: string): string {
   return withoutTagged(
-    text.replace(/^agentId:\s*\S+.*$/gm, ""),
+    withoutHandBackFrame(text).replace(/^agentId:\s*\S+.*$/gm, ""),
     "usage",
   ).trim();
 }

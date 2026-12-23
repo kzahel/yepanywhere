@@ -415,8 +415,9 @@ A session that never loaded a trimmed row does no extra work per stream frame.
 Trimmed results keep their local app URLs, so the Apps menu is complete before
 hydration. Only finished, saved output is trimmed, so an app it names counts as
 history even once hydrated: it is offered but never opens the pane by itself.
-Trimmed results also keep the agent they name, so removing old rows from the
-loaded window keeps and drops subagent transcripts as it does for full rows.
+A trimmed subagent launch keeps its description and the child it names; its
+[launch row](provider-child-sessions.md#transcript-launch-row) returns with the
+body.
 
 ### Rows without their body
 

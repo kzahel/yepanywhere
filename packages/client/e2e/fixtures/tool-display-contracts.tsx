@@ -2,7 +2,6 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { displayProviders } from "../../src/components/renderers/tools/__fixtures__/displayProviders";
 import { ToolCallRow } from "../../src/components/blocks/ToolCallRow";
-import { TaskNestedContent } from "../../src/components/renderers/tools/TaskNestedContent";
 import { toolDisplayDiagnostics } from "../../src/components/renderers/tools/displayDiagnostics";
 import { toolRegistry } from "../../src/components/renderers/tools";
 import "../../src/styles/purposeGlobals";
@@ -82,38 +81,16 @@ function Fixture() {
           Complete pending call
         </button>
       </section>
-      <details open>
-        <summary>Subagent tools</summary>
-        <TaskNestedContent
-          isStreaming={false}
-          messages={[
-            {
-              id: "child-use",
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: "child-write",
-                  name: "Write",
-                  input: { content: "nested validation-test" },
-                },
-              ],
-            },
-            {
-              id: "child-result",
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: "child-write",
-                  content: "Missing file_path in subagent Write",
-                  is_error: true,
-                },
-              ],
-            },
-          ]}
-        />
-      </details>
+      <ToolCallRow
+        id="refused"
+        toolName="Write"
+        toolInput={{ content: "refused validation-test" }}
+        toolResult={{
+          content: "Missing file_path in refused Write",
+          isError: true,
+        }}
+        status="error"
+      />
       <output data-testid="catches">
         {toolDisplayDiagnostics.synchronousCatches +
           toolDisplayDiagnostics.renderCatches}

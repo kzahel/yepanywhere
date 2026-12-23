@@ -7,6 +7,7 @@ import { defineTool } from "./defineTool";
 import { recordFromLegacyArgs } from "./prepareDisplay";
 import { z } from "zod";
 // Import and register tool renderers
+import { agentControlRenderers } from "./AgentControlRenderer";
 import { askUserQuestionRenderer } from "./AskUserQuestionRenderer";
 import { bashOutputRenderer } from "./BashOutputRenderer";
 import { bashRenderer } from "./BashRenderer";
@@ -61,6 +62,7 @@ const registeredTools = {
   update_goal: updateGoalToolRenderer,
   ViewImage: viewImageRenderer,
   spawn_agent: spawnAgentRenderer,
+  ...agentControlRenderers,
   Exec: codeModeExecRenderer,
   BashOutput: bashOutputRenderer,
   TaskOutput: taskOutputRenderer,

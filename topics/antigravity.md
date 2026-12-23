@@ -569,10 +569,10 @@ It never reads the shortened `transcript.jsonl`.
   database payloads degrade to no recovered rows without failing the transcript
   read.
 - **Children.** An `invoke_subagent` result is shown as the `spawn_agent`
-  `{agent_id}` result that makes the row expandable with Open only when the
+  `{agent_id}` result that gives the row its Open only when the
   child it names is a direct child of the conversation in the summaries
   index; calls and results pair by step, so no argument correlation is used.
-  Expanding or opening a child shows its log's latest page (back to two
+  Opening a child shows its log's latest page (back to two
   checkpoints or about 4 MiB), with the step in progress missing while it
   runs. The agent-session response has no field for earlier content not
   loaded, so a longer child's earlier steps are not shown, as before this

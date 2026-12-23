@@ -7,7 +7,7 @@ import { MessageList } from "../components/MessageList";
 import { ProviderBadge } from "../components/ProviderBadge";
 import { SessionParentBar } from "../components/SessionParentBar";
 import { SidebarLauncher } from "../components/SidebarLauncher";
-import { ThinkingIndicator } from "../components/ThinkingIndicator";
+import { SubagentStatusBadge } from "../components/SubagentStatusBadge";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
 import { Spinner } from "../components/ui/Spinner";
@@ -20,6 +20,8 @@ import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { useSessionCollectionRecord } from "../lib/clientSummaryStore";
+import type { LaunchStatus } from "../lib/subagentLaunch";
+import type { AgentStatus } from "../types";
 
 function joinClasses(...values: Array<string | false | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -50,6 +52,11 @@ export function ProviderChildSessionPage() {
       agentId={agentId}
     />
   );
+}
+
+function childPageStatus(status: AgentStatus): LaunchStatus | undefined {
+  // Before its transcript exists a child has nothing to report.
+  return status === "pending" ? "launched" : status;
 }
 
 function InvalidProviderChildUrl() {
@@ -85,13 +92,14 @@ function ProviderChildSessionView({
     notFoundMessage: t("providerChildPageNotFound"),
   });
 
+  // The summary comes first, as on the rail and the launch row.
   const title =
-    content?.description ||
-    content?.agentType ||
     childSummary?.title ||
+    content?.description ||
     childSummary?.agentType ||
+    content?.agentType ||
     t("providerChildFallback");
-  const agentType = content?.agentType ?? childSummary?.agentType;
+  const agentType = childSummary?.agentType || content?.agentType;
   const parentTitle =
     parent?.customTitle || parent?.title || t("providerChildParentFallback");
   const parentHref = `${basePath}/projects/${projectId}/sessions/${sessionId}`;
@@ -100,6 +108,8 @@ function ProviderChildSessionView({
       ? project.codeName
       : project?.name;
   const running = content?.status === "running";
+  // Only the read reports the child's own transcript, so it decides here.
+  const status = content && childPageStatus(content.status);
 
   useDocumentTitle(project?.name, project?.codeName, title);
 
@@ -192,12 +202,7 @@ function ProviderChildSessionView({
           label={t("providerChildSubagentOf")}
           title={parentTitle}
         >
-          {running && (
-            <ThinkingIndicator
-              variant="pill"
-              label={t("providerChildRunning")}
-            />
-          )}
+          {status && <SubagentStatusBadge status={status} />}
           <Badge size="small">{t("providerChildReadOnly")}</Badge>
         </SessionParentBar>
 

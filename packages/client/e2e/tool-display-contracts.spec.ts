@@ -49,7 +49,7 @@ test("centers the running ring on the Exec disclosure", async ({ page }) => {
   }
 });
 for (const width of [1000, 375])
-  test(`rich, partial, nested fallback and recovery at ${width}px`, async ({
+  test(`rich, partial, fallback and recovery at ${width}px`, async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -76,10 +76,8 @@ for (const width of [1000, 375])
     await expect(
       page.getByText("contract output", { exact: true }),
     ).toBeVisible();
-    await page.getByText("Subagent tools", { exact: true }).click();
-    await page.getByText("Subagent tools", { exact: true }).click();
     const fallback = page.locator('[data-tool-display="raw"]');
-    const rejection = page.getByText("Missing file_path in subagent Write", {
+    const rejection = page.getByText("Missing file_path in refused Write", {
       exact: true,
     });
     await expect(rejection).toBeHidden();

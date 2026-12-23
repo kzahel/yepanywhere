@@ -35,6 +35,9 @@ const ordinary = (
   interactive: string | null = null,
   inline: string | null = null,
 ): Operations => [use, result, preview, interactive, inline];
+/** A call whose one line says everything it has to say. */
+const control = (target: string): Operations =>
+  ordinary(target, target, null, target);
 export const displayExpectations = {
   Write: {
     file: ordinary(
@@ -101,20 +104,26 @@ export const displayExpectations = {
     standard: ordinary("1 in progress", "Verify contracts"),
   },
   Task: {
-    "plain-text": plain("Contract agent"),
+    text: ordinary(
+      "Contract agent",
+      "Contract text output",
+      null,
+      null,
+      "Completed",
+    ),
     standard: ordinary(
       "Contract agent",
       "Contract agent finished",
       null,
       null,
-      "completed",
+      "Completed",
     ),
     asynchronous: ordinary(
       "Background agent",
-      "async_launched",
+      "Launched",
       null,
       null,
-      "Background agent",
+      "Background agentLaunched",
     ),
   },
   WebSearch: {
@@ -186,12 +195,29 @@ export const displayExpectations = {
   spawn_agent: {
     standard: ordinary(
       "Contract agent",
-      "contract-child",
+      "Launched",
       null,
       null,
-      "spawned",
+      "Contract agentLaunched",
+    ),
+    "task-name": ordinary(
+      "contract_child",
+      "Launched",
+      null,
+      null,
+      "contract_childLaunched",
     ),
   },
+  send_message: { standard: control("contract_child") },
+  followup_task: {
+    standard: ordinary("contract_child", "Check the contract again"),
+  },
+  wait_agent: {
+    standard: ordinary("subagents", "timed out", null, "subagents · timed out"),
+  },
+  interrupt_agent: { standard: control("contract_child") },
+  close_agent: { standard: control("contract_child") },
+  list_agents: { standard: control("subagents") },
   Exec: { standard: ordinary("printf contract", "contract output") },
   BashOutput: {
     "plain-text": plain("Polling background shell"),

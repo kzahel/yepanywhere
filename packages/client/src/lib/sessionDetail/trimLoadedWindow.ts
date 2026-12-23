@@ -9,7 +9,6 @@ import {
   isActiveWindowRealUserTurn,
 } from "./activeWindowTrimPolicy";
 import type {
-  AgentContentMap,
   MarkdownAugmentMap,
   SessionDetailAction,
   SessionDetailState,
@@ -20,11 +19,6 @@ type TrimLoadedWindowAction = Extract<
   { type: "trimLoadedWindow" }
 >;
 
-interface TranscriptReferences {
-  agentIds: Set<string>;
-  toolUseIds: Set<string>;
-}
-
 const TOOL_USE_ID_KEYS = new Set([
   "call_id",
   "parentToolUseId",
@@ -32,7 +26,6 @@ const TOOL_USE_ID_KEYS = new Set([
   "toolUseId",
   "tool_use_id",
 ]);
-const AGENT_ID_KEYS = new Set(["agentId", "agent_id"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -48,28 +41,11 @@ function addNonEmptyString(target: Set<string>, value: unknown): void {
   }
 }
 
-function collectAgentIdsFromText(text: string, agentIds: Set<string>): void {
-  const patterns = [
-    /^agentId:\s*([^\s(),]+)/gm,
-    /"agent_id"\s*:\s*"([^"]+)"/g,
-    /"agentId"\s*:\s*"([^"]+)"/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of text.matchAll(pattern)) {
-      addNonEmptyString(agentIds, match[1]);
-    }
-  }
-}
-
-function collectReferencesFromValue(
+function collectToolUseIds(
   value: unknown,
-  references: TranscriptReferences,
+  toolUseIds: Set<string>,
   seen: Set<object>,
 ): void {
-  if (typeof value === "string") {
-    collectAgentIdsFromText(value, references.agentIds);
-    return;
-  }
   if (typeof value !== "object" || value === null || seen.has(value)) {
     return;
   }
@@ -77,103 +53,28 @@ function collectReferencesFromValue(
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      collectReferencesFromValue(item, references, seen);
+      collectToolUseIds(item, toolUseIds, seen);
     }
     return;
   }
 
   const record = value as Record<string, unknown>;
   if (record.type === "tool_use") {
-    addNonEmptyString(references.toolUseIds, record.id);
-  }
-  if (
-    record.type === "function_call" ||
-    record.type === "function_call_output"
-  ) {
-    addNonEmptyString(references.toolUseIds, record.call_id);
+    addNonEmptyString(toolUseIds, record.id);
   }
   if (isRecord(record.toolUse)) {
-    addNonEmptyString(references.toolUseIds, record.toolUse.id);
+    addNonEmptyString(toolUseIds, record.toolUse.id);
   }
   if (isRecord(record.tool_use)) {
-    addNonEmptyString(references.toolUseIds, record.tool_use.id);
+    addNonEmptyString(toolUseIds, record.tool_use.id);
   }
 
   for (const [key, child] of Object.entries(record)) {
     if (TOOL_USE_ID_KEYS.has(key)) {
-      addNonEmptyString(references.toolUseIds, child);
+      addNonEmptyString(toolUseIds, child);
     }
-    if (AGENT_ID_KEYS.has(key)) {
-      addNonEmptyString(references.agentIds, child);
-    }
-    collectReferencesFromValue(child, references, seen);
+    collectToolUseIds(child, toolUseIds, seen);
   }
-}
-
-function collectMessageReferences(
-  messages: readonly Message[],
-  references: TranscriptReferences,
-): void {
-  const seen = new Set<object>();
-  for (const message of messages) {
-    collectReferencesFromValue(message, references, seen);
-  }
-}
-
-function isActiveAgentStatus(status: string): boolean {
-  return status === "pending" || status === "running";
-}
-
-function collectReachableTranscriptReferences(
-  retainedMessages: readonly Message[],
-  agentContent: AgentContentMap,
-  toolUseToAgentEntries: ReadonlyArray<readonly [string, string]>,
-): TranscriptReferences {
-  const references: TranscriptReferences = {
-    agentIds: new Set<string>(),
-    toolUseIds: new Set<string>(),
-  };
-  collectMessageReferences(retainedMessages, references);
-
-  for (const [agentId, content] of Object.entries(agentContent)) {
-    if (isActiveAgentStatus(content.status)) {
-      references.agentIds.add(agentId);
-    }
-  }
-
-  const scannedAgentIds = new Set<string>();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const [toolUseId, agentId] of toolUseToAgentEntries) {
-      if (
-        references.toolUseIds.has(toolUseId) ||
-        references.agentIds.has(agentId)
-      ) {
-        const previousSize = references.agentIds.size;
-        references.agentIds.add(agentId);
-        changed ||= references.agentIds.size !== previousSize;
-      }
-    }
-
-    for (const agentId of Array.from(references.agentIds)) {
-      if (scannedAgentIds.has(agentId)) {
-        continue;
-      }
-      scannedAgentIds.add(agentId);
-      const content = agentContent[agentId];
-      if (!content) {
-        continue;
-      }
-      const previousAgentCount = references.agentIds.size;
-      const previousToolCount = references.toolUseIds.size;
-      collectMessageReferences(content.messages, references);
-      changed ||=
-        references.agentIds.size !== previousAgentCount ||
-        references.toolUseIds.size !== previousToolCount;
-    }
-  }
-  return references;
 }
 
 function pruneMarkdownAugments(
@@ -189,28 +90,16 @@ function pruneMarkdownAugments(
   return Object.fromEntries(entries);
 }
 
+/** Keeps the children of launch calls that are still loaded. */
 function pruneToolUseToAgentEntries(
   entries: Array<[string, string]>,
-  references: TranscriptReferences,
+  messages: readonly Message[],
 ): Array<[string, string]> {
-  const retained = entries.filter(
-    ([toolUseId, agentId]) =>
-      references.toolUseIds.has(toolUseId) || references.agentIds.has(agentId),
-  );
+  if (entries.length === 0) return entries;
+  const toolUseIds = new Set<string>();
+  collectToolUseIds(messages, toolUseIds, new Set());
+  const retained = entries.filter(([toolUseId]) => toolUseIds.has(toolUseId));
   return retained.length === entries.length ? entries : retained;
-}
-
-function pruneAgentContent(
-  agentContent: AgentContentMap,
-  retainedAgentIds: ReadonlySet<string>,
-): AgentContentMap {
-  const entries = Object.entries(agentContent).filter(([agentId]) =>
-    retainedAgentIds.has(agentId),
-  );
-  if (entries.length === Object.keys(agentContent).length) {
-    return agentContent;
-  }
-  return Object.fromEntries(entries);
 }
 
 function buildTrimmedPagination(
@@ -276,11 +165,6 @@ export function trimSessionDetailLoadedWindow(
   const retainedMessageIds = new Set(
     messages.map(getMessageId).filter((messageId) => messageId.length > 0),
   );
-  const references = collectReachableTranscriptReferences(
-    messages,
-    state.agentContent,
-    state.toolUseToAgentEntries,
-  );
 
   return {
     ...state,
@@ -293,8 +177,7 @@ export function trimSessionDetailLoadedWindow(
     ),
     toolUseToAgentEntries: pruneToolUseToAgentEntries(
       state.toolUseToAgentEntries,
-      references,
+      messages,
     ),
-    agentContent: pruneAgentContent(state.agentContent, references.agentIds),
   };
 }

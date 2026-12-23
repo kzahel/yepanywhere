@@ -104,7 +104,6 @@ describe("Codex calls whose live and saved IDs differ", () => {
     detail.retain();
     detail.beginInitialLoad().completeReveal({
       processMessage: () => {},
-      processSubagentMessage: () => {},
     });
     detail.applyInitialLoad(await detail.loadDetail(WINDOW));
     const rows = () => detail.readSelected(selectSessionDetailMessages) ?? [];

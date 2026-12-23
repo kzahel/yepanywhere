@@ -39,7 +39,6 @@ export function stateToRouteSnapshot(
     messages: state.messages,
     session: state.session,
     pagination: state.pagination,
-    agentContent: state.agentContent,
     markdownAugments: state.markdownAugments,
     toolUseToAgentEntries: state.toolUseToAgentEntries,
     lastMessageId: state.lastMessageId,

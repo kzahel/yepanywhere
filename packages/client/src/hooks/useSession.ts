@@ -9,7 +9,6 @@ import {
   type UploadedFile,
   DEFAULT_RECAP_AFTER_SECONDS,
   findGoalCommand,
-  getModelContextWindow,
   normalizeRecapAfterSeconds,
   withKnownGoal,
 } from "@yep-anywhere/shared";
@@ -34,12 +33,8 @@ import {
   PENDING_SEND_RECONCILE_MS,
 } from "../lib/deliveryState";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
-import { findPendingTasks } from "../lib/pendingTasks";
 import { pickNativeViewerFields } from "../lib/sessionViewerUrl";
-import {
-  extractParentSessionIdFromAgentFileEvent,
-  extractSessionIdFromFileEvent,
-} from "../lib/sessionFile";
+import { extractSessionIdFromFileEvent } from "../lib/sessionFile";
 import {
   sessionModelPick,
   sessionPermissionModePick,
@@ -63,6 +58,7 @@ import {
   type SessionLoadResult,
   useSessionMessages,
 } from "./useSessionMessages";
+import { usePendingLaunchChildren } from "./usePendingLaunchChildren";
 import { useSessionStream } from "./useSessionStream";
 import { stripQueuedTurnMarkers } from "../lib/queuedTurnMarkers";
 import {
@@ -95,7 +91,6 @@ interface RuntimeSnapshotToken {
 }
 
 // Re-export types from useSessionMessages
-export type { AgentContent, AgentContentMap } from "./useSessionMessages";
 
 const THROTTLE_MS = 500;
 const FILE_CHANGE_FACT_DEDUPE_MS = 1000;
@@ -1072,7 +1067,6 @@ export function useSession(
   // Use the session messages hook for message state and stream buffering
   const {
     messages,
-    agentContent,
     toolUseToAgent,
     markdownAugments,
     applyFinalMarkdownAugment,
@@ -1083,11 +1077,7 @@ export function useSession(
     handleStreamingUpdate,
     handleStreamMessageEvent,
     flushPendingStreamMessage,
-    handleStreamSubagentMessage,
     registerToolUseAgent,
-    mergeLoadedAgentContent,
-    updateAgentContextUsage,
-    clearAgentStreamingPlaceholders,
     clearStreamingPlaceholders,
     removeUnconfirmedSelfSend,
     fetchNewMessages,
@@ -1369,77 +1359,14 @@ export function useSession(
     [sessionId],
   );
 
-  // Track if we've loaded pending agents for this session
-  const pendingAgentsLoadedRef = useRef<string | null>(null);
-
-  const loadPendingAgents = useCallback(async () => {
-    // Find pending Tasks (tool_use without matching tool_result)
-    const pendingTasks = findPendingTasks(messages);
-    if (pendingTasks.length === 0) return;
-
-    try {
-      // Get agent mappings (toolUseId → agentId)
-      const { mappings } = await api.getAgentMappings(projectId, sessionId);
-      const mappingsMap = new Map(
-        mappings.map((m) => [m.toolUseId, m.agentId]),
-      );
-
-      // Register loaded mappings so TaskRenderer can access agent content
-      // after page reload through the same reducer/store path as streaming.
-      for (const [toolUseId, agentId] of mappingsMap) {
-        registerToolUseAgent(toolUseId, agentId);
-      }
-
-      // Load content for each pending task that has an agent file
-      for (const task of pendingTasks) {
-        const agentId = mappingsMap.get(task.toolUseId);
-        if (!agentId) continue;
-
-        try {
-          const agentData = await api.getAgentSession(
-            projectId,
-            sessionId,
-            agentId,
-          );
-
-          mergeLoadedAgentContent(agentId, agentData);
-        } catch {
-          // Skip agents that can't be loaded
-        }
-      }
-    } catch {
-      // Silent fail for agent mappings - not critical
-    }
-  }, [
-    mergeLoadedAgentContent,
-    messages,
+  usePendingLaunchChildren({
     projectId,
-    registerToolUseAgent,
     sessionId,
-  ]);
-
-  // Load pending agent content on session load. This handles page reload while
-  // Tasks are running by loading child content-so-far.
-  useEffect(() => {
-    // Only run once per session after initial load
-    if (
-      options?.backgroundEffectsPaused ||
-      loading ||
-      pendingAgentsLoadedRef.current === sessionId
-    ) {
-      return;
-    }
-    if (messages.length === 0) return;
-
-    pendingAgentsLoadedRef.current = sessionId;
-    void loadPendingAgents();
-  }, [
-    loading,
-    loadPendingAgents,
     messages,
-    options?.backgroundEffectsPaused,
-    sessionId,
-  ]);
+    providerChildren: session?.providerChildren,
+    ready: !loading && !options?.backgroundEffectsPaused,
+    registerToolUseAgent,
+  });
 
   // Leading + trailing edge throttle:
   // - Leading: fires immediately on first call
@@ -1491,19 +1418,7 @@ export function useSession(
   const handleFileChange = useCallback(
     (event: FileChangeEvent) => {
       // Only care about session files
-      if (event.fileType !== "session" && event.fileType !== "agent-session") {
-        return;
-      }
-
-      if (event.fileType === "agent-session") {
-        const parentSessionId = extractParentSessionIdFromAgentFileEvent(event);
-        if (parentSessionId !== sessionId) return;
-
-        // The JSONL can be created just before its metadata sidecar. Refresh on
-        // either create so the exact tool-call → child mapping becomes visible.
-        if (event.changeType === "create") {
-          void loadPendingAgents();
-        }
+      if (event.fileType !== "session") {
         return;
       }
 
@@ -1544,13 +1459,7 @@ export function useSession(
       // For external/idle sessions: fetch both messages and metadata via API
       throttledFetch(perfDetail);
     },
-    [
-      loadPendingAgents,
-      recordSessionFileChangeFact,
-      sessionId,
-      status.owner,
-      throttledFetch,
-    ],
+    [recordSessionFileChangeFact, sessionId, status.owner, throttledFetch],
   );
 
   // Handle session content updates via stream (title, messageCount, updatedAt, contextUsage)
@@ -1834,14 +1743,6 @@ export function useSession(
     };
   }, []);
 
-  // Callback for agent context usage updates
-  const handleAgentContextUsage = useCallback(
-    (agentId: string, usage: { inputTokens: number; percentage: number }) => {
-      updateAgentContextUsage(agentId, usage);
-    },
-    [updateAgentContextUsage],
-  );
-
   // Use streaming content hook for handling stream_event stream messages
   const {
     handleStreamEvent,
@@ -1849,9 +1750,6 @@ export function useSession(
     cleanup: cleanupStreaming,
   } = useStreamingContent({
     onUpdateMessage: handleStreamingUpdate,
-    onToolUseMapping: registerToolUseAgent,
-    onAgentContextUsage: handleAgentContextUsage,
-    contextWindowSize: getModelContextWindow(session?.model, session?.provider),
     streamingMarkdownCallbacks,
   });
 
@@ -1911,6 +1809,21 @@ export function useSession(
 
         if (progressSource) noteStreamProgressLiveness(progressSource);
 
+        // A child's own frames belong to its page. Stop them before they touch
+        // the parent's transcript, streaming row or pre-load buffer.
+        if (sdkMessage.isSubagent) {
+          if (
+            typeof sdkMessage.parentToolUseId === "string" &&
+            typeof sdkMessage.agentId === "string"
+          )
+            registerToolUseAgent(
+              sdkMessage.parentToolUseId,
+              sdkMessage.agentId,
+            );
+          if (msgType === "user") clearCompletedToolOutputPreviews(sdkMessage);
+          return;
+        }
+
         // Handle stream_event messages (partial content from streaming API)
         // Delegate to useStreamingContent hook
         if (msgType === "stream_event") {
@@ -1950,24 +1863,8 @@ export function useSession(
 
         // For assistant messages, clear streaming state and remove ALL streaming placeholders
         if (msgType === "assistant") {
-          // Check if this is a subagent message
-          // Use parentToolUseId as the routing key (it's the Task tool_use id)
-          const msgAgentId = sdkMessage.isSubagent
-            ? typeof sdkMessage.agentId === "string"
-              ? sdkMessage.agentId
-              : typeof sdkMessage.parentToolUseId === "string"
-                ? sdkMessage.parentToolUseId
-                : undefined
-            : undefined;
-
-          // Clear streaming state via hook
           clearStreaming();
-
-          if (msgAgentId) {
-            clearAgentStreamingPlaceholders(msgAgentId);
-          } else {
-            clearStreamingPlaceholders();
-          }
+          clearStreamingPlaceholders();
         }
 
         // Build message object, preserving all SDK fields
@@ -2094,28 +1991,6 @@ export function useSession(
               removeEchoedQueueMessage(prev, undefined, incomingText),
             );
           }
-        }
-
-        // Route subagent messages to agentContent instead of main messages
-        // This keeps the parent session's DAG clean and allows proper nesting in UI
-        const subagentId = sdkMessage.isSubagent
-          ? typeof sdkMessage.agentId === "string"
-            ? sdkMessage.agentId
-            : typeof sdkMessage.parentToolUseId === "string"
-              ? sdkMessage.parentToolUseId
-              : undefined
-          : undefined;
-        if (subagentId) {
-          const parentToolUseId =
-            typeof sdkMessage.parentToolUseId === "string"
-              ? sdkMessage.parentToolUseId
-              : undefined;
-          if (parentToolUseId) {
-            registerToolUseAgent(parentToolUseId, subagentId);
-          }
-
-          handleStreamSubagentMessage(incoming, subagentId);
-          return; // Don't add to main messages
         }
 
         handleStreamMessageEvent(incoming);
@@ -2498,9 +2373,7 @@ export function useSession(
       streamingMarkdownCallbacks,
       handleStreamMessageEvent,
       flushPendingStreamMessage,
-      handleStreamSubagentMessage,
       registerToolUseAgent,
-      clearAgentStreamingPlaceholders,
       clearStreamingPlaceholders,
       setIsCompacting,
       setDeferredMessages,
@@ -2651,9 +2524,7 @@ export function useSession(
     messageHydration, // Fetches bodies that trimmed loading left out
     refreshSessionMetadata: fetchSessionMetadata,
     messages,
-    agentContent, // Subagent messages keyed by agentId (for Task tool)
-    mergeLoadedAgentContent,
-    toolUseToAgent, // Mapping from Task tool_use_id → agentId (for rendering during streaming)
+    toolUseToAgent, // Launch call to child id, where no summary names the call
     markdownAugments, // Pre-rendered markdown HTML from REST response (keyed by blockId)
     status,
     processState,

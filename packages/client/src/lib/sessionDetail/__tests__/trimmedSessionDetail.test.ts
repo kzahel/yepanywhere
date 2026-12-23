@@ -75,7 +75,6 @@ function open(server: TrimmingServer) {
     load: async () => {
       detail.beginInitialLoad().completeReveal({
         processMessage: () => {},
-        processSubagentMessage: () => {},
       });
       detail.applyInitialLoad(await detail.loadDetail(WINDOW));
     },

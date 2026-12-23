@@ -14,6 +14,7 @@ const TOOL_NAME_ALIASES: Record<string, string> = {
   Agent: "Task", // SDK 0.2.76+ renamed Task → Agent
   view_image: "ViewImage",
   imageView: "ViewImage",
+  send_input: "send_message", // older Codex name
 };
 
 export function canonicalizeToolName(toolName: string): string {

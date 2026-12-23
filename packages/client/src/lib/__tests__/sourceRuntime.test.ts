@@ -95,7 +95,6 @@ function snapshot(sessionId: string, messageId: string): SessionRouteSnapshot {
       messageCount: 1,
       ownership: { owner: "none" },
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: messageId,
     maxPersistedTimestampMs: 0,

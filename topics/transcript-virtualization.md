@@ -65,6 +65,8 @@ Fixed 2026-07-09 by wrapping that value in `useMemo`
 (`contexts/AgentContentContext.tsx`); the CPU profile's
 `propagateParentContextChanges` / `formatAbsoluteTimestamp` idle hotspots
 disappear after the fix. See `memory-growth.md` § *2026-07-09 follow-up*.
+That context is gone with inline subagent transcripts; `SubagentLaunchContext`,
+which replaced it for launch rows, keeps the same stability rule.
 
 After that fix, idle transcript DOM is static (~1 mutation/s: only the
 processing indicator), and the remaining steady idle cost is content-

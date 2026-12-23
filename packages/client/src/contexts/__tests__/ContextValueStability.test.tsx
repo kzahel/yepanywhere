@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { memo, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { AgentContentProvider, useAgentContent } from "../AgentContentContext";
 import {
   SessionMetadataProvider,
   useOptionalSessionMetadata,
@@ -11,10 +10,6 @@ import {
   useSchemaValidationContext,
 } from "../SchemaValidationContext";
 import { ToastProvider, useToastContext } from "../ToastContext";
-
-const EMPTY_AGENT_CONTENT = {};
-const EMPTY_TOOL_USE_TO_AGENT = new Map<string, string>();
-const mergeLoadedAgentContent = () => {};
 
 afterEach(() => {
   cleanup();
@@ -74,42 +69,6 @@ describe("context value stability", () => {
         <SchemaHarness />
       </ToastProvider>,
     );
-    const settledRenderCount = renderCount;
-
-    fireEvent.click(screen.getByRole("button", { name: "Parent render" }));
-
-    expect(renderCount).toBe(settledRenderCount);
-  });
-
-  it("keeps the existing agent-content context guard in place", () => {
-    let renderCount = 0;
-    const AgentContentConsumer = memo(function AgentContentConsumer() {
-      renderCount += 1;
-      useAgentContent();
-      return <span>agent content</span>;
-    });
-
-    function AgentContentHarness() {
-      const [, setTick] = useState(0);
-      return (
-        <>
-          <button type="button" onClick={() => setTick((tick) => tick + 1)}>
-            Parent render
-          </button>
-          <AgentContentProvider
-            agentContent={EMPTY_AGENT_CONTENT}
-            mergeLoadedAgentContent={mergeLoadedAgentContent}
-            toolUseToAgent={EMPTY_TOOL_USE_TO_AGENT}
-            projectId="proj-1"
-            sessionId="session-1"
-          >
-            <AgentContentConsumer />
-          </AgentContentProvider>
-        </>
-      );
-    }
-
-    render(<AgentContentHarness />);
     const settledRenderCount = renderCount;
 
     fireEvent.click(screen.getByRole("button", { name: "Parent render" }));

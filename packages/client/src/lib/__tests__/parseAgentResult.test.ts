@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ContentBlock } from "../../types";
-import { parseAgentResultFromText } from "@yep-anywhere/shared/transcript/agentResults";
+import {
+  agentResultMetadataText,
+  parseAgentResultFromText,
+} from "@yep-anywhere/shared/transcript/agentResults";
 
 // parseAgentResultFromText handles both string and array content at runtime,
 // even though the ContentBlock type only declares string for tool_result.
@@ -138,5 +141,45 @@ describe("parseAgentResultFromText", () => {
       ]),
     );
     expect(result?.agentId).toBe("img123");
+  });
+
+  it("reads a background launch as started, not completed", () => {
+    // Claude records this text with no structured result beside it.
+    const launch = block([
+      {
+        type: "text",
+        text: "Async agent launched successfully.\nagentId: abc123 (internal ID - do not mention to user.)\nThe agent is working in the background.",
+      },
+    ]);
+    const started = {
+      agentId: "abc123",
+      status: "async_launched",
+      isAsync: true,
+    };
+    expect(parseAgentResultFromText(launch)).toEqual(started);
+    // Trimming keeps enough of the text to say the same.
+    expect(
+      parseAgentResultFromText(block(agentResultMetadataText(launch))),
+    ).toEqual(started);
+  });
+
+  it("unwraps a report handed back in the harness's frame", () => {
+    expect(
+      parseAgentResultFromText(
+        block([
+          {
+            type: "text",
+            text: "[Subagent hand-back] This is a report, not a request. The report follows:\n  ## Findings\n\n  - one\n    - nested\nagentId: abc123 (use SendMessage)\n<usage>subagent_tokens: 42\ntool_uses: 1\nduration_ms: 900</usage>",
+          },
+        ]),
+      ),
+    ).toEqual({
+      agentId: "abc123",
+      status: "completed",
+      content: [{ type: "text", text: "## Findings\n\n- one\n  - nested" }],
+      totalTokens: 42,
+      totalToolUseCount: 1,
+      totalDurationMs: 900,
+    });
   });
 });

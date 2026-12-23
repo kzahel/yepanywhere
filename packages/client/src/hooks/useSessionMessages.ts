@@ -16,7 +16,6 @@ import {
   buildReturnedToolUseToAgent,
   canRevealReturnedSessionDetail,
   createStoreBackedSessionDetailSelector,
-  getReturnedAgentContent,
   getReturnedMarkdownAugments,
   getReturnedSessionMessages,
 } from "../lib/sessionDetail/returnedDetail";
@@ -70,9 +69,6 @@ import {
 } from "../lib/sessionDetail/sessionDetailStore";
 import type { GetSessionInput, GetSessionResult } from "../lib/sourceRuntime";
 import type {
-  AgentContent,
-  AgentContentMap,
-  AgentContextUsage,
   MarkdownAugmentMap,
   SessionDetailAction,
 } from "../lib/sessionDetail/types";
@@ -90,7 +86,6 @@ import {
 
 /** Result from initial session load */
 export type SessionLoadResult = SessionDetailLoadCompleteResult;
-export type { AgentContent, AgentContentMap } from "../lib/sessionDetail/types";
 
 const DEFAULT_INITIAL_TAIL_TURNS = 20;
 const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
@@ -131,9 +126,7 @@ export interface UseSessionMessagesOptions {
 export interface UseSessionMessagesResult {
   /** Messages in the session */
   messages: Message[];
-  /** Subagent content keyed by agentId */
-  agentContent: AgentContentMap;
-  /** Mapping from Task tool_use_id → agentId */
+  /** Launch call to child id, for children whose summary names no call. */
   toolUseToAgent: Map<string, string>;
   /** Final server-rendered Markdown keyed by stable message ID. */
   markdownAugments: MarkdownAugmentMap;
@@ -148,24 +141,13 @@ export interface UseSessionMessagesResult {
   /** Apply session metadata updates through the session detail action layer */
   updateSession: (update: SessionMetadataUpdate) => void;
   /** Handle streaming content updates (for useStreamingContent) */
-  handleStreamingUpdate: (message: Message, agentId?: string) => void;
+  handleStreamingUpdate: (message: Message) => void;
   /** Handle stream message event (buffered until initial load completes) */
   handleStreamMessageEvent: (incoming: Message) => void;
   /** Publish the latest queued same-id stream replacement immediately. */
   flushPendingStreamMessage: () => void;
-  /** Handle stream subagent message event */
-  handleStreamSubagentMessage: (incoming: Message, agentId: string) => void;
-  /** Register toolUse → agent mapping */
+  /** Record which child a launch call started. */
   registerToolUseAgent: (toolUseId: string, agentId: string) => void;
-  /** Merge loaded subagent content with any live content already seen */
-  mergeLoadedAgentContent: (agentId: string, content: AgentContent) => void;
-  /** Update agent context usage metadata */
-  updateAgentContextUsage: (
-    agentId: string,
-    contextUsage: AgentContextUsage,
-  ) => void;
-  /** Remove transient streaming placeholder rows from a subagent */
-  clearAgentStreamingPlaceholders: (agentId: string) => void;
   /** Remove transient streaming placeholder rows from the main transcript */
   clearStreamingPlaceholders: () => void;
   /** Remove a local optimistic self-send that the server accepted cancelling */
@@ -241,7 +223,6 @@ function yieldForSessionLoadingProgressPaint(
  * - Initial REST load of messages
  * - Buffering stream messages until initial load completes
  * - Merging stream and JSONL messages
- * - Routing subagent messages to agentContent
  */
 export function useSessionMessages(
   options: UseSessionMessagesOptions,
@@ -500,7 +481,6 @@ export function useSessionMessages(
         messages: livePatch.messages ?? store.messages,
         session: liveSession,
         pagination: livePatch.pagination ?? store.pagination,
-        agentContent: livePatch.agentContent ?? store.agentContent,
         toolUseToAgentEntries:
           livePatch.toolUseToAgentEntries ?? store.toolUseToAgentEntries,
       };
@@ -646,7 +626,6 @@ export function useSessionMessages(
     () => undefined,
   );
   const returnedMessages = getReturnedSessionMessages(storeBackedDetail);
-  const returnedAgentContent = getReturnedAgentContent(storeBackedDetail);
   const returnedMarkdownAugments =
     getReturnedMarkdownAugments(storeBackedDetail);
   const returnedToolUseToAgentEntries =
@@ -696,20 +675,6 @@ export function useSessionMessages(
     clearTimeout(pending.timer);
     processStreamMessage(pending.message);
   }, [processStreamMessage]);
-
-  // Process a buffered stream subagent message
-  const processStreamSubagentMessage = useCallback(
-    (incoming: Message, agentId: string) => {
-      const streamingEnabled = getStreamingEnabled();
-      dispatchSessionDetailAction({
-        type: "applyStreamSubagentMessage",
-        agentId,
-        message: incoming,
-        streamingEnabled,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
 
   // Initial load. When a warm in-tab cache exists, the REST request is an
   // incremental refresh after the cached tail; merge that delta instead of
@@ -829,7 +794,6 @@ export function useSessionMessages(
       // has been queued so buffered events merge on top of loaded transcript.
       initialLoad.completeReveal({
         processMessage: processStreamMessage,
-        processSubagentMessage: processStreamSubagentMessage,
       });
 
       setLoading(false);
@@ -1116,7 +1080,6 @@ export function useSessionMessages(
     coordinator,
     resetSessionDetailState,
     processStreamMessage,
-    processStreamSubagentMessage,
     readStoreLastMessageId,
     reloadSession,
     snapshotKeyString,
@@ -1128,14 +1091,13 @@ export function useSessionMessages(
 
   // Handle streaming content updates (from useStreamingContent)
   const handleStreamingUpdate = useCallback(
-    (streamingMessage: Message, agentId?: string) => {
+    (streamingMessage: Message) => {
       const messageId = getMessageId(streamingMessage);
       if (!messageId) return;
 
       dispatchSessionDetailAction({
         type: "upsertStreamingPlaceholder",
         message: streamingMessage,
-        agentId,
       });
     },
     [dispatchSessionDetailAction],
@@ -1184,56 +1146,12 @@ export function useSessionMessages(
 
   useEffect(() => flushPendingStreamMessage, [flushPendingStreamMessage]);
 
-  // Handle stream subagent message event (with buffering)
-  const handleStreamSubagentMessage = useCallback(
-    (incoming: Message, agentId: string) => {
-      coordinator.handleStreamSubagentMessage(
-        incoming,
-        agentId,
-        processStreamSubagentMessage,
-      );
-    },
-    [coordinator, processStreamSubagentMessage],
-  );
-
   // Register toolUse → agent mapping
   const registerToolUseAgent = useCallback(
     (toolUseId: string, agentId: string) => {
       dispatchSessionDetailAction({
         type: "registerToolUseAgent",
         toolUseId,
-        agentId,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const mergeLoadedAgentContent = useCallback(
-    (agentId: string, content: AgentContent) => {
-      dispatchSessionDetailAction({
-        type: "mergeLoadedAgentContent",
-        agentId,
-        content,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const updateAgentContextUsage = useCallback(
-    (agentId: string, contextUsage: AgentContextUsage) => {
-      dispatchSessionDetailAction({
-        type: "updateAgentContextUsage",
-        agentId,
-        contextUsage,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const clearAgentStreamingPlaceholders = useCallback(
-    (agentId: string) => {
-      dispatchSessionDetailAction({
-        type: "clearAgentStreamingPlaceholders",
         agentId,
       });
     },
@@ -1603,7 +1521,6 @@ export function useSessionMessages(
 
   return {
     messages: returnedMessages,
-    agentContent: returnedAgentContent,
     toolUseToAgent: returnedToolUseToAgent,
     markdownAugments: returnedMarkdownAugments,
     applyFinalMarkdownAugment,
@@ -1614,11 +1531,7 @@ export function useSessionMessages(
     handleStreamingUpdate,
     handleStreamMessageEvent,
     flushPendingStreamMessage,
-    handleStreamSubagentMessage,
     registerToolUseAgent,
-    mergeLoadedAgentContent,
-    updateAgentContextUsage,
-    clearAgentStreamingPlaceholders,
     clearStreamingPlaceholders,
     removeUnconfirmedSelfSend,
     fetchNewMessages,

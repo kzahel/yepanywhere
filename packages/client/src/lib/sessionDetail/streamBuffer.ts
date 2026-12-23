@@ -1,17 +1,6 @@
 import type { Message } from "../../types";
 
-export type SessionDetailBufferedStreamEvent =
-  | {
-      type: "message";
-      message: Message;
-    }
-  | {
-      type: "subagent";
-      message: Message;
-      agentId: string;
-    };
-
-export type SessionDetailStreamBuffer = SessionDetailBufferedStreamEvent[];
+export type SessionDetailStreamBuffer = Message[];
 
 export function createSessionDetailStreamBuffer(): SessionDetailStreamBuffer {
   return [];
@@ -21,20 +10,12 @@ export function bufferSessionDetailStreamMessage(
   buffer: SessionDetailStreamBuffer,
   message: Message,
 ): void {
-  buffer.push({ type: "message", message });
-}
-
-export function bufferSessionDetailStreamSubagentMessage(
-  buffer: SessionDetailStreamBuffer,
-  message: Message,
-  agentId: string,
-): void {
-  buffer.push({ type: "subagent", message, agentId });
+  buffer.push(message);
 }
 
 export function drainSessionDetailStreamBuffer(
   buffer: SessionDetailStreamBuffer,
-): SessionDetailBufferedStreamEvent[] {
+): Message[] {
   const drained = buffer.slice();
   resetSessionDetailStreamBuffer(buffer);
   return drained;

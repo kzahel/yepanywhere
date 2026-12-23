@@ -282,7 +282,7 @@ export const TaskDisplayInputSchema = z.object({
   subagent_type: optionalString,
   model: optionalString,
 });
-export const TaskDisplayResultSchema = z.object({
+const TaskReportSchema = z.object({
   status: z.enum(["completed", "failed", "timeout", "async_launched"]),
   prompt: optionalString,
   agentId: optionalString,
@@ -330,22 +330,30 @@ export const TaskDisplayResultSchema = z.object({
         }),
     )
     .default([]),
-  totalDurationMs: number.default(0),
-  totalTokens: number.default(0),
-  totalToolUseCount: number.default(0),
+  agentType: optionalString,
+  resolvedModel: optionalString,
+  // Absent means that the provider did not report it, never zero.
+  totalDurationMs: number.optional(),
+  totalTokens: number.optional(),
+  totalToolUseCount: number.optional(),
   isAsync: z.boolean().optional(),
   outputFile: optionalString,
 });
+export const TaskDisplayResultSchema = z.union([
+  TaskReportSchema,
+  // OpenCode answers with the child's text alone.
+  string.transform((text) => ({
+    status: "completed" as const,
+    content: [{ type: "text", text }],
+  })),
+]);
 export const TaskDisplayFailureSchema = z.union([
-  TaskDisplayResultSchema,
+  TaskReportSchema,
   z.union([string, z.object({ content: string })]).transform((value) => ({
     status: "failed" as const,
     content: [
       { type: "text", text: typeof value === "string" ? value : value.content },
     ],
-    totalDurationMs: 0,
-    totalTokens: 0,
-    totalToolUseCount: 0,
   })),
 ]);
 export const WebSearchDisplayInputSchema = z.union([
@@ -526,6 +534,7 @@ export const ViewImageDisplayResultSchema = z.union([
   z.null(),
 ]);
 export const SpawnAgentDisplayInputSchema = z.object({
+  task_name: optionalString,
   description: optionalString,
   prompt: optionalString,
   message: optionalString,
@@ -542,6 +551,10 @@ const SpawnAgentObjectSchema = z
     agent_id: optionalString,
     agentId: optionalString,
     nickname: optionalString,
+    /** Codex answers with the child's path, such as `/root/review_parser`. */
+    task_name: optionalString,
+    /** Grok's own words about the child it started. */
+    text: optionalString,
   })
   .transform((value) => ({
     ...value,
@@ -561,6 +574,30 @@ export const SpawnAgentDisplayResultSchema = z.union([
     .pipe(SpawnAgentObjectSchema),
   // A textual rejection has no agent id. Keep it readable and visibly failed.
   string,
+]);
+/** Codex calls that manage a child it already started. */
+export const AgentControlDisplayInputSchema = z.object({
+  target: optionalString,
+  id: optionalString,
+  ids: z.array(string).optional(),
+  targets: z.array(string).optional(),
+  message: optionalString,
+});
+const AgentControlReportSchema = z.object({
+  message: optionalString,
+  timed_out: z.boolean().optional(),
+});
+export const AgentControlDisplayResultSchema = z.union([
+  AgentControlReportSchema,
+  string.transform((value): z.output<typeof AgentControlReportSchema> => {
+    try {
+      const report = AgentControlReportSchema.safeParse(JSON.parse(value));
+      if (report.success) return report.data;
+    } catch {
+      // A refusal is plain text.
+    }
+    return { message: value };
+  }),
 ]);
 const taskSnapshot = z.object({
   version: z.literal(1),

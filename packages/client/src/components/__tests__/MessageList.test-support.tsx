@@ -1,6 +1,5 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, type Mock, vi } from "vitest";
-import { AgentContentProvider } from "../../contexts/AgentContentContext";
 import { RenderModeProvider } from "../../contexts/RenderModeContext";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import { StreamingMarkdownProvider } from "../../contexts/StreamingMarkdownContext";
@@ -291,23 +290,15 @@ export function SessionTranscriptHarness({
           projectPath="/repo"
           sessionId="session-1"
         >
-          <AgentContentProvider
-            agentContent={{}}
-            mergeLoadedAgentContent={() => {}}
-            toolUseToAgent={new Map()}
-            projectId="project-1"
-            sessionId="session-1"
-          >
-            <MessageList
-              messages={messages}
-              provider="codex"
-              markdownAugments={{
-                "assistant-1": {
-                  html: '<ol><li>First item</li><li>Second item</li></ol><pre data-code-block=""><code>const superLongIdentifierName = "value";</code></pre>',
-                },
-              }}
-            />
-          </AgentContentProvider>
+          <MessageList
+            messages={messages}
+            provider="codex"
+            markdownAugments={{
+              "assistant-1": {
+                html: '<ol><li>First item</li><li>Second item</li></ol><pre data-code-block=""><code>const superLongIdentifierName = "value";</code></pre>',
+              },
+            }}
+          />
         </SessionMetadataProvider>
       </RenderModeProvider>
     </StreamingMarkdownProvider>

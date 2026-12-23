@@ -66,13 +66,11 @@ describe("session detail shadow diagnostics", () => {
       live: {
         messages: [userMessage("live-user-1", "live")],
         session,
-        agentContent: {},
         toolUseToAgentEntries: [],
       },
       store: {
         messages: [userMessage("store-user-1", "store")],
         session,
-        agentContent: {},
         markdownAugments: {},
         toolUseToAgentEntries: [],
         maxPersistedTimestampMs: Number.NEGATIVE_INFINITY,
@@ -99,13 +97,11 @@ describe("session detail shadow diagnostics", () => {
       live: {
         messages: [liveMessage],
         session,
-        agentContent: {},
         toolUseToAgentEntries: [],
       },
       store: {
         messages: [storeMessage],
         session,
-        agentContent: {},
         markdownAugments: {},
         toolUseToAgentEntries: [],
         maxPersistedTimestampMs: Number.NEGATIVE_INFINITY,

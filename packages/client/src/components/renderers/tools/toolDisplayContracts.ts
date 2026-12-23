@@ -1,4 +1,6 @@
 import {
+  AgentControlDisplayInputSchema,
+  AgentControlDisplayResultSchema,
   PlainFailureSchema,
   TaskDisplayFailureSchema,
   ExitPlanModeDisplayFailureSchema,
@@ -57,6 +59,14 @@ import {
   WriteStdinDisplayInputSchema,
   WriteStdinDisplayResultSchema,
 } from "./displayContracts";
+
+const agentControl = {
+  input: AgentControlDisplayInputSchema,
+  result: AgentControlDisplayResultSchema,
+  failure: AgentControlDisplayResultSchema,
+  variants: ["standard"],
+  standaloneResult: false,
+} as const;
 
 /** Authoritative data-only contracts. The mounted registry must cover every key. */
 export const toolDisplayContracts = {
@@ -152,11 +162,10 @@ export const toolDisplayContracts = {
     standaloneResult: false,
   },
   Task: {
-    partialResult: PlainToolOutputSchema,
     input: TaskDisplayInputSchema,
     result: TaskDisplayResultSchema,
     failure: TaskDisplayFailureSchema,
-    variants: ["standard", "asynchronous", "plain-text"],
+    variants: ["standard", "asynchronous", "text"],
     standaloneResult: false,
   },
   Grep: {
@@ -186,9 +195,15 @@ export const toolDisplayContracts = {
     input: SpawnAgentDisplayInputSchema,
     result: SpawnAgentDisplayResultSchema,
     failure: SpawnAgentDisplayResultSchema,
-    variants: ["standard"],
+    variants: ["standard", "task-name"],
     standaloneResult: false,
   },
+  send_message: agentControl,
+  followup_task: agentControl,
+  wait_agent: agentControl,
+  interrupt_agent: agentControl,
+  close_agent: agentControl,
+  list_agents: agentControl,
   Write: {
     input: WriteDisplayInputSchema,
     result: WriteDisplayResultSchema,

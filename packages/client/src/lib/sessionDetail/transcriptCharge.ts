@@ -102,12 +102,6 @@ export function estimateSessionDetailStateBytes(
   for (const message of state.messages) {
     total += chargeRow(message, measureUncached, seen);
   }
-  for (const agent of Object.values(state.agentContent)) {
-    total += ROW_OVERHEAD_BYTES;
-    for (const message of agent.messages) {
-      total += chargeRow(message, measureUncached, seen);
-    }
-  }
   for (const augment of Object.values(state.markdownAugments)) {
     total += chargeRow(augment, measureUncached, seen);
   }

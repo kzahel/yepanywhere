@@ -101,7 +101,7 @@ import type {
 } from "../components/NewSessionQueueOptions";
 import { useSessionHeaderLayout } from "../hooks/useSessionHeaderLayout";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
-import { AgentContentProvider } from "../contexts/AgentContentContext";
+import { SubagentLaunchProvider } from "../contexts/SubagentLaunchContext";
 import { GlossaryProjectProvider } from "../contexts/GlossaryContext";
 import { RenderModeProvider } from "../contexts/RenderModeContext";
 import { SessionLivenessProvider } from "../contexts/SessionLivenessContext";
@@ -553,8 +553,6 @@ function SessionPageContent({
     refreshTranscriptTail,
     refreshSessionMetadata,
     messages,
-    agentContent,
-    mergeLoadedAgentContent,
     toolUseToAgent,
     markdownAugments,
     status,
@@ -3086,12 +3084,12 @@ function SessionPageContent({
                 thinking={sourceReviewModelSettings.thinking}
                 effort={sourceReviewModelSettings.effort}
               >
-                <AgentContentProvider
-                  agentContent={agentContent}
-                  mergeLoadedAgentContent={mergeLoadedAgentContent}
-                  toolUseToAgent={toolUseToAgent}
-                  projectId={projectId}
-                  sessionId={sessionId}
+                <SubagentLaunchProvider
+                  providerChildren={session?.providerChildren}
+                  childIdByCall={toolUseToAgent}
+                  evidence={sessionLiveness?.providerRetention}
+                  owned={status.owner === "self"}
+                  inTurn={processState === "in-turn"}
                 >
                   <SessionRewindProvider value={sessionRewindContextValue}>
                     <SessionViewerProvider
@@ -3260,7 +3258,7 @@ function SessionPageContent({
                       </SessionLivenessProvider>
                     </SessionViewerProvider>
                   </SessionRewindProvider>
-                </AgentContentProvider>
+                </SubagentLaunchProvider>
               </SessionMetadataProvider>
             )}
           </main>

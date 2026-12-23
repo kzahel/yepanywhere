@@ -62,7 +62,6 @@ function runtimeSnapshot(
     messages: [message("msg-1")],
     session: session(),
     pagination: pagination(1),
-    agentContent: {},
     markdownAugments: {},
     toolUseToAgentEntries: [["tool-1", "agent-1"]],
     maxPersistedTimestampMs: 100,
@@ -78,7 +77,6 @@ function fallbackSnapshot(
     messages: [message("fallback")],
     session: session("fallback-session"),
     pagination: pagination(1),
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: "fallback-last",
     maxPersistedTimestampMs: 50,
@@ -101,7 +99,6 @@ describe("session detail reveal snapshot", () => {
       messages: [],
       session: fallback.session,
       pagination: fallback.pagination,
-      agentContent: {},
       markdownAugments: {},
       toolUseToAgentEntries: [],
       lastMessageId: "fallback-last",
@@ -112,15 +109,11 @@ describe("session detail reveal snapshot", () => {
 
   it("builds a route snapshot from the selected runtime snapshot", () => {
     const selectedMessages = [message("msg-1"), message("msg-2")];
-    const agentContent = {
-      "agent-1": { status: "running" as const, messages: [message("agent-1")] },
-    };
     const markdownAugments = {
       "msg-1": { html: "<p>rendered</p>" },
     };
     const selected = runtimeSnapshot({
       messages: selectedMessages,
-      agentContent,
       markdownAugments,
       lastMessageId: "selected-last",
       maxPersistedTimestampMs: 200,
@@ -135,7 +128,6 @@ describe("session detail reveal snapshot", () => {
     expect(result.snapshot).toMatchObject({
       session: selected.session,
       pagination: selected.pagination,
-      agentContent,
       markdownAugments,
       toolUseToAgentEntries: [["tool-1", "agent-1"]],
       lastMessageId: "selected-last",

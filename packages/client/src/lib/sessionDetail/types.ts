@@ -1,4 +1,4 @@
-import type { AgentStatus, MarkdownAugment } from "@yep-anywhere/shared";
+import type { MarkdownAugment } from "@yep-anywhere/shared";
 import type { DeferredQueueMessage, PaginationInfo } from "../../api/client";
 import type { Message, SessionMetadata } from "../../types";
 import type {
@@ -7,25 +7,14 @@ import type {
 } from "../sessionRouteSnapshots";
 import type { ActiveWindowStructuralKind } from "./activeWindowTrimPolicy";
 
-export interface AgentContent {
-  messages: Message[];
-  status: AgentStatus;
-  contextUsage?: {
-    inputTokens: number;
-    percentage: number;
-  };
-}
-
-export type AgentContextUsage = NonNullable<AgentContent["contextUsage"]>;
-export type AgentContentMap = Record<string, AgentContent>;
 export type MarkdownAugmentMap = Record<string, MarkdownAugment>;
 
 export interface SessionDetailState {
   messages: Message[];
   session: SessionMetadata | null;
   pagination?: PaginationInfo;
-  agentContent: AgentContentMap;
   markdownAugments: MarkdownAugmentMap;
+  /** Launch call to child id, for children whose summary names no call. */
   toolUseToAgentEntries: Array<[string, string]>;
   lastMessageId?: string;
   maxPersistedTimestampMs: number;
@@ -44,7 +33,6 @@ export type SessionDetailAction =
       messages: Message[];
       session: SessionMetadata;
       pagination?: PaginationInfo;
-      agentContent?: AgentContentMap;
       markdownAugments?: MarkdownAugmentMap;
       toolUseToAgentEntries?: Array<[string, string]>;
       deferredMessages?: DeferredQueueMessage[];
@@ -61,33 +49,12 @@ export type SessionDetailAction =
       streamingEnabled?: boolean;
     }
   | {
-      type: "applyStreamSubagentMessage";
-      agentId: string;
-      message: Message;
-      streamingEnabled?: boolean;
-    }
-  | {
       type: "upsertStreamingPlaceholder";
       message: Message;
-      agentId?: string;
     }
   | {
       type: "registerToolUseAgent";
       toolUseId: string;
-      agentId: string;
-    }
-  | {
-      type: "mergeLoadedAgentContent";
-      agentId: string;
-      content: AgentContent;
-    }
-  | {
-      type: "updateAgentContextUsage";
-      agentId: string;
-      contextUsage: AgentContextUsage;
-    }
-  | {
-      type: "clearAgentStreamingPlaceholders";
       agentId: string;
     }
   | {
