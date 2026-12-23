@@ -8,6 +8,7 @@ import type {
   JsonRpcServerRequest,
 } from "./codex-json-rpc.js";
 import { log } from "./codex-log.js";
+import { withCodexTimeout } from "./codex-session-state.js";
 import {
   redactErrorText,
   secretRedactor,
@@ -516,7 +517,12 @@ export class CodexAppServerClient {
       });
   }
 
-  async request<T>(method: string, params?: unknown): Promise<T> {
+  /** With `timeoutMs`, an unanswered request is rejected and forgotten. */
+  async request<T>(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+  ): Promise<T> {
     if (this.closed) {
       throw new Error("Codex app-server client is closed");
     }
@@ -537,7 +543,16 @@ export class CodexAppServerClient {
       params,
     });
 
-    return await resultPromise;
+    if (timeoutMs === undefined) return await resultPromise;
+    try {
+      return await withCodexTimeout(
+        resultPromise,
+        timeoutMs,
+        `Codex ${method}`,
+      );
+    } finally {
+      this.pendingRequests.delete(id);
+    }
   }
 
   notify(method: string, params?: unknown): void {

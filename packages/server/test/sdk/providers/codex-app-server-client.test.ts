@@ -65,6 +65,38 @@ it("preserves multibyte text split across Codex stdout and stderr chunks", async
   }
 });
 
+it("forgets a request that times out, and ignores its late answer", async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    stderr: new PassThrough(),
+  });
+  vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
+  const client = new CodexAppServerClient("unused-codex", ".", {});
+  try {
+    const connecting = client.connect();
+    child.emit("spawn");
+    await connecting;
+    await expect(client.request("thread/read", {}, 5)).rejects.toThrow(
+      "Codex thread/read timed out",
+    );
+    expect(client).toHaveProperty("pendingRequests.size", 0);
+
+    const next = client.request("thread/read", {}, 5_000);
+    const [late, id] = String(stdin.read())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).id);
+    stdout.write(`${JSON.stringify({ id: late, result: "late" })}\n`);
+    stdout.write(`${JSON.stringify({ id, result: "answer" })}\n`);
+    expect(await next).toBe("answer");
+  } finally {
+    await client.close();
+  }
+});
+
 describe("credentials an endpoint repeats back", () => {
   const key = 'sk-one "quoted"';
   const escaped = JSON.stringify(key).slice(1, -1);

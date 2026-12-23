@@ -1,6 +1,7 @@
 import type { ProviderWorkItem } from "@yep-anywhere/shared";
+import { registerIdleSweep } from "../../lib/processIdleSweep.js";
 
-/** How often running children are checked for an ending YA never saw. */
+/** How long running children go unchecked for an ending YA never saw. */
 export const SUBAGENT_CHECK_MS = 5 * 60_000;
 
 /** Threads remembered beside the running ones; the longest settled go first. */
@@ -53,11 +54,12 @@ interface OtherThread {
  * parent only `completed` counts, and only for the run whose turn it names.
  *
  * A lost ending is found by asking Codex for the child's status at the
- * parent's turn end, and on a timer that exists while any child runs.
+ * parent's turn end, and from the process-wide sweep while any child runs.
  */
 export class CodexSubagentWork {
   private readonly threads = new Map<string, OtherThread>();
-  private checkTimer: ReturnType<typeof setInterval> | null = null;
+  private unregisterSweep: (() => void) | null = null;
+  private checkedAt = 0;
   private closed = false;
 
   constructor(
@@ -68,13 +70,13 @@ export class CodexSubagentWork {
 
   clear(): void {
     this.threads.clear();
-    this.syncCheckTimer();
+    this.syncSweep();
   }
 
   /** Stop checking for good. */
   close(): void {
     this.closed = true;
-    this.syncCheckTimer();
+    this.syncSweep();
   }
 
   running(): ProviderWorkItem[] {
@@ -202,6 +204,7 @@ export class CodexSubagentWork {
    * about each settled child its parent has messaged since, for a start.
    */
   reconcile(): void {
+    this.checkedAt = this.now().getTime();
     for (const [id, thread] of this.threads) {
       if (thread.subagent && (isRunning(thread) || thread.unconfirmed))
         void this.check(id, thread);
@@ -289,7 +292,7 @@ export class CodexSubagentWork {
     thread.revision++;
     apply(thread);
     if (wasListed === (thread.subagent && isRunning(thread))) return;
-    this.syncCheckTimer();
+    this.syncSweep();
     this.onChange();
   }
 
@@ -311,15 +314,18 @@ export class CodexSubagentWork {
     return thread;
   }
 
-  /** The timer exists exactly while a child retains the session. */
-  private syncCheckTimer(): void {
+  /** Joins the process-wide sweep exactly while a child retains the session. */
+  private syncSweep(): void {
     const needed = !this.closed && this.runningThreads().length > 0;
-    if (needed && !this.checkTimer) {
-      this.checkTimer = setInterval(() => this.reconcile(), SUBAGENT_CHECK_MS);
-      this.checkTimer.unref?.();
-    } else if (!needed && this.checkTimer) {
-      clearInterval(this.checkTimer);
-      this.checkTimer = null;
+    if (needed && !this.unregisterSweep) {
+      this.checkedAt = this.now().getTime();
+      this.unregisterSweep = registerIdleSweep(() => {
+        if (this.now().getTime() - this.checkedAt >= SUBAGENT_CHECK_MS)
+          this.reconcile();
+      });
+    } else if (!needed && this.unregisterSweep) {
+      this.unregisterSweep();
+      this.unregisterSweep = null;
     }
   }
 }

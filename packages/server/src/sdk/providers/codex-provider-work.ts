@@ -3,7 +3,6 @@ import {
   type ProviderWorkItem,
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionSnapshot } from "../types.js";
-import { withCodexTimeout } from "./codex-session-state.js";
 import {
   CodexSubagentWork,
   optionalString,
@@ -281,14 +280,10 @@ export class CodexProviderWorkTracker {
     const knownAtRequest = new Set(this.terminals.keys());
     let response: unknown;
     try {
-      response = await withCodexTimeout(
-        this.request("thread/backgroundTerminals/list", {
-          threadId,
-          limit: PROVIDER_WORK_ITEM_LIMIT,
-        }),
-        5_000,
-        "Codex background terminal list",
-      );
+      response = await this.request("thread/backgroundTerminals/list", {
+        threadId,
+        limit: PROVIDER_WORK_ITEM_LIMIT,
+      });
     } catch {
       response = null;
     }

@@ -107,13 +107,16 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   clears the record, because its terminals and subagents died with it.
 - A lost ending is found by asking Codex for the child's status
   (`thread/read` without turns): for every running child at each
-  `turn/completed` of the parent, and every five minutes on one timer that
-  exists only while a child retains the session. The timer belongs to the
-  tracker, so it also runs in a provider-host worker without a backend, and
-  it stops on release, app-server replacement and session end. Reading the
+  `turn/completed` of the parent, and once five minutes have passed since the
+  last check. While a child retains the session, the tracker is registered
+  with the process-wide sweep (`lib/processIdleSweep.ts`), and it leaves on
+  release, app-server replacement and session end. The sweep runs in the
+  process that owns the app-server, so a provider-host worker checks its
+  children without a backend. Reading the
   snapshot never asks Codex anything, because `thread/read` can open the
-  child's rollout. A child has at most one unanswered request. No answer
-  leaves it running, and a thread Codex no longer has is released. A child
+  child's rollout. A child has at most one unanswered request; it times out
+  after five seconds, which leaves the child running until the next check.
+  A failed request does the same, and a thread Codex no longer has is released. A child
   that never reported a turn and is still `idle` after a full interval lost
   its turn's notifications, and is released.
 - A follow-up whose start was lost is found the same way. A parent's message
@@ -215,9 +218,10 @@ that only display it pass `reconcile: false`; every provider must honor that.
   liveness only. It must not restart the idle grace, emit row activity or
   rerun idle-boundary work (done finalization, threshold compaction,
   post-compact replay).
-- Codex reconciliation happens only at turn boundaries. No timer polls an
-  idle session for its terminals, per the
-  [architecture mandates](architecture-mandates.md).
+- Codex terminals are reconciled only at turn boundaries. No timer polls an
+  idle session for them, per the
+  [architecture mandates](architecture-mandates.md). Running children, which
+  retain the session, are also checked from the process-wide sweep.
 - Row activity is unchanged: an idle process that retains provider work
   still reports `activity: "in-turn"`, so queued messages keep waiting.
   Inbox rows add an optional `providerPhase` beside it: `generating` (in a

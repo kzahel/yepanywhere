@@ -141,6 +141,9 @@ export interface CodexSessionHost
   overloadRetryWait: CodexOverloadRetryWait;
 }
 
+/** How long provider-work observation waits for an app-server answer. */
+const PROVIDER_WORK_TIMEOUT_MS = 5_000;
+
 /** What the session loop's steps share about its app-server connection. */
 interface CodexSessionConnection {
   readonly appServer: CodexAppServerClient;
@@ -233,7 +236,8 @@ export class CodexSession {
 
     this.providerWork = new CodexProviderWorkTracker(
       () => this.options.onProviderRetentionChange?.(),
-      async (method, params) => await this.client?.request(method, params),
+      async (method, params) =>
+        await this.client?.request(method, params, PROVIDER_WORK_TIMEOUT_MS),
     );
     this.initialActiveClient = new Promise<CodexAppServerClient | null>(
       (resolve) => {

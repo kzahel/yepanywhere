@@ -336,6 +336,8 @@ caches: bound them by lifecycle or durable state, never by blind eviction.
 `lib/processIdleSweep.ts` owns the only idle-release interval: one unref'd
 60-second timer that runs while at least one owner holds releasable state.
 Owners register a sweep while they hold such state and unregister when empty.
+A Codex session retained by a running subagent joins it too, to find a lost
+ending ([contract](provider-wait-and-background-work.md#recorded-work)).
 
 Two retention hazards found by the 2026-10-07 heap-snapshot investigation
 (tactical 149):

@@ -18,7 +18,11 @@ type Frame = { method: string; params: Record<string, unknown> };
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse("2026-12-23T10:00:00.000Z") });
 });
+const trackers: CodexProviderWorkTracker[] = [];
 afterEach(() => {
+  // The sweep is process-wide, so no test may leave a tracker in it.
+  for (const tracker of trackers.splice(0)) tracker.close();
+  expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers();
 });
 
@@ -31,6 +35,7 @@ function fixture() {
       method === "thread/read" ? await threads.get(params.threadId!)?.() : null,
   );
   const tracker = new CodexProviderWorkTracker(onChange, request);
+  trackers.push(tracker);
   return {
     tracker,
     onChange,
@@ -276,11 +281,13 @@ describe("Codex subagent retention", () => {
       expect(f.running()).toEqual(["busy"]);
     });
 
-    it("releases a quiet session on a timer that lives only while it retains", async () => {
+    it("releases a quiet session from the sweep, which it leaves at its release", async () => {
       const f = fixture();
       f.observe(...spawned("child"));
       f.threads.set("child", reads("active"));
-      await vi.advanceTimersByTimeAsync(SUBAGENT_CHECK_MS);
+      await vi.advanceTimersByTimeAsync(SUBAGENT_CHECK_MS - 1);
+      expect(f.reads()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
       expect(f.reads()).toBe(1);
       expect(f.retained()).toBe(true);
 
@@ -296,7 +303,7 @@ describe("Codex subagent retention", () => {
     it.each([
       ["reset", (f: ReturnType<typeof fixture>) => f.tracker.reset()],
       ["close", (f: ReturnType<typeof fixture>) => f.tracker.close()],
-    ])("stops the timer on %s", (_name, stop) => {
+    ])("leaves the sweep on %s", (_name, stop) => {
       const f = fixture();
       f.observe(...spawned("child"));
       expect(vi.getTimerCount()).toBe(1);
