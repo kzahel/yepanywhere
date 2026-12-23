@@ -39,6 +39,20 @@ replace the returned parent id with the canonical YA id. Stored unbound parents
 do not enumerate an ambient same-string native parent; child handles remain
 native beneath the public parent-scoped `/agents/:child` route.
 
+## Who may open a child
+
+A child page is authorized through its parent, so a reader returns a child only
+when it belongs to that parent. An `agentId` that is not a single path segment
+(a separator, `.`, `..` or NUL) answers 400 and reaches no reader.
+
+- **Claude** resolves the file, following links, and serves it only from one of
+  the project's own session directories.
+- **Codex** keeps every project's threads in one root, so an id proves nothing.
+  The child's native parent headers must lead to the parent, at any depth. A
+  fork also opens a child that its own history, including inherited history,
+  launched, when both ran in the same project. Any other id answers 404.
+- **Other providers** check their own parent records.
+
 ## Codex live notification ownership
 
 Codex subagents share the app-server connection with their parent. A native

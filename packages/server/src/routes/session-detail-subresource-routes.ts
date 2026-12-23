@@ -39,6 +39,7 @@ import {
   sessionActivityFromProcess,
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
+import { isAgentId } from "../sessions/agent-id.js";
 import type { ISessionReader } from "../sessions/types.js";
 import {
   type SessionDetailRouteDeps,
@@ -136,6 +137,9 @@ export function registerSessionDetailSubresourceRoutes(
       // Validate projectId format at API boundary
       if (!isUrlProjectId(projectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
+      }
+      if (!isAgentId(agentId)) {
+        return c.json({ error: "Invalid agent ID format" }, 400);
       }
 
       const routing = await resolveSessionProjectRouting(

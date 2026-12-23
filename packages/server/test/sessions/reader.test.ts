@@ -2,9 +2,16 @@ import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js
 import { ClaudeOllamaProvider } from "../../src/sdk/providers/claude-ollama.js";
 import { projectionMessages } from "./provider-session-fixtures.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1690,6 +1697,45 @@ describe("SessionReader", () => {
   });
 
   describe("getAgentSession — SDK 0.2.76+ (subagents/ dir)", () => {
+    it("reads no transcript outside the project's session directories", async () => {
+      const line = `${JSON.stringify({
+        type: "assistant",
+        uuid: "secret-1",
+        message: { content: [{ type: "text", text: "another project" }] },
+      })}\n`;
+      const parent = join(testDir, "parent");
+      const children = join(parent, "subagents");
+      // Real, so an id that walks out through it would resolve.
+      await mkdir(join(children, "agent-x"), { recursive: true });
+      const outside = await mkdtemp(join(tmpdir(), "other-project-"));
+      try {
+        await writeFile(join(outside, "agent-foreign.jsonl"), line);
+        await writeFile(join(outside, "session.jsonl"), line);
+        await symlink(
+          join(outside, "agent-foreign.jsonl"),
+          join(children, "agent-linked.jsonl"),
+        );
+        await symlink(outside, join(testDir, "linked-parent"));
+        await symlink(outside, join(outside, "subagents"));
+        const up = relative(join(children, "agent-x"), outside);
+        for (const [agentId, parentId] of [
+          [`x/${up}/session`, "parent"],
+          ["linked", "parent"],
+          ["foreign", "linked-parent"],
+          ["foreign", relative(testDir, outside)],
+          ["..", "parent"],
+          ["x\0", "parent"],
+        ] as const) {
+          expect(
+            await reader.getAgentSession(agentId, parentId),
+            `${agentId} of ${parentId}`,
+          ).toEqual({ messages: [], status: "pending" });
+        }
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
     it("loads a current SDK child from its parent session directory", async () => {
       const parentSessionId = "parent-session";
       const subagentsDir = join(testDir, parentSessionId, "subagents");

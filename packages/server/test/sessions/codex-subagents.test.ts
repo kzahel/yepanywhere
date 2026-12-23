@@ -1095,6 +1095,76 @@ describe("Codex subagent sessions", () => {
     });
   });
 
+  it("opens a child only through a session it descends from", async () => {
+    const now = "2026-12-23T12:00:00.000Z";
+    const spawned = (parent: string, extra = {}) => ({
+      parent_thread_id: parent,
+      source: { subagent: { thread_spawn: { parent_thread_id: parent } } },
+      ...extra,
+    });
+    const launch = (id: string) =>
+      [
+        { type: "function_call", name: "spawn_agent", arguments: "{}" },
+        {
+          type: "function_call_output",
+          output: JSON.stringify({ agent_id: id }),
+        },
+      ]
+        .map((item) =>
+          line("response_item", { ...item, call_id: `call-${id}` }, now),
+        )
+        .join("\n");
+    const foreign = { cwd: "/test/foreign" };
+    for (const [id, extra, lines] of [
+      ["parent", {}, [launch("child"), launch("foreign-child")]],
+      ["child", spawned("parent"), []],
+      ["grandchild", spawned("child"), []],
+      // A fork's copied history launched the original parent's child.
+      ["fork", { forked_from_id: "parent" }, [launch("child")]],
+      ["unrelated", {}, []],
+      ["foreign-parent", foreign, []],
+      ["foreign-child", spawned("foreign-parent", foreign), []],
+    ] as const) {
+      await writeRollout(sessionsDir, id, [
+        sessionMeta(id, now, extra),
+        ...lines,
+      ]);
+    }
+    const reader = new CodexSessionReader({
+      sessionsDir,
+      projectPath: PROJECT_PATH,
+    });
+    try {
+      for (const [child, parent] of [
+        ["child", "parent"],
+        ["grandchild", "parent"],
+        ["grandchild", "child"],
+        ["child", "fork"],
+      ] as const) {
+        expect(
+          await reader.getAgentSession(child, parent),
+          `${child} of ${parent}`,
+        ).not.toBeNull();
+      }
+      for (const [child, parent] of [
+        ["child", "unrelated"],
+        ["parent", "child"],
+        ["unrelated", "parent"],
+        ["foreign-parent", "parent"],
+        // Named by the parent's transcript, but another project's.
+        ["foreign-child", "parent"],
+        ["child", "missing"],
+      ] as const) {
+        expect(
+          await reader.getAgentSession(child, parent),
+          `${child} of ${parent}`,
+        ).toBeNull();
+      }
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("shows a forked child under its task name without its parent's history", async () => {
     const now = "2026-12-23T12:00:00.000Z";
     const parentId = "019b4b00-0001-7000-8000-000000000000";

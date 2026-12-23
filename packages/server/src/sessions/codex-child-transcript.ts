@@ -1,4 +1,66 @@
 import type { AgentStatus, CodexSessionEntry } from "@yep-anywhere/shared";
+import { getProjectIdentityKey } from "../projects/paths.js";
+import type { Message } from "../supervisor/types.js";
+import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
+
+/** Bounds a corrupt or cyclic parent chain. */
+const MAX_CHILD_DEPTH = 32;
+
+/**
+ * The rollout of `childId` when it is a descendant of `parentId`, else null.
+ * One native root holds every project's threads, so an id alone proves
+ * nothing about whose child it is.
+ *
+ * Native parent headers prove it. A forked thread's copied history names
+ * children whose header still names the original parent, and older headers
+ * name none; those count only when the parent's own history launched the
+ * child and both ran in the same project. No `parentId` means no check.
+ */
+export async function findCodexChildFile(
+  childId: string,
+  parentId: string | undefined,
+  source: {
+    find: (id: string) => Promise<CodexSessionFile | null>;
+    launches: (
+      parent: CodexSessionFile,
+    ) => Promise<readonly { agentId: string }[]>;
+  },
+): Promise<CodexSessionFile | null> {
+  const child = await source.find(childId);
+  if (!child || parentId === undefined) return child;
+  let ancestor: CodexSessionFile | null = child;
+  for (let depth = 0; ancestor && depth < MAX_CHILD_DEPTH; depth++) {
+    const next: string | null | undefined = ancestor.parentThreadId;
+    if (next === parentId) return child;
+    ancestor = next ? await source.find(next) : null;
+  }
+
+  if (!child.isSubagent) return null;
+  const parent = await source.find(parentId);
+  if (
+    !parent ||
+    getProjectIdentityKey(parent.cwd) !== getProjectIdentityKey(child.cwd)
+  )
+    return null;
+  const launched = await source.launches(parent);
+  return launched.some(({ agentId }) => agentId === childId) ? child : null;
+}
+
+/** A child's page as `getAgentSession` returns it. */
+export function codexChildAgentSession(
+  child: CodexSessionFile,
+  entries: readonly CodexSessionEntry[],
+  messages: readonly Message[],
+) {
+  return {
+    messages: messages.map((message) => ({ ...message, isSubagent: true })),
+    status: codexChildTranscriptStatus(entries),
+    statusFromTranscript: true as const,
+    agentType: child.agentRole,
+    description: codexChildName(child),
+    spawnDepth: child.spawnDepth,
+  };
+}
 
 /** The child facts its own native rollout header records. */
 export interface CodexChildHeader {

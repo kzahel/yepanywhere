@@ -1712,6 +1712,15 @@ describe("Sessions metadata route", () => {
       status: "completed",
     });
 
+    // An id that is not one path segment reaches no reader.
+    for (const agentId of ["%2E%2E%2Fother", "a%2Fb", "a%5Cb", "a%00b"]) {
+      const refused = await routes.request(
+        `/projects/${project.id}/sessions/sess-1/agents/${agentId}`,
+      );
+      expect(refused.status, agentId).toBe(400);
+    }
+    expect(vi.mocked(codexReader.getAgentSession)).toHaveBeenCalledTimes(1);
+
     expect(vi.mocked(claudeReader.getAgentMappings)).not.toHaveBeenCalled();
     expect(vi.mocked(claudeReader.getAgentSession)).not.toHaveBeenCalled();
     expect(vi.mocked(codexReader.getAgentMappings)).toHaveBeenCalledTimes(1);

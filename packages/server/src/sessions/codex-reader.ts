@@ -36,7 +36,6 @@ import { constants } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
-  type AgentStatus,
   type CodexSessionEntry,
   type NativeSessionRef,
   type CodexSessionMetaEntry,
@@ -49,8 +48,9 @@ import {
   truncateSessionTitle,
 } from "@yep-anywhere/shared";
 import {
+  codexChildAgentSession,
   codexChildName,
-  codexChildTranscriptStatus,
+  findCodexChildFile,
   ownCodexChildEntries,
 } from "./codex-child-transcript.js";
 import type { SessionDiscoveryIndex } from "../indexes/SessionDiscoveryIndex.js";
@@ -70,7 +70,7 @@ import {
   canonicalizeProjectPath,
   getProjectIdentityKey,
 } from "../projects/paths.js";
-import type { Message, SessionSummary } from "../supervisor/types.js";
+import type { SessionSummary } from "../supervisor/types.js";
 import {
   codexRolloutRepresentation,
   findCodexRolloutRepresentation,
@@ -1246,8 +1246,21 @@ export class CodexSessionReader implements ISessionReader {
 
   async getAgentSession(
     agentId: string,
+    parentSessionId?: string,
   ): ReturnType<ISessionReader["getAgentSession"]> {
-    const sessionFile = await this.findSessionFile(agentId);
+    const sessionFile = await findCodexChildFile(agentId, parentSessionId, {
+      find: (id) => this.findSessionFile(id),
+      // The history its page shows, so a fork's inherited launches count.
+      launches: async ({ id, filePath }) =>
+        collectCodexAgentMappings(
+          (
+            await this.readEntries(id, filePath, {
+              purpose: "agent-mapping",
+              cache: true,
+            })
+          ).entries,
+        ),
+    });
     if (!sessionFile) return null;
 
     const { entries: rollout, transcriptSnapshotUpdatedAt } =
@@ -1284,19 +1297,8 @@ export class CodexSessionReader implements ISessionReader {
         session: { entries },
       },
     };
-    const session = normalizeSession(loaded);
-
-    return {
-      messages: session.messages.map((message) => ({
-        ...message,
-        isSubagent: true,
-      })),
-      status: codexChildTranscriptStatus(entries),
-      statusFromTranscript: true,
-      agentType: sessionFile.agentRole,
-      description: codexChildName(sessionFile),
-      spawnDepth: sessionFile.spawnDepth,
-    };
+    const { messages } = normalizeSession(loaded);
+    return codexChildAgentSession(sessionFile, entries, messages);
   }
 
   getProviderChildSource(

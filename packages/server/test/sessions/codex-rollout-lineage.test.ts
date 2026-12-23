@@ -301,6 +301,50 @@ describe("Codex reference-backed rollout lineage", () => {
     expect(appended?.summary.messageCount).toBe(3);
   });
 
+  it("opens a child whose launch a reference-backed fork inherits", async () => {
+    const response = (ordinal: number, payload: object) => ({
+      timestamp: `2026-09-03T00:01:0${ordinal}.000Z`,
+      ordinal,
+      type: "response_item",
+      payload: { call_id: "spawn", ...payload },
+    });
+    const rootPrefix = [
+      sessionMeta({ id: ROOT_ID, ordinal: 0 }),
+      response(1, {
+        type: "function_call",
+        name: "spawn_agent",
+        arguments: "{}",
+      }),
+      response(2, {
+        type: "function_call_output",
+        output: JSON.stringify({ agent_id: NESTED_ID }),
+      }),
+    ];
+    await writeFile(rolloutPath(sessionsDir, ROOT_ID), jsonl(rootPrefix));
+    await writeFile(
+      rolloutPath(sessionsDir, CHILD_ID),
+      jsonl([
+        sessionMeta({
+          id: CHILD_ID,
+          ordinal: 3,
+          forkedFromId: ROOT_ID,
+          historyBase: prefixPosition(ROOT_ID, rootPrefix),
+        }),
+      ]),
+    );
+    const agent = sessionMeta({ id: NESTED_ID, ordinal: 0 });
+    Object.assign(agent.payload as object, {
+      source: { subagent: { thread_spawn: { parent_thread_id: ROOT_ID } } },
+    });
+    await writeFile(rolloutPath(sessionsDir, NESTED_ID), jsonl([agent]));
+    const reader = new CodexSessionReader({
+      sessionsDir,
+      projectPath: PROJECT_PATH,
+    });
+    expect(await reader.getAgentSession(NESTED_ID, CHILD_ID)).not.toBeNull();
+    expect(await reader.getAgentSession(CHILD_ID, NESTED_ID)).toBeNull();
+  });
+
   it.each(["warm", "in-flight", "point-only"] as const)(
     "keeps an observed reverted rollout across a %s native scan",
     async (cacheState) => {

@@ -10,9 +10,16 @@ import {
 } from "./issue-text-reader.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { readFile, readdir, stat, lstat, open } from "node:fs/promises";
+import {
+  lstat,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  stat,
+} from "node:fs/promises";
 import { iterateJsonlLines } from "../utils/jsonl.js";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { createClaudeChildSource } from "./claude-child-source.js";
 import type { NativeSessionRef } from "@yep-anywhere/shared";
@@ -50,6 +57,7 @@ import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
 import { claudeChildTranscriptStatus } from "./claude-child-status.js";
+import { isAgentId } from "./agent-id.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import {
   lastAgentExcerptFromState,
@@ -522,19 +530,7 @@ export class ClaudeSessionReader implements ISessionReader {
     agentId: string,
     parentSessionId?: string,
   ): Promise<AgentSession> {
-    // Find the agent file across all dirs, checking subagents/ subdir first (new SDK),
-    // then root (legacy)
-    let filePath: string | null = null;
-    for (const dir of this.getAgentDirectories(parentSessionId)) {
-      const candidate = join(dir, `agent-${agentId}.jsonl`);
-      try {
-        await stat(candidate);
-        filePath = candidate;
-        break;
-      } catch {
-        // Not here
-      }
-    }
+    const filePath = await this.findAgentFile(agentId, parentSessionId);
     if (!filePath) return { messages: [], status: "pending" };
 
     try {
@@ -815,6 +811,31 @@ export class ClaudeSessionReader implements ISessionReader {
       directories.push(join(dir, "subagents"), dir);
     }
     return [...new Set(directories)];
+  }
+
+  /**
+   * A child's transcript, newest layout first. Both ids must be single path
+   * segments, and the file must really lie in one of this project's session
+   * directories, so neither an id nor a link reaches another project's.
+   */
+  private async findAgentFile(
+    agentId: string,
+    parentSessionId?: string,
+  ): Promise<string | null> {
+    if (
+      !isAgentId(agentId) ||
+      (parentSessionId !== undefined && !isAgentId(parentSessionId))
+    )
+      return null;
+    const resolve = (path: string) => realpath(path).catch(() => null);
+    const roots = await Promise.all(this.allSessionDirs.map(resolve));
+    for (const dir of this.getAgentDirectories(parentSessionId)) {
+      const candidate = join(dir, `agent-${agentId}.jsonl`);
+      const real = await resolve(candidate);
+      if (real && roots.some((root) => root && real.startsWith(root + sep)))
+        return candidate;
+    }
+    return null;
   }
 
   /** Find the session file across all session dirs, returning the first match. */

@@ -112,7 +112,7 @@
       "maxLines": 1580
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3682
+      "maxLines": 3681
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2248
