@@ -30,6 +30,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -59,6 +60,14 @@ import {
 import { SettingsDocLink } from "./SettingsDocLink";
 
 const EXAMPLE_URL = "http://127.0.0.1:8001";
+const MAX_SERVICE_ID_LENGTH = 32;
+
+function normalizeServiceIdInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/gu, "-")
+    .slice(0, MAX_SERVICE_ID_LENGTH);
+}
 
 /** A slug derived from a URL's host and port, unique within the draft list. */
 function suggestServiceId(url: string, taken: ReadonlySet<string>): string {
@@ -230,6 +239,17 @@ export function GatewayServicesSettings({
   const detectionRequestSeq = useRef(0);
   const detectionRequestIds = useRef(new Map<string, number>());
   /**
+   * Caret/selection to restore synchronously after React rewrites a normalized
+   * service id back into the focused input.
+   */
+  const pendingIdSelection = useRef<{
+    input: HTMLInputElement;
+    value: string;
+    start: number;
+    end: number;
+    direction: HTMLInputElement["selectionDirection"];
+  } | null>(null);
+  /**
    * Added entries whose endpoint has not been entered yet, each mapped to
    * whether its id is still the suggested one.
    *
@@ -295,6 +315,23 @@ export function GatewayServicesSettings({
     }
     reconcileDraft(next);
   }, [reconcileDraft, savedDefaultId, savedServices]);
+
+  useLayoutEffect(() => {
+    const pending = pendingIdSelection.current;
+    if (!pending) return;
+    pendingIdSelection.current = null;
+    if (
+      pending.input.isConnected &&
+      document.activeElement === pending.input &&
+      pending.input.value === pending.value
+    ) {
+      pending.input.setSelectionRange(
+        pending.start,
+        pending.end,
+        pending.direction ?? undefined,
+      );
+    }
+  });
 
   const hasChanges =
     !sameServices(draftServices(currentDraft), savedServices) ||
@@ -406,6 +443,38 @@ export function GatewayServicesSettings({
       if (options?.save) void save();
     },
     [save],
+  );
+
+  const changeServiceId = useCallback(
+    (key: string, input: HTMLInputElement) => {
+      const raw = input.value;
+      const normalized = normalizeServiceIdInput(raw);
+      if (
+        raw !== normalized &&
+        input.selectionStart !== null &&
+        input.selectionEnd !== null
+      ) {
+        const start = Math.min(
+          normalizeServiceIdInput(raw.slice(0, input.selectionStart)).length,
+          normalized.length,
+        );
+        const end = Math.min(
+          normalizeServiceIdInput(raw.slice(0, input.selectionEnd)).length,
+          normalized.length,
+        );
+        pendingIdSelection.current = {
+          input,
+          value: normalized,
+          start,
+          end,
+          direction: input.selectionDirection,
+        };
+      } else {
+        pendingIdSelection.current = null;
+      }
+      updateService(key, { id: normalized });
+    },
+    [updateService],
   );
 
   /**
@@ -701,14 +770,8 @@ export function GatewayServicesSettings({
                   size="small"
                   className={styles.id}
                   value={service.id}
-                  maxLength={32}
-                  onChange={(event) =>
-                    updateService(key, {
-                      id: event.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9-]/gu, "-"),
-                    })
-                  }
+                  maxLength={MAX_SERVICE_ID_LENGTH}
+                  onChange={(event) => changeServiceId(key, event.target)}
                   onBlur={() => void save()}
                   aria-label={t("providersGatewayServiceIdAria")}
                 />

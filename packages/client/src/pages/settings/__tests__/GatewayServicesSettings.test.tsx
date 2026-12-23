@@ -908,5 +908,33 @@ describe("GatewayServicesSettings saving", () => {
         detect.mockRestore();
       }
     });
+
+    it("restores the caret when normalizing uppercase or non-slug characters mid-id", () => {
+      render(<GatewayServicesSettings reloadProviders={reloadProviders} />);
+      const field = idFields()[1]!;
+      field.focus();
+      const setSelectionRange = vi.spyOn(field, "setSelectionRange");
+
+      fireEvent.change(field, {
+        target: { value: "vGllm", selectionStart: 2, selectionEnd: 2 },
+      });
+      expect(field.value).toBe("vgllm");
+      expect(setSelectionRange).toHaveBeenLastCalledWith(2, 2, "none");
+
+      // Multi-code-unit surrogate pair collapses to a single hyphen.
+      fireEvent.change(field, {
+        target: { value: "vg🚀llm", selectionStart: 4, selectionEnd: 4 },
+      });
+      expect(field.value).toBe("vg-llm");
+      expect(setSelectionRange).toHaveBeenLastCalledWith(3, 3, "none");
+
+      // Replacing a letter with its own uppercase keeps the caret in place
+      // even though the normalized value equals the previous draft value.
+      fireEvent.change(field, {
+        target: { value: "Vg-llm", selectionStart: 1, selectionEnd: 1 },
+      });
+      expect(field.value).toBe("vg-llm");
+      expect(setSelectionRange).toHaveBeenLastCalledWith(1, 1, "none");
+    });
   });
 });
