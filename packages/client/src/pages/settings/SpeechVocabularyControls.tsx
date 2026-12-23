@@ -1,3 +1,4 @@
+import { SharedRowMark } from "./SharedSettingMark";
 import type { SpeechVocabularyStatus } from "@yep-anywhere/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { Banner } from "../../components/ui/Banner";
@@ -133,7 +134,10 @@ export function SpeechVocabularyControls() {
 
   return (
     <section className={styles.panel} aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`}>{t("speechVocabularyTitle")}</h3>
+      <h3 id={`${id}-title`}>
+        {t("speechVocabularyTitle")}
+        <SharedRowMark sharing />
+      </h3>
       <p>{t("speechVocabularyDescription")}</p>
       <Switch
         label={t("speechVocabularyLearn")}

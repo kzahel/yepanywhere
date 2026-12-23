@@ -30,6 +30,7 @@ export function IssueSettings() {
   useSettingsPaneTitle(t("issuesTitle"));
   return (
     <SettingsSection
+      shared
       title={t("issuesTitle")}
       description={t("issuesDescription")}
       doc="topics/issue-session-associations.md"

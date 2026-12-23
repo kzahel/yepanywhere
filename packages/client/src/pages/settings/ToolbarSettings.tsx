@@ -1,3 +1,4 @@
+import { SharedSettingMark } from "./SharedSettingMark";
 import rowsStyles from "./SettingsRows.module.css";
 import type {
   BusyComposerDefaultAction,
@@ -26,6 +27,7 @@ import {
   useConversationViewTurnLimit,
 } from "../../hooks/useConversationView";
 import {
+  toolbarControlSharesDefault,
   type SessionToolbarVisibilityKey,
   useSessionToolbarPresence,
 } from "../../hooks/useSessionToolbarPresence";
@@ -511,6 +513,7 @@ export function ToolbarSettings() {
     [setControlPresence, toolbarPresence],
   );
 
+  const searching = !!useSettingsSearchScope();
   const renderControlRow = (
     control: ToolbarControlMeta,
     placement: "hidden" | "shown",
@@ -555,6 +558,11 @@ export function ToolbarSettings() {
       <span className={toolbarSettingsStyles.controlCopy}>
         <strong>
           <SettingsSearchText text={control.title} />
+          {searching && (
+            <SharedSettingMark
+              sharing={toolbarControlSharesDefault(control.key)}
+            />
+          )}
         </strong>
         <span>
           <SettingsSearchText text={control.description} />
@@ -631,6 +639,7 @@ export function ToolbarSettings() {
           </Select>
         </SettingsItem>
         <SettingsItem
+          shared
           label={t("appearanceToolbarDefaultActionTitle")}
           description={t("appearanceToolbarDefaultActionDescription")}
           doc="site/src/content/docs/sessions-and-approvals.md#steer-queue-and-interrupt"
@@ -660,6 +669,7 @@ export function ToolbarSettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared
           label={t("appearanceToolbarCollapsedButtonTitle")}
           description={t("appearanceToolbarCollapsedButtonDescription")}
         >
@@ -752,7 +762,10 @@ export function ToolbarSettings() {
 
           <div className={toolbarSettingsStyles.zone} data-toolbar-zone>
             <div className={toolbarSettingsStyles.zoneHeading}>
-              <strong>{t("appearanceToolbarHiddenHeading")}</strong>
+              <strong>
+                {t("appearanceToolbarHiddenHeading")}
+                <SharedSettingMark sharing="default" />
+              </strong>
               <span>{t("appearanceToolbarHiddenDescription")}</span>
             </div>
             <div className={toolbarSettingsStyles.sideGroups}>
@@ -773,7 +786,10 @@ export function ToolbarSettings() {
 
           <div className={toolbarSettingsStyles.zone} data-toolbar-zone>
             <div className={toolbarSettingsStyles.zoneHeading}>
-              <strong>{t("appearanceToolbarShownHeading")}</strong>
+              <strong>
+                {t("appearanceToolbarShownHeading")}
+                <SharedSettingMark sharing="default" />
+              </strong>
               <span>{t("appearanceToolbarShownDescription")}</span>
             </div>
             <div className={toolbarSettingsStyles.sideGroups}>

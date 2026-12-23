@@ -198,6 +198,7 @@ export function ProjectTemplatesSettings() {
   const busy = saving || state?.phase === "fetching";
   return (
     <SettingsSection
+      shared
       title={t("settingsProjectTemplatesTitle")}
       description={t("settingsProjectTemplatesDescription")}
       doc="site/src/content/docs/project-templates.md"

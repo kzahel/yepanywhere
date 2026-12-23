@@ -115,6 +115,7 @@ export function LifecycleWebhooksSettings() {
 
   return (
     <SettingsSection
+      shared
       description={t("lifecycleWebhooksDescription")}
       doc={{
         path: "docs/project/webhook-automation-spec.md",

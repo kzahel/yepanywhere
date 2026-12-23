@@ -127,6 +127,7 @@ export function AgentContextSettings() {
 
   return (
     <SettingsSection
+      shared
       description={t("agentContextDescription")}
       doc="topics/agent-context-injection.md#current-ya-placement"
       onSubmit={(event) => {

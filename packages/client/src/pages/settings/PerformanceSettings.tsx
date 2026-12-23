@@ -494,6 +494,7 @@ export function PerformanceSettings() {
           />
         </SettingsItem>
         <SettingsItem
+          shared
           label={t("performanceHostProcessObservabilityTitle")}
           description={t("performanceHostProcessObservabilityDescription")}
           keywords={["Agents", "CPU", "memory", "external processes"]}

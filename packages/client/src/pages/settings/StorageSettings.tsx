@@ -136,6 +136,7 @@ export function StorageSettings() {
 
   return (
     <SettingsSection
+      shared
       description={t("storageSettingsDescription")}
       keywords={[".yep", ".attachments", "YEP_DATA_DIR"]}
       doc="topics/storage-settings.md"
@@ -336,6 +337,7 @@ function MediaGalleryControls({
   return (
     <>
       <SettingsItem
+        shared
         as="label"
         id="media-gallery"
         label={t("mediaGallerySettingTitle")}
@@ -359,6 +361,7 @@ function MediaGalleryControls({
       </SettingsItem>
       {value.enabled && (
         <SettingsItem
+          shared
           id="media-gallery-backfill"
           className={styles.setting}
           label={t("mediaGalleryBackfillTitle")}
@@ -392,6 +395,7 @@ function MediaGalleryControls({
       )}
       {value.enabled && value.backfill === "recent" && (
         <SettingsItem
+          shared
           id="media-gallery-recent-days"
           label={t("mediaGalleryRecentDaysTitle")}
           description={t("mediaGalleryRecentDaysDescription")}
@@ -406,6 +410,7 @@ function MediaGalleryControls({
       )}
       {value.enabled && status && (
         <SettingsItem
+          shared
           as="label"
           id="media-gallery-video-thumbnails"
           label={t("mediaGalleryVideoThumbnailsTitle")}

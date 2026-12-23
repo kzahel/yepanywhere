@@ -39,6 +39,7 @@ export function ProjectQueueReadinessSettings({ command, onSave }: Props) {
 
   return (
     <SettingsItem
+      shared
       label={t("projectQueueReadinessSettingTitle")}
       description={t("projectQueueReadinessSettingDescription")}
       layout="custom"

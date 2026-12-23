@@ -8,6 +8,10 @@ import {
   useSettingsSearchScope,
 } from "./SettingsSearchContext";
 import { settingsItemSlug, settingsTextMatches } from "./settingsSearchMatch";
+import {
+  SharedMarkedOnceProvider,
+  SharedSettingMark,
+} from "./SharedSettingMark";
 import { useSettingsJumpFlash } from "./useSettingsJumpFlash";
 
 export interface SettingsSectionProps {
@@ -15,6 +19,8 @@ export interface SettingsSectionProps {
   title?: string;
   /** Section lede; searchable, rendered as `.settings-section-description`. */
   description?: string;
+  /** Every setting here is server-wide: mark the heading, not each row. */
+  shared?: boolean;
   /** Extra search-only terms; never rendered. */
   keywords?: string[];
   /** Documentation linked after the description; see `SettingsDoc`. */
@@ -34,6 +40,7 @@ export interface SettingsSectionProps {
 export function SettingsSection({
   title,
   description,
+  shared = false,
   keywords,
   doc,
   className,
@@ -69,7 +76,7 @@ export function SettingsSection({
     .join(" ");
 
   const SectionElement = onSubmit ? "form" : "section";
-  const body = (
+  const element = (
     <SectionElement
       className={sectionClassName}
       data-settings-section-link={sectionMatched ? "" : undefined}
@@ -91,10 +98,12 @@ export function SettingsSection({
           ) : (
             title
           )}
+          <SharedSettingMark sharing={shared} />
         </h2>
       )}
       {(description || doc) && (
         <p className={rowsStyles.sectionDescription}>
+          {!title && <SharedSettingMark sharing={shared} />}
           <SettingsCaption
             text={
               scope && description
@@ -111,6 +120,11 @@ export function SettingsSection({
         children
       )}
     </SectionElement>
+  );
+  const body = shared ? (
+    <SharedMarkedOnceProvider value>{element}</SharedMarkedOnceProvider>
+  ) : (
+    element
   );
 
   if (!childScope) return body;

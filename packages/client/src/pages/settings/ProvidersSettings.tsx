@@ -142,6 +142,7 @@ function CodexReasoningSummarySetting({
 
   return (
     <SettingsItem
+      shared
       id="provider-codex-reasoning-summary"
       label={t("providersCodexReasoningSummaryTitle")}
       description={t("providersCodexReasoningSummaryDescription")}
@@ -195,6 +196,7 @@ function CodexPlanToolSetting({
 
   return (
     <SettingsItem
+      shared
       id="provider-codex-plan-tool"
       label={t("providersCodexPlanToolTitle")}
       description={t("providersCodexPlanToolDescription")}
@@ -252,6 +254,7 @@ function CodexCyberAccessProgramSetting({
 
   return (
     <SettingsItem
+      shared
       id="provider-codex-cyber-access"
       label={t("providersCodexCyberAccessTitle")}
       description={t("providersCodexCyberAccessDescription")}
@@ -647,6 +650,7 @@ function LongContextEffortWarningControl({
 
   return (
     <SettingsItem
+      shared
       id="providers-long-context-effort-warning"
       label={t("providersLongContextEffortWarningTitle")}
       description={t("providersLongContextEffortWarningDescription")}
@@ -798,6 +802,7 @@ export function ProvidersSettings() {
 
   return (
     <SettingsSection
+      shared
       description={t("providersSectionDescription")}
       doc={{
         path: "site/src/content/docs/providers.md",

@@ -142,6 +142,7 @@ export function EmulatorSettings() {
 
       <div className={rowsStyles.group} data-settings-group>
         <SettingsItem
+          shared
           label={t("emulatorEnableTitle")}
           description={t("emulatorEnableDescription")}
           doc="site/src/content/docs/machine-control.md#device-bridge-stream-android-and-ios-simulators"
@@ -230,6 +231,7 @@ export function EmulatorSettings() {
             </p>
 
             <SettingsItem
+              shared
               label={t("emulatorAddHostAliasTitle")}
               description={t("emulatorAddHostAliasDescription")}
             >

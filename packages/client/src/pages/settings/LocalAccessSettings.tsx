@@ -2,9 +2,13 @@ import rowsStyles from "./SettingsRows.module.css";
 import {
   AGENT_SERVER_ACCESS_CAPABILITY,
   SERVER_CAPABILITIES,
-  agentApiBootstrapInstructions,
   serverHasCapability,
 } from "@yep-anywhere/shared";
+import {
+  AgentApiSettings,
+  AgentServerAccessSetting,
+  ApprovalAuditSetting,
+} from "./AgentAccessSettings";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import {
@@ -491,6 +495,7 @@ export function LocalAccessSettings() {
 
     return (
       <SettingsItem
+        shared
         label={t("fileAccessTitle")}
         description={t("fileAccessDescription")}
         keywords={[
@@ -659,90 +664,6 @@ export function LocalAccessSettings() {
       </SettingsItem>
     );
   };
-
-  const renderApprovalAuditSettings = () => (
-    <SettingsItem
-      label={t("localAccessApprovalAuditTitle")}
-      description={t("localAccessApprovalAuditDescription")}
-    >
-      <Switch
-        checked={approvalAuditLogEnabled}
-        disabled={!serverSettings}
-        onCheckedChange={(checked) =>
-          updateServerSetting("approvalAuditLogEnabled", checked)
-        }
-        aria-label={t("localAccessApprovalAuditTitle")}
-      />
-    </SettingsItem>
-  );
-
-  // Shared by direct and remote (SRP) clients; the settings route accepts
-  // these fields over either transport.
-  const renderAgentApiSettings = () => (
-    <>
-      {supportsAgentApi && (
-        <SettingsItem
-          label={t("localAccessAgentApiTitle")}
-          description={t("localAccessAgentApiDescription")}
-          doc="topics/http-api-v0.md#local-agent-bootstrap"
-          after={
-            <details className={styles.agentApiPreview}>
-              <summary>{t("localAccessAgentApiPreview")}</summary>
-              <p>{t("localAccessAgentApiUnix")}</p>
-              <pre>{agentApiBootstrapInstructions(false)}</pre>
-              <p>{t("localAccessAgentApiWindows")}</p>
-              <pre>{agentApiBootstrapInstructions(true)}</pre>
-            </details>
-          }
-        >
-          <Switch
-            checked={serverSettings?.agentApiEnabled ?? false}
-            disabled={!serverSettings}
-            onCheckedChange={(checked) =>
-              updateServerSetting("agentApiEnabled", checked)
-            }
-            aria-label={t("localAccessAgentApiTitle")}
-          />
-        </SettingsItem>
-      )}
-
-      {supportsAgentApiManagement && (
-        <SettingsItem
-          label={t("localAccessAgentApiManagementTitle")}
-          description={t("localAccessAgentApiManagementDescription")}
-          doc="topics/http-api-v0.md#session-command-authority"
-        >
-          <Switch
-            checked={serverSettings?.agentApiManagementEnabled ?? false}
-            disabled={!serverSettings}
-            onCheckedChange={(checked) =>
-              updateServerSetting("agentApiManagementEnabled", checked)
-            }
-            aria-label={t("localAccessAgentApiManagementTitle")}
-          />
-        </SettingsItem>
-      )}
-    </>
-  );
-
-  // Only meaningful once local requests need a password: without one, any
-  // local process can already call the API.
-  const renderAgentServerAccessSetting = () => (
-    <SettingsItem
-      label={t("localAccessAgentServerAccessTitle")}
-      description={t("localAccessAgentServerAccessDescription")}
-      doc="topics/agent-session-access.md#operator-api-token"
-    >
-      <Switch
-        checked={serverSettings?.agentServerAccessEnabled ?? false}
-        disabled={!serverSettings}
-        onCheckedChange={(checked) =>
-          updateServerSetting("agentServerAccessEnabled", checked)
-        }
-        aria-label={t("localAccessAgentServerAccessTitle")}
-      />
-    </SettingsItem>
-  );
 
   // Only the password form may apply the staged password choice.
   const enablingAuth =
@@ -974,6 +895,7 @@ export function LocalAccessSettings() {
       </HideInSettingsSearch>
 
       <SettingsSection
+        shared
         title={t("localAccessConnectionTitle")}
         description={t("localAccessConnectionDescription")}
         keywords={[
@@ -1186,6 +1108,7 @@ export function LocalAccessSettings() {
       </SettingsSection>
 
       <SettingsSection
+        shared
         title={t("localAccessAuthenticationTitle")}
         description={t("localAccessAuthenticationDescription")}
         keywords={[
@@ -1445,21 +1368,34 @@ export function LocalAccessSettings() {
         supportsAgentApiManagement ||
         (supportsAgentServerAccess && localAuth.authEnabled)) && (
         <SettingsSection
+          shared
           title={t("localAccessAgentAccessTitle")}
           description={t("localAccessImmediateDescription")}
         >
           <div className={rowsStyles.group} data-settings-group>
-            {supportsAgentServerAccess &&
-              localAuth.authEnabled &&
-              renderAgentServerAccessSetting()}
+            {supportsAgentServerAccess && localAuth.authEnabled && (
+              <AgentServerAccessSetting
+                serverSettings={serverSettings}
+                updateServerSetting={updateServerSetting}
+              />
+            )}
 
-            {renderAgentApiSettings()}
+            <AgentApiSettings
+              showApi={supportsAgentApi}
+              showManagement={supportsAgentApiManagement}
+              serverSettings={serverSettings}
+              updateServerSetting={updateServerSetting}
+            />
           </div>
         </SettingsSection>
       )}
 
       <div className={rowsStyles.group} data-settings-group>
-        {renderApprovalAuditSettings()}
+        <ApprovalAuditSetting
+          enabled={approvalAuditLogEnabled}
+          serverSettings={serverSettings}
+          updateServerSetting={updateServerSetting}
+        />
       </div>
 
       {/* The session's own logout: a cookie login or this Remote Access link. */}

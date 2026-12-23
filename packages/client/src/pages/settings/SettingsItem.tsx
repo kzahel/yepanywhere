@@ -13,6 +13,7 @@ import {
   SettingsDocLink,
 } from "./SettingsDocLink";
 import styles from "./SettingsItem.module.css";
+import { type SettingSharing, SharedRowMark } from "./SharedSettingMark";
 import { useSettingsJumpFlash } from "./useSettingsJumpFlash";
 import { settingsItemSlug, settingsTextMatches } from "./settingsSearchMatch";
 
@@ -32,6 +33,11 @@ export interface SettingsItemProps {
   title?: string;
   /** Plain-text row title; searchable and rendered bold. */
   label: string;
+  /**
+   * Set when changing this reaches beyond this browser; see `SettingSharing`.
+   * Custom `info` and `custom` layouts render `SharedRowMark` themselves.
+   */
+  shared?: SettingSharing;
   /** Plain-text row description; searchable and rendered under the title. */
   description?: string;
   /** Let long descriptions span the row below title + control on narrow panes. */
@@ -98,6 +104,7 @@ export function SettingsItem({
   as: RowElement = "div",
   title,
   label,
+  shared,
   description,
   descriptionLayout = "default",
   keywords,
@@ -143,6 +150,7 @@ export function SettingsItem({
     <>
       <strong>
         {scope ? renderSettingsSearchHighlight(label, scope.query) : label}
+        <SharedRowMark sharing={shared} />
       </strong>
       {(description || doc) && (
         <p>

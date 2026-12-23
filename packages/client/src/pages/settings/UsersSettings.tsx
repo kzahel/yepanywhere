@@ -359,6 +359,7 @@ export function UsersSettings() {
 
   return (
     <SettingsSection
+      shared
       title={t("settingsUsersTitle")}
       description={
         supportsInstructions ? undefined : t("settingsUsersDescription")
@@ -378,6 +379,7 @@ export function UsersSettings() {
         >
           <summary>{t("usersAccessSettings")}</summary>
           <SettingsItem
+            shared
             label={t("advancedLimitedUsersTitle")}
             description={t("advancedLimitedUsersDescription")}
             keywords={["limited users", "accounts", "enable", "disable"]}

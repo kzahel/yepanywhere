@@ -65,6 +65,7 @@ export function SourceControlSettings() {
 
   return (
     <SettingsSection
+      shared
       description={t("sourceControlSettingsDescription")}
       doc="site/src/content/docs/files-and-source-control.md#source-control-page"
     >

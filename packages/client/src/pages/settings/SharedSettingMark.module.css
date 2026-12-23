@@ -1,0 +1,21 @@
+.mark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  margin-inline-end: 0.75em;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.mark svg {
+  width: 1.2em;
+  height: 1.2em;
+  flex-shrink: 0;
+  /* Center the icon on the word while the word keeps the title baseline. */
+  position: relative;
+  top: 0.2em;
+}

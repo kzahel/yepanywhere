@@ -71,6 +71,7 @@ function SteerNowProviderDefaultRow({
   };
   return (
     <SettingsItem
+      shared
       id={`steer-now-default-${provider.name}`}
       label={title}
       description={t("providerSteerNowDefaultDescription")}

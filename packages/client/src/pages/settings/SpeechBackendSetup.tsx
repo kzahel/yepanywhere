@@ -168,6 +168,7 @@ export function SpeechBackendSetup() {
 
   return (
     <SettingsItem
+      shared
       id="speech-backend-setup"
       label={t("speechBackendSetupTitle")}
       description={t(

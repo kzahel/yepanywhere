@@ -141,6 +141,13 @@ const CLIENT_ONLY_TOOLBAR_CONTROLS = new Set<SessionToolbarVisibilityKey>([
 
 const SESSION_TOOLBAR_MOBILE_QUERY = "(max-width: 600px)";
 
+/** Whether a control's placement also becomes the server's default. */
+export function toolbarControlSharesDefault(
+  key: SessionToolbarVisibilityKey,
+): "default" | false {
+  return CLIENT_ONLY_TOOLBAR_CONTROLS.has(key) ? false : "default";
+}
+
 function isMobileToolbarLayout(): boolean {
   return (
     typeof window !== "undefined" &&

@@ -17,6 +17,7 @@ export function McpAppViewsSettings() {
     return null;
   return (
     <SettingsSection
+      shared
       title={t("mcpAppViewsSettingTitle")}
       description={t("mcpAppViewsSettingDescription")}
       doc="topics/mcp-apps.md#enablement"

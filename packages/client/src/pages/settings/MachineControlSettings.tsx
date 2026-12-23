@@ -73,6 +73,7 @@ export function MachineControlSettings() {
       {error ? <Banner tone="error">{error}</Banner> : null}
       <div className={rowsStyles.group} data-settings-group>
         <SettingsItem
+          shared
           label={t("machineControlEnableTitle")}
           description={t("machineControlEnableDescription")}
           doc="site/src/content/docs/machine-control.md#machine-control"

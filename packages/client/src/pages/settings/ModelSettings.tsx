@@ -606,6 +606,7 @@ export function ModelSettings() {
           </p>
 
           <SettingsItem
+            shared
             id="session-default-provider"
             label={
               sessionDefaultCopy.provider.settings?.title ??
@@ -643,6 +644,7 @@ export function ModelSettings() {
           </SettingsItem>
 
           <SettingsItem
+            shared
             id="session-default-model"
             label={
               sessionDefaultCopy.model.settings?.title ??
@@ -681,6 +683,7 @@ export function ModelSettings() {
 
           {showThinkingControls && (
             <SettingsItem
+              shared
               id="session-default-thinking"
               label={sessionDefaultCopy.thinking.title}
               description={sessionDefaultCopy.thinking.description}
@@ -715,6 +718,7 @@ export function ModelSettings() {
 
           {supportsPermissionMode && (
             <SettingsItem
+              shared
               id="session-default-permission-mode"
               label={sessionDefaultCopy.permission.title}
               keywords={sessionDefaultCopy.permission.settings?.keywords}
@@ -747,6 +751,7 @@ export function ModelSettings() {
 
           {canConfigureSessionSandbox && (
             <SettingsItem
+              shared
               id="session-default-sandbox"
               as="label"
               label={
@@ -788,6 +793,7 @@ export function ModelSettings() {
 
           {canConfigureSessionSandbox && (
             <SettingsItem
+              shared
               id="session-default-sandbox-network-firewall"
               as="label"
               label={sessionDefaultCopy.sandboxFirewall.title}
@@ -838,6 +844,7 @@ export function ModelSettings() {
             </SettingsItem>
 
             <SettingsItem
+              shared
               id="session-default-suggestions"
               label={sessionDefaultCopy.suggestions.title}
               description={
@@ -876,6 +883,7 @@ export function ModelSettings() {
           </div>
 
           <SettingsItem
+            shared
             id="session-default-recap"
             label={sessionDefaultCopy.recap.title}
             description={getRecapModeDescription(
@@ -935,6 +943,7 @@ export function ModelSettings() {
 
           {showHelperSideModel && (
             <SettingsItem
+              shared
               id="session-default-helper-model"
               label={sessionDefaultCopy.helperModel.title}
               description={sessionDefaultCopy.helperModel.description}
@@ -1015,6 +1024,7 @@ export function ModelSettings() {
           {showCompactThreshold &&
             selectedProvider?.supportsNativeCompactThreshold === true && (
               <SettingsItem
+                shared
                 id="session-default-force-ya-compaction"
                 as="label"
                 label={t("modelSettingsForceYaCompactionLabel")}
@@ -1047,6 +1057,7 @@ export function ModelSettings() {
 
           {showPromptCacheKeepalive && selectedProvider && (
             <SettingsItem
+              shared
               id="session-default-prompt-cache"
               label={t("promptCacheKeepaliveTitle")}
               description={[

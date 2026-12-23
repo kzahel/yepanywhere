@@ -1,3 +1,4 @@
+import { SharedRowMark } from "./SharedSettingMark";
 import rowsStyles from "./SettingsRows.module.css";
 import { Link } from "react-router-dom";
 import {
@@ -86,6 +87,7 @@ function HostIdentitySettings({
 
   return (
     <SettingsItem
+      shared
       label={t("hostIdentityTitle")}
       description={t("hostIdentityDescription")}
       className={rowsStyles.itemWideControl}
@@ -239,11 +241,15 @@ function HostAwakeSettings({
   return (
     <div className={rowsStyles.group} data-settings-group>
       <SettingsItem
+        shared
         label={t("hostAwakeTitle")}
         description={t("hostAwakeDescription")}
         info={
           <>
-            <strong>{t("hostAwakeTitle")}</strong>
+            <strong>
+              {t("hostAwakeTitle")}
+              <SharedRowMark sharing />
+            </strong>
             <p>{t("hostAwakeDescription")}</p>
             {status?.state === "error" || unavailable ? (
               <Banner tone="warning" role="none" compact>
@@ -295,6 +301,7 @@ function HostAwakeSettings({
         status?.hasInternalBattery === true &&
         status.support.batteryFloor && (
           <SettingsItem
+            shared
             label={t("hostAwakeBatteryFloorTitle")}
             description={t("hostAwakeBatteryFloorDescription")}
             className={rowsStyles.itemWideControl}
@@ -468,12 +475,16 @@ export function RemoteAccessSettings() {
   const publicShareConfig = (
     <div className={rowsStyles.group} data-settings-group>
       <SettingsItem
+        shared
         label={t("advancedPublicShareTitle")}
         description={t("advancedPublicShareDescription")}
         doc="site/src/content/docs/artifacts-and-sharing.md#public-sharing"
         info={
           <>
-            <strong>{t("advancedPublicShareTitle")}</strong>
+            <strong>
+              {t("advancedPublicShareTitle")}
+              <SharedRowMark sharing />
+            </strong>
             <p>{t("advancedPublicShareDescription")}</p>
             <p>{t("advancedPublicSharePrivacyWarning")}</p>
             <p>{t("advancedPublicShareExistingManagement")}</p>
@@ -562,12 +573,16 @@ export function RemoteAccessSettings() {
     <>
       <div className={rowsStyles.group} data-settings-group>
         <SettingsItem
+          shared
           label={t("developmentPersistRemoteTitle")}
           doc="topics/mobile-server-pairing.md#current-srp-resume-facts"
           description={`${t("developmentPersistRemoteDescriptionPrefix")} remote-sessions.json ${t("developmentPersistRemoteDescriptionSuffix")}`}
           info={
             <>
-              <strong>{t("developmentPersistRemoteTitle")}</strong>
+              <strong>
+                {t("developmentPersistRemoteTitle")}
+                <SharedRowMark sharing />
+              </strong>
               <p>
                 {t("developmentPersistRemoteDescriptionPrefix")}{" "}
                 <code>remote-sessions.json</code>{" "}

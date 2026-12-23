@@ -32,6 +32,7 @@ export function InstructionRestorationControl({
   > | null>(null);
   return (
     <SettingsItem
+      shared
       baseClassName={styles.row}
       id="providers-instruction-restoration"
       label={t("instructionRestorationTitle")}

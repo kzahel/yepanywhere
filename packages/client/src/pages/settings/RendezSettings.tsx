@@ -96,6 +96,7 @@ export function RendezSettings({
   return (
     <div className={styles.card}>
       <SettingsItem
+        shared
         as="label"
         label={t("rendezDefaultTitle")}
         description={t("rendezDefaultDescription")}
@@ -119,6 +120,7 @@ export function RendezSettings({
         />
       </SettingsItem>
       <SettingsItem
+        shared
         label={t("rendezDeliveryTitle")}
         description={t("rendezDeliveryDescription")}
         descriptionLayout="full-width-on-narrow"

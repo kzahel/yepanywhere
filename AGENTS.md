@@ -27,6 +27,11 @@ an approach.
 For UI proposals or mockups, read [UI design](topics/ui-design.md) before
 choosing fixtures, rendering, or export commands.
 
+When adding or changing a setting, mark it `shared` if changing it reaches
+anyone or any device beyond this browser, and leave browser-local settings
+unmarked. See
+[making the nature visible](topics/settings-ui-placement.md#making-the-nature-visible).
+
 When `AGENT_ARTIFACT_VIEWER_ORIGIN` is set, this session can present images and
 documents to the user, so deliver every screenshot, mockup, or generated report
 through the repository's artifact capture facility. Writing a file and naming

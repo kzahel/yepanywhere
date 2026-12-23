@@ -100,7 +100,7 @@ describe("NotificationsSettings", () => {
         .map((heading) => heading.textContent),
     ).toEqual([
       "notificationsThisBrowserTitle",
-      "notificationsEventsTitle",
+      "notificationsEventsTitle settingsShared",
       "notificationsDevicesTitle",
     ]);
     expect(screen.getByText("browser-subscription-control")).toBeTruthy();

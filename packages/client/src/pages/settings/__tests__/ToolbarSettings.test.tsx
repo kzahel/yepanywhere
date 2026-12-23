@@ -76,6 +76,7 @@ vi.mock("../../../components/SessionToolbarPreview", () => ({
 vi.mock("../../../hooks/useSessionToolbarPresence", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
   return {
+    toolbarControlSharesDefault: () => "default",
     useSessionToolbarPresence: () => {
       const [, forceRender] = React.useState(0);
       return {

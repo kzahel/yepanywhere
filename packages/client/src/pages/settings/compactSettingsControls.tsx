@@ -59,6 +59,7 @@ export function ClaudeAutoCompactPercentOverrideControl({
 
   return (
     <SettingsItem
+      shared
       id={id}
       searchable={searchable}
       label={t("providersClaudeAutoCompactTitle")}
@@ -162,6 +163,7 @@ export function YaCompactContextEarlyControl({
 
   return (
     <SettingsItem
+      shared
       id={id}
       searchable={searchable}
       label={t("modelSettingsCompactThresholdTitle")}

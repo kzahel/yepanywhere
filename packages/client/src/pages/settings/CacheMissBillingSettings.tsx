@@ -239,6 +239,7 @@ export function CacheMissBillingSettings() {
   return (
     <>
       <SettingsSection
+        shared
         description={t("cacheMissBillingDescription")}
         doc="topics/cache-miss-accounting.md"
       >

@@ -496,6 +496,7 @@ export function NotificationsSettings() {
       </SettingsSection>
 
       <SettingsSection
+        shared
         title={t("notificationsEventsTitle")}
         description={t("notificationsEventsDescription")}
       >

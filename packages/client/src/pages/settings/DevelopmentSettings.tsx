@@ -344,6 +344,7 @@ export function DevelopmentSettings() {
           </SettingsItem>
         )}
         <SettingsItem
+          shared
           label={t("developmentServiceWorkerTitle")}
           description={t("developmentServiceWorkerDescription")}
         >

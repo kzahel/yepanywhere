@@ -32,6 +32,7 @@ export function ProviderSteeringSettings({
       );
       return (
         <SettingsItem
+          shared
           key={provider.name}
           label={t("providerSteeringLaunchTitle", {
             provider: provider.displayName,

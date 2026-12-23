@@ -445,6 +445,7 @@ function ArtifactSettingsForm({
 
   return (
     <SettingsSection
+      shared
       title={t("artifactSettingsTitle")}
       description={t("artifactSettingsDescription")}
       doc={{

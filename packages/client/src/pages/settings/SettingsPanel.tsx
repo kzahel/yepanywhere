@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { SettingsCaption, type SettingsDoc } from "./SettingsDocLink";
 import { SettingsItem } from "./SettingsItem";
+import { SharedRowMark } from "./SharedSettingMark";
 import { SettingsSearchText } from "./SettingsSearchContext";
 
 /** A single compound setting whose controls share a heading and jump target. */
@@ -40,6 +41,7 @@ export function SettingsPanel({
     >
       <Heading>
         <SettingsSearchText text={title} />
+        <SharedRowMark />
       </Heading>
       {(description || doc) && (
         <p className={descriptionClassName}>
