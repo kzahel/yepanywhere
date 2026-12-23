@@ -1124,6 +1124,10 @@ describe("Codex subagent sessions", () => {
       ["unrelated", {}, []],
       ["foreign-parent", foreign, []],
       ["foreign-child", spawned("foreign-parent", foreign), []],
+      ["stray", spawned("parent", foreign), []],
+      // Moved to another project, where a later turn started its child.
+      ["moved", {}, [line("turn_context", foreign, now)]],
+      ["moved-child", spawned("moved", foreign), []],
     ] as const) {
       await writeRollout(sessionsDir, id, [
         sessionMeta(id, now, extra),
@@ -1140,6 +1144,7 @@ describe("Codex subagent sessions", () => {
         ["grandchild", "parent"],
         ["grandchild", "child"],
         ["child", "fork"],
+        ["moved-child", "moved"],
       ] as const) {
         expect(
           await reader.getAgentSession(child, parent),
@@ -1153,6 +1158,8 @@ describe("Codex subagent sessions", () => {
         ["foreign-parent", "parent"],
         // Named by the parent's transcript, but another project's.
         ["foreign-child", "parent"],
+        // Its header names the parent, but it ran in another project.
+        ["stray", "parent"],
         ["child", "missing"],
       ] as const) {
         expect(

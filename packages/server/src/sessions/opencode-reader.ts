@@ -27,10 +27,13 @@ import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { normalizeSession } from "./normalization.js";
 import {
   OpenCodeDbReader,
-  type OpenCodeDbChildSessionRow,
   type OpenCodeDbSessionRow,
   type OpenCodeProjectScope,
 } from "./opencode-db-reader.js";
+import {
+  childSummaryFromDbRow,
+  childSummaryFromFileSession,
+} from "./opencode-child-summary.js";
 import type {
   GetSessionOptions,
   ISessionReader,
@@ -391,6 +394,14 @@ export class OpenCodeSessionReader implements ISessionReader {
       afterMessageId,
     );
     if (fromDb || this.closed) return fromDb;
+    return this.loadSessionOutsideDb(sessionId, projectId, afterMessageId);
+  }
+
+  private async loadSessionOutsideDb(
+    sessionId: string,
+    projectId: UrlProjectId,
+    afterMessageId?: string,
+  ): Promise<LoadedSession | null> {
     if (!(await this.mayUseFallback(sessionId))) return null;
 
     const fileSummary = await this.getFileSessionSummary(sessionId, projectId);
@@ -1527,25 +1538,32 @@ export class OpenCodeSessionReader implements ISessionReader {
     parentSessionId: string,
   ): Promise<ProviderChildSessionSummary[]> {
     if (this.closed || !(await this.mayUseFallback(parentSessionId))) return [];
-    const byId = new Map<string, ProviderChildSessionSummary>();
-    const dbScope = await this.dbReader.resolveProjectScope(
-      await this.projectScope,
-    );
-    const hasDbProject = await this.dbReader.hasProject(dbScope);
-    if (hasDbProject) {
-      for (const row of await this.dbReader.listChildSessionRows(
-        dbScope,
-        parentSessionId,
-      )) {
-        byId.set(row.id, childSummaryFromDbRow(parentSessionId, row));
-      }
-    }
+    const children = await this.listDbChildren(parentSessionId);
+    const listed = new Set(children.map((child) => child.id));
+    const scope = await this.projectScope;
     for (const child of await this.listFileProviderChildSessions(
       parentSessionId,
     )) {
-      if (!byId.has(child.id)) byId.set(child.id, child);
+      if (listed.has(child.id)) continue;
+      // Its transcript would come from the database, which says otherwise.
+      const row = await this.dbReader.getSessionRow(child.id, scope);
+      if (!row?.messageCount) children.push(child);
     }
-    return sortProviderChildSessions([...byId.values()]);
+    return sortProviderChildSessions(children);
+  }
+
+  private async listDbChildren(
+    parentSessionId: string,
+  ): Promise<ProviderChildSessionSummary[]> {
+    const scope = await this.dbReader.resolveProjectScope(
+      await this.projectScope,
+    );
+    if (!(await this.dbReader.hasProject(scope))) return [];
+    const rows = await this.dbReader.listChildSessionRows(
+      scope,
+      parentSessionId,
+    );
+    return rows.map((row) => childSummaryFromDbRow(parentSessionId, row));
   }
 
   async getAgentMappings(
@@ -1580,14 +1598,20 @@ export class OpenCodeSessionReader implements ISessionReader {
     agentId: string,
     parentSessionId?: string,
   ): ReturnType<ISessionReader["getAgentSession"]> {
+    if (this.closed) return null;
+    const projectId = encodeProjectId(this.projectPath);
+    const fromDb = await this.loadDbSession(agentId, projectId);
     if (parentSessionId) {
-      const children = await this.listProviderChildSessions(parentSessionId);
+      if (!(await this.mayUseFallback(parentSessionId))) return null;
+      // Parentage is judged in the store the transcript is read from: the
+      // database and the older JSON files can disagree about one id.
+      const children = fromDb
+        ? await this.listDbChildren(parentSessionId)
+        : await this.listFileProviderChildSessions(parentSessionId);
       if (!children.some((child) => child.id === agentId)) return null;
     }
-    const loaded = await this.getSession(
-      agentId,
-      encodeProjectId(this.projectPath),
-    );
+    const loaded =
+      fromDb ?? (await this.loadSessionOutsideDb(agentId, projectId));
     if (!loaded) return null;
     const session = normalizeSession(loaded);
     return {
@@ -1806,47 +1830,6 @@ function withoutUnfinishedAssistantTail(loaded: LoadedSession): LoadedSession {
       session: { ...loaded.data.session, messages: entries.slice(0, -1) },
     },
   };
-}
-
-function childSummaryFromDbRow(
-  parentSessionId: string,
-  row: OpenCodeDbChildSessionRow,
-): ProviderChildSessionSummary {
-  const title = row.title?.trim() || undefined;
-  const agentType =
-    row.agent?.trim() || agentTypeFromOpenCodeChildTitle(title) || undefined;
-  return {
-    id: row.id,
-    parentSessionId,
-    ...(title ? { title } : {}),
-    ...(agentType ? { agentType } : {}),
-    updatedAt: new Date(row.timeUpdated ?? 0).toISOString(),
-  };
-}
-
-function childSummaryFromFileSession(
-  parentSessionId: string,
-  sessionId: string,
-  session: OpenCodeSessionJson,
-): ProviderChildSessionSummary {
-  const title = session.title?.trim() || undefined;
-  const agentType = agentTypeFromOpenCodeChildTitle(title);
-  return {
-    id: session.id || sessionId,
-    parentSessionId,
-    ...(title ? { title } : {}),
-    ...(agentType ? { agentType } : {}),
-    updatedAt: new Date(
-      session.time?.updated ?? session.time?.created ?? 0,
-    ).toISOString(),
-  };
-}
-
-function agentTypeFromOpenCodeChildTitle(
-  title: string | undefined,
-): string | undefined {
-  const match = title?.match(/\(@([^\s)]+)\s+subagent\)\s*$/i);
-  return match?.[1];
 }
 
 function childSessionIdFromStoredTaskPart(

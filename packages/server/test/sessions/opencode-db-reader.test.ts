@@ -1,14 +1,14 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import {
   loadSqliteDriver,
   openSqliteOrThrow,
 } from "../../src/storage/sqlite.js";
 import type { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeSession } from "../../src/sessions/normalization.js";
@@ -923,6 +923,86 @@ describe.skipIf(!loadSqliteDriver())(
         type: "assistant",
         isSubagent: true,
       });
+    });
+
+    it("judges a child by the store its transcript comes from", async () => {
+      const text = (id: string, value: string): MessageSpec => ({
+        id,
+        data: { role: "assistant", time: { created: 5000 } },
+        parts: [{ id: `prt_${id}`, data: { type: "text", text: value } }],
+      });
+      buildDb(databasePath, {
+        worktree: projectPath,
+        sessionId: "ses_parent",
+        title: "Parent",
+        model: { id: "m", providerID: "p" },
+        messages: richMessages,
+        extraSessions: [
+          {
+            sessionId: "ses_child",
+            parentId: "ses_parent",
+            title: "Child",
+            messages: [text("msg_child", "from the database")],
+          },
+          {
+            sessionId: "ses_other",
+            title: "Other",
+            messages: richMessages.map((message) => ({
+              ...message,
+              id: `other_${message.id}`,
+              parts: message.parts.map((part) => ({
+                ...part,
+                id: `other_${part.id}`,
+              })),
+            })),
+          },
+        ],
+      });
+      // Older JSON files that call the same child another session's.
+      const storage = join(testDir, "missing-storage");
+      const put = async (path: string, value: object) => {
+        await mkdir(dirname(join(storage, path)), { recursive: true });
+        await writeFile(join(storage, path), JSON.stringify(value));
+      };
+      await put("project/prj.json", { id: "prj", worktree: projectPath });
+      for (const id of ["ses_child", "ses_file_child"]) {
+        await put(`session/prj/${id}.json`, {
+          id,
+          projectID: "prj",
+          parentID: "ses_other",
+          title: "Stale",
+          time: { created: 1, updated: 2 },
+        });
+        await put(`message/${id}/msg_${id}.json`, {
+          id: `msg_${id}`,
+          sessionID: id,
+          role: "assistant",
+          time: { created: 1 },
+        });
+        await put(`part/msg_${id}/prt.json`, {
+          id: "prt",
+          type: "text",
+          text: "from a file",
+        });
+      }
+
+      const reader = await makeReader();
+      const child = await reader.getAgentSession("ses_child", "ses_parent");
+      expect(JSON.stringify(child)).toContain("from the database");
+      expect(await reader.getAgentSession("ses_child", "ses_other")).toBeNull();
+      expect(
+        (await reader.listProviderChildSessions("ses_other")).map(
+          ({ id }) => id,
+        ),
+      ).toEqual(["ses_file_child"]);
+      const fileChild = await reader.getAgentSession(
+        "ses_file_child",
+        "ses_other",
+      );
+      expect(JSON.stringify(fileChild)).toContain("from a file");
+      expect(
+        await reader.getAgentSession("ses_file_child", "ses_parent"),
+      ).toBeNull();
     });
   },
 );

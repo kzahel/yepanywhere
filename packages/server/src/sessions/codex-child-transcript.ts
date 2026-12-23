@@ -11,23 +11,38 @@ const MAX_CHILD_DEPTH = 32;
  * One native root holds every project's threads, so an id alone proves
  * nothing about whose child it is.
  *
- * Native parent headers prove it. A forked thread's copied history names
- * children whose header still names the original parent, and older headers
- * name none; those count only when the parent's own history launched the
- * child and both ran in the same project. No `parentId` means no check.
+ * The child must have run in the parent's project first of all: where the
+ * parent started, or where one of its own turns ran, since a session moved to
+ * another project spawns children there. Then native parent headers prove
+ * descent. A forked thread's copied history names children whose header still
+ * names the original parent, and older headers name none; those count when the
+ * parent's own history launched the child. No `parentId` means no check.
  */
 export async function findCodexChildFile(
   childId: string,
   parentId: string | undefined,
   source: {
     find: (id: string) => Promise<CodexSessionFile | null>;
-    launches: (
-      parent: CodexSessionFile,
-    ) => Promise<readonly { agentId: string }[]>;
+    history: (parent: CodexSessionFile) => Promise<CodexSessionEntry[]>;
+    launches: (history: CodexSessionEntry[]) => readonly { agentId: string }[];
   },
 ): Promise<CodexSessionFile | null> {
   const child = await source.find(childId);
   if (!child || parentId === undefined) return child;
+  const parent = await source.find(parentId);
+  if (!parent) return null;
+
+  const childProject = getProjectIdentityKey(child.cwd);
+  if (getProjectIdentityKey(parent.cwd) !== childProject) {
+    const ranThere = (await source.history(parent)).some(
+      (entry) =>
+        entry.type === "turn_context" &&
+        typeof entry.payload.cwd === "string" &&
+        getProjectIdentityKey(entry.payload.cwd) === childProject,
+    );
+    if (!ranThere) return null;
+  }
+
   let ancestor: CodexSessionFile | null = child;
   for (let depth = 0; ancestor && depth < MAX_CHILD_DEPTH; depth++) {
     const next: string | null | undefined = ancestor.parentThreadId;
@@ -36,13 +51,7 @@ export async function findCodexChildFile(
   }
 
   if (!child.isSubagent) return null;
-  const parent = await source.find(parentId);
-  if (
-    !parent ||
-    getProjectIdentityKey(parent.cwd) !== getProjectIdentityKey(child.cwd)
-  )
-    return null;
-  const launched = await source.launches(parent);
+  const launched = source.launches(await source.history(parent));
   return launched.some(({ agentId }) => agentId === childId) ? child : null;
 }
 

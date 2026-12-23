@@ -1,6 +1,7 @@
 import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../../src/sdk/providers/claude-ollama.js";
 import { projectionMessages } from "./provider-session-fixtures.js";
+import { canCreateSymlinks } from "../utils/symlink-support.js";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -1711,12 +1712,14 @@ describe("SessionReader", () => {
       try {
         await writeFile(join(outside, "agent-foreign.jsonl"), line);
         await writeFile(join(outside, "session.jsonl"), line);
-        await symlink(
-          join(outside, "agent-foreign.jsonl"),
-          join(children, "agent-linked.jsonl"),
-        );
-        await symlink(outside, join(testDir, "linked-parent"));
-        await symlink(outside, join(outside, "subagents"));
+        if (canCreateSymlinks) {
+          await symlink(
+            join(outside, "agent-foreign.jsonl"),
+            join(children, "agent-linked.jsonl"),
+          );
+          await symlink(outside, join(testDir, "linked-parent"));
+          await symlink(outside, join(outside, "subagents"));
+        }
         const up = relative(join(children, "agent-x"), outside);
         for (const [agentId, parentId] of [
           [`x/${up}/session`, "parent"],
@@ -1735,6 +1738,44 @@ describe("SessionReader", () => {
         await rm(outside, { recursive: true, force: true });
       }
     });
+
+    it.each(["", "subagents"])(
+      "opens an older child from the shared directory %j only through the session its records name",
+      async (layout) => {
+        const dir = join(testDir, layout);
+        await mkdir(dir, { recursive: true });
+        for (const [agentId, sessionId] of [
+          ["mine", "parent"],
+          ["theirs", "other"],
+          ["unnamed", undefined],
+        ] as const) {
+          await writeFile(
+            join(dir, `agent-${agentId}.jsonl`),
+            `${JSON.stringify({
+              type: "assistant",
+              uuid: `${agentId}-1`,
+              sessionId,
+              message: { content: [{ type: "text", text: agentId }] },
+            })}\n`,
+          );
+          await writeFile(
+            join(dir, `agent-${agentId}.meta.json`),
+            JSON.stringify({ toolUseId: `call-${agentId}` }),
+          );
+        }
+        const opens = async (agentId: string, parentId?: string) =>
+          (await reader.getAgentSession(agentId, parentId)).messages.length > 0;
+        expect(await opens("mine", "parent")).toBe(true);
+        expect(await opens("mine", "other")).toBe(false);
+        expect(await opens("theirs", "parent")).toBe(false);
+        expect(await opens("unnamed", "parent")).toBe(false);
+        // Without a parent nothing is claimed about whose child it is.
+        expect(await opens("unnamed")).toBe(true);
+        expect(await reader.getAgentMappings("parent")).toEqual([
+          { toolUseId: "call-mine", agentId: "mine" },
+        ]);
+      },
+    );
 
     it("loads a current SDK child from its parent session directory", async () => {
       const parentSessionId = "parent-session";

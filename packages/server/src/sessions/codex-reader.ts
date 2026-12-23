@@ -1251,15 +1251,14 @@ export class CodexSessionReader implements ISessionReader {
     const sessionFile = await findCodexChildFile(agentId, parentSessionId, {
       find: (id) => this.findSessionFile(id),
       // The history its page shows, so a fork's inherited launches count.
-      launches: async ({ id, filePath }) =>
-        collectCodexAgentMappings(
-          (
-            await this.readEntries(id, filePath, {
-              purpose: "agent-mapping",
-              cache: true,
-            })
-          ).entries,
-        ),
+      history: async ({ id, filePath }) =>
+        (
+          await this.readEntries(id, filePath, {
+            purpose: "agent-mapping",
+            cache: true,
+          })
+        ).entries,
+      launches: collectCodexAgentMappings,
     });
     if (!sessionFile) return null;
 

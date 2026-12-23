@@ -46,11 +46,19 @@ when it belongs to that parent. An `agentId` that is not a single path segment
 (a separator, `.`, `..` or NUL) answers 400 and reaches no reader.
 
 - **Claude** resolves the file, following links, and serves it only from one of
-  the project's own session directories.
+  the project's own session directories. The current layout gives each session a
+  directory of its children. Older layouts put every session's children in one
+  directory; there the child's first records must name the parent as their
+  `sessionId`. A child that names another session, or none, is neither listed
+  nor opened.
 - **Codex** keeps every project's threads in one root, so an id proves nothing.
-  The child's native parent headers must lead to the parent, at any depth. A
-  fork also opens a child that its own history, including inherited history,
-  launched, when both ran in the same project. Any other id answers 404.
+  The child must have run in the parent's project, or where one of the parent's
+  own turns ran. Then its native parent headers must lead to the parent, at any
+  depth. A fork also opens a child that its own history, including inherited
+  history, launched. Any other id answers 404.
+- **OpenCode** checks the parent recorded in the store the transcript is read
+  from. The database and the older JSON files can disagree about one id, and the
+  database's transcript wins.
 - **Other providers** check their own parent records.
 
 ## Codex live notification ownership

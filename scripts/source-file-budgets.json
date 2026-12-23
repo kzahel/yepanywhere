@@ -82,7 +82,7 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5174
+      "maxLines": 5171
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 2950
@@ -112,13 +112,13 @@
       "maxLines": 1580
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3681
+      "maxLines": 3680
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2248
     },
     "packages/server/src/sessions/opencode-reader.ts": {
-      "maxLines": 1873
+      "maxLines": 1856
     },
     "packages/server/src/supervisor/Process.ts": {
       "maxLines": 6033

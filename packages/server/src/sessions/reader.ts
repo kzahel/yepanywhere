@@ -10,14 +10,7 @@ import {
 } from "./issue-text-reader.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import {
-  lstat,
-  open,
-  readFile,
-  readdir,
-  realpath,
-  stat,
-} from "node:fs/promises";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { iterateJsonlLines } from "../utils/jsonl.js";
 import { dirname, join, sep } from "node:path";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
@@ -58,6 +51,8 @@ import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
 import { claudeChildTranscriptStatus } from "./claude-child-status.js";
 import { isAgentId } from "./agent-id.js";
+import { readClaudeAgentHeader } from "./claude-agent-header.js";
+import { readRegularFile } from "../utils/regularFile.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import {
   lastAgentExcerptFromState,
@@ -530,14 +525,10 @@ export class ClaudeSessionReader implements ISessionReader {
     agentId: string,
     parentSessionId?: string,
   ): Promise<AgentSession> {
-    const filePath = await this.findAgentFile(agentId, parentSessionId);
-    if (!filePath) return { messages: [], status: "pending" };
-
     try {
-      const content = await readFile(filePath, "utf-8");
-      const trimmed = content.trim();
-
-      if (!trimmed) {
+      const file = await this.readAgentFile(agentId, parentSessionId);
+      const trimmed = file?.content.trim();
+      if (!file || !trimmed) {
         return { messages: [], status: "pending" };
       }
 
@@ -564,7 +555,7 @@ export class ClaudeSessionReader implements ISessionReader {
       const status = claudeChildTranscriptStatus(entries);
 
       // Read agent metadata (agentType from meta.json, SDK 0.2.76+)
-      const meta = await this.readAgentMeta(filePath);
+      const meta = await this.readAgentMeta(file.path);
 
       return { messages, status, statusFromTranscript: true, ...meta };
     } catch {
@@ -593,9 +584,11 @@ export class ClaudeSessionReader implements ISessionReader {
     const mappings: AgentMapping[] = [];
     const seenAgentIds = new Set<string>();
 
-    for (const scanDir of this.getAgentDirectories(parentSessionId)) {
+    for (const { dir, needsParent } of this.getAgentDirectories(
+      parentSessionId,
+    )) {
       try {
-        const files = await readdir(scanDir);
+        const files = await readdir(dir);
         const agentFiles = files.filter(
           (f) => f.startsWith("agent-") && f.endsWith(".jsonl"),
         );
@@ -605,8 +598,7 @@ export class ClaudeSessionReader implements ISessionReader {
           // Extract agentId from filename: agent-{agentId}.jsonl
           const agentId = file.slice(6, -6); // Remove "agent-" prefix and ".jsonl" suffix
           if (seenAgentIds.has(agentId)) continue;
-          seenAgentIds.add(agentId);
-          const filePath = join(scanDir, file);
+          const filePath = join(dir, file);
 
           try {
             if (!(await lstat(filePath)).isFile()) continue;
@@ -614,53 +606,26 @@ export class ClaudeSessionReader implements ISessionReader {
             if (this.retired) return [];
             // Current SDK launch anchors are durable sidecar metadata. The
             // transcript can still be empty, huge or temporarily unreadable.
-            if (meta.toolUseId) {
+            if (meta.toolUseId && needsParent === undefined) {
+              seenAgentIds.add(agentId);
               mappings.push({ ...meta, toolUseId: meta.toolUseId, agentId });
               continue;
             }
-            // Preserve older SDK header semantics without reading a long
-            // child's entire body. Initial blank lines did not count after
-            // the former whole-file trim; later blank lines still do.
-            let hasContent = false,
-              headerLines = 0;
-            let foundToolUseId = false;
-            for await (const line of iterateJsonlLines(filePath)) {
-              if (this.retired) return [];
-              if (!hasContent && !line.trim()) continue;
-              hasContent = true;
-              headerLines++;
-              try {
-                const msg = JSON.parse(line.trim()) as ClaudeSessionEntry & {
-                  parent_tool_use_id?: string;
-                };
-                if (
-                  typeof msg.parent_tool_use_id === "string" &&
-                  msg.parent_tool_use_id
-                ) {
-                  mappings.push({
-                    ...meta,
-                    toolUseId: msg.parent_tool_use_id,
-                    agentId,
-                  });
-                  foundToolUseId = true;
-                  break;
-                }
-              } catch {
-                // Skip malformed lines
-              }
-              if (headerLines >= 5) break;
-            }
-            if (!hasContent) continue;
-
+            const header = await readClaudeAgentHeader(
+              iterateJsonlLines(filePath),
+            );
+            if (this.retired) return [];
+            if (needsParent !== undefined && header.sessionId !== needsParent)
+              continue;
+            seenAgentIds.add(agentId);
+            if (!header.hasContent) continue;
             // Current SDK metadata carries the launch tool call ID. Older
             // sidecars did not, so keep the agent-ID fallback for those files.
-            if (!foundToolUseId) {
-              mappings.push({
-                ...meta,
-                toolUseId: meta.toolUseId ?? agentId,
-                agentId,
-              });
-            }
+            mappings.push({
+              ...meta,
+              toolUseId: meta.toolUseId ?? header.parentToolUseId ?? agentId,
+              agentId,
+            });
           } catch {
             // Skip unreadable files
           }
@@ -679,6 +644,7 @@ export class ClaudeSessionReader implements ISessionReader {
     const children: ProviderChildSessionSummary[] = [];
     const seenAgentIds = new Set<string>();
 
+    if (!isAgentId(parentSessionId)) return children;
     for (const dir of this.allSessionDirs) {
       const childDir = join(dir, parentSessionId, "subagents");
       let files: string[];
@@ -799,41 +765,57 @@ export class ClaudeSessionReader implements ISessionReader {
 
   /**
    * Candidate directories for provider child transcripts, newest layout first.
-   * Parent scoping excludes other current-layout session directories while the
-   * project-level candidates preserve compatibility with older SDK layouts.
+   * A parent's own directory proves whose children it holds. The project-level
+   * directories of older SDK layouts mix every session's, so with a parent
+   * given, a file there counts only when its records name that parent.
    */
-  private getAgentDirectories(parentSessionId?: string): string[] {
-    const directories: string[] = [];
+  private getAgentDirectories(
+    parentSessionId?: string,
+  ): { dir: string; needsParent?: string }[] {
+    if (parentSessionId !== undefined && !isAgentId(parentSessionId)) return [];
+    const directories = new Map<
+      string,
+      { dir: string; needsParent?: string }
+    >();
+    const add = (dir: string, needsParent?: string) => {
+      if (!directories.has(dir)) directories.set(dir, { dir, needsParent });
+    };
     for (const dir of this.allSessionDirs) {
-      if (parentSessionId) {
-        directories.push(join(dir, parentSessionId, "subagents"));
-      }
-      directories.push(join(dir, "subagents"), dir);
+      if (parentSessionId) add(join(dir, parentSessionId, "subagents"));
+      add(join(dir, "subagents"), parentSessionId);
+      add(dir, parentSessionId);
     }
-    return [...new Set(directories)];
+    return [...directories.values()];
   }
 
   /**
    * A child's transcript, newest layout first. Both ids must be single path
    * segments, and the file must really lie in one of this project's session
-   * directories, so neither an id nor a link reaches another project's.
+   * directories, so neither an id nor a link reaches another project's. The
+   * content returned is what was checked, read from the resolved path.
    */
-  private async findAgentFile(
+  private async readAgentFile(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<string | null> {
-    if (
-      !isAgentId(agentId) ||
-      (parentSessionId !== undefined && !isAgentId(parentSessionId))
-    )
-      return null;
+  ): Promise<{ path: string; content: string } | null> {
+    if (!isAgentId(agentId)) return null;
     const resolve = (path: string) => realpath(path).catch(() => null);
     const roots = await Promise.all(this.allSessionDirs.map(resolve));
-    for (const dir of this.getAgentDirectories(parentSessionId)) {
-      const candidate = join(dir, `agent-${agentId}.jsonl`);
-      const real = await resolve(candidate);
-      if (real && roots.some((root) => root && real.startsWith(root + sep)))
-        return candidate;
+    for (const { dir, needsParent } of this.getAgentDirectories(
+      parentSessionId,
+    )) {
+      const path = await resolve(join(dir, `agent-${agentId}.jsonl`));
+      if (!path || !roots.some((root) => root && path.startsWith(root + sep)))
+        continue;
+      const content = (await readRegularFile(path))?.toString("utf8");
+      if (content === undefined) continue;
+      if (
+        needsParent !== undefined &&
+        (await readClaudeAgentHeader(content.split("\n"))).sessionId !==
+          needsParent
+      )
+        continue;
+      return { path, content };
     }
     return null;
   }
