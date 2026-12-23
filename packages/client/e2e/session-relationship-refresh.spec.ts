@@ -95,6 +95,19 @@ for (const viewport of [
         },
       }),
     );
+    // The inbox carries session titles too; the server's own would replace the
+    // fixture's whenever that response arrives last.
+    await page.route(/\/api\/inbox(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          needsAttention: [],
+          active: [],
+          recentActivity: [],
+          unread8h: [],
+          unread24h: [],
+        },
+      }),
+    );
     await page.route("**/api/processes?includeTerminated=true", (route) =>
       route.fulfill({
         json: {
