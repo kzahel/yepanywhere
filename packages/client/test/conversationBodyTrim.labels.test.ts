@@ -24,6 +24,8 @@ const LONG_FORMS: Record<string, (text: string) => string> = {
   words: (text) => `${text} ${"word ".repeat(700)}`,
   url: () => `https://example.org/${"segment/".repeat(60)}end`,
   path: () => `/repo/${"directory/".repeat(130)}report.md`,
+  "far path": () =>
+    `rg ${"-e term ".repeat(80)}/repo/${"deep/".repeat(130)}report.md`,
   skill: () => `cat /repo/${"directory/".repeat(130)}example/SKILL.md`,
   success: () => exited(0),
   failure: () => exited(7),

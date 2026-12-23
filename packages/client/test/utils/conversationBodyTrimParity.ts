@@ -7,7 +7,6 @@ import {
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type {
-  ConversationRecentActivity,
   RenderItem,
   ToolCallItem,
 } from "@yep-anywhere/shared/transcript/items";
@@ -66,14 +65,6 @@ function sources(item: RenderItem) {
   ]);
 }
 
-/** An activity preview is one clipped line, so only its start is on screen. */
-function shownActivities(activities?: readonly ConversationRecentActivity[]) {
-  return activities?.map(({ preview, ...activity }) => ({
-    ...activity,
-    preview: preview?.slice(0, 300),
-  }));
-}
-
 /** Everything a row shows. A revealed activity row reloads its own body. */
 function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   if (revealed.has(item.id)) {
@@ -90,12 +81,6 @@ function shownRow(item: RenderItem, revealed: ReadonlySet<string>) {
   }
   return {
     ...item,
-    ...(item.type === "conversation_activity"
-      ? {
-          recentActivities: shownActivities(item.recentActivities),
-          tooltipActivities: shownActivities(item.tooltipActivities),
-        }
-      : {}),
     sourceMessages: sources(item),
   };
 }
@@ -158,7 +143,7 @@ export function conversationViews(messages: Message[], provider: string) {
           ? [
               {
                 id: item.id,
-                activities: shownActivities(row.tooltipActivities),
+                activities: row.tooltipActivities,
               },
             ]
           : [],

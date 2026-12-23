@@ -401,7 +401,7 @@ describe("conversation body trimming", () => {
         status: "completed",
       },
       output("event", body("event-failure")),
-      start("long", `echo ${"long ".repeat(800)}<<long-command>>`),
+      start("long", `make && echo ${"long ".repeat(800)}<<long-command>>`),
       output("long", exited(0, "long-output")),
       {
         type: "custom_tool_call",
@@ -1004,7 +1004,7 @@ describe("conversation body trimming", () => {
   it("pairs a trimmed saved Codex call with its complete live copy", async () => {
     const turn = "turn-1";
     const cwd = "/repo";
-    const script = `node scripts/build.mjs ${"--flag value ".repeat(200)}`;
+    const script = `node scripts/build.mjs && node run.mjs ${"--flag value ".repeat(200)}`;
     // Alike far beyond the kept start, so only the complete input tells them
     // apart.
     const commands = [`${script}--target one`, `${script}--target two`];

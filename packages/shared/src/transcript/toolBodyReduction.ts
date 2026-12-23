@@ -27,8 +27,8 @@ import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
 const MAX_KEPT_TEXT = 200;
 /** Labels that bound a command or typed input keep far less than this. */
 const MAX_COMMAND_TEXT = 1000;
-/** Activity names are one clipped line, so only their start must match. */
-const COMMAND_PREVIEW_CHARS = 300;
+/** Tooltips quote less than this of a command. */
+const COMMAND_TOOLTIP_CHARS = 300;
 /** Fields a result with no known labels may keep before it is emptied. */
 const MAX_UNKNOWN_TOOL_CHARS = 2000;
 /** Below this, a body is not worth a hydration request. */
@@ -197,13 +197,13 @@ function reduceCommand(command: string): string {
   const full = getDisplayBashCommandFromInput({ command });
   const cut = getDisplayBashCommandFromInput({ command: reduced });
   if (
-    full.slice(0, COMMAND_PREVIEW_CHARS) !== cut.slice(0, COMMAND_PREVIEW_CHARS)
+    full.slice(0, COMMAND_TOOLTIP_CHARS) !== cut.slice(0, COMMAND_TOOLTIP_CHARS)
   )
     return command;
-  // Paths are shown by their names, so a cut path would name another file and
-  // several long ones can bring the cut within the preview.
-  return compactCommandActivityPreview(full).slice(0, COMMAND_PREVIEW_CHARS) ===
-    compactCommandActivityPreview(cut).slice(0, COMMAND_PREVIEW_CHARS)
+  // A row clips its preview by width alone, so all of it must match. It ends
+  // with the command's first real step; later steps and their output can go.
+  return compactCommandActivityPreview(full) ===
+    compactCommandActivityPreview(cut)
     ? reduced
     : command;
 }
