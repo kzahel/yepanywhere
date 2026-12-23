@@ -55,6 +55,9 @@ export default defineConfig(({ command }) => ({
           "react-runtime": ["react", "react-dom/client"],
           "react-router": ["react-router-dom"],
           katex: ["katex"],
+          // Session loading and the relay both need it; without this it is
+          // folded into the entry chunk.
+          tweetnacl: ["tweetnacl"],
         },
       },
     },
