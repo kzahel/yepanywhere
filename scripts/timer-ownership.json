@@ -1,6 +1,6 @@
 {
   "$comment": "Per-file counts of repeating, zero-delay and dropped-handle timers in production source, checked by scripts/check-timer-ownership.mjs. Owned by topics/architecture-mandates.md#timer-ownership. Lower with `pnpm timers:check --record`; a new entry or a higher count needs maintainer approval.",
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "recurring": {
     "packages/client/src/components/EmulatorStream.tsx": {
       "count": 2,
@@ -393,21 +393,9 @@
       "count": 1,
       "reason": "Repeats the expanded-row scroll 80 ms later, a guess at when the expanded content has laid out."
     },
-    "packages/client/src/components/blocks/ToolHeaderCopyButton.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
-    "packages/client/src/components/renderers/tools/EditDiffPresentation.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/renderers/tools/ReadRenderer.tsx": {
       "count": 1,
       "reason": "Revokes a PDF object URL once the tab it was opened in has had time to load it; no owner outlives the click."
-    },
-    "packages/client/src/components/renderers/tools/outputPreview.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
     },
     "packages/client/src/hooks/useCodeFenceRenderers.tsx": {
       "count": 1,

@@ -1,5 +1,5 @@
 import rowsStyles from "./ToolCallRow.module.css";
-import { useState } from "react";
+import { useCopiedFeedback } from "../../hooks/useCopiedFeedback";
 import { IconButton } from "../ui/Button";
 import styles from "./ToolHeaderCopyButton.module.css";
 
@@ -45,7 +45,7 @@ export function ToolHeaderCopyButton({
   text: string;
   label: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback(3000);
 
   return (
     <IconButton
@@ -65,8 +65,7 @@ export function ToolHeaderCopyButton({
         navigator.clipboard
           .writeText(text)
           .then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 3000);
+            markCopied();
           })
           .catch((error) => {
             console.error("Failed to copy tool header text:", error);

@@ -10,9 +10,9 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { useOptionalSessionMetadata } from "../../../contexts/SessionMetadataContext";
+import { useCopiedFeedback } from "../../../hooks/useCopiedFeedback";
 import { useVisibilityAwareTextTooltip } from "../../../hooks/useTooltipAppearance";
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
@@ -268,17 +268,16 @@ function renderFixedFontMathPanel(html: string, className: string) {
 }
 
 function DiffCopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback(2000);
 
   const handleCopy = useCallback(
     async (event: React.MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      markCopied();
     },
-    [text],
+    [markCopied, text],
   );
 
   return (

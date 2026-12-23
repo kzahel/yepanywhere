@@ -1,5 +1,6 @@
 import bashStyles from "./BashRenderer.module.css";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
+import { useCopiedFeedback } from "../../../hooks/useCopiedFeedback";
 import { IconButton } from "../../ui/Button";
 
 /**
@@ -132,7 +133,7 @@ export function OutputCopyButton({
   text: string;
   label: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback(3000);
 
   const handleCopy = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -140,13 +141,12 @@ export function OutputCopyButton({
       event.stopPropagation();
       try {
         await navigator.clipboard.writeText(text);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 3000);
+        markCopied();
       } catch (error) {
         console.error("Failed to copy output section:", error);
       }
     },
-    [text],
+    [markCopied, text],
   );
 
   return (
