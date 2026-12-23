@@ -341,7 +341,8 @@ provider-history rewrite and not deletion.
 Plan: [trimmed session detail](../docs/tactical/199-condensed-session-detail-feed.md).
 Off by default, and invisible when off: requests and responses are the same as
 without it. **Settings > Development > Trimmed conversation loading** turns it
-on for this browser. The setting says when the current server does not support
+on for this browser only: it is stored apart from the other developer settings,
+and settings backups neither carry nor change it. The setting says when the current server does not support
 it; sessions then load complete, and the choice stays for other hosts.
 
 The loading layer asks for `view=conversation` only when, at the moment of the
@@ -349,8 +350,9 @@ request, the browser-local developer flag is on, Conversation View is on,
 Workflow tags are off, and the server advertises `condensed-session-detail`. It
 waits for an unresolved version answer only when the other three already hold,
 and stops waiting as soon as one of them no longer does. A view that has used
-trimming asks only its own source for versions, windows and bodies, even if
-another source is selected meanwhile, and sends nothing once it closed.
+trimming asks only its own source for windows and bodies, even if another
+source is selected meanwhile, and sends nothing once it closed. Version answers
+always come from the source they are stored for.
 Only whole windows and older pages are eligible. These always load complete:
 
 - catch-ups after a known message, including the whole window a server sends
@@ -401,8 +403,11 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   asks again for the window now loaded, after any recovery has settled and at
   most three times per demand. After that **Load older** offers to continue,
   hydration offers a retry, and a load reports an error. Closing the view ends
-  the last window: nothing queued runs, and no request starts. A view that never
-  trimmed accepts every reply, as before.
+  the last window: nothing queued runs, and no request starts. These rules, and
+  the binding to its own source, hold from the first load that asked for a
+  trimmed window or waited to learn whether the server offers one. That includes
+  a view that then loads complete because the server is older. Every other view
+  accepts each reply, as it does with the flag off.
 
 A session that never loaded a trimmed row does no extra work per stream frame.
 
@@ -496,7 +501,9 @@ until it has every message. The work is bounded:
 
 - **Per server,** two requests search at a time and 16 wait in order. One user
   holds at most 9 of those places, so others can still queue. Another request is
-  refused with `429` before any provider read, project lookup included.
+  refused with `429` before its search starts, project lookup included. The
+  limit covers the search, which follows authorization: checking a limited
+  user's access can refresh the retained session catalog first.
 - **Per request,** the search ends after 32 pages, before searching a page that
   passes 50,000 rows, or before copying one that takes the named messages past
   32 Mi characters. The rows of the newest page are always searched.
@@ -504,7 +511,8 @@ until it has every message. The work is bounded:
   it stops before the next page is read, the next image captured, or anything is
   copied or rendered (`499`). It keeps its slot until work under way has ended.
 - To a safe restart it is a read: it does not hold the restart up. Closing the
-  server's readers ends queued and running requests (`503`).
+  server's readers ends queued and running requests (`503`), including one that
+  is already rendering its answer.
 
 | Answer | Meaning | What the client does |
 | --- | --- | --- |
@@ -512,6 +520,7 @@ until it has every message. The work is bounded:
 | `200` with `missingIds` | the whole history was searched; those messages are gone, for instance after a rewind outside YA | reloads the window complete, once |
 | `200` with `missingIds` and `searchLimitReached: true` | the search stopped at a limit, or a branch change between two reads removed its place in the history; those messages may still exist | the same single reload |
 | `429`, or `503` while the server restarts | no answer | marks the group failed and offers retry; no reload and no automatic retry |
+| `403` | the user may not read the session, or an older server refuses a read-only user every `POST` | asks the same server for its version again; without the capability, reloads the window complete, once; otherwise marks the group failed and offers retry |
 | `404`, `405`, `501` | no such session or route | reloads the window complete, once |
 
 The reload cannot repeat by itself: a complete window has nothing to hydrate.

@@ -32,27 +32,35 @@ describe("useDeveloperMode", () => {
 
   it("keeps trimmed conversation loading off for settings stored before it existed", () => {
     const { result } = renderHook(() => useDeveloperMode());
-    const storeFromAnotherTab = (settings: object) =>
+    const storeFromAnotherTab = (key: string, value: string) =>
       act(() => {
-        localStorage.setItem(UI_KEYS.developerMode, JSON.stringify(settings));
-        window.dispatchEvent(
-          new StorageEvent("storage", { key: UI_KEYS.developerMode }),
-        );
+        localStorage.setItem(key, value);
+        window.dispatchEvent(new StorageEvent("storage", { key }));
       });
 
-    storeFromAnotherTab({ showConnectionBars: true });
+    storeFromAnotherTab(
+      UI_KEYS.developerMode,
+      JSON.stringify({ showConnectionBars: true }),
+    );
     expect(result.current.showConnectionBars).toBe(true);
     expect(result.current.trimmedConversationLoadingEnabled).toBe(false);
 
-    storeFromAnotherTab({ trimmedConversationLoadingEnabled: "yes" });
+    const key = UI_KEYS.trimmedConversationLoading;
+    storeFromAnotherTab(key, "yes");
+    expect(getTrimmedConversationLoadingEnabled()).toBe(false);
+    storeFromAnotherTab(key, "true");
+    expect(result.current.trimmedConversationLoadingEnabled).toBe(true);
+    expect(result.current.showConnectionBars).toBe(true);
+    storeFromAnotherTab(key, "false");
     expect(getTrimmedConversationLoadingEnabled()).toBe(false);
 
     act(() => result.current.setTrimmedConversationLoadingEnabled(true));
     act(() => result.current.setRelayDebugEnabled(true));
     expect(getTrimmedConversationLoadingEnabled()).toBe(true);
-    expect(
-      JSON.parse(localStorage.getItem(UI_KEYS.developerMode) ?? "{}"),
-    ).toMatchObject({ trimmedConversationLoadingEnabled: true });
+    expect(localStorage.getItem(key)).toBe("true");
+    expect(localStorage.getItem(UI_KEYS.developerMode)).not.toContain(
+      "trimmed",
+    );
   });
 
   it("persists and publishes the relay debug setting", () => {

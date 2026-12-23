@@ -42,7 +42,7 @@ sessions per provider. Savings are simulated from those responses.
 The client requests a trimmed response only when all of these hold:
 
 1. **Settings > Development > Trimmed conversation loading** is on. It is
-   browser-local and off by default.
+   browser-local, off by default and left out of settings backups.
 2. Conversation View is on for that session view.
 3. The server advertises the capability.
 4. Workflow tags are off in this client, because their schemas are client-side
@@ -62,10 +62,14 @@ bodies from.
   a planned experiment; the version-implied 90-day clock does not start. Making
   the feature default would be a separate reviewed change.
 - **Older server:** the client sends no `view` parameter and never calls the
-  hydration route.
+  hydration route. Responses are today's, but request handling is not quite: with
+  the flag on, a first load that has to wait for the server's version puts that
+  view under the window lifetime below, even though it then loads complete.
 - **Older client:** sends no `view` parameter and gets today's response.
 - **Server replaced while trimmed messages are loaded:** if hydration is
-  unavailable, the client reloads the window in full.
+  unavailable, the client reloads the window in full. An older server refuses a
+  read-only user the request itself (`403`), so the client then asks that server
+  for its version again before deciding.
 
 ## Wire contract
 
@@ -230,6 +234,9 @@ Provider-reader cache objects are never mutated.
   Decide after step 5.
 - **Whole-turn stubs.** They break stream reconciliation and cursors for a
   saving that is now small. See the research document.
+- **Loading the feature's code only when it is on.** It adds about 7 KiB gzip to
+  the client for everyone, also with the flag off. Accepted for the experiment;
+  revisit before making it the default or keeping it as an option.
 - **Provider read cost**, owned by
   [conversation window acquisition](../../gaps/conversation-window-acquisition-cost.md).
 
@@ -347,7 +354,7 @@ its own port, never the maintainer's running server. Exercise the flag on and
 off through a built client, including an active turn, and compare raw and gzip
 bytes, server read/trim/augment time, client parse and projection time, and
 visible content. Record the result here and decide on live-stream trimming, a
-soft cap and the default.
+soft cap, the 7 KiB of client code and the default.
 
 Opus 5.6 implements each step and GPT-6.2 Sol reviews it before the next step
 depends on it. Work integrates on a branch and reaches `main` with the flag off.

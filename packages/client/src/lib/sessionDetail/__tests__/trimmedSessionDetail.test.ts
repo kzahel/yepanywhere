@@ -42,13 +42,9 @@ function advertise(...capabilities: string[]): void {
 }
 
 function setDeveloperFlag(enabled: boolean): void {
-  localStorage.setItem(
-    UI_KEYS.developerMode,
-    JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
-  );
-  window.dispatchEvent(
-    new StorageEvent("storage", { key: UI_KEYS.developerMode }),
-  );
+  const key = UI_KEYS.trimmedConversationLoading;
+  localStorage.setItem(key, String(enabled));
+  window.dispatchEvent(new StorageEvent("storage", { key }));
 }
 
 async function flush(): Promise<void> {

@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import {
+  __resetDeveloperModeForTest,
+  getRelayDebugEnabled,
+  getTrimmedConversationLoadingEnabled,
+  useDeveloperMode,
+} from "../../hooks/useDeveloperMode";
 import { BROWSER_SETTINGS_BACKUP_VERSION } from "@yep-anywhere/shared";
 import {
   applyBrowserSettingsBackup,
@@ -58,6 +65,46 @@ describe("browser settings backup", () => {
       [UI_KEYS.sessionReverseSearchMaxPagesPerAttempt]: "25",
       [BROWSER_LOCAL_KEYS.model]: "gpt-5.6",
     });
+  });
+
+  it("never carries the trimmed loading experiment to another browser", () => {
+    const restore = (values: Record<string, string>) => {
+      applyBrowserSettingsBackup({
+        version: BROWSER_SETTINGS_BACKUP_VERSION,
+        savedAt: "2026-12-23T12:00:00.000Z",
+        values,
+      });
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: null }));
+      });
+    };
+    const { result } = renderHook(() => useDeveloperMode());
+    act(() => result.current.setTrimmedConversationLoadingEnabled(true));
+    act(() => result.current.setRelayDebugEnabled(true));
+    const backup = captureBrowserSettings();
+    // Backups made while the experiment was stored with the other settings.
+    const older = {
+      ...backup,
+      [UI_KEYS.developerMode]: JSON.stringify({
+        relayDebugEnabled: true,
+        trimmedConversationLoadingEnabled: true,
+      }),
+      [UI_KEYS.trimmedConversationLoading]: "true",
+    };
+
+    for (const values of [backup, older]) {
+      act(__resetDeveloperModeForTest);
+      localStorage.clear();
+      restore(values);
+      expect(getRelayDebugEnabled()).toBe(true);
+      expect(getTrimmedConversationLoadingEnabled()).toBe(false);
+    }
+
+    // Nor does another browser's backup end it where it was chosen.
+    act(() => result.current.setTrimmedConversationLoadingEnabled(true));
+    restore({ [UI_KEYS.theme]: "verydark" });
+    expect(getTrimmedConversationLoadingEnabled()).toBe(true);
+    act(__resetDeveloperModeForTest);
   });
 
   it("replaces the portable set while leaving unrelated storage intact", () => {

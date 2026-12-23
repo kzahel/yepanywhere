@@ -188,7 +188,8 @@ product of every tool and provider. Unknown/provider-defined tools retain the
 universal fallback test obligation.
 
 Include `lib/validateToolResult.ts` and the imports of Bash internals from
-`components/ToolCommentaryBoundary.tsx` and `lib/toolCommentarySource.ts`.
+`components/ToolCommentaryBoundary.tsx` and
+`packages/shared/src/transcript/toolCommentarySource.ts`.
 Developer diagnostics retain their distinct provider-schema purpose; inventory
 checks must name supported diagnostic entries and deliberate omissions without
 equating provider validity with display eligibility. The initial source audit

@@ -185,8 +185,8 @@ async function openSession(
   });
   await page.addInitScript((enabled) => {
     localStorage.setItem(
-      "yep-anywhere-developer-mode",
-      JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
+      "yep-anywhere-trimmed-conversation-loading",
+      String(enabled),
     );
   }, trimmed);
   if (!supported) {

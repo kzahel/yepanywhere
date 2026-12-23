@@ -39,6 +39,11 @@ const TRIMMED_REQUEST =
 const FULL_REQUEST = "/projects/p/sessions/s?tailCompactions=2";
 const ROWS = [toolCall("a", 1), toolResult("a", 2)];
 
+/** What a server without the feature answers. */
+const unsupported = () => ({
+  ...SUPPORTED,
+  capabilityBits: encodeCapabilityIds([]),
+});
 /** A version answer as servers send it now: a bit, not a name. */
 const SUPPORTED = {
   current: "0.15.2",
@@ -60,13 +65,9 @@ async function flush(): Promise<void> {
 }
 
 function setFlag(enabled: boolean): void {
-  localStorage.setItem(
-    UI_KEYS.developerMode,
-    JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
-  );
-  window.dispatchEvent(
-    new StorageEvent("storage", { key: UI_KEYS.developerMode }),
-  );
+  const key = UI_KEYS.trimmedConversationLoading;
+  localStorage.setItem(key, String(enabled));
+  window.dispatchEvent(new StorageEvent("storage", { key }));
 }
 
 function forgetVersions(): void {
@@ -78,12 +79,18 @@ function forgetVersions(): void {
 function host(sourceKey: typeof HOST_A) {
   const paths: string[] = [];
   const versionRequests: string[] = [];
-  /** When set, an older server that has no hydration route. */
-  const hydration = { fail: undefined as (() => void) | undefined };
+  /** When set, refuses the hydration under way: an older server's 404. */
+  const hydration = {
+    fail: undefined as ((status?: number) => void) | undefined,
+  };
   let answerVersion!: (value: unknown) => void;
-  const version = new Promise((resolve) => {
+  let version = new Promise((resolve) => {
     answerVersion = resolve;
   });
+  /** Another server now answers at this address. */
+  const replaceServer = (value: unknown) => {
+    version = Promise.resolve(value);
+  };
   getSourceRuntimeRegistry().registerSourceTransport(sourceKey, {
     kind: "custom",
     createTransport: () =>
@@ -95,16 +102,16 @@ function host(sourceKey: typeof HOST_A) {
           }
           paths.push(path);
           if (path.endsWith("/messages/hydrate")) {
-            await new Promise<void>((resolve) => {
-              hydration.fail = resolve;
+            const status = await new Promise<number>((resolve) => {
+              hydration.fail = (refusal = 404) => resolve(refusal);
             });
-            throw Object.assign(new Error("Not found"), { status: 404 });
+            throw Object.assign(new Error("Refused"), { status });
           }
           return DETAIL;
         }) as never,
       }),
   });
-  return { paths, versionRequests, hydration, answerVersion };
+  return { paths, versionRequests, hydration, answerVersion, replaceServer };
 }
 
 function open(sourceKey: typeof HOST_A) {
@@ -138,7 +145,7 @@ describe("trimmed requests on the wire", () => {
   it("reads the encoded bit before deciding what the first window asks for", async () => {
     for (const [version, expected] of [
       [SUPPORTED, TRIMMED_REQUEST],
-      [{ ...SUPPORTED, capabilityBits: encodeCapabilityIds([]) }, FULL_REQUEST],
+      [unsupported(), FULL_REQUEST],
     ] as const) {
       forgetVersions();
       resetSourceRuntimeRegistryForTests();
@@ -182,7 +189,7 @@ describe("trimmed requests on the wire", () => {
     // Selected before the queued version request is sent.
     getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
     b.answerVersion(SUPPORTED);
-    a.answerVersion({ ...SUPPORTED, capabilityBits: encodeCapabilityIds([]) });
+    a.answerVersion(unsupported());
     await load;
     expect([a.versionRequests.length, b.versionRequests.length]).toEqual([
       1, 0,
@@ -191,15 +198,22 @@ describe("trimmed requests on the wire", () => {
     release();
   });
 
-  it("leaves version requests to the selected host while the flag is off", async () => {
+  it("trims by a host's own version even if it was read before opting in", async () => {
     setFlag(false);
     const a = host(HOST_A);
     const b = host(HOST_B);
     const answer = ensureVersionInfo(HOST_A);
     getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
     b.answerVersion(SUPPORTED);
+    a.answerVersion(unsupported());
     await answer;
-    expect([a.versionRequests, b.versionRequests]).toEqual([[], ["/version"]]);
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_A);
+    setFlag(true);
+    const { detail, release } = open(HOST_A);
+    await detail.loadDetail(WINDOW);
+    expect([a.versionRequests, b.versionRequests]).toEqual([["/version"], []]);
+    expect([a.paths, b.paths]).toEqual([[FULL_REQUEST], []]);
+    release();
   });
 
   it("recovers from the host that trimmed, whichever is selected", async () => {
@@ -223,6 +237,40 @@ describe("trimmed requests on the wire", () => {
       FULL_REQUEST,
     ]);
     expect(b.paths).toEqual([]);
+    release();
+    detail.deleteEntry();
+  });
+
+  it.each([
+    // An older server refuses a view-only user every session POST.
+    ["reloads in full where the server was downgraded", unsupported(), "idle"],
+    ["offers a retry where the server still hydrates", SUPPORTED, "error"],
+  ] as const)("after a 403, %s", async (_, version, status) => {
+    const a = host(HOST_A);
+    const b = host(HOST_B);
+    a.answerVersion(SUPPORTED);
+    b.answerVersion(version === SUPPORTED ? unsupported() : SUPPORTED);
+    const { detail, release } = open(HOST_A);
+    detail.applyInitialLoad(await detail.loadDetail(WINDOW));
+    detail.onFullWindowNeeded(async () => {
+      detail.applyFullTailReconciliation(await detail.loadDetail(WINDOW));
+    });
+    const pending = detail.hydration.hydrate(["a-result"]);
+    await flush();
+    getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+    a.replaceServer(version);
+    a.hydration.fail?.(403);
+    expect(await pending).toBe(false);
+    await flush();
+    expect(detail.hydration.statusOf(["a-result"])).toBe(status);
+    expect(a.paths).toEqual([
+      TRIMMED_REQUEST,
+      "/projects/p/sessions/s/messages/hydrate",
+      ...(status === "idle" ? [FULL_REQUEST] : []),
+    ]);
+    expect([a.versionRequests.length, b.versionRequests.length]).toEqual([
+      2, 0,
+    ]);
     release();
     detail.deleteEntry();
   });

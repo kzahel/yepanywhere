@@ -457,7 +457,10 @@ describe("useVersion", () => {
     await settle();
 
     expect(mocks.getVersion).toHaveBeenCalledTimes(2);
-    expect(mocks.getVersion).toHaveBeenLastCalledWith({ fresh: false });
+    expect(mocks.getVersion).toHaveBeenLastCalledWith(
+      { fresh: false },
+      expect.anything(),
+    );
     expect(first.result.current.version?.current).toBe("3.0.0");
     expect(second.result.current.version?.current).toBe("3.0.0");
   });
@@ -467,7 +470,10 @@ describe("useVersion", () => {
     await settle();
 
     expect(mocks.getVersion).toHaveBeenCalledTimes(1);
-    expect(mocks.getVersion).toHaveBeenCalledWith({ fresh: true });
+    expect(mocks.getVersion).toHaveBeenCalledWith(
+      { fresh: true },
+      expect.anything(),
+    );
     expect(about.result.current.version?.current).toBe("1.0.0");
   });
 
@@ -477,8 +483,16 @@ describe("useVersion", () => {
     await settle();
 
     expect(mocks.getVersion).toHaveBeenCalledTimes(2);
-    expect(mocks.getVersion).toHaveBeenNthCalledWith(1, { fresh: false });
-    expect(mocks.getVersion).toHaveBeenNthCalledWith(2, { fresh: true });
+    expect(mocks.getVersion).toHaveBeenNthCalledWith(
+      1,
+      { fresh: false },
+      expect.anything(),
+    );
+    expect(mocks.getVersion).toHaveBeenNthCalledWith(
+      2,
+      { fresh: true },
+      expect.anything(),
+    );
     expect(about.result.current.version).not.toBeNull();
   });
 
@@ -496,7 +510,10 @@ describe("useVersion", () => {
       checked = await ordinary.result.current.refetchFresh();
     });
 
-    expect(mocks.getVersion).toHaveBeenLastCalledWith({ fresh: true });
+    expect(mocks.getVersion).toHaveBeenLastCalledWith(
+      { fresh: true },
+      expect.anything(),
+    );
     expect(checked).not.toBeNull();
     expect((checked as unknown as VersionInfo).updateAvailable).toBe(true);
     // The check publishes into the same retained snapshot every consumer reads.

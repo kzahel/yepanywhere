@@ -250,14 +250,23 @@ export class SessionDetailCoordinator {
       pendingFullReload: () => this.fullReload,
       readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
       mayRequest: () => detailView.mayHydrate(),
-      request: (messageIds, signal) =>
-        runtime.api.hydrateSessionMessages({
-          projectId: entryKey.projectId,
-          sessionId: entryKey.sessionId,
-          messageIds,
-          transport: runtime.transport,
-          signal,
-        }),
+      request: async (messageIds, signal) => {
+        try {
+          return await runtime.api.hydrateSessionMessages({
+            projectId: entryKey.projectId,
+            sessionId: entryKey.sessionId,
+            messageIds,
+            transport: runtime.transport,
+            signal,
+          });
+        } catch (error) {
+          // An older server refuses a read-only user every session POST before
+          // it looks for the route, so only its version tells a downgrade.
+          if ((error as { status?: unknown } | null)?.status === 403)
+            await detailView.refreshSupport();
+          throw error;
+        }
+      },
       apply: (messages) => {
         this.dispatch({ type: "hydrateTrimmedMessages", messages });
       },

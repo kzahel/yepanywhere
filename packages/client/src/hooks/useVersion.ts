@@ -22,7 +22,6 @@ import {
 } from "../lib/clientSummaryStore";
 import { isRemoteClient } from "../lib/connection";
 import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
-import { getTrimmedConversationLoadingEnabled } from "./useDeveloperMode";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 interface UseVersionOptions {
@@ -45,13 +44,10 @@ const FRESH_VERSION_COVERAGE: ClientQueryCoverage = { fresh: true };
 function versionFetcher(
   context: ClientQueryRequestContext,
 ): Promise<VersionInfo> {
-  const options = { fresh: context.coverage.fresh === true };
-  // A trimmed request trusts this source's answer, so it must be its own, even
-  // if another source is selected before the queued fetch starts. Other readers
-  // keep the selected source; see gaps/version-query-answers-for-wrong-source.md.
-  if (!getTrimmedConversationLoadingEnabled()) return api.getVersion(options);
+  // The answer is stored for this source, so it must come from it even if
+  // another one is selected before the queued fetch starts.
   return api.getVersion(
-    options,
+    { fresh: context.coverage.fresh === true },
     getSourceRuntimeRegistry().getOrCreateSourceRuntime(context.sourceKey)
       .transport,
   );
@@ -81,6 +77,23 @@ export async function ensureVersionInfo(
   } catch {
     // A failed optional capability read keeps the established API path usable.
     return null;
+  }
+}
+
+/** Ask one source again what it supports. A failure keeps the last answer. */
+export async function refreshVersionInfo(
+  sourceKey: ClientSummarySourceKey,
+): Promise<void> {
+  try {
+    await ensureClientQuery<VersionInfo>({
+      sourceKey,
+      key: VERSION_QUERY_KEY,
+      force: true,
+      fetcher: versionFetcher,
+      applySnapshot: applyVersionSnapshot,
+    });
+  } catch {
+    // Its caller already handles an answer that says nothing new.
   }
 }
 

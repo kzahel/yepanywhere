@@ -89,6 +89,8 @@ export const UI_KEYS = {
   backgroundSessionCreation: "yep-anywhere-background-session-creation",
   questionReminderTurns: "yep-anywhere-question-reminder-turns",
   developerMode: "yep-anywhere-developer-mode",
+  /** Experiment: apart from developerMode, so no settings backup carries it. */
+  trimmedConversationLoading: "yep-anywhere-trimmed-conversation-loading",
   /** Experimental remote-web multi-host workspace; default off. */
   multiHostWorkspaceEnabled: "yep-anywhere-multi-host-workspace-enabled",
   /** JSON array of checked saved-host ids; absent means the default set. */

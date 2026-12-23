@@ -156,7 +156,8 @@ export class MessageHydration {
       result = await this.request(batch, window);
     } catch (error) {
       if (window.aborted) return "replaced";
-      if (isRouteUnavailable(error)) this.owner.reloadInFull();
+      if (isRouteUnavailable(error) || !this.owner.mayRequest())
+        this.owner.reloadInFull();
       else this.settle(batch, batch);
       return "failed";
     }
