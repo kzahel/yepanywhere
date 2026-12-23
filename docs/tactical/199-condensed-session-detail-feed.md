@@ -349,5 +349,37 @@ bytes, server read/trim/augment time, client parse and projection time, and
 visible content. Record the result here and decide on live-stream trimming, a
 soft cap and the default.
 
+**Harness done 2026-12-23; the recorded run on the final branch is pending.**
+`pnpm perf:trimmed-detail` runs all of the above; its method and isolation are
+described in the
+[performance suite topic](../../topics/performance-regression-suite.md#trimmed-session-loading).
+The sessions are synthetic. Their body sizes follow the measurements for Codex
+and Antigravity; Claude's and Pi's mix of tools is assumed.
+
+A trial of the full profile at `cf1001d05` found no difference between the two
+loads: not in the Conversation View, not after hydrating everything, and not in
+the visible text of 40 browser visits per setting on desktop and phone. With the
+setting off, or against a server without the capability, no request carried
+`view=`. While bodies and live rows arrived, no key was lost and the slowest took
+47 ms. Preliminary sizes and diagnostic server times, complete → trimmed:
+
+| 3,000-message autonomous turn | Gzip KB | Cold server ms | Client heap MB |
+| --- | ---: | ---: | ---: |
+| Claude | 1,929 → 116 | 2,699 → 279 | 39 → 2.3 |
+| Codex | 986 → 80 | 564 → 164 | 16 → 1.3 |
+| Antigravity | 1,053 → 78 | 984 → 129 | 16 → 1.5 |
+| Pi | 1,539 → 87 | 1,964 → 136 | 31 → 1.6 |
+
+- **The augment saving is real.** Augmentation was nearly all of the cold time and
+  fell by 90-97% in these turns. Trimming itself cost 54-64 ms.
+- **Hydrating old history needs no page hint so far.** The oldest of ten pages
+  took 45-322 ms in sessions of 3,000 messages.
+- **Hydrating a whole 3,000-message turn** took 0.5-2.3 s, in batches of 500.
+- **Expanding a large turn is slow with either setting,** because every tool row
+  forces a layout of the page
+  ([gap](../../gaps/tool-row-metrics-force-layout-per-row.md)). The browser pass
+  therefore opens turns of at most 600 messages; larger ones are compared through
+  the projection only.
+
 Opus 5.6 implements each step and GPT-6.2 Sol reviews it before the next step
 depends on it. Work integrates on a branch and reaches `main` with the flag off.

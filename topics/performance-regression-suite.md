@@ -76,6 +76,33 @@ must not trim. These are separate from the fixed-history direct-store boundary.
 Timing calibration is opt-in; only its inexpensive measurement-integrity case
 joins the ordinary root test command. No CI timing ratchet changes.
 
+## Trimmed session loading
+
+`pnpm perf:trimmed-detail` accepts and measures
+[trimmed windows](conversation-view.md#trimmed-loading-experimental) against complete
+ones ([plan 199](../docs/tactical/199-condensed-session-detail-feed.md), step 5).
+Run it after changing the trimmer, hydration, or how the client merges and shows
+bodies. `--quick` uses smaller sessions and one viewport; `--providers claude,pi`
+and `--skip-browser` narrow it further. It exits with status 1 on any mismatch.
+
+- **Sessions** are generated in the native format of Claude, Codex, Antigravity
+  and Pi by `packages/server/test/utils/trimmed-session-corpus.ts`: many turns,
+  one autonomous turn, every kind of body that stays whole, and history of
+  several pages. The same script always gives the same bytes.
+- **Correctness:** both loads must give the same Conversation View, and hydrating
+  every trimmed message must give the complete transcript. The browser then reads
+  each session with the setting off, on, and on against a server without the
+  capability, and compares the visible text after every step.
+- **Server times** come from fresh processes that serve each session in one mode
+  only, so neither mode warms a cache for the other.
+- **Isolation:** its own home, data, port, client build and browser, in the OS
+  temporary directory. On macOS the server and the build run in a sandbox that
+  kills them if they touch the developer's provider or Yep Anywhere directories
+  or port 3400. Elsewhere, only the check for changed files applies.
+
+Byte counts are exact. Times are diagnostic unless the host was idle; the result
+records its load. This command has no ratchet and does not run in CI.
+
 ## Driver contracts
 
 ### Server

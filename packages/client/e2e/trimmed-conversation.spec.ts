@@ -3,9 +3,16 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { InstallService } from "../../server/src/services/InstallService.js";
-import { SERVER_CAPABILITIES, toUrlProjectId } from "../../shared/src/index.js";
+import { toUrlProjectId } from "../../shared/src/index.js";
 import { expect, test } from "./fixtures.js";
 import { routeWithDrain } from "./support/managed-routes.js";
+import {
+  ABSENT_BODIES,
+  setTrimmedLoading,
+  toggleConversationView,
+  typeAndSample,
+  withoutTrimmedLoadingSupport,
+} from "./support/trimmed-loading.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -183,27 +190,8 @@ async function openSession(
     )
       views.push(url.searchParams.get("view"));
   });
-  await page.addInitScript((enabled) => {
-    localStorage.setItem(
-      "yep-anywhere-developer-mode",
-      JSON.stringify({ trimmedConversationLoadingEnabled: enabled }),
-    );
-  }, trimmed);
-  if (!supported) {
-    await routeWithDrain(page, "**/api/version*", async (route) => {
-      const response = await route.fetch();
-      const version = (await response.json()) as {
-        capabilityBits: [word: number, bits: number][];
-      };
-      // As a server from before the capability: its bit is not advertised.
-      const { id } = SERVER_CAPABILITIES.condensedSessionDetail;
-      version.capabilityBits = version.capabilityBits.map(([word, bits]) => [
-        word,
-        word === Math.floor(id / 32) ? (bits & ~(1 << (id % 32))) >>> 0 : bits,
-      ]);
-      await route.fulfill({ response, json: version });
-    });
-  }
+  await setTrimmedLoading(page, trimmed);
+  if (!supported) await withoutTrimmedLoadingSupport(page);
   await routeWithDrain(page, "**/messages/hydrate", async (route) => {
     traffic.hydrations += 1;
     const fail =
@@ -235,13 +223,6 @@ async function openSession(
 }
 
 const absentRows = (page: Page) => page.locator("[data-absent-body]");
-const toggleConversationView = (page: Page) =>
-  page
-    .locator(
-      "[data-message-input-toolbar] [data-conversation-view-toolbar-button]",
-    )
-    .first()
-    .click();
 
 /** Distance of an element's top from the top of the transcript viewport. */
 function offsetInTranscript(page: Page, selector: string) {
@@ -293,32 +274,8 @@ async function typeDuringHydration(
   const composer = page.locator("textarea[data-composer-input]").first();
   await composer.focus();
   const record = await startTypingDiagnostics(composer);
-  const samples = await composer.evaluateHandle((element) => {
-    const input = element as HTMLTextAreaElement;
-    const taken: { value: string; ms: number; focused: boolean }[] = [];
-    input.addEventListener("keydown", (event) =>
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() =>
-          taken.push({
-            value: input.value,
-            ms: performance.now() - event.timeStamp,
-            focused: input === document.activeElement,
-          }),
-        ),
-      ),
-    );
-    return taken;
-  });
-  for (const [index, character] of [...text].entries()) {
-    await onKey(index);
-    await page.keyboard.type(character, { delay: 20 });
-    await page.waitForTimeout(40);
-  }
+  const taken = await typeAndSample(page, composer, text, onKey);
   await expect(composer).toHaveValue(text);
-  await expect
-    .poll(() => samples.evaluate((taken) => taken.length))
-    .toBe(text.length);
-  const taken = await samples.jsonValue();
   const max = Math.max(...taken.map((sample) => sample.ms));
   await record(testInfo, "trimmed-hydration", taken, max);
   console.log(
@@ -477,11 +434,7 @@ test("without the setting or the server's support, sessions load complete", asyn
     await expect(page.locator("[data-tool-row]").first()).toBeAttached();
     expect(new Set(session.views)).toEqual(new Set([null]));
     expect(session.traffic.hydrations).toBe(0);
-    await expect(
-      page.locator(
-        "[data-absent-body], [data-absent-bodies-status], [data-absent-bodies-announcement]",
-      ),
-    ).toHaveCount(0);
+    await expect(page.locator(ABSENT_BODIES)).toHaveCount(0);
     if (options.supported === false) {
       await page.goto(`${server.baseUrl}/settings/development`);
       const setting = page.getByRole("switch", {
