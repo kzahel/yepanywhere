@@ -15,13 +15,12 @@ import type {
   ProviderLoginLaunch,
 } from "../sdk/providers/types.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
+import { readProviderSubscriptionUsage } from "../services/provider-subscription-usage-reader.js";
 import { getProviderImageSizing } from "../services/image-preparation.mjs";
 import {
   ProviderLoginError,
   ProviderLoginService,
 } from "../services/ProviderLoginService.js";
-
-const PROVIDER_USAGE_CACHE_TTL_MS = 60_000;
 
 interface ProviderRouteDeps {
   modelInfoService?: Pick<ModelInfoService, "ingestModels">;
@@ -98,18 +97,6 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     }
     return pending;
   };
-  const usageCache = new Map<
-    ProviderName,
-    {
-      expiresAt: number;
-      value: ProviderSubscriptionUsage | null;
-    }
-  >();
-  const usageRequests = new Map<
-    ProviderName,
-    Promise<ProviderSubscriptionUsage | null>
-  >();
-  const usageCacheTtlMs = deps.usageCacheTtlMs ?? PROVIDER_USAGE_CACHE_TTL_MS;
   const getExposedProviders = (): AgentProvider[] => {
     const providers = deps.providers ?? getAllProviders();
     if (!deps.enabledProviders || deps.enabledProviders.length === 0) {
@@ -288,48 +275,18 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     c.req.query("refresh") === "1" ||
     c.req.header("cache-control")?.toLowerCase().includes("no-cache") === true;
 
-  const getSubscriptionUsage = async (
+  const getSubscriptionUsage = (
     provider: AgentProvider,
     forceRefresh: boolean,
-  ): Promise<ProviderSubscriptionUsage | null> => {
-    const readSubscriptionUsage = provider.getSubscriptionUsage;
-    if (!readSubscriptionUsage) return null;
-    const providerName = provider.name as ProviderName;
-    const cached = usageCache.get(providerName);
-    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-    const pending = usageRequests.get(providerName);
-    if (!forceRefresh && pending !== undefined) return pending;
-
-    const request = (async () => {
-      const providerInfo = await getProviderInfo(provider, false);
-      if (!providerInfo.authenticated) return null;
-      try {
-        return await readSubscriptionUsage.call(
-          provider,
-          providerInfo.models ?? [],
-        );
-      } catch {
-        return null;
-      }
-    })();
-    usageRequests.set(providerName, request);
-    try {
-      const value = await request;
-      if (usageRequests.get(providerName) === request) {
-        usageCache.set(providerName, {
-          value,
-          expiresAt: Date.now() + usageCacheTtlMs,
-        });
-      }
-      return value;
-    } finally {
-      if (usageRequests.get(providerName) === request) {
-        usageRequests.delete(providerName);
-      }
-    }
-  };
+  ): Promise<ProviderSubscriptionUsage | null> =>
+    readProviderSubscriptionUsage(provider, {
+      forceRefresh,
+      ttlMs: deps.usageCacheTtlMs,
+      loadModels: async () => {
+        const info = await getProviderInfo(provider, false);
+        return info.authenticated ? (info.models ?? []) : null;
+      },
+    });
 
   // GET /api/providers - Get all available providers with auth status and models
   routes.get("/", async (c) => {

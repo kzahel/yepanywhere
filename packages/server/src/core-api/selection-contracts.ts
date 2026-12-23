@@ -50,6 +50,21 @@ export const selectionQuery = selectionQueryFields
     "This provider only supports direct routing",
   );
 
+export const usageWindowFields = {
+  usedPercent: z.number(),
+  remainingPercent: z.number(),
+  windowMinutes: z
+    .number()
+    .optional()
+    .describe("Window length: 300 is the 5-hour limit, 10080 the weekly one."),
+  resetsAt: z
+    .string()
+    .optional()
+    .describe(
+      "Once this time passes, usedPercent describes the previous window.",
+    ),
+};
+
 /** Public launch choices only: never forward arbitrary provider/router fields. */
 const selectionModelSchema = z.object({
   id: z.string(),
@@ -174,6 +189,17 @@ export const selectionSchema = z.object({
           .optional()
           .describe(
             "Codex paid credits from the router's last usage read. With includedUsageAllowed false, a session on this account spends credits and is admitted only with routerAllowCredits; balance is in Codex credit units, not currency.",
+          ),
+        quota: z
+          .object({
+            observedAt: z.string(),
+            windows: z.array(
+              z.object({ bucket: z.string(), ...usageWindowFields }),
+            ),
+          })
+          .optional()
+          .describe(
+            "Subscription limits from the router's last read, which this request does not refresh. freshness qualifies it; absent means unknown, not unlimited.",
           ),
         creditUse: z
           .enum(["on-request", "blocked"])

@@ -68,7 +68,19 @@ const overview = {
           spendControlReached: false,
         },
       },
-      windows: [],
+      windows: [
+        {
+          bucket: "five_hour",
+          windowMinutes: 300,
+          usedPercent: 40,
+          remainingPercent: 60,
+          resetsAt: "2026-11-12T03:00:00Z",
+          scope: "all",
+          raw: "never expose",
+        },
+        { bucket: "<b>weekly</b>", usedPercent: 1 },
+        { bucket: "seven_day", usedPercent: null },
+      ],
       token: "never expose",
     },
     {
@@ -190,6 +202,19 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
     id: "untrusted",
     credits: { balance: null, observedAt: "2026-11-12T00:01:00Z" },
   });
+  expect(result.accounts[0].quota).toEqual({
+    observedAt: "2026-11-12T00:01:00Z",
+    windows: [
+      {
+        bucket: "five_hour",
+        windowMinutes: 300,
+        usedPercent: 40,
+        remainingPercent: 60,
+        resetsAt: "2026-11-12T03:00:00Z",
+      },
+    ],
+  });
+  expect(result.accounts[1]).not.toHaveProperty("quota");
   expect(result.accounts[0]).not.toHaveProperty("renewalWarning");
   expect(result.accounts[0]).not.toHaveProperty("loginExpiresAt");
   expect(result.accounts[1]).not.toHaveProperty("creditUse");

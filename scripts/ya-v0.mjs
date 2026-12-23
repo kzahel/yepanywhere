@@ -778,6 +778,9 @@ Commands:
       List projects, or resolve a path/cwd to its matching projectId.
   models --provider <codex|claude|antigravity> [--routing <direct|aar>]
       List valid model IDs and supported thinking levels from /selection.
+  usage [--provider <id>]
+      Remaining 5-hour, weekly and model limits of direct subscription logins.
+      Claude and Codex are read now; Antigravity shows YA's last reading only.
   sessions [--project <id>] [--cwd <path>] [--api-client <name>] [--limit N]
       List sessions.
   new --provider <codex|claude|antigravity> [options]
@@ -927,6 +930,29 @@ export async function runCli(argv, env = process.env) {
         }
       } else {
         emit(data);
+      }
+      return EXIT_SUCCESS;
+    }
+
+    case "usage": {
+      const data = await apiJson(conn, {
+        pathname: `${base}/provider-usage`,
+        query: { provider: flags.provider },
+      });
+      for (const item of data.items ?? []) {
+        const lines = (item.windows ?? []).map((w) =>
+          [
+            item.provider,
+            w.label ?? w.category ?? "account",
+            w.windowMinutes ? `${w.windowMinutes / 60}h` : "-",
+            `${Math.round(w.remainingPercent)}% left`,
+            w.resetsAt
+              ? `${Date.parse(w.resetsAt) > Date.now() ? "resets" : "already reset"} ${w.resetsAt}`
+              : "-",
+            `read ${item.observedAt}`,
+          ].join("\t"),
+        );
+        emit(item, lines.join("\n") || `${item.provider}\t${item.status}`);
       }
       return EXIT_SUCCESS;
     }

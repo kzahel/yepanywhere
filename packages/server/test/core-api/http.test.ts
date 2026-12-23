@@ -204,6 +204,7 @@ describe("isolated v0 application and HTTP reads", () => {
       if (
         operationMethod(operation) === "POST" ||
         operation.id === "selection" ||
+        operation.id === "providerUsage" ||
         operation.id === "followReceipt" ||
         operation.id === "receipt" ||
         operation.id === "relationships" ||

@@ -386,3 +386,62 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("usage reports every provider's limits and flags windows that already reset", async () => {
+  const { server, requests } = createUsageServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const text = await runCliProc(["--url", url, "--text", "usage"]);
+    assert.equal(text.status, EXIT_SUCCESS, text.stderr);
+    const lines = text.stdout.trim().split("\n");
+    assert.match(lines[0], /^claude\taccount\t5h\t87% left\tresets 2999-/);
+    assert.match(
+      lines[1],
+      /^claude\tFable\t168h\t0% left\talready reset 2020-/,
+    );
+    assert.equal(lines[2], "antigravity\tnot-observed");
+    const json = await runCliProc(["--url", url, "usage", "--provider", "x"]);
+    assert.equal(parseJsonl(json.stdout)[0].windows.length, 2);
+    assert.deepEqual(requests, [
+      "/v0/servers/self/provider-usage",
+      "/v0/servers/self/provider-usage?provider=x",
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+function createUsageServer() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        items: [
+          {
+            provider: "claude",
+            status: "observed",
+            observedAt: "2026-12-23T00:00:00Z",
+            windows: [
+              {
+                windowMinutes: 300,
+                remainingPercent: 87,
+                resetsAt: "2999-01-01T00:00:00Z",
+              },
+              {
+                label: "Fable",
+                windowMinutes: 10080,
+                remainingPercent: 0,
+                resetsAt: "2020-01-01T00:00:00Z",
+              },
+            ],
+          },
+          { provider: "antigravity", status: "not-observed" },
+        ],
+      }),
+    );
+  });
+  return { server, requests };
+}

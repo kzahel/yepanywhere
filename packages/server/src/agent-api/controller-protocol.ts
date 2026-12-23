@@ -18,6 +18,7 @@ export const agentCatalogRequest = z
       "uploadAttachment",
       "providers",
       "selection",
+      "providerUsage",
       "sessions",
       "session",
       "followSession",

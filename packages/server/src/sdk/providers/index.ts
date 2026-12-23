@@ -237,27 +237,38 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
 
 export { isProviderRuntimeHostAvailable };
 
+/** Kept so that state keyed by provider instance survives between lookups. */
+const localProviderProxies = new WeakMap<AgentProvider, AgentProvider>();
+
+function localProvider(rawProvider: AgentProvider): AgentProvider {
+  const existing = localProviderProxies.get(rawProvider);
+  if (existing) return existing;
+  const proxy = new Proxy(rawProvider, {
+    get(target, property) {
+      if (property === "runtimeOwner") return "local";
+      if (property === "startSession")
+        return async (
+          options: Parameters<AgentProvider["startSession"]>[0],
+        ) => {
+          await assertAndroidWorkspaceAvailable(options.cwd);
+          await ensureDetachedProjectDirectory(options.cwd);
+          return withInstructionRestoration(
+            await target.startSession(options),
+            options,
+          );
+        };
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  localProviderProxies.set(rawProvider, proxy);
+  return proxy;
+}
+
 function runtimeProvider(rawProvider: AgentProvider): AgentProvider {
-  if (!isProviderRuntimeHostAvailable())
-    return new Proxy(rawProvider, {
-      get(target, property) {
-        if (property === "runtimeOwner") return "local";
-        if (property === "startSession")
-          return async (
-            options: Parameters<AgentProvider["startSession"]>[0],
-          ) => {
-            await assertAndroidWorkspaceAvailable(options.cwd);
-            await ensureDetachedProjectDirectory(options.cwd);
-            return withInstructionRestoration(
-              await target.startSession(options),
-              options,
-            );
-          };
-        const value = Reflect.get(target, property, target) as unknown;
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-  return hostedProvider(rawProvider);
+  return isProviderRuntimeHostAvailable()
+    ? hostedProvider(rawProvider)
+    : localProvider(rawProvider);
 }
 
 /**

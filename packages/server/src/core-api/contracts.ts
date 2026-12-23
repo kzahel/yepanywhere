@@ -9,6 +9,7 @@ import {
   selectionSchema,
   sessionInspectionSchema,
 } from "./selection-contracts.js";
+import { providerUsageSchema, usageQueryFields } from "./provider-usage.js";
 import { receiptFollowQuery, receiptFollowSchema } from "./receipt-follow.js";
 import { sessionFollowQuery } from "./session-follow.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
@@ -45,7 +46,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-23.1";
+export const API_REVISION = "2026-12-23.2";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -405,6 +406,11 @@ export const operations = [
     response: selectionSchema,
   },
   {
+    id: "providerUsage",
+    path: "/servers/:serverId/provider-usage",
+    response: providerUsageSchema,
+  },
+  {
     id: "sessions",
     path: "/servers/:serverId/sessions",
     response: page(sessionSchema),
@@ -704,6 +710,12 @@ export const operationDocumentation: Record<
       "Operator or granted peer read. Query provider=<enabled provider>. For claude, codex and antigravity, routing defaults to aar and optional routerId filters AAR discovery. All other supported providers (including pi, claude-gateway and codex-oss) use routing=direct and reject routerId. AAR lists the default, each router's availability, and reachable pools and accounts tagged by router. Direct lists the provider catalog. Discovery allocates no account. Launch rechecks eligibility.",
     example: "/v0/servers/self/selection?provider=codex",
   },
+  providerUsage: {
+    summary: "Read direct subscription limits",
+    description:
+      "Operator or granted peer read of 5-hour, weekly and model-specific limits for the target's direct provider logins. Omit provider for all. Claude and Codex are read on request without a model call and cached for a minute; the first read can take several seconds, and a repeat after a timeout joins it. Antigravity is never queried: it reports YA's last reading with observedAt, or status=not-observed. Only status=observed describes capacity. A model is limited by the least remaining among account-wide windows and those listing it. AAR account limits are accounts[].quota in selection.",
+    example: "/v0/servers/self/provider-usage?provider=claude",
+  },
   createSession: {
     summary: "Create a native session with retry identity",
     description:
@@ -847,7 +859,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
       ([status, description]) => `- ${status}: ${description}`,
     ),
     "",
-    "V0 handler errors use {error: {code, message}}. Earlier host authentication/policy errors can use existing JSON/text formats. Responses are no-store. Session state is an observation, not proof of turn completion. Read operations start no provider, independent scanner or retry loop. Explicitly authorized commands use native ownership and retry receipts that last for the server process; a restart forgets them.",
+    "V0 handler errors use {error: {code, message}}. Host authentication/policy errors can use JSON/text formats. Responses are no-store. Session state is an observation, not proof of turn completion. Reads start no model call, scanner or retry loop. Explicitly authorized commands use native ownership and retry receipts that last for the server process; a restart forgets them.",
     "",
     "Use the operation index links for focused semantics, examples and schemas; selection is an observation and launch rechecks eligibility.",
     "",
@@ -941,6 +953,17 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                         name,
                         in: "query",
                         required: name === "provider",
+                        description: schema.description,
+                        schema: z.toJSONSchema(schema),
+                      }),
+                    )
+                  : []),
+                ...(operation.id === "providerUsage"
+                  ? Object.entries(usageQueryFields.shape).map(
+                      ([name, schema]) => ({
+                        name,
+                        in: "query",
+                        required: false,
                         description: schema.description,
                         schema: z.toJSONSchema(schema),
                       }),

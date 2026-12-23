@@ -12,6 +12,7 @@ import {
   type SelectionQuery,
   type ApiSessionInspection,
 } from "./selection-contracts.js";
+import { type ApiProviderUsage, usageQueryFields } from "./provider-usage.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
 import { receiptFollowQuery } from "./receipt-follow.js";
@@ -74,6 +75,9 @@ export interface CoreApiSources {
     query: SelectionQuery,
     signal?: AbortSignal,
   ): Promise<ApiSelection>;
+  providerUsage?(
+    provider: ApiProviderUsage["items"][number]["provider"] | undefined,
+  ): Promise<ApiProviderUsage>;
   sessionInspection?(sessionId: string): ApiSessionInspection;
   relationships?: SessionRelationshipRead;
   peerAuthentication?: () => boolean;
@@ -455,6 +459,7 @@ export class CoreApi {
               [
                 "receipt",
                 "selection",
+                "providerUsage",
                 "relationships",
                 "createSession",
                 "resumeSession",
@@ -526,6 +531,28 @@ export class CoreApi {
             503,
           );
         }
+      }
+      case "providerUsage": {
+        if (caller.kind === "limited")
+          throw new CoreApiError(
+            "forbidden",
+            "Subscription limits require operator authority",
+            403,
+          );
+        const parsed = usageQueryFields.safeParse(input.query ?? {});
+        if (!parsed.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Omit provider or name one configured provider; no other query is supported",
+            400,
+          );
+        if (!this.sources.providerUsage)
+          throw new CoreApiError(
+            "controller_unavailable",
+            "Subscription limits are unavailable",
+            503,
+          );
+        return this.sources.providerUsage(parsed.data.provider);
       }
       case "providers":
         return this.page(

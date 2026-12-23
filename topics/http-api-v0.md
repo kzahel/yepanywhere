@@ -17,8 +17,9 @@ creation and catalog selection to configured direct-only providers. Revision
 `2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
 input. Revision `2026-12-23.1` reports `background` for a Codex session whose
 turn ended while a subagent still runs
-([completion rule](#session-state-following)). The API remains alpha and
-deliberately unstable.
+([completion rule](#session-state-following)). Revision `2026-12-23.2` adds
+`providerUsage` and account quota windows in `selection`. The API remains
+alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -1636,11 +1637,20 @@ to discovery implicitly.
   thinking, fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
   Existing provider descriptors and session lists start no catalog discovery.
+- `GET /v0/servers/{serverId}/provider-usage` reads
+  [subscription limits of direct logins](provider-subscription-usage.md#http-api-v0),
+  for one `provider` or all of them, under the same authority as `selection`
+  with its own `providerUsage` peer grant. An older server returns 404 and
+  omits the operation from `capabilities`.
 - Discovery requires the existing operator principal or an explicitly granted
   peer `selection` operation. Limited users are refused before discovery. No
   new identity, credential, administration authority or grant type is added.
   All results are allow-listed projections: socket paths, authentication data,
-  pin ids, quota payloads and arbitrary upstream fields are excluded.
+  pin ids, raw quota payloads and arbitrary upstream fields are excluded.
+  An AAR account's optional `quota` holds `observedAt` and its limit windows
+  (`bucket`, used and remaining percent, length, reset time) from the router's
+  last read. Discovery does not refresh it; `freshness` qualifies it and
+  absence means unknown.
   AAR discovery reports router failures on their own rows and keeps reachable
   choices available. If no matching router offers the catalog, AAR discovery
   returns `available=false`.

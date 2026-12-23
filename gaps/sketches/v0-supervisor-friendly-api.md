@@ -150,9 +150,6 @@ direct observation rather than assumptions:
 These existing concrete gaps directly affect supervisor workflows and should be
 considered together when prioritizing v0 usability:
 
-- [v0-selection-quota-headroom.md](../v0-selection-quota-headroom.md) — expose
-  cached AAR 5h/weekly quota headroom and reset windows on `/selection` so
-  supervisors route proactively instead of discovering limits reactively.
 - [terminal-runtime-status-missing-from-list-and-v0.md](../terminal-runtime-status-missing-from-list-and-v0.md)
   — expose structured retry/rate-limit/terminal status (and cooldown reset time)
   in v0 so supervisors can immediately distinguish a brief retry from a 5h/7d
