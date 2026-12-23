@@ -17,13 +17,6 @@ function nowMs(): number {
     : Date.now();
 }
 
-// Debug logging - enable via window.__STREAMING_DEBUG__ = true
-declare global {
-  interface Window {
-    __STREAMING_DEBUG__?: boolean;
-  }
-}
-
 function debugLog(
   category: "augment" | "pending" | "event" | "dom",
   message: string,

@@ -10,13 +10,6 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStreamingMarkdown } from "../useStreamingMarkdown";
 
-// Enable debug logging for tests
-declare global {
-  interface Window {
-    __STREAMING_DEBUG__?: boolean;
-  }
-}
-
 describe("useStreamingMarkdown integration", () => {
   let container: HTMLDivElement;
   let pending: HTMLSpanElement;

@@ -244,12 +244,17 @@ it("matches branch changes, dead tool work, connectors, progress and timestamp-t
 });
 it("shows every parallel launch while some still run, in launch order", async () => {
   // Claude writes one response as chained rows and each result off its call.
-  const launch = (uuid: string, parent: string) => {
-    const entry = answer(uuid, parent, [
-      { type: "tool_use", id: `call-${uuid}`, name: "Agent", input: {} },
-    ]);
-    return { ...entry, message: { ...entry.message, id: "response-1" } };
-  };
+  const launch = (uuid: string, parent: string) =>
+    row("assistant", uuid, parent, {
+      message: {
+        id: "response-1",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [
+          { type: "tool_use", id: `call-${uuid}`, name: "Agent", input: {} },
+        ],
+      },
+    });
   const result = (of: string) =>
     row("user", `result-${of}`, of, {
       message: {
@@ -259,8 +264,8 @@ it("shows every parallel launch while some still run, in launch order", async ()
         ],
       },
     });
-  const calls = (messages: TranscriptMessage[], running: boolean) =>
-    compileTranscriptProjection(messages, {
+  const calls = (messages: readonly unknown[], running: boolean) =>
+    compileTranscriptProjection(messages as TranscriptMessage[], {
       ...(running ? { activeToolApproval: true } : {}),
     }).flatMap((item) =>
       item.type === "tool_call" ? [`${item.id} ${item.status}`] : [],

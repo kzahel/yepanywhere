@@ -21,6 +21,11 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+interface Window {
+  /** Set to true in the console to log streaming and projection steps. */
+  __STREAMING_DEBUG__?: boolean;
+}
+
 /** Build-time version from git describe (injected by Vite define) */
 declare const __APP_VERSION__: string;
 
