@@ -367,7 +367,8 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   copy with different blocks, does not count as complete.
 - **A body is adopted only by ID.** That is the message ID or, for OpenCode,
   whose live tool messages carry no usable message ID or timestamp, its tool
-  call ID. Codex's live and durable calls still pair on exactly equal input, but
+  call ID. Codex's live and durable calls still pair on exactly equal input,
+  which a shortened saved copy proves by the digest of its complete input. Such
   a pair only settles that the rows are one call: equal commands in one turn can
   print different output, so a trimmed row keeps its marker and hydrates its own
   body. Text that merely starts the same never pairs anything.

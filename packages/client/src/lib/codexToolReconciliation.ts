@@ -6,7 +6,15 @@ import {
 } from "@yep-anywhere/shared";
 import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../types";
-import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import {
+  type CodexCallIdentity,
+  codexCallIdentity,
+  isSameCodexCall,
+} from "@yep-anywhere/shared/transcript/codexCallIdentity";
+import {
+  type ContentBlock,
+  getMessageId,
+} from "@yep-anywhere/shared/transcript/message";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
 import { withBodyOf } from "./sessionDetail/trimmedBodyMerge";
 
@@ -17,6 +25,7 @@ import { withBodyOf } from "./sessionDetail/trimmedBodyMerge";
 const CODEX_TOOL_CORRELATION_WINDOW_MS = 10_000;
 
 interface ToolUseCandidate {
+  message: Message;
   fingerprint: string;
   metadata: CodexToolCorrelationMetadata;
   timestampMs: number;
@@ -137,6 +146,37 @@ function getToolUseFingerprint(
   )}`;
 }
 
+const callIdentities = new WeakMap<Message, CodexCallIdentity | null>();
+
+/** Memoized because every stream frame reconciles the whole window again. */
+function getCallIdentity(message: Message): CodexCallIdentity | null {
+  let identity = callIdentities.get(message);
+  if (identity === undefined) {
+    const block = getToolBlock(message, "tool_use") as ContentBlock | null;
+    const { _projectPathLinks: _links, ...input } =
+      (block?.input as Record<string, unknown> | undefined) ?? {};
+    // The server links paths in a live command after normalizing it, but takes
+    // the digest of a trimmed one before.
+    identity = block
+      ? codexCallIdentity(message, _links ? { ...block, input } : block)
+      : null;
+    callIdentities.set(message, identity);
+  }
+  return identity;
+}
+
+/**
+ * Two whole copies compare as they always have. A trimmed one no longer holds
+ * the input to compare, only the exact digest its server took of it.
+ */
+function isSameCall(durable: ToolUseCandidate, live: ToolUseCandidate) {
+  if (!isBodyTrimmed(durable.message))
+    return live.fingerprint === durable.fingerprint;
+  const saved = getCallIdentity(durable.message);
+  const current = getCallIdentity(live.message);
+  return !!saved && !!current && isSameCodexCall(saved, current);
+}
+
 function getTimestampMs(
   message: Message,
   metadata: CodexToolCorrelationMetadata,
@@ -161,6 +201,7 @@ function collectToolUseCandidates(messages: Message[]): ToolUseCandidate[] {
     const fingerprint = getToolUseFingerprint(block, metadata.origin);
     if (typeof toolUseId !== "string" || !fingerprint) continue;
     candidates.push({
+      message,
       fingerprint,
       metadata,
       timestampMs,
@@ -280,9 +321,9 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     for (const live of liveCandidates) {
       if (matchedLiveIds.has(live.metadata.itemId)) continue;
       if (live.metadata.turnId !== durable.metadata.turnId) continue;
-      if (live.fingerprint !== durable.fingerprint) continue;
       const deltaMs = Math.abs(live.timestampMs - durable.timestampMs);
       if (deltaMs > CODEX_TOOL_CORRELATION_WINDOW_MS) continue;
+      if (!isSameCall(durable, live)) continue;
       if (deltaMs < bestDeltaMs) {
         best = live;
         bestDeltaMs = deltaMs;
