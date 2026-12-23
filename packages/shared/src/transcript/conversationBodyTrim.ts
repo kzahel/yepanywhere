@@ -186,6 +186,7 @@ function planTrim<T>(
   const resultCounts = new Map<string, number>();
   const contents = new Map<string, ContentBlock["content"]>();
   const mediaToolIds = new Set<string>();
+  const secondCopies = new Map<string, unknown>();
   messages.forEach((message, index) => {
     const ids = contentBlocks(message).flatMap((block) => {
       if (block.type !== "tool_result" || !block.tool_use_id) return [];
@@ -194,6 +195,9 @@ function planTrim<T>(
     });
     if (ids.length === 0) return;
     for (const id of ids) resultCounts.set(id, (resultCounts.get(id) ?? 0) + 1);
+    // The projection reads the other spelling; either may report a failure.
+    if (message.toolUseResult != null && message.tool_use_result != null)
+      for (const id of ids) secondCopies.set(id, message.tool_use_result);
     if (mediaIsPending(message, sources[index] as T, hasPendingMedia))
       for (const id of ids) mediaToolIds.add(id);
   });
@@ -204,7 +208,13 @@ function planTrim<T>(
   for (const item of items) {
     if (!isRoutineCompletedCall(item, resultCounts, mediaToolIds)) continue;
     if (running.has(item.id)) continue;
-    if (toolResultReportsFailure(item, contents.get(item.id))) continue;
+    if (
+      toolResultReportsFailure(
+        [item.toolResult?.structured, secondCopies.get(item.id)],
+        contents.get(item.id),
+      )
+    )
+      continue;
     const poll = shellPollReadings(item);
     // Its row is later shown with the outcome of the wait that finished it,
     // which may be a failure.

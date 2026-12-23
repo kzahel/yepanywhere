@@ -317,7 +317,13 @@ function reportsNonzeroExit(
 ): boolean {
   const reports = resultReports(structured);
   return (
-    reports.some((report) => !!getCommandResultMeta(report).exitCode) ||
+    reports.some((report) =>
+      [
+        getCommandResultMeta(report).exitCode,
+        report.exitCode,
+        report.exit_code,
+      ].some((code) => typeof code === "number" && code !== 0),
+    ) ||
     [
       ...new Set([
         content,
@@ -334,18 +340,19 @@ function reportsNonzeroExit(
 
 /** Failure a provider reports only inside the result, not as `is_error`. */
 export function toolResultReportsFailure(
-  { toolResult }: ToolCallItem,
+  structuredCopies: readonly unknown[],
   content: ContentBlock["content"],
 ): boolean {
-  return (
-    resultReports(toolResult?.structured).some(
-      ({ interrupted, success, status }) =>
-        interrupted === true ||
-        success === false ||
-        status === "failed" ||
-        status === "error" ||
-        status === "timeout",
-    ) || reportsNonzeroExit(toolResult?.structured, content)
+  return structuredCopies.some(
+    (structured) =>
+      resultReports(structured).some(
+        ({ interrupted, success, status }) =>
+          interrupted === true ||
+          success === false ||
+          status === "failed" ||
+          status === "error" ||
+          status === "timeout",
+      ) || reportsNonzeroExit(structured, content),
   );
 }
 

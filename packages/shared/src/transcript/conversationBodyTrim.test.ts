@@ -159,6 +159,25 @@ describe("trimConversationBodies", () => {
     },
   );
 
+  it("keeps a result whole when its two structured copies could disagree", () => {
+    const stdout = "a line\n".repeat(400);
+    const window = [
+      {
+        id: "a",
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }],
+      },
+      {
+        id: "r",
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t", content: stdout }],
+        toolUseResult: { stdout, exitCode: 0 },
+        tool_use_result: { stdout, exit_code: 8 },
+      },
+    ];
+    expect(trimConversationBodies(window).messages).toBe(window);
+  });
+
   it("drops facts and markers that a provider sent", () => {
     const PRIVATE = Symbol("private");
     const forged = Object.defineProperty(
