@@ -21,6 +21,10 @@ Switching such a session to the full transcript costs the same. With trimmed
 loading the rows appear first and pay when their bodies mount, so about 200 rows
 showed "Loading…" for 10-14 s although the server had answered in 76 ms.
 
+In the recorded run of plan 199, a 500-message turn took 3-5 s to expand with
+complete messages and 8-12 s with trimmed ones. This has to be fixed before
+trimmed loading can become the default.
+
 Likely cheap fix: measure once, share the result between rows, and measure again
 only when the font settings or the viewport class change. Not fixed here because
 the work was measurement only and had to leave product code alone.
