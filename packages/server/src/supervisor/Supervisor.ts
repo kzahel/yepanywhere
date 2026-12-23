@@ -32,6 +32,7 @@ import {
   IdleWorkerReclaimer,
   longestIdleWorker,
 } from "./idle-worker-reclaim.js";
+import { DrainingHostTransition } from "./draining-host-transition.js";
 import { whilePreparingInput } from "./input-preparation.js";
 import { queueProcessMessage } from "./queue-process-message.js";
 import {
@@ -648,6 +649,7 @@ export class Supervisor {
   private maxWorkers: number;
   private idlePreemptThresholdMs: number;
   private readonly idleReclaimer: IdleWorkerReclaimer;
+  private readonly hostTransition: DrainingHostTransition;
   private workerQueue: WorkerQueue;
   private pendingCreationStarts = 0;
   private onProcessInventoryChanged?: () => void;
@@ -859,6 +861,17 @@ export class Supervisor {
           },
         ),
       onSuccessfulProviderSession: this.onSuccessfulProviderSession,
+    });
+    this.hostTransition = new DrainingHostTransition({
+      processes: this.processes,
+      maxWorkers: this.maxWorkers,
+      queue: this.workerQueue,
+      activation: this.activationCoordinator,
+      metadata: this.sessionMetadataService,
+      resolveProvider: (providerName) => this.resolveProvider({ providerName }),
+      resolveNativeSessionSource: this.resolveNativeSessionSource,
+      router: this.agentAuthRouter,
+      unregisterProcess: (process) => this.unregisterProcess(process),
     });
 
     this.staleCheckTimer = setInterval(
@@ -3041,8 +3054,10 @@ export class Supervisor {
   resumeSession(
     ...args: Parameters<Supervisor["resumeOrDeliver"]>
   ): Promise<Process | QueuedResponse | QueueFullResponse> {
-    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
-      this.resumeOrDeliver(...args),
+    return this.hostTransition.afterMigration(args[0], () =>
+      whilePreparingInput(this.getProcessForSession(args[0]), () =>
+        this.resumeOrDeliver(...args),
+      ),
     );
   }
 
@@ -3053,6 +3068,8 @@ export class Supervisor {
     permissionMode?: PermissionMode,
     requestedModelSettings?: ModelSettings,
     launchOptions?: SessionLaunchOptions,
+    /** This call is the relaunch of a migration that holds the session. */
+    migrating = false,
   ): Promise<Process | QueuedResponse | QueueFullResponse> {
     if (
       requestedModelSettings?.resumeMode &&
@@ -3095,6 +3112,19 @@ export class Supervisor {
       requestedModelSettings,
     );
     this.assertSessionSandboxSettings(modelSettings);
+    const relaunch = (
+      mode: PermissionMode | undefined,
+      settings: ModelSettings | undefined,
+    ) =>
+      this.resumeOrDeliver(
+        sessionId,
+        projectPath,
+        message,
+        mode,
+        settings,
+        launchOptions,
+        true,
+      );
     await this.activationCoordinator.waitForActivation(sessionId);
 
     if (launchOptions?.authorizeResume)
@@ -3220,6 +3250,18 @@ export class Supervisor {
           }
           // Queue message to existing process (if we didn't fall through to restart)
           if (!restartExistingProcess && !existingProcess.isTerminated) {
+            const moved =
+              !migrating &&
+              (await this.hostTransition.migrate(
+                {
+                  process: existingProcess,
+                  projectPath,
+                  message,
+                  requested: requestedModelSettings,
+                },
+                relaunch,
+              ));
+            if (moved) return moved.result;
             if (modelSettings?.resumeMode === "compact-first") {
               await this.queueAfterResumeCompaction({
                 process: existingProcess,
@@ -3275,15 +3317,18 @@ export class Supervisor {
         startSession: (...args) => this.startSessionInternal(...args),
         settleProviderSessionId: (process, id) =>
           this.settleProviderSessionId(process, id),
+        // A migration's own retry must not wait for that migration.
         retry: () =>
-          this.resumeSession(
-            sessionId,
-            projectPath,
-            message,
-            permissionMode,
-            modelSettings,
-            launchOptions,
-          ),
+          migrating
+            ? relaunch(permissionMode, modelSettings)
+            : this.resumeSession(
+                sessionId,
+                projectPath,
+                message,
+                permissionMode,
+                modelSettings,
+                launchOptions,
+              ),
       },
     );
   }
@@ -4436,13 +4481,16 @@ export class Supervisor {
    * Queue a message to an existing session, applying live configuration when
    * the provider supports it and otherwise restarting with the new settings.
    *
-   * @returns The process (possibly new), or an error object
+   * @returns The process (possibly new), none when its relaunch waits in the
+   * worker queue with the message, or an error object
    */
   queueMessageToSession(
     ...args: Parameters<Supervisor["configureAndQueue"]>
   ): ReturnType<Supervisor["configureAndQueue"]> {
-    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
-      this.configureAndQueue(...args),
+    return this.hostTransition.afterMigration(args[0], () =>
+      whilePreparingInput(this.getProcessForSession(args[0]), () =>
+        this.configureAndQueue(...args),
+      ),
     );
   }
 
@@ -4454,6 +4502,7 @@ export class Supervisor {
     modelSettings?: ModelSettings,
   ): Promise<
     | { success: true; process: Process; restarted: boolean }
+    | { success: true; process?: undefined; restarted: true }
     | { success: false; error: string }
   > {
     const process = this.getProcessForSession(sessionId);
@@ -4677,6 +4726,28 @@ export class Supervisor {
       forceYaOrchestratedCompaction:
         requestedCompactSettings.forceYaOrchestratedCompaction,
     });
+
+    const moved = await this.hostTransition.migrate(
+      { process, projectPath, message, requested: modelSettings },
+      (mode, settings) =>
+        this.resumeOrDeliver(
+          sessionId,
+          projectPath,
+          message,
+          mode,
+          settings,
+          undefined,
+          true,
+        ),
+    );
+    if (moved) {
+      if ("error" in moved.result)
+        return { success: false, error: "Worker queue is full" };
+      // A queued launch owns the message; a failure here would invite a resend.
+      return "id" in moved.result
+        ? { success: true, process: moved.result, restarted: true }
+        : { success: true, restarted: true };
+    }
 
     const result = await queueProcessMessage(
       process,

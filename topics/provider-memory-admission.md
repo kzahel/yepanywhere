@@ -51,6 +51,12 @@ MiB. A launch must then fit both the budget and its tier's headroom. `0`
 disables both checks for that owner. An unset or invalid value sets no budget. A
 separately launched provider host reads its own environment.
 
+Each provider host applies the budget to its own workers only. During a
+[rolling host rollover](reload-safe-provider-runtimes.md#rolling-provider-host-rollover)
+two hosts each admit up to the full budget, so providers can together use up to
+twice the configured amount until the old host drains. Each tier's headroom is
+measured on the whole system and still bounds both.
+
 `MAX_WORKERS` remains an independent operator limit with its own preemption: a
 launch at that limit may stop an idle worker even when memory is ample. The
 tiers do not govern it. Background recap revival opts out of that preemption
@@ -70,10 +76,19 @@ are verified stopped. Without a budget, no process listing is taken.
 ## Reclaiming idle workers
 
 Before an interactive or automated launch is refused, YA stops idle workers and
-tries again. It takes the longest-idle one first, waits for verified shutdown,
-retries for about a second, and stops at most four workers per launch. A stopped
-session keeps its transcript and resumes normally. Clients see the same
-`idle-reap` ending as an ordinary idle teardown.
+tries again. It normally takes the longest-idle one first, waits for verified
+shutdown, retries for about a second, and stops at most four workers per launch.
+A stopped session keeps its transcript and resumes normally. Clients see the
+same `idle-reap` ending as an ordinary idle teardown.
+
+While a provider host is draining, the refusal decides which idle workers go
+first. Within the preferred group, and among the rest when that group has none
+to stop, the longest-idle worker goes first.
+
+- **System headroom:** workers on the draining host. Any worker frees the same
+  shared memory, and these also bring the old host closer to its exit.
+- **Provider budget:** workers on the active host, which is the one launching.
+  Its budget does not count workers on another host.
 
 A server stops one worker at a time. Launches refused meanwhile wait for that
 stop and try again before another worker is chosen, and the wait counts toward

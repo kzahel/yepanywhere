@@ -17,6 +17,8 @@ import { readDevRuntimeSource } from "../../../../../scripts/dev-runtime-source.
 import { ProviderRuntimeHost } from "../../../../../scripts/provider-runtime-host.mjs";
 import { createDevRoutes } from "../../../src/routes/dev.js";
 import { createProviderHostRoutes } from "../../../src/routes/provider-host.js";
+import { MockServerClaudeProvider } from "../../../src/sdk/mock.js";
+import { Supervisor } from "../../../src/supervisor/Supervisor.js";
 import { EventBus } from "../../../src/watcher/EventBus.js";
 import { reattachProviderRuntimes } from "../../../src/server-provider-reattach.js";
 import {
@@ -363,6 +365,61 @@ describe.skipIf(process.platform !== "linux")(
       const replacement = await launch("owned");
       expect(getSessionProviderHostId("owned")).toBe(slot);
       await replacement.abort();
+    });
+
+    it("moves an idle session to the active host when its next turn arrives", async () => {
+      await register("before");
+      const seed = await launch("idle");
+      await seed.detachForServerReload();
+      closeProviderRuntimeHostRegistration();
+      const paths = resolveRollingSlotPaths(root, slot);
+      rolling = makeHost(paths, slot);
+      await rolling.start();
+      await register("after");
+      expect(isSessionOnDrainingProviderHost("idle")).toBe(true);
+      const provider = Object.assign(new MockServerClaudeProvider(), {
+        runtimeOwner: "host",
+        supportsNativeResumeSource: true,
+        isInstalled: async () => true,
+        startSession: ({ resumeSessionId, permissionMode, onToolApproval }) =>
+          startHostedProviderSession(
+            "claude",
+            { cwd: root, resumeSessionId, permissionMode, onToolApproval },
+            {},
+          ),
+      });
+      const supervisor = new Supervisor({
+        provider,
+        idleTimeoutMs: -1,
+        resolveNativeSessionSource: async (id) => ({
+          native: { id, family: "claude", storageScope: root },
+        }),
+      });
+      try {
+        // Reattaching keeps the retained worker, as at every server reload.
+        const old = await supervisor.reactivateSession(
+          root,
+          "idle",
+          "bypassPermissions",
+        );
+        expect(old.pid).toBe(seed.pid);
+        await expect.poll(() => old.state.type).toBe("idle");
+        const sent = await supervisor.queueMessageToSession(
+          "idle",
+          root,
+          { text: "continue" },
+          undefined,
+          {},
+        );
+        expect(sent).toMatchObject({ success: true, restarted: true });
+        expect(sent.process.pid).not.toBe(seed.pid);
+        expect(getSessionProviderHostId("idle")).toBe(slot);
+        expect(base.runtimes.size).toBe(0);
+        expect(rolling.runtimes.size).toBe(1);
+      } finally {
+        await Promise.all(supervisor.getAllProcesses().map((p) => p.abort()));
+        await supervisor.stopBackgroundTasks();
+      }
     });
 
     it("scrubs wrapper and generation credentials before spawning", () => {

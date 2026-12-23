@@ -24,3 +24,8 @@ export async function whilePreparingInput<T>(
 export function isPreparingInput(process: Process): boolean {
   return (preparations.get(process) ?? 0) > 0;
 }
+
+/** Whether input besides the caller's own is being prepared. */
+export function hasOtherInputPreparation(process: Process): boolean {
+  return (preparations.get(process) ?? 0) > 1;
+}

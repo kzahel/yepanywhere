@@ -1,6 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { getLogger } from "../logging/logger.js";
 import {
+  getActiveProviderHostId,
+  getSessionProviderHostId,
+  isSessionOnDrainingProviderHost,
+} from "../sdk/providers/provider-host-pool.js";
+import {
   type AdmissionTier,
   ProviderMemoryCapacityError,
 } from "../sdk/providers/provider-memory-budget.mjs";
@@ -51,6 +56,25 @@ function isReclaimable(process: Process, minIdleMs: number): boolean {
     queueDepth === 0 &&
     deferredQueueDepth === 0 &&
     !process.queuedCompactionBlocksInput
+  );
+}
+
+/**
+ * Whether stopping this worker is the better answer to `refusal`. A host's
+ * operator budget counts only its own workers, so only one of those helps the
+ * launching host. System memory is shared, so a draining host's worker helps
+ * as much as any other and brings that host closer to its exit.
+ */
+function isPreferredFor(
+  refusal: ProviderMemoryCapacityError,
+  { sessionId }: Process,
+): boolean {
+  if (!refusal.message.includes("provider budget"))
+    return isSessionOnDrainingProviderHost(sessionId);
+  const launchingHost = getActiveProviderHostId();
+  return (
+    launchingHost !== undefined &&
+    getSessionProviderHostId(sessionId) === launchingHost
   );
 }
 
@@ -130,7 +154,8 @@ export class IdleWorkerReclaimer {
       while (remaining > 0) {
         // Memory freed since the refused step began may already be enough.
         if (this.inFlight || this.reclaimed === reclaimedBefore) {
-          const stop = this.inFlight ?? this.stopLongestIdle(admissionTier);
+          const stop =
+            this.inFlight ?? this.stopIdleWorker(admissionTier, refusal);
           if (!stop) break;
           await stop;
         }
@@ -152,16 +177,20 @@ export class IdleWorkerReclaimer {
     };
   }
 
-  private stopLongestIdle(
+  private stopIdleWorker(
     admissionTier: AdmissionTier,
+    refusal: ProviderMemoryCapacityError,
   ): Promise<void> | undefined {
     const { processes, minIdleMs } = this.options;
-    const candidate = longestIdleWorker(
-      [...processes.values()].filter((process) =>
-        isReclaimable(process, minIdleMs),
-      ),
-      minIdleMs,
+    const reclaimable = [...processes.values()].filter((process) =>
+      isReclaimable(process, minIdleMs),
     );
+    const preferred = reclaimable.filter((process) =>
+      isPreferredFor(refusal, process),
+    );
+    const candidate =
+      longestIdleWorker(preferred, minIdleMs) ??
+      longestIdleWorker(reclaimable, minIdleMs);
     if (!candidate) return undefined;
     // Settles after the assignment below even if the stop ends at once.
     this.inFlight = reclaim(candidate, admissionTier)

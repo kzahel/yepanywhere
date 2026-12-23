@@ -23,6 +23,10 @@ Codex OSS all use the shared provider host. The former
 `codexReloadSafeSessions` setting remains accepted and stored for compatibility
 but is inert and hidden from the current client.
 
+On Linux a reloaded server can also replace an outdated provider host without
+stopping its workers; see [Rolling provider-host
+rollover](#rolling-provider-host-rollover). macOS keeps one host.
+
 Stable same-user discovery, headless startup, verified attach-or-start
 recovery, bounded auxiliary session turns, detached turn observation, recent
 orderly-restart relaunch, and the authenticated Hono adapter are implemented.
@@ -1032,11 +1036,112 @@ attach; an incompatible replacement cannot claim the runtime, and the host's
 attach deadline terminates the unclaimed owner rather than starting a second
 writer.
 
-Source changes inside `scripts/dev.js`, the lifecycle host, its control
-protocol, or process-launch/sandbox boundary are not reload-safe. The banner
-cannot replace those wrapper-lifetime components; applying such changes
-requires an explicit terminal wrapper restart. V1 does not run overlapping
-old/new host generations merely to claim that every source edit hot-reloaded.
+Source changes inside `scripts/dev.js` are not reload-safe. The banner cannot
+replace the wrapper; applying such changes requires an explicit terminal
+wrapper restart. Changes to `scripts/provider-runtime-host.mjs` and the local
+modules it imports are applied on Linux by a rolling rollover and elsewhere by
+that same restart. A provider-adapter or Hono edit is neither: it reaches new
+workers after an ordinary reload.
+
+### Rolling provider-host rollover
+
+A server normally uses one provider host, the **base** host that its wrapper
+or `pnpm provider-host` owns. On Linux a running server can start a second,
+current-code host beside an outdated one and send new work to it. Existing
+workers keep running where they are, so a rollover interrupts no turn. It
+needs only a reloaded server: an older running wrapper and base host take part
+unchanged. Slot files, adoption checks and the `retire` operation are specified
+in the [provider host API](provider-host-api.md).
+
+A rollover runs when requested with `POST /api/dev/provider-host/rollover`.
+With the server setting `providerHostAutoRollover`, which is off by default, it
+also runs when the setting is turned on and after each server start, once
+retained workers have been reattached. A host is outdated when its recorded
+digests of the host script and its imports differ from the source checkout, or
+when it recorded no import digest. If the live host is current, a rollover
+starts nothing.
+
+Hosts have two roles:
+
+- The **active** host takes every new launch and cold resume.
+- A **draining** host keeps the workers it has and gets no new ones.
+
+`GET /api/provider-host/status` reports the active host at its top level and
+all hosts, with their roles, under `rollover`. `GET
+/api/provider-host/runtimes` labels each worker with its `hostId` and
+`hostRole`.
+
+The new host runs headless with `--rolling`, in a subdirectory of the base
+runtime directory named `r-` and eight hex digits of its import digest.
+Concurrent rollovers to the same source share one host. Rules that hold
+throughout:
+
+- At most two hosts have workers or other work. When two outdated ones do, no
+  third starts. The newer becomes active, and status reports
+  `deferredReason: "at-host-limit"`.
+- A session has at most one worker across all hosts. A launch is refused while
+  another host has, or might still have, a live or closing worker for it.
+- A server that cannot verify every host's ownership refuses launches instead
+  of guessing.
+- Each host is reattached independently after a reload, so one slow host does
+  not use up another's attach deadline.
+- Shared project apps and retained process groups, such as Claude Gateway
+  services, stay on the base host in every state. They must outlive any
+  rolling host.
+- A sandboxed worker sees none of the hosts' sockets or credentials.
+
+A server never signals a host or shuts down the base host. It asks a rolling
+host that is no longer active to `retire`. That host refuses new launches at
+once, exits when its last worker, launch, turn and process group is gone, and
+removes its directory. A rolling host with no work and no registered server
+exits after 60 seconds. Hosts not started with `--rolling` refuse `retire`.
+Terminal wrapper shutdown stops every host.
+
+Other platforms report `deferredReason: "unsupported-platform"`. macOS keeps a
+single host because a server-started host there is owned over IPC, and a second
+one would have no owner after that server exits.
+
+### Moving idle sessions to the active host
+
+An outdated host drains sooner if its idle sessions leave it. When a turn
+arrives for an idle session on a draining host, YA stops that worker, verifies
+that it is gone, and resumes the session on the active host with the turn. The
+session keeps its id, transcript, model, effort, permission mode and other
+launch settings. A client that sent the turn to a live session sees the same
+`restarted: true` response as for a settings change that needs a restart. If
+another launch takes the freed worker slot first, the turn waits in the worker
+queue and the response has no `processId`.
+
+Moving is only an optimization. If any condition is not met, or a check fails,
+the turn goes to the worker that is already running and the worker is not
+stopped:
+
+- The session is verified idle: no turn, question, queued or deferred input,
+  retained background work, pending compaction or configuration change, and no
+  other input being prepared.
+- The provider is Claude, Claude Gateway, Claude Ollama or Antigravity. Codex
+  stays, because its background terminals do not count as retained work, so an
+  idle worker can still be running one.
+- A cold resume would succeed: the project folder, the provider executable and
+  the session's own exact native transcript exist, a saved creation has
+  confirmed its first input, and a routed session's account is available.
+- The active host answers, is not retiring, and supports what a relaunch
+  needs. A worker slot will be free, and memory admission would accept the
+  launch without counting what stopping the worker frees.
+
+These also stay on the running worker: slash commands, compact-first resumes,
+and session wakes, which carry no launch settings to relaunch with. Only a new
+turn moves a session. Reattaching, recaps, forks, steering and recovered queues
+do not.
+
+Turns that arrive during a move wait for it and then go to the new worker, in
+no case to the one being stopped. If the stop cannot be verified, the turn
+fails, nothing is relaunched, and the session stays fenced as an unverified
+teardown, as after any failed stop.
+
+The server logs `draining_host_idle_transition` with both host ids before each
+stop. At debug level, `draining_host_idle_transition_skipped` gives the reason
+a check kept a session in place.
 
 ## Provider Backends
 

@@ -552,7 +552,9 @@ owner is left intact. Reattachment and inventory failures on one host do
 not discard other hosts' workers.
 
 New starts use the active host. Existing sessions stay with their owners,
-including during teardown. App services and retained gateway groups use
+including during teardown, until an eligible idle session [moves with its next
+turn](reload-safe-provider-runtimes.md#moving-idle-sessions-to-the-active-host).
+App services and retained gateway groups use
 the base host. Revocation reaches all supporting hosts and turn retries
 consult all registered ledgers. Two populated stale hosts defer a new
 start with `at-host-limit`. An empty base can remain registered.

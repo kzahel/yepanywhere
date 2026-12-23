@@ -1,6 +1,15 @@
 # Tactical 209: Rolling Provider Host Rollover and Eager Idle Migration
 
-Status: **design revised after Fable review — ready for implementation**
+Status: **slices A, B and C implemented; standalone dry run and live rollout
+pending**
+
+The current contract is [rolling provider-host
+rollover](../../topics/reload-safe-provider-runtimes.md#rolling-provider-host-rollover)
+and [moving idle
+sessions](../../topics/reload-safe-provider-runtimes.md#moving-idle-sessions-to-the-active-host).
+Slice C differs from the design below in one way: a session wake reaches
+`resumeOrDeliver` without launch settings, so it stays on the draining worker
+instead of losing its global instructions in a relaunch.
 
 Related:
 - [gaps/no-scheduled-full-provider-host-restart.md](../../gaps/no-scheduled-full-provider-host-restart.md)

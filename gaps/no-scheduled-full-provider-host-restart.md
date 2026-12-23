@@ -30,6 +30,25 @@ and 11 active sessions respectively (`Failed to reattach session ...: Retained
 provider owner is unavailable; hosted cold continuation is not qualified`),
 interrupting in-turn Codex, Claude, and Antigravity sessions.
 
+## Progress: rolling rollover on Linux
+
+[Tactical 209](../docs/tactical/209-rolling-provider-host-rollover.md) removes
+the need for a full restart when only the provider host changed on Linux. A
+reloaded server starts a current host beside the outdated one, and the old
+host's workers finish there. It never waits for zero active turns, and it works
+under an older running wrapper. The contract is in
+[rolling provider-host rollover](../topics/reload-safe-provider-runtimes.md#rolling-provider-host-rollover).
+It is triggered by hand unless `providerHostAutoRollover` is on.
+
+This gap stays open for what a rollover cannot replace:
+
+- changes to `scripts/dev.js` itself, on every platform; and
+- provider-host changes on macOS, which keeps a single host.
+
+Direction 1 below is covered by the existing manual-restart notice, which
+clears its provider-host entry once the active host is current. Directions 2
+and 3 remain.
+
 ## Why not fixed in place
 
 Adding a full-restart mode requires coordinating `SafeRestartService` blocker

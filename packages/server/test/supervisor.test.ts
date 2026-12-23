@@ -1457,7 +1457,7 @@ describe("Supervisor", () => {
         136_000,
       );
 
-      if (result.success) {
+      if (result.success && result.process) {
         await supervisorWithProvider.abortProcess(result.process.id);
       }
     });
@@ -1557,7 +1557,7 @@ describe("Supervisor", () => {
         },
       );
 
-      if (result.success) {
+      if (result.success && result.process) {
         await supervisorWithProvider.abortProcess(result.process.id);
       }
     });

@@ -1170,9 +1170,32 @@ export class SessionActivationCoordinator {
     }
   }
 
+  /** Settings that start `process` again exactly as it runs now. */
+  relaunchSettings(process: Process, updates: ModelSettings): ModelSettings {
+    const { requestedModel } = process;
+    return this.restartSettingsForProcess(
+      process,
+      {
+        nextModel: requestedModel === "default" ? undefined : requestedModel,
+        nextRequestedModel: requestedModel ?? null,
+        nextServiceTier: process.serviceTier,
+        nextThinking: process.thinking,
+        nextEffort: process.effort,
+      },
+      updates,
+    );
+  }
+
   private restartSettingsForProcess(
     process: Process,
-    configuration: ProcessModelConfiguration,
+    configuration: Pick<
+      ProcessModelConfiguration,
+      | "nextModel"
+      | "nextRequestedModel"
+      | "nextServiceTier"
+      | "nextThinking"
+      | "nextEffort"
+    >,
     updates: ModelSettings,
   ): ModelSettings {
     return {

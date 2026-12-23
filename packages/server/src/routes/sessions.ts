@@ -4521,7 +4521,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       queued: true,
       compactQueued,
       restarted: result.restarted,
-      processId: result.process.id,
+      processId: result.process?.id,
       serverTimestamp,
     });
   });

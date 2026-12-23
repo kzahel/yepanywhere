@@ -20,8 +20,18 @@ import { type BusEvent, EventBus } from "../../src/watcher/EventBus.js";
 import { createControllableIterator } from "../process.test-support.js";
 import { controlledProvider } from "../support/scripted-provider.js";
 
+/** Hosts of the sessions a test places; the rest have none. */
+const hosts = vi.hoisted(() => new Map<string, string>());
+vi.mock("../../src/sdk/providers/provider-host-pool.js", async (original) => ({
+  ...(await original<object>()),
+  getActiveProviderHostId: () => (hosts.size ? "active" : undefined),
+  getSessionProviderHostId: (id: string) => hosts.get(id),
+  isSessionOnDrainingProviderHost: (id: string) => hosts.get(id) === "draining",
+}));
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  hosts.clear();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
@@ -385,4 +395,44 @@ describe("reclaiming idle workers for a refused launch", () => {
     ).rejects.toThrow("authority ended");
     expect(step).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["system headroom", ["draining", "active"], ["old-draining"]],
+    ["provider budget", ["active", "draining"], ["old-active"]],
+    // Nothing on the preferred host is left to stop.
+    ["system headroom", ["active", "active"], ["old-active"]],
+    ["provider budget", ["draining", "draining"], ["old-draining"]],
+  ])(
+    "for a %s refusal with idle workers on %j stops %j first",
+    async (limit, [preferred, other], [expected]) => {
+      const f = fixture(10);
+      const processes = new Map<string, Process>();
+      const place = async (id: string, host: string) => {
+        const process = await f.idle(id);
+        processes.set(process.id, process);
+        hosts.set(id, host);
+      };
+      // The other group's worker is idle longest, unless both are one group.
+      if (preferred !== other) await place(`old-${other}`, other!);
+      await place(`old-${preferred}`, preferred!);
+      await place(`new-${preferred}`, preferred!);
+      let refused = false;
+      await new IdleWorkerReclaimer({
+        processes,
+        minIdleMs: 0,
+        retryDelaysMs: [0],
+      }).admission({ admissionTier: "interactive" })(() => {
+        if (refused) return;
+        refused = true;
+        throw new ProviderMemoryCapacityError(
+          `Provider launch refused for ${limit} (live estimate)`,
+        );
+      });
+      expect([...processes.values()].map((p) => p.sessionId)).toContain(
+        expected,
+      );
+      expect(f.live.has(expected!)).toBe(false);
+      expect(f.live.size).toBe(processes.size - 1);
+    },
+  );
 });
