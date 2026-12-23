@@ -50,6 +50,7 @@
     "perf:regression:server": "node scripts/perf-suite/run.mjs --checkout . --scenario fleet-small --driver server --label working-tree",
     "perf:regression:browser": "node scripts/perf-suite/run.mjs --checkout . --scenario fleet-small --driver browser --label working-tree",
     "perf:regression:specialized": "node scripts/perf-suite/run.mjs --checkout . --scenario specialized-contracts --driver specialized --label working-tree",
+    "perf:trimmed-detail": "tsx --conditions source packages/client/scripts/trimmed-detail-acceptance.ts",
     "dev": "node scripts/dev.js",
     "provider-host": "node scripts/provider-runtime-host.mjs --headless",
     "staging": "node scripts/staging.js",

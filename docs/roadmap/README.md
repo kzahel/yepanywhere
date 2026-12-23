@@ -10,9 +10,12 @@ delivery remains the roadmap's highest priority.
 
 [Plan 199](../tactical/199-condensed-session-detail-feed.md) was authorized on
 2026-12-23: trimmed session loading for Conversation View, behind a default-off
-developer flag. Next is implementation and isolated measurement. Live-stream
-trimming, a message cap and default-on wait for that evidence; release
-priorities are unchanged.
+developer flag. It is implemented and
+[measured](../tactical/199-condensed-session-detail-feed.md#5---isolated-acceptance-and-measurement).
+Default-on waits for faster [tool rows](../../gaps/tool-row-metrics-force-layout-per-row.md),
+the [Codex replay gap](../../gaps/trimmed-codex-replay-crosses-live-edge.md) and
+use on real sessions. Live-stream trimming and a message cap are not recommended;
+release priorities are unchanged.
 
 [Plan 208](../tactical/208-native-subagent-status-and-rendering.md) (started
 2026-12-23) makes native Claude, Codex and Antigravity subagents report one

@@ -1,7 +1,8 @@
 # Tactical Plan 199: Trimmed session detail for Conversation View
 
 **Date:** 2026-11-28, revised 2026-12-23
-**Status:** In progress behind a default-off developer flag; steps 1 to 4 done
+**Status:** All steps done behind a default-off developer flag; default-on waits
+for the conditions in [step 5](#5---isolated-acceptance-and-measurement)
 **Research:** [Research 199](../research/199-condensed-session-detail-feed.md)
 **Contracts:** [Conversation View](../../topics/conversation-view.md),
 [Server capabilities](../../topics/server-capabilities.md),
@@ -35,7 +36,7 @@ sessions per provider. Savings are simulated from those responses.
 - `toolUseResult` often repeats `tool_result.content`. Both must be trimmed.
 - Desktop `JSON.parse` was 2-6 ms per response. Transfer and the server's
   augment phase (about 50-1,650 ms) are the costs worth removing. The augment
-  saving is a hypothesis until step 5 measures it.
+  saving was a hypothesis until step 5 measured it.
 
 ## Who is affected
 
@@ -363,6 +364,72 @@ off through a built client, including an active turn, and compare raw and gzip
 bytes, server read/trim/augment time, client parse and projection time, and
 visible content. Record the result here and decide on live-stream trimming, a
 soft cap, the 7 KiB of client code and the default.
+
+**Done 2026-12-23** with `pnpm perf:trimmed-detail`, on the feature as of
+`b9a29f716` (harness revision `4e03c97a8`). The method and isolation are described
+in the
+[performance suite topic](../../topics/performance-regression-suite.md#trimmed-session-loading).
+The run took 261 s on a 14-core Mac at 27% CPU. The 20 sessions are synthetic: up
+to 3,000 messages, five shapes for each of four providers. Body sizes follow the
+measurements for Codex and Antigravity; Claude's and Pi's mix of tools is assumed.
+
+**Correctness: no difference found.** Both loads gave the same Conversation View,
+and hydrating every trimmed message gave the complete transcript. Visible text
+matched at all 168 points in 40 browser visits, on desktop and phone. With the
+setting off, or on against a server without the capability, no request carried
+`view=`. While bodies and live rows arrived, no key was lost and the slowest took
+38 ms.
+
+**Cost,** complete → trimmed. Bytes are exact, times are diagnostic medians of
+three fresh processes:
+
+| 3,000-message autonomous turn | Gzip KB | Cold server ms | Warm server ms | Client heap MB |
+| --- | ---: | ---: | ---: | ---: |
+| Claude | 1,929 → 116 | 2,436 → 203 | 361 → 170 | 39 → 2.3 |
+| Codex | 986 → 80 | 511 → 156 | 239 → 95 | 16 → 1.3 |
+| Antigravity | 1,053 → 78 | 870 → 111 | 256 → 101 | 16 → 1.5 |
+| Pi | 1,539 → 87 | 1,797 → 120 | 214 → 95 | 31 → 1.6 |
+
+- **Size:** 72-81% less gzip in the sessions made of failures, images, plans and
+  questions, which stay whole, and 87-94% less in the others.
+- **Server:** augmentation was most of the cold time and fell by 90-97% in the
+  turns above, which confirms the hypothesis under [Evidence](#evidence).
+  Trimming itself cost 47-59 ms there.
+- **Client:** parsing fell from 11-24 ms to 2-3 ms. On loopback a session did not
+  open visibly faster, because starting the app takes longer than either load.
+- **Hydration:** the oldest of ten pages took 46-288 ms, so no page hint is
+  needed. All of a 3,000-message turn took 0.5-2.9 s.
+- **Expanding a turn is slower.** Every tool row forces a layout of the page
+  ([gap](../../gaps/tool-row-metrics-force-layout-per-row.md)), and trimmed rows
+  probably pay for it twice, without and then with their body. A 500-message turn
+  took 3-5 s to expand with complete messages and 8-12 s with trimmed ones. For
+  the last turn of an ordinary session it was 0.5-0.6 s and 0.7-0.9 s.
+
+Not covered: real transcripts, a slow or relayed connection, and a turn streamed
+by a process that Yep Anywhere owns. Live rows came from files that grew, as in an
+external session. Turns over 600 messages were compared through the projection
+only, because expanding them freezes the browser with either setting.
+
+**Recommendations,** for the maintainer to decide:
+
+- **Live-stream trimming: no.** The run gives no reason for it: the savings are in
+  loading history, where the same bodies are sent and augmented again each time. A
+  streamed row is sent once, before its outcome is known, and trimming it would
+  add to the cases in the
+  [Codex replay gap](../../gaps/trimmed-codex-replay-crosses-live-edge.md). The
+  open question is memory in a tab that stays open for days; measure that first.
+- **Soft message cap: no.** A trimmed window of 3,000 messages is 78-116 KB and
+  takes about 0.1-0.2 s of server time. A cap would add a boundary inside a turn
+  to save little. The remaining cost is showing thousands of rows, which the
+  layout fix addresses for both settings.
+- **Client code: keep it in the main bundle.** Even the smallest session here
+  saved 61 KB on every load, against about 7 KiB once per release.
+- **Default-on: not yet.** Merge with the flag off. Turn it on by default after:
+  1. the per-row layout is fixed, this command is run again without the limit of
+     600 messages, and expanding is about as fast as with complete messages;
+  2. the Codex replay gap is closed;
+  3. the maintainer has used it on real sessions, including over the relay and
+     with a running turn.
 
 Opus 5.6 implements each step and GPT-6.2 Sol reviews it before the next step
 depends on it. Work integrates on a branch and reaches `main` with the flag off.
