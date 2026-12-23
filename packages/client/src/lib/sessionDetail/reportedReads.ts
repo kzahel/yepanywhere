@@ -1,5 +1,6 @@
 import type { SessionMetadata, SessionStatus } from "../../types";
 import { isMissingSession } from "../liveProviderChildren";
+import { nextInstant } from "../receivedAt";
 import type { SourceApiClient } from "../sourceRuntime";
 
 /** What any read of a session says about its process. */
@@ -9,7 +10,7 @@ export interface SessionRead {
   session?: Partial<SessionMetadata>;
 }
 
-/** Takes a read's answer, and when it was asked. */
+/** Takes a read's answer, and the `nextInstant` at which it was asked. */
 export type OnSessionRead = (read: SessionRead, askedAt: number) => void;
 
 /**
@@ -25,7 +26,7 @@ export function withReportedReads(
       read: (input: Input) => Promise<Reply>,
     ) =>
     async (input: Input): Promise<Reply> => {
-      const askedAt = Date.now();
+      const askedAt = nextInstant();
       try {
         const reply = await read(input);
         onRead(reply, askedAt);

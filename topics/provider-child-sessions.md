@@ -288,8 +288,11 @@ once.
 
 One lost read must not keep that record forever. While the ownership is
 unconfirmed, every successful read of the session settles it, transcript and
-metadata reads alike, with the children it carries. The read must have been
-asked after the doubt arose; an older answer changes nothing. A failed read
+metadata reads alike, with the children it carries. Evidence is ordered by when
+it was asked for, or when a live event arrived, and not by when an answer came:
+an answer older than the evidence in hand changes nothing, neither the ownership
+nor the composer. A `none` that came from a read therefore yields to a later read
+that names a resumed process, which reattaches the stream. A failed read
 after a reconnect asks for a transcript catch-up through the existing throttle.
 A page that was parked during the reconnect settles with the catch-up that
 opening its session watch makes. There is no timer for this: while the server

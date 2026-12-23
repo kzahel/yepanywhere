@@ -15,6 +15,7 @@ import type {
 } from "../../lib/activityBus";
 import { sessionModelPick } from "../../lib/sessionPickStorage";
 import { getSessionActivityUiState } from "../../lib/sessionActivityUi";
+import { nextInstant } from "../../lib/receivedAt";
 import type { OnSessionRead } from "../../lib/sessionDetail/reportedReads";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import type { SessionStatus } from "../../types";
@@ -1276,7 +1277,7 @@ describe("useSession completion reconciliation", () => {
       transcript = [];
       updateSession.mockClear();
       fetchNewMessages.mockImplementation(async () => {
-        const askedAt = Date.now();
+        const askedAt = nextInstant();
         const answer = transcript.shift();
         await Promise.resolve();
         if (answer) sessionMessagesOptions?.onSessionRead?.(answer, askedAt);
@@ -1356,7 +1357,7 @@ describe("useSession completion reconciliation", () => {
       act(() =>
         sessionMessagesOptions?.onSessionRead?.(
           { ownership: stale },
-          Date.now() - 60_000,
+          nextInstant() - 60_000,
         ),
       );
       expect(result.current.status).toEqual(doubted);
@@ -1373,7 +1374,7 @@ describe("useSession completion reconciliation", () => {
       act(() =>
         sessionMessagesOptions?.onSessionRead?.(
           { ownership: { owner: "none" } },
-          Date.now(),
+          nextInstant(),
         ),
       );
       load();
@@ -1382,7 +1383,7 @@ describe("useSession completion reconciliation", () => {
 
     it("keeps live evidence over a read, once nothing is in doubt", async () => {
       const { result } = await restarted();
-      const askedAt = Date.now();
+      const askedAt = nextInstant();
       act(() =>
         fileActivityOptions?.onSessionStatusChange?.({
           type: "session-status-changed",
@@ -1400,6 +1401,95 @@ describe("useSession completion reconciliation", () => {
       );
       expect(result.current.status).toEqual({ owner: "none" });
     });
+
+    const answer = (ownership: SessionStatus, askedAt: number) =>
+      sessionMessagesOptions?.onSessionRead?.({ ownership }, askedAt);
+    const none = { owner: "none" } as const;
+    const resumed = { owner: "self", processId: "proc-2" } as const;
+    const question = { id: "ask", toolName: "Bash" };
+
+    it.each([
+      ["in order", [0, 1], false],
+      ["out of order", [1, 0], false],
+      ["in order within one tick", [0, 1], true],
+      ["out of order within one tick", [1, 0], true],
+    ] as const)(
+      "follows the read asked last when answers come %s",
+      async (_, order, together) => {
+        const { result } = await restarted();
+        // The worker resumes between the two reads.
+        const reads = [none, resumed].map(
+          (ownership) => [ownership, nextInstant()] as const,
+        );
+        if (together) act(() => order.forEach((i) => answer(...reads[i]!)));
+        else for (const i of order) act(() => answer(...reads[i]!));
+        expect(result.current.status).toEqual(resumed);
+        expect(sessionStreamSessionId).toBe("sess-1");
+      },
+    );
+
+    it("does not let an outdated runtime snapshot settle anything", async () => {
+      const { result } = await restarted();
+      let reply: ((data: unknown) => void) | undefined;
+      apiMocks.getSessionMetadata.mockImplementationOnce(
+        () => new Promise((resolve) => (reply = resolve)),
+      );
+      let reconnect: void | Promise<void>;
+      act(() => {
+        reconnect = fileActivityOptions?.onReconnect?.();
+      });
+      // The resumed worker asks a question before the older answer arrives.
+      act(() => result.current.setProcessState("waiting-input"));
+      act(() => result.current.setPendingInputRequest(question as never));
+      await act(async () => {
+        reply?.({ session: {}, ownership: none });
+        await reconnect;
+      });
+      expect(result.current.status).toEqual(doubted);
+      expect(result.current.processState).toBe("waiting-input");
+      expect(result.current.pendingInputRequest).toEqual(question);
+      act(() => answer(resumed, nextInstant()));
+      expect(result.current.status).toEqual(resumed);
+    });
+
+    it("keeps the composer of a worker that a rejected `none` predates", async () => {
+      const { result } = await restarted();
+      const early = nextInstant();
+      // In one tick, so that no render lies between the event and the answer.
+      act(() => {
+        result.current.setStatus(resumed);
+        result.current.setProcessState("waiting-input");
+        result.current.setPendingInputRequest(question as never);
+        answer(none, early);
+      });
+      expect(result.current.status).toEqual(resumed);
+      expect(result.current.processState).toBe("waiting-input");
+      expect(result.current.pendingInputRequest).toEqual(question);
+    });
+  });
+
+  it("attaches a running session whose process spoke during the first load", () => {
+    const { result } = renderHook(() => useSession(PROJECT_ID, "sess-1"));
+    const running = { owner: "self", processId: "proc-1" } as const;
+    const askedAt = nextInstant();
+    act(() => {
+      void fileActivityOptions?.onProcessStateChange?.({
+        type: "process-state-changed",
+        sessionId: "sess-1",
+        projectId: PROJECT_ID,
+        activity: "in-turn",
+        timestamp: "2026-12-23T16:00:10.000Z",
+      });
+    });
+    act(() => {
+      sessionMessagesOptions?.onSessionRead?.({ ownership: running }, askedAt);
+      sessionMessagesOptions?.onLoadComplete?.({
+        session: {} as never,
+        status: running,
+      });
+    });
+    expect(result.current.status).toEqual(running);
+    expect(sessionStreamSessionId).toBe("sess-1");
   });
 
   it("doubts a broken stream whose read a failed reconnect read overtook", async () => {

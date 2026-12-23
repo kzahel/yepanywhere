@@ -14,3 +14,14 @@ export function noteReceived<T extends object>(value: T, at = Date.now()): T {
 export function receivedAt(value: object): number | undefined {
   return times.get(value);
 }
+
+let latest = 0;
+
+/**
+ * The time, later on every call, so that a read's start and a live event can
+ * be put in order even within one millisecond.
+ */
+export function nextInstant(): number {
+  latest = Math.max(Date.now(), latest + 1);
+  return latest;
+}

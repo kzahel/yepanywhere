@@ -1,6 +1,12 @@
-import { type Dispatch, type SetStateAction, useCallback, useRef } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
 import { ownershipAfterFailedRead } from "../lib/liveProviderChildren";
-import { noteReceived, receivedAt } from "../lib/receivedAt";
+import { nextInstant, noteReceived, receivedAt } from "../lib/receivedAt";
 import type { OnSessionRead } from "../lib/sessionDetail/reportedReads";
 import { mergeSessionMetadataRefresh } from "../lib/sessionDetail/sessionMetadataRefresh";
 import type { SessionMetadata, SessionStatus } from "../types";
@@ -8,48 +14,45 @@ import type { SessionMetadata, SessionStatus } from "../types";
 interface RuntimeSnapshotToken {
   projectId: string;
   sessionId: string;
-  generation: number;
-  lifecycleObservationRevision: number;
   askedAt: number;
 }
 
-/** Whether a read asked at `askedAt` can end a doubt about the process. */
-function settles(status: SessionStatus, askedAt: number): boolean {
-  return (
-    status.owner === "none" &&
-    status.unconfirmed === true &&
-    askedAt >= (receivedAt(status) ?? 0)
-  );
-}
-
 /**
- * Which reads may say who owns the session's process, against what arrived
- * live meanwhile.
+ * The session's ownership, and which reads may change it.
  *
- * A runtime snapshot publishes lifecycle fields only if no live observation
- * arrived after it started; overlapping snapshots are latest-started-wins.
- * While the ownership is unconfirmed, any read asked since then settles it.
+ * Ownership rests on the newest evidence: a live word counts from its arrival,
+ * a read from its start. A read that began before that evidence changes
+ * nothing, in whatever order the answers arrive. News of what a process does
+ * is evidence that there is one, so it outdates only a read that says `none`.
+ *
+ * A runtime snapshot carries that news itself: any newer word outdates it, and
+ * so does a later snapshot. Any other session read decides only while the
+ * session has no process as far as a read or an `unconfirmed` report can tell.
+ *
+ * The state is kept here as well as in React, so that two answers in one tick
+ * are judged by each other and not by the last render.
  */
 export function useRuntimeReads({
   projectId,
   sessionId,
-  status,
-  setStatus,
+  initialStatus,
   onNoProcess,
 }: {
   projectId: string;
   sessionId: string;
-  status: SessionStatus;
-  setStatus: Dispatch<SetStateAction<SessionStatus>>;
+  initialStatus: SessionStatus | undefined;
   /** Clears what only a running process has; must be stable. */
   onNoProcess: () => void;
 }) {
-  const revisionRef = useRef(0);
-  const generationRef = useRef(0);
+  const [status, setRenderedStatus] = useState<SessionStatus>(
+    initialStatus ?? { owner: "none" },
+  );
+  const statusRef = useRef(status);
+  const evidenceRef = useRef({ at: 0, isRead: false });
+  const lifecycleAtRef = useRef(0);
+  const latestSnapshotRef = useRef(0);
   const identityRef = useRef({ projectId, sessionId });
   identityRef.current = { projectId, sessionId };
-  const statusRef = useRef(status);
-  statusRef.current = status;
   // The stream broke, and nothing has said since what became of the process.
   const streamFailedRef = useRef(false);
   /** Set by the caller, whose session store is made with these callbacks. */
@@ -59,62 +62,108 @@ export function useRuntimeReads({
       ) => void)
     | null
   >(null);
-  const askedAtRef = useRef(new WeakMap<SessionStatus, number>());
+
+  const publish = useCallback((next: SessionStatus) => {
+    statusRef.current = next;
+    setRenderedStatus(next);
+  }, []);
+
+  /** A live word on ownership, or a patch of its fields. */
+  const setStatus = useCallback<Dispatch<SetStateAction<SessionStatus>>>(
+    (update) => {
+      if (typeof update === "function") {
+        publish(update(statusRef.current));
+        return;
+      }
+      evidenceRef.current = { at: nextInstant(), isRead: false };
+      publish(update);
+    },
+    [publish],
+  );
 
   const noteLifecycleObservation = useCallback(() => {
-    revisionRef.current += 1;
+    lifecycleAtRef.current = nextInstant();
     streamFailedRef.current = false;
   }, []);
 
+  /** For what this client did or saw of the process itself. */
+  const setObservedStatus = useCallback<typeof setStatus>(
+    (update) => {
+      noteLifecycleObservation();
+      setStatus(update);
+    },
+    [noteLifecycleObservation, setStatus],
+  );
+
+  /** Whether nothing newer than a read speaks against its answer. */
+  const isNews = useCallback(
+    (ownership: SessionStatus, askedAt: number): boolean =>
+      askedAt >= evidenceRef.current.at &&
+      (ownership.owner !== "none" || askedAt >= lifecycleAtRef.current),
+    [],
+  );
+
+  const publishRead = useCallback(
+    (ownership: SessionStatus, askedAt: number) => {
+      evidenceRef.current = { at: askedAt, isRead: true };
+      publish(ownership);
+      if (ownership.owner === "none") onNoProcess();
+    },
+    [publish, onNoProcess],
+  );
+
   const beginRuntimeSnapshot = useCallback((): RuntimeSnapshotToken => {
-    generationRef.current += 1;
-    return {
-      projectId,
-      sessionId,
-      generation: generationRef.current,
-      lifecycleObservationRevision: revisionRef.current,
-      askedAt: Date.now(),
-    };
+    const askedAt = nextInstant();
+    latestSnapshotRef.current = askedAt;
+    return { projectId, sessionId, askedAt };
   }, [projectId, sessionId]);
 
   const isRuntimeSnapshotCurrent = useCallback(
     (token: RuntimeSnapshotToken): boolean =>
       token.projectId === identityRef.current.projectId &&
       token.sessionId === identityRef.current.sessionId &&
-      token.generation === generationRef.current &&
-      token.lifecycleObservationRevision === revisionRef.current,
+      token.askedAt === latestSnapshotRef.current &&
+      token.askedAt >= lifecycleAtRef.current &&
+      token.askedAt >= evidenceRef.current.at,
     [],
   );
 
+  /** Any session read that is not a runtime snapshot. */
   const settleOwnership = useCallback<OnSessionRead>(
     ({ ownership, session }, askedAt) => {
       // Reads run through here first, so a throw would lose the whole reply.
       if (!ownership) return;
-      askedAtRef.current.set(ownership, askedAt);
+      noteReceived(ownership, askedAt);
       const { current } = identityRef;
       if (current.projectId !== projectId || current.sessionId !== sessionId)
         return;
-      if (!settles(statusRef.current, askedAt)) return;
+      const held = statusRef.current;
+      if (
+        !isNews(ownership, askedAt) ||
+        held.owner !== "none" ||
+        !(held.unconfirmed || evidenceRef.current.isRead)
+      )
+        return;
       updateSessionRef.current?.((prev) =>
         mergeSessionMetadataRefresh(prev, session ?? {}),
       );
-      noteReceived(ownership, askedAt);
-      setStatus((prev) => (settles(prev, askedAt) ? ownership : prev));
-      if (ownership.owner === "none") onNoProcess();
+      publishRead(ownership, askedAt);
     },
-    [projectId, sessionId, setStatus, onNoProcess],
+    [projectId, sessionId, isNews, publishRead],
   );
 
   /** The ownership after an initial load, whose reply `settleOwnership` had. */
-  const ownershipAfterLoad = useCallback(
-    (prev: SessionStatus, loaded: SessionStatus): SessionStatus => {
+  const settleLoad = useCallback(
+    (loaded: SessionStatus) => {
       // An owned status that navigation supplied changes only by live events:
       // the read can predate the process, and would disconnect its stream.
-      if (prev.owner === "self" && loaded.owner !== "self") return prev;
-      const askedAt = askedAtRef.current.get(loaded) ?? Infinity;
-      return askedAt < (receivedAt(prev) ?? 0) ? prev : loaded;
+      if (statusRef.current.owner === "self" && loaded.owner !== "self") return;
+      const askedAt = receivedAt(loaded) ?? nextInstant();
+      if (!isNews(loaded, askedAt)) return;
+      evidenceRef.current = { at: askedAt, isRead: true };
+      publish(loaded);
     },
-    [],
+    [isNews, publish],
   );
 
   const noteStreamFailed = useCallback(() => {
@@ -126,19 +175,23 @@ export function useRuntimeReads({
     (token: RuntimeSnapshotToken, error: unknown) => {
       if (!isRuntimeSnapshotCurrent(token) || !streamFailedRef.current) return;
       streamFailedRef.current = false;
-      setStatus((prev) => ownershipAfterFailedRead(prev, error));
-      onNoProcess();
+      if (statusRef.current.owner === "self")
+        publishRead(ownershipAfterFailedRead(error), token.askedAt);
     },
-    [isRuntimeSnapshotCurrent, setStatus, onNoProcess],
+    [isRuntimeSnapshotCurrent, publishRead],
   );
 
   return {
+    status,
+    setStatus,
+    setObservedStatus,
     updateSessionRef,
     noteLifecycleObservation,
     beginRuntimeSnapshot,
     isRuntimeSnapshotCurrent,
+    publishRead,
     settleOwnership,
-    ownershipAfterLoad,
+    settleLoad,
     noteStreamFailed,
     noteSnapshotFailed,
   };

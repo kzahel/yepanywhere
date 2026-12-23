@@ -10,7 +10,6 @@ import {
 import type { SessionStatus } from "../types";
 import { normalizedJsonEqual } from "./clientSummaryEquality";
 import { isReportedLiveness } from "./providerChildStatus";
-import { noteReceived } from "./receivedAt";
 
 export interface LiveProviderChildrenInput {
   children: ProviderChildSessionSummary[];
@@ -40,16 +39,10 @@ export function isMissingSession(error: unknown): boolean {
  * The ownership after asking about a process whose stream failed, and getting
  * an error. Any other than a missing session says nothing about the process.
  */
-export function ownershipAfterFailedRead(
-  previous: SessionStatus,
-  error: unknown,
-): SessionStatus {
-  if (previous.owner !== "self") return previous;
-  return noteReceived(
-    isMissingSession(error)
-      ? { owner: "none" }
-      : { owner: "none", unconfirmed: true },
-  );
+export function ownershipAfterFailedRead(error: unknown): SessionStatus {
+  return isMissingSession(error)
+    ? { owner: "none" }
+    : { owner: "none", unconfirmed: true };
 }
 
 export interface LiveProviderChildren {

@@ -81,7 +81,6 @@ import {
   useStreamingContent,
 } from "./useStreamingContent";
 import { getStreamingEnabled } from "./useStreamingEnabled";
-import { noteReceived } from "../lib/receivedAt";
 import {
   mergeSessionMetadataRefresh,
   shouldRefreshSessionMetadata,
@@ -506,10 +505,6 @@ export function useSession(
       });
     };
   }, [backgroundEffectsPaused, sessionId]);
-  // Use initial status if provided (from navigation state) to connect stream immediately
-  const [status, setStatus] = useState<SessionStatus>(
-    initialStatus ?? { owner: "none" },
-  );
   // If we have initial status, assume process is in-turn (just started)
   const [processState, setProcessState] = useState<ProcessState>(
     initialStatus ? "in-turn" : "idle",
@@ -521,29 +516,26 @@ export function useSession(
     setProcessState("idle");
     setPendingInputRequest(null);
   }, []);
+  // Navigation can supply the first status, which connects the stream at once.
   const {
+    status,
+    setStatus,
+    setObservedStatus,
     updateSessionRef,
     noteLifecycleObservation,
     beginRuntimeSnapshot,
     isRuntimeSnapshotCurrent,
+    publishRead,
     settleOwnership,
-    ownershipAfterLoad,
+    settleLoad,
     noteStreamFailed,
     noteSnapshotFailed,
   } = useRuntimeReads({
     projectId,
     sessionId,
-    status,
-    setStatus,
+    initialStatus,
     onNoProcess: handleNoProcess,
   });
-  const setObservedStatus = useCallback<typeof setStatus>(
-    (nextStatus) => {
-      noteLifecycleObservation();
-      setStatus(nextStatus);
-    },
-    [noteLifecycleObservation],
-  );
   const setObservedProcessState = useCallback<typeof setProcessState>(
     (nextProcessState) => {
       noteLifecycleObservation();
@@ -943,7 +935,6 @@ export function useSession(
         noteSnapshotFailed(snapshotToken, error);
         throw error;
       }
-      settleOwnership(data, snapshotToken.askedAt);
       if (
         options?.ignoreIfLiveSnapshotHandled &&
         hasHandledConnectedEventRef.current
@@ -959,13 +950,13 @@ export function useSession(
       reportProviderRuntimeStatus(sessionId, data.providerRuntimeStatus);
       setDeferredMessages(data.deferredMessages ?? []);
       const metadataProcessState = parseProcessState(data.processState);
-      setStatus(noteReceived(data.ownership, snapshotToken.askedAt));
       if (metadataProcessState) {
         setProcessState(metadataProcessState);
       }
-      if (data.ownership.owner === "none") {
-        handleNoProcess();
-      } else if (
+      if (!data.ownership) return;
+      publishRead(data.ownership, snapshotToken.askedAt);
+      if (data.ownership.owner === "none") return;
+      if (
         metadataProcessState === "waiting-input" &&
         data.pendingInputRequest
       ) {
@@ -979,14 +970,13 @@ export function useSession(
     },
     [
       beginRuntimeSnapshot,
-      handleNoProcess,
       isRuntimeSnapshotCurrent,
       noteSnapshotFailed,
       projectId,
+      publishRead,
       reportProviderRuntimeStatus,
       sessionId,
       setDeferredMessages,
-      settleOwnership,
       updateSessionRef,
     ],
   );
@@ -995,7 +985,7 @@ export function useSession(
   const handleLoadComplete = useCallback(
     (result: SessionLoadResult) => {
       setError(null);
-      setStatus((prev) => ownershipAfterLoad(prev, result.status));
+      settleLoad(result.status);
 
       // Sync permission mode from server if owned
       if (
@@ -1041,11 +1031,11 @@ export function useSession(
     [
       applyServerModeUpdate,
       hasOptimisticInitialStatus,
-      ownershipAfterLoad,
       projectId,
       reconcileSessionRuntime,
       sessionId,
       setDeferredMessages,
+      settleLoad,
     ],
   );
 
@@ -1252,7 +1242,7 @@ export function useSession(
         }
       }
     },
-    [sessionId, status.owner],
+    [sessionId, setStatus, status.owner],
   );
 
   // Throttle state for incremental fetching
@@ -1555,7 +1545,7 @@ export function useSession(
         );
       }
     },
-    [sessionId, updateSession, fetchSessionMetadata],
+    [sessionId, setStatus, updateSession, fetchSessionMetadata],
   );
 
   // Listen for session status changes via stream
@@ -1578,7 +1568,7 @@ export function useSession(
             ? event.ownership.permissionMode
             : null,
       });
-      setStatus(noteReceived(event.ownership));
+      setStatus(event.ownership);
 
       if (ownershipDropped) {
         setProcessState("idle");
@@ -1586,7 +1576,13 @@ export function useSession(
         throttledFetch();
       }
     },
-    [noteLifecycleObservation, sessionId, status.owner, throttledFetch],
+    [
+      noteLifecycleObservation,
+      sessionId,
+      setStatus,
+      status.owner,
+      throttledFetch,
+    ],
   );
 
   // Listen for process state changes via activity bus as a backup for session stream
@@ -1631,10 +1627,10 @@ export function useSession(
       ) {
         const snapshotToken = beginRuntimeSnapshot();
         void api.getSessionMetadata(projectId, sessionId).then((result) => {
-          settleOwnership(result, snapshotToken.askedAt);
           if (!isRuntimeSnapshotCurrent(snapshotToken)) {
             return;
           }
+          settleOwnership(result, snapshotToken.askedAt);
           reportProviderRuntimeStatus(sessionId, result.providerRuntimeStatus);
           setDeferredMessages(result.deferredMessages ?? []);
           if (result.pendingInputRequest) {
@@ -2128,7 +2124,7 @@ export function useSession(
         );
         flushPendingStreamMessage();
         setProcessState("idle");
-        setStatus(noteReceived(completeData.ownership ?? { owner: "none" }));
+        setStatus(completeData.ownership ?? { owner: "none" });
         setSessionLiveness(null);
         setPendingInputRequest(null);
         throttledFetch();
@@ -2373,6 +2369,7 @@ export function useSession(
       clearStreamingPlaceholders,
       setIsCompacting,
       setDeferredMessages,
+      setStatus,
       updateSession,
       fetchNewMessages,
       throttledFetch,
