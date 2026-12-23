@@ -810,6 +810,14 @@ describe("useSession completion reconciliation", () => {
           content: "child text",
         });
       }
+      // An older server does not mark the frame.
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "assistant",
+        id: "child-legacy",
+        parent_tool_use_id: "toolu-parent",
+        content: "child text",
+      });
       sessionStreamHandler?.({
         eventType: "message",
         type: "user",

@@ -32,6 +32,7 @@ import {
   ownedSessionShouldFetchDurableTranscript,
   PENDING_SEND_RECONCILE_MS,
 } from "../lib/deliveryState";
+import { isChildFrame } from "@yep-anywhere/shared/transcript/childFrame";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { pickNativeViewerFields } from "../lib/sessionViewerUrl";
 import { extractSessionIdFromFileEvent } from "../lib/sessionFile";
@@ -58,7 +59,7 @@ import {
   type SessionLoadResult,
   useSessionMessages,
 } from "./useSessionMessages";
-import { usePendingLaunchChildren } from "./usePendingLaunchChildren";
+import { useUnmatchedLaunchChildren } from "./useUnmatchedLaunchChildren";
 import { useSessionStream } from "./useSessionStream";
 import { stripQueuedTurnMarkers } from "../lib/queuedTurnMarkers";
 import {
@@ -1359,11 +1360,12 @@ export function useSession(
     [sessionId],
   );
 
-  usePendingLaunchChildren({
+  useUnmatchedLaunchChildren({
     projectId,
     sessionId,
     messages,
     providerChildren: session?.providerChildren,
+    childIdByCall: toolUseToAgent,
     ready: !loading && !options?.backgroundEffectsPaused,
     registerToolUseAgent,
   });
@@ -1811,15 +1813,13 @@ export function useSession(
 
         // A child's own frames belong to its page. Stop them before they touch
         // the parent's transcript, streaming row or pre-load buffer.
-        if (sdkMessage.isSubagent) {
+        if (isChildFrame(sdkMessage)) {
+          const { parentToolUseId, agentId } = sdkMessage;
           if (
-            typeof sdkMessage.parentToolUseId === "string" &&
-            typeof sdkMessage.agentId === "string"
+            typeof parentToolUseId === "string" &&
+            typeof agentId === "string"
           )
-            registerToolUseAgent(
-              sdkMessage.parentToolUseId,
-              sdkMessage.agentId,
-            );
+            registerToolUseAgent(parentToolUseId, agentId);
           if (msgType === "user") clearCompletedToolOutputPreviews(sdkMessage);
           return;
         }

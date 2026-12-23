@@ -90,6 +90,7 @@ export function defineTool<
     "renderInline",
     "displayNameForCall",
   ].filter((key) => typeof Reflect.get(callbacks, key) === "function");
+  if (callbacks.summarizesPendingCall) operations.push("pendingSummary");
   return Object.freeze({
     [checkedDefinition]: true as const,
     tool: callbacks.tool,
@@ -181,7 +182,12 @@ export function defineTool<
         getDisplayName: (status = record.status) =>
           (input.success
             ? safeSummary(() =>
-                callbacks.displayNameForCall?.(input.data, status),
+                callbacks.displayNameForCall?.(
+                  input.data,
+                  status,
+                  checked?.data,
+                  isError,
+                ),
               )
             : undefined) ?? name(status),
         getUseSummary: (context) =>
@@ -356,11 +362,15 @@ interface ToolCallbacks<TInput, TResult> {
    * Dynamic display-name override, consulted before displayName /
    * pendingDisplayName. Lets a renderer reflect call state only the input
    * carries — e.g. a backgrounded Bash run keeps reading "Running" after
-   * the tool call itself completed. Return undefined to fall through.
+   * the tool call itself completed. The result, once it has arrived, tells an
+   * answered call from one that did what it says. Return undefined to fall
+   * through.
    */
   displayNameForCall?: (
     input: TInput,
     status: "pending" | "complete" | "error" | "aborted" | "incomplete",
+    result?: TResult,
+    isError?: boolean,
   ) => string | undefined;
   /**
    * Whether a plain-text result only restates what the row already shows,
@@ -395,6 +405,8 @@ interface ToolCallbacks<TInput, TResult> {
     isError: boolean,
     context: ToolDisplayContext,
   ) => ReactNode;
+  /** Use the interactive summary, instead of expanding, before any result. */
+  summarizesPendingCall?: boolean;
   /**
    * Render a preview shown in the collapsed state (below the header).
    * Used to show a condensed view of input/output without expanding.

@@ -17,6 +17,7 @@ import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import { useCreatedSessionRecords } from "../lib/clientSummaryStore";
 import { providerChildSessionHref } from "../lib/providerChildSessions";
 import {
+  type LiveProviderChildren,
   type LiveProviderChildrenInput,
   newestProviderChildren,
   nextLiveProviderChildren,
@@ -225,15 +226,15 @@ function createdSubagent(
 }
 
 /** The session's native children under what its live process reports. */
-function useLiveProviderChildren(
+export function useLiveProviderChildren(
   input: LiveProviderChildrenInput,
-): ProviderChildSessionSummary[] {
+): LiveProviderChildren {
   const [state, setState] = useState(() =>
     nextLiveProviderChildren(undefined, input),
   );
   const next = nextLiveProviderChildren(state, input);
   if (next !== state) setState(next);
-  return next.shown;
+  return next;
 }
 
 /**
@@ -406,7 +407,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     select,
     normalizedJsonEqual,
   );
-  const nativeChildren = useLiveProviderChildren({
+  const { shown: nativeChildren } = useLiveProviderChildren({
     ...native,
     liveness: options.sessionLiveness,
     processId: options.processId,

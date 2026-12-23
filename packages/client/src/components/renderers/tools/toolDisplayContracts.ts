@@ -202,7 +202,9 @@ export const toolDisplayContracts = {
   followup_task: agentControl,
   wait_agent: agentControl,
   interrupt_agent: agentControl,
+  stop_agent: agentControl,
   close_agent: agentControl,
+  resume_agent: agentControl,
   list_agents: agentControl,
   Write: {
     input: WriteDisplayInputSchema,

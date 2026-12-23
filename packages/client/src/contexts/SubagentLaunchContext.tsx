@@ -1,79 +1,105 @@
-import type { ProviderChildEvidence } from "@yep-anywhere/shared/provider-child-status";
-import { withProviderChildStatuses } from "@yep-anywhere/shared/provider-child-status";
-import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
-import {
-  type ReactNode,
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import type {
+  AgentActivity,
+  ProviderChildSessionSummary,
+  SessionLivenessSnapshot,
+} from "@yep-anywhere/shared";
+import { type ReactNode, createContext, useContext, useMemo } from "react";
+import { useProviderChildStatuses } from "../hooks/useProviderChildStatuses";
+import { useLiveProviderChildren } from "../hooks/useSessionSubagents";
+import { currentRecord } from "../lib/liveProviderChildren";
+import { notifiedChildOutcomes } from "../lib/notifiedChildOutcomes";
+import { providerChildTurn } from "../lib/providerChildStatus";
+import { receivedAt } from "../lib/receivedAt";
 import {
   type LaunchedChild,
   type SubagentLaunches,
-  describeLaunchedChildren,
+  childrenWithSavedOutcomes,
   findLaunchedChild,
 } from "../lib/subagentLaunch";
+import type { Message } from "../types";
 
 const NO_LAUNCHES: SubagentLaunches = {
   children: [],
   childIdByCall: new Map(),
 };
 const NO_CHILDREN: ProviderChildSessionSummary[] = [];
-const MAX_TIMEOUT_MS = 2_147_483_647;
 
 const SubagentLaunchContext = createContext<SubagentLaunches>(NO_LAUNCHES);
 
 /**
- * Tells launch rows which child each call started and what it is doing. The
- * liveness record behind `evidence` is replaced every 500 ms while a reply
+ * Tells launch rows which child each call started and what it is doing, by the
+ * rule of every other surface. Liveness repeats every 500 ms while a reply
  * streams, so the value changes only when a row could show something else.
  */
 export function SubagentLaunchProvider({
   providerChildren = NO_CHILDREN,
-  childIdByCall,
-  evidence,
-  owned,
-  inTurn,
+  transcript: { messages, childIdByCall },
+  processId,
+  streamConnected,
+  processState,
+  sessionLiveness,
   children,
 }: {
   providerChildren?: ProviderChildSessionSummary[];
-  childIdByCall: ReadonlyMap<string, string>;
-  /** The provider record of the process that runs this session, if any. */
-  evidence?: ProviderChildEvidence;
-  /** Whether a live process owned by this server runs the session. */
-  owned: boolean;
-  inTurn: boolean;
+  transcript: {
+    /** Read for the outcomes that the parent was told. */
+    messages: readonly Message[];
+    /** Launch call to child id, from child frames and lookups. */
+    childIdByCall: ReadonlyMap<string, string>;
+  };
+  /** The process this server runs for the session; null without one. */
+  processId: string | null;
+  /** The session stream is open, so that process can report. */
+  streamConnected: boolean;
+  processState: AgentActivity | null | undefined;
+  sessionLiveness: SessionLivenessSnapshot | null | undefined;
   children: ReactNode;
 }) {
-  const [lastExpiry, setLastExpiry] = useState(0);
-  const { described, nextExpiry } = useMemo(() => {
-    const current = owned
-      ? withProviderChildStatuses(providerChildren, evidence)
-      : // Without its process a child cannot still be running.
-        providerChildren.map((child) =>
-          child.status === "running" ? { ...child, status: undefined } : child,
-        );
-    const result = describeLaunchedChildren(current, {
-      inTurn,
-      now: Math.max(lastExpiry, Date.now()),
-    });
-    return {
-      described: JSON.stringify(result.children),
-      nextExpiry: result.nextExpiry,
-    };
-  }, [providerChildren, evidence, owned, inTurn, lastExpiry]);
-
-  useEffect(() => {
-    if (nextExpiry === undefined || nextExpiry <= lastExpiry) return;
-    const timer = setTimeout(
-      () => setLastExpiry(Date.now()),
-      Math.min(Math.max(1, nextExpiry - Date.now()), MAX_TIMEOUT_MS),
-    );
-    return () => clearTimeout(timer);
-  }, [nextExpiry, lastExpiry]);
-
+  const live = useLiveProviderChildren({
+    children: providerChildren,
+    receivedAt: receivedAt(providerChildren) ?? 0,
+    liveness: sessionLiveness,
+    processId,
+  });
+  const { shown } = live;
+  const record = currentRecord(live);
+  const known = useMemo(
+    () =>
+      childrenWithSavedOutcomes(shown, record, notifiedChildOutcomes(messages)),
+    [shown, record, messages],
+  );
+  const statuses = useProviderChildStatuses(
+    known,
+    providerChildTurn(processState, sessionLiveness),
+  );
+  // The session read names the owner but not its turn. Until the stream does,
+  // a child that nobody reports on could be running or finished, and its row
+  // says only that it was launched.
+  const turnUnknown =
+    processId !== null &&
+    !streamConnected &&
+    !sessionLiveness &&
+    processState === "idle";
+  const described = JSON.stringify(
+    known.map(
+      ({
+        id,
+        title,
+        agentType,
+        toolUseId,
+        status,
+        settled,
+      }): LaunchedChild => ({
+        id,
+        title,
+        agentType,
+        toolUseId,
+        status:
+          turnUnknown && !status && !settled ? undefined : statuses.get(id),
+        reported: status ?? (settled && "settled"),
+      }),
+    ),
+  );
   const value = useMemo<SubagentLaunches>(
     () => ({
       children: JSON.parse(described) as LaunchedChild[],
@@ -88,9 +114,14 @@ export function SubagentLaunchProvider({
   );
 }
 
+/** The session's children, for a row that names several of them. */
+export function useSubagentLaunches(): SubagentLaunches {
+  return useContext(SubagentLaunchContext);
+}
+
 /** The child that a launch or follow-up call refers to, when it is known. */
 export function useLaunchedChild(
   launch: Parameters<typeof findLaunchedChild>[1],
 ): LaunchedChild | undefined {
-  return findLaunchedChild(useContext(SubagentLaunchContext), launch);
+  return findLaunchedChild(useSubagentLaunches(), launch);
 }

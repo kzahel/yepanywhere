@@ -12,10 +12,12 @@ import { classifyToolError } from "../../../lib/classifyToolError";
 import { providerChildSessionHref } from "../../../lib/providerChildSessions";
 import {
   type LaunchOutcome,
+  type LaunchStatus,
   agentPathName,
   launchStatus,
 } from "../../../lib/subagentLaunch";
-import { SubagentStatusBadge } from "../../SubagentStatusBadge";
+import { ProviderChildStatusBadge } from "../../ProviderChildStatus";
+import { ThinkingIndicator } from "../../ThinkingIndicator";
 import { Badge } from "../../ui/Badge";
 import { ButtonBase, buttonClassName } from "../../ui/Button";
 import { ContentBlockRenderer } from "../ContentBlockRenderer";
@@ -93,6 +95,33 @@ export function SubagentAnswer({
   );
 }
 
+/** The child's shared status badge, or the words for what only a call says. */
+function LaunchStatusBadge({ status }: { status: LaunchStatus }) {
+  const { t } = useI18n();
+  switch (status) {
+    case "launching":
+      return (
+        <ThinkingIndicator variant="pill" label={t("providerChildLaunching")} />
+      );
+    case "launched":
+      return <Badge size="small">{t("providerChildLaunched")}</Badge>;
+    case "timeout":
+      return (
+        <Badge size="small" tone="warning">
+          {t("providerChildTimedOut")}
+        </Badge>
+      );
+    case "unavailable":
+      return (
+        <Badge size="small" tone="warning">
+          {t("providerChildUnavailable")}
+        </Badge>
+      );
+    default:
+      return <ProviderChildStatusBadge status={status} showSettled />;
+  }
+}
+
 /**
  * One native subagent launch, for every provider. Name, type and status come
  * from the provider's record of the child as soon as there is one; until then,
@@ -112,11 +141,7 @@ export function SubagentLaunchRow({
   const { t } = useI18n();
   const basePath = useRemoteBasePath();
   const { projectId, sessionId } = useSessionMetadata();
-  const child = useLaunchedChild({
-    toolUseId,
-    childId: launch.childId,
-    taskName: agentPathName(launch.taskName),
-  });
+  const child = useLaunchedChild({ toolUseId, childId: launch.childId });
   const [expanded, setExpanded] = useRememberedDisclosureState(
     toolUseId ?? launch.childId ?? "",
     "subagent-answer",
@@ -161,14 +186,13 @@ export function SubagentLaunchRow({
           {launch.model && (
             <Badge size="small">{displayModelId(launch.model)}</Badge>
           )}
-          <SubagentStatusBadge
-            status={status}
-            label={
-              refusal?.classification === "user_rejection"
-                ? refusal.label
-                : undefined
-            }
-          />
+          {refusal?.classification === "user_rejection" ? (
+            <Badge size="small" tone="danger">
+              {refusal.label}
+            </Badge>
+          ) : (
+            <LaunchStatusBadge status={status} />
+          )}
           {stats.length > 0 && (
             <span className={styles.stats}>{stats.join(" · ")}</span>
           )}
@@ -202,6 +226,7 @@ export function SubagentLaunchRow({
               size: "small",
               className: styles.open,
             })}
+            aria-label={t("providerChildOpenNamed", { name })}
             to={providerChildSessionHref(
               basePath,
               projectId,
@@ -268,6 +293,6 @@ export function SubagentLaunchResult({ launch }: { launch: SubagentLaunch }) {
   return launch.answer?.length ? (
     <SubagentAnswer answer={launch.answer} />
   ) : (
-    <SubagentStatusBadge status={launch.outcome ?? "launched"} />
+    <LaunchStatusBadge status={launch.outcome ?? "launched"} />
   );
 }

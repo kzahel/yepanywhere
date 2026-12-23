@@ -69,7 +69,7 @@ export const spawnAgentRenderer = defineTool(toolDisplayContracts.spawn_agent, {
   getResultSummary(result, isError, input) {
     const launch = spawnLaunch(input, result, isError);
     const name = launchName(launch) ?? "Agent";
-    return `${name} · ${launch.outcome === "failed" ? "failed" : "launched"}`;
+    return launch.outcome === "failed" ? `${name} · failed` : name;
   },
 
   renderInline(input, result, isError, status, context) {

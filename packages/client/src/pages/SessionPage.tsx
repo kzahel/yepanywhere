@@ -3086,10 +3086,11 @@ function SessionPageContent({
               >
                 <SubagentLaunchProvider
                   providerChildren={session?.providerChildren}
-                  childIdByCall={toolUseToAgent}
-                  evidence={sessionLiveness?.providerRetention}
-                  owned={status.owner === "self"}
-                  inTurn={processState === "in-turn"}
+                  transcript={{ messages, childIdByCall: toolUseToAgent }}
+                  processId={currentOwnedProcessId ?? null}
+                  streamConnected={sessionUpdatesConnected}
+                  processState={processState}
+                  sessionLiveness={sessionLiveness}
                 >
                   <SessionRewindProvider value={sessionRewindContextValue}>
                     <SessionViewerProvider

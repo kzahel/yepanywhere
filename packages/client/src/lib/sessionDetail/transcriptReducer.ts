@@ -8,6 +8,10 @@ import {
 import { isUnconfirmedSelfSend } from "../deliveryState";
 import { reconcileCodexToolMessages } from "../codexToolReconciliation";
 import {
+  isChildFrame,
+  withoutChildFrames,
+} from "@yep-anywhere/shared/transcript/childFrame";
+import {
   collapseMessageSnapshots,
   getMessageId,
 } from "@yep-anywhere/shared/transcript/message";
@@ -653,12 +657,29 @@ function reduceSessionDetailStateUnchecked(
   }
 }
 
+/**
+ * The action without a child's frames, which belong to the child's own page.
+ * Every way into the transcript passes here: the stream, a load from live
+ * process history, catch-up and older pages.
+ */
+function ownTranscriptAction(
+  action: SessionDetailAction,
+): SessionDetailAction | undefined {
+  if ("message" in action)
+    return isChildFrame(action.message) ? undefined : action;
+  if (!("messages" in action)) return action;
+  const messages = withoutChildFrames(action.messages);
+  return messages === action.messages ? action : { ...action, messages };
+}
+
 /** A late REST/route snapshot cannot relock input after a newer startup event. */
 export function reduceSessionDetailState(
   state: SessionDetailState,
   action: SessionDetailAction,
 ): SessionDetailState {
-  const next = reduceSessionDetailStateUnchecked(state, action);
+  const own = ownTranscriptAction(action);
+  if (!own) return state;
+  const next = reduceSessionDetailStateUnchecked(state, own);
   if (
     !state.session ||
     !next.session ||

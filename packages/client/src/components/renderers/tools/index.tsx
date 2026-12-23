@@ -116,6 +116,9 @@ export const toolRegistry = {
       false
     );
   },
+  summarizesPendingCall(name: string) {
+    return getDefinition(name)?.operations.includes("pendingSummary") ?? false;
+  },
   hasCollapsedPreview(name: string) {
     return (
       getDefinition(name)?.operations.includes("renderCollapsedPreview") ??

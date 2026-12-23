@@ -1,7 +1,12 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
-import type { ProviderChildStatus } from "@yep-anywhere/shared/provider-child-status";
+import {
+  type ProviderChildEvidence,
+  type ProviderChildStatus,
+  withProviderChildStatuses,
+} from "@yep-anywhere/shared/provider-child-status";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
-import { providerChildActivityDeadline } from "./providerChildSessions";
+import type { NotifiedOutcome } from "./notifiedChildOutcomes";
+import type { ProviderChildDisplayStatus } from "./providerChildStatus";
 
 /** A native subagent as its parent's transcript shows it. */
 export interface LaunchedChild {
@@ -9,13 +14,10 @@ export interface LaunchedChild {
   title?: string;
   agentType?: string;
   toolUseId?: string;
-  status?: ProviderChildStatus;
-  settled?: true;
-  /**
-   * Set when nothing reports on it: whether its transcript changed within the
-   * last three minutes of its parent's turn.
-   */
-  inferred?: "active" | "quiet";
+  /** The status every surface shows; absent while nothing is known. */
+  status?: ProviderChildDisplayStatus;
+  /** What was said about it, where `status` can also be inferred. */
+  reported?: ProviderChildStatus | "settled";
 }
 
 export interface SubagentLaunches {
@@ -24,29 +26,38 @@ export interface SubagentLaunches {
   childIdByCall: ReadonlyMap<string, string>;
 }
 
+/** A child's last write can reach its file just after its reported end. */
+const TRAILING_WRITE_MS = 5_000;
+
 /**
- * What a session's launch rows may say about its children. Leaves out times,
- * so that ordinary child progress changes nothing here. `inTurn` allows the
- * activity inference for children that nothing reports on; `nextExpiry` is
- * when the first of those inferences ends.
+ * The live child summaries, plus what a launch row can know without them: the
+ * state of a child that only the live record names yet, and the outcome that a
+ * saved notification gave. A live report stands, and activity after a
+ * notification means that a new run began.
  */
-export function describeLaunchedChildren(
-  summaries: readonly ProviderChildSessionSummary[],
-  { inTurn, now }: { inTurn: boolean; now: number },
-): { children: LaunchedChild[]; nextExpiry: number | undefined } {
-  let nextExpiry: number | undefined;
-  const children = summaries.map((summary) => {
-    const { id, title, agentType, toolUseId, status, settled } = summary;
-    const child: LaunchedChild = { id, title, agentType, toolUseId };
-    if (status) return { ...child, status };
-    if (settled) return { ...child, settled };
-    const expiry = providerChildActivityDeadline(summary);
-    if (!inTurn || !(now < expiry))
-      return { ...child, inferred: "quiet" as const };
-    nextExpiry = Math.min(nextExpiry ?? expiry, expiry);
-    return { ...child, inferred: "active" as const };
-  });
-  return { children, nextExpiry };
+export function childrenWithSavedOutcomes(
+  children: ProviderChildSessionSummary[],
+  evidence: ProviderChildEvidence | undefined,
+  notified: ReadonlyMap<string, NotifiedOutcome>,
+): ProviderChildSessionSummary[] {
+  const listed = new Set(children.map(({ id }) => id));
+  const work = [
+    ...(evidence?.foregroundWaits ?? []),
+    ...(evidence?.backgroundWork ?? []),
+  ].filter(({ kind }) => kind === "subagent");
+  const named = [...(evidence?.subagents ?? []), ...work];
+  const unlisted = [...new Set(named.map(({ id }) => id))]
+    .filter((id) => !listed.has(id))
+    .map((id) => ({ id, parentSessionId: "", updatedAt: "" }));
+  return [...children, ...withProviderChildStatuses(unlisted, evidence)].map(
+    (child) => {
+      const outcome = child.status ? undefined : notified.get(child.id);
+      return !outcome ||
+        Date.parse(child.updatedAt) > outcome.atMs + TRAILING_WRITE_MS
+        ? child
+        : { ...child, status: outcome.status };
+    },
+  );
 }
 
 /** The part of a Codex agent path or target that the parent chose. */
@@ -55,35 +66,27 @@ export function agentPathName(path: string | undefined): string | undefined {
 }
 
 /**
- * The child a launch call started: the one whose summary names the call, else
- * the one the call or a live frame named. A Codex result gives only the task
- * name, so before the launch record is read the name decides, if it is unique.
+ * The child a launch call started, by identifiers only: the summary that names
+ * the call, else the id that the call's result or a child frame supplied. Two
+ * children can share a name, so a name never decides.
  */
 export function findLaunchedChild(
   { children, childIdByCall }: SubagentLaunches,
-  launch: { toolUseId?: string; childId?: string; taskName?: string },
+  { toolUseId, childId }: { toolUseId?: string; childId?: string },
 ): LaunchedChild | undefined {
-  const { toolUseId, taskName } = launch;
   const named =
     toolUseId && children.find((child) => child.toolUseId === toolUseId);
   if (named) return named;
-  const id =
-    launch.childId ?? (toolUseId ? childIdByCall.get(toolUseId) : undefined);
-  if (id) return children.find((child) => child.id === id) ?? { id };
-  if (!taskName) return undefined;
-  const candidates = children.filter(
-    (child) => !child.toolUseId && child.title === taskName,
-  );
-  return candidates.length === 1 ? candidates[0] : undefined;
+  const id = childId ?? (toolUseId ? childIdByCall.get(toolUseId) : undefined);
+  return id ? (children.find((child) => child.id === id) ?? { id }) : undefined;
 }
 
+/** What only the call can say, while nothing is known of its child. */
 export type LaunchStatus =
-  | ProviderChildStatus
-  | "timeout"
-  /** No longer running, without a reported outcome. */
-  | "finished"
-  /** Started; nothing else is known about the child yet. */
+  | ProviderChildDisplayStatus
+  | "launching"
   | "launched"
+  | "timeout"
   /** The call ended without a readable result. */
   | "unavailable";
 
@@ -91,20 +94,20 @@ export type LaunchStatus =
 export type LaunchOutcome = "completed" | "failed" | "timeout";
 
 /**
- * The provider's word on the child outranks the launch call's result, and only
- * positive evidence ends a launch: a background launch answers at once.
+ * A report on the child outranks the launch call's result, and only positive
+ * evidence ends a launch: a background launch answers at once.
  */
 export function launchStatus(
   call: { status: ToolCallItem["status"]; outcome?: LaunchOutcome },
   child: LaunchedChild | undefined,
 ): LaunchStatus {
-  if (child?.status) return child.status;
+  if (child?.reported && child.reported !== "settled") return child.reported;
   if (call.outcome) return call.outcome;
-  if (child?.settled) return "finished";
+  if (child?.reported) return "finished";
   if (call.status === "error") return "failed";
   if (call.status === "aborted") return "interrupted";
-  if (call.status === "pending" || child?.inferred === "active")
-    return "running";
-  if (child?.inferred) return "finished";
-  return call.status === "incomplete" ? "unavailable" : "launched";
+  if (call.status === "pending") return child ? "running" : "launching";
+  return (
+    child?.status ?? (call.status === "incomplete" ? "unavailable" : "launched")
+  );
 }

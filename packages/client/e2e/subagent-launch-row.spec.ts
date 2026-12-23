@@ -1,6 +1,8 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
 import type { Page } from "@playwright/test";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import { expect, test } from "./fixtures.js";
+import { liveness } from "./support/provider-child-fixtures.js";
 import {
   json,
   openSessionPage,
@@ -203,47 +205,23 @@ const codexMessages = [
 ];
 
 const codexChildren = [
-  // Found live, before the parent's own launch record was read again.
-  child("01a2a221-fac1-7701-ba68-7ad04efb7657", "probe_silent"),
+  child("01a2a221-fac1-7701-ba68-7ad04efb7657", "probe_silent", {
+    toolUseId: "call_silent",
+  }),
   child("01a2a221-e1b1-7531-8032-c63559412885", "probe_quick", {
     toolUseId: "call_quick",
   }),
 ];
 
-type SubagentState = {
-  id: string;
-  status: "running" | "completed" | "failed" | "interrupted" | "settled";
-};
-
 /** The provider record the session stream publishes on every change. */
 const reportSubagents = (
   harness: SessionPageHarness,
-  subagents: SubagentState[],
+  subagents: ProviderSubagentState[],
 ) =>
   harness.emit("status", {
     sessionId,
     state: "in-turn",
-    liveness: {
-      checkedAt: new Date().toISOString(),
-      derivedStatus: "verified-progressing",
-      activeWorkKind: "agent-turn",
-      state: "in-turn",
-      evidence: [],
-      lastProviderMessageAt: null,
-      lastRawProviderEventAt: null,
-      lastRawProviderEventSource: null,
-      lastStateChangeAt: at(0),
-      lastVerifiedProgressAt: null,
-      lastVerifiedIdleAt: null,
-      lastLivenessProbeAt: null,
-      lastLivenessProbeStatus: null,
-      lastLivenessProbeSource: null,
-      silenceMs: null,
-      longSilenceThresholdMs: 60_000,
-      queueDepth: 0,
-      deferredQueueDepth: 0,
-      providerRetention: { retained: false, reasons: [], subagents },
-    },
+    liveness: liveness("in-turn", { subagents }),
   });
 
 const SCENES = {
@@ -253,7 +231,7 @@ const SCENES = {
     subagents: [
       { id: "a33333333333333r3", status: "running" },
       { id: "a22222222222222b2", status: "completed" },
-    ] as SubagentState[],
+    ] as ProviderSubagentState[],
   },
   codex: {
     messages: codexMessages,
@@ -261,7 +239,7 @@ const SCENES = {
     subagents: [
       { id: "01a2a221-fac1-7701-ba68-7ad04efb7657", status: "running" },
       { id: "01a2a221-e1b1-7531-8032-c63559412885", status: "interrupted" },
-    ] as SubagentState[],
+    ] as ProviderSubagentState[],
   },
 };
 
@@ -317,7 +295,9 @@ test("opens a running child from its launch row and returns", async ({
 
   const running = launchRow(page, "Sleep silently for a while");
   await expect(running).toHaveAttribute("data-subagent-launch", "running");
-  await running.getByRole("link", { name: "Open" }).click();
+  await running
+    .getByRole("link", { name: "Open Sleep silently for a while" })
+    .click();
 
   await expect(page).toHaveURL(new RegExp(`${childPath}$`));
   await expect(
@@ -367,6 +347,15 @@ test("never puts Codex's encrypted message on the page", async ({
   await expect(refused.getByText(/must use only lowercase/)).toBeVisible();
   await expect(refused.getByRole("link")).toHaveCount(0);
   await expect(page.getByText("subagents · timed out")).toBeVisible();
+  // A call in progress is one line like the finished calls above it.
+  const interrupting = page
+    .locator("[data-tool-row]")
+    .filter({ hasText: "Interrupting" });
+  await expect(interrupting).toContainText("probe_quick");
+  await expect(interrupting.getByRole("button")).toHaveCount(0);
+  const labelLeft = async (text: string) =>
+    (await page.getByText(text, { exact: true }).boundingBox())!.x;
+  expect(await labelLeft("Interrupting")).toBe(await labelLeft("Waited for"));
   expect(await page.content()).not.toContain("gAAAA");
 });
 

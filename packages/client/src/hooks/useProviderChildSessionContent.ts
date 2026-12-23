@@ -29,6 +29,8 @@ function isLiveStatus(status: AgentSession["status"] | undefined): boolean {
  * state, a stream reconnect, or a newer child summary timestamp requests one
  * reload. Requests coalesce into at most one in-flight read plus one
  * follow-up, wait while the tab is hidden, and stop once the child settles.
+ * A settled child can get another turn: its summary then reports it running,
+ * or newer activity, which requests a read that resumes all of this.
  *
  * Two endings cause no event: records written after a child settled, and an
  * unreported child going quiet. Each gets one delayed read, which does not
@@ -42,6 +44,7 @@ export function useProviderChildSessionContent({
   sessionId,
   agentId,
   childUpdatedAt,
+  childRunning,
   notFoundMessage,
 }: {
   projectId: string;
@@ -49,6 +52,8 @@ export function useProviderChildSessionContent({
   agentId: string;
   /** The parent's summary timestamp for this child, when known. */
   childUpdatedAt?: string;
+  /** Whether that summary carries a live report that the child is running. */
+  childRunning: boolean;
   notFoundMessage: string;
 }): ProviderChildSessionContentState {
   const [state, setState] = useState<ProviderChildSessionContentState>({
@@ -171,12 +176,23 @@ export function useProviderChildSessionContent({
     };
   }, [agentId, refreshOnEvent, sessionId, watchForUpdates]);
 
-  const seenChildUpdatedAtRef = useRef(childUpdatedAt);
+  // The one signal that a settled page still follows. The first summary says
+  // nothing new about a transcript that was already read to its end.
+  const seenChildRef = useRef({ updatedAt: childUpdatedAt, childRunning });
   useEffect(() => {
-    if (seenChildUpdatedAtRef.current === childUpdatedAt) return;
-    seenChildUpdatedAtRef.current = childUpdatedAt;
-    if (watchForUpdates) refreshOnEvent();
-  }, [childUpdatedAt, refreshOnEvent, watchForUpdates]);
+    const seen = seenChildRef.current;
+    const resumed = childRunning && !seen.childRunning;
+    const newer =
+      childUpdatedAt !== undefined &&
+      (seen.updatedAt === undefined
+        ? watchForUpdates
+        : childUpdatedAt > seen.updatedAt);
+    seenChildRef.current = {
+      updatedAt: newer ? childUpdatedAt : (seen.updatedAt ?? childUpdatedAt),
+      childRunning,
+    };
+    if (resumed || newer) refreshOnEvent();
+  }, [childUpdatedAt, childRunning, refreshOnEvent, watchForUpdates]);
 
   return state;
 }

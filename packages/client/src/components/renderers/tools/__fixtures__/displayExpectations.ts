@@ -38,6 +38,9 @@ const ordinary = (
 /** A call whose one line says everything it has to say. */
 const control = (target: string): Operations =>
   ordinary(target, target, null, target);
+/** The same line once the result has added something to it. */
+const noted = (target: string, line: string): Operations =>
+  ordinary(target, line, null, line);
 export const displayExpectations = {
   Write: {
     file: ordinary(
@@ -213,11 +216,17 @@ export const displayExpectations = {
     standard: ordinary("contract_child", "Check the contract again"),
   },
   wait_agent: {
-    standard: ordinary("subagents", "timed out", null, "subagents · timed out"),
+    standard: noted("subagents", "subagents · timed out"),
   },
   interrupt_agent: { standard: control("contract_child") },
-  close_agent: { standard: control("contract_child") },
-  list_agents: { standard: control("subagents") },
+  stop_agent: { standard: control("contract_child") },
+  close_agent: {
+    standard: noted("contract_child", "contract_child · was completed"),
+  },
+  resume_agent: {
+    standard: noted("contract_child", "contract_child · starting"),
+  },
+  list_agents: { standard: noted("subagents", "subagents · 1 running") },
   Exec: { standard: ordinary("printf contract", "contract output") },
   BashOutput: {
     "plain-text": plain("Polling background shell"),

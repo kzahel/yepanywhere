@@ -1126,6 +1126,7 @@ function EditToolResult({
 export const editRenderer = defineTool(toolDisplayContracts.Edit, {
   tool: "Edit",
   displayName: "Edit",
+  summarizesPendingCall: true,
 
   // Codex's success text lists `kind: path` per file, which the header and
   // its tooltip already name.

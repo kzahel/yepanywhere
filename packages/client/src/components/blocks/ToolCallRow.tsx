@@ -77,7 +77,7 @@ import { getToolSummary } from "../tools/summaries";
 import { ButtonBase } from "../ui/Button";
 import { ToolHeaderCopyButton } from "./ToolHeaderCopyButton";
 import { HiddenContentBadge } from "../ui/HiddenContentBadge";
-import { Spinner } from "../ui/Spinner";
+import { PendingToolSpinner } from "./PendingToolSpinner";
 import type { WorkflowAnnotation } from "@yep-anywhere/shared/transcript/workflowTags";
 import { WorkflowOutput } from "../WorkflowOutput";
 import { ToolCommentaryBoundary } from "../ToolCommentaryBoundary";
@@ -651,7 +651,7 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
   const canRenderInteractiveSummary =
     status === "complete" ||
     (status === "error" && rendererToolName === "WriteStdin") ||
-    (status === "pending" && isEditTool);
+    (status === "pending" && toolRegistry.summarizesPendingCall(toolName));
   const mayHaveInteractiveSummary =
     canRenderInteractiveSummary && toolRegistry.hasInteractiveSummary(toolName);
   const deferredPreviewHeightPx = useMemo(
@@ -1218,8 +1218,8 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
         role={headerIsInteractive ? "button" : "presentation"}
         tabIndex={headerIsInteractive ? 0 : undefined}
       >
-        {status === "pending" && !showDotBtn && (
-          <Spinner size="small" label="Running" />
+        {!showDotBtn && (
+          <PendingToolSpinner toolName={toolName} status={status} />
         )}
         {status === "aborted" && (
           <span

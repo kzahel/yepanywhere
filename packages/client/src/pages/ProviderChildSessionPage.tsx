@@ -5,9 +5,9 @@ import styles from "./ProviderChildSessionPage.module.css";
 import { Link, useParams } from "react-router-dom";
 import { MessageList } from "../components/MessageList";
 import { ProviderBadge } from "../components/ProviderBadge";
+import { ProviderChildStatusBadge } from "../components/ProviderChildStatus";
 import { SessionParentBar } from "../components/SessionParentBar";
 import { SidebarLauncher } from "../components/SidebarLauncher";
-import { SubagentStatusBadge } from "../components/SubagentStatusBadge";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
 import { Spinner } from "../components/ui/Spinner";
@@ -20,8 +20,6 @@ import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { useSessionCollectionRecord } from "../lib/clientSummaryStore";
-import type { LaunchStatus } from "../lib/subagentLaunch";
-import type { AgentStatus } from "../types";
 
 function joinClasses(...values: Array<string | false | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -54,11 +52,6 @@ export function ProviderChildSessionPage() {
   );
 }
 
-function childPageStatus(status: AgentStatus): LaunchStatus | undefined {
-  // Before its transcript exists a child has nothing to report.
-  return status === "pending" ? "launched" : status;
-}
-
 function InvalidProviderChildUrl() {
   const { t } = useI18n();
   return (
@@ -89,6 +82,7 @@ function ProviderChildSessionView({
     sessionId,
     agentId,
     childUpdatedAt: childSummary?.updatedAt,
+    childRunning: childSummary?.status === "running",
     notFoundMessage: t("providerChildPageNotFound"),
   });
 
@@ -108,8 +102,9 @@ function ProviderChildSessionView({
       ? project.codeName
       : project?.name;
   const running = content?.status === "running";
-  // Only the read reports the child's own transcript, so it decides here.
-  const status = content && childPageStatus(content.status);
+  // The read reports the child's own transcript, so it decides here. Before
+  // that transcript exists a child has nothing to report.
+  const status = content?.status === "pending" ? undefined : content?.status;
 
   useDocumentTitle(project?.name, project?.codeName, title);
 
@@ -202,7 +197,7 @@ function ProviderChildSessionView({
           label={t("providerChildSubagentOf")}
           title={parentTitle}
         >
-          {status && <SubagentStatusBadge status={status} />}
+          {status && <ProviderChildStatusBadge status={status} showSettled />}
           <Badge size="small">{t("providerChildReadOnly")}</Badge>
         </SessionParentBar>
 

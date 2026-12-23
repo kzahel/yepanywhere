@@ -581,11 +581,38 @@ export const AgentControlDisplayInputSchema = z.object({
   id: optionalString,
   ids: z.array(string).optional(),
   targets: z.array(string).optional(),
+  path_prefix: optionalString,
   message: optionalString,
 });
+/** One child's state: a word, or how it ended with its last words. */
+const agentState = z
+  .union([
+    string,
+    z.object({ completed: string.nullable() }),
+    z.object({ errored: string }),
+  ])
+  .transform((value) =>
+    typeof value === "string"
+      ? value
+      : "completed" in value
+        ? "completed"
+        : "errored",
+  );
 const AgentControlReportSchema = z.object({
   message: optionalString,
   timed_out: z.boolean().optional(),
+  /** `interrupt_agent` and `close_agent`: the child's state before the call. */
+  previous_status: agentState.optional(),
+  /** `resume_agent`: its state now. V1 `wait_agent`: the ended ones by id. */
+  status: z
+    .union([
+      agentState.transform((state) => [state]),
+      z.record(string, agentState).transform((states) => Object.values(states)),
+    ])
+    .optional(),
+  agents: z.array(z.object({ agent_status: agentState })).optional(),
+  /** Set below: why Codex refused the call, which it does not mark failed. */
+  refusal: optionalString,
 });
 export const AgentControlDisplayResultSchema = z.union([
   AgentControlReportSchema,
@@ -594,9 +621,9 @@ export const AgentControlDisplayResultSchema = z.union([
       const report = AgentControlReportSchema.safeParse(JSON.parse(value));
       if (report.success) return report.data;
     } catch {
-      // A refusal is plain text.
+      // Success is JSON or nothing. Plain text is a refusal.
     }
-    return { message: value };
+    return { refusal: value.trim() || undefined };
   }),
 ]);
 const taskSnapshot = z.object({

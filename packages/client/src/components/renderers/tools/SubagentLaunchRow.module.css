@@ -1,7 +1,6 @@
 .row {
   margin: var(--space-1) 0;
   border-radius: var(--radius-md);
-  overflow: hidden;
 }
 
 .failed {

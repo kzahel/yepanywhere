@@ -108,7 +108,7 @@ function renderPage({
       </ToastProvider>
     </I18nProvider>
   );
-  render(
+  const page = () => (
     <Providers>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
@@ -124,9 +124,10 @@ function renderPage({
           </Route>
         </Routes>
       </MemoryRouter>
-    </Providers>,
+    </Providers>
   );
-  return navigation;
+  const view = render(page());
+  return { ...navigation, rerender: () => view.rerender(page()) };
 }
 
 function emitChildFileChange(path = "/native/sess-1/subagents/child-1.jsonl") {
@@ -392,6 +393,47 @@ describe("ProviderChildSessionPage", () => {
       await screen.findByText("Found three callers in the client"),
     ).toBeTruthy();
     expect(getAgentSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows a settled child again when it gets another turn", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    const { rerender } = renderPage();
+    expect(await screen.findByText("Completed")).toBeTruthy();
+    const summarize = (fields: Record<string, unknown>) => {
+      const [child] = parentRecord.current!.providerChildren as object[];
+      parentRecord.current = {
+        ...parentRecord.current,
+        providerChildren: [{ ...child, ...fields }],
+      };
+      rerender();
+    };
+    const reads = () => getAgentSession.mock.calls.length;
+    expect(reads()).toBe(1);
+
+    // A report on the run that already ended changes nothing.
+    summarize({ status: "completed" });
+    expect(reads()).toBe(1);
+
+    getAgentSession.mockResolvedValue(
+      childSession({ status: "running", messages: [] }),
+    );
+    summarize({ status: "running" });
+    expect(await screen.findByText("Running")).toBeTruthy();
+    expect(reads()).toBe(2);
+
+    // Ordinary watching is back until the new run ends.
+    getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
+    emitChildFileChange();
+    expect(await screen.findByText("Failed")).toBeTruthy();
+    expect(reads()).toBe(3);
+    emitChildFileChange();
+    expect(reads()).toBe(3);
+
+    // Without a live report, newer activity is what shows the next run.
+    summarize({ status: undefined, updatedAt: "2026-12-18T10:20:00Z" });
+    await waitFor(() => expect(reads()).toBe(4));
+    summarize({ updatedAt: "2026-12-18T10:20:00Z" });
+    expect(reads()).toBe(4);
   });
 
   it("rechecks a quiet running child once, not on a loop", async () => {

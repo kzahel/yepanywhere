@@ -232,8 +232,8 @@ advances the token that conditional collection reads compare.
 
 `providerChildDisplayStatus` in the client's `lib/providerChildStatus.ts` is
 the only place that turns those fields into a shown status. The composer rail,
-the sidebar outline and its count, session cards and Agents all use it, and no
-component decides for itself. Inbox rows carry no native children; their
+the sidebar outline and its count, session cards, Agents and transcript launch
+rows all use it, and no component decides for itself. Inbox rows carry no native children; their
 provider phase shows that work.
 
 | Reading | Shown |
@@ -260,7 +260,8 @@ shows without a session or process read. Only server-reported liveness is
 evidence; liveness the client infers from stream activity is not. Until the
 stream connects, the summary's own status stands, which keeps a reload from
 passing through another state. A session read names the owner but not its turn,
-so on a page load a child of unknown status has no row until the stream opens.
+so on a page load a child of unknown status has no row until the stream opens,
+and its transcript launch row says only **Launched**.
 Children with a reported status do not wait for it.
 
 The record belongs to one process and is the authority while that process runs.
@@ -376,24 +377,34 @@ acknowledgement state.
 calls mapped to them. The two tool renderers only translate a provider's record
 into its fields.
 
-The row joins its child by launch call id, else by the child id that the
-result, a live child frame or the agent-mapping route names. A Codex result
-names only the task, so until the launch record is read a child of that name
-stands for the call if exactly one unclaimed child has it.
+The row joins its child by identifiers only: the launch call id in the child's
+summary, else the child id that the result, a live child frame or the
+agent-mapping route names. Two children can share a name, so a name never joins
+them. A Codex result names only the task. Codex writes the call id next to the
+child's thread id when the child starts, which reaches the summary as
+`toolUseId`; until then the row has no Open, and a refused launch never gets
+one.
 
-Name and type come from the child summary, then from the call. The status is,
-in order:
+The client asks the mapping route once after a load if a launch is unmatched,
+and again only when a launch or an unclaimed child appears or an unmatched
+launch ends. An empty or failed answer waits for the next such change. OpenCode
+depends on this, since its summaries name no launch call.
 
-1. the child's reported status;
-2. the outcome in the call's own result, such as `completed` or a refusal;
-3. **Finished** for a child reported stopped without an outcome;
-4. **Running** while the call is pending, or while the three-minute inference
-   holds for a child nothing reports on; **Finished** once it no longer does;
-5. **Launched** when the call returned and no summary has arrived.
+Name and type come from the child summary, then from the call. The status is
+the one [every surface shows](#what-a-client-shows). A row that already joined
+a child follows it through later runs too, as the rail does. The row adds only
+what the call or the saved transcript can say:
 
-A background launch returns at once and says nothing about the outcome. A
-session without a live process owned by this server cannot show a child as
-running from a report.
+- An outcome in the call's own result, such as `completed` or a refusal,
+  replaces an unreported or **Finished** status.
+- So does the outcome in a `<task-notification>` that Claude saved in the
+  parent's transcript, unless the child was active again after it.
+- **Running** while the call is pending and its child is known; **Launching**
+  before that.
+- **Launched** once the call returned, while nothing is known of the child: a
+  background launch returns at once and says nothing about the outcome.
+
+A live report on a child id counts before that child has a summary.
 
 A refused launch reads failed, shows the provider's words and offers no Open.
 Codex does not flag such a call: any `spawn_agent` answer that is plain text,
@@ -404,14 +415,25 @@ page only. A row whose body was
 [trimmed](conversation-view.md) shows the launch name and no status until the
 body loads.
 
-Codex encrypts the `message` it sends to a child. The transcript projection
-drops such a field from agent calls, so no row, tooltip, search, copy or raw
-view contains it. `send_message`, `followup_task`, `wait_agent`,
-`interrupt_agent`, `close_agent` and `list_agents` are one line each: what was
-done, to which child, and the outcome when it is not the expected one.
+Codex encrypts the `message` of `spawn_agent`, `send_message` and
+`followup_task`. The transcript projection drops that argument when it is an
+encrypted token, so no row, tooltip, search, copy or expanded view presents it.
+Developer debug data and shared transcripts keep the raw record as before:
+there it is opaque provider ciphertext, not presented as a prompt.
+
+The calls to an existing child, from `send_message` to V1's `close_agent` and
+`resume_agent`, are one line each: what was done, to which child, and the
+outcome when it is not the expected one. The past tense needs a call that took
+effect. Codex refuses in plain text without flagging an error, and answers an
+interrupt of a child that had already ended with that child's status; both keep
+the plain verb ("Interrupt") beside the reason.
 
 Rows read children through `SubagentLaunchContext`. Its value changes only
 when a row could show something else, not on each liveness update.
+
+A child's own frames never enter the parent's transcript. `isChildFrame`
+decides, once for every way in: the stream, the live-history fallback after a
+reload, catch-up and older pages.
 
 The parent session header has no provider-child control and the session has
 no managed child window. The composer rail, sidebar outline, session-list
@@ -479,7 +501,9 @@ to a file naming that child, a process, session, phase or status update of the
 parent, a reconnect or refresh, or a newer summary timestamp for that child.
 Reloads coalesce to one in-flight read and one follow-up, wait while the tab is
 hidden, and keep the shown transcript on a failed refresh. Watching stops once
-the child settles.
+the child settles. A settled child can get another turn: when its summary turns
+to `running` or shows newer activity, the page reads once more and resumes
+watching if the child is live.
 
 Two single delayed reads cover what no event announces; neither repeats until
 an event asks for another read. The page rereads 3 s after it first sees a
@@ -697,14 +721,12 @@ lines after initial blank lines, retaining large legacy records with linear
 chunk processing and without reading the rest of a long child. Invalid or
 oversized optional sidecars leave that legacy fallback available. Retired readers return no fresh mappings.
 
-The client drops every child frame of a parent's stream before the parent's
-transcript, streaming row and pre-load buffer. A frame that names both its
-parent tool call and its child id records which child the call started.
-Reload leaves child rows out on the server. After a load, a pending launch that
-no summary names asks the agent-mapping route once for its child: OpenCode's
-summaries carry no launch call. Child content loads on the child page, through
-an endpoint that passes the canonical parent ID into the reader, which makes
-current-layout discovery parent-scoped.
+The client also drops child frames that a server sends, as
+[the launch row's section](#transcript-launch-row) describes. A frame that
+names both its parent tool call and its child id records which child the call
+started. Child content loads on the child page, through an endpoint that passes
+the canonical parent ID into the reader, which makes current-layout discovery
+parent-scoped.
 
 The Agents projection still comes from the process snapshot. Project and
 global session lists attach children for idle parents too. Indexed Claude,

@@ -2,6 +2,7 @@
  * Message parsing utilities for augmentation processing.
  * Extracts text deltas, message IDs, and other data from SDK messages.
  */
+import { isChildFrame } from "@yep-anywhere/shared/transcript/childFrame";
 
 /**
  * Extract text delta from stream_event messages.
@@ -123,13 +124,7 @@ export function markSubagent<
     };
   }
   // SDK 0.2.76+: agentId + isSidechain identifies subagent messages
-  if (message.agentId && message.isSidechain) {
-    return {
-      ...message,
-      isSubagent: true,
-    };
-  }
-  return message;
+  return isChildFrame(message) ? { ...message, isSubagent: true } : message;
 }
 
 /**

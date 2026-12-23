@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
-import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
+import type {
+  AgentActivity,
+  ProviderChildSessionSummary,
+  SessionLivenessSnapshot,
+} from "@yep-anywhere/shared";
 import type { ProviderChildEvidence } from "@yep-anywhere/shared/provider-child-status";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
@@ -29,14 +33,29 @@ import { RenderItemComponent } from "../RenderItemComponent";
 const NOW = Date.parse("2026-01-02T10:00:00.000Z");
 const ENCRYPTED = `gAAAAAB${"synthetic-ciphertext_".repeat(20)}`;
 const NO_CALLS = new Map<string, string>();
+const THREAD = "01a2a221-fac1-7701-ba68-7ad04efb7657";
+const OTHER_THREAD = "01a2a221-e1b1-7531-8032-c63559412885";
 
 interface ChildFacts {
   providerChildren?: ProviderChildSessionSummary[];
   childIdByCall?: ReadonlyMap<string, string>;
+  /** What the live process reports; absent before it first reports. */
   evidence?: ProviderChildEvidence;
   owned?: boolean;
-  inTurn?: boolean;
+  processState?: AgentActivity;
+  /** The session stream is open. */
+  connected?: boolean;
 }
+
+/** The server's snapshot of a session whose turn began a minute ago. */
+const reported = (evidence: ProviderChildEvidence): SessionLivenessSnapshot =>
+  ({
+    state: "in-turn",
+    evidence: ["state:in-turn"],
+    lastStateChangeAt: new Date(NOW - 60_000).toISOString(),
+    processAlive: true,
+    providerRetention: { retained: false, reasons: [], ...evidence },
+  }) as unknown as SessionLivenessSnapshot;
 
 const useCall = (id: string, name: string, input: object): Message => ({
   uuid: `use-${id}`,
@@ -85,7 +104,8 @@ function transcript(
     childIdByCall = NO_CALLS,
     evidence,
     owned = true,
-    inTurn = true,
+    processState = "in-turn",
+    connected = owned,
   }: ChildFacts = {},
 ) {
   return (
@@ -100,10 +120,11 @@ function transcript(
             <SchemaValidationProvider>
               <SubagentLaunchProvider
                 providerChildren={providerChildren}
-                childIdByCall={childIdByCall}
-                evidence={evidence}
-                owned={owned}
-                inTurn={inTurn}
+                transcript={{ messages, childIdByCall }}
+                processId={owned ? "process-1" : null}
+                streamConnected={connected}
+                processState={processState}
+                sessionLiveness={evidence && reported(evidence)}
               >
                 {compileTranscriptProjection(messages).map((item) => (
                   <RenderItemComponent
@@ -131,6 +152,7 @@ const row = () => {
     name: element.querySelector("[data-subagent-name]")?.textContent,
     text: element.textContent ?? "",
     open: element.querySelector("a")?.getAttribute("href") ?? null,
+    link: element.querySelector("a")?.getAttribute("aria-label") ?? null,
     disclosure: element.querySelector("button[aria-expanded]"),
     refusal: element.querySelector("[data-subagent-refusal]")?.textContent,
   };
@@ -172,7 +194,7 @@ describe("Claude launches", () => {
   it("follows a foreground launch from pending to its answer", () => {
     const view = render(transcript([foreground]));
     expect(row()).toMatchObject({
-      status: "running",
+      status: "launching",
       name: "Benchmark the parser",
       open: null,
       disclosure: null,
@@ -185,6 +207,7 @@ describe("Claude launches", () => {
     expect(row()).toMatchObject({
       status: "running",
       open: openPath("child-1"),
+      link: "Open Benchmark the parser",
     });
 
     view.rerender(transcript([foreground, completed], { providerChildren }));
@@ -284,14 +307,136 @@ describe("Claude launches", () => {
 
   it("does not call a child running once its process is gone", () => {
     const messages = [...background, structuredLaunch];
-    render(
+    const providerChildren = [
+      summary("child-2", { toolUseId: "toolu_2", status: "running" }),
+    ];
+    const view = render(
       transcript(messages, {
-        providerChildren: [
-          summary("child-2", { toolUseId: "toolu_2", status: "running" }),
-        ],
+        providerChildren,
         evidence: { subagents: [{ id: "child-2", status: "running" }] },
+      }),
+    );
+    expect(row().status).toBe("running");
+    view.rerender(
+      transcript(messages, {
+        providerChildren,
         owned: false,
-        inTurn: false,
+        processState: "idle",
+      }),
+    );
+    expect(row().status).toBe("finished");
+  });
+
+  it("reads a live report on a child that no summary lists yet", () => {
+    const messages = [...background, structuredLaunch];
+    const view = render(
+      transcript(messages, {
+        evidence: {
+          backgroundWork: [
+            {
+              id: "child-2",
+              kind: "subagent",
+              source: "claude:task_started",
+            } as never,
+          ],
+        },
+      }),
+    );
+    expect(row().status).toBe("running");
+    view.rerender(
+      transcript(messages, {
+        evidence: { subagents: [{ id: "child-2", status: "completed" }] },
+      }),
+    );
+    expect(row()).toMatchObject({
+      status: "completed",
+      open: openPath("child-2"),
+    });
+
+    // The record ends with its process.
+    view.rerender(transcript(messages, { owned: false, processState: "idle" }));
+    expect(row().status).toBe("launched");
+  });
+
+  it("recalls a past outcome from the notification Claude saved", () => {
+    const at = (offset: number) => new Date(NOW + offset).toISOString();
+    const notification = (status: string, offset: number): Message => ({
+      ...notified,
+      uuid: `notified-${offset}`,
+      timestamp: at(offset),
+      message: {
+        role: "user",
+        content: (notified.message!.content as string).replace(
+          "completed",
+          status,
+        ),
+      },
+    });
+    const shown = (
+      notifications: Message[],
+      child: Partial<ProviderChildSessionSummary> = {},
+      facts: ChildFacts = { owned: false, processState: "idle" },
+    ) => {
+      cleanup();
+      render(
+        transcript([...background, structuredLaunch, ...notifications], {
+          providerChildren: [
+            summary("child-2", {
+              toolUseId: "toolu_2",
+              updatedAt: at(100),
+              ...child,
+            }),
+          ],
+          ...facts,
+        }),
+      );
+      return row().status;
+    };
+    expect(shown([])).toBe("finished");
+    expect(shown([notification("completed", 0)])).toBe("completed");
+    expect(shown([notification("failed", 0)])).toBe("failed");
+    expect(shown([notification("killed", 0)])).toBe("interrupted");
+    // Each run ends with its own notification; the last one stands.
+    expect(
+      shown([notification("completed", -60_000), notification("failed", 0)]),
+    ).toBe("failed");
+    // Activity after the notification is a new run, whose end is unknown.
+    const later = { updatedAt: at(30_000) };
+    expect(shown([notification("completed", 0)], later)).toBe("finished");
+    // A live report always stands.
+    expect(
+      shown([notification("completed", 0)], later, {
+        evidence: { subagents: [{ id: "child-2", status: "running" }] },
+      }),
+    ).toBe("running");
+  });
+
+  it("waits for the parent's turn before it calls a child finished", () => {
+    const messages = [...background, structuredLaunch];
+    const providerChildren = [summary("child-2", { toolUseId: "toolu_2" })];
+    // As after a reload: the session read says who owns the process only.
+    const view = render(
+      transcript(messages, {
+        providerChildren,
+        processState: "idle",
+        connected: false,
+      }),
+    );
+    expect(row().status).toBe("launched");
+    view.rerender(transcript(messages, { providerChildren, evidence: {} }));
+    expect(row().status).toBe("running");
+  });
+
+  it("does not revive a child of an earlier turn", () => {
+    render(
+      transcript([...background, structuredLaunch], {
+        providerChildren: [
+          summary("child-2", {
+            toolUseId: "toolu_2",
+            updatedAt: new Date(NOW - 90_000).toISOString(),
+          }),
+        ],
+        evidence: {},
       }),
     );
     expect(row().status).toBe("finished");
@@ -340,6 +485,7 @@ describe("Claude launches", () => {
 
     const view = render(transcript([...messages]));
     expect(document.body.textContent).toContain(name);
+    expect(document.body.textContent).not.toMatch(/completed|launched/);
     // The row waits for its body instead of guessing an outcome.
     expect(document.querySelector("[data-subagent-launch]")).toBeNull();
 
@@ -361,7 +507,7 @@ describe("Codex launches", () => {
   it("names a launch by its task and never shows the encrypted message", () => {
     const messages = [spawn("call_1", "probe_quick")];
     const view = render(transcript(messages));
-    expect(row()).toMatchObject({ status: "running", name: "probe_quick" });
+    expect(row()).toMatchObject({ status: "launching", name: "probe_quick" });
 
     messages.push(accepted("call_1", "probe_quick"));
     view.rerender(transcript(messages));
@@ -371,13 +517,17 @@ describe("Codex launches", () => {
       open: null,
     });
 
-    // The first summary precedes the launch record that names the call.
-    view.rerender(
-      transcript(messages, {
-        providerChildren: [summary("thread-1", { title: "probe_quick" })],
-        evidence: { subagents: [{ id: "thread-1", status: "interrupted" }] },
-      }),
-    );
+    // The first summary precedes the launch record that names the call, and
+    // a name alone never joins them.
+    const facts = (toolUseId?: string): ChildFacts => ({
+      providerChildren: [
+        summary("thread-1", { title: "probe_quick", toolUseId }),
+      ],
+      evidence: { subagents: [{ id: "thread-1", status: "interrupted" }] },
+    });
+    view.rerender(transcript(messages, facts()));
+    expect(row()).toMatchObject({ status: "launched", open: null });
+    view.rerender(transcript(messages, facts("call_1")));
     expect(row()).toMatchObject({
       status: "interrupted",
       open: openPath("thread-1"),
@@ -385,16 +535,21 @@ describe("Codex launches", () => {
     expect(document.body.innerHTML).not.toContain("gAAAA");
   });
 
-  it("does not guess between two children of one name", () => {
+  it("keeps a refused launch apart from an earlier child of its name", () => {
     render(
-      transcript([spawn("call_1", "probe"), accepted("call_1", "probe")], {
-        providerChildren: [
-          summary("thread-1", { title: "probe", status: "completed" }),
-          summary("thread-2", { title: "probe", status: "failed" }),
+      transcript(
+        [
+          spawn("call_2", "review"),
+          answer("call_2", "agent path `/root/review` already exists"),
         ],
-      }),
+        {
+          providerChildren: [
+            summary("thread-1", { title: "review", status: "completed" }),
+          ],
+        },
+      ),
     );
-    expect(row()).toMatchObject({ status: "launched", open: null });
+    expect(row()).toMatchObject({ status: "failed", open: null });
   });
 
   it("reads a refused launch as failed although Codex does not flag it", () => {
@@ -432,6 +587,7 @@ describe("Codex launches", () => {
     expect(row().text).toContain("reviewer");
   });
 
+  // Result shapes of Codex 0.179: V2 first, then the older V1 tools.
   it.each([
     [
       "send_message",
@@ -457,33 +613,93 @@ describe("Codex launches", () => {
     ],
     [
       "wait_agent",
-      { timeout_ms: 60_000 },
-      '{"message":"Wait timed out.","timed_out":true}',
+      { timeout_ms: 10 },
+      '{"message":"Wait timed out.\\n\\nRequested timeout of 10ms was clamped to the minimum of 10000ms.","timed_out":true}',
       "Waited for",
       "subagents · timed out",
     ],
     [
+      "wait_agent",
+      { timeout_ms: 60_000 },
+      '{"message":"Wait interrupted by new input.","timed_out":false}',
+      "Waited for",
+      "subagents · interrupted by new input",
+    ],
+    [
       "interrupt_agent",
       { target: "probe_quick" },
-      "",
+      '{"previous_status":"running"}',
       "Interrupted",
       "probe_quick",
     ],
     [
+      "interrupt_agent",
+      { target: "probe_quick" },
+      '{"previous_status":{"completed":"All done."}}',
+      "Interrupt",
+      "probe_quick · already completed",
+    ],
+    ["stop_agent", { target: "probe_quick" }, "", "Stopped", "probe_quick"],
+    [
+      "list_agents",
+      { path_prefix: "/root/docs" },
+      '{"agents":[{"agent_name":"/root/docs/a","agent_status":"running"},{"agent_name":"/root/docs/b","agent_status":{"completed":null}},{"agent_name":"/root/docs/c","agent_status":{"errored":"quota"}}]}',
+      "Listed",
+      "subagents of /root/docs · 1 running, 1 completed, 1 failed",
+    ],
+    [
+      "wait_agent",
+      { targets: [THREAD, OTHER_THREAD], timeout_ms: 60_000 },
+      `{"status":{"${THREAD}":{"completed":"Done."},"${OTHER_THREAD}":{"errored":"quota"}},"timed_out":false}`,
+      "Waited for",
+      "Review the lexer, a subagent · 1 completed, 1 failed",
+    ],
+    [
+      "wait_agent",
+      { targets: [THREAD], timeout_ms: 60_000 },
+      '{"status":{},"timed_out":true}',
+      "Waited for",
+      "Review the lexer · timed out",
+    ],
+    [
+      "send_input",
+      { target: THREAD, message: "Continue" },
+      '{"submission_id":"s-1"}',
+      "Messaged",
+      "a subagent",
+    ],
+    [
       "close_agent",
-      { id: "01a2a221-fac1-7701-ba68-7ad04efb7657" },
-      "",
+      { target: THREAD },
+      '{"previous_status":"running"}',
       "Closed",
-      "Review the lexer",
+      "Review the lexer · was running",
+    ],
+    [
+      "close_agent",
+      { target: THREAD },
+      '{"previous_status":"not_found"}',
+      "Close",
+      "Review the lexer · not found",
+    ],
+    [
+      "resume_agent",
+      { id: THREAD },
+      '{"status":"pending_init"}',
+      "Resumed",
+      "Review the lexer · starting",
+    ],
+    [
+      "resume_agent",
+      { id: THREAD },
+      '{"status":"not_found"}',
+      "Resume",
+      "Review the lexer · not found",
     ],
   ])("labels %s in one readable line", (name, input, output, verb, target) => {
     const { container } = render(
       transcript([useCall("call_1", name, input), answer("call_1", output)], {
-        providerChildren: [
-          summary("01a2a221-fac1-7701-ba68-7ad04efb7657", {
-            title: "Review the lexer",
-          }),
-        ],
+        providerChildren: [summary(THREAD, { title: "Review the lexer" })],
       }),
     );
     expect(screen.getByText(verb)).toBeTruthy();
@@ -491,16 +707,40 @@ describe("Codex launches", () => {
     expect(container.innerHTML).not.toMatch(/gAAAA|timeout_ms|\{/);
   });
 
-  it("does not claim that a refused follow-up happened", () => {
+  it.each([
+    ["marked as an error", "interrupt_agent", "Interrupt", true],
+    // Codex answers a refusal like any result, in plain words.
+    ["in plain words", "interrupt_agent", "Interrupt", false],
+    ["in plain words", "send_message", "Message", false],
+    ["in plain words", "stop_agent", "Stop", false],
+  ])(
+    "does not claim that a call refused %s took effect",
+    (_, name, verb, isError) => {
+      const refusal = "agent with id probe_quick not found";
+      render(
+        transcript([
+          useCall("call_1", name, {
+            target: "probe_quick",
+            message: ENCRYPTED,
+          }),
+          answer("call_1", refusal, { isError }),
+        ]),
+      );
+      expect(screen.getByText(verb)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(
+        /Interrupted|Messaged|Stopped/,
+      );
+      expect(document.body.textContent).toContain(refusal);
+    },
+  );
+
+  it("shows a call in progress as one line with nothing to expand", () => {
     render(
-      transcript([
-        useCall("call_1", "interrupt_agent", { target: "probe_quick" }),
-        answer("call_1", "no such agent", { isError: true }),
-      ]),
+      transcript([useCall("call_1", "interrupt_agent", { target: "probe" })]),
     );
-    expect(screen.getByText("Interrupt")).toBeTruthy();
-    expect(screen.queryByText("Interrupted")).toBeNull();
-    expect(document.body.textContent).toContain("no such agent");
+    expect(screen.getByText("Interrupting")).toBeTruthy();
+    expect(screen.getByText("probe")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -632,10 +872,13 @@ it("tells rows nothing while a child only makes progress", () => {
           updatedAt: new Date(NOW + second * 1000).toISOString(),
         }),
       ]}
-      childIdByCall={NO_CALLS}
-      evidence={{ subagents: [{ id: "child-1", status: "running" }] }}
-      owned
-      inTurn
+      transcript={{ messages: [], childIdByCall: NO_CALLS }}
+      processId="process-1"
+      streamConnected
+      processState="in-turn"
+      sessionLiveness={reported({
+        subagents: [{ id: "child-1", status: "running" }],
+      })}
     >
       {reader}
     </SubagentLaunchProvider>

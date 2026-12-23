@@ -131,6 +131,66 @@ function comparableMessages(messages: readonly Message[]) {
   }));
 }
 
+describe("child frames", () => {
+  const own = (id: string): Message => ({
+    id,
+    type: "assistant",
+    content: [{ type: "text", text: id }],
+    parent_tool_use_id: null,
+    isSidechain: false,
+  });
+  // As the server's live-history fallback returns them after a reload.
+  const children: Message[] = [
+    { ...own("child-legacy"), parent_tool_use_id: "toolu_1" },
+    { ...own("child-sidechain"), agentId: "agent-1", isSidechain: true },
+    { ...own("child-marked"), isSubagent: true },
+  ];
+  const session = sessionMetadata();
+  const loaded = reduceSessionDetailState(createInitialSessionDetailState(), {
+    type: "loadPersistedTranscript",
+    session,
+    messages: [own("a"), ...children],
+  });
+  const ids = (state: typeof loaded) => state.messages.map(({ id }) => id);
+
+  it("stay out of the parent transcript on every way in", () => {
+    expect(ids(loaded)).toEqual(["a"]);
+    const messages = [...children, own("b")];
+    expect(
+      ids(
+        reduceSessionDetailState(loaded, {
+          type: "applyCatchupMessages",
+          messages,
+        }),
+      ),
+    ).toEqual(["a", "b"]);
+    expect(
+      ids(
+        reduceSessionDetailState(loaded, {
+          type: "prependOlderMessages",
+          messages,
+        }),
+      ),
+    ).toEqual(["b", "a"]);
+    expect(
+      ids(
+        reduceSessionDetailState(loaded, {
+          type: "replaceTailWindow",
+          session,
+          messages: [own("a"), ...messages],
+        }),
+      ),
+    ).toEqual(["a", "b"]);
+    for (const message of children)
+      expect(
+        reduceSessionDetailState(loaded, {
+          type: "applyStreamMessage",
+          message,
+        }),
+      ).toBe(loaded);
+  });
+});
+
 describe("transcriptReducer", () => {
   it("restores retained route snapshots without retagging message provenance", () => {
     const snapshot: SessionRouteSnapshot = {

@@ -492,6 +492,14 @@ export const displayFixtures = {
   interrupt_agent: {
     standard: {
       input: { target: "contract_child" },
+      result: '{"previous_status":"running"}',
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  stop_agent: {
+    standard: {
+      input: { target: "contract_child" },
       result: "",
       text: "contract_child",
       provenance: codex,
@@ -500,16 +508,25 @@ export const displayFixtures = {
   close_agent: {
     standard: {
       input: { target: "contract_child" },
-      result: "",
-      text: "contract_child",
+      result: '{"previous_status":{"completed":"Contract checked"}}',
+      text: "contract_child · was completed",
+      provenance: codex,
+    },
+  },
+  resume_agent: {
+    standard: {
+      input: { id: "contract_child" },
+      result: '{"status":"pending_init"}',
+      text: "contract_child · starting",
       provenance: codex,
     },
   },
   list_agents: {
     standard: {
       input: {},
-      result: "",
-      text: "subagents",
+      result:
+        '{"agents":[{"agent_name":"/root/contract_child","agent_status":"running"}]}',
+      text: "subagents · 1 running",
       provenance: codex,
     },
   },

@@ -108,6 +108,14 @@ export function nextLiveProviderChildren(
   };
 }
 
+/** The record that `shown` rests on, while its process runs. */
+export function currentRecord({
+  record,
+  recordProcessId,
+}: LiveProviderChildren): ProviderChildEvidence | undefined {
+  return recordProcessId === null ? undefined : record;
+}
+
 interface DatedProviderChildren {
   providerChildren?: ProviderChildSessionSummary[];
   providerChildrenObservedAt?: number;

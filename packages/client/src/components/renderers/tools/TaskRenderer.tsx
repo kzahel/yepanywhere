@@ -69,10 +69,6 @@ function TaskSchemaWarning({ result }: { result: TaskResult | undefined }) {
   ) : null;
 }
 
-function resultWord(status: TaskResult["status"]): string {
-  return status === "async_launched" ? "launched" : status;
-}
-
 export const taskRenderer = defineTool(toolDisplayContracts.Task, {
   tool: "Task",
 
@@ -88,10 +84,10 @@ export const taskRenderer = defineTool(toolDisplayContracts.Task, {
     return launchName(taskLaunch(input)) ?? "Agent";
   },
 
-  getResultSummary(result, isError, input) {
-    const name = launchName(taskLaunch(input));
-    const outcome = isError ? "failed" : resultWord(result.status);
-    return name ? `${name} · ${outcome}` : outcome;
+  // Shown while the row's body is absent, when no outcome is certain yet.
+  getResultSummary(_result, isError, input) {
+    const name = launchName(taskLaunch(input)) ?? "Agent";
+    return isError ? `${name} · failed` : name;
   },
 
   renderInline(input, result, isError, status, context) {
