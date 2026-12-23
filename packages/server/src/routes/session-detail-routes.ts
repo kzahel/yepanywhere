@@ -623,6 +623,7 @@ export function registerSessionDetailRoute(
           : undefined,
       ),
       sessionId,
+      publicShare ? undefined : process,
     );
     const turnSenders = {
       sessionId,

@@ -456,6 +456,15 @@ describe("Processes Routes", () => {
     const routes = createProcessesRoutes({
       supervisor: {
         getProcessInfoList: vi.fn(() => [process]),
+        getProcess: vi.fn(() => ({
+          state: { type: "in-turn" },
+          getProviderRetentionSnapshot: () => ({
+            retained: false,
+            reasons: [],
+            foregroundWaits: [{ id: "child-native-1", kind: "subagent" }],
+            subagents: [],
+          }),
+        })),
       } as unknown as Supervisor,
       scanner: {
         getProject: vi.fn(async () => project),
@@ -480,6 +489,7 @@ describe("Processes Routes", () => {
               id: "child-native-1",
               parentSessionId: "sess-1",
               title: "Review the restart guard",
+              status: "running",
             },
           ],
         },

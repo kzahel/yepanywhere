@@ -11,6 +11,7 @@ import {
 import type { ProviderRetentionSnapshot } from "../types.js";
 import { AntigravityRootActivity } from "./antigravity-root-activity.js";
 import type { AntigravityUpdate } from "./antigravity-runtime.js";
+import { SubagentStates } from "./subagent-states.js";
 
 const DEFAULT_PROVISIONAL_SUBAGENT_GRACE_MS = 30_000;
 
@@ -29,6 +30,7 @@ export class AntigravityBackground {
   >();
   private lastUpdatedAt?: Date;
   private root?: AntigravityRootActivity;
+  private readonly subagentStates = new SubagentStates();
 
   constructor(private readonly changed?: () => void) {}
 
@@ -164,6 +166,7 @@ export class AntigravityBackground {
         },
       ]) ?? [];
     if (!item) return false;
+    this.subagentStates.forget(childId);
     this.active.set(key, {
       item,
       detached: !inTurn,
@@ -175,6 +178,14 @@ export class AntigravityBackground {
     this.lastUpdatedAt = new Date(nowMs);
     if (options.notify !== false) this.changed?.();
     return true;
+  }
+
+  /**
+   * A complete walk of the native summaries found every running child, so a
+   * child that is not tracked is not running.
+   */
+  subagentsDiscovered(): boolean {
+    return this.subagentStates.markReporting();
   }
 
   hasActiveSubagents(): boolean {
@@ -262,6 +273,9 @@ export class AntigravityBackground {
             continue;
           this.root.expectReply(new Date(status.lastModifiedMs));
         }
+        // An idle child finished its run, but nothing says how it went.
+        if (status.killed)
+          this.subagentStates.set(work.subagentId, "interrupted");
         this.active.delete(key);
         changed = true;
       }
@@ -304,6 +318,7 @@ export class AntigravityBackground {
       backgroundTaskCount: backgroundWork.length,
       backgroundWork,
       foregroundWaits,
+      subagents: this.subagentStates.snapshot(),
       lastUpdatedAt: this.lastUpdatedAt,
     };
   }

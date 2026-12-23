@@ -426,6 +426,11 @@ export class AntigravitySubagentTracker {
           ? undefined
           : discovery.versionKey;
         this.activeChildrenCursorVersion = undefined;
+        if (
+          !versionChangedMidWalk &&
+          this.opts.background.subagentsDiscovered()
+        )
+          changedState = true;
       }
     }
     if (this.opts.background.hasActiveSubagents()) {

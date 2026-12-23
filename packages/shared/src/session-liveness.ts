@@ -1,3 +1,5 @@
+import type { ProviderSubagentState } from "./provider-child-status.js";
+
 export type SessionLivenessDerivedStatus =
   | "verified-progressing"
   | "recently-active-unverified"
@@ -69,6 +71,13 @@ export interface SessionProviderRetentionSnapshot {
   backgroundWork?: ProviderWorkItem[];
   /** Waits the active turn is blocked on: sleeps, foreground commands. */
   foregroundWaits?: ProviderWorkItem[];
+  /**
+   * Latest reported state of this process's subagents. Present, even when
+   * empty, once the provider is known to report subagent lifecycle: a direct
+   * child that neither this nor the work lists name is then not running.
+   * Read it through `providerChildStatus`.
+   */
+  subagents?: ProviderSubagentState[];
 }
 
 /**

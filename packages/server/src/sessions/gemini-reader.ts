@@ -13,6 +13,7 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
+  type AgentStatus,
   type GeminiAssistantMessage,
   type GeminiSessionMessage,
   type GeminiUserMessage,
@@ -249,7 +250,7 @@ export class GeminiSessionReader implements ISessionReader {
    */
   async getAgentSession(
     _agentId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{ messages: Message[]; status: AgentStatus } | null> {
     return null;
   }
 

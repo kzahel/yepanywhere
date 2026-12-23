@@ -11,6 +11,7 @@ import {
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
+import type { ProviderChildStatusProcess } from "../../src/sessions/provider-child-status.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Project } from "../../src/supervisor/types.js";
 import { nativeSessionRef, parseNativeSessionId } from "@yep-anywhere/shared";
@@ -169,9 +170,10 @@ describe("Codex provider child route contract", () => {
       sessionsDir,
       projectPath: PROJECT_PATH,
     });
+    let owner: ProviderChildStatusProcess | null = null;
     const routes = createSessionsRoutes({
       supervisor: {
-        getProcessForSession: vi.fn(() => null),
+        getProcessForSession: vi.fn(() => owner),
         wasEverOwned: vi.fn(() => false),
       } as unknown as SessionsDeps["supervisor"],
       scanner: {
@@ -222,6 +224,27 @@ describe("Codex provider child route contract", () => {
         }),
       ],
     });
+
+    // A follow-up runs before anything reaches the child's transcript.
+    const childStatus = async () =>
+      (
+        await (
+          await routes.request(
+            `/projects/${projectId}/sessions/${parentId}/agents/${childId}`,
+          )
+        ).json()
+      ).status;
+    owner = {
+      state: { type: "idle" },
+      getProviderRetentionSnapshot: () => ({
+        retained: false,
+        reasons: [],
+        subagents: [{ id: childId, status: "running", at: now }],
+      }),
+    };
+    expect(await childStatus()).toBe("running");
+    owner = { ...owner, state: { type: "terminated" } };
+    expect(await childStatus()).toBe("completed");
   });
 
   it("delivers detail, history and metadata while discovery is held, then serves durable child facts after reopen", async () => {

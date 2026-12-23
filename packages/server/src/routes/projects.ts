@@ -1095,6 +1095,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       providerResolutionDeps(deps),
       "accepted-or-cheap",
       providerCatalog,
+      deps.supervisor,
     );
 
     return c.json({ sessions: withChildren });

@@ -24,6 +24,7 @@ import {
   projectProviderChildren,
   resolveProviderChildSessions,
 } from "../sessions/provider-child-sessions.js";
+import { providerChildPageStatus } from "../sessions/provider-child-status.js";
 import { findSessionSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import {
   applyRecapOverlayToSummary,
@@ -172,6 +173,22 @@ export function registerSessionDetailSubresourceRoutes(
         return c.json({ error: "Agent session not found" }, 404);
       }
 
+      const status = providerChildPageStatus(
+        {
+          id: agentId,
+          spawnDepth: agentSession.spawnDepth,
+          transcriptStatus: agentSession.status,
+          messages: agentSession.messages,
+        },
+        {
+          process: deps.supervisor.getProcessForSession(
+            c.req.param("sessionId"),
+          ),
+          isExternal:
+            deps.externalTracker?.isExternal(c.req.param("sessionId")) ?? false,
+        },
+      );
+
       // Add server-rendered HTML to text blocks for markdown display. It holds
       // the links this reader may see, so it goes on a copy, not on the messages
       // a reader may keep and serve to the next one.
@@ -194,7 +211,7 @@ export function registerSessionDetailSubresourceRoutes(
         pathIndex?.release();
       }
 
-      return c.json({ ...agentSession, messages });
+      return c.json({ ...agentSession, messages, status });
     },
   );
 
@@ -377,6 +394,7 @@ export function registerSessionDetailSubresourceRoutes(
           : undefined,
       ),
       sessionId,
+      process,
     );
 
     const response = {

@@ -1149,7 +1149,6 @@ describe("SessionReader", () => {
 
       const result = await reader.getAgentSession("test123");
 
-      // Should have messages (system, user, assistant messages + result)
       expect(result.messages.length).toBeGreaterThan(0);
       expect(result.status).toBe("completed");
     });
@@ -1161,7 +1160,7 @@ describe("SessionReader", () => {
       expect(result.status).toBe("pending");
     });
 
-    it("infers completed status from result message", async () => {
+    it("infers completed status from the final assistant message", async () => {
       const fixtureContent = await readFile(
         join(fixturesDir, "agent-completed.jsonl"),
         "utf-8",
@@ -1176,7 +1175,7 @@ describe("SessionReader", () => {
       expect(result.status).toBe("completed");
     });
 
-    it("infers failed status from error result", async () => {
+    it("infers failed status from a final API error", async () => {
       const fixtureContent = await readFile(
         join(fixturesDir, "agent-failed.jsonl"),
         "utf-8",
@@ -1231,21 +1230,19 @@ describe("SessionReader", () => {
           type: "assistant",
           uuid: "c",
           parentUuid: "a",
-          message: { content: "Active branch" },
-        }),
-        JSON.stringify({
-          type: "result",
-          uuid: "d",
-          parentUuid: "c",
+          message: {
+            content: [{ type: "text", text: "Active branch" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(testDir, "agent-dag-test.jsonl"), jsonl);
 
       const result = await reader.getAgentSession("dag-test");
 
-      // Should only have a, c, d (not b - dead branch)
-      expect(result.messages).toHaveLength(3);
-      expect(result.messages.map((m) => m.uuid)).toEqual(["a", "c", "d"]);
+      // Should only have a, c (not b - dead branch)
+      expect(result.messages).toHaveLength(2);
+      expect(result.messages.map((m) => m.uuid)).toEqual(["a", "c"]);
       expect(result.status).toBe("completed");
     });
 
@@ -1329,12 +1326,8 @@ describe("SessionReader", () => {
           parentUuid: "edit-1-result",
           message: {
             content: [{ type: "text", text: "Applied both edits." }],
+            stop_reason: "end_turn",
           },
-        }),
-        JSON.stringify({
-          type: "result",
-          uuid: "agent-result",
-          parentUuid: "assistant-final",
         }),
       ].join("\n");
       await writeFile(join(testDir, "agent-render-branches.jsonl"), jsonl);
@@ -1348,7 +1341,6 @@ describe("SessionReader", () => {
         "edit-2-result",
         "edit-1-result",
         "assistant-final",
-        "agent-result",
       ]);
 
       const renderItems = compileTranscriptProjection(
@@ -1714,9 +1706,13 @@ describe("SessionReader", () => {
             message: { content: "Research task" },
           }),
           JSON.stringify({
-            type: "result",
+            type: "assistant",
             uuid: "msg-2",
             parentUuid: "msg-1",
+            message: {
+              content: [{ type: "text", text: "Done" }],
+              stop_reason: "end_turn",
+            },
           }),
         ].join("\n"),
       );
@@ -1747,9 +1743,13 @@ describe("SessionReader", () => {
           message: { content: [{ type: "text", text: "Found info" }] },
         }),
         JSON.stringify({
-          type: "result",
+          type: "assistant",
           uuid: "msg-3",
           parentUuid: "msg-2",
+          message: {
+            content: [{ type: "text", text: "Done" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(subagentsDir, "agent-sub1.jsonl"), agent);
@@ -1770,9 +1770,13 @@ describe("SessionReader", () => {
           message: { content: "Task" },
         }),
         JSON.stringify({
-          type: "result",
+          type: "assistant",
           uuid: "msg-2",
           parentUuid: "msg-1",
+          message: {
+            content: [{ type: "text", text: "Done" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(subagentsDir, "agent-typed1.jsonl"), agent);
@@ -1824,9 +1828,13 @@ describe("SessionReader", () => {
             message: { content: "Subagents version" },
           }),
           JSON.stringify({
-            type: "result",
+            type: "assistant",
             uuid: "sub-result",
             parentUuid: "sub-msg",
+            message: {
+              content: [{ type: "text", text: "Done" }],
+              stop_reason: "end_turn",
+            },
           }),
         ].join("\n"),
       );

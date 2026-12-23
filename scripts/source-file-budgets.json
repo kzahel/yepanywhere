@@ -112,13 +112,13 @@
       "maxLines": 1588
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3713
+      "maxLines": 3682
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2248
     },
     "packages/server/src/sessions/opencode-reader.ts": {
-      "maxLines": 1877
+      "maxLines": 1873
     },
     "packages/server/src/supervisor/Process.ts": {
       "maxLines": 6033

@@ -2,6 +2,7 @@
 
 // Re-export PermissionMode from shared
 export type { PermissionMode } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type {
   CodexAsyncUserInputQuestion,
   PermissionMode,
@@ -197,6 +198,8 @@ export interface ProviderRetentionSnapshot {
   /** Recorded independently of `retained`; Codex work never retains. */
   backgroundWork?: ProviderWorkItem[];
   foregroundWaits?: ProviderWorkItem[];
+  /** Subagent states; see `SessionProviderRetentionSnapshot.subagents`. */
+  subagents?: ProviderSubagentState[];
 }
 
 export interface ProviderCommandOutput {

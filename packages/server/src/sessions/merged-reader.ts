@@ -1,4 +1,5 @@
 import type {
+  AgentStatus,
   ProviderChildSessionSummary,
   NativeSessionRef,
   UrlProjectId,
@@ -273,7 +274,7 @@ export class MergedSessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{ messages: Message[]; status: AgentStatus } | null> {
     for (const reader of this.readers) {
       const session = await reader.getAgentSession(agentId, parentSessionId);
       if (session) return session;

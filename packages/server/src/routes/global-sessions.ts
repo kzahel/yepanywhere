@@ -991,6 +991,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           resolutionDeps,
           "accepted-or-cheap",
           providerCatalog,
+          deps.supervisor,
         )),
       );
     }

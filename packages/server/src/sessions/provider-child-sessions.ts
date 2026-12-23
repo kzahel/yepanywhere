@@ -15,6 +15,10 @@ import {
 } from "./provider-resolution.js";
 import type { ISessionReader } from "./types.js";
 import type { AgentMapping } from "./reader.js";
+import {
+  overlayProviderChildStatuses,
+  type ProviderChildStatusProcess,
+} from "./provider-child-status.js";
 
 /** Preserve fresh native anchors and supplement unavailable legacy metadata. */
 export function mergeProviderChildAgentMappings(
@@ -131,12 +135,22 @@ export async function resolveProviderChildSessions(
   return reader.listProviderChildSessions?.(nativeParentSessionId);
 }
 
-/** Child handles stay native beneath the canonical public parent /agents URL. */
+/**
+ * Child handles stay native beneath the canonical public parent /agents URL.
+ * `process` is the live process that owns the parent, when there is one.
+ */
 export function projectProviderChildren(
   children: ProviderChildSessionSummary[] | undefined,
   sessionId: string,
+  process: ProviderChildStatusProcess | null | undefined,
 ): ProviderChildSessionSummary[] | undefined {
-  return children?.map((child) => ({ ...child, parentSessionId: sessionId }));
+  return (
+    children &&
+    overlayProviderChildStatuses(
+      children.map((child) => ({ ...child, parentSessionId: sessionId })),
+      process,
+    )
+  );
 }
 
 export function readerForProviderChildren(
@@ -164,7 +178,14 @@ export async function attachProviderChildSessions<
   project: Project,
   deps: ProviderResolutionDeps,
   mode: ProviderChildLookupMode,
-  catalog?: ProviderProjectCatalog,
+  catalog: ProviderProjectCatalog | undefined,
+  processes:
+    | {
+        getProcessForSession(
+          sessionId: string,
+        ): ProviderChildStatusProcess | undefined;
+      }
+    | undefined,
 ): Promise<Array<T & { providerChildren?: ProviderChildSessionSummary[] }>> {
   if (sessions.length === 0) {
     return sessions;
@@ -242,6 +263,7 @@ export async function attachProviderChildSessions<
               : undefined,
           ),
           session.id,
+          processes?.getProcessForSession(session.id),
         );
         if (
           children?.length ||

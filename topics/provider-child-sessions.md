@@ -156,6 +156,82 @@ already-loaded calls against bounded `brain/<parentId>/.system_generated/logs/tr
 tails anchored to the physical native store and cross-checked with
 `conversation_summaries.db`.
 
+## Status contract
+
+`ProviderChildSessionSummary` carries a live status overlay with three
+readings:
+
+| Fields | Meaning |
+|---|---|
+| `status` | `running`, `completed`, `failed` or `interrupted`, as the provider reported it |
+| `settled: true`, no `status` | Known not to be running; how it ended is unknown |
+| neither | No evidence. Clients keep the three-minute activity inference |
+
+`providerChildStatus` in `@yep-anywhere/shared/provider-child-status` is the
+only derivation. The server applies it to every projection of children, and a
+client can apply it to a newer `providerRetention` from the session liveness
+stream; it replaces an earlier overlay. It joins on the native child id, which
+is the Claude `local_agent` task id, the Codex child thread id and the
+Antigravity conversation id. In order:
+
+1. A state in the record's [`subagents` list](provider-wait-and-background-work.md#subagent-states)
+   is the status. A reported end precedes removal of the work item.
+2. Otherwise a `subagent` item among the foreground waits or background work
+   means running.
+3. Otherwise a direct child is settled, if the record has a `subagents` list
+   and is not full. A nested child (`spawnDepth` above 1) gets no claim,
+   because only its own parent is sure to hear about it.
+
+The overlay needs a live process owned by this server. A terminated or dead
+process, an external session and an unowned session give no evidence; the last
+record of a dead process still lists work that died with it. After a server
+restart the reattached host worker supplies its own record. A worker from
+before this contract sends no `subagents` list, so its unlisted children stay
+unknown rather than settled.
+
+The overlay reads memory. It opens no transcript, starts no native acquisition
+and writes no SQL. It is not part of the stored relationship facts and a
+status change publishes no structural update.
+
+### Child page status
+
+`GET .../agents/:agentId` starts from the status its reader infers from the
+transcript. The live record then outranks it:
+
+- A child reported running is running, even over a finished transcript.
+- A child that is not running but whose transcript stops mid-turn takes the
+  reported outcome, or `interrupted` when none is known. The transcript's
+  status stands for 5 s after a reported end, because the final records can
+  reach the file after it; that write then triggers the settling read.
+- Without a live owner, an unfinished transcript reads as running only while
+  the session is externally active or its last record is under three minutes
+  old, and as `interrupted` after that.
+
+A Claude transcript has no closing record. Its last user or assistant row
+decides: a text row with `stop_reason: "end_turn"` completes it, an API error
+row fails it, and a tool call, tool result or thinking-only row leaves it
+unfinished. A Codex rollout takes the state of its own latest turn: an aborted
+turn is `interrupted`, and a recorded error is `failed`.
+
+### Inherited history in a forked Codex child
+
+A forked child's rollout begins with a copy of its parent's history, including
+the parent's own header and interrupted turn. The child page and its status
+exclude that prefix. The child header's `subagent_history_start_ordinal`, a
+position in the per-record `ordinal`, is the boundary. For rollouts without
+that field, a second header naming another thread proves the copy, and turn
+ids (UUIDv7) older than the child's own id mark the parent's turns; records
+between the last such turn and the child's first are kept. When neither proves
+a boundary, everything is shown.
+
+### Codex child names
+
+A Codex child is named by the last segment of its native `agent_path`, which is
+the task name the parent chose, then its nickname, then its role. Summaries and
+the child page use the same name. The name is part of the child's structural
+version, so a title stored under an older rule is replaced at the next
+observation.
+
 ## Presentation contract
 
 Every reader returns children most recently active first, through the one

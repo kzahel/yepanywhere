@@ -4,6 +4,7 @@ import {
   type ProviderWorkKind,
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionSnapshot, SDKMessage } from "../types.js";
+import { ClaudeChildLifecycle } from "./claude-child-lifecycle.js";
 
 type StopHookLike = {
   hook_event_name?: unknown;
@@ -150,11 +151,14 @@ export class ClaudeProviderRetentionTracker {
   private stopHookTasks = new Map<string, StopHookTask>();
   private sessionCrons: ProviderWorkItem[] = [];
   private readonly foregroundTaskIds = new Set<string>();
+  private readonly childLifecycle: ClaudeChildLifecycle;
 
   constructor(
     private readonly onChange?: () => void,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.childLifecycle = new ClaudeChildLifecycle(now);
+  }
 
   getSnapshot(): ProviderRetentionSnapshot {
     const reasons: string[] = [];
@@ -179,6 +183,7 @@ export class ClaudeProviderRetentionTracker {
       lastUpdatedAt: this.lastUpdatedAt,
       backgroundWork: this.backgroundWork(),
       foregroundWaits: this.foregroundWaits(),
+      subagents: this.childLifecycle.snapshot(),
     };
   }
 
@@ -278,6 +283,18 @@ export class ClaudeProviderRetentionTracker {
   }
 
   observeMessage(message: SDKMessage): void {
+    // First, so a work change publishes the child's new state with it.
+    if (!this.childLifecycle.observe(message)) {
+      this.observeWork(message);
+      return;
+    }
+    const previous = this.snapshotKey();
+    this.observeWork(message);
+    // Work changes publish themselves.
+    if (this.snapshotKey() === previous) this.onChange?.();
+  }
+
+  private observeWork(message: SDKMessage): void {
     if (message.type === "result") {
       // A foreground task cannot outlive the turn that blocked on it.
       if (this.foregroundTaskIds.size > 0) {

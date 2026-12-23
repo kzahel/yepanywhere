@@ -36,6 +36,7 @@ import { constants } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
+  type AgentStatus,
   type CodexSessionEntry,
   type NativeSessionRef,
   type CodexSessionMetaEntry,
@@ -47,6 +48,11 @@ import {
   parseNativeSessionId,
   truncateSessionTitle,
 } from "@yep-anywhere/shared";
+import {
+  codexChildName,
+  codexChildTranscriptStatus,
+  ownCodexChildEntries,
+} from "./codex-child-transcript.js";
 import type { SessionDiscoveryIndex } from "../indexes/SessionDiscoveryIndex.js";
 import { locateCodexThread } from "./codex-thread-locator.js";
 import {
@@ -1238,20 +1244,22 @@ export class CodexSessionReader implements ISessionReader {
     return mappings;
   }
 
-  async getAgentSession(
-    agentId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  async getAgentSession(agentId: string): Promise<{
+    messages: Message[];
+    status: AgentStatus;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null> {
     const sessionFile = await this.findSessionFile(agentId);
     if (!sessionFile) return null;
 
-    const { entries, transcriptSnapshotUpdatedAt } = await this.readEntries(
-      agentId,
-      sessionFile.filePath,
-      {
+    const { entries: rollout, transcriptSnapshotUpdatedAt } =
+      await this.readEntries(agentId, sessionFile.filePath, {
         purpose: "subagent",
         cache: true,
-      },
-    );
+      });
+    const entries = ownCodexChildEntries(rollout, sessionFile);
     if (entries.length === 0) return null;
 
     const metaEntry = entries.find((e) => e.type === "session_meta") as
@@ -1287,7 +1295,10 @@ export class CodexSessionReader implements ISessionReader {
         ...message,
         isSubagent: true,
       })),
-      status: inferCodexAgentStatus(entries),
+      status: codexChildTranscriptStatus(entries),
+      agentType: sessionFile.agentRole,
+      description: codexChildName(sessionFile),
+      spawnDepth: sessionFile.spawnDepth,
     };
   }
 
@@ -1494,6 +1505,7 @@ export class CodexSessionReader implements ISessionReader {
           session.cwd,
           session.parentThreadId,
           session.isSubagent,
+          session.agentPath,
           session.agentNickname,
           session.agentRole,
           session.spawnDepth,
@@ -1825,13 +1837,12 @@ export class CodexSessionReader implements ISessionReader {
     for (const child of entry.sessions.values()) {
       if (child.parentThreadId !== parentId) continue;
       const toolUseId = anchors?.get(child.id) ?? historical?.get(child.id);
+      const name = codexChildName(child);
       children.push({
         id: child.id,
         parentSessionId: parentId,
         ...(toolUseId ? { toolUseId } : {}),
-        ...(child.agentNickname
-          ? { title: truncateSessionTitle(child.agentNickname) }
-          : {}),
+        ...(name ? { title: truncateSessionTitle(name) } : {}),
         ...(child.agentRole
           ? { agentType: child.agentRole.slice(0, 256) }
           : {}),
@@ -3655,48 +3666,6 @@ function codexSessionSourceLabel(source: unknown): string | undefined {
   }
 
   return undefined;
-}
-
-function inferCodexAgentStatus(
-  entries: CodexSessionEntry[],
-): "pending" | "running" | "completed" | "failed" {
-  let sawTaskStarted = false;
-  let sawTaskComplete = false;
-  let sawTurnAborted = false;
-  let sawAssistantMessage = false;
-
-  for (const entry of entries) {
-    if (entry.type === "event_msg") {
-      if (entry.payload.type === "task_started") {
-        sawTaskStarted = true;
-        sawTaskComplete = false;
-      } else if (entry.payload.type === "task_complete") {
-        sawTaskComplete = true;
-      } else if (entry.payload.type === "turn_aborted") {
-        sawTurnAborted = true;
-      }
-      continue;
-    }
-
-    if (
-      entry.type === "response_item" &&
-      entry.payload.type === "message" &&
-      entry.payload.role === "assistant"
-    ) {
-      sawAssistantMessage = true;
-    }
-  }
-
-  if (sawTurnAborted) {
-    return "failed";
-  }
-  if (sawTaskStarted && !sawTaskComplete) {
-    return "running";
-  }
-  if (sawTaskComplete || sawAssistantMessage) {
-    return "completed";
-  }
-  return "pending";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

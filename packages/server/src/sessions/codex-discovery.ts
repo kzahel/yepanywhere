@@ -18,6 +18,13 @@ import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
 
 export const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
 
+/**
+ * Raise when `childDisplayMetadata` reads more of a child's header, so
+ * indexed headers are read again once: 3 added the agent path and the start
+ * of the child's own history.
+ */
+const CHILD_METADATA_VERSION = 3;
+
 export interface CodexRolloutDiscoveryMetadata {
   id: string;
   cwd: string;
@@ -26,9 +33,11 @@ export interface CodexRolloutDiscoveryMetadata {
   /** Verified immediate native parent; session_id can instead name the root. */
   parentThreadId?: string | null;
   childMetadataVersion?: number;
+  agentPath?: string;
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
+  historyStartOrdinal?: number;
 }
 
 export interface CodexDiscoveredSession {
@@ -42,9 +51,11 @@ export interface CodexDiscoveredSession {
   /** Verified immediate native parent; session_id can instead name the root. */
   parentThreadId?: string | null;
   childMetadataVersion?: number;
+  agentPath?: string;
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
+  historyStartOrdinal?: number;
 }
 
 export interface CodexRolloutDiscoveryStats {
@@ -264,9 +275,11 @@ export async function readCodexSessionFile(
       size: session.size,
       isSubagent: session.isSubagent,
       parentThreadId: session.parentThreadId ?? null,
+      agentPath: session.agentPath,
       agentNickname: session.agentNickname,
       agentRole: session.agentRole,
       spawnDepth: session.spawnDepth,
+      historyStartOrdinal: session.historyStartOrdinal,
     };
   } catch {
     return null;
@@ -376,9 +389,11 @@ function toDiscoveredSession(
     isSubagent: metadata.isSubagent,
     parentThreadId: metadata.parentThreadId ?? null,
     childMetadataVersion: metadata.childMetadataVersion,
+    agentPath: metadata.agentPath,
     agentNickname: metadata.agentNickname,
     agentRole: metadata.agentRole,
     spawnDepth: metadata.spawnDepth,
+    historyStartOrdinal: metadata.historyStartOrdinal,
   };
 }
 
@@ -411,7 +426,7 @@ function parseCodexSessionMeta(
         : new Date(stats.mtimeMs).toISOString(),
     isSubagent: isSubagentSessionMeta(meta),
     parentThreadId: nativeParentThreadId(meta),
-    childMetadataVersion: 2,
+    childMetadataVersion: CHILD_METADATA_VERSION,
     ...childDisplayMetadata(meta),
   };
 }
@@ -421,6 +436,7 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     typeof meta.source === "object"
       ? meta.source?.subagent?.thread_spawn
       : undefined;
+  const path = meta.agent_path ?? spawn?.agent_path;
   const nickname = meta.agent_nickname ?? spawn?.agent_nickname;
   const role =
     meta.agent_role ??
@@ -428,13 +444,20 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     spawn?.agent_role ??
     spawn?.agent_type;
   const depth = spawn?.depth;
+  const historyStart = meta.subagent_history_start_ordinal;
   return {
+    ...(typeof path === "string" ? { agentPath: path.slice(0, 1024) } : {}),
     ...(typeof nickname === "string"
       ? { agentNickname: nickname.slice(0, 256) }
       : {}),
     ...(typeof role === "string" ? { agentRole: role.slice(0, 256) } : {}),
     ...(typeof depth === "number" && Number.isSafeInteger(depth) && depth >= 0
       ? { spawnDepth: depth }
+      : {}),
+    ...(typeof historyStart === "number" &&
+    Number.isSafeInteger(historyStart) &&
+    historyStart >= 0
+      ? { historyStartOrdinal: historyStart }
       : {}),
   };
 }
@@ -530,7 +553,7 @@ function isCodexRolloutDiscoveryMetadata(
     typeof value.isSubagent === "boolean" &&
     // Older cached child headers lack this proof; refresh those headers once.
     (!value.isSubagent ||
-      (value.childMetadataVersion === 2 &&
+      (value.childMetadataVersion === CHILD_METADATA_VERSION &&
         (value.parentThreadId === null ||
           typeof value.parentThreadId === "string")))
   );

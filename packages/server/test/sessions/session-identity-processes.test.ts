@@ -461,6 +461,8 @@ it.each(["claude", "codex"] as const)(
                 },
               },
               "fresh",
+              undefined,
+              undefined,
             );
             expect(attached[0]?.providerChildren).toEqual([
               expect.objectContaining({

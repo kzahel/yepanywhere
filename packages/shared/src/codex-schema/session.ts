@@ -79,6 +79,8 @@ export const CodexSessionMetaPayloadSchema = z.object({
   agent_nickname: z.string().optional(),
   agent_role: z.string().optional(),
   agent_path: z.string().optional(),
+  /** First ordinal that is the subagent's own; earlier records are inherited. */
+  subagent_history_start_ordinal: z.number().int().nonnegative().optional(),
   multi_agent_version: z.string().optional(),
   model_provider: z.string().optional(), // e.g. "openai"
 });

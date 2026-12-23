@@ -1,4 +1,4 @@
-import type { MarkdownAugment } from "@yep-anywhere/shared";
+import type { AgentStatus, MarkdownAugment } from "@yep-anywhere/shared";
 import type { DeferredQueueMessage, PaginationInfo } from "../../api/client";
 import type { Message, SessionMetadata } from "../../types";
 import type {
@@ -9,7 +9,7 @@ import type { ActiveWindowStructuralKind } from "./activeWindowTrimPolicy";
 
 export interface AgentContent {
   messages: Message[];
-  status: "pending" | "running" | "completed" | "failed";
+  status: AgentStatus;
   contextUsage?: {
     inputTokens: number;
     percentage: number;

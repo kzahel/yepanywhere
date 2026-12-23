@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 
 import {
+  type AgentStatus,
   nativeSessionRef,
   parseNativeSessionId,
   type NativeSessionId,
@@ -114,7 +115,7 @@ export class AntigravitySessionReader implements ISessionReader {
   };
   private agentReads = new Map<
     string,
-    Promise<{ messages: Message[]; status: string } | null>
+    Promise<{ messages: Message[]; status: AgentStatus } | null>
   >();
   private closed = false;
 
@@ -863,7 +864,7 @@ export class AntigravitySessionReader implements ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
     spawnDepth?: number;
@@ -892,7 +893,7 @@ export class AntigravitySessionReader implements ISessionReader {
     parentSessionId: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
     spawnDepth?: number;
@@ -909,7 +910,7 @@ export class AntigravitySessionReader implements ISessionReader {
       this.authorizeDescendant(scope, parentSessionId, agentId);
     const status = (row: AntigravitySummaryRow) =>
       row.killed
-        ? "failed"
+        ? "interrupted"
         : isAntigravityChildRunning(row)
           ? "running"
           : "completed";

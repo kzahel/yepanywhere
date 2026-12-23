@@ -212,6 +212,7 @@ async function enrichProcessInfo(
       enriched.providerChildren = projectProviderChildren(
         providerChildren,
         process.sessionId,
+        deps.supervisor.getProcess(process.id),
       );
   } catch {
     // Retain public metadata even when the native source is unavailable.

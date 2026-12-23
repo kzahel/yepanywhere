@@ -22,11 +22,7 @@ import {
   truncateSessionTitle,
 } from "@yep-anywhere/shared";
 import { getProjectIdentityKey, encodeProjectId } from "../projects/paths.js";
-import type {
-  ContextUsage,
-  Message,
-  SessionSummary,
-} from "../supervisor/types.js";
+import type { ContextUsage, SessionSummary } from "../supervisor/types.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { normalizeSession } from "./normalization.js";
 import {
@@ -1583,7 +1579,7 @@ export class OpenCodeSessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): ReturnType<ISessionReader["getAgentSession"]> {
     if (parentSessionId) {
       const children = await this.listProviderChildSessions(parentSessionId);
       if (!children.some((child) => child.id === agentId)) return null;

@@ -24,7 +24,11 @@
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { getModelContextWindow, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  type AgentStatus,
+  getModelContextWindow,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import {
   type PiMessage,
   type PiSessionEntry,
@@ -952,7 +956,7 @@ export class PiSessionReader implements ISessionReader {
 
   async getAgentSession(
     _agentId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{ messages: Message[]; status: AgentStatus } | null> {
     return null;
   }
 

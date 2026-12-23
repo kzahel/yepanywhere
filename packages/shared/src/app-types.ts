@@ -3,6 +3,7 @@ import type {
   SessionCreationStatus,
 } from "./session-creation.js";
 import type { SessionInboxVisibility } from "./session-labels.js";
+import type { ProviderChildStatus } from "./provider-child-status.js";
 import type { NativeViewerFields } from "./session-identity.js";
 /**
  * App-specific types that extend SDK types with runtime/computed fields.
@@ -938,8 +939,17 @@ export interface SessionMetadataResponse {
 // Agent Session Types (for Task subagents)
 // =============================================================================
 
-/** Status of an agent session, inferred from its messages */
-export type AgentStatus = "pending" | "running" | "completed" | "failed";
+/**
+ * Status of an agent session: its provider's live record when a process owns
+ * the parent, else inferred from the transcript. `interrupted` means it ended
+ * without finishing.
+ */
+export type AgentStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted";
 
 /**
  * Agent session content returned by getAgentSession API.
@@ -969,6 +979,19 @@ export interface ProviderChildSessionSummary {
   /** Provider-reported nesting depth, when available. */
   spawnDepth?: number;
   updatedAt: string;
+  /**
+   * Live overlay from the owning process's provider record, never persisted.
+   * Absent when that record does not say: check `settled` before falling back
+   * to inferring activity from `updatedAt`.
+   */
+  status?: ProviderChildStatus;
+  /**
+   * Set only without `status`: the provider reports subagent lifecycle and
+   * this child is not running, but how it ended is unknown. When both are
+   * absent there is no evidence (an older server, an unowned session, or a
+   * provider that does not report this child's lifecycle).
+   */
+  settled?: true;
 }
 
 // =============================================================================

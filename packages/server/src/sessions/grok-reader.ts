@@ -17,7 +17,7 @@
 
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parseNativeSessionId } from "@yep-anywhere/shared";
+import { type AgentStatus, parseNativeSessionId } from "@yep-anywhere/shared";
 import type {
   NativeSessionId,
   ProviderChildSessionSummary,
@@ -763,7 +763,7 @@ export class GrokSessionReader implements ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
   } | null> {
@@ -1065,7 +1065,7 @@ function toGrokProviderChildSummary(
 function mapGrokSubagentStatus(
   status: string | undefined,
   messageCount: number,
-): string {
+): AgentStatus {
   if (status === "completed") return "completed";
   if (status === "failed" || status === "cancelled") return "failed";
   if (status === "running" || status === "pending") return "running";

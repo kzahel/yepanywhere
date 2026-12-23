@@ -109,6 +109,35 @@ came from, plus `command`, `startedAt`, `until`, `schedule`, `recurring` or
   `nohup … &` launch, daemons a command forks) never appear, and YA must not
   present the list as a complete process inventory.
 
+### Subagent states
+
+`providerRetention.subagents` lists the latest state of the subagents a process
+launched: the native child id, `running`, `completed`, `failed` or
+`interrupted`, and when YA observed it. It supplements the work lists, which
+drop a child as soon as it ends.
+
+Presence is a claim: a record with this list, even an empty one, reports every
+direct child that is running, in the list or as a `subagent` work item. A
+provider therefore omits it until that is true.
+[Provider child sessions](provider-child-sessions.md#status-contract) derives
+child status from it. The list holds 32 entries, ended children leaving first;
+a full list claims nothing about a child it does not name.
+
+- **Claude** publishes it from the session's `init` on CLI 2.1.296 or later, or
+  from the first recorded subagent outcome. Outcomes come from `task_updated`
+  and `task_notification` for `local_agent` tasks; `killed` and `stopped` are
+  `interrupted`. A new run clears the previous outcome, and a late frame from
+  an older `run_id` is ignored. Running children stay on the work lists.
+- **Codex** publishes it from the root thread's first turn on this app-server.
+  A child's own `turn/started` and `turn/completed` frames are the authority.
+  The parent's `subAgentActivity` items cover only children whose turns are
+  not on the connection: a failed child emits no activity, and a finished
+  child given more work emits no second `started`. Replacing the app-server
+  drops running children and keeps outcomes.
+- **Antigravity** publishes it after one complete walk of
+  `conversation_summaries.db`. A killed child is `interrupted`. An idle child
+  has finished, but the summaries do not say how it went, so it has no entry.
+
 ## Contracts
 
 - Recording work and retaining a session are separate. Claude background

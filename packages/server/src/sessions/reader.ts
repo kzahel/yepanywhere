@@ -49,6 +49,7 @@ import {
 import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
+import { claudeChildTranscriptStatus } from "./claude-child-status.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import {
   lastAgentExcerptFromState,
@@ -563,8 +564,7 @@ export class ClaudeSessionReader implements ISessionReader {
         this.convertMessage(raw, index, orphanedToolUses),
       );
 
-      // Infer status from messages
-      const status = this.inferAgentStatus(messages);
+      const status = claudeChildTranscriptStatus(entries);
 
       // Read agent metadata (agentType from meta.json, SDK 0.2.76+)
       const meta = await this.readAgentMeta(filePath);
@@ -737,39 +737,6 @@ export class ClaudeSessionReader implements ISessionReader {
         return () => this.retirementListeners.delete(listener);
       },
     });
-  }
-
-  /**
-   * Infer agent status from its messages.
-   *
-   * Status inference:
-   * - pending: no messages
-   * - failed: last message has is_error or error type
-   * - completed: has a 'result' type message
-   * - running: has messages but no result (still in progress or interrupted)
-   */
-  private inferAgentStatus(messages: Message[]): AgentStatus {
-    if (messages.length === 0) {
-      return "pending";
-    }
-
-    // Look for result message
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const msg = messages[i];
-      if (!msg) continue;
-
-      // Check for result type message (SDK's final message)
-      if (msg.type === "result") {
-        // Check for error in result
-        if ("is_error" in msg && msg.is_error === true) {
-          return "failed";
-        }
-        return "completed";
-      }
-    }
-
-    // No result message - still running or interrupted
-    return "running";
   }
 
   /**

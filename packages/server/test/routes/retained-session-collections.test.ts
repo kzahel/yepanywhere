@@ -60,6 +60,7 @@ import {
   catalogFileVersion,
   catalogProjectIdentity,
 } from "../../src/sessions/catalog-adapters/row.js";
+import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
   readClaudeCatalogHead,
@@ -1459,6 +1460,21 @@ it("joins durable scoped children into retained global rows after SQL reopen whi
       sessionMetadataService: metadata,
       providerChildRelationships: index,
       eventBus: bus,
+      supervisor: {
+        getAllProcesses: () => [],
+        getProcessForSession: (sessionId: string) =>
+          sessionId === "public-a"
+            ? {
+                state: { type: "in-turn" },
+                getPendingInputRequest: () => null,
+                getProviderRetentionSnapshot: () => ({
+                  retained: false,
+                  reasons: [],
+                  foregroundWaits: [{ id: "same-child", kind: "subagent" }],
+                }),
+              }
+            : undefined,
+      } as unknown as Supervisor,
     });
     const read = async (): Promise<GlobalSessionsResponse> =>
       (await routes.request("/?summaryMode=retained&knownGeneration=1")).json();
@@ -1467,11 +1483,23 @@ it("joins durable scoped children into retained global rows after SQL reopen whi
       first.sessions.map((r) => [r.id, r]),
     );
     expect(byId.get("public-a")?.providerChildren).toMatchObject([
-      { id: "same-child", parentSessionId: "public-a", title: "A child" },
+      {
+        id: "same-child",
+        parentSessionId: "public-a",
+        title: "A child",
+        status: "running",
+      },
     ]);
     expect(byId.get("public-b")?.providerChildren).toMatchObject([
       { id: "same-child", parentSessionId: "public-b", title: "B child" },
     ]);
+    // The status is overlaid on the one parent that is running, never stored.
+    expect(byId.get("public-b")?.providerChildren?.[0]).not.toHaveProperty(
+      "status",
+    );
+    expect(
+      index.accepted(parents[0]!.native, "public-a")?.[0],
+    ).not.toHaveProperty("status");
     expect(byId.get(managed.sessionId)?.providerChildren).toMatchObject([
       {
         id: "same-child",

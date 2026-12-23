@@ -1415,7 +1415,7 @@ describe("Sessions API", () => {
       expect(json.status).toBe("failed");
     });
 
-    it("infers status correctly for running agent", async () => {
+    it("reads an unowned unfinished agent as running only while it is fresh", async () => {
       const { app } = createApp({ provider: mockSdk, projectsDir: testDir });
 
       const projectPath = "/home/user/myproject";
@@ -1426,18 +1426,27 @@ describe("Sessions API", () => {
         join(fixturesDir, "agent-running.jsonl"),
         "utf-8",
       );
-      await writeFile(
-        join(sessionDir, "agent-running-agent.jsonl"),
-        fixtureContent,
-      );
+      const status = async (transcript: string) => {
+        await writeFile(
+          join(sessionDir, "agent-running-agent.jsonl"),
+          transcript,
+        );
+        const res = await app.request(
+          `/api/projects/${projectId}/sessions/sess-existing/agents/running-agent`,
+        );
+        expect(res.status).toBe(200);
+        return (await res.json()).status;
+      };
 
-      const res = await app.request(
-        `/api/projects/${projectId}/sessions/sess-existing/agents/running-agent`,
-      );
-
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.status).toBe("running");
+      expect(await status(fixtureContent)).toBe("interrupted");
+      expect(
+        await status(
+          fixtureContent.replaceAll(
+            /"timestamp":"[^"]*"/g,
+            `"timestamp":"${new Date().toISOString()}"`,
+          ),
+        ),
+      ).toBe("running");
     });
   });
 

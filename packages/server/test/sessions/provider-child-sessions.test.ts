@@ -99,9 +99,24 @@ describe("attachProviderChildSessions", () => {
       project,
       { readerFactory: () => reader },
       "accepted-or-cheap",
+      undefined,
+      {
+        getProcessForSession: () => ({
+          state: { type: "in-turn" },
+          getProviderRetentionSnapshot: () => ({
+            retained: false,
+            reasons: [],
+            subagents: [
+              { id: "child-1", status: "running", at: child.updatedAt },
+            ],
+          }),
+        }),
+      },
     );
 
-    expect(attached[0]?.providerChildren).toEqual([child]);
+    expect(attached[0]?.providerChildren).toEqual([
+      { ...child, status: "running" },
+    ]);
     expect(attached[1]?.providerChildren).toBeUndefined();
   });
 
@@ -129,6 +144,7 @@ describe("attachProviderChildSessions", () => {
       },
       "fresh",
       { codexPaths: new Set(), geminiPaths: new Set() },
+      undefined,
     );
     expect(attached[0]?.providerChildren).toBeUndefined();
     expect(readChildren).not.toHaveBeenCalled();
@@ -165,6 +181,8 @@ describe("attachProviderChildSessions", () => {
       project,
       deps,
       "accepted-or-cheap",
+      undefined,
+      undefined,
     );
     expect(cold[0]?.providerChildren).toBeUndefined();
 
@@ -174,6 +192,8 @@ describe("attachProviderChildSessions", () => {
       project,
       deps,
       "accepted-or-cheap",
+      undefined,
+      undefined,
     );
     expect(published[0]?.providerChildren).toEqual([child]);
     expect(reader.listProviderChildSessions).not.toHaveBeenCalled();
@@ -215,6 +235,8 @@ describe("attachProviderChildSessions", () => {
         grokReaderFactory: () => reader as unknown as GrokSessionReader,
       },
       "accepted-or-cheap",
+      undefined,
+      undefined,
     );
 
     await vi.waitFor(() => expect(releases).toHaveLength(1));

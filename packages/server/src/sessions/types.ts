@@ -7,6 +7,7 @@ import type { ProviderChildSource } from "./ProviderChildRelationshipService.js"
  */
 
 import type {
+  AgentStatus,
   EffortLevel,
   PermissionMode,
   ProviderChildSessionSummary,
@@ -374,7 +375,7 @@ export interface ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
     spawnDepth?: number;

@@ -53,6 +53,7 @@ import {
   type CollectionStoredRow,
 } from "./session-collection-sql.js";
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
+import { overlayProviderChildStatuses } from "../sessions/provider-child-status.js";
 import type { ApiSession } from "../core-api/contracts.js";
 import {
   apiTimestamp,
@@ -724,7 +725,11 @@ export class RetainedSessionQuery {
         { isExternal: this.deps.externalTracker?.isExternal(item.id) },
       );
     const accepted = children?.get(item.id);
-    if (accepted !== undefined) item.providerChildren = accepted;
+    if (accepted !== undefined)
+      item.providerChildren = overlayProviderChildStatuses(
+        accepted,
+        this.deps.supervisor?.getProcessForSession(item.id),
+      );
     const creator = creators?.get(item.id);
     if (creator) item.createdBySessionId = creator;
     return forInbox && modelConfig ? { ...item, modelConfig } : item;
