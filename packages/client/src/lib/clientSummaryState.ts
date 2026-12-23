@@ -75,6 +75,7 @@ import {
   isFreshObservation,
   type SessionCollectionObservation,
   sessionRelationMetadataFields,
+  inboxRowNativeTitle,
   wholeRowSessionLabelFields,
   withMetadataFields,
 } from "./clientSummaryMetadataMerge";
@@ -822,7 +823,7 @@ function upsertInboxItemRecord(
   record = withContentFields(
     record,
     {
-      title: item.sessionTitle,
+      title: inboxRowNativeTitle(item),
       asyncQuestions: item.asyncQuestions,
       updatedAt: item.updatedAt,
     },
@@ -831,10 +832,7 @@ function upsertInboxItemRecord(
 
   record = withProjectFields(
     record,
-    {
-      projectId: item.projectId,
-      projectName: item.projectName,
-    },
+    { projectId: item.projectId, projectName: item.projectName },
     observation,
   );
 
@@ -1400,7 +1398,8 @@ export function applyGlobalSessionsCollectionSnapshot(
   const observation = createSessionCollectionObservation(
     requestStartedAt,
     snapshot.catalog ? "partial-snapshot" : "full-snapshot",
-    "global-sessions",
+    // Only a live creation is prepended; its row is not one the server listed.
+    snapshot.mode === "prepend" ? "session-created" : "global-sessions",
   );
   if (!snapshot.sessions.length)
     return upsertQuery(state, snapshot, requestStartedAt);

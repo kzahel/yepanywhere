@@ -63,7 +63,11 @@ export interface SessionCollectionRecord {
   activity?: AgentActivity;
   activityInferredFromInboxTier?: boolean;
   hasUnread?: boolean;
-  customTitle?: string;
+  /**
+   * `null` is an observed clear, kept so an older observation cannot restore
+   * the title; absent means never observed.
+   */
+  customTitle?: string | null;
   isArchived?: boolean;
   isStarred?: boolean;
   sidebarCategory?: string;

@@ -39,6 +39,7 @@ export function useSessionTitleEditing({
   projectId,
   sessionId,
   displayTitle,
+  customTitle,
   condensedHeader,
   titleRowRef,
   setShowRecentSessions,
@@ -52,6 +53,8 @@ export function useSessionTitleEditing({
   projectId: string;
   sessionId: string;
   displayTitle: string;
+  /** The session's own custom title, without the local one. */
+  customTitle: string | undefined;
   condensedHeader: boolean;
   titleRowRef: RefObject<HTMLDivElement | null>;
   setShowRecentSessions: (show: boolean) => void;
@@ -64,6 +67,13 @@ export function useSessionTitleEditing({
 }) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
+
+  // Once the session's own title moves, a kept local rename would hide later
+  // changes, such as the title being cleared elsewhere.
+  useEffect(() => {
+    void customTitle;
+    setLocalCustomTitle(undefined);
+  }, [customTitle, setLocalCustomTitle]);
 
   // Inline title editing state
   const [isEditingTitle, setIsEditingTitle] = useState(false);

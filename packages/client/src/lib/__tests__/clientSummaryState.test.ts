@@ -6,6 +6,7 @@ import type {
   ProviderRuntimeStatus,
   UrlProjectId,
 } from "@yep-anywhere/shared";
+import { getSessionDisplayTitle } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import type { GlobalSessionItem, InboxItem } from "../../api/client";
 import type { Project as GlobalProject } from "../../types";
@@ -2893,6 +2894,100 @@ it("does not let an older Inbox read settling after a clear restore labels or vi
   expect(state.sessions.entities.get("worker")).toMatchObject({
     labels: [],
     inboxVisibility: "default",
+  });
+});
+
+describe("cleared custom titles", () => {
+  type State = ReturnType<typeof createEmptyClientSummaryState>;
+  const rename = (state: State, title: string, observedAt: number) =>
+    applySessionCollectionMetadataChanged(
+      state,
+      {
+        type: "session-metadata-changed",
+        sessionId: "s",
+        title,
+        timestamp: RECENT,
+      },
+      observedAt,
+    );
+  const listRow = (state: State, customTitle: string | undefined, at: number) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      {
+        query: { scope: "global-sessions", limit: 50 },
+        sessions: [globalSession("s", { title: "Native", customTitle })],
+        hasMore: false,
+      },
+      at,
+    );
+  // The server sends the display title as `sessionTitle`.
+  const inboxRow = (
+    state: State,
+    customTitle: string | undefined,
+    at: number,
+  ) =>
+    applyInboxCollectionSnapshot(
+      state,
+      {
+        needsAttention: [],
+        active: [
+          inboxItem("s", {
+            sessionTitle: customTitle ?? "Native",
+            customTitle,
+          }),
+        ],
+        recentActivity: [],
+        unread8h: [],
+        unread24h: [],
+      },
+      at,
+    );
+  /** The title as shown from the record and from each row projection. */
+  const shownTitles = (state: State) => {
+    const record = selectSessionCollectionRecord(state, "s")!;
+    const inbox = selectInboxResponse(state).active[0];
+    return [
+      ...new Set([
+        getSessionDisplayTitle(record),
+        getSessionDisplayTitle(
+          sessionCollectionRecordToGlobalSessionItem(record),
+        ),
+        ...(inbox
+          ? [
+              getSessionDisplayTitle({
+                customTitle: inbox.customTitle,
+                title: inbox.sessionTitle,
+              }),
+            ]
+          : []),
+      ]),
+    ];
+  };
+  const native = listRow(createEmptyClientSummaryState(), undefined, 100);
+
+  it.each([
+    ["session list", listRow],
+    ["Inbox", inboxRow],
+  ])("heals a missed clear from a newer %s row", (_source, row) => {
+    const renamed = rename(native, "Custom", 200);
+    expect(shownTitles(renamed)).toEqual(["Custom"]);
+    expect(shownTitles(row(renamed, undefined, 300))).toEqual(["Native"]);
+  });
+
+  it("shows the native title on a live clear, even after an Inbox read", () => {
+    const state = inboxRow(rename(native, "Custom", 200), "Custom", 300);
+    expect(shownTitles(state)).toEqual(["Custom"]);
+    expect(shownTitles(rename(state, "", 400))).toEqual(["Native"]);
+  });
+
+  it("keeps the newer of a clear and a rename when reads settle late", () => {
+    const cleared = rename(rename(native, "Custom", 200), "", 400);
+    expect(shownTitles(listRow(cleared, "Custom", 300))).toEqual(["Native"]);
+    expect(shownTitles(inboxRow(cleared, "Custom", 300))).toEqual(["Native"]);
+
+    const renamed = rename(native, "Custom", 400);
+    expect(shownTitles(listRow(renamed, undefined, 300))).toEqual(["Custom"]);
+    expect(shownTitles(rename(renamed, "", 300))).toEqual(["Custom"]);
   });
 });
 

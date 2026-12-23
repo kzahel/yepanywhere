@@ -93,6 +93,21 @@ retitle:
   mirrors `Ctrl+Enter` for pointer users and mobile users.
 - `Esc` or `X` cancels with no metadata update.
 
+## Clearing A Custom Title
+
+A custom title can be cleared through the v0 session metadata API
+(`title: null`). Every client surface then shows the session's native title,
+never a blank one:
+
+- A tab that missed the live clear drops the old custom title at its next
+  session-list or Inbox read. Those rows, and the session metadata read, carry
+  every stored custom title, so a row without one reports a clear.
+- `session-created` never carries a custom title; its omission changes nothing.
+- The newer observation wins. A read requested before a clear cannot restore
+  the title when it settles late, and an older clear cannot undo a newer rename.
+- A rename made in this tab is shown at once, and gives way when the session's
+  own title next changes.
+
 ## Generated Retitle Flow
 
 Generated retitle is a separate helper action, distinct from the **Rename**
@@ -208,6 +223,8 @@ retitle-only helper configuration.
   selection/caret when the helper result arrives.
 - A manual hard-confirm while generation is pending invalidates the helper
   result; the late proposal must not overwrite the saved title.
+- A cleared custom title shows the native title after a live event or a missed
+  one, and a late older read does not restore it.
 - Manual **Rename** opens the edit surface without starting generation.
 - Title-text tap and chevron tap both open recent sessions; the dedicated
   generated-title button is the only pointer entry that starts generated

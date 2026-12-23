@@ -103,13 +103,18 @@ const EMPTY_REVIEW_STATES: ReviewSiteStateSummary[] = [];
 
 function hasSessionTitleObservation(
   session:
-    | { title?: string | null; fullTitle?: string | null; customTitle?: string }
+    | {
+        title?: string | null;
+        fullTitle?: string | null;
+        customTitle?: string | null;
+      }
     | undefined,
 ): boolean {
   return (
     session?.title !== undefined ||
     session?.fullTitle !== undefined ||
-    session?.customTitle !== undefined
+    // A cleared custom title says nothing about the native one.
+    Boolean(session?.customTitle)
   );
 }
 

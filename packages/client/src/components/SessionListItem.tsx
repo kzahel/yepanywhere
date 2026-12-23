@@ -375,6 +375,13 @@ function SessionListItemRow({
   const [renameValue, setRenameValue] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [localTitle, setLocalTitle] = useState<string | undefined>(undefined);
+  // Once the row's own title moves, a kept rename would hide later changes,
+  // such as the title being cleared elsewhere.
+  const [observedTitle, setObservedTitle] = useState(title);
+  if (observedTitle !== title) {
+    setObservedTitle(title);
+    setLocalTitle(undefined);
+  }
   const renameInputRef = useRef<HTMLInputElement>(null);
   const isSavingRef = useRef(false);
 

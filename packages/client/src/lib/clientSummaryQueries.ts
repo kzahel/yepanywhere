@@ -253,7 +253,7 @@ function sessionRecordToInboxItem(
     createdBySessionId: record.createdBySessionId,
     ...presentSessionLabelFields(record),
     updatedAt: record.updatedAt,
-    customTitle: record.customTitle,
+    customTitle: record.customTitle ?? undefined,
     isStarred: record.isStarred,
     pendingInputType: record.pendingInputType,
     activity: record.activity,

@@ -51,6 +51,36 @@ export function canApplyObservedField<T>(
 }
 
 /**
+ * Sources that send every stored custom title, so a row omitting one reports a
+ * clear. `session-created` is built from transcript and process facts, without
+ * YA metadata, so its omission stays unknown.
+ */
+const CUSTOM_TITLE_COMPLETE_SOURCES: ReadonlySet<SessionCollectionObservationSource> =
+  new Set(["global-sessions", "inbox", "session-metadata"]);
+
+/** `null` is an observed clear, which events spell `""`. */
+function observedCustomTitle(
+  customTitle: string | undefined,
+  source: SessionCollectionObservationSource,
+): string | null | undefined {
+  if (customTitle) return customTitle;
+  return customTitle === "" || CUSTOM_TITLE_COMPLETE_SOURCES.has(source)
+    ? null
+    : undefined;
+}
+
+/**
+ * An inbox row's `sessionTitle` is its display title. Recording a custom title
+ * as the native one would leave it showing after the custom title is cleared.
+ */
+export function inboxRowNativeTitle(item: {
+  sessionTitle?: string | null;
+  customTitle?: string;
+}): string | null | undefined {
+  return item.sessionTitle === item.customTitle ? undefined : item.sessionTitle;
+}
+
+/**
  * Label metadata as observed. `null` (or `[]` / `"default"`) reports a clear;
  * `undefined` means the observation did not carry the field.
  */
@@ -139,15 +169,22 @@ export function withMetadataFields(
   } & SessionLabelMetadataFields,
   observation: SessionCollectionObservation,
 ): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
+  const customTitle = observedCustomTitle(
+    fields.customTitle,
+    observation.source,
+  );
+  if (
+    customTitle === undefined &&
+    Object.values(fields).every((value) => value === undefined)
+  ) {
     return record;
   }
   const isFresh = isFreshObservation(observation, record.metadataObservedAt);
 
   return {
     ...record,
-    ...(canApplyObservedField(record.customTitle, fields.customTitle, isFresh)
-      ? { customTitle: fields.customTitle }
+    ...(canApplyObservedField(record.customTitle, customTitle, isFresh)
+      ? { customTitle }
       : {}),
     ...(canApplyObservedField(
       record.nonHumanUserTurn,

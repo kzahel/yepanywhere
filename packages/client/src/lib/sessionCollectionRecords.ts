@@ -29,7 +29,7 @@ export function sessionCollectionRecordToGlobalSessionItem(
     pendingInputType: record.pendingInputType,
     activity: record.activity,
     hasUnread: record.hasUnread,
-    customTitle: record.customTitle,
+    customTitle: record.customTitle ?? undefined,
     isArchived: record.isArchived,
     isStarred: record.isStarred,
     sidebarCategory: record.sidebarCategory,

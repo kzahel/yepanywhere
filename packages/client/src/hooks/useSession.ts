@@ -1608,7 +1608,7 @@ export function useSession(
           ...prev,
           ...(event.creation !== undefined && { creation: event.creation }),
           ...pickNativeViewerFields(event),
-          ...(event.title !== undefined && { customTitle: event.title }),
+          customTitle: (event.title ?? prev.customTitle) || undefined,
           ...(event.archived !== undefined && { isArchived: event.archived }),
           ...(event.starred !== undefined && { isStarred: event.starred }),
           ...(event.parentSessionId !== undefined && {

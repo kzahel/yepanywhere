@@ -1462,7 +1462,6 @@ function SessionPageContent({
   const titleRowRef = useRef<HTMLDivElement>(null);
 
   // Local metadata state (for optimistic updates)
-  // Reset when session changes to avoid showing stale data from previous session
   const [localCustomTitle, setLocalCustomTitle] = useState<string | undefined>(
     undefined,
   );
@@ -2650,6 +2649,7 @@ function SessionPageContent({
     projectId,
     sessionId,
     displayTitle,
+    customTitle: session?.customTitle,
     condensedHeader,
     titleRowRef,
     setShowRecentSessions,

@@ -408,6 +408,38 @@ describe("SessionListItem links", () => {
     ]);
   });
 
+  it("shows a title cleared elsewhere after renaming in the row", async () => {
+    vi.spyOn(api, "updateSessionMetadata").mockResolvedValue({
+      updated: true,
+    });
+    const row = (title: string) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <ul>
+            <SessionListItem
+              sessionId="rename-2"
+              projectId="project-1"
+              title={title}
+              provider="claude"
+              mode="compact"
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const { rerender } = render(row("Native"));
+    fireEvent.click(screen.getByLabelText("Session options"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename..." }));
+    const input = screen.getByRole("textbox", { name: "Session title" });
+    fireEvent.change(input, { target: { value: "Custom" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Custom")).toBeTruthy();
+
+    rerender(row("Custom"));
+    rerender(row("Native"));
+    expect(screen.getByText("Native")).toBeTruthy();
+  });
+
   it("copies the initial prompt from the session menu", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
