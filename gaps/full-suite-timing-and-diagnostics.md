@@ -10,6 +10,12 @@ Paths starting with `test/` are relative to `packages/server/`. Checked
   public-remap case in `085beaf0a` and the synthetic-turn case in `7f26fb17c`.
 - The compaction case is now `rejects %s compaction during a turn without
   replacing the process` in `test/api/codex-compact.test.ts`.
+- The supervisor timer interference (`Timers are not mocked`, and the
+  active-liveness probe's timeout) is fixed. Fake-clock cases now live in
+  `test/supervisor/supervisor-fake-clock.test.ts`, where hooks own the clock,
+  so a timed-out case cannot restore real timers during a later one. The probe
+  waits on an abort promise instead of polling every 10 ms across 330 s of fake
+  time (3.4 s before, milliseconds after).
 
 The other timing failures and unasserted server warnings were not rechecked.
 
