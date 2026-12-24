@@ -43,7 +43,7 @@ export function createGitIncomingCommitsRoutes(
   return routes;
 }
 
-export async function listIncomingCommits(
+async function listIncomingCommits(
   cwd: string,
   upstream: string,
   limit = DEFAULT_INCOMING_COMMIT_LIMIT,

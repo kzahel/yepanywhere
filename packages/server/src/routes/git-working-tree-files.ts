@@ -157,7 +157,7 @@ export function createGitWorkingTreeFilesRoutes(
   return routes;
 }
 
-export async function listWorkingTreeFiles(
+async function listWorkingTreeFiles(
   cwd: string,
   limit = DEFAULT_WORKING_TREE_FILE_LIMIT,
   cachedUntracked?: string[],
@@ -227,7 +227,7 @@ const MAX_DIRECTORY_WALK_DIRECTORIES = 20_000;
  * Bounded breadth-first file inventory of a directory outside Git. `.git`
  * and symlinked directories are not entered, so the walk stays under `root`.
  */
-export async function listDirectoryFiles(
+async function listDirectoryFiles(
   root: string,
   limit = DEFAULT_WORKING_TREE_FILE_LIMIT,
 ): Promise<GitWorkingTreeFileListResult> {

@@ -13,7 +13,7 @@ import {
 } from "./project-creation.js";
 
 /** Bounds on one copy, so a view grant cannot fill the disk. */
-export const PROJECT_COPY_LIMITS = {
+const PROJECT_COPY_LIMITS = {
   bytes: 512 * 1024 * 1024,
   entries: 50_000,
 };

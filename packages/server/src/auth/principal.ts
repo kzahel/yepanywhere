@@ -48,10 +48,6 @@ export const PRINCIPAL_VARIABLE = "yaPrincipal";
  */
 export const DIRECT_LOGIN_VARIABLE = "yaDirectLoginUsername";
 
-export function isLimited(principal: Principal): principal is LimitedPrincipal {
-  return principal.kind === "limited";
-}
-
 /**
  * Whether a request acts for anyone but the superuser. No principal means no
  * principal middleware ran, as on a public share's own files instance, whose

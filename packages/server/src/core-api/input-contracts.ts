@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const pendingInputSchema = z.object({
+const pendingInputSchema = z.object({
   id: z
     .string()
     .describe(

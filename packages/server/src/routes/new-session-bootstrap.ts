@@ -10,7 +10,7 @@ import { streamSSE } from "hono/streaming";
 import { readAuthenticatedJson } from "./authenticated-json-read.js";
 
 /** Bundle canonical authenticated reads without waiting for the slowest part. */
-export function streamNewSessionBootstrap(
+function streamNewSessionBootstrap(
   context: Context,
   read: (path: string, signal: AbortSignal) => Promise<Response>,
 ) {

@@ -175,7 +175,7 @@ export async function readPeerReply(
 }
 
 /** Demand-driven bounded rate state; no sweeper or per-identity timers. */
-export class PeerHelloBudget {
+class PeerHelloBudget {
   private global = { tokens: 32, updatedAt: performance.now() };
   private identities = new Map<string, { tokens: number; updatedAt: number }>();
   private take(

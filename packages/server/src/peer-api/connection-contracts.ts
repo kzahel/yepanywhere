@@ -53,9 +53,7 @@ export const peerConnectionMetadataSchema = z
       .optional(),
   })
   .strict();
-export type PeerConnectionMetadata = z.infer<
-  typeof peerConnectionMetadataSchema
->;
+type PeerConnectionMetadata = z.infer<typeof peerConnectionMetadataSchema>;
 export const peerAuditSchema = z
   .object({
     id: z.uuid(),

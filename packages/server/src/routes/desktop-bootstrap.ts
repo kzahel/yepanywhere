@@ -20,7 +20,7 @@ function isLoopbackAddress(value: string | undefined): boolean {
   );
 }
 
-export function isLoopbackDesktopRequest(
+function isLoopbackDesktopRequest(
   c: Context<{ Bindings: HttpBindings }>,
 ): boolean {
   const incoming = c.env?.incoming;

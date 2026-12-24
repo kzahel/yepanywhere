@@ -25,7 +25,7 @@ export const NONCE_LENGTH = nacl.secretbox.nonceLength;
 export const KEY_LENGTH = nacl.secretbox.keyLength;
 
 /** Generate a random 24-byte nonce */
-export function generateNonce(): Uint8Array {
+function generateNonce(): Uint8Array {
   return nacl.randomBytes(NONCE_LENGTH);
 }
 
@@ -263,17 +263,6 @@ export function decryptBinaryEnvelopeRaw(
 // =============================================================================
 // Phase 3: Compression Support
 // =============================================================================
-
-/**
- * Compress a string using gzip (synchronous, Node.js).
- *
- * @param input - UTF-8 string to compress
- * @returns Compressed bytes
- */
-export function compressGzip(input: string): Uint8Array {
-  const compressed = gzipSync(Buffer.from(input, "utf-8"));
-  return new Uint8Array(compressed);
-}
 
 /**
  * Decompress gzip-compressed bytes to a string (synchronous, Node.js).

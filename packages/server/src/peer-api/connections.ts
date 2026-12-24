@@ -40,7 +40,7 @@ const setupSchema = z
     direction: z.enum(["outgoing", "incoming", "both"]).optional(),
   })
   .strict();
-export const controlRequestSchema = z
+const controlRequestSchema = z
   .object({
     automaticSignIn: z.boolean().optional(),
     identity: peerHostSchema,

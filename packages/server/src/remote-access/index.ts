@@ -1,16 +1,5 @@
-export {
-  RemoteAccessService,
-  type RemoteAccessState,
-  type RemoteAccessServiceOptions,
-} from "./RemoteAccessService.js";
+export { RemoteAccessService } from "./RemoteAccessService.js";
 
-export {
-  RemoteSessionService,
-  type RemoteSession,
-  type RemoteSessionServiceOptions,
-} from "./RemoteSessionService.js";
+export { RemoteSessionService } from "./RemoteSessionService.js";
 
-export {
-  createRemoteAccessRoutes,
-  type RemoteAccessRoutesOptions,
-} from "./routes.js";
+export { createRemoteAccessRoutes } from "./routes.js";

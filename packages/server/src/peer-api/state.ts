@@ -182,7 +182,7 @@ const outgoingSchema = outgoingPeerRequest
   })
   .strict();
 
-export const peerRelayRequest = z
+const peerRelayRequest = z
   .object({
     url: z.string().url().max(2048),
     username: z
@@ -267,7 +267,7 @@ const storedOutgoingSchema = z.discriminatedUnion("origin", [
     .strict(),
 ]);
 export type StoredOutgoingPeer = z.infer<typeof storedOutgoingSchema>;
-export const identityServiceOutboxSchema = z
+const identityServiceOutboxSchema = z
   .object({
     envelopeId: publicUuid,
     credentialId: publicUuid,
@@ -468,16 +468,6 @@ export function uiPairingOperation(
       e.operationId &&
       Math.abs(expiry - Date.parse(e.at) - MAX_CREDENTIAL_MS) < 60_000,
   )?.operationId;
-}
-export function uiPairing(
-  state: Readonly<PeerAccessState>,
-  peer: StoredIncomingPeer | StoredOutgoingPeer,
-) {
-  return (
-    peer.origin === "manual" &&
-    (peer.pairingOrigin === "server-connections" ||
-      !!uiPairingOperation(state, peer))
-  );
 }
 
 /**

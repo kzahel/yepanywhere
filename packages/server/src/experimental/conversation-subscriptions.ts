@@ -12,7 +12,7 @@ import {
   type PreparedConversation,
 } from "./conversation-projection.js";
 
-export const CONVERSATION_COALESCE_MS = 200;
+const CONVERSATION_COALESCE_MS = 200;
 export const MAX_CONVERSATION_SOURCES = 16;
 export const MAX_CONVERSATION_SUBSCRIPTIONS = 128;
 

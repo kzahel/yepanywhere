@@ -46,7 +46,7 @@ import {
 } from "./session-metadata-contracts.js";
 
 export const API_REVISION = "2026-12-23.1";
-export const paginationQuery = z.object({
+const paginationQuery = z.object({
   cursor: z
     .string()
     .regex(/^(0|[1-9][0-9]{0,8})$/)
@@ -78,7 +78,7 @@ export const pageQuery = paginationQuery.extend({
     ),
 });
 export type PageQuery = z.infer<typeof pageQuery>;
-export const principalSchema = z.object({
+const principalSchema = z.object({
   kind: z
     .enum(["superuser", "limited", "peer"])
     .describe(
@@ -148,7 +148,7 @@ export const serverSchema = z
   })
   .extend(serverMetadataSchema.shape);
 export type ApiServer = z.infer<typeof serverSchema>;
-export const projectSchema = z.object({
+const projectSchema = z.object({
   id: z.string(),
   name: z.string(),
   path: z
@@ -157,7 +157,7 @@ export const projectSchema = z.object({
       "Project directory on the owning server, not the caller's filesystem.",
     ),
 });
-export const providerSchema = z.object({
+const providerSchema = z.object({
   id: z.string(),
   name: z.string(),
   supportsSteering: z
@@ -234,7 +234,7 @@ export const sessionDetailSchema = sessionSchema.extend({
       "Native backing resource on this session's owning server. Paths are not download URLs or proof of local filesystem access; history may require ancestors or sidecars.",
     ),
 });
-export const sessionFollowSchema = z.object({
+const sessionFollowSchema = z.object({
   cursor: z.string().regex(/^s1\.[a-f0-9]{64}$/),
   changed: z.boolean(),
   session: sessionDetailSchema
@@ -244,9 +244,8 @@ export const sessionFollowSchema = z.object({
     ),
 });
 export type ApiSessionDetail = z.infer<typeof sessionDetailSchema>;
-export type ApiSessionFollow = z.infer<typeof sessionFollowSchema>;
 export type ApiSession = z.infer<typeof sessionSchema>;
-export const catalogSchema = z.object({
+const catalogSchema = z.object({
   complete: z
     .boolean()
     .describe(
@@ -270,10 +269,10 @@ const page = <Item extends z.ZodType>(item: Item) =>
       ),
     catalog: catalogSchema.optional(),
   });
-export const errorSchema = z.object({
+const errorSchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
 });
-export const capabilitiesSchema = z.object({
+const capabilitiesSchema = z.object({
   revision: z
     .string()
     .min(1)
@@ -753,7 +752,7 @@ export const operationDocumentation: Record<
   ...scheduleOperationDocumentation,
 };
 
-export const errorDescriptions = {
+const errorDescriptions = {
   400: "invalid_request: malformed pagination/conversation window or unsupported query parameters.",
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",

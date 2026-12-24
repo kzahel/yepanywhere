@@ -27,7 +27,7 @@ const kinds = new Set([
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-export function parseDraftSlot(value: unknown): DraftSlot {
+function parseDraftSlot(value: unknown): DraftSlot {
   if (
     !record(value) ||
     typeof value.kind !== "string" ||

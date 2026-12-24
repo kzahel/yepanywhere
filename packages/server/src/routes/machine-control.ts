@@ -13,7 +13,7 @@ import {
 
 export { machineControlEnabled };
 
-export function supportsInstalledMachineControl(platform = process.platform) {
+function supportsInstalledMachineControl(platform = process.platform) {
   return ["darwin", "win32", "linux"].includes(platform);
 }
 

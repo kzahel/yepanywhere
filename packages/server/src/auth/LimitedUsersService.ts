@@ -168,9 +168,7 @@ function normalizeLock(value: unknown): LimitedUserLock {
   return lock;
 }
 
-export function toLimitedUserSummary(
-  record: LimitedUserRecord,
-): LimitedUserSummary {
+function toLimitedUserSummary(record: LimitedUserRecord): LimitedUserSummary {
   return {
     username: record.username,
     disabled: record.disabled === true,

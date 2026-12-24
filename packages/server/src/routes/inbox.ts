@@ -130,7 +130,7 @@ type TerminalProviderRuntimeStatus = Extract<
  * counters and diagnostics, so a retry that leaves the row's display unchanged
  * does not change the row, and the server caps `message`.
  */
-export type InboxProviderRuntimeStatus =
+type InboxProviderRuntimeStatus =
   | Pick<
       RetryingProviderRuntimeStatus,
       | "kind"

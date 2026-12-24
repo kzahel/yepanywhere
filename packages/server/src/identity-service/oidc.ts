@@ -44,7 +44,7 @@ export const oidcProvidersSchema = z
     "Duplicate provider identity",
   );
 export type OidcProviderConfig = z.infer<typeof oidcProvidersSchema>[number];
-export const oidcStartSchema = z
+const oidcStartSchema = z
   .object({
     providerId: z.string().max(64),
     accountId: z.uuid(),

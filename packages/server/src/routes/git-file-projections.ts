@@ -125,7 +125,7 @@ export function createGitFileProjectionRoutes(
   return routes;
 }
 
-export async function readFileProjectionManifest(
+async function readFileProjectionManifest(
   cwd: string,
 ): Promise<GitFileProjectionManifest> {
   const [headSha, baseSha, untrackedFiles] = await Promise.all([
@@ -161,7 +161,7 @@ interface FileProjectionSelection {
   file: GitFileChange | null;
 }
 
-export async function readFileProjectionSelection(
+async function readFileProjectionSelection(
   cwd: string,
   requestedPath: string,
   mode: GitFileDiffMode,

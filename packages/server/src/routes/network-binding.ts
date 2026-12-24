@@ -27,7 +27,7 @@ export interface NetworkBindingRoutesOptions {
   listeners: () => NetworkListenerControl | undefined;
 }
 
-export interface NetworkBindingResponse {
+interface NetworkBindingResponse {
   localhost: { port: number; overriddenByCli: boolean };
   network: {
     enabled: boolean;
@@ -47,7 +47,7 @@ export interface UpdateBindingRequest {
   };
 }
 
-export interface UpdateBindingResponse {
+interface UpdateBindingResponse {
   success: boolean;
   error?: string;
   redirectUrl?: string;

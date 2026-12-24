@@ -10,7 +10,7 @@ import {
 } from "./command-contracts.js";
 
 /** Receipts retained per process; only completed ones are evicted. */
-export const API_RECEIPT_CAPACITY = 10_000;
+const API_RECEIPT_CAPACITY = 10_000;
 
 type ReceiptPatch = Partial<
   Pick<

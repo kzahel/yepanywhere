@@ -326,7 +326,7 @@ export const inputRequest = z
     "Prompt text or attachments required",
   );
 export type InputRequest = z.infer<typeof inputRequest>;
-export const inputProgressSchema = z.object({
+const inputProgressSchema = z.object({
   type: z.enum(["prompt", "compact"]),
   delivery: z
     .enum(["deferred", "patient", "steer"])
@@ -349,7 +349,7 @@ export const inputProgressSchema = z.object({
 });
 export type InputProgress = z.infer<typeof inputProgressSchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequest>;
-export const creatorSchema = z.object({
+const creatorSchema = z.object({
   serverId: z
     .string()
     .describe(

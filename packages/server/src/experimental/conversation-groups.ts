@@ -25,7 +25,7 @@ import type {
 } from "@yep-anywhere/shared/transcript/items";
 import { getCommandResultMeta } from "@yep-anywhere/shared/transcript/shellToolOutput";
 
-export function boundedText(text: string, count: number): string {
+function boundedText(text: string, count: number): string {
   // Avoid splitting surrogate pairs, and avoid allocating the unbounded tail.
   let end = 0;
   for (const character of text) {
@@ -35,7 +35,7 @@ export function boundedText(text: string, count: number): string {
   return text.slice(0, end);
 }
 
-export function derivedId(prefix: string, source: string): string {
+function derivedId(prefix: string, source: string): string {
   const id = `${prefix}:${source}`;
   return Array.from(id).length <= MAX_ID_LENGTH
     ? id

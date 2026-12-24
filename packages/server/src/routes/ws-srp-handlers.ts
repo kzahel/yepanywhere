@@ -363,7 +363,7 @@ function createSrpVerifyServerInfoProof(params: {
 /**
  * Send a plaintext SRP message (always unencrypted during handshake).
  */
-export function sendSrpMessage(
+function sendSrpMessage(
   ws: WSAdapter,
   msg:
     | SrpServerChallenge

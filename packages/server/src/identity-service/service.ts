@@ -39,7 +39,7 @@ const publicationSchema = z
       .max(32 * 1024),
   })
   .strict();
-export function accessRelationship(
+function accessRelationship(
   store: IdentityServiceStore,
   auth: IdentityServiceAuth,
   claims: IdentityServiceControlClaims,

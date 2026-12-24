@@ -18,7 +18,7 @@ export interface SessionQueueSummaryDeps {
   clearloopService?: Pick<ClearloopService, "getRunningJob" | "getProgress">;
 }
 
-export function persistedPatientQueueSummary(
+function persistedPatientQueueSummary(
   item: PersistedSessionQueuedMessage,
 ): SessionQueuedMessageSummary {
   const attachmentCount =
@@ -48,7 +48,7 @@ export function persistedPatientQueueSummary(
   };
 }
 
-export function recoveredPatientQueueSummaries(
+function recoveredPatientQueueSummaries(
   deps: SessionQueueSummaryDeps,
   sessionId: string,
 ): SessionQueuedMessageSummary[] {

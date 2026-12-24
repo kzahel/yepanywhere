@@ -50,12 +50,12 @@ export type ListenerFactory = (
   options: ListenerFactoryOptions,
 ) => ServerType;
 
-export const LOOPBACK_HOST = "127.0.0.1";
+const LOOPBACK_HOST = "127.0.0.1";
 
 /** How long a replaced listener's connections outlive the change. */
-export const RETIRED_LISTENER_GRACE_MS = 1500;
+const RETIRED_LISTENER_GRACE_MS = 1500;
 
-export function isAllInterfacesHost(host: string): boolean {
+function isAllInterfacesHost(host: string): boolean {
   return host === "0.0.0.0" || host === "::";
 }
 
@@ -106,7 +106,7 @@ function sameAddress(left: ListenerAddress, right: ListenerAddress): boolean {
 }
 
 /** Resolves once the server is listening; rejects with its bind error. */
-export function whenListening(server: ServerType): Promise<void> {
+function whenListening(server: ServerType): Promise<void> {
   if (server.listening) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const onListening = () => {

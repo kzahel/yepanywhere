@@ -8,8 +8,8 @@ export const PEER_REFRESH_MS = 45 * 60_000;
 export const PEER_REFRESH_PATH = "/peer/v1/auth/refresh";
 export const PEER_IDENTITY_PATH = "/peer/v1/auth/identity";
 const time = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-export const accessHash = z.string().regex(/^[a-f0-9]{64}$/);
-export const accessSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const accessHash = z.string().regex(/^[a-f0-9]{64}$/);
+const accessSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const peerRefreshRequest = z
   .object({
     requestId: z.uuid(),
@@ -62,4 +62,3 @@ export const outgoingAuthentication = z
     lastRefreshedAt: time.optional(),
   })
   .strict();
-export type OutgoingAuthentication = z.infer<typeof outgoingAuthentication>;

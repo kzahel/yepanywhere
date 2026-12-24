@@ -199,7 +199,7 @@ export interface GlobalSessionStats {
 }
 
 /** Minimal project info for filter dropdowns */
-export interface ProjectOption {
+interface ProjectOption {
   id: string;
   name: string;
 }
@@ -224,7 +224,7 @@ export interface GlobalSessionsResponse {
  * The answer to a conditional read whose `knownGeneration` still holds. It
  * carries no rows: the client keeps the ones it has.
  */
-export interface GlobalSessionsUnchangedResponse {
+interface GlobalSessionsUnchangedResponse {
   unchanged: true;
   generation: number;
 }

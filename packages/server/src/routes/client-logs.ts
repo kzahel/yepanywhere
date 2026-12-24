@@ -5,7 +5,7 @@ import { getLogger } from "../logging/logger.js";
 
 const MAX_ENTRIES_PER_REQUEST = 500;
 /** Daily files older than this are deleted when a new day's first post lands. */
-export const CLIENT_LOG_RETENTION_DAYS = 14;
+const CLIENT_LOG_RETENTION_DAYS = 14;
 /** One device's file for one day stops growing here; later posts are dropped. */
 export const CLIENT_LOG_FILE_MAX_BYTES = 32 * 1024 * 1024;
 const DAILY_FILE = /^client-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9-]+\.jsonl$/;

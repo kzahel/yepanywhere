@@ -180,7 +180,7 @@ const LIMITED_USER_SETTINGS_FIELDS = [
 ] as const satisfies readonly (keyof ServerSettings)[];
 
 /** The settings document as a limited user may read it. */
-export function projectSettingsForLimitedUser(
+function projectSettingsForLimitedUser(
   settings: ServerSettings,
 ): Partial<ServerSettings> {
   const projected: Record<string, unknown> = {};

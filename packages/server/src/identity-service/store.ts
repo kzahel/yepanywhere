@@ -29,7 +29,7 @@ export function identityServiceUsername(value: string) {
     );
   return username;
 }
-export function identityServicePassword(value: string) {
+function identityServicePassword(value: string) {
   if ([...value].length < 12 || Buffer.byteLength(value) > 72)
     throw new IdentityServiceError(
       "invalid_password",

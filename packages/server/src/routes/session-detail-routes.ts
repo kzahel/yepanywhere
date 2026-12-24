@@ -240,7 +240,7 @@ function completedPublicShareMessageCount(options: {
 }
 
 /** The project routing a session-detail read resolved for its request. */
-export type SessionProjectRouting =
+type SessionProjectRouting =
   | { error: string; status: 404 }
   | {
       redirectProjectId: UrlProjectId;

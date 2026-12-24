@@ -34,7 +34,7 @@ import {
 } from "./session-detail-window.js";
 import { messageId } from "./session-message-id.js";
 
-export const MAX_HYDRATED_MESSAGES = 500;
+const MAX_HYDRATED_MESSAGES = 500;
 const MAX_MESSAGE_ID_LENGTH = 512;
 const MAX_BODY_BYTES = 512 * 1024;
 /** Hydration requests this server searches transcripts for at the same time. */

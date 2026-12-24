@@ -3,7 +3,7 @@ import { isRouterId } from "../services/router-launch-selection.js";
 
 export const routerIdSchema = z.string().min(1).max(200).refine(isRouterId);
 
-export const aarProvider = z.enum(["claude", "codex", "antigravity"]);
+const aarProvider = z.enum(["claude", "codex", "antigravity"]);
 export const launchProvider = z.enum([
   ...aarProvider.options,
   "claude-gateway",
@@ -51,7 +51,7 @@ export const selectionQuery = selectionQueryFields
   );
 
 /** Public launch choices only: never forward arbitrary provider/router fields. */
-export const selectionModelSchema = z.object({
+const selectionModelSchema = z.object({
   id: z.string(),
   name: z.string(),
   resolvedModel: z.string().optional(),
@@ -188,7 +188,7 @@ export const selectionSchema = z.object({
 export type ApiSelection = z.infer<typeof selectionSchema>;
 export type SelectionQuery = z.infer<typeof selectionQuery>;
 
-export const effectiveSettingsSchema = z.object({
+const effectiveSettingsSchema = z.object({
   source: z.enum(["live", "saved", "unavailable"]),
   requestedModel: z.string().nullable(),
   model: z

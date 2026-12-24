@@ -71,7 +71,7 @@ export async function initializeProjectGit(
 }
 
 /** A limited user's project: they own it and are held to `projectRoot`. */
-export interface ProjectCreationOwner {
+interface ProjectCreationOwner {
   username: string;
   projectRoot: string;
 }

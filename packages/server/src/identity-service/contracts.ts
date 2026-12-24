@@ -1,15 +1,11 @@
 import { z } from "zod";
 
-export const IDENTITY_SERVICE_VERSION = 1;
+const IDENTITY_SERVICE_VERSION = 1;
 export const IDENTITY_SERVICE_STATE_BYTES = 8 * 1024 * 1024;
 export const IDENTITY_SERVICE_JWT_BYTES = 32 * 1024;
-export const IDENTITY_SERVICE_ENVELOPE_BYTES = 32 * 1024;
+const IDENTITY_SERVICE_ENVELOPE_BYTES = 32 * 1024;
 export const uuid = z.uuid();
-export const milliseconds = z
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER);
+const milliseconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const coordinate = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const publicKeySchema = z
   .object({
@@ -60,7 +56,7 @@ const accountBase = z.object({
   enrollmentGeneration: z.number().int().positive(),
   displayName: z.string().max(128),
 });
-export const accountSchema = z.discriminatedUnion("kind", [
+const accountSchema = z.discriminatedUnion("kind", [
   accountBase
     .extend({
       kind: z.literal("local"),
@@ -122,7 +118,7 @@ export const identityServicePeerBindingSchema = z
 export type IdentityServicePeerBinding = z.infer<
   typeof identityServicePeerBindingSchema
 >;
-export const identityServiceSessionSchema = z
+const identityServiceSessionSchema = z
   .object({
     id: uuid,
     accountId: uuid,
@@ -136,7 +132,7 @@ export const identityServiceSessionSchema = z
 export type IdentityServiceSession = z.infer<
   typeof identityServiceSessionSchema
 >;
-export const acceptedEnvelopeSchema = z
+const acceptedEnvelopeSchema = z
   .object({
     envelopeId: uuid,
     credentialId: uuid,
@@ -170,7 +166,6 @@ export const mailboxItemSchema = z
     ciphertext: z.string().max(IDENTITY_SERVICE_ENVELOPE_BYTES),
   })
   .strict();
-export type MailboxItem = z.infer<typeof mailboxItemSchema>;
 export const identityServiceStateSchema = z
   .object({
     version: z.literal(IDENTITY_SERVICE_VERSION),
@@ -187,7 +182,7 @@ export const identityServiceStateSchema = z
   .strict();
 export type IdentityServiceState = z.infer<typeof identityServiceStateSchema>;
 
-export const identityServicePurposes = [
+const identityServicePurposes = [
   "enroll",
   "oidc",
   "control",

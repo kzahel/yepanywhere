@@ -7,10 +7,7 @@
  */
 export {
   createFrontendProxy,
-  attachFrontendProxyUpgrade,
   attachUnifiedUpgradeHandler,
-  type FrontendProxyOptions,
   type FrontendProxy,
-  type UnifiedUpgradeOptions,
 } from "./proxy.js";
-export { createStaticRoutes, type StaticServeOptions } from "./static.js";
+export { createStaticRoutes } from "./static.js";

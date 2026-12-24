@@ -9,12 +9,12 @@ export interface ServerInfoOptions {
   deviceBridgeAvailable?: boolean;
 }
 
-export interface ServerCapabilities {
+interface ServerCapabilities {
   /** Whether device bridge streaming is available */
   deviceBridge: boolean;
 }
 
-export interface ServerInfo {
+interface ServerInfo {
   /** The host/interface the server is bound to (e.g., "127.0.0.1" or "0.0.0.0") */
   host: string;
   /** The port the server is listening on */

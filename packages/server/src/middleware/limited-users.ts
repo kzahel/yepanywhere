@@ -88,7 +88,7 @@ async function resolveDirectLoginUsername(
 }
 
 /** Resolve the acting principal without enforcing anything. */
-export async function resolvePrincipal(
+async function resolvePrincipal(
   c: Parameters<MiddlewareHandler>[0],
   options: LimitedUsersMiddlewareOptions,
   directLoginUsername: string | null,

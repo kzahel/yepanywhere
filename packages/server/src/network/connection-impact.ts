@@ -16,8 +16,8 @@ import {
   plannedListeners,
 } from "./listeners.js";
 
-export const CONNECTION_IMPACT_CONFIRM_PARAM = "confirmConnectionImpact";
-export const CONNECTION_IMPACT_REFUSAL_REASON = "connection-impact";
+const CONNECTION_IMPACT_CONFIRM_PARAM = "confirmConnectionImpact";
+const CONNECTION_IMPACT_REFUSAL_REASON = "connection-impact";
 
 export type ConnectionImpactReason =
   | { kind: "listener-closed"; listener: string }
@@ -156,9 +156,7 @@ function describeReason(reason: ConnectionImpactReason): string {
 }
 
 /** Readable on its own, for clients that predate the structured reasons. */
-export function describeConnectionImpact(
-  reasons: ConnectionImpactReason[],
-): string {
+function describeConnectionImpact(reasons: ConnectionImpactReason[]): string {
   return `This change would disconnect this device: ${reasons
     .map(describeReason)
     .join(
@@ -166,7 +164,7 @@ export function describeConnectionImpact(
     )}. Apply it from a current Yep Anywhere client, which asks for confirmation.`;
 }
 
-export function isConnectionImpactConfirmed(c: Context): boolean {
+function isConnectionImpactConfirmed(c: Context): boolean {
   return c.req.query(CONNECTION_IMPACT_CONFIRM_PARAM) === "1";
 }
 

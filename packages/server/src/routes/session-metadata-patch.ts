@@ -8,7 +8,7 @@ import {
   type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 
-export interface SessionMetadataPatch {
+interface SessionMetadataPatch {
   title?: string;
   archived?: boolean;
   starred?: boolean;

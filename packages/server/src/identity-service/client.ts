@@ -15,8 +15,7 @@ import {
 import { IdentityServiceError } from "./errors.js";
 import { identityServiceWait } from "./limits.js";
 
-export { identityServiceCredentialsSchema } from "./contracts.js";
-export const oidcPendingSchema = z
+const oidcPendingSchema = z
   .object({
     flowId: z.uuid(),
     authorizationUrl: z.string().url().max(8192),

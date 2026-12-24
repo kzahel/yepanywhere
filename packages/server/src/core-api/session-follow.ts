@@ -56,7 +56,7 @@ const RELEVANT_BUS_EVENTS = new Set<BusEvent["type"]>([
  * Hash stable session detail fields (excluding volatile updatedAt timestamps so
  * transcript file writes during a turn do not wake state followers spuriously).
  */
-export function sessionFollowCursor(
+function sessionFollowCursor(
   serverId: string,
   session: Record<string, unknown>,
 ): string {

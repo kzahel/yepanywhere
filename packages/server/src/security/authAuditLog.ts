@@ -9,7 +9,7 @@ import { createAuditLog } from "./auditLog.js";
  * built only from the fields below: a password, hash, cookie or token is never
  * one of them.
  */
-export type AuthAuditEvent =
+type AuthAuditEvent =
   | "login"
   | "logout"
   | "auth-setup"
@@ -39,7 +39,7 @@ export interface AuthAuditFields {
   details?: Record<string, string | number | boolean>;
 }
 
-export interface AuthAuditEntry extends AuthAuditFields {
+interface AuthAuditEntry extends AuthAuditFields {
   timestamp: string;
   transport: "direct" | "relay" | "cli";
   clientAddress?: string;

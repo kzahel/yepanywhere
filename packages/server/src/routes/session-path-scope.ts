@@ -12,7 +12,7 @@ import { expandHomePath } from "../utils/expandHomePath.js";
  * A path as one session named it, resolved on the host, with the files the
  * acting principal may read through that session.
  */
-export interface SessionPathScope {
+interface SessionPathScope {
   hostPath: string;
   allowedPaths: () => string[];
   includeProjects: () => boolean;

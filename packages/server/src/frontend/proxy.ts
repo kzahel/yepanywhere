@@ -401,22 +401,3 @@ export function attachUnifiedUpgradeHandler(
       .finally(() => clearTimeout(timeoutId));
   });
 }
-
-/**
- * @deprecated Use attachUnifiedUpgradeHandler instead
- */
-export function attachFrontendProxyUpgrade(
-  server: UpgradeableServer,
-  frontendProxy: FrontendProxy,
-  isApiPath: (path: string) => boolean,
-) {
-  server.on("upgrade", (req, socket, head) => {
-    const url = req.url || "/";
-
-    if (isApiPath(url)) {
-      return;
-    }
-
-    frontendProxy.ws(req, socket, head);
-  });
-}

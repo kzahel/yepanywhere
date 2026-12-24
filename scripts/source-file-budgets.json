@@ -82,7 +82,7 @@
       "maxLines": 5137
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 2950
+      "maxLines": 2947
     },
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2388

@@ -138,7 +138,7 @@ import {
 import { parseApplicationClientMessage } from "./ws-transport-message-auth.js";
 
 /** Progress report interval in bytes (64KB) */
-export const PROGRESS_INTERVAL = 64 * 1024;
+const PROGRESS_INTERVAL = 64 * 1024;
 export const LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES =
   PUBLIC_SHARE_RELAY_LIMIT_BYTES;
 export { LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES };
@@ -160,9 +160,6 @@ function parseRelayJsonBody(
     return { valid: false };
   }
 }
-
-/** Connection authentication state */
-export type ConnectionAuthState = WsTransportAuthState["authState"];
 
 interface SrpTokenBucket {
   capacity: number;
@@ -261,7 +258,7 @@ export interface ConnectionState extends WsTransportAuthState {
 }
 
 /** A streamed response body's position in the client's send window. */
-export interface RelayResponseStreamState {
+interface RelayResponseStreamState {
   /** Total body bytes the client reports having consumed. */
   ackedBytes: number;
   sentBytes: number;
@@ -312,11 +309,11 @@ export interface WSAdapter {
  * Encryption-aware send function type.
  * Created per-connection, captures connection state for automatic encryption.
  */
-export type RequestResponseFrameMode =
+type RequestResponseFrameMode =
   | { kind: "plaintext"; useBinaryFrames: boolean }
   | { kind: "srp_encrypted" };
 
-export interface ValidatedJsonRelayResponse {
+interface ValidatedJsonRelayResponse {
   type: "response";
   id: string;
   status: number;
@@ -1454,7 +1451,7 @@ export async function handleRequest(
  * Handle a session subscription.
  * Subscribes to process events, computes augments, and forwards them as RelayEvent messages.
  */
-export function handleSessionSubscribe(
+function handleSessionSubscribe(
   subscriptions: Map<string, () => void>,
   msg: RelaySubscribe,
   send: SendFn,
@@ -2198,7 +2195,7 @@ async function cancelRelayUpload(
 /**
  * Handle upload_start message.
  */
-export async function handleUploadStart(
+async function handleUploadStart(
   uploads: Map<string, RelayUploadState>,
   msg: RelayUploadStart,
   send: SendFn,
@@ -2393,7 +2390,7 @@ export async function handleUploadChunk(
  * Handle binary upload chunk (format 0x02).
  * Payload format: [16 bytes UUID][8 bytes offset big-endian][chunk data]
  */
-export async function handleBinaryUploadChunk(
+async function handleBinaryUploadChunk(
   uploads: Map<string, RelayUploadState>,
   payload: Uint8Array,
   send: SendFn,

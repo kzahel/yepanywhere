@@ -35,7 +35,7 @@ export const UNTRUSTED_ACTIVE_CONTENT_CSP = [
   "style-src 'unsafe-inline'",
 ].join("; ");
 
-export const UNTRUSTED_ACTIVE_CONTENT_PERMISSIONS_POLICY = [
+const UNTRUSTED_ACTIVE_CONTENT_PERMISSIONS_POLICY = [
   "accelerometer=()",
   "camera=()",
   "geolocation=()",
