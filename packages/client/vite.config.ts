@@ -7,6 +7,7 @@ import { warningFreeBuildLogger } from "./vite-build-policy";
 import { bootRecoveryPlugin } from "./vite-plugin-boot-recovery";
 import { cspPlugin, shouldInlineClientAsset } from "./vite-plugin-csp";
 import { prebootComposerPlugin } from "./vite-plugin-preboot-composer";
+import { precompressedAssetsPlugin } from "./vite-plugin-precompressed-assets";
 import { newSessionPreloadPlugin } from "./vite-plugin-new-session-preload";
 import { reloadNotify } from "./vite-plugin-reload-notify";
 
@@ -88,6 +89,8 @@ export default defineConfig(({ command }) => ({
     cspPlugin({ isRemote: false }),
     // Census data for the separate design playground (design.html).
     designDataPlugin(resolve(__dirname, "src")),
+    // The YA server serves this build itself, so no CDN compresses it.
+    precompressedAssetsPlugin(),
   ],
   resolve: {
     alias: {

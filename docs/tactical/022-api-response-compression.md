@@ -1,6 +1,6 @@
 # 022 - HTTP response compression and static asset delivery
 
-Status: API compression implemented; static delivery reopened 2026-08-05.
+Status: API compression and static delivery implemented.
 
 Progress:
 
@@ -9,7 +9,11 @@ Progress:
   response. Added end-to-end tests in
   `packages/server/test/api/sessions.test.ts` (encodes when the client accepts
   it + round-trips; leaves the body alone when `Accept-Encoding` is absent).
-- [ ] 2026-08-05: A production cold-load audit found that generated client
+- [x] 2026-12-24: The local client build writes Brotli and gzip siblings for
+  generated text assets, and the static route negotiates, streams and
+  validates them. Current behavior is in
+  [`topics/client-asset-delivery.md`](../../topics/client-asset-delivery.md).
+- [x] 2026-08-05: A production cold-load audit found that generated client
   assets bypass compression, real Vite hashes fail the immutable-name test,
   and responses have neither validators nor streaming delivery. The static
   correction below is an implementation handoff.

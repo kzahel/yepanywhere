@@ -7,6 +7,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Hono } from "hono";
+import { parseAccept } from "hono/utils/accept";
+import {
+  createMutableFileCacheMetadata,
+  createMutableFileResponse,
+  mutableFileCacheHeaders,
+  openMutableFileSnapshot,
+} from "../routes/mutable-file-cache.js";
 
 export interface StaticServeOptions {
   /** Path to the built client dist directory */
@@ -76,30 +83,48 @@ export function createStaticRoutes(options: StaticServeOptions): Hono {
     }
 
     try {
-      const stat = await fs.promises.stat(filePath);
+      const immutable = isImmutableClientAssetPath(reqPath);
+      const ext = path.extname(filePath).toLowerCase();
+      const negotiated = immutable && ENCODED_ASSET_EXTENSIONS.has(ext);
+      const selected = await openRepresentation(
+        filePath,
+        negotiated ? c.req.header("Accept-Encoding") : undefined,
+      );
 
-      if (stat.isFile()) {
-        const content = await fs.promises.readFile(filePath);
-        const ext = path.extname(filePath).toLowerCase();
-        const contentType = getContentType(ext);
-
-        // Cache static assets (they have hashed filenames)
-        const cacheControl = isImmutableClientAssetPath(reqPath)
-          ? "public, max-age=31536000, immutable"
-          : "public, max-age=0, must-revalidate";
-
-        const headers: Record<string, string> = {
-          "Content-Type": contentType,
-          "Cache-Control": cacheControl,
-        };
+      if (selected) {
+        const { snapshot, encoding } = selected;
+        const metadata = createMutableFileCacheMetadata(snapshot.stats);
+        const headers = new Headers({
+          ...mutableFileCacheHeaders(metadata),
+          "Content-Type": getContentType(ext),
+          "Content-Length": String(snapshot.stats.size),
+          // Content-addressed assets never change; everything else revalidates.
+          "Cache-Control": immutable
+            ? "public, max-age=31536000, immutable"
+            : "public, max-age=0, must-revalidate",
+        });
+        if (negotiated) headers.set("Vary", "Accept-Encoding");
+        if (encoding) headers.set("Content-Encoding", encoding);
 
         // Browser-enforced policy for app documents. The inline allowance is
         // limited to the packaged theme bootstrap and generated component CSS.
         if (ext === ".html") {
-          headers["Content-Security-Policy"] = APP_CONTENT_SECURITY_POLICY;
+          headers.set("Content-Security-Policy", APP_CONTENT_SECURITY_POLICY);
         }
 
-        return c.body(content, 200, headers);
+        // Hono answers HEAD by dropping a GET's body, which would leave the
+        // opened file to garbage collection.
+        if (c.req.method === "HEAD") {
+          await snapshot.handle.close();
+          headers.set("Accept-Ranges", "bytes");
+          return new Response(null, { headers });
+        }
+        return await createMutableFileResponse(
+          c.req.raw.headers,
+          snapshot,
+          metadata,
+          headers,
+        );
       }
       // Not a file (e.g., directory), fall through to SPA fallback
     } catch (err) {
@@ -147,6 +172,52 @@ export function isPathInsideDirectory(
       !relativePath.startsWith("..") &&
       !path.isAbsolute(relativePath))
   );
+}
+
+/** Text formats the client build writes encoded siblings for. */
+const ENCODED_ASSET_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".css",
+  ".svg",
+  ".json",
+]);
+
+/** Encoded siblings written by the client build, in order of preference. */
+const ENCODED_SIBLINGS = [
+  { encoding: "br", suffix: ".br" },
+  { encoding: "gzip", suffix: ".gz" },
+] as const;
+
+/**
+ * Open the encoded sibling this request accepts, or the file itself. Small
+ * assets and older builds have no siblings. Null when it is not a file.
+ */
+async function openRepresentation(
+  filePath: string,
+  acceptEncoding: string | undefined,
+) {
+  if (acceptEncoding) {
+    const accepted = new Map(
+      parseAccept(acceptEncoding).map(({ type, q }) => [type.toLowerCase(), q]),
+    );
+    const quality = (encoding: string) =>
+      accepted.get(encoding) ?? accepted.get("*") ?? 0;
+    const candidates = ENCODED_SIBLINGS.filter(
+      ({ encoding }) => quality(encoding) > 0,
+    ).sort((a, b) => quality(b.encoding) - quality(a.encoding));
+    for (const { encoding, suffix } of candidates) {
+      const snapshot = await openMutableFileSnapshot(filePath + suffix).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        },
+      );
+      if (snapshot) return { snapshot, encoding };
+    }
+  }
+  const snapshot = await openMutableFileSnapshot(filePath);
+  return snapshot && { snapshot, encoding: undefined };
 }
 
 /**

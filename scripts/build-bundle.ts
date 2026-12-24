@@ -247,8 +247,13 @@ step("Bundle client into staging", () => {
   // Create staging client-dist directory
   fs.mkdirSync(stagingClientDist, { recursive: true });
 
-  // Copy all client dist files
-  copyRecursive(CLIENT_DIST, stagingClientDist);
+  // Brotli siblings save about 7% over the gzip ones, which every browser also
+  // accepts, but would add about 5 MB of incompressible data to each install.
+  copyRecursive(
+    CLIENT_DIST,
+    stagingClientDist,
+    (name) => !name.endsWith(".br"),
+  );
 
   // Verify critical files were copied
   const copiedIndexHtml = path.join(stagingClientDist, "index.html");
@@ -371,13 +376,17 @@ Then open http://localhost:3400 in your browser.
 });
 
 // Helper: Recursive copy
-function copyRecursive(src: string, dest: string): void {
+function copyRecursive(
+  src: string,
+  dest: string,
+  include: (name: string) => boolean = () => true,
+): void {
   const stats = fs.statSync(src);
 
   if (stats.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
-    for (const file of fs.readdirSync(src)) {
-      copyRecursive(path.join(src, file), path.join(dest, file));
+    for (const file of fs.readdirSync(src).filter(include)) {
+      copyRecursive(path.join(src, file), path.join(dest, file), include);
     }
   } else {
     fs.copyFileSync(src, dest);
