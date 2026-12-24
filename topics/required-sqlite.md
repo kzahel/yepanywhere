@@ -443,16 +443,23 @@ JSON in `extra`.
   256-entry / 8 MiB estimated string-payload LRU. Dirty updates and deletion
   tombstones stay pinned until commit, even under pressure or failed saves.
   Returned objects are read-only projections; reference identity lasts while
-  hot, and callers mutate through service methods. SQL batches contain at most
+  hot, and callers mutate through service methods. Keep large feature data out
+  of the object: every list row reads all of it. SQL batches contain at most
   256 keys and return a local snapshot independently of LRU admission. Oversized
   batches can exceed the clean cache's byte budget transiently; they are not
   repeatedly reread through the cache to construct their result.
-- **Scoped views.** Running clearloop IDs, display-object owners, billing-event
-  owners and restart recovery use guarded partial SQL indexes. Feature views
+- **Billing events apart.** Migration 48 moves prompt-cache billing events from
+  `extra` to `session_billing_events`, newest 100 per session, and leaves the
+  rest of each object's text unchanged. They were 51 of the 54 MB of metadata
+  on the 2026-12-24 Linux host; a 256-session batch went from 27 ms to 2.6 ms
+  of event-loop time, and the migration took 1.2–2.7 s once. Clearing a
+  session deletes its events.
+- **Scoped views.** Running clearloop IDs, display-object owners and restart
+  recovery use guarded partial SQL indexes. Feature views
   omit the full prompt column and do not populate the clean cache. Explicit
   `getAllMetadata` exports remain complete snapshots for diagnostics; there is
   no resident full metadata map. Feature views may still visit all matching
-  feature owners; this is not a claim of output-only billing-query cost.
+  feature owners.
 - **Concurrent first start.** The import re-checks its marker inside its
   transaction, so two connections initializing together import once.
 - **Maintenance scripts.** `scripts/prune-stale-index-entries.ts` edits rows

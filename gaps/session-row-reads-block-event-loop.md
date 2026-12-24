@@ -1,38 +1,35 @@
-# Reading saved session rows blocks the event loop, so every route waits
+# Slow transcript polls and a cold index still hold up every other route
 
-A small static artifact (one self-contained HTML file) took about 10 s to
-appear on 2026-12-24. The page itself renders in 0.1–0.2 s and asks for
-nothing else; the wait is for the first byte. Host load average was 55–73 on
-16 cores.
+A small static artifact took about 10 s to appear on 2026-12-24, with host
+load 55–73 on 16 cores. Its page asks for nothing else, so the wait was for the
+first byte: p50 295 ms, p90 1,059 ms, max 3,326 ms, while `/health`, which does
+no work, took 95 ms. The routes waited for the event loop.
 
-| First byte | p50 | p90 | max |
-|---|--:|--:|--:|
-| Artifact page | 295 ms | 1,059 ms | 3,326 ms |
-| `/health` at the same time | 95 ms | | 293 ms |
+The first reading blamed one SQL statement per catalog row. That was true of
+the server measured then, but its statements have since been cached: all 2,124
+rows now take 25 ms one at a time and 22 ms in one query, so batching them was
+not worth doing. What profiles and a copy of that database showed instead is
+fixed: billing events read with every list row (migration 48), all draft
+receipts counted on every draft save (one 2.2 s stall), and the stall
+profiler restarting every 30 s while armed (0.2–0.3 s each).
 
-`/health` does no work, so its delay is the event loop's. Over 49 minutes the
-server logged 245 `server_event_loop_stall` events: median 373 ms, worst
-6,868 ms, with 431 slow session details and 169 slow session lists. The main
-thread used 55–93% of a core.
+At load 1.5, on the build from before those three fixes, the artifact route
+answered in 0.6 ms p50, 0.7 ms p90, 26 ms p99 and 269 ms max over 437 requests.
+**Still to measure:** the same at a load like the first one, after a restart
+onto the fixes.
 
-In three stall profiles, 37–52% of the time was synchronous SQLite reads of
-catalog rows: `RetainedSessionCollections.readRow` calls
-`SessionCatalogService.readRow`
-(`packages/server/src/services/SessionCatalogService.ts`), whose `withStore`
-builds a new `SessionCatalogSqliteStore` for each row and prepares its SQL
-again. The hot cache holds 256 rows, so a full list misses for most rows. The
-stall profiler's own inspector `post` took another 18–46%, so profiling makes
-stalls longer.
+Still open, from the same logs:
 
-The 10 s case was reported, not captured; the worst measured stall was 6.9 s.
-Host load adds to it, but the synchronous reads are ours.
-
-Cheap fixes, in order: keep one store with its statements prepared; read the
-rows of a list with one query instead of one each; then measure whether the
-artifact route still waits. Not fixed in place because the work was on talk
-pages in another project, and a restart is the user's to choose.
-
-Related: `sidebar-slow-after-server-restart.md`,
-`session-catalog-rewrites-whole-generation-per-change.md`.
+- **Transcript polls that return nothing.** From 2026-12-23 17:00 to
+  2026-12-24 20:45, 4,745 Antigravity detail requests from 11 sessions were
+  logged as slow (median 966 ms, p90 3.8 s), and 3,578 returned no message.
+  Claude had 2,075, of which 1,297 returned none. Most of the time is `readMs`
+  or `augmentMs`. A poll with nothing new should not reread the transcript.
+  The timings include waiting for the event loop, so profile one before
+  choosing a fix.
+- **Startup.** In the first 20 s after a restart the list index is rebuilt if
+  its checkpoint is not valid: claiming it took 1.1 s and replacing it 1.3 s,
+  each in one step, mostly waiting for the disk (135 ms with warm pages). See
+  `sidebar-slow-after-server-restart.md`.
 
 Found 2026-12-24 while asking why a built talk was slow to open.

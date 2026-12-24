@@ -186,17 +186,10 @@ export class SessionMetadataRows {
     );
   }
 
-  /** Feature views only decode matching owners; never populate the clean cache. */
-  featureRows(
-    feature: "display" | "billing",
-    pending: PendingMetadata,
-  ): Array<[string, SessionMetadata]> {
-    const path =
-      feature === "display"
-        ? "transcriptDisplayObjects"
-        : "cacheMissBillingEvents";
+  /** Sessions with display objects; only decode matching owners; never populate the clean cache. */
+  displayRows(pending: PendingMetadata): Array<[string, SessionMetadata]> {
     const stored = this.#prepare(
-      `SELECT session_id, extra, working_project_id FROM session_metadata WHERE CASE WHEN json_valid(extra) THEN json_array_length(extra, '$.${path}') ELSE 0 END > 0
+      `SELECT session_id, extra, working_project_id FROM session_metadata WHERE CASE WHEN json_valid(extra) THEN json_array_length(extra, '$.transcriptDisplayObjects') ELSE 0 END > 0
        AND session_id NOT IN (SELECT value FROM json_each(?))`,
     )
       .all<Record<string, unknown>>(idsOf(pending))

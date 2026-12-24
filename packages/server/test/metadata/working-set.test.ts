@@ -130,15 +130,6 @@ it("recovers only interrupted display owners and reads feature views through SQL
         { id: "done", kind: "fork-summary", status: "complete" },
       ],
     },
-    billing: {
-      cacheMissBillingEvents: [
-        {
-          id: "bill",
-          timestamp: "2026-11-10T12:00:00Z",
-          expectedInputCost: { freshEnough: true },
-        },
-      ],
-    },
   });
   vi.spyOn(SessionMetadataRows.prototype, "all").mockImplementation(() => {
     throw new Error("cold corpus decoded");
@@ -154,9 +145,6 @@ it("recovers only interrupted display owners and reads feature views through SQL
   );
   expect(service.listSessionIdsWithRunningClearloop()).toEqual(["running"]);
   expect(service.listTranscriptDisplayObjectSessions()).toHaveLength(3);
-  expect(service.getCacheMissBillingEvents().map((event) => event.id)).toEqual([
-    "bill",
-  ]);
   const plan = db.prepare(
     "EXPLAIN QUERY PLAN SELECT session_id FROM session_metadata WHERE CASE WHEN json_valid(extra) THEN json_extract(extra,'$.clearloop.state') END='running'",
   );

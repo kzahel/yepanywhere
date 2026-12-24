@@ -616,6 +616,47 @@ describe("SessionMetadataService", () => {
           .map(({ id }) => id),
       ).toEqual(["expected-expiry", "unexpected"]);
     });
+
+    it("keeps the newest 100 events of a session, apart from its metadata", async () => {
+      await service.initialize();
+      for (let index = 0; index < 102; index++)
+        await service.addCacheMissBillingEvent(
+          "session-1",
+          cacheMissRecord(`event-${index}`, {
+            timestamp: new Date(1_790_000_000_000 + index).toISOString(),
+          }),
+        );
+      await service.addCacheMissBillingEvent("other", cacheMissRecord("other"));
+      expect(service.getMetadata("session-1")).toBeUndefined();
+      const ids = service.getCacheMissBillingEvents(500).map(({ id }) => id);
+      expect(ids).toHaveLength(101);
+      expect(ids[0]).toBe("event-101");
+      expect(ids).not.toContain("event-1");
+      await service.clearSession("session-1");
+      expect(
+        service.getCacheMissBillingEvents(500).map(({ id }) => id),
+      ).toEqual(["other"]);
+    });
+
+    it("moves events out of an imported JSON file's metadata", async () => {
+      await writeFile(
+        join(testDir, "session-metadata.json"),
+        JSON.stringify({
+          version: 3,
+          sessions: {
+            "session-1": {
+              customTitle: "Kept",
+              cacheMissBillingEvents: [cacheMissRecord("imported")],
+            },
+          },
+        }),
+      );
+      await service.initialize();
+      expect(service.getMetadata("session-1")).toEqual({ customTitle: "Kept" });
+      expect(service.getCacheMissBillingEvents().map(({ id }) => id)).toEqual([
+        "imported",
+      ]);
+    });
   });
 
   describe("provider persistence", () => {

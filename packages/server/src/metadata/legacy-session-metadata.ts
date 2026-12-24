@@ -1,11 +1,16 @@
 import * as fs from "node:fs/promises";
+import type { CacheMissBillingRecord } from "@yep-anywhere/shared";
+import type { SessionBillingEvents } from "./SessionBillingEvents.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
 import {
   encodeMetadata,
   type SessionMetadataRows,
 } from "./session-metadata-rows.js";
 
-type ImportedMetadata = Parameters<typeof encodeMetadata>[0];
+type ImportedMetadata = Parameters<typeof encodeMetadata>[0] & {
+  /** Stored apart from the metadata object since migration 048. */
+  cacheMissBillingEvents?: CacheMissBillingRecord[];
+};
 
 /** Shape of the legacy `session-metadata.json`, read only by the one-time import. */
 interface LegacySessionMetadataFile {
@@ -18,6 +23,7 @@ export async function initializeLegacyMetadata(
   legacyFilePath: string,
   database: SqliteDatabase,
   rows: SessionMetadataRows,
+  billing: SessionBillingEvents,
 ): Promise<void> {
   const selectImport = database.prepare(
     "SELECT source FROM session_metadata_import WHERE id = 1",
@@ -29,7 +35,7 @@ export async function initializeLegacyMetadata(
       insertImport = database.prepare(
         "INSERT INTO session_metadata_import (id, imported_at, source) VALUES (1, ?, ?)",
       );
-      await importLegacyMetadata(legacyFilePath, database, rows, {
+      await importLegacyMetadata(legacyFilePath, database, rows, billing, {
         selectImport,
         insertImport,
       });
@@ -46,6 +52,7 @@ async function importLegacyMetadata(
   legacyFilePath: string,
   database: SqliteDatabase,
   rows: SessionMetadataRows,
+  billing: SessionBillingEvents,
   statements: { selectImport: SqliteStatement; insertImport: SqliteStatement },
 ): Promise<void> {
   const content = await fs.readFile(legacyFilePath, "utf-8").catch((error) => {
@@ -83,8 +90,11 @@ async function importLegacyMetadata(
   const imported = database.transaction(() => {
     // Another connection may have imported while the file was being read.
     if (statements.selectImport.get()) return false;
-    for (const [sessionId, metadata] of Object.entries(sessions)) {
+    for (const [sessionId, imported] of Object.entries(sessions)) {
+      const { cacheMissBillingEvents, ...metadata } = imported;
       rows.write(sessionId, encodeMetadata(metadata));
+      if (Array.isArray(cacheMissBillingEvents))
+        billing.addWithinTransaction(sessionId, cacheMissBillingEvents);
     }
     statements.insertImport.run(
       new Date().toISOString(),

@@ -4,6 +4,7 @@ import {
   sandboxRecordProject,
 } from "./session-working-project.js";
 import { recoverInterruptedDisplayObjects } from "./interrupted-display-recovery.js";
+import { SessionBillingEvents } from "./SessionBillingEvents.js";
 import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 /**
  * SessionMetadataService manages custom session metadata (titles, archive status).
@@ -147,7 +148,6 @@ export interface SessionMetadata {
     userTurnVersion: number;
   };
   /** Provider usage evidence for warm/forked prefix cache hits and recomputes. */
-  cacheMissBillingEvents?: CacheMissBillingRecord[];
   /**
    * YA model id (launch alias, e.g. "opus"/"default") chosen when YA started
    * this session. Persisted so per-model settings still key by the requested
@@ -204,7 +204,6 @@ export interface SessionMetadata {
 
 const MAX_RECAP_MESSAGES_PER_SESSION = 200;
 const MAX_SYNTHETIC_DONE_MESSAGES_PER_SESSION = 200;
-const MAX_CACHE_MISS_BILLING_EVENTS_PER_SESSION = 100;
 
 export interface SessionMetadataServiceOptions {
   /** Data directory holding the legacy JSON file to import (defaults to ~/.yep-anywhere) */
@@ -303,6 +302,7 @@ export class SessionMetadataService {
   private readonly database: SqliteDatabase;
   /** Column storage and indexed point queries (plan 189 step 6). */
   private readonly rows: SessionMetadataRows;
+  private readonly billingEvents: SessionBillingEvents;
   /** Pending mutations only; cleared after a successful synchronous commit. */
   private dirtySessionIds = new Set<string>();
   private unsavedGoalObservations = new Set<string>();
@@ -319,6 +319,7 @@ export class SessionMetadataService {
     this.legacyFilePath = path.join(this.dataDir, "session-metadata.json");
     this.database = options.database;
     this.rows = new SessionMetadataRows(this.database);
+    this.billingEvents = new SessionBillingEvents(this.database);
     this.workingSet = new MetadataWorkingSet(
       (id) => this.rows.read(id),
       this.dirtySessionIds,
@@ -334,6 +335,7 @@ export class SessionMetadataService {
       this.legacyFilePath,
       this.database,
       this.rows,
+      this.billingEvents,
     );
     let changed = false;
     for (const [sessionId, metadata] of this.rows.interruptedDisplays()) {
@@ -655,29 +657,17 @@ export class SessionMetadataService {
     if (safeLimit === 0) {
       return [];
     }
-    return this.rows
-      .featureRows("billing", this.workingSet.pending())
-      .flatMap(([, metadata]) => metadata.cacheMissBillingEvents ?? [])
-      .filter(
-        (event) =>
-          options.includeExpectedExpiry || event.expectedInputCost.freshEnough,
-      )
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-      .slice(0, safeLimit);
+    return this.billingEvents.recent(
+      safeLimit,
+      options.includeExpectedExpiry === true,
+    );
   }
 
   async addCacheMissBillingEvent(
     sessionId: string,
     event: CacheMissBillingRecord,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      cacheMissBillingEvents: [
-        ...(metadata.cacheMissBillingEvents ?? []),
-        event,
-      ].slice(-MAX_CACHE_MISS_BILLING_EVENTS_PER_SESSION),
-    }));
-    await this.save();
+    this.billingEvents.add(sessionId, event);
   }
 
   async addRecapMessage(
@@ -742,7 +732,7 @@ export class SessionMetadataService {
     objects: TranscriptDisplayObject[];
   }> {
     return this.rows
-      .featureRows("display", this.workingSet.pending())
+      .displayRows(this.workingSet.pending())
       .flatMap(([sessionId, metadata]) =>
         metadata.transcriptDisplayObjects?.length
           ? [
@@ -1351,9 +1341,6 @@ export class SessionMetadataService {
     if (updated.pendingSyntheticDone) {
       cleaned.pendingSyntheticDone = updated.pendingSyntheticDone;
     }
-    if (updated.cacheMissBillingEvents?.length) {
-      cleaned.cacheMissBillingEvents = updated.cacheMissBillingEvents;
-    }
     if (updated.requestedModel) cleaned.requestedModel = updated.requestedModel;
     if (updated.requestedEffort)
       cleaned.requestedEffort = updated.requestedEffort;
@@ -1427,6 +1414,7 @@ export class SessionMetadataService {
    */
   async clearSession(sessionId: string): Promise<void> {
     const resolvedSessionId = sessionId;
+    this.billingEvents.remove(sessionId);
     if (this.getMetadata(resolvedSessionId)) {
       this.dirtySessionIds.add(resolvedSessionId);
       this.workingSet.set(resolvedSessionId, undefined);
