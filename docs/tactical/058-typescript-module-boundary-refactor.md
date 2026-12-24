@@ -277,7 +277,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.8a | Done 2026-11-06 | Public-share mounting | Move the public-share loopback loaders and the five public-share route mounts into `routes/public-share-mounting.ts`. | Self-contained: reads only `options` and four already-initialized locals. Mount position preserved. Tier 3 substitute: public-share Playwright specs. |
 | 1.8b | Done 2026-12-24 | Project file and git route mounting | Move the contiguous `/api/projects` file, glossary, git status/browse/revision, file completion/view search, working-tree, file-owner, incoming-commit and projection mounts into one domain mounting module. | Several routers share the `/api/projects` prefix, so their relative order is load-bearing; move the group whole. `createConversationContextRoutes({ supervisor })` sits inside the run and reads `supervisor` after assignment, which is safe at that point. Tier 3: client E2E for file viewer and source control. |
 | 1.8c | Done 2026-12-24 | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
-| 1.8d | Not started | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
+| 1.8d | Done 2026-12-24 | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
 
 ## Phase 2: Client Page And Component Boundaries
@@ -5522,3 +5522,39 @@ either gap. Budget: `app.ts` 4,068 -> 3,787. Tier 2: root lint, format check
 and typecheck; the whole `test/sessions` directory plus the app setup and
 disposal, API, auth, conversation, project, core API and perf-budget tests
 (2,133 passed, 13 skipped).
+
+## 2026-12-24 — Slice 1.8d: issue and vocabulary services
+
+Two domains, so two modules, called back to back at the old position:
+
+- Issue store, credentials, confirmer, content and status refreshers, indexer,
+  settings and event subscriptions, and the issue routes ->
+  `routes/issue-association-mounting.ts` as `mountIssueAssociations(app,
+  options, deps)`. It returns the indexer and one `close`, or undefined
+  without server settings, as the old guard did.
+- Vocabulary store, keyterms, learning, the speech vocabulary source, the
+  event subscription and the vocabulary route ->
+  `routes/speech-vocabulary-mounting.ts` as `mountSpeechVocabulary(app,
+  options, deps)`. It returns one `close`. This block never depended on
+  `serverSettingsService`, contrary to the row's wording, and still does not.
+
+Routes still mount before `indexer.configure()` and `learning.scan(false)`
+run. The background timers stay owned by the services that create them.
+
+**Bindings.** The four issue `let`s, `issueDisposers` and the three vocabulary
+`let`s are gone; `createApp` keeps `issueAssociations` and
+`speechVocabulary` as constants. The version capability check, the session
+detail issue window and disposal read them, all after `createApp` returns.
+Each `close` holds the old disposal lines in their old order, and
+`closeReaderUsers` awaits them where those lines stood.
+
+Closure to parameter: `app`, `options` (narrowed per module) and the locals
+`retainedCollections`, `sessionReadLifetime`, `scanner`, `supervisor`,
+`effectiveDataDir`, `sessionProviderResolutionDeps` and the issue database,
+all initialized before the calls.
+
+No behavior changes. Budget: `app.ts` 3,787 -> 3,595; 4,157 before 1.8b.
+Tier 2: root lint, format check and typecheck; issue storage, indexing and
+route tests, speech and vocabulary tests, and the app setup and disposal, API,
+auth, conversation, core API, project and perf-budget tests (864 passed).
+Slice 1.8e stays deferred.

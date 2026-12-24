@@ -66,17 +66,6 @@ import {
   mountMachineControl,
 } from "./routes/machine-control.js";
 import { createProviderConversationSource } from "./conversation/provider-conversation-source.js";
-import { IssueStore } from "./services/issues/IssueStore.js";
-import { IssueContentRefresher } from "./services/issues/content.js";
-import { IssueIndexer } from "./services/issues/IssueIndexer.js";
-import {
-  issueCatalogSource,
-  issueRouteCatalog,
-} from "./services/issues/issue-catalog-source.js";
-import { createIssueRoutes } from "./routes/issues.js";
-import { IssueCredentials } from "./services/issues/credentials.js";
-import { IssueConfirmer } from "./services/issues/confirm.js";
-import { IssueStatusRefresher } from "./services/issues/status.js";
 import { getSessionSources } from "./sessions/provider-resolution.js";
 import type { HttpBindings } from "@hono/node-server";
 import { artifactViewerAgentEnvironment } from "./artifacts/agentEnvironment.js";
@@ -126,7 +115,6 @@ import {
 import {
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
   clampProjectQueueQuietSeconds,
-  DEFAULT_ISSUE_SETTINGS,
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   DEFAULT_SUBAGENT_MAX_DEPTH,
   idleReapHoursToMs,
@@ -291,6 +279,8 @@ import {
 import { createProjectsRoutes } from "./routes/projects.js";
 import { createProvidersRoutes } from "./routes/providers.js";
 import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
+import { mountIssueAssociations } from "./routes/issue-association-mounting.js";
+import { mountSpeechVocabulary } from "./routes/speech-vocabulary-mounting.js";
 import { mountProjectWorkspaceRoutes } from "./routes/project-workspace-mounting.js";
 import { mountPublicShareRoutes } from "./routes/public-share-mounting.js";
 import { createRecentsRoutes } from "./routes/recents.js";
@@ -388,11 +378,6 @@ import { serverAdmissionMiddleware } from "./server-restart-control.js";
 import { serverAgentApiAdmission } from "./server-agent-api-admission.js";
 import type { SharingService } from "./services/SharingService.js";
 import type { SpeechBackendRegistry } from "./services/voice/registry.js";
-import { VocabularyStore } from "./services/voice/VocabularyStore.js";
-import { VocabularyLearning } from "./services/voice/VocabularyLearning.js";
-import { VocabularyKeyterms } from "./services/voice/VocabularyKeyterms.js";
-import { vocabularySessions } from "./services/voice/vocabulary-sessions.js";
-import { createSpeechVocabularyRoutes } from "./routes/speech-vocabulary.js";
 import { createCodexSessionDiscoveryIndex } from "./sessions/codex-discovery.js";
 import { nativeCatalogAdapters } from "./sessions/catalog-adapters/native-catalog-registry.js";
 import {
@@ -1596,14 +1581,6 @@ export function createApp(options: AppOptions): AppResult {
   });
   let conversationSubscriptions: ConversationSubscriptions | undefined;
   let hostAgentProcessService: HostAgentProcessService | undefined;
-  let issueIndexer: IssueIndexer | undefined;
-  let issueConfirmer: IssueConfirmer | undefined;
-  let issueContent: IssueContentRefresher | undefined;
-  let issueStatuses: IssueStatusRefresher | undefined;
-  const issueDisposers: Array<() => void> = [];
-  let vocabularyLearning: VocabularyLearning | undefined;
-  let vocabularyKeyterms: VocabularyKeyterms | undefined;
-  let unsubscribeVocabulary: (() => void) | undefined;
   const unsubscribeCreationStatus = options.eventBus
     ? options.sessionMetadataService?.creations.subscribeChanges(
         (sessionId, creation) =>
@@ -1692,15 +1669,8 @@ export function createApp(options: AppOptions): AppResult {
     await legacyRetirement;
     conversationSubscriptions?.close();
     focusedSessionWatchManager.dispose();
-    for (const dispose of issueDisposers) dispose();
-    await issueIndexer?.close();
-    await issueConfirmer?.close();
-    await issueContent?.close();
-    await issueStatuses?.close();
-    unsubscribeVocabulary?.();
-    options.speechBackendRegistry?.setVocabularySource(undefined);
-    await vocabularyKeyterms?.close();
-    await vocabularyLearning?.close();
+    await issueAssociations?.close();
+    await speechVocabulary.close();
     if (draftCleanup) clearInterval(draftCleanup);
     draftStore?.close();
     await retainedCollections?.dispose();
@@ -2463,7 +2433,7 @@ export function createApp(options: AppOptions): AppResult {
       getSqliteStatus: () => discoverySqlite.getStatus(),
       getDraftSyncAvailable: () => Boolean(draftStore),
       getRendezComposeAvailable: () => Boolean(rendezCompose),
-      getIssueAssociationsAvailable: () => Boolean(issueIndexer),
+      getIssueAssociationsAvailable: () => Boolean(issueAssociations),
       vhostAppControlAvailable,
       getArtifactViewerStatus: () => ({
         ...artifactServer.config,
@@ -2728,7 +2698,7 @@ export function createApp(options: AppOptions): AppResult {
       getLimitedUserGrants: getActiveLimitedGrants,
       signal: sessionReadLifetime.signal,
       onIssueWindow: (source, messages) =>
-        issueIndexer?.observe(source, messages),
+        issueAssociations?.indexer.observe(source, messages),
       supervisor,
       scanner,
       readerFactory,
@@ -3001,183 +2971,21 @@ export function createApp(options: AppOptions): AppResult {
     );
   if (rendezCompose)
     app.route("/api/rendez", createRendezComposeRoutes(rendezCompose, scanner));
-  const issueDatabase = discoverySqlite.getDatabase();
-  if (options.serverSettingsService) {
-    const catalog = retainedCollections;
-    const metadataService = options.sessionMetadataService;
-    const signal = sessionReadLifetime.signal;
-    const settings = options.serverSettingsService;
-    const readerFor = async (
-      projectId: string,
-      sessionId: string,
-      provider?: import("@yep-anywhere/shared").ProviderName,
-    ) => {
-      if (!isUrlProjectId(projectId)) return null;
-      const project = await scanner.getOrCreateProject(projectId);
-      if (!project) return null;
-      const deps = sessionProviderResolutionDeps();
-      const bound = boundSessionSource(project, sessionId, deps);
-      if (bound !== undefined) return bound;
-      const source = provider
-        ? getSessionSourceForProvider(project, deps, provider)
-        : getSessionSources(project, deps)[0];
-      const legacy = source
-        ? await resolveLegacySessionSource(source, sessionId, project, deps)
-        : null;
-      return legacy ? { ...legacy, projectId: project.id } : null;
-    };
-    const issueSettings = () =>
-      settings.getSetting("issueAssociations") ?? DEFAULT_ISSUE_SETTINGS;
-    const issueCredentials = new IssueCredentials({
-      dataDir: effectiveDataDir,
-      settings: issueSettings,
-    });
-    const issueStore = new IssueStore(issueDatabase, issueSettings);
-    const confirmer = new IssueConfirmer(issueStore, {
-      settings: issueSettings,
-      credentials: issueCredentials,
-    });
-    issueConfirmer = confirmer;
-    const content = new IssueContentRefresher(issueStore, {
-      settings: issueSettings,
-      credentials: issueCredentials,
-    });
-    issueContent = content;
-    const statuses = new IssueStatusRefresher({
-      store: issueStore,
-      settings: issueSettings,
-      credentials: issueCredentials,
-    });
-    issueStatuses = statuses;
-    const indexer = new IssueIndexer(issueStore, {
-      settings: issueSettings,
-      confirm: () => confirmer.schedule(),
-      ...issueCatalogSource(catalog, metadataService, signal),
-      projectForSession: (id) =>
-        metadataService?.getMetadata(id)?.workingProjectId,
-      read: async (row, readOptions) => {
-        const resolved = await readerFor(
-          row.projectId,
-          row.sessionId,
-          row.provider,
-        );
-        return (
-          resolved?.source.reader.readIssueTextBatch?.(
-            resolved.nativeSessionId,
-            readOptions,
-          ) ?? null
-        );
-      },
-    });
-    issueIndexer = indexer;
-    issueDisposers.push(
-      settings.onSettingsChanged((next, previous) => {
-        if (next.issueAssociations !== previous.issueAssociations)
-          indexer.configure();
-      }),
-    );
-    const unsubscribe = options.eventBus?.subscribe((event) => {
-      if (event.type === "session-catalog-updated" && !event.catalog.refreshing)
-        indexer.refresh(event.catalog);
-      if (event.type === "session-metadata-changed" && event.projectId)
-        indexer.store.updateProject(event.sessionId, event.projectId);
-    });
-    if (unsubscribe) issueDisposers.push(unsubscribe);
-    app.route(
-      "/api",
-      createIssueRoutes(
-        indexer,
-        settings,
-        async (projectId, sessionId) => {
-          const process = supervisor.getProcessForSession(sessionId);
-          const canonical = process?.sessionId ?? sessionId;
-          if (canonical !== sessionId) return { available: false };
-          const metadata = metadataService?.getMetadata(sessionId);
-          if (
-            metadata?.workingProjectId &&
-            metadata.workingProjectId !== projectId
-          )
-            return { available: false };
-          const physicalProject = metadata?.transcriptProjectId ?? projectId;
-          const resolved = await readerFor(
-            physicalProject,
-            sessionId,
-            metadata?.provider,
-          );
-          if (
-            resolved &&
-            "native" in resolved &&
-            (metadata?.workingProjectId ?? resolved.projectId) !== projectId
-          )
-            return { available: false };
-          const summary = await resolved?.source.reader.getSessionSummary(
-            resolved.nativeSessionId,
-            resolved.projectId,
-            { readMode: "head" },
-          );
-          return {
-            available: Boolean(summary),
-            title: metadata?.customTitle ?? summary?.title ?? undefined,
-            initialPrompt: summary?.initialPrompt ?? summary?.fullTitle,
-            lastAgentText: summary?.lastAgentText,
-            model: summary?.model,
-            ownership: process
-              ? { owner: "self" as const, processId: process.id }
-              : summary?.ownership,
-            activity: process?.getInfo().state,
-            provider: resolved?.source.provider ?? summary?.provider,
-            createdAt: summary?.createdAt,
-          };
-        },
-        issueCredentials,
-        confirmer,
-        issueRouteCatalog(catalog, metadataService, signal),
-        statuses,
-        content,
-      ),
-    );
-    indexer.configure();
-  }
-  // The learned vocabulary keeps its own SQLite file beside discovery's. The
-  // server only starts once discovery has opened, which establishes the facts
-  // it needs: a SQLite driver and a data directory on local disk
-  // (topics/pluggable-speech-recognition.md § Keyterm Biasing).
-  {
-    const catalog = retainedCollections;
-    const store = new VocabularyStore(effectiveDataDir);
-    const keyterms = new VocabularyKeyterms(store, effectiveDataDir);
-    const learning = new VocabularyLearning(
-      store,
-      (cutoff, scan) =>
-        vocabularySessions(
-          catalog,
-          scanner,
-          sessionProviderResolutionDeps(),
-          cutoff,
-          scan,
-        ),
-      { reference: () => keyterms.reference() },
-    );
-    vocabularyLearning = learning;
-    vocabularyKeyterms = keyterms;
-    // Parsing the English baseline costs about 60 ms and the result is now kept
-    // for the process lifetime, so pay it here rather than on whichever
-    // dictation or scan asks first. Only for an owner who turned the feature
-    // on; a server that never uses it should not read the list at all.
-    if (store.settings().enabled || store.settings().biasing)
-      void keyterms.reference().catch(() => {
-        // Already logged and retried on demand by the keyterm path.
-      });
-    options.speechBackendRegistry?.setVocabularySource((context) =>
-      keyterms.get(context?.sessionTerms, context?.sessionId),
-    );
-    unsubscribeVocabulary = options.eventBus?.subscribe((event) => {
-      if (event.type === "session-catalog-updated" && !event.catalog.refreshing)
-        learning.scan(false);
-    });
-    app.route("/api/speech", createSpeechVocabularyRoutes(learning));
-    learning.scan(false);
-  }
+  const issueAssociations = mountIssueAssociations(app, options, {
+    issueDatabase: discoverySqlite.getDatabase(),
+    retainedCollections,
+    sessionReadLifetime,
+    scanner,
+    supervisor,
+    effectiveDataDir,
+    sessionProviderResolutionDeps,
+  });
+  const speechVocabulary = mountSpeechVocabulary(app, options, {
+    retainedCollections,
+    scanner,
+    effectiveDataDir,
+    sessionProviderResolutionDeps,
+  });
   app.route(
     "/api/inbox",
     createInboxRoutes({
